@@ -1,0 +1,194 @@
+---
+kind: study
+number: 23
+title: The membership log at 100,000 entries, and failover with Raft's defaults
+status: done
+date: 2026-11-27
+public: false
+summary: "Measured for RFC 0014 chunk e. An append at 100,000 entries went from a full snapshot rebuild to a layered copy-on-write update (6.7 ms to 31 µs). Load costs what it cost before, and is still 646 ms against the 100 ms target, mostly ed25519. With Raft's default timeouts a failover elected in 1.9–2.7 s, and no node lost its lease."
+---
+
+## What was asked
+
+RFC 0014 chunk e is the proof chunk. Its tasks were:
+
+- measure the membership log at 100,000 entries against the RFC's targets: parse under
+  1 µs with 0 allocs, one verify about 50 µs, the per-call check under 100 ns with
+  0 allocs, and 100,000 entries from a checkpoint under 100 ms and 10 MB;
+- measure failover with Raft's default timeouts. The RFC claimed that a failover "costs
+  no node its lease", but this had not been measured;
+- check the lease rule with a model rather than with examples.
+
+The owner's code rule applies: hot paths allocate nothing, and a change is proven by
+pprof and benchstat.
+
+## What was found (2026-11-27)
+
+### Before: every append rebuilt the snapshot
+
+The fixture is `logv2_bench_test.go`, with one key per person so each entry carries a real
+signature. At b9fd3c2:
+
+- `AppendV2_100k` cost a full rebuild of every snapshot map per entry, so its cost grew
+  with the log.
+- `EncodeV2_100k` grew its buffer as it went.
+
+### The change
+
+- **Layered maps** (`src/p2p/layered.go`). Each snapshot map is two maps, `{base, top}`:
+  - The keys changed since the last fold sit in `top`, over a `base` that every later
+    snapshot shares and nothing writes.
+  - When `len(top)+len(changed) > max(64, isqrt(len(base)))`, the two fold into a new
+    base. An append is so O(√n) amortized, and a read is at most two lookups.
+- **Dirty marks** (`src/p2p/snapshot.go`). The state records which keys each entry
+  changed, and the next snapshot is the last one with those keys set again. A change to a
+  principal marks the nodes and credential keys bound to it.
+
+### Three allocation costs, found with pprof and removed
+
+The first version made `LoadV2_100k` allocate 418k times against the base's 269k. A
+replay takes no snapshot until it ends, yet:
+
+1. Every entry appended to the back-reference lists on its principal: one growing slice
+   per principal. These lists now start at the first snapshot, filled from the bound maps
+   in one slab per map (`backrefs`). 418k became 320k.
+2. Passing a `[]byte` key to a generic `put` converted it to a string, which allocates
+   even when the mark map is nil. `putBytes[K ~string]` converts inside the map index, and
+   only once the map exists. 320k became 269.3k, the base's count.
+3. The mark maps themselves are nil until the first snapshot, so a replay marks nothing.
+
+`pprof -diff_base` was misleading here, because the base binary loaded the fixture
+twice. The per-line `-list` output of the two profiles showed the sites.
+
+### After: benchstat
+
+Six interleaved runs each of the binary at b9fd3c2 and the new binary, on one otherwise
+idle machine (Apple M4 Pro, 14 cores, `GOMAXPROCS` = 14), Go 1.27.4:
+
+```
+goos: darwin
+goarch: arm64
+cpu: Apple M4 Pro
+                    │  e4-base.txt   │             e4-new.txt              │
+                    │     sec/op     │    sec/op     vs base               │
+AuthorizeV2-14          16.67n ±  7%   21.39n ± 21%  +28.31% (p=0.002 n=6)
+AuthorizeV2_100k-14     17.75n ± 28%   21.39n ± 29%  +20.51% (p=0.026 n=6)
+AppendV2_100k-14      6716.82µ ± 30%   30.92µ ± 17%  -99.54% (p=0.002 n=6)
+EncodeV2_100k-14        7.038m ± 25%   1.477m ± 24%  -79.02% (p=0.002 n=6)
+LoadV2_10k-14           76.08m ± 29%   72.96m ± 45%        ~ (p=0.699 n=6)
+LoadV2_100k-14          750.2m ± 55%   646.0m ± 24%        ~ (p=0.093 n=6)
+geomean                 304.6µ         99.74µ        -67.25%
+
+                    │   e4-base.txt    │              e4-new.txt               │
+                    │       B/op       │     B/op      vs base                 │
+AuthorizeV2-14            0.000 ± 0%       0.000 ± 0%        ~ (p=1.000 n=6) ¹
+AuthorizeV2_100k-14       0.000 ± 0%       0.000 ± 0%        ~ (p=1.000 n=6) ¹
+AppendV2_100k-14      8914669.0 ± 0%       547.0 ± 0%  -99.99% (p=0.002 n=6)
+EncodeV2_100k-14        97.88Mi ± 0%     19.06Mi ± 0%  -80.53% (p=0.002 n=6)
+LoadV2_10k-14           7.890Mi ± 0%     8.216Mi ± 0%   +4.14% (p=0.002 n=6)
+LoadV2_100k-14          81.49Mi ± 0%     84.48Mi ± 0%   +3.67% (p=0.002 n=6)
+geomean                              ²                 -84.69%               ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+                    │  e4-base.txt   │              e4-new.txt              │
+                    │   allocs/op    │  allocs/op   vs base                 │
+AuthorizeV2-14          0.000 ± 0%      0.000 ± 0%        ~ (p=1.000 n=6) ¹
+AuthorizeV2_100k-14     0.000 ± 0%      0.000 ± 0%        ~ (p=1.000 n=6) ¹
+AppendV2_100k-14      283.000 ± 0%      5.000 ± 0%  -98.23% (p=0.002 n=6)
+EncodeV2_100k-14       42.000 ± 0%      1.000 ± 0%  -97.62% (p=0.002 n=6)
+LoadV2_10k-14          27.11k ± 0%     27.13k ± 0%   +0.06% (p=0.002 n=6)
+LoadV2_100k-14         269.2k ± 0%     269.3k ± 0%   +0.05% (p=0.002 n=6)
+geomean                            ²                -72.62%               ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+```
+
+- `AppendV2_100k`: −99.5% time, 8.9 MB to 547 B, 283 allocs to 5.
+- `EncodeV2_100k`: −79% time, one allocation.
+- `AuthorizeV2`: 17 to 21 ns, 0 allocs. A read can now take two lookups, and this is their
+  cost; it stays under the 100 ns target.
+- `LoadV2`: no significant change in time (p = 0.70 and 0.09, the spread is wide). Memory
+  is 3.7–4.1% higher, from the layered maps of the final snapshot; allocs +0.05%.
+
+### Where Load spends its time
+
+CPU, `LoadV2_100k` (`pprof -top`, module prefix removed):
+
+```
+      flat  flat%   sum%        cum   cum%
+    2150ms 25.06% 25.06%     2150ms 25.06%  runtime.madvise
+     980ms 11.42% 36.48%      990ms 11.54%  edwards25519/field.addMul (inline)
+     880ms 10.26% 46.74%      910ms 10.61%  edwards25519/field.addMul19 (inline)
+     790ms  9.21% 55.94%     5860ms 68.30%  p2p.(*LogV2).load.func1
+     330ms  3.85% 63.87%     1980ms 23.08%  edwards25519/field.feMulGeneric
+     310ms  3.61% 67.48%      950ms 11.07%  edwards25519/field.feSquare
+     240ms  2.80% 73.54%     4270ms 49.77%  ed25519.verifyWithDom
+     200ms  2.33% 80.89%      380ms  4.43%  p2p.ParseV2
+```
+
+- The parse-and-verify workers (`load.func1`) are 68% of all samples, and ed25519
+  verification is 4,270 ms of their 5,860 ms (73%).
+- Parsing is 4%.
+- `madvise`, the runtime returning memory to the OS, is a quarter.
+
+Allocations by site (alloc_space): `state.apply` 59 MB cumulative, `LogV2.take` 84 MB
+cumulative, reading the file 19 MB, `layer` 8.5 MB. The fixture's own signing (`seal`,
+781 MB) is setup and is not part of a load.
+
+### Failover with Raft's defaults
+
+`TestLeaseFailoverDefaults` runs three voters over libp2p on loopback, with Raft's
+defaults (1 s heartbeat and election timeouts) and `LeaseTerm` L = 10 s, renewed every
+L/2. It kills the leader three times and polls every millisecond.
+
+| Run | New leader elected | Every survivor leased from it | Any survivor unleased |
+|---|---|---|---|
+| 1 | 1.86 s | 4.99 s | never |
+| 2 | 2.16 s | 4.99 s | never |
+| 3 | 2.68 s | 5.01 s | never |
+
+The election stays well inside L/2 = 5 s. The new lease arrives on each survivor's own
+L/2 schedule, so 5 s is by design and not a delay. The old leader's leases cover the gap.
+
+### The model
+
+`TestModelLeases` runs the real `leaseHolds` on real certificates. It checks every state
+to depth 5, then 600 random walks of 400 steps:
+
+- states: 1,232,158 in 0.38 s;
+- pending renewals: 487;
+- rogue answers from an old group key: 125,900;
+- term expiries: 25,682;
+- not_after expiries: 16,731.
+
+No state broke a rule. `TestModelCatchesBrokenRules` breaks five rules one at a time, and
+the model catches each.
+
+## What was decided and why
+
+- **Layered maps rather than a persistent tree** (a HAMT or a B-tree). A read stays two
+  plain map lookups, so `Authorize` remains about 21 ns and 0 allocs. The code is one
+  small file, and the fold bound is one line. A tree would have made appends O(log n) but
+  every read slower, and reads are the hot path.
+- **Back-references built at the first snapshot**, not kept up during a replay. A replay
+  is the common case on start and never needs them.
+- **Load stays as it is for now.** Its cost is signature verification, and the only real
+  fix is to trust a group-signed checkpoint head and verify each signature only for the
+  entries after it. That changes what a node checks at start, so it needs its own design.
+  It is a chunk of its own (RFC 0014, chunk e, Left open).
+
+## What was built
+
+`raft-e`, on top of `raft-d6`:
+
+- ca8e380 `refactor(authority): one lease rule, leaseHolds, that allocates nothing`;
+- f9dc486 `test(authority): a model test of leases, the sequencer and rekey`;
+- b9fd3c2 `test(p2p): 100k-entry benchmarks, and a fixture with a key per person`;
+- 6a70de7 `perf(p2p): incremental snapshots on layered copy-on-write maps`;
+- 1625094 `test(authority): failover with Raft's default timeouts`;
+- b1663f2 `test(cli): the guardian waiter runs without the parent's Before`, a race the
+  full gate found in a d6 test;
+- this study and the RFC section.
+
+The raw benchmark files were kept unchanged: one file per binary, six runs each.

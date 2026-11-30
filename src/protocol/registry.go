@@ -30,6 +30,7 @@ import (
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/pb"
 	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -59,6 +60,12 @@ type Options struct {
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
+	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
+	// Nil lets every call through, as the gateway did before sign-in.
+	Authorize Authorize
+	// Authority is the network authority the base service's WatchStatus reports
+	// (identity.Service.AuthorityStatus). Nil leaves it out.
+	Authority func() *identityv1.GetAuthorityStatusResponse
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
 	// Nil serves the gateway alone.
 	UI fs.FS
@@ -159,7 +166,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied, Parsed: opts.Parsed,
+			Denied: g.Denied, Authority: opts.Authority, Parsed: opts.Parsed,
 		},
 		Files: files,
 	}}, opts.Local...)

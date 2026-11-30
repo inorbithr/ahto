@@ -190,7 +190,7 @@ func New(s Settings, n Network) (*Node, error) {
 	}
 	if l != nil {
 		nd.saved = l.Len()
-		h.SetStreamHandler(MembersProtocol(n.ID), nd.handleSync)
+		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
 		nd.wg.Go(nd.expire)
 	}
 	go nd.watch()
@@ -269,7 +269,7 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 	if nd.log == nil {
 		return 0, 0, errors.New("p2p: this network has no membership log")
 	}
-	st, err := nd.h.NewStream(ctx, id, MembersProtocol(nd.n.ID))
+	st, err := nd.h.NewStream(ctx, id, Proto(nd.n.ID, "members"))
 	if err != nil {
 		return 0, 0, err
 	}

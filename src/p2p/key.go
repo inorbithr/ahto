@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -54,24 +55,37 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, "", err
 	}
-	// O_EXCL so two processes starting at once do not both write a key.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = root.Close() }()
+	// Once, so of two processes starting at once one writes the key and the other reads it;
+	// atomic, so a crash leaves no half-written key behind.
+	if err := adapters.WriteOnce(root, filepath.Base(path), b); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return LoadKey(path, false)
 		}
 		return nil, "", err
 	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return nil, "", err
-	}
-	if err := f.Close(); err != nil {
-		return nil, "", err
-	}
 	id, err := peer.IDFromPrivateKey(k)
 	return k, id, err
+}
+
+// Ed25519 is a node key in the crypto/ed25519 form, the one that signs log entries and
+// sign-in challenges.
+func Ed25519(k crypto.PrivKey) (ed25519.PrivateKey, error) {
+	if k == nil || k.Type() != crypto.Ed25519 {
+		return nil, errors.New("p2p: the node key is not ed25519")
+	}
+	raw, err := k.Raw()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != ed25519.PrivateKeySize {
+		return nil, errors.New("p2p: the node key is not ed25519")
+	}
+	return raw, nil
 }
 
 // FormatCA writes a public key the way the config and the log hold it.

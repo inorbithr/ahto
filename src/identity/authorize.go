@@ -1,0 +1,173 @@
+package identity
+
+import (
+	"encoding/hex"
+
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+// The application roles the gateway reads, one bit each of a grant (RFC 0014). A
+// network's method table names them the same way.
+const (
+	RoleAdmin              = p2p.RoleAdmin // may call everything; the log keeps one live admin
+	RoleMember p2p.RoleSet = 1 << 1        // reads, and its own sessions and credentials
+)
+
+// service is IdentityService's full name, as a method's parent names it.
+const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
+
+var (
+	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
+	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
+	errLocal  = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
+	errReauth = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
+)
+
+// Local is the service as the gateway serves it in-process (protocol.Options.Local), under
+// the name the routes and Authorize know it by.
+func (s *Service) Local() protocol.Local {
+	return protocol.Local{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: s}
+}
+
+// Authorize is the gateway's default-deny check (protocol.Options.Authorize): the person a
+// call runs as, or why it is refused. With identity off every call passes and the
+// gateway's loopback rule is all there is. It takes no lock and allocates nothing on a
+// call that passes.
+func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Message) (string, error) {
+	if !s.on() {
+		return "", nil
+	}
+	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
+		return "", errLease
+	}
+	m := rpc.Method
+	own := m.Parent().FullName() == service
+	if own && open(m.Name()) {
+		if (c == nil || !c.Loopback) && local(m.Name(), req) {
+			return "", s.refused(m, "", nil, errLocal)
+		}
+		return "", nil
+	}
+	var cur *session
+	stale := false
+	if c != nil && c.HasSession {
+		idle, life := s.limits()
+		cur, stale = s.sessions.get(c.Session, s.now(), idle, life)
+	}
+	if cur == nil {
+		if s.Public && !own && protocol.ReadOnly(rpc) {
+			return "", nil
+		}
+		return "", errNoSession
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	if !ok {
+		_, _ = s.sessions.end(cur.id)
+		return "", errNoSession
+	}
+	if own && (m.Name() == "GetSession" || m.Name() == "SignOut") {
+		return g.Person, nil
+	}
+	if stale {
+		return "", errReauth
+	}
+	if own && m.Name() == "SignQuorumRequest" {
+		// The guardian's signature is the authority, checked by the log against the set in
+		// force; the caller only hands it in, so any live session may.
+		return g.Person, nil
+	}
+	roles := g.Roles
+	if len(g.Scoped) > 0 {
+		if repo := field(req, "repo"); repo != "" {
+			for _, sc := range g.Scoped {
+				if (protocol.Policy{Allow: []string{sc.Glob}}).Allows(repo) {
+					roles |= sc.Roles
+				}
+			}
+		}
+	}
+	switch {
+	case roles&RoleAdmin != 0:
+		return g.Person, nil
+	case roles&RoleMember == 0, own && adminRead(m.Name()):
+		return "", s.refused(m, g.Person, cur.cred, errDenied)
+	case own && !s.yours(g.Person, m.Name(), req):
+		return "", s.refused(m, g.Person, cur.cred, errDenied)
+	case protocol.ReadOnly(rpc) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
+		return g.Person, nil
+	}
+	return "", s.refused(m, g.Person, cur.cred, errDenied)
+}
+
+// adminRead is the fixed list of identity reads only an admin may call: they show other
+// people's invites and actions, and the guardians who can recover the network.
+func adminRead(name protoreflect.Name) bool {
+	switch name {
+	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians":
+		return true
+	}
+	return false
+}
+
+// open is the fixed list of identity methods a caller without a session may call.
+func open(name protoreflect.Name) bool {
+	return name == "CreateSignInChallenge" || name == "VerifySignIn" || name == "CreateOneTimeCode" || name == "AcceptInvite"
+}
+
+// local reports whether a call deals in the one-time code of `ahto ui`, which only a
+// loopback caller may: minting it, or a sign-in that redeems it. The gateway hands req
+// over as a dynamic message, so the oneof is read by name.
+func local(name protoreflect.Name, req proto.Message) bool {
+	if name == "CreateOneTimeCode" {
+		return true
+	}
+	if name != "VerifySignIn" || req == nil {
+		return false
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName("one_time_code")
+	return fd != nil && m.Has(fd)
+}
+
+// yours reports whether a member's identity call names only that member: no other
+// person_id, and only a session of its own to revoke.
+func (s *Service) yours(person string, name protoreflect.Name, req proto.Message) bool {
+	if p := field(req, "person_id"); p != "" && p != person {
+		return false
+	}
+	if name != "RevokeSession" {
+		return true
+	}
+	id, ok := parseID(field(req, "id"))
+	if !ok {
+		return true // the service answers InvalidArgument
+	}
+	n := (*s.sessions.all.Load())[id]
+	return n == nil || n.person == person
+}
+
+// field is a string field of req by name, "" when it has none.
+func field(req proto.Message, name protoreflect.Name) string {
+	if req == nil {
+		return ""
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(name)
+	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {
+		return ""
+	}
+	return m.Get(fd).String()
+}
+
+// refused journals a call this node refused by rights and answers err.
+func (s *Service) refused(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
+	s.note("call.denied", person, hex.EncodeToString(cred), string(m.FullName()), err)
+	return err
+}

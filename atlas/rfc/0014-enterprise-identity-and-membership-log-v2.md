@@ -1,0 +1,2579 @@
+---
+kind: rfc
+number: 14
+title: Enterprise identity and membership log v2
+status: proposed
+date: 2026-11-26
+public: false
+summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, audit export, post-quantum transport, attestation roots and ML-DSA-65 log keys, and a proof plan. RFC 0008 is v1."
+---
+
+# Enterprise identity and membership log v2
+
+RFC 0008 is v1: one CA signs a JSON membership log of nodes, and the gateway has no
+sign-in. This RFC is v2. It adds people, sessions and a fault-tolerant authority, and it
+replaces the JSON log with a binary one. RFC 0008 stays accepted for what it built.
+
+## Asked (owner, 2026-11-26)
+
+PRD 0001 lists authentication on the gateway as out of scope. The owner's requests of
+2026-11-26 in this R&D work change that scope:
+
+- A design for P2P sign-in and teams (study 0004, "P2P sign-in and teams").
+- "Make it completely enterprise." Study 0004 listed what was missing; this RFC closes each
+  gap.
+- "Sessions must never log the user out."
+- Protocols stay lightweight: a simple binary format, zero-copy, no allocations on the hot
+  path, proven with pprof.
+- Unify first; every line must be worth managing.
+
+**Scope.** Identity and sessions apply only on members networks and only to callers that are
+not on loopback. A local gateway on loopback stays as PRD 0001 has it: no sign-in, and its
+calls never wait on the lease. Whether a caller is on loopback is decided from the socket
+peer (`r.RemoteAddr`), never from the `Host` header, which the caller chooses; the `Host`
+and `Origin` check stays as the DNS-rebinding defence. Behind a local reverse proxy every
+caller looks local, so when `allow_remote` is true no caller is exempt from sign-in,
+loopback included. Standard sign-in (passwords, accounts at a provider) is out of scope
+under PRD 0001: members networks have key-based identity only.
+
+## What exists (read 2026-11-26)
+
+- `src/p2p/members.go`: the v1 log. JSON lines, hash-chained, each entry signed over
+  `ahto/members/v1\n` plus a JSON re-marshal. Actions: genesis, admit, revoke, delegate,
+  undelegate. Roles `member`, `bootstrap`, `relay`, `client` are transport labels.
+- `src/p2p/sync.go`: the log syncs over `/ahto/<id>/members/1.0.0`.
+- `src/p2p/gater.go`: `Policy.Allowed` checks only that a peer is live. On this base an
+  enabled `peers:` entry still lets a peer in before the log is read; the unify branch
+  (`p2p-unify`, not merged into this base) makes the log alone decide. Chunk b depends on
+  it (c7000be).
+- `src/p2p/node.go`: TCP offered Noise before TLS. Changed by chunk a, below.
+- `src/protocol`: no sign-in. `Gateway.guard` is a loopback Host and Origin check that
+  `allow_remote` turns off. `public` and `denied_rpcs` apply to the whole server.
+  `protocol.Policy{Allow, Deny}` matches method globs with `Allows()`. `Gateway.Invoke` is
+  the single call path.
+- `src/source/page.go`: the one paging helper (ADR 0004); chunk d1 moved it to `src/internal/paging` so `ListSessions` uses it too.
+- `proto/ahto/base/v1`: `WatchStatus` streams the gateway's status to the UI.
+
+## What we found (researched 2026-11-26)
+
+- **Session limits.** NIST SP 800-63B-4, AAL2 reauthentication: the overall timeout
+  "SHOULD be no more than 24 hours" and the inactivity timeout "SHOULD be no more than 1
+  hour"; after inactivity, one factor plus the session secret may reauthenticate
+  (pages.nist.gov/800-63-4/sp800-63b/aal, final 2025-08-01, checked 2026-11-26). A 30-day
+  sliding session is fine for one person's own use and wrong for a company.
+- **Authority outage.** Tailscale keeps existing connections and cached firewall rules when
+  its coordination server is down; new devices, key refresh and revocation stop
+  (tailscale.com/docs/reference/coordination-server-down, checked 2026-11-26). That is the
+  model for the optional "serve last verified" mode.
+- **Post-quantum key exchange.** Go's `crypto/tls` prefers X25519MLKEM768 by default since
+  Go 1.24 (go.dev/issue/67061; `GODEBUG tlsmlkem=0` turns it off). In Go 1.27.4 the default
+  order is X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, then classical curves
+  (`crypto/tls/defaults.go`; MLKEM1024 alone is off by default). go-libp2p v0.52.0 sets only `MinVersion: TLS13`
+  (`p2p/security/tls/crypto.go`), so its TLS uses that default. Its QUIC transport uses the
+  same TLS identity, so QUIC connections were already post-quantum; only TCP, which
+  offered Noise first, was not.
+- **Domain separation under FIPS.** Go's `crypto/ed25519` refuses Ed25519ctx in FIPS
+  140-only mode (Go 1.27.4 source); plain Ed25519 is allowed. So the domain goes into the
+  signed bytes as a fixed tag, not into an Ed25519 context.
+- **Raft libraries.**
+  - `github.com/hashicorp/raft` v1.8.0 (2026-09-16), MPL-2.0, about 11,000 lines without
+    tests. It runs the whole loop: `NewRaft(config, fsm, logs, stable, snapshots,
+    transport)`, `Apply`, `Barrier`, `VerifyLeader`, `AddVoter`, `RemoveServer`,
+    `LeadershipTransfer`. Its `StreamLayer` is a listener plus a dialer, so it runs over a
+    libp2p stream. Dependencies: go-hclog, go-metrics, go-msgpack/v2.
+  - `go.etcd.io/raft/v3` v3.7.0 (2026-06-03), Apache-2.0, about the same size. Its README:
+    "minimalistic design philosophy by only implementing the core raft algorithm". We would
+    write the transport, storage, timers and the Ready loop ourselves.
+- **Prior design.** Study 0004 (2026-11-26) worked out leases, epoch certificates, guardian
+  quorums, checkpoints and sign-in over three review rounds. This RFC takes its decisions
+  and changes two: one signature per entry (see Log v2) and a group in place of one
+  sequencer.
+
+## Decision
+
+- The membership log is the account system. No usernames and passwords in the gateway, and
+  no outside identity server in the path.
+- A Raft group orders the log: 3 or 5 nodes for a company, 1 node for personal use. We use
+  `hashicorp/raft`. It brings the leader loop, membership changes and snapshots we would
+  otherwise write ourselves on top of etcd's raft, at the same size. It is MPL-2.0; we use
+  it unmodified as a module (see Risks).
+- Raft's log, stable store and snapshots are our own small append-only file store. Chosen
+  because it adds no dependency: no bbolt, no new database. Reversible: it sits behind
+  Raft's store interfaces.
+- One signature per entry, the author's (changed from v1 by study 0004). The group binds the
+  order through the head it signs in every lease answer and every checkpoint. The guarantee
+  is the same as a second, leader signature on each entry, because a peer trusts only a head
+  signed by the group; verifying an entry costs one signature check instead of two.
+- Log v2 is a fixed binary format, signed over the exact bytes, parsed without copying.
+- Network-wide rules are signed policy entries in the log, so every node agrees. Node-local
+  things (is this node in the authority group, where audit files go) are
+  config.
+- Every remote call is checked against the log, default deny on method and resource.
+- Sessions slide and survive restarts. Losing the authority shows "reconnecting" and never
+  signs anyone out.
+- One proto, `ahto.identity.v1.IdentityService`, is the contract the UI builds against.
+
+## Design
+
+### Words
+
+| Word | Meaning |
+|---|---|
+| Person | A human, a stable ID. Has app roles. |
+| Credential | A key a person signs in with: a device key or a passkey. |
+| Workload | A service principal, such as a build node. Never a person. |
+| Admission | A peer allowed at the transport. Built from live device credentials and workloads; no entry kind of its own. |
+| Session | A signed-in browser or client on one node. Local to that node, never in the log. |
+| Authority | The Raft group that orders the log and answers leases. |
+| Guardians | k of n keys that sign epoch certificates, guardian changes and rekeys. 3 of 4 by default. |
+| Epoch certificate | {network, epoch, group keys, not_after}, signed by the guardians. |
+
+App roles (`admin`, `member`; `owner` is the CA holder) are kept apart from transport roles
+(`member`, `bootstrap`, `relay`, `client`).
+
+### Log v2
+
+Every entry is one frame. Integers are big-endian.
+
+```
+u32   length      bytes after this field
+[8]   tag         "ahto-lg2": the domain, part of the signed bytes
+u8    version     2
+u8    kind        below 0x80: critical; 0x80 and up: may be skipped
+u64   seq         position in the log, from 0
+u64   time        unix milliseconds, set by the author
+u64   expires     unix milliseconds, 0 for never
+[32]  prev        SHA-256 of the previous frame
+[32]  author      fingerprint of the signing key
+...   body        kind-specific fields, each u16 length + bytes
+u8    key_type    1 ed25519, 2 P-256
+[64]  signature   over every byte from tag to key_type
+```
+
+- **Domain separation.** Every signed object starts with its own 8-byte tag: `ahto-lg2`
+  (entry), `ahto-lse` (lease answer), `ahto-ckp` (checkpoint), `ahto-epc` (epoch
+  certificate), `ahto-reh` (rehearsal). The sign-in text starts with `ahto/signin/v1\n`.
+  No two prefixes match, so no signature is valid in two places. Ed25519 is plain
+  (allowed under FIPS); P-256 is ECDSA over SHA-256, with r and s as 32 bytes each.
+- **Zero-copy parse.** `Parse(b) (Entry, error)` returns subslices of `b`. Verify hashes or
+  signs the same subslice; nothing is re-encoded.
+- **One signature per entry: the author's** (see Decision). The author proposes with its
+  current `seq` and `prev`. The leader commits it only if they match its head, else answers
+  with the new head and the author's node re-signs (no user action; writes are rare). The
+  order is signed by the group over (epoch, seq, head hash) in every lease answer and every
+  checkpoint. A node applies an entry only once a group-signed head covers it. Verifying an
+  entry is one signature check.
+- **Kinds** (all critical; the skippable range is reserved):
+  - `genesis`: network id, CA key, guardian set and threshold, first policy; optional v1
+    migration certificate.
+  - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
+  - `guardians`: a new guardian set, signed by the current quorum.
+  - `rekey`: a new CA key, signed by the guardian quorum.
+  - `person`: a person ID, optional name hash, the invite it came from.
+  - `credential`: person, kind, key type, public key, transport role (device keys only),
+    AAGUID (passkeys).
+  - `workload`: peer ID, transport role, owning person.
+  - `grant`: principal, role, resource glob.
+  - `invite`: token hash, role, expiry. The token is 256 bits from `crypto/rand`; only its
+    hash is logged. An invite has no note field.
+  - `revoke`: the hash of the entry it ends (a person, credential, workload, grant or
+    invite). A revoke names one generation, so a later re-admission is untouched.
+  - `policy`: session profile, outage mode and minutes, epoch lifetime T (at most 7 days; a
+    larger value is refused), names setting.
+  - `reader`: the minimum reader version. A node below it authorizes nothing.
+  - `checkpoint`: every 1,000 entries, signed by the group: epoch, seq, head hash, and the
+    hash of the full authorization snapshot.
+- An unknown critical kind stops the node from authorizing; it is never skipped.
+- A node keeps a high-water mark (epoch, seq, head) written with temp, fsync, rename, and
+  refuses anything older.
+- **Hot path.** The per-call check reads an atomic pointer to an immutable snapshot
+  (principal to person, roles, grants, live). A revoke builds a new snapshot, swaps it in
+  and closes the revoked streams.
+- **Sync.** `/ahto/<id>/members/2.0.0` carries frames. A node speaks both versions during
+  the move; v1 stays read-only once a network has migrated.
+- **v1 to v2.** The v1 CA signs {v1 genesis hash, v2 genesis hash}; one successor only.
+  Every live v1 admit becomes a workload in the v2 genesis. The CA holder becomes the owner
+  person.
+
+### Authority group
+
+- Raft over libp2p: a `StreamLayer` on `/ahto/<id>/authority/1.0.0`, open only to the
+  group's keys in the current epoch certificate. The leader is the sequencer.
+- The FSM applies v2 frames to the membership log. A Raft snapshot is a checkpoint
+  position. Raft's stores are ours: `raft.LogStore`, `StableStore` and `SnapshotStore` on an
+  append-only file of length-prefixed records, reusing log v2's atomic `writeFile`.
+- The epoch certificate names the group, not one key. A failover inside the group needs no
+  new certificate. Group changes (`AddVoter`, `RemoveServer`) need a new certificate.
+- **Leases.** Each node sends `renew(nonce)` every L/2, L = 10 s. The leader calls
+  `Barrier`, then signs {`ahto-lse`, network, epoch, seq, head hash, nonce}. The node
+  renews only if the nonce is its own and unused, it has applied that head, and the head
+  extends its history. The lease runs from the node's own suspend-aware clock
+  (`CLOCK_BOOTTIME`, `mach_continuous_time`) at the time it sent the nonce, so a laptop
+  that wakes is expired. No lease survives a restart. A lease is clipped to the
+  certificate's not_after.
+- Raft's default timeouts elect a new leader in a few seconds, inside the L/2 margin, so a
+  failover costs no node its lease. Measured in chunk e: elected in 1.86–2.68 s, no survivor
+  ever unleased.
+- **Epoch certificates** last T = 24 h by default, set per network in
+  `NetworkPolicy.epoch_lifetime`, at most 7 days. Guardians' nodes co-sign the renewal when online if it
+  matches their per-epoch lock. The Team page warns at T/2.
+- **Revocation bounds**, clocks within rate ρ and wall clocks within ε = 5 min:
+  - a node that reaches the group: at once;
+  - a node that loses contact: L / (1 − ρ), about 10 s;
+  - a node cut off with a superseded or stolen group: T + ε.
+- **Outage policy** (a policy entry, per network):
+  - `fail_closed` (the default in both profiles): without a lease, remote calls stop.
+  - `serve_last_verified`: remote calls go on against the last verified snapshot for up to N
+    minutes (1 to 60, default 15), then stop. Revokes made meanwhile wait for the lease to
+    return.
+- Personal use: a group of 1, the owner's node. The same code; Raft with one voter.
+
+### Authorization
+
+- `Gateway.Invoke` gets a principal (person or workload, credential, session) and checks the
+  snapshot for the method and its resource. Default deny: with no grant, nothing is allowed.
+  Today an empty `rpcs.allow` allows everything; v2 reverses that.
+- A grant is {principal, role, resource glob}. `admin` may call every method. `member` may
+  call read methods (`NO_SIDE_EFFECTS`) and manage its own sessions and credentials. The
+  resource is the request's `repo` field where there is one; a method without one matches
+  only grants with an empty resource.
+- The method and resource globs reuse `protocol.Policy.Allows()`; no second matcher.
+- `public: true` is unchanged: no sign-in, read-only methods of other services. It never
+  opens `IdentityService`: only `CreateSignInChallenge`, `VerifySignIn` and `AcceptInvite`
+  are callable without a session, a fixed list in the gateway; default deny covers the rest.
+
+### Sessions
+
+- Sign-in: `CreateSignInChallenge` gives a 32-byte nonce (once, 5 min, bound to the
+  network fingerprint and the origin). The node keeps no state per challenge, so a caller
+  without a session cannot use anything up: the nonce is 8 random bytes, the expiry (8) and
+  an HMAC-SHA-256 with a node secret over the fingerprint, the origin, the random bytes and
+  the expiry, cut to 16 bytes. Only a sign-in that succeeds records its nonce, until it
+  expires, so each nonce counts once. The secret is made at each start and kept only in
+  memory, with the spent nonces, so a restart voids every challenge. A device key signs `ahto/signin/v1\n
+  <fingerprint>\n<nonce>\n<origin>`; a passkey answers with a full WebAuthn assertion with
+  user verification required (UV flag checked); the local UI uses the one-time code `ahto
+  ui` puts after `#`. The code only attaches the owner identity to a caller already seen
+  on loopback; it never decides whether a caller is on loopback, it cannot
+  reauthenticate a session, and it is refused whenever `allow_remote` is true.
+- Adding a credential proves possession with its own text, so a sign-in signature cannot
+  be replayed as one. `AddCredential` and `AcceptInvite` carry a device key's signature
+  over, in order: the tag `ahto-poc` (8 bytes), the network fingerprint (32), the nonce
+  (32), the key type (1: 1 ed25519, 2 P-256), the public key as stored in the credential
+  entry. A passkey's registration challenge is the nonce, with user verification required.
+- The session secret is 32 random bytes in an HttpOnly, SameSite=Strict cookie (Secure
+  over TLS); gRPC clients get it as `ahto-session` metadata. It never appears in a
+  message. The node stores its SHA-256 beside the credential it came from, so a restart, an
+  upgrade or waking from sleep keeps it. `Session.id` is that SHA-256 (hex): a public
+  handle that `ListSessions` shows and `RevokeSession` takes, useless as a secret.
+- Reauthentication (a `VerifySignIn` with the session present) accepts only a credential of
+  that session's own person; any other credential is refused, so one person cannot renew
+  another's session.
+- Two profiles, a policy entry:
+  - `personal` (default): 30 days idle, no absolute limit. The cookie is rewritten at most
+    once a day.
+  - `enterprise`: 24 h absolute from sign-in, 1 h idle, per NIST AAL2. A session idle past
+    the hour is kept but refused (`Unauthenticated`, `needs_reauth` set) until a
+    reauthentication with the key that signed it in: one passkey or Touch ID tap, never a
+    full sign-in, and it never extends the 24 h. Another key, even of the same person, is
+    refused (built in d2).
+  - The last policy entry names the profile; anything but `enterprise` is `personal`. The
+    log's idle value, when set, replaces the profile's idle limit.
+- Losing the lease pauses remote calls and the UI shows "reconnecting"; the same session
+  carries on when the lease returns. Calls on loopback to one's own node never wait on the
+  lease.
+- A session ends on sign-out, a revoke of its person or credential, its profile's limits, or
+  a compromise rekey (which revokes every session). Because every call reads the snapshot, a
+  long session costs no revocation speed.
+
+### Recovery
+
+From study 0004: recovery needs a guardian set that survives one lost guardian (k < n) and
+one compromised (2k − n > 1, so two quorums share an honest guardian), 3 of 4 at least, and
+a rehearsal that passed under that set (`p2p.RecoveryReady`). A new set clears the last
+rehearsal, which proved the old one. `ahto p2p ca init` founds the network with this node as
+the one guardian and prints what recovery still needs; `--wait` then waits at the running
+gateway until the rule holds, and `ahto p2p guardian list` shows the same recovery line. Each guardian keeps a durable
+lock per epoch and refuses a second digest; a guardian rebuilds the digest itself from the
+exact tagged bytes in the `QuorumRequest` and never signs a digest it was handed; two digests signed by one guardian are kept as
+proof. A rehearsal signs under `ahto-reh` with a throwaway successor key, which real
+verification never accepts. Compromise recovery re-signs or drops everything made under the
+old key and revokes every session.
+
+### Audit (chunk g)
+
+- The log is the audit trail for network-wide changes. Each node adds its own sign-in and
+  session events. Events say who, what, outcome; never request content.
+- `ListAuditEvents` pages per ADR 0004. `ExportAuditEvents` streams a range in order (SSE
+  over HTTP, one JSON object per event).
+- A node can also copy the events to JSON-lines files for a SIEM shipper, one
+  `<YYYY-MM-DD>.jsonl` a UTC day in `audit.dir`, with a retention setting for those files
+  and the node's own journal. The newest file of each is never removed, and the log itself
+  is never trimmed.
+
+### Hardware keys (chunk h)
+
+Node and device keys in the Secure Enclave or a TPM (P-256, key type 2), and an AAGUID
+allow-list policy that can refuse synced passkeys. The key-type tag leaves room for ML-DSA
+signatures later.
+
+### The contract
+
+`proto/ahto/identity/v1/identity.proto`, `IdentityService`. Writes go through the
+authority and answer `UNAVAILABLE` without a lease; reads answer from this node's snapshot.
+
+| Group | RPCs |
+|---|---|
+| Sign-in | `CreateSignInChallenge`, `VerifySignIn` (also the reauth tap) |
+| Sessions | `GetSession`, `ListSessions`, `RevokeSession`, `SignOut` |
+| Authority | `GetAuthorityStatus` |
+| People and keys | `ListPersons`, `GetPerson`, `ListCredentials`, `AddCredential`, `ListWorkloads`, `AdmitWorkload` |
+| Invites | `CreateInvite`, `ListInvites`, `AcceptInvite` |
+| Roles | `GrantRole`, `RevokeRole` |
+| Revoke | `Revoke` (person, credential, workload or invite) |
+| Policy | `GetNetworkPolicy`, `SetNetworkPolicy` (session profile, outage mode, names) |
+| Guardians | `ListGuardians`, `SetGuardians`, `StartRecoveryRehearsal`, `SignQuorumRequest` |
+| Audit | `ListAuditEvents`, `ExportAuditEvents` |
+
+- One `QuorumRequest` message and one `SignQuorumRequest` RPC serve both guardian changes
+  and rehearsals: completing a rehearsal is signing its request.
+- `AdmitWorkload` writes a `workload` entry: admins only, default deny. v1 admits migrate
+  in as workloads.
+- `RevokeRequest.reason` is kept in the log and the audit trail, so it must not carry names
+  or personal data.
+- `RevokeSession` is separate from `Revoke`: a session is local to its node and needs no
+  authority.
+- Requests have no `network` field yet; the first build allows one network (RFC 0008).
+  Adding it later, empty meaning the only network, breaks nothing.
+- Chunk d adds the authority status to `base.v1.WatchStatusResponse` and serves
+  `GetAuthorityStatus`, so the UI keeps one live stream for "reconnecting". Chunk c5 built
+  the status it reads (`Lease.Status`).
+
+## Configuration
+
+Network-wide rules live in the log. Node-local settings, per network in `p2p.networks`:
+
+```yaml
+p2p:
+  networks:
+    - id: acme
+      authority:
+        member: false              # this node is in the network's authority group
+        voters: []                 # peer IDs of the group's first voters; default this node
+        dir: ""                    # in p2p.dir: Raft's log, stable store, snapshots and
+                                   # sessions; default <id>.authority
+      audit:
+        dir: ""                    # in p2p.dir: one <day>.jsonl a UTC day for a SIEM
+                                   # shipper; empty: off
+        retention: 8760h           # audit files older than this are removed
+```
+
+- Validation refuses to start, naming the field, when:
+  - `authority.member` is set and this node's key is not in the current epoch certificate;
+  - `audit.retention` is under 24 h.
+- `networks` is a list, so these come from YAML, as in RFC 0008.
+
+## Docs
+
+- `docs/p2p.md`: people, sessions and profiles, the authority group and what to do when it
+  is down, guardians and rehearsal, migrating from v1.
+- `docs/gateway.md`: the identity service and default deny.
+- This RFC gets a "Built" section after each chunk.
+- PRD 0001: done on 2026-11-26. Its out-of-scope entry now names this RFC for members
+  networks and keeps the loopback gateway without sign-in.
+
+## Chunks, each with its grouped tests
+
+Landing order: `p2p-unify`, then `log-v2`, then `identity-contract`. Chunk b depends on
+`p2p-unify` (c7000be).
+
+a. **Post-quantum transport.** Built, see below.
+
+b. **Log v2 and objects.**
+   - Build: the frame, `Parse`, verify, the kinds, the snapshot, the high-water mark, v1 to
+     v2 migration, sync 2.0.0, one key loader for ed25519 and P-256.
+   - Tests: a round trip of every kind; a flipped byte, a wrong prev, a wrong tag and a
+     signature from another domain are each refused; an unknown critical kind stops
+     authorization; a node below the reader version authorizes nothing; an older checkpoint
+     is refused; a v1 log migrates and keeps its admits; a fuzz test of `Parse`.
+   - Benchmarks (`-benchmem`, pprof): parse under 1 µs and 0 allocs; one verify about 50 µs;
+     the per-call check under 100 ns and 0 allocs; 100,000 entries from a checkpoint under
+     100 ms and under 10 MB; benchstat against the v1 JSON log.
+
+c. **Authority group.**
+   - Build: Raft over libp2p, the FSM, the file-backed stores, leases, epoch certificates and
+     their renewal, the outage policy, the authority status as a Go struct.
+   - Tests: 3 nodes elect a leader and commit; killing the leader keeps every lease; a
+     partitioned minority cannot commit and its nodes stop remote calls after L; a woken
+     laptop is expired; `serve_last_verified` stops after N minutes; a group of 1 works.
+   - Benchmarks: commit latency on 3 nodes; failover time; lease answers per second.
+
+d. **Sessions and sign-in RPCs.**
+   - Build: `IdentityService` in the gateway, the principal in `Invoke`, default deny,
+     session store, profiles, the one-time code, WebAuthn verify, `GetAuthorityStatus` and
+     the authority status in `WatchStatus`.
+   - Tests: sign in with a device key and with a passkey; a replayed nonce and a wrong
+     origin are refused; a session survives a restart; `enterprise` asks for the tap after
+     1 h idle and keeps the session; a revoke cuts an open session at once; with no lease
+     the session stays and loopback calls still work; a member cannot call a write method.
+
+e. **Proof.**
+   - A Go model test of the sequencer, leases and rekey that explores interleavings and
+     checks the revocation bounds; partition tests on real machines; the 100,000-entry
+     benchmarks with pprof profiles kept in the repo; an outside review of the
+     cryptography before any outside organization uses it.
+
+f. Dropped (PRD 0001). The letters of the later chunks stay as they are.
+
+g. **Audit export.** Tests: events page per ADR 0004; export streams a range in order;
+   no event carries request content; retention removes old files only.
+
+h. **Hardware keys.** Tests: a P-256 key from the Secure Enclave signs entries; the AAGUID
+   policy refuses an unlisted authenticator and a synced passkey when set.
+   Built, see below.
+
+i. **Attestation, revocation, ML-DSA.** Tests: a passkey binds only through a chain to a
+   named root; a policy change ends the sessions of passkeys it refuses; an ML-DSA-65 key
+   signs entries once the network is at reader 3. Built, see below.
+
+## Built: chunk a (2026-11-26)
+
+On branch `pq-transport`, commit e2eeaf3, "feat(p2p): offer TLS 1.3 before Noise for
+post-quantum key exchange", under review.
+
+- `src/p2p/node.go` offers TLS before Noise. TCP connections between ahto peers now
+  negotiate X25519MLKEM768. QUIC already did (see What we found).
+- `TestTLSKeyExchange` pins the negotiated group to X25519MLKEM768; `TestPSK` asserts
+  `/tls/1.0.0`; `BenchmarkHandshake` measures both.
+- Handshake cost over the PSK on loopback, `-benchmem`, Apple M4 Pro, 3 runs:
+
+| Security | Time | Memory | Allocations |
+|---|---|---|---|
+| Noise | 2.4–4.0 ms/op | ~106 kB/op | ~1,555/op |
+| TLS 1.3 | 3.1–3.9 ms/op | ~241 kB/op | ~2,385/op |
+
+  Time is within noise. TLS costs about 135 kB and 830 allocations more, once per
+  connection.
+
+## Built: chunk c1 (2026-11-26)
+
+On branch `raft-group`, stacked on `log-v2`. Four commits: "refactor(p2p): shared frame
+helpers; LogV2 Encode and Restore", "feat(authority): file-backed Raft log, stable and
+snapshot stores", "feat(authority): FSM over the membership log" and "feat(authority): a
+group of one voter". Not yet reviewed. The libp2p StreamLayer, the leases and the 3-node
+failover are chunk c2.
+
+- `hashicorp/raft` v1.8.0 is the only new direct dependency. Its six indirect ones come
+  from `go mod tidy`: go-hclog, go-metrics, go-msgpack/v2, go-immutable-radix, golang-lru
+  and fatih/color.
+- `src/p2p/frame.go` holds the one u32 length frame (`AppendFrame`, `NextFrame`,
+  `ReadFrame`). `LogV2`'s loader now uses it, and so do the new stores. `LogV2` gains
+  `Encode`, the byte form `Save` writes, and `Restore`, which loads and verifies it into a
+  new log and swaps that log in whole, so a failed `Restore` changes nothing.
+- `src/p2p/authority/store.go` is Raft's log and stable store, in two files:
+  - `raft.log` holds framed records. Each batch is written once and synced once. A
+    record is `u32 crc`, `u64 index`, `u64 term`, `u8 type`, `u32 data length`, the data
+    and the extensions; `crc` is the CRC-32C (Castagnoli, `hash/crc32`) of every byte
+    after it. The checksum lives in the record, not in the frame: `LogV2` entries are
+    signed and hash-chained, and every other framed file is written whole through
+    `adapters.AtomicFile`, so only this append-only file can tear.
+  - On open, the store reads up to the first bad record: cut short, zero-filled, or
+    with a checksum that does not match. If no good record starts anywhere after it,
+    that tail is a write that was never acknowledged, and the file is truncated there
+    and synced. A good record after a bad one is damage, and the open fails, naming
+    both offsets. A gap in the indexes is also an error.
+  - `DeleteRange` handles a prefix (after a snapshot), a suffix (on a conflict) or the
+    whole log. It rewrites the file through `adapters.WriteAtomic`.
+  - `raft.stable` holds the term and vote. It is rewritten whole on every `Set`.
+  - After a failed write, the store refuses all further writes.
+- `src/p2p/authority/snapshots.go` is the snapshot store:
+  - Each snapshot is one `CreateAtomic` file whose first frame is the JSON metadata.
+  - The newest two are kept.
+  - `List` skips a snapshot that does not open, as Raft's `FileSnapshotStore` does, so
+    Raft falls back to an older one.
+  - On open, leftover `.tmp` files are removed.
+  - `Close` is idempotent, because Raft closes a sink again after `Persist`. A `Close`
+    after `Cancel` does nothing.
+- `src/p2p/authority/fsm.go`:
+  - `Apply` sends a committed frame through `LogV2.Append` and returns its error as the
+    response. The error is deterministic, so every voter gets the same one.
+  - `Snapshot` and `Restore` use the same bytes as `Save` and the loader.
+- `src/p2p/authority/group.go` opens one node's group. It bootstraps on first start, lets
+  a later start find its existing state and keeps the snapshots in their own directory.
+  - `TestGroupOfOneRestart` runs on `raft.NewInmemTransport`. The node elects itself,
+    applies the four frames that grant a node, snapshots halfway and compacts.
+  - After a restart, the snapshot restore plus the log replay rebuild the same log, and
+    the grant authorizes.
+- `Authorize` is unchanged: lock-free and 0-alloc. `BenchmarkAuthorizeV2`, Apple M4 Pro,
+  5 runs:
+
+| When | Time | Memory | Allocations |
+|---|---|---|---|
+| Before (base `log-v2`) | 12.2–22.6 ns/op | 0 B/op | 0/op |
+| After | 12.2–12.3 ns/op | 0 B/op | 0/op |
+
+  The 22.6 ns before was the first, warm-up run; the other four were 12.2–17.1.
+
+Known costs, accepted for one membership log:
+- `FSM.Snapshot` encodes the whole log under its lock, which is O(n).
+- Compaction rewrites the log file.
+- The logs held in memory are bounded by `TrailingLogs`.
+
+Duplicates found and left for a follow-up:
+- Temp-file-plus-rename writers that bypass `adapters.AtomicFile` in `cas`, `settings`,
+  `filelist`, `syncer/schedule`, `query/find`, `advisory/fetch` and `function/service`.
+- Raft's own `FileSnapshotStore`, which we do not use.
+
+## Built: chunk c2 (2026-11-26)
+
+On branch `raft-c2`, stacked on chunk c1 (7b8a178). Two commits: "feat(authority): Raft
+stream layer over libp2p, open to voters only" (f2ee6a6) and "feat(authority): leases on a
+suspend-aware clock" (c924e1e). Not yet reviewed. No new dependency: `golang.org/x/sys`,
+already pulled in by libp2p, moved from indirect to direct.
+
+- `src/p2p/authority/transport.go` is Raft's `StreamLayer` on libp2p, used with Raft's
+  `NetworkTransport`:
+  - It listens on `/ahto/<network>/authority/1.0.0` through libp2p's `gostream`, on the
+    node's own host, so the gater still admits the connection first.
+  - `Accept` resets the stream of any peer that is not a voter before Raft reads a byte.
+  - The voter set is a function, `Voters(ids...)` for now. The epoch certificate
+    replaces it in the next chunk without touching the layer.
+  - Raft's server IDs and addresses are the peer IDs in their text form.
+  - `Open` now takes the voters and bootstraps with them. Every voter bootstraps with the
+    same list.
+- `src/p2p/authority/lease.go` is the lease:
+  - Every L/2 (L is `LeaseTerm`, 10 s, and can be set), a voter sends `renew` with a fresh
+    16-byte nonce on `/ahto/<network>/lease/1.0.0`. It retries every L/16 after a failure.
+  - The leader runs a `Barrier`, then signs, with its Ed25519 node key, `ahto-lse`, the
+    version, the epoch, the seq, the head at that seq, the nonce and the network.
+  - The request and the answer are each one frame from `frame.go`. The answer is checked
+    as received: the fields are read in place and the signature is verified over the
+    received bytes, with nothing re-encoded.
+  - A voter takes an answer only for its own nonce, its network and epoch, and a head it
+    has itself applied at that seq. The seq must not be behind one it took before. A
+    leader that is the voter answers itself without a stream.
+  - The lease lasts until L after the nonce was sent, on the node's own clock.
+  - `Leased()` is one atomic load and a clock read, with no lock.
+  - A lease starts empty, so none survives a restart.
+- `src/p2p/authority/clock*.go` holds `Boottime`:
+  - On Linux it reads `CLOCK_BOOTTIME`. On Darwin it reads `CLOCK_MONOTONIC`, which is
+    `mach_continuous_time` and keeps counting through sleep. Go's own monotonic clock
+    stops during sleep.
+  - A failed read returns the end of time, so no lease holds.
+  - The lease takes its clock as a function, so a test can jump it.
+- `LogV2.HeadAt(n)` returns the head after the first n entries. The leader signs it, and
+  the voter compares it with its own.
+- Tests run on real libp2p hosts over TCP on loopback, with no mocks. They use L = 2 s and
+  150 ms Raft timeouts. All pass with `-count=3` and with `-race`.
+  - **Three nodes** elect a leader and commit, and every node applies the same log. A
+    group of one commits too.
+  - **Failover**: the leader is killed. For 1.5 L afterwards, every survivor keeps its
+    lease, and a new leader is up after 399 ms, within L/2 = 1 s.
+  - **Partition**: the leader is cut off from both others through the peer lists. It
+    cannot commit. The other two elect a leader and commit. L after the cut, the old
+    leader holds no lease and the other two still do.
+  - **Woken laptop**: a node's clock jumps L + 1 s. It holds no lease at once, and holds
+    one again after its next renewal.
+  - **Non-voter**: a peer the gater admits but that is not a voter gets a reset on both
+    the authority protocol and the lease protocol. A voter's stream stays open.
+  - **Forged or replayed answer**: an answer is refused if a byte is flipped, if another
+    key signed it, if it is replayed against a fresh nonce, if it names another network
+    or epoch, or if it is short. An answer the leader really signed is also refused if
+    its head is not this node's head at that seq, or if its seq is behind one already
+    taken.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkVerifyAnswer`: one lease answer checked | 35.2–50.1 µs/op | 0 B/op | 0/op |
+| `BenchmarkCommit3`: one entry committed by 3 voters on loopback | 11.3–12.4 ms/op | 22–34 KB/op | 287–297/op |
+| A group of one (measured once, not kept as a benchmark) | 3.76–3.82 ms/op | 2.1 KB/op | 27/op |
+
+- `VerifyAnswer` allocates nothing, the Ed25519 verify included. It runs while the
+  benchmark's own group keeps electing and renewing, so the time is noisy.
+- The commit time is mostly `fsync`. Go's `File.Sync` on Darwin is `F_FULLFSYNC`, and the
+  c1 store syncs every batch. A group of one is 3.8 ms on the same disk. The 3-voter
+  `Apply` is sequential, so it waits for the leader's sync and a follower's sync in turn.
+
+Known costs, accepted:
+- Each renewal is a `Barrier`, which is one Raft log entry. With n voters, that is n
+  entries every L/2.
+- The voter waits for its own apply by polling `HeadAt` every millisecond, for up to L/4.
+- The epoch is 0 until there are epoch certificates.
+- The lease is not yet clipped to the certificate's not_after.
+- The lease runs on its own protocol beside Raft's. That keeps Raft's transport
+  unchanged.
+- `Boottime` is defined for Linux and Darwin only, the two platforms that are built.
+
+Duplicates found and left for a follow-up:
+- `Protocol` and `LeaseProtocol` repeat the `"/ahto/" + id + ...` shape of
+  `p2p.MembersProtocol`. One helper for the protocol IDs would serve all three.
+- The test cluster setup in `transport_test.go` repeats `testSettings`, `keyFor` and
+  `start` from `src/p2p/p2p_test.go`. They live in another package's tests, so they cannot
+  be shared without an exported test helper.
+- `LogV2.Head()` is `HeadAt(Len())`.
+- From c1, still open: the temp-file writers that bypass `adapters.AtomicFile`, and Raft's
+  `FileSnapshotStore`.
+
+Next chunk:
+- Epoch certificates, the voter set taken from them, and the lease clipped to their
+  not_after.
+- The `serve_last_verified` outage policy.
+- Authority status in `WatchStatus`.
+- ~~The failover time with Raft's default timeouts is measured in chunk e.~~ Done in chunk e:
+  elected in 1.86–2.68 s, every survivor leased throughout (`TestLeaseFailoverDefaults`).
+
+## Built: chunk c3 (2026-11-26)
+
+On branch `raft-c3`, stacked on chunk c2 (992f7ab). Five commits built it:
+"feat(p2p): epoch certificates signed by k of n guardians from genesis" (7f8003b),
+"feat(authority): sign an entry into the log through the group" (afcf2f4),
+"feat(authority): the voter set and lease epoch from the current certificate" (d6b727f),
+"feat(authority): guardians co-sign one certificate body per epoch" (61d85ab) and
+"docs(rfc): RFC 0014 built: chunk c3" (67da8a9). The review fixes follow in
+"Review fixes" below. No new dependency.
+
+- `src/p2p/epoch.go` is the epoch certificate:
+  - The layout is `ahto-epc`, version, epoch, not_after (unix seconds), the network, n
+    Ed25519 group keys, a 32-bit signer bitmap, and one signature per set bit in bit order.
+  - `ParseCert` reads the fields in place. `VerifyCert` checks the network, that at least
+    k bits are set, that no bit names a guardian past n, that nothing trails, and every
+    signature over the body exactly as received. Nothing is re-encoded.
+  - Bit i is guardian i of the genesis, so one guardian cannot count twice.
+  - The genesis now carries the guardians' keys (field 1) and k (its argument). The c2
+    genesis without them is refused.
+  - `Cert.Next` is the renewal body: epoch + 1, the same network and keys, not_after =
+    now + T. T is 24 h by default; a T past 7 days is refused.
+  - `Cert.Holds(id)` compares a peer ID with the group keys without decoding it.
+- A certificate enters the log as a `KindEpoch` entry. It is applied only when it verifies
+  against the genesis guardians, is exactly the next epoch, is proposed by one of the
+  keys it names, and its not_after is after the entry's own time and no further than
+  7 days + ε past it. The bounds use the entry's time, so every replay decides alike. A
+  restore rebuilds it.
+- `Group.Add` signs a draft against the current head and applies it through Raft, so a
+  node can propose a certificate.
+- The voter set is the current certificate, read through the log's snapshot pointer, for
+  both the authority and the lease protocol. Before the first certificate it is the
+  bootstrap list. `Voters(ids...)` is deleted; `Listen` takes the log and the bootstrap
+  IDs.
+- The lease:
+  - A lease answer carries the leader's certificate epoch, and a voter takes only its own.
+  - Each lease keeps the epoch and the leader it was taken under (review fixes below).
+  - `Leased()` is the c2 check plus `wall clock + ε < not_after` of the current
+    certificate, with ε = 5 min.
+- Clocks: the lease term still runs on the suspend-aware monotonic clock. not_after is
+  an absolute time that every node has to agree on, so only the wall clock can compare
+  against it. Adding ε means a node whose clock is up to ε slow still stops by the true
+  not_after; a fast node stops up to ε early. Both reads are lock-free, and the check
+  allocates nothing.
+- `src/p2p/authority/guardian.go` is the guardian:
+  - `Sign(body, now)` reads the fields from the tagged body and signs the body it encodes
+    from them. It never signs a digest or bytes it cannot read.
+  - It refuses another network, epoch 0, and a not_after already past or further than
+    7 days + ε.
+  - The first body for an epoch is locked in the file `epoch-<n>`, created exclusively
+    through `adapters.WriteOnce` before the signature leaves. The same body signs again.
+  - A different body for the same epoch is saved as `epoch-<n>.conflict-<hash prefix>`
+    and refused with `ErrConflict`, also after a restart. The lock file and the conflict
+    files together are the proof.
+  - Chunk c4 (below) serves `Sign` to the group's voters over libp2p.
+
+Tests, all on real libp2p hosts as in c2, all pass with `-count=3` and `-race -count=2`:
+- k of n verifies. Refused: k − 1 signatures, a forged signature, a duplicate signer, a
+  bit past n, the wrong network, a trailing byte, no signers, and every truncation.
+- A `KindEpoch` entry is refused for epoch 2 first, from a key outside the group, from the
+  CA, already past not_after, past T max, or with 2 of 4 guardians; epoch 1 again is
+  refused once installed.
+- A guardian refuses a second body for an epoch, keeps it as proof, and still refuses it
+  after a restart, while the first signs again.
+- A bootstrap voter that the certificate leaves out gets a reset on both protocols; a
+  member it names does not.
+- A lease answer from before a new epoch is refused; a fresh one is taken.
+- With not_after inside ε, every node of a 3-node group stops holding a lease within
+  2 L, while the leader still answers.
+- Renewing a 3-node group to epoch 2, signed by three guardians from the current body,
+  keeps every lease held for 1.5 L, and every lease then carries the new not_after.
+- A group of one installs a certificate and leases under it. The c2 tests pass.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkVerifyCert`: 3 of 4 guardian signatures | 81.3–82.4 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds`: a peer ID against 3 keys | 3.0–4.2 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter`: the layer's voter check | 5.6–8.5 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased`: monotonic term and wall clock | 83–166 ns/op | 0 B/op | 0/op |
+
+`Leased` is two clock reads; it runs while the benchmark's group keeps renewing, so the
+time is noisy.
+
+Known costs and risks, accepted:
+- At epoch 0 the bootstrap voters hold leases with no not_after.
+- A certificate must fit a log field (1024 bytes): 22 group keys with 4 guardian
+  signatures, 24 with 3.
+- `Group.Add` signs and then applies. Two proposals at once can meet a moved head; the
+  loser gets `ErrGap` or `ErrBadEntry` and signs again.
+- During a renewal, an answer from the other epoch is refused and costs one L/16 retry.
+- The answer's epoch and seq are not read in one atomic step. A race costs a retry.
+- A differing `KindEpoch` entry at the same position is reported as `ErrBadEntry`, not
+  `ErrFork`.
+
+Three risks of this list were fixed in chunk c4: raft's configuration now follows the
+certificate, an entry's time is bounded, and a renewal body is a function of the current
+certificate.
+
+### Review fixes (2026-11-26)
+
+Eight commits after review:
+- "fix(p2p): a genesis needs a guardian quorum of 2k > n and distinct keys" (d848d2b).
+  Two quorums of k share a guardian only when 2k > n, so a genesis with k <= n/2 or one
+  guardian key twice is refused.
+- "fix(authority): a guardian locks an epoch exclusively and keeps every conflict"
+  (5b14efa). The lock is created through a hard link of the synced temporary file
+  (`adapters.WriteOnce`), which fails when the name exists, so two guardian processes on
+  one directory cannot both lock an epoch. Each refused body is kept as
+  `epoch-<n>.conflict-<hash prefix>`.
+- "fix(authority): a certificate that removes a voter cuts its authority streams"
+  (33c1e40). Each lease round resets the streams of peers the certificate no longer
+  names, and `Dial` refuses a non-voter.
+- "fix(authority): a lease holds only under its epoch, its leader and this node"
+  (3bd4f6f) and "style(authority): gofmt the lease fields" (5393311). A lease is one
+  atomic grant: term end, epoch and leader. `Leased` holds while the certificate is that
+  epoch or the next (so a renewal keeps leases) and names both the leader and this node.
+  A renewal refuses a leader the certificate does not name.
+- "refactor(p2p): one not_after window and one peer ID key reader" (22c9207).
+  `Cert.Fresh` is the window the guardian signs and the log installs; `p2p.IDKey` reads
+  the key in a peer ID for `Holds` and the lease renewal.
+- "refactor(authority): split the commit of a sealed entry out of Group.Add" (ad5a1d0)
+  and "test(authority): commits survive a leader change and lease tests run on the clock
+  seam" (a13ca51). The tests failed under load with "leadership lost while committing
+  log". They now follow the new leader and resend: a frame is a no-op when already there,
+  and a certificate is proposed again only if the new leader, after a barrier, lacks it.
+  The woken laptop test renews by hand, and the partition test waits on the member's own
+  clock instead of a sleep. Four parallel `-race` processes ran 96 of these runs clean.
+  At ten, elections themselves miss the 5 s bound, also at cluster start.
+
+Benchmarks after the fixes: `VerifyCert` 81.2–81.4 µs, `CertHolds` 2.9 ns, `Voter`
+6.0 ns, `Leased` 73–74 ns; all 0 B and 0 allocations.
+
+Duplicates folded: the test cert helper builds on `certBody`; the not_after window
+(`Cert.Fresh`); the peer ID key reader (`p2p.IDKey`). Left: `testGuardians` exists in both
+the `p2p` and the `authority` test packages, which cannot share test code; `testBody` and
+`certBody`, and the inline signing in the `authority` test `cert` beside `cosign`, for
+the same reason.
+
+### Built: chunk c4 (2026-11-26)
+
+Four commits on top of c3:
+- "fix(p2p): a renewal body is a function of the current certificate" (09e7816).
+  `Cert.Next(t)` is the next epoch, the same network and keys, ending t (24 h when 0) after
+  the current not_after. It reads no clock, so a retried renewal is the same bytes and a
+  guardian that locked them signs again. The c3 plan to persist one body per epoch is not
+  needed. A group change is a new body through `NewCert` with the new keys.
+- "fix(p2p): an entry's time is no earlier than the previous entry's" (b58d17c). The log
+  refuses an entry dated before the last taken one, so a backdated entry can no longer
+  commit a certificate that expired before the log's time. `Group.Add` refuses a time past
+  now + ε; the apply cannot read a clock and stay deterministic, so only the proposer
+  checks the upper bound. `Seal` dates an entry max(now, last), so one dated slightly ahead
+  does not block the next.
+- "feat(authority): guardians co-sign a renewal over libp2p" (3c95b49).
+  `src/p2p/authority/cosign.go`, protocol `/ahto/<network>/cosign`, one round per stream,
+  each message one frame:
+  - Request: `u8 version | certificate body`, at most 1025 bytes. Answer: `u8 status |
+    [64] signature` when the status is 0; statuses 1–5 are `ErrConflict`, `ErrNetwork`,
+    `ErrWindow`, `p2p.ErrCert` and `ErrRenewal`; 6 is a guardian that failed.
+  - `Guardian.Serve(layer)` answers only the voters of the layer's group (`Layer.voter`,
+    the one voter check) and resets every other stream, so a non-voter learns nothing.
+    Every stream has a 5 s deadline.
+  - Over this protocol a guardian signs only `Next(0)` of the certificate its own node has
+    installed, byte for byte, and refuses anything else with `ErrRenewal` before it takes
+    the epoch lock. Review fix: without it, one voter could get k guardians to sign a
+    certificate naming a group of its own keys, and could lock an epoch with a body no
+    other voter proposes. A group change or another lifetime is signed by each
+    guardian's owner through `Guardian.Sign`, never automatically (`TestCosign`: fails
+    without the check, a one-key group is signed).
+  - `Layer.Cosign(body, guardians, timeout)` asks every guardian at once under one
+    deadline, verifies each signature against the genesis key (`Snapshot.Guardians`) and
+    assembles the certificate with `SignedCert` as soon as k verify.
+  - Parsing the request and the answer is a slice of the frame (`BenchmarkCosignParse`).
+- "feat(authority): raft's configuration follows the certificate" (897e2d6). Once per
+  heartbeat timeout the leader reads raft's committed configuration and makes one change
+  toward the installed certificate's group: it adds the first key raft lacks, else removes
+  the first server the certificate does not name. Adding first keeps the quorum's size
+  during a swap. Each step reads the configuration again, so it is idempotent and resumes
+  after a failover. `Open` with no voters joins when the leader adds it instead of
+  bootstrapping. `p2p.KeyID` is the inverse of `p2p.IDKey`.
+
+Tests, on real libp2p hosts, each failing before its change:
+- `TestCertNext` and `TestRenewalKeepsLeases`: a retried renewal is the same body, and
+  every guardian that locked it signs again.
+- `TestEpochEntry`: an epoch entry dated an hour back, whose certificate expired before
+  the previous entry's time, is refused. `TestGroupAddCert`: an entry past now + ε is
+  refused, and one dated a minute ahead does not block the next.
+- `TestCosign`: the leader of a 5-voter group collects 3 of 4 signatures with one
+  guardian's node killed, a retry is signed again, the certificate verifies and installs;
+  a second body for the same epoch comes back as `ErrConflict` through the RPC; the same
+  client code on a node outside the voter set gets its stream reset and no signature
+  (with the voter check removed it gets one).
+- `TestCertConfig`: a 3-node group renewed to a certificate that drops one voter and adds a
+  new node ends with raft's configuration equal to the certificate's group.
+
+Benchmarks, Apple M4 Pro, 3 runs each, before (c3 review fixes) and after:
+
+| Benchmark | Before | After | Memory | Allocations |
+|---|---|---|---|---|
+| `BenchmarkVerifyCert` | 80.9 µs/op | 81.2–81.6 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds` | 2.90 ns/op | 2.93–2.95 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter` | 6.1 ns/op | 6.5–7.2 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased` | 72 ns/op | 77–123 ns/op | 0 B/op | 0/op |
+| `BenchmarkCosignParse` (new) | | 1.8–2.6 ns/op | 0 B/op | 0/op |
+
+`Voter` and `Leased` run beside a live group; their spread is that group's background
+work, not the check.
+
+Known costs and risks, accepted:
+- A certificate that expired before it was renewed cannot be renewed with `Next`: the
+  body would end in the past. Recovery is a new body through `NewCert` signed by k
+  guardians, which is the same act as a group change.
+- An entry dated ahead within ε moves the log's time forward; every later entry carries at
+  least that time.
+- libp2p refuses a stream to its own host, so a guardian on the proposer's own node is not
+  asked; the proposer needs k guardians on other nodes. Signing in process is a later
+  change. Superseded in c5: `Cosign` asks the guardian in its own process in place.
+- A guardian serves only on a node that runs the group's layer, because it checks voters
+  against the log. A guardian on a phone or a node outside the group needs the log
+  replicated to it or a voter list pushed to it. Partly superseded in c5: the leader reaches
+  a guardian outside the group, which still needs a copy of the log.
+- The leader reconciles one change per heartbeat timeout; a swap of m keys takes about
+  2m timeouts. Adding a node that cannot be reached to a group of one or two stalls the
+  change until raft steps the leader down.
+- Nothing yet calls `Cosign` on a schedule: the leader does not renew on its own before
+  not_after. Superseded in c5.
+- An `epoch-<n>` lock stays on the guardian's disk after epoch n + 1 installs. It is
+  harmless: every epoch has its own file, and a guardian signs only epochs it is asked.
+
+Duplicates: none new. Left as in c3: `testGuardians` in both test packages, `testBody`
+and `certBody`, and the inline signing in the `authority` test `cert` beside the guardian.
+The test cluster's per-member start is now one `member.open`, shared with the joining
+node.
+
+Next chunk:
+- The leader renews before not_after on its own: `Next`, `Cosign`, `Group.Add`.
+- A guardian in the proposer's process, and guardians outside the group.
+- The `serve_last_verified` outage policy and authority status in `WatchStatus`.
+
+## Built: chunk c5 (2026-11-26)
+
+Four commits on top of c4:
+- "fix(authority): closing a group or a lease twice does nothing" (e210639).
+  `Group.Close` and `Lease.Close` panicked on a second call, and a group closed its store
+  twice. Each now shuts down once.
+- "feat(p2p): the outage policy is a field of the policy entry" (fd89c3c). A policy entry
+  carries F1, one byte of outage minutes: 0 is `fail_closed`, 1 to 60 is
+  `serve_last_verified` for that many minutes (`p2p.MaxOutage`). A larger value or a missing
+  byte is refused. `Snapshot.Outage()` reads it; no policy and no snapshot are
+  `fail_closed`. The default of 15 minutes belongs to `SetNetworkPolicy` (chunk d); the
+  entry always names its minutes. Log v2 is not on main, so the format changes in place.
+- "feat(authority): serve the last verified log for the outage policy's minutes"
+  (381b02e).
+  - `Lease.Serving()` holds while the node is leased and, under `serve_last_verified`, for
+    the policy's minutes past the end of its last lease. It keeps every check of
+    `Leased()`, so nothing is served past not_after less ε. Both are one lock-free
+    predicate on the Boottime clock.
+  - `Lease.Status()` returns a `Status`: the state (`leased`, `reconnecting`,
+    `serving_last_verified`, `off`), the lease end, the last verified time, the serve-until
+    time, the epoch, not_after, the log head and the outage policy.
+- "feat(authority): the leader renews the certificate before not_after on its own"
+  (3dcdf8c).
+  - On each tick of `Group.run`, the leader renews once now + ε reaches not_after − T/2.
+    It builds `Cert.Next(0)`, collects k guardian signatures through `Cosign`, and adds the
+    epoch entry with `Group.Add`, signed by its node key. A failure retries on the next
+    tick with the same body, which every guardian that locked it signs again.
+  - `Group.Renew(layer, guardian)` turns it on. The guardian is the one in this process,
+    or nil.
+  - `Cosign` takes that guardian and asks it in place, because libp2p opens no stream to
+    its own host. It goes through the same checks as `Serve`: the renewal check and
+    `Guardian.Sign` are now one `Guardian.renew`. Every answer, local or remote, goes
+    through the same verification.
+  - A guardian outside the group is reached at the peer of its key (`p2p.KeyID`).
+
+Decisions:
+- The status is a Go struct now. The RPCs that carry it, `GetAuthorityStatus` and the
+  authority status in `WatchStatus`, come with `IdentityService` in chunk d. There is no
+  proto change in c5.
+- The renewal runs in `Group.run`, the loop that already follows the certificate, not in
+  `Lease.run`. Only the leader proposes, and `Group.run` already knows when it leads. No
+  new goroutine.
+- A local guardian is a parameter of `Cosign`, not a second code path. A switch picks
+  in place or over a stream.
+
+Tests, on real libp2p hosts, each failing before its change, each passing 20 runs in a row:
+- `TestCloseTwice`: a second `Close` of a lease and a group returns at once (panicked
+  before).
+- `TestPolicyOutage`: F1 sets the outage minutes; 61, 255, a missing byte and two bytes are
+  refused and leave the policy as it was; no policy and no snapshot are `fail_closed`.
+- `TestLeaseServing`: past the lease term, `fail_closed` stops serving and reports
+  `reconnecting`. `serve_last_verified` for 1 minute goes on serving and reports
+  `serving_last_verified` until the minute ends, then stops. The status fields match the
+  log.
+- `TestLeaderRenews`: 3 voters and one node outside the group; 3 guardians with k = 2,
+  on the leader's node, one other voter and the outside node. The certificate is due at
+  once. While only the leader's own guardian answers, the leader tries (a guardian locks
+  epoch 2) and gets no certificate. Once the outside guardian serves, epoch 2 installs on
+  every voter with not_after 24 h later, signed in process by the leader's guardian and
+  over a stream by the outside one. Renewal then stops: no
+  guardian locks epoch 3. It fails without the hook in `Group.run`, and fails without the
+  in-process guardian.
+
+Benchmarks, Apple M4 Pro, 3 runs each, before (c4) and after:
+
+| Benchmark | Before | After | Memory | Allocations |
+|---|---|---|---|---|
+| `BenchmarkVerifyCert` | 81.2–81.6 µs/op | 80.7–107.5 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds` | 2.93–2.95 ns/op | 2.94–4.77 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter` | 6.5–7.2 ns/op | 6.2–6.8 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased/Leased` | 77–123 ns/op | 73–95 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased/Serving` (new) | | 73–96 ns/op | 0 B/op | 0/op |
+| `BenchmarkCosignParse` | 1.8–2.6 ns/op | 1.8–1.9 ns/op | 0 B/op | 0/op |
+
+c5 does not change `VerifyCert` or `CertHolds`. The high end of each is the first run,
+which shared the machine with other builds; the other two runs match c4. `Serving` costs
+what `Leased` costs.
+
+Known costs and risks, accepted:
+- Nothing replicates the log to a guardian outside the group. It needs a copy to check
+  the renewal against; the test restores one by hand.
+- The renewal runs inside `Group.run`. A slow round, up to 5 s for `Cosign` and 5 s for
+  the entry, delays the next configuration step by as much. Both are once a day.
+- A certificate that expired before it was renewed still cannot be renewed with `Next`
+  (as in c4).
+- Renewal runs only after `Group.Renew`. No production code opens a group yet, so the
+  wiring comes with it.
+- While renewal is due, each tick builds a slice of guardian peers. It is not a hot path.
+- A guardian signs in process only when its own node leads. To sign for another leader it
+  must also `Serve`.
+- Under `serve_last_verified`, a revoke made during an outage waits for the lease to
+  return, as designed. The status says `serving_last_verified` so the UI can show it.
+
+Duplicates:
+- Folded: the renewal check and `Guardian.Sign` into `Guardian.renew`; the test
+  `nodeKey` into `hostKey`; the test `cert` into `certBy`, which takes the signers;
+  `frames` and `genesis` take the guardian keys and threshold; `install`'s wait into
+  `installed`.
+- Left: `testGuardians` in both test packages, and `testBody` beside `certBody` (as in
+  c4). The lease holds the node key as a libp2p key for signing lease requests, and the
+  renewer holds the same key as an Ed25519 key for signing log entries. They are two views
+  of one key for two signers.
+
+Next chunk:
+- Log sync to nodes outside the group, so an outside guardian and a phone verify against
+  the current log.
+- `IdentityService` (chunk d), with `GetAuthorityStatus` and the authority status in
+  `WatchStatus`, read from `Lease.Status`.
+- The production wiring: open the group, call `Group.Renew` with the node's guardian, and
+  gate remote calls on `Lease.Serving`.
+
+## Built: chunk d1 (2026-11-27)
+
+On branch `raft-d`, on top of c5 (cd55a02). Chunk d is split in two: d1 is device-key
+sign-in, sessions, default deny and the authority status; d2 is passkeys and the rest.
+Ten commits:
+- "feat(p2p): a grant names a resource glob" (e8f9405). A grant entry carries a glob after
+  its roles: empty is network-wide, anything else holds only for the resources it matches.
+  An ungrant takes back only what that glob was given. `Snapshot.Credential` returns the
+  network-wide roles and the scoped ones beside them.
+- "feat(identity): a file-backed session store" (5ba1edd). The new package
+  `src/identity`. A session is the SHA-256 of a 32-byte secret, the person, the credential
+  it signed in with, the client, and when it was made and last used. The store is a
+  copy-on-write map behind an atomic pointer: a lookup takes no lock. It is written whole
+  with `adapters.WriteAtomic` on a sign-in or a revoke, and last use is written at most once
+  a day. Thirty idle days end a session (the personal profile), or the log's idle value.
+- "feat(identity): device-key sign-in with a stateless nonce" (722f712).
+  `CreateSignInChallenge` returns 32 bytes: 8 random, the expiry, and 16 bytes of an HMAC
+  over the network fingerprint, the caller's origin, the random part and the expiry, keyed
+  by a node secret. Nothing is stored until it is used.
+  `VerifySignIn` checks the HMAC, five minutes, the origin, a signature by a live
+  credential over `ahto/signin/v1`, the fingerprint, the nonce and the origin, then spends
+  the nonce once and opens the session. The gateway alone puts the secret in the response.
+  With a session present, only that session's person may sign in again. Passkeys and the
+  one-time code answer `Unimplemented`.
+- "feat(identity): session RPCs" (8012a4d). `GetSession`, `ListSessions` (paged per ADR
+  0004), `RevokeSession` and `SignOut`. An ended session is gone for every later call.
+- "refactor: one paging package for source and identity" (0f8361e). The page helper moved
+  from `src/source/page.go` to `src/internal/paging`, so both services page with one rule.
+- "feat(protocol): the gateway hands each call's principal to an authorizer" (764c868).
+  `Invoke` builds a `Caller`: the SHA-256 of the session secret from the
+  `ahto-session` header, else the `ahto_session` cookie, and whether the call came over
+  loopback. It hands the caller, the method and the request to `Options.Authorize` before
+  the backend sees the call. A refusal never reaches the backend. The secret a sign-in sets
+  goes out as an `HttpOnly`, `SameSite=Strict`, `Path=/` cookie (`Secure` over TLS). Sign-out
+  clears it. The MCP read-only hint is now `protocol.ReadOnly`, the one test of a read.
+- "feat(identity): default-deny authorization of every gateway call" (637f305).
+  `identity.Service.Authorize` is that authorizer:
+  - With identity off (no v2 log), every call passes and the gateway's loopback rule stays.
+  - A remote call needs `Lease.Serving()`, else `Unavailable`. A loopback call never waits
+    on the lease.
+  - Without a session only `CreateSignInChallenge`, `VerifySignIn` and `AcceptInvite`
+    pass. With `public: true` the public reads pass too, but never `IdentityService`.
+  - A session whose credential the log revoked ends at once.
+  - `GetSession` and `SignOut` need only the session.
+  - Roles are the grant's network-wide roles, plus each scoped grant whose glob matches the
+    request's `repo` (`Policy.Allows`). Admin may call everything. Member may call every
+    read, and in `IdentityService` only its own: no other person's id, only its own
+    sessions to revoke, and `AddCredential`. Everything else is `PermissionDenied`.
+- "feat(identity): the authority status in GetAuthorityStatus and WatchStatus" (878b579).
+  `GetAuthorityStatus` answers from `Lease.Status()`: `OFF` without a v2 log,
+  `RECONNECTING` before the first lease, else the lease state, its times to the second, the
+  epoch, the certificate's end, the log head and the outage mode.
+  `base.v1.WatchStatusResponse` gains `authority`, the same message, and the status is sent
+  again when it changes. `protocol.Options.Authority` wires it in. `mise run proto`
+  regenerated `src/pb`; `ui/` is unchanged.
+- "fix: lint findings of chunk d1" (a74001a). The gateway session test reads and closes
+  each reply in one helper; the two gosec findings are suppressed at their lines with the
+  reason (see Known costs and risks).
+- "fix(identity): the challenge key lives for one boot". The HMAC key was a file written
+  once while spent nonces lived only in memory, so a restart within five minutes accepted
+  a captured sign-in again. The key is now 32 random bytes made when the service starts,
+  never on disk: a restart voids every open challenge and every spent one with it, and a
+  client asks again. `signin.key` is gone.
+
+Decisions:
+- The sign-in nonce is stateless: an HMAC under a node secret, not a table of open
+  challenges. Anyone may ask for one without filling memory; only a used nonce is kept,
+  until it expires. The secret lives for one boot, so the spent set in memory is
+  complete: no challenge outlives the memory that records its use.
+- The node keeps the hash of a session secret, never the secret. A copied session file
+  signs nobody in.
+- Authorization is one function the gateway calls with the caller, not a middleware per
+  transport. REST, gRPC-Web, WebSocket and MCP all pass through `Invoke`.
+- A scoped grant reads the request's `repo` field, the one resource name the read RPCs share.
+  No registry of resource fields until a second one exists.
+- Roles are two bits, admin and member, as the method table names them.
+
+Tests, each failing before its change, the new ones passing 20 runs in a row under `-race`:
+- `TestScopedGrant`: an empty glob is network-wide, `acme/*` holds only for what it
+  matches, and an ungrant of one glob leaves the others.
+- `TestStoreSurvivesRestart`, `TestStoreIdleEnds`, `TestStoreTouchOncePerDay`,
+  `TestStoreOfNewestFirst`: a session outlives the node; 30 idle days end it and a day less
+  does not; calls within a day do not write the file; a person's sessions list newest first.
+- `TestSignIn`: a device key signs a challenge in, the node keeps only the hash, and the
+  challenge works once. `TestSignInRefused`: another origin, a key from another network,
+  a changed nonce byte and an expired challenge are each refused, and none of them spends
+  the challenge. `TestChallengeLivesOneBoot`: after a restart on the same folder, a
+  challenge left open is refused, a sign-in's exact answer replayed is refused, and a fresh
+  challenge signs in.
+  `TestReauthSamePersonOnly`: with a session, another person's key is refused.
+  `TestSignInNotServed`: passkeys and codes answer `Unimplemented`; a node without a log
+  refuses sign-in.
+- `TestSessionRPCs`: a person reads, lists, revokes and signs out of their sessions.
+- `TestAuthorizeCaller`: the authorizer sees the session from the header first, else the
+  cookie, hashed, and loopback; a refusal never reaches the backend.
+- `TestAuthorize`, one row per rule: anonymous and unknown sessions; member reads, its own
+  and another's sessions and credentials; revoke of its own and another's session;
+  `AdmitWorkload` refused; sign-out; admin; a grant without a role; a scoped glob matching
+  and not matching the request's repo; public mode; the lease off for a remote caller while
+  loopback passes; a revoked credential ending its session; 31 idle days; identity off.
+- `TestGatewaySession`, over REST: challenge, sign-in, the cookie's flags, a call with it,
+  401 without it, sign-out clearing it and the old cookie refused.
+- `TestAuthorityStatus`: the full mapping over the wire, a leased `fail_closed` node, and
+  `OFF` with identity off. `TestWatchStatus` now also sees the authority in the first
+  message and a new message when the lease turns to `RECONNECTING`.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkAuthorize` (a member's read: session, grant, roles) | 28.5–32.8 ns/op | 0 B/op | 0/op |
+| `BenchmarkSessionGet` | 10.2–12.5 ns/op | 0 B/op | 0/op |
+
+The pprof CPU profile of `BenchmarkAuthorize` is map lookups and memory compares
+(`memequal`, the session map, `Snapshot.Credential`); it has no lock and no `mallocgc`.
+The allocation profile shows only the benchmark's setup. The check stays well under the
+100 ns of chunk b.
+
+Known costs and risks, accepted:
+- No production code opens a v2 log or a lease yet, so identity is off in the CLI and the
+  gateway keeps its loopback rule. The wiring comes with the group's.
+- With identity on, a loopback caller without a session gets only sign-in and the public
+  reads until the one-time code of `ahto ui` (d2).
+- A reverse proxy on the same host makes every caller loopback, which skips the lease gate.
+  Run a proxy with identity on only once the gateway reads a trusted forwarded address.
+- MQTT has no caller yet; with identity on it is anonymous.
+- WebSocket and MCP cannot set a cookie after their response has started. They sign in
+  with the header.
+- The cookie lives 400 days (the browser maximum); the node enforces the idle limit.
+- `Origin` is empty for clients that are not browsers; the challenge binds that empty
+  origin.
+- `WatchStatus` sends again each time a lease renews, because the lease end moves.
+- The authority status lists no authority nodes; `Lease.Status` has none yet.
+- The gateway's guard and `FullMethod()` allocate per call, as before d1. The new check
+  does not.
+- `GetAuthorityStatus` needs a session, and a remote caller without a lease gets
+  `Unavailable`, not the status.
+- The session cookie sets `Secure` only over TLS, because a loopback gateway serves plain
+  HTTP. gosec G124 is suppressed at that line with the reason, as is G705 on the
+  event-stream write, which sends protojson, not HTML. Both were flagged once the guard
+  put the caller in the request context; the write itself predates d1.
+- A Windows build of the whole module needs cgo for DuckDB, and the repo builds only
+  linux and darwin. With `CGO_ENABLED=0` for windows/amd64, the 46 packages that do not
+  import DuckDB build, every package d1 touches among them except `src/source`, which
+  imports DuckDB.
+
+Duplicates:
+- Folded: the page helper into `src/internal/paging`; the MCP read-only test into
+  `protocol.ReadOnly`, shared with authorization; the key check in `p2p` into one
+  `VerifyKey`.
+- Left: `settings.go`, `cas`, the syncer, `filelist` and `function` each rename a temp file
+  by hand instead of `adapters.WriteAtomic`. `p2p.writeFile` is unexported, so identity uses
+  `adapters.WriteAtomic` and `adapters.WriteOnce`.
+
+Next chunk (d2):
+- Passkeys: WebAuthn registration and sign-in.
+- The `enterprise` profile: the tap after 1 h idle that keeps the session.
+- The one-time code that `ahto ui` prints for the first browser.
+- The remaining admin RPCs: invites, roles, guardians, the network policy and audit.
+- The production wiring of the log, the lease and `Options.Authority` in the CLI.
+
+## Built: chunk d2 (2026-11-27)
+
+On branch `raft-d2`, on top of d1 (c3110e1). Passkeys and the admin RPCs move to d3, so d2
+is the production wiring, the first browser's code and the enterprise profile. Three
+commits and a lint fix:
+- "feat(cli): wire identity, the authority group and its lease into serve" (874f905). A
+  network with `authority.member: true` makes the node a voter of its authority group:
+  `ahto serve` opens the v2 log, the Raft group over libp2p (`authority.voters`, this node
+  alone by default, read once on an empty folder), the lease and the identity service, all
+  in `authority.dir` (`<id>.authority` by default). The gateway serves `IdentityService`,
+  authorizes every call with it, and `GetAuthorityStatus` reports the lease. `serve` starts
+  P2P before the gateway now, because the gateway needs the node's identity. Without
+  `authority.member` nothing changes: identity is off and the loopback rule is all there
+  is.
+- "feat(identity): the one-time code of ahto ui" (a47eee7). `ahto ui` signs the gateway's
+  challenge with the node key over loopback and prints a code and the address to open. The
+  new open RPC `CreateOneTimeCode` (`POST /v1/identity/signin/code`) mints it for the node's
+  own key only; the `one_time_code` proof of `VerifySignIn` redeems it into a session of
+  that key's person. The code is 40 random bits in base32, in memory only, for five
+  minutes, compared in constant time, never logged. Any redeem spends it, right or wrong,
+  and a new code replaces the last. Minting and redeeming are loopback only, a redeem with
+  a session present is refused, and a gateway with `protocol.allow_remote` mints none. The
+  mint signature is the ordinary sign-in signature and shares its spent-nonce set, so one
+  challenge serves once.
+- "feat(identity): the enterprise session profile" (0ff73d1). The last `KindPolicy` entry
+  names the network's profile (F0, `Snapshot.Profile`). `enterprise` gives a session 24 h
+  from sign-in and 1 h idle; anything else is `personal`, 30 days idle and no absolute end.
+  The log's idle seconds still replace the profile's idle limit. Under `enterprise` a
+  session idle past its limit is kept but stale: `Authorize` refuses its calls with
+  `Unauthenticated`, except `GetSession` (which shows `needs_reauth`) and `SignOut`, until
+  a `VerifySignIn` signed by the very key the session signed in with. That keeps the
+  session id and moves its last use; another key, even the same person's, gets
+  `PermissionDenied`. A reauth never extends the 24 h. Last use is written at most every
+  twelfth of the idle limit: 5 minutes under `enterprise`, a day under `personal`.
+- "fix(cli): close every response body ahto ui and its tests read" (a8003ae). golangci's
+  `bodyclose` and `errcheck` flagged the first two commits: the test helpers handed open
+  responses to their callers, and `postProto` deferred an unchecked `Close`. The helpers
+  now return a reply read whole (which also drops a nil `Request` dereference on a failing
+  recorder reply).
+
+Decisions and why:
+- Same key, not same person, for an enterprise reauth (the brief). A second device of the
+  same person signs in on its own; it does not revive a session another device left idle.
+- A stale session is kept, not ended, so the UI can show "tap to continue" on the same
+  session (`needs_reauth`) and a reauth keeps the id that `ListSessions` shows.
+- `errReauth` and `errNoSession` are both `Unauthenticated`; the UI tells them apart
+  through `GetSession`, which a stale session may still call.
+- The profile is the smallest change to `KindPolicy`: F0 was free and the snapshot already
+  applied the entry. The log does not check the name (a test uses "team"); d3's
+  `SetNetworkPolicy` maps `SessionProfile` to the names and validates them.
+- At boot the store drops sessions with the profile the snapshot has then. If the log has
+  not caught up, that is looser, never stricter, and every call checks the real limits.
+- The one-time code lives in memory only: a restart voids it, which is what a five-minute
+  code wants.
+- The node key, converted once by the new `p2p.Ed25519`, is the only key that mints a
+  code; the authority group's host key uses the same conversion.
+
+Tests, each fails without its change (checked by removing the refusal, the life check, the
+same-key check, the reauth touch and the profile):
+- `TestServeSignIn` (cli): `serve`'s own wiring on a group of one; a remote call without a
+  session is refused, a signed-in one passes, a credential revoke ends the session.
+- `TestUICode` (cli), `TestOneTimeCode`, and `TestAuthorize` rows for a local and a remote
+  mint and redeem.
+- `TestStoreEnterprise`: live at 59 minutes, stale but kept after an hour, a restart keeps
+  the stale one and drops one past its life, a reauth touch revives it, and used every 30
+  minutes it still ends at 24 h.
+- `TestEnterpriseProfile`: the sign-in's `expires_at` and `idle_expires_at`; at 1 h 1 s a
+  call is `Unauthenticated`, `GetSession` shows `needs_reauth`, the person's other key is
+  refused, the same key keeps the session id; at 24 h it ends; a personal policy gives
+  back 30 days idle.
+- `TestPolicyOutage` checks the profile the snapshot keeps.
+
+Benchmarks, Apple M4 Pro, 3 runs each (d1: 28.5–32.8 ns and 10.2–12.5 ns):
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkAuthorize` | 30.4–30.7 ns/op | 0 B/op | 0/op |
+| `BenchmarkSessionGet` | 11.1–11.2 ns/op | 0 B/op | 0/op |
+
+The profile check adds an atomic snapshot read and two compares; the hot path still takes
+no lock and allocates nothing.
+
+Gates, run one after another on the final tree (`mise exec`, Go 1.27.4):
+- `mise run fmt:check`, `mise run vet`: clean.
+- `mise run test` (`go test -race -count=1 -shuffle=on ./...`): exit 0, 38 packages ok.
+- `go test -race -count=20` on the packages d2 touches: `./src/identity/` (25.7 s),
+  `./src/p2p/` (140.6 s) and `./src/protocol/` (26.6 s) ok; `./cli/` with `-timeout 30m`
+  ok (728.7 s; one race run is about 36 s, so twenty pass Go's 10 minute default, which is
+  why a first run without the flag timed out). After the lint fix, the changed cli tests
+  again ×20 under race: ok.
+- `./src/p2p/authority/` under `-race -count=20` is flaky under that load, and on d1 too:
+  d2 saw `TestCertVoterSet` ("reset" from a voter) and `TestCosign` ("epoch 1 not
+  installed"); the d1 head (c3110e1) run the same way failed `TestLeaseWokenLaptop` and
+  `TestLeaseNotAfter` ("no lease"). The two d2 failures pass ×20 under race alone (55.6 s)
+  and the package passes in `mise run test`. d2 changes nothing there but the host key's
+  type (`p2p.Ed25519`). These are multi-node Raft timing tests; a fix is its own item.
+- `mise run lint` (golangci): 0 issues, after a8003ae.
+- `mise run secrets` (gitleaks): no leaks.
+- `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./src/identity/ ./src/p2p/...
+  ./src/protocol/...`: ok.
+
+Known costs and risks, accepted:
+- No production code writes a v2 genesis yet, so `authority.member` opens an empty log with
+  no credentials: the node key must be a credential in the log before `ahto ui` works.
+  Joining and epoch certificates are d3.
+- `authority.voters` is read on first boot only; changing it later does nothing.
+- With identity on, loopback callers need a session too, except the open sign-in methods.
+- The web UI does not read the `#code` fragment yet (no change under `ui/` in d2); the code
+  is typed. The code is case-sensitive.
+- `mcp-tools` does not list the identity tools.
+- Profile names are not validated until d3's `SetNetworkPolicy`.
+
+Duplicates:
+- Folded: the node key to ed25519 conversion into `p2p.Ed25519` (identity and the
+  authority host key); the throttled touch of a lookup and the forced touch of a reauth
+  into one `store.touch`.
+- Left: the identity `protocol.Local` literal is in `cli/settings.go` and the test gateway;
+  the cli test `seed()` mirrors the `src/identity` fixture; `members.PublicCA` takes the raw
+  key for another use; d1's list of hand-written temp-file renames instead of
+  `adapters.WriteAtomic` stands.
+
+Follow-up in d2 (2026-11-27), from the review of the first d2 report:
+- The gateway says who may call, in one place (`protocol.access`): `llms.txt`, the
+  discovery page and the OpenAPI description keep "There is no authentication" with
+  identity off; with it on (`Options.Authorize` set) they say a call needs a session, how
+  to get one (`identity.CreateSignInChallenge`, `identity.VerifySignIn`) and how to send it
+  (the `ahto_session` cookie or the `ahto-session` header), and that MQTT carries none.
+  The OpenAPI document then has `components.securitySchemes` (apiKey in that header and in
+  that cookie) and a top-level `security` that also allows none, for the sign-in calls.
+  `TestDiscoveryAccess` checks off, on, and on in public mode. The public-mode sentence,
+  written twice (`llms.txt` and the page), is now that one function.
+- A non-loopback `protocol.listen` without `protocol.allow_remote` is refused on a member
+  of an authority too: default deny, and `allow_remote` stays the one switch that opens the
+  network, with identity on or off. `TestProtocolSection` checks a plain and a member
+  config; the gateway's `New` validates again after a `--listen` flag.
+- MQTT already takes the gateway's one path: every call goes through `Gateway.Call` and
+  `Invoke`, so `Options.Authorize` sees it with no Caller, as a remote caller without a
+  session. With identity on only the open sign-in calls (and, in public mode, reads) pass;
+  everything else is refused, from loopback MQTT clients too. `TestMQTTAuthorize` proves
+  it (it fails, checked, when `Invoke` skips Authorize for a nil Caller), and
+  `TestAuthorize` has rows for a nil Caller with and without the lease. The comments in
+  `mqtt.go` now say so; no code change. The MQTT test client is one helper (`mqttClient`)
+  instead of two copies.
+- Benchmarks after: `BenchmarkAuthorize` 33.4 ns/op, `BenchmarkSessionGet` 12.0 ns/op,
+  0 B/op and 0 allocs/op each.
+- Left: the comment "There is no sign-in." in the `settings.v1`, `function.v1` and
+  `security.v1` protos (and the code generated from them) is stale with identity on; it
+  changes with their next regeneration.
+
+Next chunks:
+- d4: the admin RPCs for roles, revoking (an open invite too), the network policy (with the
+  profile mapped and validated), the names policy that `display_name` waits for, and the
+  audit reads. Built 2026-11-27, see "Built: chunk d4".
+- d4b: guardians and the quorum: `ListGuardians`, `SetGuardians`,
+  `StartRecoveryRehearsal` and `SignQuorumRequest`. Built 2026-11-27, see "Built: chunk
+  d4b".
+- d5: passkeys, meaning WebAuthn registration and sign-in, and the tap that a stale
+  enterprise session takes. Built 2026-11-27, see "Built: chunk d5".
+- The UI (the `#code` fragment, the reauth prompt, accepting an invite) is its own change
+  under `ui/`.
+
+## Built: chunk d3 (2026-11-27)
+
+Branch `raft-d3`, built on d2 (f02de3c).
+
+**Asked.** A fresh node is set up for identity with no test-only seed:
+- one node founds an authority network;
+- its owner signs in through `ahto ui` with the node's key;
+- the owner invites a second person, who joins and signs in;
+- nothing is set up by hand.
+
+The scope had three parts: a production genesis writer, invites and joining, and checking
+session profile names. Roles, guardians, network policy and audit are d4, passkeys are d5,
+and `ui/` is out of scope.
+
+Four commits:
+
+- **"feat(p2p): refuse a policy entry naming an unknown session profile" (a0463a8).**
+  - Found: any profile name other than `enterprise` was accepted and read as `personal`, so
+    a typo quietly weakened an enterprise network.
+  - Built: a policy entry now names `personal` or `enterprise`, and the log refuses
+    anything else. The names are `p2p` constants that `identity` reads.
+  - Test: `TestPolicyOutage` failed before (`policy [team 15]: <nil>`).
+
+- **"feat(identity): ca init founds the authority network" (dc9c711).**
+  - `authority.Found` is now the one genesis writer. It writes, in the order the log checks
+    them: genesis, delegation, v1 workloads, person, credential, grant, policy, first
+    certificate. The identity fixture and the authority tests found their networks through
+    it, so their two hand-written genesis builders are gone.
+  - `ahto p2p ca init` on an authority member writes the founding log once:
+    - this node is the one guardian (k = 1);
+    - the node key is delegated as admin;
+    - the v1 log's live members become workloads;
+    - the person `owner` has the node key as credential and the admin role;
+    - the policy is `personal`;
+    - epoch 1 is issued for `authority.voters`.
+    A second run changes no byte. A founding signed by another CA is refused.
+  - The group commits the founding log once, as leader, and the node serves its own
+    guardian. A fresh node therefore signs in through `ahto ui` with no seed.
+  - Found: a certificate that lapsed while the group was down could never be renewed. The
+    renewal is the next lifetime after the old end, and that window was already in the
+    past.
+  - Fix: `Cert.Renewal` now gives the next whole lifetime past the old end that is still
+    ahead of now. A retry gets the same bytes, and the leader and the guardian both check
+    it.
+  - Tests, each failing before:
+    - `TestCAInitFounds` (no founding: "the v1 member as a workload");
+    - `TestFoundLapsedRenews` (`not_after outside the signing window`);
+    - `TestCertRenewal`;
+    - `TestUICode` and `TestServeSignIn`, now on a node founded by `ca init`.
+
+- **"feat(identity): invites admit a person with one credential, once" (46e49be).**
+  - Two new log kinds:
+    - `KindInvite` (16) holds the token's SHA-256, the person who made the invite, the role
+      bits and the expiry.
+    - `KindJoin` (17) holds that hash, a new person id and a tagged device key. In one entry
+      it creates the person, binds the credential with the invite's roles and spends the
+      invite.
+  - The snapshot refuses a join on an unknown, used or expired invite, and on a key bound
+    before, even one since revoked. The join entry's hash is the binding's admission, so
+    `KindRevokeCredential` revokes a joined key like any other.
+  - `CreateInvite`:
+    - admin only, through `Authorize`;
+    - the token is 256 bits from `crypto/rand`, base64url, and appears in that answer only;
+    - the default life is 7 days, and the cap is 30.
+  - `ListInvites`: admin only, oldest first, paged.
+  - `AcceptInvite` is open, as sign-in is. It takes:
+    - the token;
+    - a challenge of this node;
+    - a new Ed25519 or P-256 device key, with a signature over `PossessionText` (SHA-256 of
+      "ahto-poc", the fingerprint, the nonce and the tagged key).
+    A sign-in signature cannot stand in for the proof, because sign-in text never starts
+    with that tag. The join is committed through the group with the node's admin key, and
+    the joiner is signed in at once.
+  - `TestServeSignIn` now runs the whole path end to end: `ca init`, owner sign-in, invite,
+    a device joins, signs in again, is revoked, and gets 401.
+  - Tests, each checked to fail before by reverting or mutating its code:
+    - `TestInviteJoin`, in `p2p`: a mutation that never records `UsedBy` let a used invite
+      read as open;
+    - `TestInvite`: the round, refusals and expiry; it did not build without the
+      implementation;
+    - `TestInviteAuthorize`: with the admin rule reverted, it got `<nil>` where it wanted
+      `PermissionDenied`;
+    - `TestInviteNotLogged`: slog and zerolog both go to one buffer; a mutation that logged
+      the token gave "the token is in the logs";
+    - `TestServeSignIn`: without the writer wired in, it got `400 failed_precondition`.
+
+- **"refactor(p2p,identity): one key encoding, one identity Local, the node key written once
+  atomically" (5a131ab).** The duplicates folded:
+  - `members.PublicCA` encoded the key itself. It now goes through `p2p.Ed25519`, so a nil
+    key is an error instead of a panic.
+  - The identity `protocol.Local` literal was written in both `cli/settings.go` and the test
+    gateway. It is now `Service.Local()`.
+  - `LoadKey` wrote the node key with `O_EXCL` and then a plain write, so a second process
+    could read a half-written key. It now writes through `adapters.WriteOnce` (atomic,
+    fsynced, mode 0600).
+  - Test: `TestKey` now starts 16 `LoadKey` calls at once on a missing key and checks
+    `PublicCA(nil)` and a secp256k1 key. Before, it panicked on `PublicCA(nil)`, and in 5
+    of 200 runs a start read a half-written key (`required field ... Type not set`).
+
+**Decided, and why** (the narrowest secure choice where the brief was open):
+- The proto has no USED state, so a used invite shows `STATE_EXPIRED` with
+  `used_by_person_id` set.
+- Unknown, used, expired and malformed tokens all get one `Unauthenticated` message, so the
+  answer reveals nothing about the token.
+- An invite admits a person, not a voter. A join with a transport role is `Unimplemented`,
+  because the guardian's renewal signs only same-key renewals and a voter join changes the
+  group.
+- Invites are signed with the node's key, which is admin on the node that founded the
+  network. Another node answers `FailedPrecondition` (it writes no log) or `Unavailable`
+  (not the leader); there is no leader forwarding yet. A joiner uses the founding node's
+  gateway.
+- `display_name` is not stored until the names policy (d4).
+- An invite cannot be revoked before d4. Until then it lapses with its ttl (30 days at
+  most).
+- A join refuses a key bound before, even a revoked one, so a revoked device never returns
+  through an invite.
+- The token is never logged: only its hash enters the log, and `TestInviteNotLogged` proves
+  it.
+- Inaccuracy found: `Group.Add`'s doc named `ErrGap` for a lost race, but the race returns
+  `ErrFork`. The doc is corrected, and the writer retries both, three times.
+
+**Duplicates found and not folded** (outside this change; each writes a temp file and
+renames it by hand instead of using `adapters.WriteAtomic`):
+- `src/cas/cas.go`
+- `src/settings/settings.go`
+- `src/function/service.go`
+- `src/filelist/filelist.go`
+- `src/syncer/schedule.go`
+- `src/advisory/fetch.go` (two)
+- `src/query/find.go`
+- `cli/cas.go` uses `os.WriteFile`
+
+**Numbers.**
+- Race: `-race -count=20` on `cli`, `identity` and `p2p/...`: every package passed except
+  one run of `TestLeaseFailover` (a new leader after 1.011 s, want within 1 s). That test
+  measures real time and missed under a host load of 16; run alone, `-race -count=40`, it
+  passed every time. d3 does not touch elections: the founding commit runs only when the
+  group has a founding log, which the lease tests never set.
+- Gates, run one after another: `fmt:check`, `vet`, `test` (38 packages), `lint` (0 issues)
+  and `secrets` all pass.
+- Benchmarks, base f02de3c → d3, run interleaved, median of 6 (`-benchmem`, darwin/arm64,
+  host load 16):
+  - `BenchmarkAuthorize`: 30.8 → 31.4 ns/op, 0 B/op and 0 allocs/op;
+  - `BenchmarkSessionGet`: 11.5 → 11.6 ns/op, 0 B/op and 0 allocs/op.
+
+**Left open:**
+- Accepting an invite has no CLI or UI yet; it is the REST and gRPC call only.
+- v1 members admitted after the founding are not carried into the v2 log.
+- If `Save` fails after epoch 1 is locked, the guardian refuses a different epoch-1 body
+  until that file is removed.
+- A locked renewal body blocks the guardian for that epoch.
+- Admin writes made while the network is being founded can fork; callers retry.
+
+## Built: chunk d4 (2026-11-27)
+
+Branch `raft-d4`, built on d3 (a4b6253).
+
+**Asked.** The admin RPCs that d3 left open, all of them written to the log:
+- `GrantRole` and `RevokeRole`, admin only, where the last admin never loses admin;
+- `Revoke` with one target: a person, a credential, a workload or an open invite. A
+  revoked person or credential loses its open sessions on its next call. The reason is
+  kept, short and free of personal data;
+- `GetNetworkPolicy` and `SetNetworkPolicy`, with the profile and the outage minutes
+  checked by the one existing check;
+- the names policy that `display_name` waited for;
+- `ListAuditEvents` and `ExportAuditEvents`, built from the log's entries and admin only.
+
+Guardians and the quorum (`ListGuardians`, `SetGuardians`, `StartRecoveryRehearsal`,
+`SignQuorumRequest`) moved to d4b, built 2026-11-27 (see "Built: chunk d4b"). Passkeys are
+d5. `ui/` is out of scope.
+
+**Found** (read 2026-11-27):
+- Every admin write already goes through `Group.Add`
+  (`src/p2p/authority/group.go:227`), and the snapshot already holds grants, bound keys
+  and invites. The new RPCs only add log kinds and read the snapshot; they need no store.
+- An entry named its signer, which is the node key, not the person who asked. The audit
+  trail could not say who did something.
+- The policy check (a known profile, an outage from 0 to `MaxOutage`) was written inline
+  in the snapshot's apply. `SetNetworkPolicy` needed the same check.
+- `ListInvites` was the only admin-only read, as a name test inside `Authorize`.
+- `AuditEvent` in the proto had no field for a revoke's reason.
+
+Commits (each test failed on the base with the text given, and passes after):
+- **"feat(p2p): entries name their actor and a note, and an open invite can be revoked"
+  (fbc08d0).**
+  - Built: two optional fields on every v2 entry, read by `EntryV2.Actor()` and
+    `EntryV2.Note()` (`src/p2p/logv2.go:117`, `:120`). The actor is the credential key
+    that asked, and the note is at most `MaxNote` (200) bytes. The apply refuses an actor
+    that is not a key, and a longer note (`src/p2p/snapshot.go:326`). Kind 18,
+    `KindRevokeInvite` (`src/p2p/logv2.go:48`), closes an open invite.
+  - Before: `vet: src/p2p/snapshot_test.go:553:44: undefined: KindRevokeInvite`.
+- **"feat(identity): grant and revoke roles through the log" (6c093d9).**
+  - Built: `src/identity/roles.go`. A role maps to a set of bits and back. The principal
+    is a person id, a credential key or a workload's peer id. Revoking admin from the
+    last live admin credential is `FailedPrecondition` (`lastAdmin`, `:62`; moved into
+    the apply by df58970). `Group.Add` now returns the entry it wrote, so an RPC can
+    answer with what was written.
+  - Before: `roles_test.go:36: rpc error: code = Unimplemented desc = method GrantRole
+    not implemented`.
+- **"feat(identity): revoke a person, a credential, a workload or an open invite"
+  (88521c1).**
+  - Built: `src/identity/revoke.go`. The `oneof` target maps to one log kind each. The
+    reason goes into the entry's note after `text(reason, MaxNote)` (`:19`): valid UTF-8
+    with no control characters. A revoked invite reads `STATE_REVOKED`. Sessions end
+    because `Authorize` already reads a live grant from the snapshot on every call
+    (`src/identity/authorize.go:68`). `TestRevoke` proves the next call is
+    `Unauthenticated` and the session is dropped.
+  - Before: `revoke_test.go:39: rpc error: code = Unimplemented desc = method Revoke not
+    implemented`.
+- **"feat(identity): read and set the network policy through the log" (e1a73d3).**
+  - Built: `p2p.CheckPolicy` (`src/p2p/snapshot.go:141`) is the one check, used by the
+    apply and by `SetNetworkPolicy`. Then `src/identity/policy.go`:
+    - Get maps the profile to F0 or F1. The idle and absolute lifetimes come from the
+      same `limits()` the sessions use.
+    - Set: `FAIL_CLOSED` writes 0 minutes. `SERVE_LAST_VERIFIED` writes the given
+      minutes, or 15 when none are given. Minutes without `SERVE_LAST_VERIFIED` are
+      `InvalidArgument`. An unspecified field keeps its value.
+  - Before: `policy_test.go:25: rpc error: code = Unimplemented desc = method
+    GetNetworkPolicy not implemented`.
+- **"feat(identity): a display name is short UTF-8 text with no control characters"
+  (6554de3).**
+  - Built: `AcceptInvite` checks `text(display_name, 64)` before the challenge
+    (`src/identity/invites.go:157`).
+  - Before: `invites_test.go:278: "aaaa…(65)": rpc error: code = Unauthenticated desc =
+    the challenge is not for this network and origin, want InvalidArgument`. The same
+    failure for a name with a newline and for one with U+0085.
+- **"feat(identity): list and export audit events from the membership log" (85753a6).**
+  - Built: `src/identity/audit.go`. Every log entry becomes one event: who (the actor's
+    person and credential, else the signer), what (an action such as `role.grant`,
+    `invite.revoke`, `policy.set`, and a target id), when (the entry's time), the
+    outcome, the entry's sequence number and hash, and the reason.
+    - `List` is newest first and filters on action, person and a `[since, until)` time
+      range. It pages through `src/internal/paging` with the same 50/200 page sizes as
+      `ListInvites`.
+    - `Export` streams the same events oldest first.
+    - `adminRead` (`src/identity/authorize.go:104`) is now the one fixed list of
+      admin-only reads: `ListInvites` and both audit RPCs.
+    - The proto adds `AuditEvent.reason` (field 10).
+  - Before: `audit_test.go:42: rpc error: code = Unimplemented desc = method
+    ListAuditEvents not implemented`; `authorize_test.go:124: member audit: "p1" <nil>;
+    want "" PermissionDenied`, and the same for the export.
+
+- **"fix(p2p): the last admin is kept when an entry applies, not only in the RPC"
+  (df58970).**
+  - Built: `lastAdmin` moved from `src/identity` into the log's state
+    (`src/p2p/snapshot.go`), and the apply calls it for an ungrant, a person revoke and a
+    credential revoke. An entry that would take admin from the last live admin
+    credential is refused with `p2p.ErrLastAdmin` (wrapped in `ErrBadEntry`), and
+    `Service.write` maps it to the same `FailedPrecondition` as before. `RoleAdmin` is
+    now `p2p.RoleAdmin`, bit 0, the one bit the log itself guards. The RPC pre-checks are
+    gone, so there is one check, in one place.
+  - Before: `TestLastAdminAtApply` builds two drafts against the same snapshot (two
+    admins, each revoking the other) and commits both:
+    `roles_test.go:116: got <nil>, want FailedPrecondition`, for both the person revoke
+    and the role revoke.
+- **"fix(p2p): an ungrant takes back only the grant it names" (9ccffca).**
+  - Built: `KindUngrant` names the grant entry by its hash in F1, not a glob and role
+    bits. Each principal keeps its grants by hash (a join keeps its invite's roles the
+    same way), and its roles on a glob are the union of the grants left on that glob. An
+    ungrant of a hash the principal does not hold is refused. `RevokeRole` writes the
+    grant's hash.
+  - Before: `TestRevokeRoleTakesOneGrant` (p2 already a member; grant member, grant
+    admin, revoke the member grant; grant admin again, revoke the first admin grant):
+    `roles_test.go:150: after revoking 8768c707… p2 holds 1, want 3` (the earlier member
+    grant was cleared). With that line relaxed, the admin case fails as well:
+    `roles_test.go:152: after revoking d2dc7afc… p2 holds 0, want 3`. In `p2p`:
+    `snapshot_test.go:173: ungrant "acme/*": <nil>, want ErrBadEntry`.
+
+Every new RPC goes through `Authorize` and has rows in its table: a member is denied on
+the writes and on the audit reads, and an admin passes. `GetNetworkPolicy` is open to
+every signed-in member.
+
+**Decided, and why** (the narrowest secure choice where the brief was open):
+- **Names policy.** A display name is at most 64 bytes of valid UTF-8 with no Unicode
+  control characters (category Cc: C0, DEL and C1, so no newline, tab or NEL).
+  - It is checked and then dropped, not stored. The log is append-only and replicated, so
+    a name written there could never be erased (GDPR Art. 17). Names wait for a store
+    that can forget them.
+  - Format characters (category Cf, for example the bidi override U+202E) are allowed,
+    because joiners and other scripts need them. Every surface that shows a name must
+    isolate it (`<bdi>` or U+2068…U+2069). This is an open item, not a decision.
+  - 64 bytes holds about 21 characters of a three-byte script (Chinese, Japanese,
+    Korean), still a full name.
+- The revoke reason uses the same `text()`, with a limit of 200 bytes, and is kept in the
+  log. Its proto field says it must not carry personal data. The server cannot enforce
+  that, so it caps the length and the characters.
+- Audit events never carry names, invite tokens or request content. An invite is named by
+  its token's hash, which is already its public id. `TestAuditEvents` checks that no event
+  contains the token, its hash in hex, or a person's name.
+- The audit reads are admin only: they show other people's invites and actions. A
+  member's own activity view can come later as a filtered read.
+- d4 writes only network events with `OUTCOME_OK`: a refused call writes nothing to the
+  log. A node's own sign-in, session and denied events (`SCOPE_NODE`) are chunk g, as
+  "Audit (chunk g)" plans.
+- **The last admin is kept at apply, by rejecting the entry.** Raft orders two writes
+  built against the same snapshot, but only the apply sees the state the second one
+  meets. A refused entry is not appended and changes nothing, the rule every other
+  apply check follows, so the second revoke gets `FailedPrecondition`. A no-op entry was
+  the other choice; it would put an entry in the log and the audit that did nothing.
+- **An ungrant names its grant.** Clearing bits by glob also took bits that another
+  grant still gives. Naming the grant's hash makes `RevokeRole` undo exactly one
+  `GrantRole`, and revoking a grant twice is refused. This changes the v2 entry format
+  in place; v2 has not shipped, so no reader exists to break.
+- `names` and `epoch_lifetime` in `SetNetworkPolicy` answer `Unimplemented`. Nothing
+  enforces them yet, and accepting them would look like a setting that works.
+
+**Duplicates folded:**
+- the policy check (snapshot apply and `SetNetworkPolicy`) into `p2p.CheckPolicy`;
+- the text check (revoke reason and display name) into `text()`;
+- the admin-only reads into `adminRead`;
+- `principalID` is the inverse of `principal`, both in `src/identity`;
+- the last-admin check: one `lastAdmin`, in the log's state, called from the apply. The
+  RPC copy is gone.
+
+**Duplicates left:** the founding policy draft (`src/p2p/authority/found.go:80`) builds
+the same `KindPolicy` draft as `SetNetworkPolicy` without a shared constructor. The apply
+checks both with `CheckPolicy`, so nothing is unchecked; a constructor for two callers was
+not worth it.
+
+**Numbers.**
+- Race: `-race -count=10` on `cli`, `identity`, `p2p` and `p2p/authority`: every package
+  passed, `TestLeaseFailover` included (host load 9 to 14).
+- Gates, run one after another: `fmt:check`, `vet`, `test` (38 packages) and `secrets`
+  passed. `lint` found one issue in the new test (`err == io.EOF`, errorlint). It was fixed
+  in that commit, and `lint` then reported 0 issues.
+- Benchmarks, base a4b6253 → d4, run interleaved, median of 6 (`-benchmem`, darwin/arm64,
+  host load 11 to 14):
+  - `BenchmarkAuthorize`: 31.4 → 32.6 ns/op (the fastest runs: 30.9 → 30.5), 0 B/op and
+    0 allocs/op;
+  - `BenchmarkSessionGet`: 11.5 → 11.4 ns/op, 0 B/op and 0 allocs/op.
+- After the two fixes (df58970, 9ccffca), run again in series on 2026-11-27, host load 22
+  to 24:
+  - race, `-race -count=10` on the same four packages: every package passed,
+    `TestLeaseFailover` included;
+  - gates `fmt:check`, `vet`, `test` (38 packages), `lint` (0 issues) and `secrets`: all
+    passed;
+  - benchmarks, base a4b6253 → 9ccffca, interleaved, median of 6: `BenchmarkAuthorize`
+    33.2 → 32.4 ns/op (fastest 30.7 → 30.7), `BenchmarkSessionGet` 12.0 → 12.6 ns/op
+    (fastest 11.2 → 11.2), 0 B/op and 0 allocs/op for both. The apply changed;
+    `Authorize` and the session read did not, and the fastest runs match.
+
+**Left open:**
+- Display names are not stored, and there is no name directory. Cf characters are
+  allowed, so the UI must isolate names.
+- The audit and `find` helpers walk the whole log on every admin call, O(n). That is fine
+  for a membership log, but an index belongs with chunk g.
+- Offset paging over a newest-first list shifts when new entries arrive, the same as
+  `ListInvites`.
+- Granting a role to an unknown principal is `FailedPrecondition`, not `NotFound`.
+- `lastAdmin` counts live admin credentials, so a person whose credentials are all
+  revoked does not count.
+- The v2 entry format gained two fields without a reader version bump. v2 has not shipped,
+  so no reader exists to break.
+- Invalid UTF-8 sent over REST JSON is stopped only by `text()`. gRPC refuses it before
+  the handler.
+
+## Built: chunk d4b (2026-11-27)
+
+Branch `raft-d4b`, built on d4 (0c5a63a).
+
+**Asked.** The four guardian RPCs that d4 left answering `Unimplemented`:
+- `ListGuardians`, an admin-only read: the guardians, the threshold k, the last rehearsal
+  and the open requests;
+- `SetGuardians`, admin only: a new set applies only once k of the guardians in force have
+  signed it;
+- `StartRecoveryRehearsal`, admin only: the guardians sign a throwaway successor, which
+  passes at k and changes nothing else;
+- `SignQuorumRequest`: one guardian's signature, checked against the set in force; the
+  k-th takes effect through the log.
+
+A guardian signs a canonical payload it can read (network, kind, request id, the new set),
+never a digest it is handed. Every rule lives in the log's apply and has a test that failed
+first.
+
+**Found** (read 2026-11-27):
+- The guardian set already lived in the snapshot: the genesis entry names it and its k, and
+  the apply checked them inline (`src/p2p/snapshot.go:399` at 0c5a63a: 1 to 32 distinct
+  keys, 2k > n). `Snapshot.Guardians()` (`:96`) gave the keys and k, and nothing could
+  change them after the genesis.
+- A certificate already has the shape a quorum payload needs: a fixed tag, a version, the
+  network and the keys, signed by each guardian over bytes it parses itself
+  (`src/p2p/epoch.go:19`, `Guardian.Sign` at `src/p2p/authority/guardian.go:46`). `ahto-reh`
+  for rehearsals was named in "Recovery" but not built.
+- The next certificate is verified against the guardians in the snapshot
+  (`src/p2p/snapshot.go:410`), and the cosign layer asks the guardians the snapshot names
+  (`src/p2p/authority/cosign.go:118`, `group.go:142`). A changed set therefore signs every
+  epoch after the change with no further code.
+- Writes already go `Service.write` (`src/identity/invites.go:54`) → `Group.Add`
+  (`src/p2p/authority/group.go:227`), and a refused apply comes back wrapped in
+  `ErrBadEntry` (`src/p2p/snapshot.go:677`).
+- Two copies of the same code: the free-text check was `text()` in `src/identity/revoke.go:19`
+  and the guardian rule was inline in the genesis apply; `hasKey` (`src/p2p/epoch.go:192`)
+  answered only yes or no, where the quorum needs the guardian's position.
+
+Commits (each test failed on its base with the text given, and passes after):
+- **"refactor(p2p): one free-text check for the log and identity" (b6e658f).**
+  - Built: `p2p.Text` (`src/p2p/logv2.go:102`) replaces `identity.text()`. The revoke reason,
+    the display name and now a guardian's label use the one check.
+  - Before: `vet: src/p2p/logv2_test.go:220:13: undefined: Text`.
+- **"feat(p2p): guardian quorum requests apply through the log" (592632e).**
+  - Built: `src/p2p/quorum.go`, with three kinds in `src/p2p/logv2.go:51`:
+    - `KindGuardians` (19): F0 the keys, F1 the labels joined by newlines, arg k, an
+      expiry required. `KindRehearsal` (20): the same, without labels. `KindQuorumSign`
+      (21): F0 the request id, F1 the guardian's key, F2 its signature. All three take the
+      actor and note fields as every v2 entry does.
+    - `CheckGuardians` (`:92`) is the one guardian rule, used by the genesis, by a request
+      and by `SetGuardians`.
+    - `Quorum.Payload` (`:106`) and `ParseQuorum` (`:132`) write and read the signed bytes:
+      `[8] "ahto-grd" | "ahto-reh" | u8 version | [32] id | u64 expires | u8 len, network |
+      u8 k | u8 n | n x ([32] key | u8 len, label)`. The id is the SHA-256 of the entry
+      that opened the request.
+    - `openQuorum` (`:185`) and `signQuorum` (`:229`) check everything before changing
+      anything. The k-th signature of the set in force applies a change (new keys, k and
+      labels, and every open request dropped, `:266`) or records a rehearsal's entry time.
+    - `Snapshot.Recovery()` holds the labels, each guardian's last signature, the last
+      rehearsal and the open requests. `hasKey` became `keyIndex`.
+  - Before: `TestQuorumRequestRules`: `quorum_test.go:88: a long label: <nil>, want a refused
+    quorum entry`, and the same for no expiry, past 7 days, k of 0, k past n, k at half, a
+    control character, a labelled rehearsal, no keys, a short key, a duplicate key and too
+    few labels; `quorum_test.go:105: 0 requests open, want 2`. `TestQuorumChange`,
+    `TestQuorumRehearsal` and `TestQuorumExpiry`: `request … is not open`.
+- **"feat(authority): a guardian signs quorum requests it can read" (cf55a96).**
+  - Built: `Guardian.SignQuorum` (`src/p2p/authority/guardian.go:89`). It parses the
+    payload, refuses another network, an expiry already past or more than `MaxQuorumAge`
+    plus `WallSkew` away, and a set or labels the log would refuse, then signs the payload
+    it encodes itself.
+  - Before: `src/p2p/authority/guardian_test.go:196:16: g.SignQuorum undefined`. The test
+    also refuses a SHA-256 digest of a valid payload and a certificate body.
+- **"feat(identity): guardian sets, rehearsals and quorum signatures" (3a109ce).**
+  - Built: `src/identity/guardians.go`:
+    - `ListGuardians` (`:27`) reads the snapshot and shows an expired request as
+      `STATE_EXPIRED`;
+    - `SetGuardians` (`:54`) checks each key is Ed25519 and 32 bytes, each label with
+      `p2p.Text`, and the set with `CheckGuardians`, all `InvalidArgument`, then writes
+      `KindGuardians`;
+    - `StartRecoveryRehearsal` (`:91`) generates a fresh Ed25519 key, drops its private
+      half and writes `KindRehearsal` with k 1;
+    - `SignQuorumRequest` (`:111`) checks the id, the fingerprint and the signature's
+      length, and writes `KindQuorumSign`. The answer is `STATE_DONE` when the request
+      left the log with that write.
+    - A refusal from the apply is a `p2p.QuorumError`. `Service.write` maps it to
+      `FailedPrecondition` with the log's reason (`src/identity/invites.go:72`).
+    - `ListGuardians` joined `adminRead` (`src/identity/authorize.go:111`).
+      `SignQuorumRequest` is open to any signed-in session (`:79`); without a session it
+      is `Unauthenticated`.
+    - The audit names the new kinds `guardians.propose`, `rehearsal.start` (target: the
+      request id) and `quorum.sign` (target: the request it signs)
+      (`src/identity/audit.go:155`).
+  - Before: `guardians_test.go:80: got <nil>, want PermissionDenied` (a member reading
+    `ListGuardians`); `guardians_test.go:116: no guardians: rpc error: code = Unimplemented
+    desc = method SetGuardians not implemented, want InvalidArgument`, and the same for the
+    other 11 refused sets.
+
+`TestGuardianQuorum` runs the whole round through the RPCs: list the founding set, parse
+the payload, a first signature from a member's session (`STATE_OPEN`), a second signature
+from the same guardian and one from a stranger (`FailedPrecondition`), six malformed calls
+(`InvalidArgument`), a rehearsal to k (`STATE_DONE`, `last_rehearsal_at` set, nothing else
+changed), a change that applies and voids a second one, an expired request
+(`STATE_EXPIRED`, its signature refused), and the audit's counts and actors.
+
+**Decided, and why:**
+- **k is a strict majority: n/2 < k ≤ n.** The brief asked 1 ≤ k ≤ n. Any two quorums
+  then share a guardian, so two changes, or two certificates of one epoch, cannot both be
+  signed by honest guardians who each sign once. It is the genesis rule, now checked in one
+  place for every set.
+- **n is at most 32.** A certificate's signer bitmap is 32 bits (`src/p2p/epoch.go:30`),
+  and 32 keys plus their labels fit one 1024-byte log field.
+- **A label is at most 31 bytes of `p2p.Text`,** so 32 labels and their separators fit one
+  field.
+- **A request expires at most 7 days after its entry's time.** That is long enough for
+  guardians who keep their keys offline, and short enough that a set which has moved on
+  does not sign a forgotten request months later. Expiry is checked against the entry's
+  time, never a node's clock, so every replica decides alike.
+- **At most 8 unexpired requests are open.** The snapshot stays bounded and applying a
+  signature stays a short scan.
+- **A change voids every open request,** rehearsals included. Each was signed for the old
+  set; none may apply under the new one.
+- **The payload carries the labels.** A guardian sees and signs the names it is asked to
+  install, so labels cannot be swapped under its signature.
+- **Domain separation:** the id is the hash of the opening entry, so a signature counts for
+  one request only; the payload names the network; and the tags `ahto-grd` and `ahto-reh`
+  differ from a certificate's `ahto-epc` and from a log entry's signing context.
+- **A guardian signs no lock.** A certificate signature takes a durable lock per epoch
+  because two certificates of one epoch would split the network. A quorum signature does
+  not: the log orders the requests, one signature per guardian and request counts, and the
+  first change to reach k voids the rest.
+- **`SignQuorumRequest` is open to any signed-in session.** The signature is the authority:
+  a guardian need not be a member or hold any role. A stale session must reauthenticate, as
+  on every call.
+- **A rehearsal's key is generated and dropped,** with k 1 and no labels, so a passed
+  rehearsal can never install anything.
+- **A guardian's id is its fingerprint,** hex of the key tagged as the log keeps it: the
+  same as a credential's id.
+
+**Duplicates folded:**
+- the free-text check (`identity.text()`) into `p2p.Text`;
+- the guardian rule (inline in the genesis apply) into `p2p.CheckGuardians`;
+- `hasKey` into `keyIndex`, which answers the position;
+- the guardian fingerprint helper in the identity test into `guardianID`.
+
+**Duplicates left:** none. `testGuardians` and `guardian()` are folded into
+`src/p2p/p2ptest` (`Guardians(n)`, `Guardian(i)`), used by the p2p, authority and identity
+tests (see "Follow-up" below).
+
+**Numbers.**
+- Benchmarks, base 0c5a63a → d4b (3a109ce), run interleaved, median of 6 (`-benchmem`,
+  darwin/arm64):
+  - `BenchmarkAuthorize`: 31.56 → 31.12 ns/op (fastest 30.98 → 30.65), 0 B/op and 0
+    allocs/op;
+  - `BenchmarkSessionGet`: 11.75 → 11.65 ns/op (fastest 11.53 → 11.38), 0 B/op and 0
+    allocs/op.
+
+  Every one of the 24 runs allocated nothing. `Authorize` gained one name test for
+  `SignQuorumRequest`, after the stale check.
+- Gates on 3a109ce, run one after another: `mise run fmt:check`, `vet`, `test` (every
+  package ok, `-race -shuffle=on`), `lint` (0 issues) and `secrets` (no leaks) all pass;
+  `go test -race -count=10 ./src/identity/ ./src/p2p/...` passes (identity 19 s, p2p 75 s,
+  authority 266 s).
+
+**Follow-up (2026-11-27): the five open points are closed.** One commit each, on 0dbc9fe:
+- Weak keys (96867e9): guardian sets, admin delegations and credentials refuse Ed25519 keys
+  of small order or not in canonical form (`filippo.io/edwards25519` v1.2.0).
+- Expiries compare as unsigned (cb7d128): a time past 2^63 no longer wraps.
+- Proof of key possession (25a8598): a guardian new to the set must sign the request that
+  adds it; a rehearsal takes in-force guardians only.
+- Cancel, sweep and the true outcome (b773ed9, one commit because the hunks interleave):
+  `KindQuorumCancel = 22` and `CancelQuorumRequest`, admin only, written as an admin entry
+  (no guardian signs a cancel; `STATE_CANCELLED = 5`). Expired requests leave the log on the
+  next apply, `ListGuardians` hides them, and `SignQuorumRequest` reports the state the
+  request really reached. A refused entry changes nothing: `live()` is computed on a local
+  slice and assigned only on success.
+- Re-certify at once (52783ad): `Snapshot.CertStale` is set after a guardian change (only
+  when epoch > 0) and cleared when an epoch installs; `Group.renew` renews at once when it
+  is set; `GetAuthorityStatus` reports `certificate_superseded`.
+- Guardian command line (89e8964): `ahto p2p guardian list|set|rehearse|sign|cancel`. It
+  works on the gateway's own machine over loopback with the node owner's sign-in; `sign
+  --print --payload` works offline. There is no `--expires`: the server fixes it at
+  `MaxQuorumAge` (7 days).
+- Tests share one guardians helper (b4c604a).
+
+**Benchmarks, base 0dbc9fe against d4b HEAD** (`go test -run x -bench ... -benchmem
+./src/p2p/`, darwin/arm64, five interleaved runs, median; the host was shared and noisy, so
+ns/op differences of either sign are within the noise):
+- allocations are equal on the hot paths: `VerifyCert`, `CertHolds`, `ParseVerifyV2` and
+  `AuthorizeV2` 0 B/op and 0 allocs/op in both; `LoadV2_10k` 7,657,749 against 7,658,965
+  B/op; `Handshake` noise 106,669 against 107,238 B/op and tls 237,696 against 239,781
+  B/op (about 0.5 to 0.9 percent, the new key checks at connect).
+- medians base then new, ns/op: AuthorizeV2 40.3 then 42.4; CertHolds 6.7 then 8.6;
+  ParseVerifyV2 51,750 then 59,951; VerifyCert 229,748 then 211,224; LoadV2_10k 174.5 ms
+  then 145.4 ms; Handshake noise 5.48 ms then 3.11 ms and tls 3.78 ms then 4.33 ms. The
+  fastest runs overlap (AuthorizeV2 26.6 then 19.3), so no regression is claimed or ruled out
+  at the nanosecond scale.
+- Gate on b4c604a: `gofmt -l src cli`, `go vet ./src/... ./cli/` clean; `mise exec -- go
+  test ./src/... ./cli/...` passes in every package.
+
+**Left open:**
+- ~~`ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.~~
+  Fixed in d6: `ca init --wait` and the recovery rule.
+- The guardian command line works only on the gateway's own machine (loopback sign-in).
+- No identity-level test of `certificate_superseded` yet; the authority test covers the flag.
+
+## Built: chunk d5 (2026-11-27)
+
+Branch `raft-d5`, built on d4b (0dbc9fe).
+
+**Asked.** Passkeys, the last proof d4 and d4b left answering `Unimplemented`:
+- `VerifySignIn` with a `WebAuthnAssertion`;
+- `AddCredential` and `AcceptInvite` with a `WebAuthnRegistration`;
+- the enterprise tap: a stale session is renewed only by the very credential it signed in
+  with, and its 24 h life is never extended. The d2 rule is reused, not forked.
+
+Verified to WebAuthn Level 3 (https://www.w3.org/TR/webauthn-3/, read 2026-11-27) with no
+WebAuthn library. Every rule has a test that failed first, and a software authenticator in
+the tests drives the real ceremonies.
+
+**Found** (read 2026-11-27):
+- The proto already carries everything a ceremony needs. `rp_id` sits on the challenge
+  (`proto/ahto/identity/v1/identity.proto:252`). The assertion (`:280`) has the credential
+  id, client data, authenticator data, signature and `user_handle` (`:285`). The
+  registration (`:515`) has the client data and attestation object. So the proto is
+  unchanged.
+- At 0dbc9fe, `VerifySignIn` answered "passkey sign-in is not served yet"
+  (`src/identity/service.go:223`). `AcceptInvite` answered "passkey registration is not
+  served yet" (`src/identity/invites.go:173`). `AddCredential` had a rule in `Authorize`
+  (`src/identity/authorize.go:101`: a member may add their own) and no handler.
+- The d2 rule was already one line: `stale && !bytes.Equal(key, cur.cred)` in
+  `VerifySignIn` (`src/identity/service.go:234` at 0dbc9fe). It compares the tagged key a
+  session was opened with. A passkey yields a tagged key too, so the same line is the tap.
+  The renewal keeps the session's start, and `enterpriseLife` (24 h,
+  `src/identity/store.go:27`) is measured from it.
+- The log bound a credential as F0 person and F1 key (`KindCredential`, and F1/F2 of
+  `KindJoin`, `src/p2p/logv2.go:36`, `:49` at 0dbc9fe). A passkey id or an AAGUID had no
+  field, and nothing mapped a credential id to its key.
+- The invite's device-key check lived inline in `AcceptInvite`
+  (`src/identity/invites.go:183` at 0dbc9fe). Three tests had their own copy of reading the
+  session secret from a header.
+- A P-256 log signature is r||s, 64 bytes (`p2p.VerifyKey`). A WebAuthn ES256 signature is
+  ASN.1 DER (§6.5.5 Signature Formats for Packed Attestation, FIDO U2F Attestation, and
+  Assertion Signatures).
+
+Commits (each test failed on its base with the text given, and passes after):
+- **"feat(p2p): passkey id, AAGUID and backup flags in credential and join entries (RFC
+  0014)" (233ae98).**
+  - Built:
+    - `KindCredential` gains F2, the passkey id, and F3, its AAGUID. Both are empty for a
+      device key. Its arg carries the BE and BS flags. `KindJoin` gains the same as F3, F4
+      and its arg (`src/p2p/logv2.go:36`, `:49`), and `maxFields` is 5 + 2 (`:81`).
+    - `Snapshot.Passkey(id)` (`src/p2p/snapshot.go:225`) maps a credential id to its key
+      and AAGUID, and keeps revoked ones so an id is never bound twice.
+    - One `state.bind` (`:610`) applies both kinds.
+  - Before: `src/p2p/snapshot_test.go:107:55: s.Passkey undefined (type *Snapshot has no
+    field or method Passkey)`.
+- **"test(identity): one helper reads the session secret a header sets (RFC 0014)"
+  (90c01b8).**
+  - Built: `setSession` (`src/identity/fixture_test.go:145`) replaces three copies, in
+    `code_test.go`, `fixture_test.go` and `invites_test.go`.
+  - Before: none. This is a refactor of tests; they pass before and after.
+- **"feat(identity): passkey sign-in and registration (RFC 0014)" (1273f34).**
+  - Built: `src/identity/webauthn.go`:
+    - `clientData` (`:194`) checks four things:
+      - `type` is exactly `webauthn.create` or `webauthn.get`;
+      - `challenge` is unpadded base64url equal to the nonce, which `challenged` then
+        checks and `spend` uses once;
+      - `origin` is exact;
+      - `crossOrigin` true is refused.
+
+      This follows §7.1 Registering a New Credential and §7.2 Verifying an
+      Authentication Assertion.
+    - `parseAuthData` (`:88`) reads the layout of §6.1 Authenticator Data. On a
+      registration it requires AT and reads the AAGUID, an id of 1 to 1023 bytes (§6.5.1
+      Attested Credential Data) and the COSE key. It refuses trailing bytes unless ED is set
+      and they are exactly one CBOR map. It refuses AT on an assertion.
+    - `check` (`:177`) wants the rpIdHash of the origin's host (`rpID`, `:220`). It wants UP
+      and UV both set, and it refuses BS without BE (§6.1.3 Credential Backup State).
+    - `coseKey` (`:129`) accepts ES256 (-7, P-256, the point checked on the curve) and EdDSA
+      (-8, Ed25519) only (§5.8.5 Cryptographic Algorithm Identifier). It answers RS256 and
+      every other algorithm `InvalidArgument` "COSE algorithm N is refused". Each key
+      becomes the log's tagged key.
+    - `attestation` (`:159`) reads `fmt`, `attStmt` and `authData` (§6.5 Attestation). For
+      "none" it requires an empty statement. For any other format it ignores the statement
+      and keeps the AAGUID (§6.5.2 Attestation Statement Formats; trust is open, see chunk h).
+    - `signed` (`:231`) checks the assertion over authData || SHA-256(clientDataJSON). It
+      takes ES256 as DER (`ecdsa.VerifyASN1`) and EdDSA as raw.
+    - `Service.assert` (`:259`) runs the sign-in. It looks up the id
+      (`Snapshot.Passkey`). It checks that `user_handle`, when present, equals the person.
+      It then checks the client data, authData and signature, and last the counter
+      (`counted`, `:307`).
+    - `Service.credential` (`:358`) is the one check of a new credential, a device key or a
+      passkey. `AcceptInvite` and `AddCredential` share it.
+  - `VerifySignIn` switches on the proof: key, passkey or code
+    (`src/identity/service.go:218`). The d2 line stays as it was, with "key" in its message
+    now "credential" (`:244`).
+  - `AddCredential` (`src/identity/invites.go:218`) works as follows:
+    - it needs the caller's own session, a label (checked by `p2p.Text`) and a fresh nonce;
+    - it writes `KindCredential` with the session's credential as actor;
+    - it answers the `Credential`: the id and fingerprint hex of the tagged key, the kind,
+      and the AAGUID as a UUID.
+  - `go.mod` adds `github.com/fxamacker/cbor/v2` v2.10.0. Its one dependency is
+    `github.com/x448/float16` v0.8.4.
+  - Tests in `src/identity/passkey_test.go`:
+    - `TestPasskey` (`:201`) runs ES256 and EdDSA: join, sign in, replay, add a second
+      passkey, add it twice, revoke it.
+    - `TestPasskeyAssertionRefused` (`:255`) and `TestPasskeyRegistrationRefused` (`:308`)
+      have one row per rule above.
+    - `TestPasskeyCounter` (`:365`) covers the counter, including across a restart and a
+      synced passkey at 0.
+    - `TestPasskeyEnterpriseTap` (`:398`) covers the tap.
+    - `TestP256SignatureForm` (`:467`) checks that each path refuses the other's form: DER
+      at the log, r||s at the passkey.
+    - `FuzzWebAuthn` (`:498`) is the fuzz test.
+  - Before, recorded by applying the test on the base:
+    - without the `go.mod` change: `src/identity/passkey_test.go:21:2: cannot find module
+      providing package github.com/fxamacker/cbor/v2: import lookup disabled by
+      -mod=readonly`;
+    - with it but without the code: `vet: src/identity/passkey_test.go:52:46: undefined:
+      flagUP`;
+    - at 0dbc9fe the ceremonies themselves answered `Unimplemented`, as above.
+
+**Decided and why:**
+- **The API credential id is hex of the tagged key,** the same as a device key's and a
+  guardian's. A passkey's WebAuthn id is a separate value. It is kept in the log (F2) and
+  is what an assertion names, as raw bytes in unpadded base64url, but the API names
+  credentials by key, so revoking stays one rule.
+- **The user handle is the person id's bytes.** A joining person's id is
+  `joinID(nonce)`, the first 16 bytes of SHA-256 over a fixed tag and the nonce, in hex
+  (`src/identity/invites.go:54`). So the browser can be given `user.id` before the person
+  exists. An assertion's `user_handle`, when present, must equal the person the id is
+  bound to. When absent, the id alone decides, as §7.2 allows for a non-discoverable
+  credential.
+- **Signature counters are per node** (`signcounts.json`). The rule of §6.1.1 Signature
+  Counter Considerations applies: once either count is not zero, the new one must be
+  greater, and a synced passkey that always says 0 passes. The counter is not in the log
+  because every sign-in would then be a log write, and nodes would race on one counter. A
+  clone is caught per node, not across nodes. A registration stores its first count best
+  effort: a lost one only lets the next sign-in set it.
+- **Attestation:** "none" is accepted with an empty statement only. Other formats are
+  accepted without verifying the statement, and the AAGUID is kept in the log. Which
+  authenticators an enterprise trusts is a policy over AAGUIDs and roots, and that is chunk
+  h. Rejecting packed or TPM attestation now would refuse most security keys.
+- **The rp id is the origin's host, and the node picks the origin.** `CreateSignInChallenge`
+  sets it, and a non-web origin gets none.
+  - The origin comes from the browser's `Origin` header. With `protocol.allow_remote` the
+    gateway no longer checks that header, so a request could name any host as its relying
+    party. WebAuthn wants the relying party to check the origin against what it expects
+    (§7.1 step 9, §7.2 step 13), and an rp id must be a host the relying party owns
+    (§5.1.3 step 7).
+  - So passkeys are used only from a loopback origin or one listed in `protocol.origins`
+    (`scheme://host[:port]`, checked at load). Any other origin gets `PermissionDenied`
+    "passkeys are not used from this origin; list it in protocol.origins", and its
+    challenge carries no rp id (`relyingParty`, `src/identity/webauthn.go`).
+  - Proof: `TestPasskeyOrigin`, where an assertion from an unlisted origin, made for that
+    origin's own host, is refused, a loopback origin gets its host, and a listed one gets
+    its own. `TestSettings` refuses an origin with a path and one without a scheme.
+- **BE and BS are recorded** in the entry's arg, so a later policy can refuse synced
+  passkeys for an admin. BS without BE is refused as malformed.
+- **CBOR is decoded with `fxamacker/cbor` v2.10.0, strictly** (`cborDec`,
+  `src/identity/webauthn.go:56`). It refuses duplicate keys, indefinite lengths and tags,
+  and allows 4 levels and 16 entries; each input is capped at 16 KiB before parsing.
+  - The library is fuzzed upstream and used by Kubernetes for its CBOR serializer. It pulls
+    in one small module, `x448/float16`, and no generated code or reflection-heavy
+    framework.
+  - A WebAuthn library (go-webauthn) would bring its own session model, JWT and metadata
+    dependencies for the few hundred lines this needs, and would hide the checks this RFC
+    has to state.
+  - Writing a CBOR decoder for attacker input is the riskier choice.
+- **Proto unchanged.** No field was missing.
+- **`AddCredential` on a stale session is refused** by `Authorize`, as every call but the
+  reauth is: adding a credential is not a way to renew.
+
+**Duplicates folded:**
+- the invite's device-key check and the new passkey check into `Service.credential`, which
+  `AcceptInvite` and `AddCredential` share;
+- the credential and join bindings into `state.bind` (`src/p2p/snapshot.go:610`);
+- three copies of the session-secret read in the tests into `setSession`;
+- the d2 tap: no second rule, the passkey path reuses `stale && !bytes.Equal(key,
+  cur.cred)`.
+
+**Duplicates left:** the P-256 parse in `signed` (DER) and in `p2p.VerifyKey` (r||s). The
+forms differ by design and each path must refuse the other's. A shared helper would need a
+mode flag for two callers.
+
+**Numbers.**
+- Benchmarks, base 0dbc9fe → d5 (1273f34), run interleaved, median of 6 (`-benchmem`,
+  darwin/arm64):
+  - `BenchmarkAuthorize`: 34.72 → 40.63 ns/op (fastest 33.33 → 32.27), 0 B/op and 0
+    allocs/op;
+  - `BenchmarkSessionGet`: 13.61 → 12.87 ns/op (fastest 12.67 → 11.88), 0 B/op and 0
+    allocs/op.
+
+  Every one of the 48 runs (two passes of 24) allocated nothing. The host ran at a load of
+  21 to 27 on 14 cores, so the medians move by up to 50% between runs: the first pass gave
+  `Authorize` 51.70 → 40.90 and `SessionGet` 15.17 → 17.05. The fastest runs agree with
+  d4b's 31.12 and 11.65. Neither benchmark's code changed: `authorize.go` and `store.go`
+  are the same at 0dbc9fe and 1273f34, so the passkey path adds nothing to a call.
+- Fuzz: `FuzzWebAuthn` ran 76 s: 2,074,554 executions and 343 new interesting inputs (350
+  in the corpus), with no failure. Every refusal it reached was `InvalidArgument`, and
+  every accepted input was well formed.
+- Gates on 1273f34, run one after another: `mise run fmt:check`, `vet`, `test` (every
+  package ok, `-race -shuffle=on`), `lint` (0 issues) and `secrets` (no leaks) all pass.
+
+**Left open:**
+- ~~**Ed25519 under COSE alg -19** is not accepted yet, only -8.~~ Fixed in d6.
+- **The counter is per node,** so a clone used against two nodes is caught by neither
+  until it reuses a count on one.
+- ~~**The counter file is rewritten whole, under the service lock, on every sign-in that
+  moves it.**~~ Fixed in d6: an append-only log of fixed records.
+- **`tokenBinding` in the client data is ignored.** No browser sends it, and §5.8.1
+  keeps the member reserved only, expecting no use in Level 3.
+- ~~**An AAGUID policy**~~ built in chunk h. **Attestation trust** is still open: see
+  chunk h, Left open.
+- ~~**`ListCredentials` is not served.**~~ Fixed in d6.
+- **`assert` moves the counter before `VerifySignIn` checks the person and the tap.** A
+  sign-in refused there still uses up its count, which is harmless because a count only
+  moves forward.
+- **A `joinID` collision** would be refused by the log as a duplicate person. It is
+  negligible at 128 bits.
+- **The UI** (the browser's `navigator.credentials` calls) is its own change under `ui/`.
+
+### Review fixes (2026-11-27)
+
+ahto's review of the d4b range passed it with five low findings and held d5 on four.
+All nine are fixed on `raft-d5`, and each fix has a test.
+
+**d4b (pass, low findings):**
+- **A time or expiry past the largest int64.** The state keeps signed unix seconds, so
+  a uint64 `Time` or `Expires` above `math.MaxInt64` would wrap. `state.apply` now
+  refuses such an entry, for every kind. The separate check in `openQuorum` is gone,
+  because apply covers it (`TestTimeRange`; `TestQuorumExpiry` still refuses a signature
+  at 2^63, now through apply).
+- **Invite expiry** is the same case and is covered by the same check.
+- **Weak group keys in an epoch certificate.** `VerifyCert` now refuses a certificate
+  that names a non-canonical or small-order Ed25519 key, after the signatures check
+  out. `BenchmarkVerifyCert` stays at 0 B/op and 0 allocs/op (`TestCertVerify`, "weak
+  group key").
+- **Undelegate needs only a well-formed key.** A new admin key must be strong. Taking
+  one away needs only a well-formed key, so a weak key that an older log admitted can
+  still be removed (`TestWeakKeysRefused`).
+- **`ahto p2p guardian sign` shows what it signs.** The command parses the payload,
+  refuses a payload whose request id is not the one named, and prints the request to
+  stderr before it signs: the kind (guardian change or rehearsal), id, network, K of N,
+  expiry, and each key with its label (`TestP2PGuardianCommands`).
+
+**d5 (hold):**
+- **A remote caller's loopback Origin.** `callerOf` drops an Origin of localhost or
+  127.0.0.1 when the connection is not from loopback. A remote client can then not
+  run a passkey ceremony bound to this machine's own pages (`TestCallerOrigin`).
+- **AddCredential needs a fresh sign-in.** A session records when it last proved its
+  key, as `proved`, at sign-in and at each reauth. It is kept in memory only. Adding a
+  credential more than `freshProof` (5 minutes) later is `Unauthenticated` until the
+  person reauthenticates (`TestAddCredentialFresh`).
+- **Passkey keys must be strong.** `coseKey` checks the key with `p2p.SigningKey`, which
+  refuses an off-curve P-256 point and a small-order or non-canonical Ed25519 key
+  (`TestPasskeyRegistrationRefused`, "off the curve" and "small order").
+- **The log bounds a passkey id.** `bind` refuses an id longer than `p2p.MaxPasskeyID`
+  (1023 bytes, WebAuthn L3 §6.5.1). The log can then not be made to hold a larger id
+  for good, whatever a relying party checks (`TestPasskeyBinding`).
+
+**Unified.** `p2p.SigningKey` is now the one rule for a key that signs: Delegate,
+credentials, passkeys, and Undelegate's well-formed check. The P-256 point check is
+`p2p.P256Key`, which `signed` reuses. `p2p.MaxPasskeyID` replaces the identity
+package's own `maxCredID`.
+
+## Built: chunk d6 (2026-11-27)
+
+The follow-ups that d4b and d5 left open, in six commits on `raft-d6`, each with its test.
+
+- **List credentials** (682e196). `ListCredentials` serves the live credentials, ordered
+  by key and paged (50 by default, 200 at most): a person's own, or for an admin anyone's or
+  the whole network's. The gateway lets only an admin name another person. The log keeps no
+  label or times for a credential, so those fields stay empty. `TestListCredentials`.
+- **Fully specified COSE algorithms** (4a795ba). Registration accepts ESP256 (-9) and
+  Ed25519 (-19) beside the polymorphic ES256 (-7) and EdDSA (-8) (RFC 9864, 2025), and still
+  refuses a key whose type does not match its algorithm. `TestPasskey` runs all four;
+  `TestPasskeyRegistrationRefused` adds a P-256 key named -19.
+- **Append-only signature counters** (d09b30e). The counters are a log of 40-byte records
+  (CRC-32C, SHA-256 of the key, count): a sign-in that moves a count appends one record and
+  syncs once, whatever the number of passkeys. The last record of a key wins, a torn tail is
+  cut on open, the file is compacted atomically once it holds more than twice the live
+  records plus 64, and the old JSON file moves in once and is removed. `TestCounters`.
+- **Several one-time codes at once** (ff6a067). The gateway holds the four newest codes, so a
+  second sign-in started before the first is redeemed no longer voids it. A right code is
+  spent; a wrong one spends every code, so guessing stays one try per issue.
+  `TestOneTimeCode`.
+- **The recovery rule** (c554582). `p2p.RecoveryReady(n, k, rehearsed)` says why a guardian
+  set cannot yet recover the network, or nil once it can (see "Recovery"); a guardian change
+  clears the recorded rehearsal. `TestRecoveryReady`, and the quorum test checks the reset.
+- **`ca init --wait` and the recovery line** (2b1e21c). `ca init` prints what recovery
+  still needs; `--wait` polls the running gateway until the rule holds. `guardian list`
+  shows `recovery: ready` or the reason, in text and JSON. Records and the wait now write to
+  the command's own writer, not the root's. `TestP2PGuardianCommands` runs the wait to
+  ready; `TestCAInitFounds` checks the printed steps and that `--wait`
+  with no node running waits quietly until it is stopped.
+- Gates on 2b1e21c, run one after another: `mise run fmt:check`, `vet`, `lint`, `secrets`
+  and `test` (every package, `-race -shuffle=on`) all pass.
+
+**Left open:**
+- **A cloned passkey used against two nodes** is still caught by neither until it reuses a
+  count on one: the counters are per node, by design, since moving them through the log
+  would put every sign-in on the Raft path.
+- The counter log and the authority's framed log are two append-only formats; folding the
+  counters onto the framed log is a candidate for unification.
+
+## Built: chunk e (2026-11-27)
+
+The proof chunk: the lease rule checked by a model, failover measured with Raft's default
+timeouts, and the log measured and made cheaper at 100,000 entries. It is in seven commits
+on `raft-e`, each with its test. The numbers and profiles are in
+[study 0023](../studies/0023-membership-log-at-100k-and-failover-measured.md).
+
+- **One lease rule** (ca8e380). The transport and the lease made the same voter check, and
+  now share one function. The lease rule is `leaseHolds` on its own, so the model below
+  runs the exact rule a node runs. `Leased` and `Serving` are proven at 0 allocs a call.
+- **A model test of leases, the sequencer and rekey** (f9dc486). `TestModelLeases` runs
+  three nodes with drifting lease clocks (ρ = 1%) and wall clocks skewed by ±`WallSkew`.
+  The run covers partitions, failover, revokes, reissues and an attacker who holds an old
+  group key. It checks every state to depth 5 and 600 random walks of 400 steps (1,232,158
+  states in 0.38 s), with the real `leaseHolds` on real certificates. A node is never
+  leased:
+  - without itself in the certificate;
+  - at or past not_after;
+  - past its term;
+  - past r + L/(1−ρ) after a revoke;
+  - behind the log it renewed against.
+
+  `TestModelCatchesBrokenRules` breaks five rules one at a time, and each is caught at the
+  bound it crosses.
+- **Benchmarks at 100,000 entries** (b9fd3c2). `AppendV2_100k`, `EncodeV2_100k`,
+  `AuthorizeV2_100k` and `LoadV2_100k` run against a fixture with one key per person, so
+  `Load` verifies a real signature per entry rather than a cached one.
+- **Incremental snapshots** (6a70de7). Before this, a snapshot after one entry
+  rebuilt every map, so an append at 100,000 entries cost a full copy. Now each snapshot
+  map is a layered copy-on-write map:
+  - The keys changed since the last fold sit in a small top layer, over a base that every
+    later snapshot shares and nothing writes.
+  - The two layers fold once the top outgrows max(64, √base). That keeps an append O(√n)
+    amortized, and a read at most two lookups.
+
+  The state marks what each entry changes. A change to a principal also marks the nodes and
+  credential keys bound to it, through back-references built once at the first snapshot.
+  A replay therefore marks nothing and allocates nothing for marks, and a []byte key is
+  converted only once a mark map exists. `Encode` sizes its buffer once.
+  - `TestLayeredFolds`: 5,000 changes. No earlier value changes after later ones are made,
+    and the top stays within the fold bound.
+  - `TestSnapshotIncremental`: 3,000 random entries of the 11 kinds that change a snapshot
+    map, refused ones included. After every entry, the snapshot equals a full rebuild.
+  - Benchstat, six interleaved runs against b9fd3c2: an append at 100,000 entries went
+    from 6.7 ms and 8.9 MB to 31 µs and 547 B (−99.5%), and `Encode` from 7.0 to 1.5 ms
+    (−79%). `Authorize` went from 17 to 21 ns (+20–28%, still 0 allocs), which is the
+    price of the second lookup. `Load` did not change significantly (646 ms, p = 0.09),
+    and its memory rose 3.7%.
+- **Failover with Raft's default timeouts** (1625094). `TestLeaseFailoverDefaults`
+  runs three voters over libp2p on loopback, with Raft's defaults (1 s heartbeat and
+  election timeouts) and `LeaseTerm` L = 10 s. It kills the leader three times. Each time:
+  - a new leader was elected after 1.86, 2.16 and 2.68 s, inside L/2;
+  - every survivor held a lease from the new leader after 4.99, 4.99 and 5.01 s, which is
+    its own L/2 renewal schedule;
+  - no survivor was unleased at any moment.
+
+  The test takes about 37 s, so `-short` skips it. `TestLeaseFailover` keeps the fast
+  version (L = 2 s) in every run.
+- **A race in a d6 test** (b1663f2). The full gate found one in
+  `TestP2PGuardianCommands`. Its recovery waiter ran in the test root's context, so
+  urfave made that root its parent and ran its `Before`, which sets up the global logger,
+  while the rehearse and sign commands ran theirs. The waiter now gets the settings and
+  nothing else. Production runs `Before` once and is unchanged.
+- Gates on b1663f2 with these docs, run one after another: `mise run fmt:check`, `vet`,
+  `lint`, `secrets` and `test` (every package, `-race -shuffle=on`) all pass, and so does
+  `keel-check`.
+
+**Left open:**
+- **A fast load from a checkpoint.** `LoadV2_100k` is 646 ms against the 100 ms target.
+  In its profile, ed25519 verification (one signature per entry, already spread over
+  every core) is half of all samples and 73% of the parse-and-verify workers. Returning
+  memory to the OS (`madvise`) is another quarter. Meeting the target means trusting a
+  group-signed checkpoint head: check one group signature and the hash chain, and verify
+  each signature only for the entries after it. That changes what a node checks at start,
+  so it gets its own chunk.
+  Its memory is 84.5 MiB against the 10 MB target. The study breaks it down by
+  allocation site.
+- **Partition and failover tests on real machines.** The loopback tests above use real
+  timeouts but one host. Nothing separate is available to run them on, and the public demo
+  is off limits for experiments.
+- **The outside cryptographic review** of the formats and the lease rule is still to be
+  arranged.
+- `lastAdmin` walks a person's credentials, O(creds), on each admin change. This is fine at
+  today's sizes, but it is the one check whose cost grows with the log.
+
+## Built: chunk g (2026-11-28)
+
+Audit export: a node's own events next to the network's, an index so a page costs its
+rows and not the log, a copy for a SIEM, and a retention for the files. It is in four
+commits on `raft-g`, each with its test. The numbers and profiles are in
+[study 0024](../studies/0024-audit-index-at-100k-and-the-siem-mirror.md).
+
+- **A node audit journal** (60e6c74). Sign-ins, reauths, failed proofs, denied calls,
+  session revokes and sign-outs go to `audit/<YYYY-MM-DD>.log`, one JSON line an event,
+  synced per line, as `SCOPE_NODE` events. This is what d4 left to chunk g.
+  - A line holds who, what, on what, the outcome and the reason, never a request's
+    content. `TestJournal` checks that no nonce, signature or session secret reaches a file.
+  - Each line carries the SHA-256 of the line before. A line changed or taken out breaks
+    the chain. The chain is not signed, so it shows tampering only by someone who cannot
+    rewrite every later line.
+  - A torn last line is cut at start, and the sequence and chain go on from the last whole
+    line (`TestJournalTornTail`).
+  - Past 100 events a second the journal counts, and writes one `audit.suppressed` event
+    with the count when the second ends or at close (`TestJournalRate`).
+  - `ListAuditEvents` and `ExportAuditEvents` merge the journal with the log by time. On a
+    tie the node event comes first: a sign-in before the change it let through.
+- **Benchmarks at 100,000 entries** (8f4f155). `ListAuditEvents_100k`,
+  `ListAuditEventsPerson_100k` and `ExportAuditEventsHour_100k` run against a 100,000-entry
+  log.
+- **An audit index** (a2afa00). Before this, every list or export parsed and verified the
+  whole log. Now the network rows and the journal rows are kept in memory, each oldest
+  first, and each call reads only what was appended since the last.
+  - The network index keeps the head it read up to. When the log's head at that count
+    differs (a restore), it starts over. The journal index starts over when a file before
+    the one it reads was removed.
+  - A row holds its time, action and person, and where the event is: the log's own entry,
+    or the journal file and offset. A page builds events only for its own rows; a node
+    row is read back with one `ReadAt`.
+  - A time range is two binary searches.
+  - `TestAuditIndex` compares every list and export with one built from scratch, over
+    random logs, journals, filters, ranges and pages, after appends, a restored log, a
+    removed journal file and a restart.
+  - Benchstat, six interleaved runs against 8f4f155, all p = 0.002:
+
+    | Benchmark | Time | Memory | Allocations |
+    |---|---|---|---|
+    | `ListAuditEvents_100k` | 56.0 ms → 438 µs (−99.2%) | 71.7 MiB → 95.7 KiB | 716k → 907 |
+    | `ListAuditEventsPerson_100k` | 49.7 ms → 513 µs (−99.0%) | 65.8 MiB → 89.2 KiB | 716k → 887 |
+    | `ExportAuditEventsHour_100k` | 52.3 ms → 652 µs (−98.8%) | 66.2 MiB → 790 KiB | 723k → 11.0k |
+
+  This resolves the d4 note that the audit helper walks the whole log on every admin call.
+- **A SIEM mirror and a retention** (d2a1301). `p2p.audit.dir` turns on a copy of every
+  network and node event to one `<day>.jsonl` a UTC day in that folder, as protojson with
+  the proto field names, for a shipper such as Vector or Fluent Bit to read.
+  - A pass runs at start (a folder it cannot make fails the start), then every second, and
+    once more at close. It copies the events after its watermark, writes in blocks of up
+    to 1 MiB, syncs, then moves the watermark in `mirror.pos` with a write and a rename.
+  - A crash between the sync and the rename copies a few events twice. A shipper drops
+    them by `entry_hash`, which is the SHA-256 of the entry or line.
+  - `p2p.audit.retention` (default 8760 h, one year; under 24 h is refused) removes journal
+    and copy files whose whole day is past it, once a UTC day. It never removes the newest
+    file of either, and never trims the membership log.
+  - The first error of a run of failed passes is journaled as `audit.mirror`.
+  - `TestAuditMirror` checks every event is copied once across restarts and days, each
+    scope in order. `TestAuditRetention` checks what is removed and what is kept.
+    `TestAuditMirrorBadDir` checks a bad folder fails the start.
+  - `docs/configuration.md` documents both keys.
+- Gates on d2a1301, run one after another: `mise run fmt:check`, `vet`, `lint`, `secrets`
+  and `test` (every package, `-race -shuffle=on`) all pass, and so does `keel-check`.
+
+**Left open:**
+- **The mirror delivers at least once, not exactly once.** A shipper deduplicates by
+  `entry_hash`. Exactly once would need the watermark and the data in one write, which a
+  plain file cannot give.
+- **Offset paging still shifts** when new events arrive, the same as `ListInvites`. A
+  cursor on (time, scope, seq) would fix it, and the index now makes that cheap.
+- **The journal chain is unsigned.** Signing each line with the node key, or the chain
+  head at each day's end, would let a reader prove the file came from the node.
+- **`find` still walks the log** on the admin calls that use it, O(n). It is not on the
+  audit path.
+- **A member's own activity view** is a filtered read and comes later.
+
+## Built: chunk h (2026-11-28)
+
+Hardware keys and an authenticators policy: a key the process never holds signs log
+entries, and a network can say which authenticators its passkeys come from and refuse
+synced ones. It is in four commits on `raft-h`, each with its test. What was found and
+why attestation is not verified is in
+[study 0025](../studies/0025-hardware-keys-and-the-authenticators-policy.md).
+
+- **Entries signed through `crypto.Signer` alone** (9370c06). `seal` no longer looks at
+  the private key's type. An ed25519 signer signs the digest as the message; a P-256
+  signer returns ASN.1 DER, which becomes the entry's r‖s with the low s. A key in the
+  Secure Enclave, a TPM or a PKCS #11 token, which only offers `Public` and `Sign`, now
+  signs as a key in memory does.
+  - `TestV2HardwareSigner` signs entries with a key that has only `Public` and `Sign`, once
+    returning low s and once its high-s twin. Every entry carries low s, and a replica
+    takes them all. A signer that returns an empty DER seals nothing.
+- **An authenticators entry** (143f09c). Kind 23, `KindAuthenticators`. F0 is up to
+  `p2p.MaxAuthenticators` (64) AAGUIDs of 16 bytes, empty for any; `Arg` is
+  `p2p.RefuseSynced` or 0. The last one wins.
+  - The snapshot refuses a passkey entry from an unlisted AAGUID, or one backed up (BS)
+    while `RefuseSynced` is set. A device key binds either way.
+  - `Snapshot.Authenticators` reads the policy; `Snapshot.AdmitPasskey(aaguid, flags)`
+    checks one passkey against it, 0 allocations.
+  - `TestAuthenticators` checks the bind rule for listed, unlisted, synced and device keys,
+    an empty list allowing any, a malformed entry refused, and `AdmitPasskey` at 0
+    allocations.
+- **Sign-in and registration check it** (2ba8823). `AddCredential` for a passkey and every
+  passkey sign-in ask `AdmitPasskey` with the BE and BS bits of that ceremony's
+  authenticator data, because the policy can change after a passkey bound and a passkey
+  can sync after it bound. A refusal is `PERMISSION_DENIED` and does not move the
+  counter.
+  - `TestPasskeyAuthenticators`: an unlisted passkey is refused at sign-in and at
+    registration; a listed one signs in; the same one is refused once it reports BS; an
+    empty list lets every one back, and its sign-in then shows the refused count did not
+    stick.
+- **The network policy reads and sets it** (f3f057b). `NetworkPolicy.authenticators`
+  (field 8) holds `aaguids` as UUID strings and `refuse_synced`.
+  - `SetNetworkPolicy` writes an authenticators entry only when they change; the same list
+    in another case writes nothing. A request that sets only the profile keeps them.
+  - A list over 64 or a string that is not a UUID is `INVALID_ARGUMENT`.
+  - A policy that would refuse the caller's own passkey is `FAILED_PRECONDITION`, so an
+    admin cannot lock themselves out by a typo. An admin signed in with a device key is
+    not bound by it.
+  - The change is audited as `policy.authenticators`.
+  - `TestNetworkPolicyAuthenticators` covers each of these.
+- **Attestation is not verified** (webauthn.go doc comment). Only the `none` format is
+  checked (an empty statement). For `packed`, `tpm` and the others the AAGUID is the one
+  the authenticator states. Verifying a `packed` signature without trust anchors proves
+  only that the authenticator holds the key it reports, not who made it, so it is left
+  out rather than shown as a guarantee. The policy is therefore an allow-list against
+  mistakes and ordinary authenticators, not against a modified one. Study 0025 has the
+  spec sections and the reasoning.
+- Gates on the chunk h docs commit, run one after another: `mise run fmt:check`, `vet`,
+  `lint`, `secrets` and `test`, then `keel-check`.
+
+**Left open:**
+- **Attestation trust.** Done in chunk i for `packed`; `tpm` and enterprise attestation
+  are still open. Admin-supplied trust anchors (a vendor's root, or roots taken
+  from the FIDO Metadata Service) would let `packed` and `tpm` statements be verified, so
+  an AAGUID is proved by a certificate chain. Enterprise attestation (WebAuthn L3
+  `enterprise` conveyance) would let a network tie a passkey to a device it issued.
+- **The BS flag is the authenticator's own word**, like the AAGUID, until attestation is
+  verified. Done in chunk i where roots are named: the attestation signs both.
+- **A policy change does not revoke passkeys that bound before it**; sign-in refuses them,
+  and an admin revokes them as any credential. Done in chunk i.
+- **The node does not load its own key from the Secure Enclave or a TPM yet.** The log
+  takes any `crypto.Signer`, so what is left is a loader: CryptoKit on macOS needs cgo,
+  a TPM needs a TPM 2.0 library. Both are a dependency decision of their own.
+- **No screen for the policy yet**; the console's identity pages are ahto-ui's.
+- **ML-DSA signatures** still wait; the key-type tag leaves room for them. Done in
+  chunk i.
+
+## Built: chunk i (2026-11-29)
+
+This chunk closes three items chunk h left open. A policy change now ends the sessions of
+passkeys it refuses. A network can name the roots that a passkey's attestation must chain
+to. Log keys can be ML-DSA-65. It is three commits on `raft-i`, each with its test. Study
+0025 has the sources.
+
+- **A policy change ends the sessions it now refuses** (4583132).
+  - A credential grant counts only while its passkey passes the current authenticators
+    entry. So an entry that refuses a passkey that is already bound ends that session at
+    its next call. Nobody revokes anything by hand.
+  - Sign-in checks the signature, then the policy against both the flags the passkey
+    registered with and the flags of this ceremony, then liveness.
+  - The log refuses an entry that would leave no usable admin, with `ErrLastAdmin`.
+  - `TestAuthenticatorsReachBound`: refusing the only admin's synced passkey is refused
+    with `ErrLastAdmin`, and the passkey keeps its grant. Once the admin has a device key,
+    the test walks the policy through refuse synced, allow, list another AAGUID, list its
+    own and list another again. The passkey's grant stops and starts with each entry, the
+    device key always counts, and the check allocates nothing. A replayed log agrees, and
+    revoking the last usable admin key is refused with `ErrLastAdmin`.
+  - `TestPasskeyRefusedEndsSession` signs in with a synced passkey and then refuses
+    synced passkeys. The open session's next call is Unauthenticated. A later policy that
+    allows them again does not bring the session back; a new sign-in works.
+- **Attestation roots** (9c2d875). Kind 24 is `KindAttestation`.
+  - F0 to F4 are the DER public keys (SubjectPublicKeyInfo) of up to five roots. With
+    none, attestation is not required.
+  - While roots are named, registration takes only a `packed` statement with an `x5c`
+    chain (WebAuthn L3 §8.2). The verifier checks the leaf's requirements (§8.2.1):
+    version 3, OU "Authenticator Attestation", not a CA, and the AAGUID extension, when
+    present, not critical and equal to the authenticator's. It checks every
+    certificate's validity at the call's time and each signature up to a named root.
+  - The statement's signature over the authenticator data and the client data hash is
+    checked with ES256/384/512, RS256 or EdDSA.
+  - Self attestation, `none` and every other format are refused with PermissionDenied.
+    The error tells the client to create the passkey with attestation `direct`.
+  - The credential keeps the root's tag (`RootTag`, a hash of the key) in its arg. Sign-in
+    and the policy then admit only passkeys whose tag is still a named root. Removing a
+    root stops those passkeys' grants through the same check as above. Clearing the roots lets unattested
+    passkeys in again.
+  - `SetNetworkPolicy` takes `authenticators.attestation_roots` and refuses a set that
+    would refuse the caller's own passkey. It writes one entry, audited as
+    `policy.attestation`. `CreateSignInChallenge` answers `attestation_required`, so a
+    client knows to ask for `direct`.
+  - `TestAttestationRoots` (p2p) refuses a root that is not DER, an arg, and an arg with
+    no roots. Named roots survive a later authenticators entry. An unattested credential
+    and one tagged with another root are refused, and admitting a passkey allocates
+    nothing. A replay keeps the root, and clearing the roots lets an unattested passkey
+    bind.
+  - `TestPasskeyAttestation` (identity) covers the whole path. A member's session cannot
+    set roots, and an admin's device key can. A plain passkey is then refused. A passkey
+    attested through an intermediate binds with the root's tag and signs in. A leaf the
+    root signs directly also binds. These are refused: no attestation, another root, a
+    broken chain, a missing intermediate, an expired leaf, another AAGUID, no OU, a
+    certificate that is not DER (InvalidArgument), and a bad signature
+    (Unauthenticated). Clearing the roots lets the plain passkey sign in again.
+- **ML-DSA-65 keys** (f17386e). Key type 3 is ML-DSA-65 (FIPS 204) from Go 1.27's
+  `crypto/mldsa`, with a 1952-byte public key and a 3309-byte signature.
+  - A delegate, a device key or the CA may hold one. Guardians and the epoch signer stay
+    Ed25519, and passkeys stay P-256 or Ed25519.
+  - An entry is wide when an ML-DSA key signs it or when a field is over 1024 bytes. An
+    ML-DSA key in a field is 1953 bytes.
+  - A reader older than version 3 fails closed on a wide entry, so its load or live apply
+    would stall there. The log therefore refuses a wide entry until `KindMinReader 3` has
+    stopped those readers.
+  - A genesis whose CA is ML-DSA is wide from the start, so it sets reader 3 by itself.
+  - `KEY_TYPE_ML_DSA_65` device keys join and sign in once the network is at reader 3.
+    Before that the service answers FailedPrecondition.
+  - `TestV2MLDSA`: before reader 3, a wide entry is refused. After it, an ML-DSA delegate
+    signs entries and a replica takes them all. Every flipped byte is refused, a short
+    signature does not parse, and a 64-byte signature does not verify against an ML-DSA
+    key.
+  - `TestV2MLDSAGenesis`: an ML-DSA CA founds a network that starts at reader 3, and a
+    wide entry after it is accepted.
+  - `TestDeviceKeyMLDSA`: an ML-DSA device key is refused with FailedPrecondition, then
+    joins and signs in after the admin raises the reader.
+  - `FuzzParseV2` is seeded with an ML-DSA entry and a wide field.
+  - Benchmarks (benchstat, n=6, Apple M4 Pro):
+
+    | Benchmark | Before | After | Allocations |
+    |---|---|---|---|
+    | ParseVerifyV2 | 27.86 µs | 27.43 µs (~) | 0 |
+    | AuthorizeV2 | 20.73 ns | 21.01 ns (~) | 0 |
+    | LoadV2_10k | | no change beyond its ±50% noise | 27.14k, unchanged |
+    | ParseVerifyMLDSA | | 88.6 µs | 1 (3 KiB) |
+
+    The one allocation of an ML-DSA verify is the parsed public key that
+    `mldsa.NewPublicKey` returns. It is small next to the 89 µs, and the Ed25519 and P-256
+    paths still allocate nothing.
+- Gates on each commit, run one after another: `mise run fmt:check`, `vet`, `lint`,
+  `secrets`, `test` and `proto:check`, then `keel-check`.
+
+**Left open:**
+- **The node does not load its own key from the Secure Enclave or a TPM yet.** This
+  carries over from chunk h. It is still a dependency decision: CryptoKit needs cgo, and
+  a TPM needs a TPM 2.0 library.
+- **No console screen yet.** ahto-ui has the brief: the AAGUID list, refusing synced
+  passkeys, uploading DER roots, asking for attestation `direct` when
+  `attestation_required` is set, and that ML-DSA device keys need reader 3.
+- **Only `packed` with `x5c`.** `tpm`, `android-key`, `apple` and enterprise attestation
+  (§5.4.7) are refused while roots are named. Synced platform passkeys usually send
+  `none`, so in practice an attested passkey is a security key.
+- **No revocation lists.** The verifier checks validity dates, but it reads no CRL and no
+  FIDO Metadata Service status. An admin removes a root to stop its passkeys.
+- **One allocation per ML-DSA verify.** Removing it needs a parse into memory the caller
+  owns, which `crypto/mldsa` does not offer.
+
+## Risks
+
+- The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
+  model-test the protocol and get an outside review (chunk e) before outside use.
+- A Raft dependency of about 11,000 lines. It is the most used Go Raft; we pin it and read
+  its release notes with each update.
+- Licence: `hashicorp/raft` v1.8.0 (2026-09-16) is MPL-2.0 (GitHub API, checked
+  2026-11-26). We use it unmodified as a Go module; MPL-2.0 §3.3 allows that inside a larger
+  Apache-2.0 work. Fixes go upstream; we never fork or copy its files. An outside legal
+  review comes before the first enterprise customer.
+- Too few guardians online within T stops remote calls network-wide. The Team page warns at
+  T/2; T is a policy value.
+- `serve_last_verified` trades revocation speed for availability for up to N minutes. It is
+  off by default, N is at most 60, and the UI says so when it is on.
+- Restoring a whole node from an old backup is not detected locally; the fresh lease at
+  startup catches it.
+- `enterprise` asks for a tap every hour of idle time, with the key that signed the session
+  in; without a passkey or Touch ID that is a full sign-in. The Team page says so before the
+  profile is switched.
+
+## Not in this plan
+
+- Usernames and passwords.
+- Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope.
+- More than one network per node (the contract leaves room).
+- Names beyond the `names` policy value (the name directory is study 0004's later phase).
+- ML-DSA for guardians, the epoch signer and passkeys (chunk i covers delegates, device
+  keys and the CA).
+
+## Amendment 2026-11-27: flaky authority tests, one product cause
+
+`go test -race -count=20 ./src/p2p/authority/` failed on TestCertVoterSet, TestCosign,
+TestLeaseNotAfter and TestLeaseWokenLaptop. Each passed alone. Measured before the change on a
+loaded host (about 100 runs of the five tests): TestCertVoterSet 2, TestLeaseNotAfter 1 (and 3
+more with the debug build), TestCosign "epoch 1 not installed" 2 and a stale-leader failure 10.
+
+- Dial backoff (a product bug, TestCosign "not installed" and the "no lease" family). Raft's
+  log of a voter that never heard from the leader shows its first dial failing with `tls:
+  received unexpected handshake message of type *tls.clientHelloMsg when waiting for
+  *tls.serverHelloMsg`: two voters dialed each other at the same moment (TCP simultaneous
+  open). go-libp2p then keeps the voter in dial backoff, 5 s after one failure and
+  `5 s + 1 s * n^2` after n, up to 5 min (go-libp2p v0.52.0, `p2p/net/swarm/swarm_dial.go`,
+  `BackoffBase`, `BackoffCoef`, `BackoffMax`). Every stream to that voter fails at once with a
+  backoff error: Raft's retries, the lease renewals and the co-sign. `Layer.redial` clears the
+  voter's backoff before each of the three dial sites. `network.WithForceDirectDial` was not
+  used: it drops relayed addresses. Each caller is paced by its own retry (Raft backs off, the
+  lease retries every L/16), so a dead voter costs no more dials than before the backoff
+  existed. TestDialAfterFailure leaves the backoff a failed dial leaves; it fails without the fix.
+- TestCertVoterSet (a test timing assumption): the probe waited 500 ms, the same as the quarter
+  of the 2 s test term the lease handler waits for a request, so the handler's reset could win.
+  The probe now waits an eighth of the term.
+- TestCosign and TestLeaseNotAfter (test assumptions): one read the epoch of the node that led
+  at install time, though propose returns once a voter holds the certificate; the other asked
+  that node for a lease answer after the lead could have moved. They wait with `installed` and
+  `follows`.
+- TestLeaseFailover (lease lost 1.97 s after the leader dies, against a 2 s limit) fails only
+  when the host is overloaded; it measures real time by design and is left as it is.
+
+## Amendment 2026-11-29: main merged into the branch
+
+Asked by ahto's maintainer (2026-11-29): merge main into the branch, resolve the conflicts,
+regenerate `src/pb` and run the gates, so the owner can choose one PR or one per chunk.
+
+- 24 files conflicted. Main had renamed the Go module, so every import and `go_package` moved
+  to the new path; none of the old path is left.
+- `cli/settings.go` keeps main's task service and web app, and adds this RFC's member wiring
+  (authorize, authority, the members service). stdio is handled before p2p, through the
+  gateway, so a stdio session takes the same path as every other caller.
+- Main brought two rules this work now meets: every top-level command has a help category
+  (`ahto ui` is in Serve), and every rpc input field has a comment, because the comment is
+  what a model reads in a tool's schema. That came to 46 fields in `identity.proto`, each
+  checked against the code that reads it: `DeviceKey.public_key` is the raw key for its type
+  (32 bytes for Ed25519, the 65-byte uncompressed point for P-256), guardians are Ed25519 only,
+  `KeySignature.credential_id` is hex, and passkey ids are base64url.
+- Main's `internal/atomicfile.Write` duplicates `adapters.WriteAtomic`, which also fsyncs the
+  directory. `p2p/members.go` keeps the fsyncing helper. A follow-up folds the two into one,
+  with the directory fsync.
+- Every gate passes on the merged tree: fmt:check, vet, lint, secrets, the full `-race` test
+  run and proto:check.

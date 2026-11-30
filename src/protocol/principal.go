@@ -1,0 +1,116 @@
+package protocol
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+)
+
+// The metadata the gateway sends a backend about its caller, and the header a backend
+// answers with to set or clear the caller's session. The gateway forwards no metadata of
+// its own callers, so a backend reads these only as the gateway wrote them.
+const (
+	MDSession    = "ahto-session-id"  // hex SHA-256 of the caller's session secret
+	MDOrigin     = "ahto-origin"      // the browser's Origin, empty for other clients
+	MDPerson     = "ahto-person"      // the person the gateway authorized, empty for none
+	MDClient     = "ahto-client"      // the caller's User-Agent
+	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
+)
+
+// How a caller carries its session secret: a browser in the cookie, any other client in
+// the header (gRPC metadata of the same name).
+const (
+	SessionCookie = "ahto_session"
+	SessionHeader = "ahto-session"
+	// sessionService is the one service whose answers may set a caller's session.
+	sessionService = "ahto.identity.v1.IdentityService"
+	// cookieAge is the cookie's own limit; the node ends an idle session itself.
+	cookieAge = 400 * 24 * 60 * 60
+)
+
+// Caller is who sent a call, as the gateway's guard saw the request. A call with no
+// Caller (one the program makes itself, MQTT) has no session and is not loopback.
+type Caller struct {
+	Session    [32]byte // SHA-256 of the session secret the caller sent
+	HasSession bool
+	Origin     string // the Origin header, empty for clients that are not browsers
+	Client     string // the User-Agent
+	Loopback   bool   // the socket, the Host and any Origin are this machine
+	TLS        bool
+	grpc       bool
+	w          http.ResponseWriter
+}
+
+// Authorize decides one call before it reaches its backend: the person it runs as ("" for
+// none), or the status that refuses it. c is nil for a call with no Caller. It runs on
+// every call, so it must not lock or allocate.
+type Authorize func(c *Caller, rpc *transcode.Rpc, req proto.Message) (string, error)
+
+type callerKey struct{}
+
+// WithCaller is ctx carrying c.
+func WithCaller(ctx context.Context, c *Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerOf is the Caller in ctx, nil for none.
+func CallerOf(ctx context.Context) *Caller {
+	c, _ := ctx.Value(callerKey{}).(*Caller)
+	return c
+}
+
+// callerOf reads the Caller of a request the guard let in.
+func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
+	c := &Caller{
+		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), Loopback: loopback,
+		TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
+	}
+	if !loopback && LoopbackOrigin(c.Origin) {
+		c.Origin = "" // a remote caller does not speak for this machine's pages, or their passkeys
+	}
+	secret := r.Header.Get(SessionHeader)
+	if ck, err := r.Cookie(SessionCookie); secret == "" && err == nil {
+		secret = ck.Value
+	}
+	if b, err := hex.DecodeString(secret); err == nil && len(b) == 32 {
+		c.Session, c.HasSession = sha256.Sum256(b), true
+	}
+	return c
+}
+
+// outgoing is ctx with the metadata a backend reads about c and the person.
+func (c *Caller) outgoing(ctx context.Context, person string) context.Context {
+	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person}
+	if c.HasSession {
+		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
+	}
+	return metadata.AppendToOutgoingContext(ctx, kv...)
+}
+
+// setSession hands the caller the session secret a sign-in answered with, or clears it
+// for "": a gRPC client gets the header, a browser the cookie.
+func (c *Caller) setSession(ctx context.Context, secret string) {
+	if c.grpc {
+		_ = grpc.SetHeader(ctx, metadata.Pairs(SessionHeader, secret))
+		return
+	}
+	if c.w == nil {
+		return
+	}
+	age := cookieAge
+	if secret == "" {
+		age = -1
+	}
+	//nolint:gosec // G124: Secure follows TLS; a loopback gateway serves plain HTTP
+	http.SetCookie(c.w, &http.Cookie{
+		Name: SessionCookie, Value: secret, Path: "/", MaxAge: age,
+		HttpOnly: true, Secure: c.TLS, SameSite: http.SameSiteStrictMode,
+	})
+}

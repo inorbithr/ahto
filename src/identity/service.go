@@ -1,0 +1,489 @@
+// Package identity serves ahto.identity.v1: device-key sign-in, sessions and the authority
+// status, over the membership log (RFC 0014).
+package identity
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/authority"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	// SignContext opens the text a device key signs to sign in.
+	SignContext = "ahto/signin/v1\n"
+	// nonceLife is how long a sign-in challenge holds.
+	nonceLife = 5 * time.Minute
+	// nonceLen is a challenge: 8 random bytes, the expiry, 16 bytes of HMAC.
+	nonceLen = 32
+	// codeLife is how long the one-time code of `ahto ui` holds.
+	codeLife = 5 * time.Minute
+	// liveCodes is how many one-time codes hold at once, so commands run side by side on
+	// the node (ca init --wait in one terminal, guardian sign in another) each sign in.
+	liveCodes = 4
+	// enterprise is the session profile of 24 h sessions that ask for a reauth after an
+	// hour idle; the log refuses any name but it and personal.
+	enterprise = p2p.ProfileEnterprise
+)
+
+// Lease is what identity reads of the authority lease.
+type Lease interface {
+	Serving() bool
+	Status() authority.Status
+}
+
+// Service is ahto.identity.v1 on one node. Without a log it is off: every sign-in is
+// refused and the gateway keeps its loopback-only rule.
+type Service struct {
+	identityv1.UnimplementedIdentityServiceServer
+
+	// Public lets callers without a session read the public surface; never identity.
+	Public bool
+	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
+	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
+	Owner []byte
+	// Writer commits the entries invites write, signed with Key, the node's admin key: the
+	// authority group of a node that founded the network. Nil, invites are refused.
+	Writer Writer
+	Key    crypto.Signer
+	// Origins are the web origins passkeys are used from besides loopback ones
+	// (protocol.origins); a loopback gateway refuses every other origin itself.
+	Origins []string
+
+	log      *p2p.LogV2
+	lease    Lease
+	root     *os.Root
+	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
+	sessions *store
+	now      func() time.Time
+	audit    netIndex // the log as audit rows, read as it grows
+
+	mu      sync.Mutex
+	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	counts  *counters                // passkey signature counters, on this node
+	journal *journal                 // this node's audit events
+	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
+	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
+}
+
+// liveCode is a one-time code and its expiry; an empty code is a free slot.
+type liveCode struct {
+	code string
+	exp  int64
+}
+
+// New is the identity service keeping its files in dir. A nil log is off and touches no
+// disk.
+func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
+	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	_, _ = rand.Read(s.secret[:])
+	if log == nil {
+		return s, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	idle, life := s.limits()
+	if s.sessions, err = openStore(root, s.now(), idle, life); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if s.counts, err = openCounters(root); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if s.journal, err = openJournal(root); err != nil {
+		_ = errors.Join(s.counts.close(), root.Close())
+		return nil, err
+	}
+	s.root = root
+	return s, nil
+}
+
+// Close stops the audit copy after a last pass, then lets go of the identity folder.
+func (s *Service) Close() error {
+	if s.root == nil {
+		return nil
+	}
+	err := s.mirror.close(s)
+	s.mirror = nil
+	return errors.Join(err, s.journal.close(s.now()), s.counts.close(), s.root.Close())
+}
+
+// on reports whether identity runs here.
+func (s *Service) on() bool { return s.log != nil }
+
+// limits are the network's session profile's: the idle limit, the log's where it sets one,
+// and the life from sign-in, 0 for none. Personal is 30 days idle and no life; enterprise
+// is an hour idle and a day.
+func (s *Service) limits() (idle, life time.Duration) {
+	snap := s.log.Snapshot()
+	p := snap.Profile()
+	idle = personalIdle
+	if p == enterprise {
+		idle, life = enterpriseIdle, enterpriseLife
+	}
+	if v, ok := snap.Idle(p); ok && v > 0 {
+		idle = time.Duration(v) * time.Second
+	}
+	return idle, life
+}
+
+// fingerprint is the network's: the hash of its genesis entry, in hex.
+func (s *Service) fingerprint() (string, error) {
+	h, ok := s.log.HeadAt(1)
+	if !ok {
+		return "", status.Error(codes.FailedPrecondition, "the network has no genesis yet")
+	}
+	return hex.EncodeToString(h[:]), nil
+}
+
+// SignText is what a device key signs to sign in, through SHA-256: ed25519 signs the
+// digest itself, a P-256 key (WebCrypto ECDSA with SHA-256) signs the text.
+func SignText(fingerprint string, nonce []byte, origin string) []byte {
+	return []byte(SignContext + fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin)
+}
+
+// challenge is the nonce for rnd and exp: it names the network and the origin without any
+// state, so a node checks one it made by making it again.
+func (s *Service) challenge(fp, origin string, rnd []byte, exp int64) [nonceLen]byte {
+	var n [nonceLen]byte
+	copy(n[:8], rnd)
+	binary.BigEndian.PutUint64(n[8:16], uint64(exp))
+	m := hmac.New(sha256.New, s.secret[:])
+	m.Write([]byte(fp))
+	m.Write(binary.BigEndian.AppendUint64(nil, uint64(len(origin))))
+	m.Write([]byte(origin))
+	m.Write(n[:16])
+	copy(n[16:], m.Sum(nil))
+	return n
+}
+
+// md is the first value of key in the gateway's metadata.
+func md(ctx context.Context, key string) string {
+	if v := metadata.ValueFromIncomingContext(ctx, key); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// current is the caller's session, nil for none, and whether it is stale (needs a reauth).
+func (s *Service) current(ctx context.Context) (*session, bool) {
+	id, ok := parseID(md(ctx, protocol.MDSession))
+	if !ok {
+		return nil, false
+	}
+	idle, life := s.limits()
+	return s.sessions.get(id, s.now(), idle, life)
+}
+
+// parseID is a session id from its hex.
+func parseID(h string) (id [32]byte, ok bool) {
+	if len(h) != 2*len(id) {
+		return id, false
+	}
+	_, err := hex.Decode(id[:], []byte(h))
+	return id, err == nil
+}
+
+// CreateSignInChallenge is a nonce for the caller's origin, good for five minutes.
+func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.CreateSignInChallengeRequest) (*identityv1.CreateSignInChallengeResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	fp, err := s.fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	exp := s.now().Add(nonceLife).Unix()
+	origin := md(ctx, protocol.MDOrigin)
+	n := s.challenge(fp, origin, rnd[:], exp)
+	_, rp, _ := s.relyingParty(ctx) // empty where passkeys are not used from this origin
+	pol, _ := s.log.Snapshot().PasskeyPolicy()
+	return &identityv1.CreateSignInChallengeResponse{
+		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp, RpId: rp,
+		AttestationRequired: len(pol.Roots) > 0,
+	}, nil
+}
+
+var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
+
+// VerifySignIn signs a person in with a device key's signature or a passkey's assertion
+// over a challenge. With a session present it is a reauth that keeps the session: by that
+// session's own person, and for a stale one by the session's own credential, which never
+// moves the session's absolute end.
+func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (resp *identityv1.VerifySignInResponse, err error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	now := s.now()
+	action := "session.sign_in"
+	var g p2p.Grant
+	var key []byte
+	defer func() { s.noteSignIn(action, req, g.Person, key, resp, err) }()
+	switch p := req.GetProof().(type) {
+	case *identityv1.VerifySignInRequest_Key:
+		g, key, err = s.verify(ctx, req.GetNonce(), p.Key, now)
+	case *identityv1.VerifySignInRequest_Passkey:
+		g, key, err = s.assert(ctx, req.GetNonce(), p.Passkey, now)
+	case *identityv1.VerifySignInRequest_OneTimeCode:
+		return s.redeem(ctx, p.OneTimeCode)
+	default:
+		return nil, status.Error(codes.InvalidArgument, "a sign-in needs a proof")
+	}
+	if err != nil {
+		return nil, err
+	}
+	cur, stale := s.current(ctx)
+	switch {
+	case cur != nil && cur.person != g.Person:
+		return nil, status.Error(codes.PermissionDenied, "this session belongs to another person; sign out first")
+	case stale && !bytes.Equal(key, cur.cred):
+		return nil, status.Error(codes.PermissionDenied, "an idle session is kept only by the credential that signed it in")
+	}
+	if err := s.spend(req.GetNonce(), now); err != nil {
+		return nil, err
+	}
+	if cur == nil {
+		if cur, err = s.open(ctx, g.Person, key, now); err != nil {
+			return nil, err
+		}
+	} else {
+		action = "session.reauth"
+		s.sessions.touch(cur, now, 0)
+		cur.proved.Store(now.Unix())
+	}
+	return &identityv1.VerifySignInResponse{
+		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+	}, nil
+}
+
+// verify checks a device key's signature over a challenge of this node for the caller's
+// origin: the grant and key it signs in, or why not. It spends nothing.
+func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.KeySignature, now time.Time) (p2p.Grant, []byte, error) {
+	fp, err := s.challenged(ctx, nonce, now)
+	if err != nil {
+		return p2p.Grant{}, nil, err
+	}
+	origin := md(ctx, protocol.MDOrigin)
+	key, err := hex.DecodeString(proof.GetCredentialId())
+	if err != nil {
+		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
+	}
+	g, ok := s.log.Snapshot().Credential(key)
+	digest := sha256.Sum256(SignText(fp, nonce, origin))
+	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
+		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
+	}
+	return g, key, nil
+}
+
+// challenged checks that nonce is a live challenge of this node for the caller's origin and
+// answers the network fingerprint it names. It spends nothing.
+func (s *Service) challenged(ctx context.Context, nonce []byte, now time.Time) (string, error) {
+	fp, err := s.fingerprint()
+	if err != nil {
+		return "", err
+	}
+	if len(nonce) != nonceLen {
+		return "", status.Error(codes.InvalidArgument, "the nonce is not a challenge")
+	}
+	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
+	want := s.challenge(fp, md(ctx, protocol.MDOrigin), nonce[:8], exp)
+	if !hmac.Equal(want[16:], nonce[16:]) {
+		return "", status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
+	}
+	if now.Unix() >= exp {
+		return "", status.Error(codes.Unauthenticated, "the challenge has expired")
+	}
+	return fp, nil
+}
+
+// CreateOneTimeCode is the code `ahto ui` prints, for the node's own key only. The
+// gateway lets only loopback callers reach it (Authorize).
+func (s *Service) CreateOneTimeCode(ctx context.Context, req *identityv1.CreateOneTimeCodeRequest) (*identityv1.CreateOneTimeCodeResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	if s.Owner == nil {
+		return nil, errNoCode
+	}
+	now := s.now()
+	_, key, err := s.verify(ctx, req.GetNonce(), req.GetKey(), now)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(key, s.Owner) {
+		return nil, status.Error(codes.PermissionDenied, "only the node's own key mints a one-time code")
+	}
+	if err := s.spend(req.GetNonce(), now); err != nil {
+		return nil, err
+	}
+	var rnd [5]byte
+	_, _ = rand.Read(rnd[:])
+	code, exp := base32.StdEncoding.EncodeToString(rnd[:]), now.Add(codeLife)
+	s.mu.Lock()
+	copy(s.codes[1:], s.codes[:]) // newest first; the oldest drops off the end
+	s.codes[0] = liveCode{code, exp.Unix()}
+	s.mu.Unlock()
+	return &identityv1.CreateOneTimeCodeResponse{Code: code, ExpiresAt: timestamppb.New(exp)}, nil
+}
+
+var errNoCode = status.Error(codes.FailedPrecondition, "one-time codes are off: the gateway allows remote callers")
+
+// redeem signs the caller in as the node owner with a live one-time code. A right code is
+// spent; a wrong one spends them all, so none is ever guessed twice.
+func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySignInResponse, error) {
+	if s.Owner == nil {
+		return nil, errNoCode
+	}
+	if cur, _ := s.current(ctx); cur != nil {
+		return nil, status.Error(codes.PermissionDenied, "a one-time code does not reauthenticate a session")
+	}
+	now := s.now()
+	ok := false
+	s.mu.Lock()
+	for i := range s.codes {
+		c := &s.codes[i]
+		if c.code != "" && now.Unix() < c.exp && subtle.ConstantTimeCompare([]byte(code), []byte(c.code)) == 1 {
+			ok, *c = true, liveCode{}
+		}
+	}
+	if !ok {
+		s.codes = [liveCodes]liveCode{}
+	}
+	s.mu.Unlock()
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "the one-time code is not valid")
+	}
+	g, ok := s.log.Snapshot().Credential(s.Owner)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "the node's key is not a live credential")
+	}
+	cur, err := s.open(ctx, g.Person, s.Owner, now)
+	if err != nil {
+		return nil, err
+	}
+	return &identityv1.VerifySignInResponse{
+		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+	}, nil
+}
+
+// spend records a verified challenge until it expires, so it serves once: one sign-in or
+// one code.
+func (s *Service) spend(nonce []byte, now time.Time) error {
+	n := [nonceLen]byte(nonce)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, e := range s.used {
+		if e <= now.Unix() {
+			delete(s.used, k)
+		}
+	}
+	if _, seen := s.used[n]; seen {
+		return status.Error(codes.Unauthenticated, "the challenge was used already")
+	}
+	s.used[n] = int64(binary.BigEndian.Uint64(nonce[8:16]))
+	return nil
+}
+
+// open starts a session and sends its secret to the gateway, which alone hands it on.
+func (s *Service) open(ctx context.Context, person string, cred []byte, now time.Time) (*session, error) {
+	var secret [32]byte
+	_, _ = rand.Read(secret[:])
+	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: md(ctx, protocol.MDClient), created: now.Unix()}
+	n.used.Store(now.Unix())
+	n.proved.Store(now.Unix())
+	if err := s.sessions.add(n); err != nil {
+		return nil, status.Error(codes.Internal, "the session was not stored")
+	}
+	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret[:]))); err != nil {
+		_, _ = s.sessions.end(n.id)
+		return nil, status.Error(codes.Internal, "the session could not be sent")
+	}
+	return n, nil
+}
+
+// sessionPB is a session as the API shows it, under the network's profile: the personal
+// one has no absolute end.
+func (s *Service) sessionPB(n *session, current bool) *identityv1.Session {
+	idle, life := s.limits()
+	used, created := time.Unix(n.used.Load(), 0), time.Unix(n.created, 0)
+	pb := &identityv1.Session{
+		Id: hex.EncodeToString(n.id[:]), PersonId: n.person, CredentialId: hex.EncodeToString(n.cred),
+		CreatedAt: timestamppb.New(created), LastUsedAt: timestamppb.New(used),
+		IdleExpiresAt: timestamppb.New(used.Add(idle)), Current: current, Client: n.client,
+	}
+	if life > 0 {
+		pb.ExpiresAt, pb.NeedsReauth = timestamppb.New(created.Add(life)), idleAt(n, s.now(), idle)
+	}
+	return pb
+}
+
+// GetAuthorityStatus is the authority as this node sees it.
+func (s *Service) GetAuthorityStatus(context.Context, *identityv1.GetAuthorityStatusRequest) (*identityv1.GetAuthorityStatusResponse, error) {
+	return s.AuthorityStatus(), nil
+}
+
+// AuthorityStatus is what GetAuthorityStatus and the base service's WatchStatus answer,
+// from the lease: OFF without a v2 log, RECONNECTING without a lease. Times are cut to
+// the second, so two statuses compare equal until something a reader sees changes.
+func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
+	switch {
+	case !s.on():
+		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_OFF}
+	case s.lease == nil:
+		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_RECONNECTING}
+	}
+	st := s.lease.Status()
+	outage := identityv1.OutagePolicy_OUTAGE_POLICY_FAIL_CLOSED
+	if st.Outage > 0 {
+		outage = identityv1.OutagePolicy_OUTAGE_POLICY_SERVE_LAST_VERIFIED
+	}
+	return &identityv1.GetAuthorityStatusResponse{
+		LeaseState:             identityv1.GetAuthorityStatusResponse_LeaseState(st.State), // the same order
+		LeaseExpiresAt:         stamp(st.LeaseEnd),
+		LastVerifiedAt:         stamp(st.LastVerified),
+		ServeLastVerifiedUntil: stamp(st.ServeUntil),
+		Epoch:                  st.Epoch,
+		CertificateNotAfter:    stamp(st.NotAfter),
+		CertificateSuperseded:  s.log.Snapshot().CertStale(),
+		HeadSeq:                st.Seq,
+		HeadHash:               st.Head[:],
+		Outage:                 outage,
+	}
+}
+
+// stamp is t to the second; nil for the zero time.
+func stamp(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t.Truncate(time.Second))
+}

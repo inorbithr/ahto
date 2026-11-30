@@ -36,7 +36,7 @@ func writeTable(w io.Writer, t table) error { return records.WriteTable(w, t) }
 // csv from t, json as doc (records when doc is nil), jsonl one element of records per
 // line. Output goes through one buffer.
 func printRecords(cmd *ucli.Command, recs any, doc any, t table) error {
-	return records.Write(cmd.Root().Writer, cmd.String("output"), recs, doc, t)
+	return records.Write(cmd.Writer, cmd.String("output"), recs, doc, t)
 }
 
 // textOutput reports whether the command prints text or csv, the formats built from a

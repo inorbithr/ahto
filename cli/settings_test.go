@@ -66,7 +66,7 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd)
+			g, _, closeAll, err := gateway(ctx, cmd, nil)
 			if err != nil {
 				return err
 			}
@@ -83,6 +83,7 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 func call(t *testing.T, h http.Handler, method, body string, out any) int {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1/v1/settings", strings.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:1234" // httptest's default 192.0.2.1 is not loopback
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

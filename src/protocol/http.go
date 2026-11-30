@@ -62,18 +62,22 @@ func (g *Gateway) Router() http.Handler {
 
 // guard refuses requests that did not start on this machine, unless allow_remote is
 // set. A page on another site can make the browser call a loopback address (DNS
-// rebinding, cross-site requests); the Host and Origin headers give that away. This is
-// not authentication.
+// rebinding, cross-site requests); the Host and Origin headers give that away. The
+// socket peer must be loopback too: a Host header is the caller's to choose. This is
+// not authentication: with Options.Authorize set it hands the request's Caller to
+// Invoke, where that decides.
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !g.settings.AllowRemote {
-			origin := r.Header.Get("Origin")
-			if !loopbackHost(r.Host) || (origin != "" && !loopbackOrigin(origin)) {
-				writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
-				return
-			}
+		origin := r.Header.Get("Origin")
+		local := loopbackHost(r.RemoteAddr) && loopbackHost(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		if !g.settings.AllowRemote && !local {
+			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
+			return
 		}
 		g.refreshSoon()
+		if g.opts.Authorize != nil {
+			r = r.WithContext(WithCaller(r.Context(), callerOf(w, r, local)))
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -187,6 +191,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 	w.WriteHeader(http.StatusOK)
 	flush := http.NewResponseController(w)
 	send := func(event string, data []byte) bool {
+		//nolint:gosec // G705: an event stream of protojson, not HTML
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
 			return false
 		}

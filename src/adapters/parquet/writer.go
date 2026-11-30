@@ -11,7 +11,7 @@ import (
 
 // Writer streams rows of type T into one file of a store. Rows go to disk a row group
 // at a time, so memory stays bounded however many rows are written. The file appears
-// under its name only at Close; until then it is name+".tmp".
+// under its name only at Close; until then it has a temporary name.
 //
 //	w, err := parquet.Create[Order](store, "orders/2026-11.parquet")
 //	_, err = w.Write(batch...)
@@ -43,7 +43,7 @@ func RowsPerGroup(n int64) Option {
 	return func(o *[]pq.WriterOption) { *o = append(*o, pq.MaxRowsPerRowGroup(n)) }
 }
 
-// Create starts the file name in the store, writing to name+".tmp" until Close. A name
+// Create starts the file name in the store, writing to a temporary name until Close. A name
 // that leaves the store's directory is refused.
 func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 	if dir := path.Dir(name); dir != "." {

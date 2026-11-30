@@ -32,10 +32,10 @@ caps a list that has no next page; it is not paging.
 - An rpc that pages takes `page_size` and `page_token` and answers `next_page_token`
   (empty on the last page), plus a total where it is cheap: `total_size` on new messages,
   the existing `total` fields stay as they are.
-- One helper in `src/source/page.go` does it for every such rpc:
+- One helper, `src/internal/paging` (moved from `src/source/page.go` on 2026-11-27), does it for every such rpc:
   - one token codec: base64url (no padding) of a one-letter kind and a value, `o` and an
     offset, `c` and a commit id. Clients treat it as opaque;
-  - one size rule, `sizeArg(field, n, def, max)`: 0 means the rpc's default, 1 to max is
+  - one size rule, `paging.Size(field, n, def, max)`: 0 means the rpc's default, 1 to max is
     taken, anything else is `invalid_argument` "`<field>` N is not 0 to MAX". Each rpc keeps
     its own default and maximum;
   - one error for a token this server did not give: `invalid_argument` "page_token is not
@@ -63,6 +63,11 @@ caps a list that has no next page; it is not paging.
   limit check in Search. Proof: `src/source/page_test.go` (token round trip, foreign and
   bad tokens refused, a walk of 5 rows by 2, size bounds and the error text), the existing
   ListRepositories and SearchAdvisories bad-token tests, and `mise run ci`.
+- 2026-11-27: moved to `src/internal/paging` (exported: `Size`, `Args`, `Next`, `Slice`,
+  `Encode`, `Decode`) so a list rpc outside `source` uses the same rule. Folded the
+  decimal token and size check `ListSessions` had (RFC 0014 chunk d1). Proof:
+  `src/internal/paging/paging_test.go` and `TestSessionRPCs`, which refuses a bare offset
+  token.
 - 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
   `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
   rule, the token codec or the errors.

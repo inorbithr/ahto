@@ -98,4 +98,12 @@ tasks:
   [adapters](adapters.md).
 - `p2p`: the peer-to-peer node, off by default (`enabled: false`). It listens on port 4100
   over QUIC and TCP, and its networks and members are set with `ahto p2p`. The design is in
-  [the peer-to-peer design document](../atlas/rfc/0008-p2p-networks-per-organization.md).
+  [the peer-to-peer design document](../atlas/rfc/0008-p2p-networks-per-organization.md). A network's `authority`
+  (`member`, `voters`, `dir`) makes the node a voter of the network's authority group and
+  turns sign-in on for its gateway
+  ([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)). Its
+  `audit` (`dir`, `retention`) copies the network's audit events and the node's to one
+  `<YYYY-MM-DD>.jsonl` a UTC day in `dir` (in `p2p.dir` unless absolute) for a SIEM
+  shipper, and removes those files and the node's journal files once their day is older
+  than `retention` (default `8760h`, at least `24h`), never the newest. The membership log
+  is never trimmed.

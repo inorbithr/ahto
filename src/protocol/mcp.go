@@ -108,7 +108,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		InputSchema: withSizeArgs(transcode.Schema(rpc.Method.Input()), linePaged(rpc)),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           over.Title, // the tool's own title says it; this one is the older place
-			ReadOnlyHint:    readOnly(rpc),
+			ReadOnlyHint:    ReadOnly(rpc),
 			IdempotentHint:  idempotent(rpc),
 			DestructiveHint: destructive,
 		},
@@ -224,10 +224,11 @@ func toolError(err error) *mcp.CallToolResult {
 	}
 }
 
-// readOnly says whether an rpc changes nothing: its (ahto.base.v1.tool) read_only when
+// ReadOnly says whether an rpc changes nothing: its (ahto.base.v1.tool) read_only when
 // set, else a GET binding, or the proto option idempotency_level = NO_SIDE_EFFECTS on a
-// read sent as POST (RunQuery, a stream).
-func readOnly(rpc *transcode.Rpc) bool {
+// read sent as POST (RunQuery, a stream). The MCP hints and the authorization of a member
+// and of public mode all use it.
+func ReadOnly(rpc *transcode.Rpc) bool {
 	if h := hints(rpc); h != nil && h.ReadOnly != nil {
 		return h.GetReadOnly()
 	}
@@ -242,7 +243,7 @@ func readOnly(rpc *transcode.Rpc) bool {
 // (a Remove, an Update, a Call or an agent's Run, which may change what is there). A
 // read has none.
 func mayDestroy(rpc *transcode.Rpc) *bool {
-	if readOnly(rpc) {
+	if ReadOnly(rpc) {
 		return nil
 	}
 	if h := hints(rpc); h != nil && h.Destructive != nil {
@@ -269,7 +270,7 @@ func idempotent(rpc *transcode.Rpc) bool {
 	if h := hints(rpc); h != nil && h.Idempotent != nil {
 		return h.GetIdempotent()
 	}
-	return readOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT
+	return ReadOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT
 }
 
 // hints is the rpc's (ahto.base.v1.tool) option, nil when it has none. Options parsed

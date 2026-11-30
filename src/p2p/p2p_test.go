@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,6 +156,33 @@ func TestKey(t *testing.T) {
 	if _, _, err := LoadKey(p, false); err == nil {
 		t.Error("a key others can read was used")
 	}
+
+	// Processes starting at once agree on one key, and none reads a half-written one.
+	q := filepath.Join(t.TempDir(), "race.key")
+	ids := make([]peer.ID, 16)
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Go(func() { _, ids[i], errs[i] = LoadKey(q, true) })
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("start %d: %s %v, want %s", i, ids[i], errs[i], ids[0])
+		}
+	}
+	if es, _ := os.ReadDir(filepath.Dir(q)); len(es) != 1 {
+		t.Errorf("the key directory holds %d files, want the key alone", len(es))
+	}
+
+	// The CA's public key is the CA key's own, and only an Ed25519 key is one.
+	if _, err := PublicCA(nil); err == nil {
+		t.Error("a nil CA key was formatted")
+	}
+	sk, _, _ := crypto.GenerateSecp256k1Key(nil)
+	if _, err := PublicCA(sk); err == nil {
+		t.Error("a secp256k1 CA key was formatted")
+	}
 }
 
 // Defaults are filled, and every mistake names its field.
@@ -165,7 +193,7 @@ func TestSettings(t *testing.T) {
 	s.SetDefaults()
 	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
 		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
-		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" {
+		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" || s.AuthorityDir(s.Networks[0]) != "/data/ahto/p2p/acme.authority" {
 		t.Errorf("defaults %+v", s)
 	}
 	if err := s.Validate(); err != nil {
@@ -203,6 +231,8 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks[0].Bootstrap = []string{"/ip4/192.0.2.1/tcp/4100"} }, "p2p.networks[0].bootstrap[0]"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: "laptop"}} }, "p2p.networks[0].peers[0].id"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: good}, {ID: good, Enabled: off()}} }, "p2p.networks[0].peers[1].id"},
+		{func(s *Settings) { s.Networks[0].Authority.Voters = []string{good, "laptop"} }, "p2p.networks[0].authority.voters[1]"},
+		{func(s *Settings) { s.Networks[0].Audit.Retention = time.Hour }, "p2p.networks[0].audit.retention"},
 	} {
 		s := Settings{Enabled: true, Networks: []Network{{ID: "acme"}}}
 		s.SetDefaults()

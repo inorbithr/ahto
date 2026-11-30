@@ -1,0 +1,168 @@
+package identity
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const origin = "https://app.example"
+
+func hexKey(b []byte) string { return hex.EncodeToString(b) }
+
+// sessionID is the id the gateway sends for a session secret: its SHA-256 in hex.
+func sessionID(t testing.TB, secret string) string {
+	t.Helper()
+	b, err := hex.DecodeString(secret)
+	if err != nil || len(b) != 32 {
+		t.Fatalf("the session secret is not 32 bytes of hex: %q", secret)
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func code(t *testing.T, err error, want codes.Code) {
+	t.Helper()
+	if status.Code(err) != want {
+		t.Fatalf("got %v, want %v", err, want)
+	}
+}
+
+// A device key signs a challenge in; the node keeps only the secret's hash, and the
+// challenge works once.
+func TestSignIn(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ch.GetNonce()) != nonceLen || ch.GetExpiresAt().AsTime().Sub(f.clock) != nonceLife {
+		t.Fatalf("challenge %x until %v", ch.GetNonce(), ch.GetExpiresAt().AsTime())
+	}
+	if h, _ := f.log.HeadAt(1); ch.GetNetworkFingerprint() != hex.EncodeToString(h[:]) {
+		t.Fatal("the fingerprint is not the genesis hash")
+	}
+	resp, secret, err := f.answer(c, dev, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sessionID(t, secret)
+	if resp.GetSession().GetId() != id || resp.GetPerson().GetId() != "p1" || resp.GetSession().GetClient() != "test" {
+		t.Fatalf("signed in as %v", resp)
+	}
+	if resp.GetSession().GetExpiresAt() != nil || resp.GetSession().GetIdleExpiresAt().AsTime().Sub(f.clock) != personalIdle {
+		t.Fatalf("personal profile limits: %v", resp.GetSession())
+	}
+	if len(f.svc.sessions.of("p1")) != 1 {
+		t.Fatal("the session was not stored")
+	}
+	_, _, err = f.answer(c, dev, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+	code(t, err, codes.Unauthenticated)
+}
+
+// A challenge is bound to its origin, the signer's live credential, and five minutes.
+func TestSignInRefused(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := ch.GetNetworkFingerprint()
+
+	_, _, err = f.answer(ctx("https://evil.example", ""), dev, ch.GetNonce(), fp, "https://evil.example")
+	code(t, err, codes.Unauthenticated)
+	_, _, err = f.answer(c, stranger, ch.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+	forged := append([]byte(nil), ch.GetNonce()...)
+	forged[9]++
+	_, _, err = f.answer(c, dev, forged, fp, origin)
+	code(t, err, codes.Unauthenticated)
+
+	f.clock = f.clock.Add(nonceLife)
+	_, _, err = f.answer(c, dev, ch.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+
+	// None of those spent the challenge: a refusal records nothing.
+	f.clock = f.clock.Add(-time.Second)
+	if _, _, err = f.answer(c, dev, ch.GetNonce(), fp, origin); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.mu.Lock()
+	n := len(f.svc.used)
+	f.svc.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d challenges recorded, want 1", n)
+	}
+}
+
+// A restart voids every challenge it issued: one still open is refused, and a sign-in's
+// exact answer cannot be replayed, though the node no longer knows that nonce was spent.
+func TestChallengeLivesOneBoot(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	open, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := spent.GetNetworkFingerprint()
+	if _, _, err = f.answer(c, dev, spent.GetNonce(), fp, origin); err != nil {
+		t.Fatal(err)
+	}
+
+	f.boot(t)
+	// Ed25519 signs deterministically, so answering again sends the same bytes: a replay.
+	_, _, err = f.answer(c, dev, spent.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+	_, _, err = f.answer(c, dev, open.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+	if _, _, err = f.signIn(c, dev, origin); err != nil {
+		t.Fatalf("a fresh challenge after the restart: %v", err)
+	}
+}
+
+// With a session present, sign-in takes only that session's own person: another person's
+// key is refused, and the same person keeps the session.
+func TestReauthSamePersonOnly(t *testing.T) {
+	f := newFixture(t)
+	a := f.person(t, "p1", RoleMember, "")
+	b := f.person(t, "p2", RoleAdmin, "")
+	_, secret, err := f.signIn(ctx(origin, ""), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sessionID(t, secret)
+	_, _, err = f.signIn(ctx(origin, id), b, origin)
+	code(t, err, codes.PermissionDenied)
+	resp, again, err := f.signIn(ctx(origin, id), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != "" || resp.GetSession().GetId() != id || len(f.svc.sessions.of("")) != 1 {
+		t.Fatalf("reauth made a new session: %q %v", again, resp.GetSession())
+	}
+}
+
+// A node without a log refuses sign-in.
+func TestSignInNotServed(t *testing.T) {
+	off, err := New("", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = off.CreateSignInChallenge(t.Context(), &identityv1.CreateSignInChallengeRequest{})
+	code(t, err, codes.FailedPrecondition)
+}

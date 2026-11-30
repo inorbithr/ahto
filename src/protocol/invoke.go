@@ -22,6 +22,9 @@ type Stream struct {
 	gateway *Gateway
 	surface string
 	rpc     *transcode.Rpc
+	caller  *Caller
+	ctx     context.Context // the surface's, where a session answer is set
+	person  string          // whom Options.Authorize let the call run as
 	call    grpc.ClientStream
 	cancel  context.CancelFunc
 	start   time.Time
@@ -33,7 +36,9 @@ type Stream struct {
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
 // The caller reads the answers with Recv and must call Close. A unary call is bounded by
-// the backend's timeout; a stream lives until ctx ends.
+// the backend's timeout; a stream lives until ctx ends. With Options.Authorize set, the
+// call runs only when it passes, and the backend reads its caller from the metadata in
+// principal.go.
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
 	var b *backend
 	for _, c := range g.backends {
@@ -44,13 +49,23 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if b == nil {
 		return nil, status.Errorf(codes.Unavailable, "backend %q is not registered", rpc.Backend)
 	}
-	s := &Stream{gateway: g, surface: surface, rpc: rpc, start: time.Now()}
+	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
 	} else {
 		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
 	}
-	call, err := b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+	var err error
+	if g.opts.Authorize != nil {
+		s.person, err = g.opts.Authorize(s.caller, rpc, req)
+		if err == nil && s.caller != nil {
+			ctx = s.caller.outgoing(ctx, s.person)
+		}
+	}
+	var call grpc.ClientStream
+	if err == nil {
+		call, err = b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+	}
 	if err == nil {
 		// io.EOF from SendMsg means the call already ended: Recv has the reason.
 		if err = call.SendMsg(req); errors.Is(err, io.EOF) {
@@ -92,6 +107,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 		}
 		if errors.Is(err, io.EOF) {
 			s.done = true
+			s.session()
 			return out, nil
 		}
 	} else if errors.Is(err, io.EOF) && !s.rpc.Streaming() {
@@ -103,6 +119,18 @@ func (s *Stream) Recv() (proto.Message, error) {
 	}
 	s.err = err
 	return nil, err
+}
+
+// session hands the caller the session a sign-in or sign-out of the identity service
+// answered with (MDSetSession); no other backend can set one.
+func (s *Stream) session() {
+	if s.caller == nil || s.rpc.Method.Parent().FullName() != sessionService {
+		return
+	}
+	md, err := s.call.Header()
+	if v := md.Get(MDSetSession); err == nil && len(v) > 0 {
+		s.caller.setSession(s.ctx, v[0])
+	}
 }
 
 // callEvent is the level of a call's log line: a warning for a call that failed, info for
@@ -125,6 +153,7 @@ func (s *Stream) Close() {
 			Str("backend", s.rpc.Backend).
 			Str("rpc", s.rpc.FullMethod()).
 			Str("tool", s.rpc.Tool).
+			Str("person", s.person).
 			Str("code", transcode.Snake(code.String())).
 			Int("items", s.items).
 			Dur("duration", time.Since(s.start)).

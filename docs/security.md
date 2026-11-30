@@ -76,8 +76,15 @@ same answers to the web app and to agents. The design is in
   a token reaches `git` only through the environment of that one process
   ([private repositories](private-repositories.md#how-a-token-is-kept-safe)).
 - Email addresses are hidden from the gateway's query answers.
-- The gateway has no authentication and listens only on 127.0.0.1 unless you set
-  `protocol.allow_remote`. Do not do that on a network you do not trust; for a gateway other
-  people reach, set `public: true` as well ([configuration](configuration.md#public-mode)).
+- The gateway listens only on 127.0.0.1 unless you set `protocol.allow_remote`. Do not set
+  it on a network you do not trust; for a gateway other people reach, set `public: true` as
+  well ([configuration](configuration.md#public-mode)). Passkeys then work only from the
+  web origins listed in `protocol.origins`, besides loopback ones: a passkey is for the host
+  its origin names, and that host is one you choose, never one a request names.
+- The gateway has no authentication unless the node is in its network's authority group
+  (`p2p.networks[].authority.member`). Then every call, loopback too, needs a session, a
+  remote call also needs the group's lease, and `ahto ui` prints a one-time code, good once
+  for five minutes from this machine, that signs the first browser in. A gateway with
+  `protocol.allow_remote` mints no code.
 
 To report a vulnerability in ahto itself, see `SECURITY.md` at the root of the source.

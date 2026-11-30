@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -137,14 +137,11 @@ func NewLog(network string, ca ed25519.PublicKey) *Log {
 
 // PublicCA is the "ed25519:<base64>" public key of a private key.
 func PublicCA(key crypto.PrivKey) (string, error) {
-	raw, err := key.GetPublic().Raw()
+	k, err := Ed25519(key)
 	if err != nil {
-		return "", err
-	}
-	if key.Type() != crypto.Ed25519 || len(raw) != ed25519.PublicKeySize {
 		return "", errors.New("p2p: the CA key is not ed25519")
 	}
-	return FormatCA(raw), nil
+	return FormatCA(k.Public().(ed25519.PublicKey)), nil
 }
 
 // Network is the log's network id.
@@ -453,8 +450,7 @@ func LoadLog(path, network string, ca ed25519.PublicKey) (*Log, error) {
 	return l, nil
 }
 
-// Save writes the log to path, one JSON entry per line, through a temporary file so a
-// reader never sees half of it.
+// Save writes the log to path, one JSON entry per line.
 func (l *Log) Save(path string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -463,8 +459,20 @@ func (l *Log) Save(path string) error {
 			return err
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	return writeFile(path, buf.Bytes())
+}
+
+// writeFile writes b to path through adapters.AtomicFile, so a reader never sees half of
+// it and the file and its rename survive a power loss.
+func writeFile(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	return atomicfile.Write(path, buf.Bytes())
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return adapters.WriteAtomic(root, filepath.Base(path), b)
 }

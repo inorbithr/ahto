@@ -67,6 +67,7 @@ func origin(r *http.Request) string {
 type guide struct {
 	Version  string
 	Public   bool
+	Identity bool   // Options.Authorize is set: a call needs a session (RFC 0014)
 	Origin   string // scheme and host, in front of the paths of the examples
 	Prefix   string // the forwarded prefix, already in front of every path
 	Calls    int
@@ -111,7 +112,7 @@ var surfaceWhat = map[string]string{
 // guide builds the guide for a request. backend, when set, keeps one backend.
 func (g *Gateway) guide(r *http.Request, full bool, backend string) guide {
 	prefix := ForwardedPrefix(r)
-	out := guide{Version: g.opts.Version, Public: g.opts.Public, Origin: origin(r), Prefix: prefix, Full: full}
+	out := guide{Version: g.opts.Version, Public: g.opts.Public, Identity: g.opts.Authorize != nil, Origin: origin(r), Prefix: prefix, Full: full}
 	for _, m := range g.Surfaces() {
 		out.Surfaces = append(out.Surfaces, guideSurface{Name: m.Name(), Path: prefix + m.At, What: surfaceWhat[m.Name()]})
 	}
@@ -238,11 +239,7 @@ func (gd guide) markdown() []byte {
 	p("# %s", ServerName)
 	p("")
 	p("> A gateway to %s on %s of ahto %s, a local Git data lake. "+
-		"Every call is on each surface below. There is no authentication.", words.Count(gd.Calls, "call"), words.Count(len(gd.Backends), "backend"), gd.Version)
-	if gd.Public {
-		p("")
-		p("This gateway runs in public mode: calls that write or reach outside are refused or left out.")
-	}
+		"Every call is on each surface below. %s", words.Count(gd.Calls, "call"), words.Count(len(gd.Backends), "backend"), gd.Version, gd.Access())
 	p("")
 	p("## Surfaces")
 	p("")
@@ -317,6 +314,28 @@ func (gd guide) Count() string {
 	return words.Count(gd.Calls, "call") + " on " + words.Count(len(gd.Backends), "backend")
 }
 
+// Access says who may call, as every page and the OpenAPI document say it.
+func (gd guide) Access() string { return access(gd.Identity, gd.Public) }
+
+// access says who may call the gateway: anyone who reaches it with identity off, a caller
+// with a session with it on, and in public mode no call that writes or reaches outside.
+func access(identity, public bool) string {
+	s := "There is no authentication."
+	if identity {
+		s = "A call needs a session"
+		if public {
+			s += ", except a read outside identity"
+		}
+		s += ". Sign in with identity.CreateSignInChallenge and identity.VerifySignIn: the answer sets the session in the " +
+			SessionCookie + " cookie (the " + SessionHeader + " header over gRPC), and a call sends it back in that cookie or the " +
+			SessionHeader + " header. MQTT carries no session."
+	}
+	if public {
+		s += " This gateway runs in public mode: calls that write or reach outside are refused or left out."
+	}
+	return s
+}
+
 // surfacePath is where a surface is mounted on this page, prefix included.
 func (gd guide) surfacePath(name string) (string, bool) {
 	for _, s := range gd.Surfaces {
@@ -346,7 +365,7 @@ p.text { white-space: pre-wrap; }
 </head>
 <body>
 <h1>ahto gateway</h1>
-<p>{{.Count}}, version <code>{{.Version}}</code>. Every call is on each surface below. There is no authentication.{{if .Public}} This gateway runs in public mode: calls that write or reach outside are refused or left out.{{end}}</p>
+<p>{{.Count}}, version <code>{{.Version}}</code>. Every call is on each surface below. {{.Access}}</p>
 <h2>Surfaces</h2>
 <table>
 {{range .Surfaces}}<tr><td><a href="{{.Path}}"><code>{{.Path}}</code></a></td><td>{{.Name}}</td><td>{{.What}}</td></tr>

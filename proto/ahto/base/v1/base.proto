@@ -4,6 +4,7 @@ syntax = "proto3";
 // gateway started with an empty config still answers these calls on every surface.
 package ahto.base.v1;
 
+import "ahto/identity/v1/identity.proto";
 import "google/api/annotations.proto";
 
 option go_package = "github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1";
@@ -189,6 +190,10 @@ message WatchStatusResponse {
   GetInfoResponse info = 1;
   // What ListServices answers.
   repeated Backend backends = 2;
+  // What IdentityService.GetAuthorityStatus answers: lease_state OFF where the network has
+  // no v2 log, left out where the gateway serves no identity service. A change of lease
+  // sends the status again.
+  ahto.identity.v1.GetAuthorityStatusResponse authority = 3;
 }
 
 // CheckUpdateRequest is the input of CheckUpdate.

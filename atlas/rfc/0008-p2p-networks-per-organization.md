@@ -202,6 +202,43 @@ Membership is an append-only log, hash-chained like blocks:
 - A later step, not now: threshold signatures in place of one CA key, as the owner's prior
   project did with BLS and DKG, so no single admin can admit alone.
 
+### Membership log v2 format
+
+Built on the `log-v2` branch, not yet merged (2026-11-26); the design is RFC 0014
+(proposed). Code: `src/p2p/logv2.go` (the codec) and `src/p2p/snapshot.go` (the log and
+what it grants).
+
+- One entry, every kind in the same layout, so a reader steps over a kind it does not know:
+  - a 68-byte header: `ver kind flags | index time expires arg` (8 bytes each, big endian)
+    `| prev` (32 bytes) `| n`;
+  - up to 3 fields, each a uint16 length then its bytes (at most 1024 bytes a field);
+  - the signer key with a tag byte: 1 is ed25519 (32 bytes), 2 is P-256 (65 bytes,
+    uncompressed);
+  - a 64-byte signature over `sha256("ahto/members/v2\x00" + network + "\x00" + body)`,
+    where the body is every byte before the signature. A P-256 signature must have a low
+    `s`, so it has one encoding only.
+- A reader refuses an unknown kind unless its entry sets the non-critical flag; the other
+  flag bits are reserved and must be zero.
+- The file is the entries in order, each framed by a uint32 length. A file cut at a frame
+  boundary loads as a shorter log; cut anywhere else, it is refused.
+- Loading verifies every signature in parallel, then applies the entries in order. A fork
+  is judged by the admins in force at its index.
+- A person admitted again after a revoke starts with no nodes or credentials; the old ones
+  stay revoked.
+
+Measured on an Apple M4 Pro, `go test -bench -benchmem`, 2026-11-26:
+
+| | v2, 10k entries | v1, 10k entries |
+|---|---|---|
+| load, default `-cpu` (14) | about 42 ms | about 340 ms |
+| load, `-cpu 1` | about 283 ms | about 332 ms |
+| memory per load | 5.9 MB, 22 thousand allocations | 60.7 MB, 280 thousand allocations |
+
+Most of the speed-up at the default `-cpu` comes from verifying in parallel, not from the
+format: on one core v2 loads only about 15% faster. The format's own gain is memory, about
+ten times less. Parsing and verifying one entry allocates nothing, and an authorization
+check takes about 12.5 ns with no allocation.
+
 ### Admission at the transport
 
 A connection gater per network enforces membership:

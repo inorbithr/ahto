@@ -4,6 +4,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // The pages for agents come from the catalog: a denied rpc is on none of them, and the
@@ -70,6 +74,51 @@ func TestDiscoveryPages(t *testing.T) {
 	_, body = do(t, "GET", url+"/openapi.json", "")
 	if err := json.Unmarshal([]byte(body), &doc); err != nil || doc.Servers != nil {
 		t.Errorf("openapi without a proxy has servers: %v %+v", err, doc.Servers)
+	}
+}
+
+// Who may call is said the same way on every page and in the OpenAPI document: no
+// authentication with identity off, a session and how to get one with it on.
+func TestDiscoveryAccess(t *testing.T) {
+	allow := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "", nil }
+	for _, tc := range []struct {
+		name    string
+		opts    Options
+		want    []string
+		schemes bool
+	}{
+		{"off", Options{}, []string{"There is no authentication."}, false},
+		{"on", Options{Authorize: allow}, []string{"A call needs a session. ", "identity.VerifySignIn", "the " + SessionCookie + " cookie", "the " + SessionHeader + " header"}, true},
+		{"on, public", Options{Authorize: allow, Public: true}, []string{"A call needs a session, except a read outside identity.", "runs in public mode"}, true},
+	} {
+		_, url := serveWith(t, Settings{}, tc.opts)
+		var doc struct {
+			Info       struct{ Description string }
+			Components struct {
+				SecuritySchemes map[string]struct{ Type, In, Name string }
+			}
+			Security []map[string][]string
+		}
+		_, txt := do(t, "GET", url+"/llms.txt", "")
+		_, page := do(t, "GET", url+"/agent", "")
+		_, body := do(t, "GET", url+"/openapi.json", "")
+		if err := json.Unmarshal([]byte(body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.want {
+			for surface, got := range map[string]string{"llms.txt": txt, "agent": page, "openapi": doc.Info.Description} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s, %s: no %q", tc.name, surface, want)
+				}
+			}
+		}
+		if tc.schemes == strings.Contains(txt, "no authentication") {
+			t.Errorf("%s: llms.txt says no authentication: %t", tc.name, !tc.schemes)
+		}
+		h, c := doc.Components.SecuritySchemes["session"], doc.Components.SecuritySchemes["session_cookie"]
+		if got := h.In == "header" && h.Name == SessionHeader && c.In == "cookie" && c.Name == SessionCookie && len(doc.Security) == 3; got != tc.schemes {
+			t.Errorf("%s: security %+v %+v", tc.name, doc.Components.SecuritySchemes, doc.Security)
+		}
 	}
 }
 

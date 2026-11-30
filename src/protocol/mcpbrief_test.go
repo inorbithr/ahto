@@ -123,7 +123,7 @@ func TestToolHints(t *testing.T) {
 		if h := mayDestroy(&rpc); h != nil {
 			got = map[bool]string{true: "true", false: "false"}[*h]
 		}
-		got += map[bool]string{true: " ro", false: " rw"}[readOnly(&rpc)] + map[bool]string{true: " idem", false: " -"}[idempotent(&rpc)]
+		got += map[bool]string{true: " ro", false: " rw"}[ReadOnly(&rpc)] + map[bool]string{true: " idem", false: " -"}[idempotent(&rpc)]
 		if got != w {
 			t.Errorf("%s hints: %s, want %s", rpc.Tool, got, w)
 		}

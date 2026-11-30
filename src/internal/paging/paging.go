@@ -1,3 +1,7 @@
+// Package paging is the one paging rule for every list rpc
+// (atlas/adr/0004-one-paging-rule-for-every-list-rpc.md): page_size and page_token in,
+// next_page_token out. A token is base64url of a one-letter kind and a value; clients
+// pass it back as they got it.
 package paging
 
 import (
@@ -8,10 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Paging, one rule for every list rpc (atlas/adr/0004-one-paging-rule-for-every-list-rpc.md):
-// page_size and page_token in, next_page_token out. A token is base64url of a one-letter
-// kind and a value; clients pass it back as they got it.
-
+// The kinds of token.
 const (
 	KindOffset = 'o' // the offset of the next row
 	KindCommit = 'c' // the commit the next page starts after
@@ -42,6 +43,7 @@ func Args(size int32, token string, def, max int) (int, int, error) {
 	return n, offset, err
 }
 
+// Encode is a token of the kind that holds value.
 func Encode(kind byte, value string) string {
 	return base64.RawURLEncoding.EncodeToString(append([]byte{kind}, value...))
 }

@@ -11,8 +11,9 @@
 // that imports this package adds its own with Options.Surfaces, and serves its own
 // gRPC services from inside the process with Options.Local.
 //
-// There is no authentication. The gateway is meant to run on the machine of the person
-// using it, listens on loopback unless told otherwise, and forwards calls as they come.
+// There is no authentication of its own. The gateway is meant to run on the machine of the
+// person using it, listens on loopback unless told otherwise, and forwards calls as they
+// come, unless Options.Authorize asks each caller for a session (RFC 0014).
 package protocol
 
 import (
@@ -48,9 +49,13 @@ type Settings struct {
 	// Listen is the address the HTTP server binds, host:port.
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
-	// Origin checks. The gateway has no authentication: anyone who can reach it can
-	// call every backend.
+	// Origin checks. Without Options.Authorize (identity off) the gateway has no
+	// authentication: anyone who can reach it can call every backend.
 	AllowRemote bool `yaml:"allow_remote"`
+	// Origins are the web origins (scheme://host[:port]) a gateway open to remote callers
+	// accepts passkeys from, besides loopback ones: a passkey is for the host its origin
+	// names, so that host must be one this node chose, never one a request claims.
+	Origins []string `yaml:"origins"`
 	// Services are the gRPC backends, by name. The name starts every tool of the backend.
 	Services map[string]Service `yaml:"services"`
 	// Rpcs says which rpcs exist for every surface.
@@ -206,7 +211,12 @@ func (s Settings) Validate() error {
 	case err != nil:
 		errs = append(errs, fmt.Errorf("protocol.listen %q: %w", s.Listen, err))
 	case !s.AllowRemote && !loopback(host):
-		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; the gateway has no authentication, set protocol.allow_remote to accept that", s.Listen))
+		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; set protocol.allow_remote to open the gateway to the network (with identity off it has no authentication)", s.Listen))
+	}
+	for _, o := range s.Origins {
+		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Hostname() == "" || u.String() != u.Scheme+"://"+u.Host {
+			errs = append(errs, fmt.Errorf("protocol.origins: %q is not an origin, scheme://host[:port]", o))
+		}
 	}
 	for name, svc := range s.Services {
 		key := "protocol.services." + name
@@ -265,8 +275,8 @@ func loopbackHost(hostport string) bool {
 	return loopback(hostport)
 }
 
-// loopbackOrigin is loopback for an Origin header.
-func loopbackOrigin(origin string) bool {
+// LoopbackOrigin reports whether an Origin header names this machine.
+func LoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	return err == nil && loopback(u.Hostname())
 }

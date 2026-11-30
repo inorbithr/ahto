@@ -1,0 +1,430 @@
+package identity
+
+import (
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/dynamicpb"
+)
+
+// gateway serves the fixture's identity service behind a gateway that authorizes with it,
+// and returns the gateway and its URL.
+func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
+	t.Helper()
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
+		Version: "test", Environment: "development", Logger: f.logger,
+		Local:     []protocol.Local{f.svc.Local()},
+		Authorize: f.svc.Authorize,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(g.Router())
+	t.Cleanup(func() { srv.Close(); g.Close() })
+	return g, srv.URL
+}
+
+// caller is the Caller the guard makes of a loopback request carrying secret.
+func caller(t testing.TB, secret string) *protocol.Caller {
+	t.Helper()
+	b, err := hex.DecodeString(secret)
+	if err != nil || len(b) != 32 {
+		t.Fatalf("not a session secret: %q", secret)
+	}
+	return &protocol.Caller{Session: sha256.Sum256(b), HasSession: true, Loopback: true}
+}
+
+// codeReq is a sign-in with the one-time code c.
+func codeReq(c string) *identityv1.VerifySignInRequest {
+	return &identityv1.VerifySignInRequest{Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: c}}
+}
+
+// dyn is m as the gateway hands it to Authorize: a dynamic message of the same type.
+func dyn(t testing.TB, m proto.Message) proto.Message {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dynamicpb.NewMessage(m.ProtoReflect().Descriptor())
+	if err := proto.Unmarshal(b, d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// session signs dev in and returns its secret.
+func (f *fixture) session(t testing.TB, dev crypto.Signer) string {
+	t.Helper()
+	_, secret, err := f.signIn(ctx(origin, ""), dev, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secret
+}
+
+// The rule table of RFC 0014's authorization, one row per rule: who may call what, as
+// whom, and the status of a refusal.
+func TestAuthorize(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	rpc := func(name string) *transcode.Rpc {
+		r, ok := g.Lookup(name)
+		if !ok {
+			t.Fatalf("no rpc %s", name)
+		}
+		return r
+	}
+	member := f.person(t, "p1", RoleMember, "")
+	admin := f.person(t, "p2", RoleAdmin, "")
+	scoped := f.person(t, "p3", RoleAdmin, "acme/*")
+	none := f.person(t, "p4", 0, "")
+	m, a, sc, n := caller(t, f.session(t, member)), caller(t, f.session(t, admin)), caller(t, f.session(t, scoped)), caller(t, f.session(t, none))
+	theirs := hex.EncodeToString(a.Session[:])
+	mine := hex.EncodeToString(m.Session[:])
+	anon := &protocol.Caller{Loopback: true}
+	remote := &protocol.Caller{Session: m.Session, HasSession: true}
+	far := &protocol.Caller{}
+
+	type row struct {
+		name   string
+		c      *protocol.Caller
+		rpc    string
+		req    proto.Message
+		person string
+		code   codes.Code
+	}
+	check := func(rows []row) {
+		t.Helper()
+		for _, r := range rows {
+			person, err := f.svc.Authorize(r.c, rpc(r.rpc), r.req)
+			if status.Code(err) != r.code || person != r.person {
+				t.Errorf("%s: %q %v; want %q %v", r.name, person, err, r.person, r.code)
+			}
+		}
+	}
+	check([]row{
+		// Without a session: the sign-in methods only.
+		{"anon challenge", anon, "identity.CreateSignInChallenge", nil, "", codes.OK},
+		{"anon verify", anon, "identity.VerifySignIn", nil, "", codes.OK},
+		{"anon accept", anon, "identity.AcceptInvite", nil, "", codes.OK},
+		{"anon read", anon, "base.Ping", nil, "", codes.Unauthenticated},
+		{"anon session", anon, "identity.GetSession", nil, "", codes.Unauthenticated},
+		{"no caller", nil, "identity.VerifySignIn", nil, "", codes.OK},
+		// MQTT calls carry no Caller: only what needs no session passes (RFC 0014 d2).
+		{"no caller read", nil, "base.Ping", nil, "", codes.Unauthenticated},
+		{"no caller write", nil, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
+		{"unknown secret", caller(t, strings.Repeat("00", 32)), "base.Ping", nil, "", codes.Unauthenticated},
+		// A member: reads, and only its own sessions and credentials.
+		{"member read", m, "base.Ping", nil, "p1", codes.OK},
+		{"member identity read", m, "identity.ListPersons", nil, "p1", codes.OK},
+		{"member own sessions", m, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p1"}, "p1", codes.OK},
+		{"member other sessions", m, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p2"}, "", codes.PermissionDenied},
+		{"member other credentials", m, "identity.ListCredentials", &identityv1.ListCredentialsRequest{PersonId: "p2"}, "", codes.PermissionDenied},
+		{"member revoke own", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: mine}, "p1", codes.OK},
+		{"member revoke other", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: theirs}, "", codes.PermissionDenied},
+		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
+		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+		{"member sign out", m, "identity.SignOut", nil, "p1", codes.OK},
+		{"member grant role", m, "identity.GrantRole", &identityv1.GrantRoleRequest{PrincipalId: "p1"}, "", codes.PermissionDenied},
+		{"member revoke", m, "identity.Revoke", &identityv1.RevokeRequest{}, "", codes.PermissionDenied},
+		{"member revoke role", m, "identity.RevokeRole", &identityv1.RevokeRoleRequest{}, "", codes.PermissionDenied},
+		{"member set policy", m, "identity.SetNetworkPolicy", &identityv1.SetNetworkPolicyRequest{}, "", codes.PermissionDenied},
+		{"member get policy", m, "identity.GetNetworkPolicy", &identityv1.GetNetworkPolicyRequest{}, "p1", codes.OK},
+		{"member audit", m, "identity.ListAuditEvents", &identityv1.ListAuditEventsRequest{}, "", codes.PermissionDenied},
+		{"member audit export", m, "identity.ExportAuditEvents", &identityv1.ExportAuditEventsRequest{}, "", codes.PermissionDenied},
+		// An admin calls everything; a grant with no role, only its own session.
+		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
+		{"admin grant role", a, "identity.GrantRole", &identityv1.GrantRoleRequest{}, "p2", codes.OK},
+		{"admin revoke", a, "identity.Revoke", &identityv1.RevokeRequest{}, "p2", codes.OK},
+		{"admin revoke role", a, "identity.RevokeRole", &identityv1.RevokeRoleRequest{}, "p2", codes.OK},
+		{"admin set policy", a, "identity.SetNetworkPolicy", &identityv1.SetNetworkPolicyRequest{}, "p2", codes.OK},
+		{"admin audit", a, "identity.ListAuditEvents", &identityv1.ListAuditEventsRequest{}, "p2", codes.OK},
+		{"admin audit export", a, "identity.ExportAuditEvents", &identityv1.ExportAuditEventsRequest{}, "p2", codes.OK},
+		{"admin other sessions", a, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p1"}, "p2", codes.OK},
+		{"no role read", n, "base.Ping", nil, "", codes.PermissionDenied},
+		{"no role session", n, "identity.GetSession", nil, "p4", codes.OK},
+		// A grant on a glob counts for a request whose repo matches it, nowhere else.
+		{"scoped match", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "acme/api"}, "p3", codes.OK},
+		{"scoped miss", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "other/api"}, "", codes.PermissionDenied},
+		{"scoped no repo", sc, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+		// The one-time code of `ahto ui`, minted or redeemed, is for loopback callers only;
+		// a key sign-in stays open to remote ones. The gateway passes dynamic messages.
+		{"local code mint", anon, "identity.CreateOneTimeCode", nil, "", codes.OK},
+		{"local code redeem", anon, "identity.VerifySignIn", dyn(t, codeReq("x")), "", codes.OK},
+		{"remote code mint", far, "identity.CreateOneTimeCode", nil, "", codes.PermissionDenied},
+		{"remote code redeem", far, "identity.VerifySignIn", dyn(t, codeReq("x")), "", codes.PermissionDenied},
+		{"remote empty code", far, "identity.VerifySignIn", codeReq(""), "", codes.PermissionDenied},
+		{"no caller code", nil, "identity.CreateOneTimeCode", nil, "", codes.PermissionDenied},
+		{"remote key sign-in", far, "identity.VerifySignIn", dyn(t, &identityv1.VerifySignInRequest{
+			Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{}},
+		}), "", codes.OK},
+	})
+
+	// Public mode opens reads to everyone, never IdentityService.
+	f.svc.Public = true
+	check([]row{
+		{"public read", anon, "base.Ping", nil, "", codes.OK},
+		{"public identity read", anon, "identity.ListPersons", nil, "", codes.Unauthenticated},
+		{"public write", anon, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
+	})
+	f.svc.Public = false
+
+	// A remote call waits for the authority's lease; a loopback one never does.
+	f.svc.lease.(*testLease).serving = false
+	check([]row{
+		{"remote, no lease", remote, "base.Ping", nil, "", codes.Unavailable},
+		{"remote sign-in, no lease", &protocol.Caller{}, "identity.VerifySignIn", nil, "", codes.Unavailable},
+		{"no caller, no lease", nil, "base.Ping", nil, "", codes.Unavailable},
+		{"loopback, no lease", m, "base.Ping", nil, "p1", codes.OK},
+	})
+	f.svc.lease.(*testLease).serving = true
+	check([]row{{"remote, lease", remote, "base.Ping", nil, "p1", codes.OK}})
+
+	// A revoked credential ends its session at the next call.
+	_, dev, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(dev)
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := caller(t, f.session(t, dev))
+	check([]row{{"before revoke", r, "base.Ping", nil, "p1", codes.OK}})
+	h := sha256.Sum256(cred)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, h[:]}})
+	check([]row{{"revoked", r, "base.Ping", nil, "", codes.Unauthenticated}})
+	if (*f.svc.sessions.all.Load())[r.Session] != nil {
+		t.Error("the session of a revoked credential is kept")
+	}
+
+	// An idle session ends.
+	f.clock = f.clock.Add(personalIdle + time.Second)
+	check([]row{{"idle", m, "base.Ping", nil, "", codes.Unauthenticated}})
+
+	// Off, the gateway lets every call through.
+	off, err := New("", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if person, err := off.Authorize(nil, rpc("identity.AdmitWorkload"), nil); person != "" || err != nil {
+		t.Errorf("off: %q %v", person, err)
+	}
+}
+
+// Over the gateway: a browser signs in over REST and gets the session as an HttpOnly
+// cookie, calls with it, and signing out clears it.
+func TestGatewaySession(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	_, url := f.gateway(t)
+	post := func(path, body, cookie string) reply {
+		t.Helper()
+		return send(t, http.MethodPost, url+path, body, url, cookie)
+	}
+
+	res := post("/v1/identity/signin/challenge", "{}", "")
+	var ch identityv1.CreateSignInChallengeResponse
+	res.decode(t, &ch)
+	key, _ := p2p.KeyV2(dev)
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), url))
+	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := protojson.Marshal(&identityv1.VerifySignInRequest{
+		Nonce: ch.GetNonce(),
+		Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}},
+	})
+	res = post("/v1/identity/signin", string(body), "")
+	res.decode(t, &identityv1.VerifySignInResponse{})
+	ck := res.cookie
+	if ck == nil || len(ck.Value) != 64 || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.MaxAge <= 0 {
+		t.Fatalf("sign-in cookie: %+v", ck)
+	}
+
+	var got identityv1.GetSessionResponse
+	send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value).decode(t, &got)
+	if got.GetPerson().GetId() != "p1" || !got.GetSession().GetCurrent() {
+		t.Fatalf("GetSession: %v", &got)
+	}
+	if res := send(t, http.MethodGet, url+"/v1/base/info", "", url, ""); res.code != http.StatusUnauthorized {
+		t.Errorf("a read without a session: %d", res.code)
+	}
+
+	res = post("/v1/identity/signout", "{}", ck.Value)
+	res.decode(t, &identityv1.SignOutResponse{})
+	if out := res.cookie; out == nil || out.MaxAge >= 0 || out.Value != "" {
+		t.Errorf("sign-out cookie: %+v", out)
+	}
+	if res := send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value); res.code != http.StatusUnauthorized {
+		t.Errorf("a signed-out session: %d", res.code)
+	}
+}
+
+// reply is what a test reads of an HTTP response: its status, body and session cookie.
+type reply struct {
+	path   string
+	code   int
+	body   string
+	cookie *http.Cookie
+}
+
+// send makes one request and reads the whole reply, closing the body.
+func send(t testing.TB, method, url, body, origin, cookie string) reply {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", origin)
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: cookie})
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := reply{path: req.URL.Path, code: res.StatusCode, body: string(b)}
+	for _, c := range res.Cookies() {
+		if c.Name == protocol.SessionCookie {
+			r.cookie = c
+		}
+	}
+	return r
+}
+
+// decode reads a 200 reply's JSON into into.
+func (r reply) decode(t testing.TB, into proto.Message) {
+	t.Helper()
+	if r.code != http.StatusOK {
+		t.Fatalf("%s: %d %s", r.path, r.code, r.body)
+	}
+	if err := protojson.Unmarshal([]byte(r.body), into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// BenchmarkAuthorize is the per-call check of a member's read: session lookup, grant,
+// roles. It must not allocate.
+func BenchmarkAuthorize(b *testing.B) {
+	f := newFixture(b)
+	g, _ := f.gateway(b)
+	rpc, _ := g.Lookup("base.Ping")
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := f.svc.Authorize(c, rpc, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkSessionGet is the session lookup alone.
+func BenchmarkSessionGet(b *testing.B) {
+	f := newFixture(b)
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	now := f.svc.now()
+	idle, life := f.svc.limits()
+	b.ReportAllocs()
+	for b.Loop() {
+		if s, _ := f.svc.sessions.get(c.Session, now, idle, life); s == nil {
+			b.Fatal("no session")
+		}
+	}
+}
+
+// The enterprise profile, set by a policy entry: a session ends a day after sign-in, and
+// an hour idle refuses its calls, all but GetSession and SignOut, until its own key signs
+// in again on it; another key of the same person may not.
+func TestEnterpriseProfile(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	ping, ok := g.Lookup("base.Ping")
+	if !ok {
+		t.Fatal("no base.Ping")
+	}
+	a := f.person(t, "p1", RoleMember, "")
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, _ := p2p.KeyV2(other)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), otherKey, nil, nil}})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: uint64(enterpriseIdle / time.Second), F: [][]byte{[]byte(enterprise), {0}}})
+
+	start := f.clock
+	resp, secret, err := f.signIn(ctx(origin, ""), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := resp.GetSession(); s.GetExpiresAt().AsTime().Sub(start) != enterpriseLife || s.GetIdleExpiresAt().AsTime().Sub(start) != enterpriseIdle || s.GetNeedsReauth() {
+		t.Fatalf("enterprise limits: %v", s)
+	}
+	c, id := caller(t, secret), sessionID(t, secret)
+	authorize := func(want codes.Code) {
+		t.Helper()
+		if _, err := f.svc.Authorize(c, ping, nil); status.Code(err) != want {
+			t.Fatalf("Ping at %v: %v; want %v", f.clock.Sub(start), err, want)
+		}
+	}
+	authorize(codes.OK)
+
+	f.clock = start.Add(enterpriseIdle + time.Second)
+	authorize(codes.Unauthenticated)
+	got, err := f.client.GetSession(ctx(origin, id), &identityv1.GetSessionRequest{})
+	if err != nil || got.GetSession().GetId() != id || !got.GetSession().GetNeedsReauth() {
+		t.Fatalf("an idle session's GetSession: %v %v", got, err)
+	}
+	_, _, err = f.signIn(ctx(origin, id), other, origin)
+	code(t, err, codes.PermissionDenied)
+	authorize(codes.Unauthenticated)
+	resp, again, err := f.signIn(ctx(origin, id), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != "" || resp.GetSession().GetId() != id || resp.GetSession().GetNeedsReauth() || len(f.svc.sessions.of("")) != 1 {
+		t.Fatalf("reauth did not keep the session: %q %v", again, resp.GetSession())
+	}
+	authorize(codes.OK)
+
+	f.clock = start.Add(enterpriseLife)
+	authorize(codes.Unauthenticated)
+	if len(f.svc.sessions.of("")) != 0 {
+		t.Fatal("a session past its life is still kept")
+	}
+	// Back to personal: thirty idle days, no life.
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: 0, F: [][]byte{[]byte(p2p.ProfilePersonal), {0}}})
+	resp, _, err = f.signIn(ctx(origin, ""), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := resp.GetSession(); s.GetExpiresAt() != nil || s.GetIdleExpiresAt().AsTime().Sub(f.clock) != personalIdle {
+		t.Fatalf("personal limits: %v", s)
+	}
+}

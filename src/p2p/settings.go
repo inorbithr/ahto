@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
@@ -101,6 +102,37 @@ type Network struct {
 	// Peers is this node's own list of who may connect, on a list network; on a members
 	// network the log decides and a peer here is only disabled or named. Reloaded on SIGHUP.
 	Peers []Peer `yaml:"peers"`
+	// Authority is this node's part in the network's authority group (RFC 0014).
+	Authority Authority `yaml:"authority"`
+	// Audit is where this node copies its audit events for a SIEM shipper, and how long
+	// their files are kept (RFC 0014).
+	Audit Audit `yaml:"audit"`
+}
+
+// Audit is a node's copy of its network's audit events, and their retention (RFC 0014).
+type Audit struct {
+	// Dir gets one <day>.jsonl a UTC day, the network's events and this node's, oldest
+	// first, one JSON object a line, in p2p.dir unless absolute. Default "": no copy.
+	Dir string `yaml:"dir"`
+	// Retention is how long the copy's day files and the node's own journal files are
+	// kept. The log itself is never trimmed. Default 8760h, at least 24h.
+	Retention time.Duration `yaml:"retention"`
+}
+
+// defaultRetention is how long audit files are kept when audit.retention is unset.
+const defaultRetention = 365 * 24 * time.Hour
+
+// Authority is a node's part in its network's authority group (RFC 0014).
+type Authority struct {
+	// Member makes this node a voter of the group that commits the v2 membership log, and
+	// turns sign-in on for its gateway. Default false: identity off.
+	Member bool `yaml:"member"`
+	// Voters are the peer IDs of the group's first voters, the same list on each of them.
+	// Read once, when the group starts on an empty folder. Default this node alone.
+	Voters []string `yaml:"voters"`
+	// Dir holds the group's Raft log, stable store and snapshots, and the node's
+	// sessions, in p2p.dir unless absolute. Default <id>.authority.
+	Dir string `yaml:"dir"`
 }
 
 // Peer is one entry of a node's peer list.
@@ -181,12 +213,43 @@ func (s Settings) KeyPath(n Network) string {
 	return s.file(f)
 }
 
+// AuthorityDir is the network's authority.dir, else <id>.authority, in Dir unless absolute.
+func (s Settings) AuthorityDir(n Network) string {
+	f := n.Authority.Dir
+	if f == "" {
+		f = n.ID + ".authority"
+	}
+	return s.file(f)
+}
+
+// GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
+// entries its group starts with (RFC 0014): genesis in AuthorityDir.
+func (s Settings) GenesisPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "genesis")
+}
+
 // PSKPath is the network's psk_file in Dir unless absolute, or "" when it has none.
 func (s Settings) PSKPath(n Network) string {
 	if n.PSKFile == "" {
 		return ""
 	}
 	return s.file(n.PSKFile)
+}
+
+// AuditDir is the network's audit.dir in Dir unless absolute, or "" when it has none.
+func (s Settings) AuditDir(n Network) string {
+	if n.Audit.Dir == "" {
+		return ""
+	}
+	return s.file(n.Audit.Dir)
+}
+
+// AuditRetention is the network's audit.retention, else a year.
+func (n Network) AuditRetention() time.Duration {
+	if n.Audit.Retention == 0 {
+		return defaultRetention
+	}
+	return n.Audit.Retention
 }
 
 // file is f in Dir, or f itself when it is absolute.
@@ -299,6 +362,14 @@ func (s Settings) Validate() error {
 				bad(fmt.Sprintf("%s.peers[%d].id", f, j), "%s is listed twice", p.ID)
 			}
 			ids[id] = true
+		}
+		for j, v := range n.Authority.Voters {
+			if _, err := peer.Decode(v); err != nil {
+				bad(fmt.Sprintf("%s.authority.voters[%d]", f, j), "%q is not a peer ID", v)
+			}
+		}
+		if r := n.Audit.Retention; r != 0 && r < 24*time.Hour {
+			bad(f+".audit.retention", "%s is under 24h", r)
 		}
 	}
 	return errors.Join(errs...)
