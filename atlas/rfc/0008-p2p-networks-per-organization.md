@@ -701,6 +701,33 @@ table; a revoked B leaves A's table), `TestDHTOff`. Mutation: with the removal i
 `pruneRouting` disabled, `TestDHTAdmission` fails with "b leaves a's routing table"; it
 passes again with the line restored.
 
+Later the same day, member dialing and the live run:
+
+- The DHT routes peers only: `DisableProviders` and `DisableValues`, so no member can
+  fill another's provider or value store. FindPeer needs neither.
+- Member dialing runs from `goDialMembers`: after `Start`, each time the log gains
+  entries (a node that joins with no log learns its members only from the fetched log),
+  and on every `expire` tick (30 s), so a member not reached is tried again. Runs never
+  overlap, and a change during a run makes it run once more. Members already connected
+  are skipped.
+- Live run on one machine, three processes on loopback, each with its own home and data
+  directory: A the bootstrap node and CA, B a server knowing only A, C a client knowing
+  only A. The first run failed: C logged "member not reached ... routing=0". `Start`
+  dials the bootstrap peers and looks members up at once, but kad-dht adds a peer to its
+  routing table only after identify, so the lookup had nobody to ask, and nothing
+  retried until the log changed. Fix: `awaitRouting` waits (up to `DialTimeout`) for the
+  table to hold a peer before the first lookup, and the expire tick retries. A second
+  bug: `dialMembers` treated "the peerstore knows this peer" as "no address"; it now
+  hands the member to `connect`, which fills the address itself. After both fixes C
+  logs "member found through the DHT name=server-b routing=2" within a second of
+  starting, and A and B log "member not reached ... routing: not found" for C, which is
+  right: C is a client with no listen address.
+- Tests: `TestDHTFindsMembers` also checks that `awaitRouting` refuses an empty table
+  and passes once B is in A's table, and that C, cut off from B and then given a new
+  log entry, dials B again (it fails without the rerun in `goDialMembers`).
+- Next: the same run across two machines (a laptop and a separate test node on the
+  demo host, on its own port and never the public demo service).
+
 ## Risks
 
 - The membership layer is our own security code.

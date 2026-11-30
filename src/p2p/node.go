@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
@@ -62,6 +63,9 @@ type Node struct {
 	wg     sync.WaitGroup // syncs and the expiry ticker
 	lifeMu sync.Mutex     // closed and wg.Go, so no sync starts after Close waits
 	closed bool
+
+	dialing atomic.Bool // a dialMembers run is going
+	redial  atomic.Bool // the log changed during that run, so it runs once more
 }
 
 // Status is what a node knows about itself.
@@ -316,6 +320,7 @@ func (nd *Node) changed(from peer.ID) {
 	n, head := nd.log.Head()
 	nd.lg.Info().Str("network", nd.n.ID).Uint64("entries", n).Str("head", short(head)).Msg("p2p: membership log updated")
 	nd.enforce()
+	nd.goDialMembers()
 	for _, id := range nd.h.Network().Peers() {
 		if id != from {
 			nd.goSync(id)
@@ -364,7 +369,8 @@ func (nd *Node) ReloadLog() (int, error) {
 // Log is the membership log, nil unless the network admits members.
 func (nd *Node) Log() *Log { return nd.log }
 
-// expire closes peers whose membership ran out while they were connected.
+// expire closes peers whose membership ran out while they were connected, and dials again
+// the members it has not reached, so a lookup that failed is retried.
 func (nd *Node) expire() {
 	t := time.NewTicker(EnforceEvery)
 	defer t.Stop()
@@ -374,6 +380,7 @@ func (nd *Node) expire() {
 			return
 		case <-t.C:
 			nd.enforce()
+			nd.goDialMembers()
 		}
 	}
 }
@@ -450,11 +457,7 @@ func (nd *Node) Start(ctx context.Context) error {
 	if tried > 0 && !answered {
 		return fmt.Errorf("p2p: no bootstrap peer answered: %w", errors.Join(errs...))
 	}
-	nd.lifeMu.Lock()
-	if !nd.closed && nd.dht != nil {
-		nd.wg.Go(func() { nd.dialMembers(nd.ctx) })
-	}
-	nd.lifeMu.Unlock()
+	nd.goDialMembers()
 	return nil
 }
 

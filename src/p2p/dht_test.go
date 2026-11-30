@@ -1,12 +1,15 @@
 package p2p
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/routing"
 )
 
 func inTable(nd *Node, id peer.ID) bool {
@@ -30,11 +33,20 @@ func TestDHTFindsMembers(t *testing.T) {
 	onA := net
 	onA.Bootstrap = []string{addr(t, na, "tcp")}
 
+	// A lookup waits for a peer to ask: with an empty table there is none.
+	done, cancel := context.WithCancel(t.Context())
+	cancel()
+	if na.awaitRouting(done) {
+		t.Fatal("a found a peer to ask in an empty routing table")
+	}
 	nb := start(t, sb, onA)
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a holds b in its routing table", func() bool { return inTable(na, b) })
+	if !na.awaitRouting(done) {
+		t.Fatal("a waits although b is in its routing table")
+	}
 
 	nc := start(t, sc, onA)
 	if len(nc.h.Peerstore().Addrs(b)) != 0 {
@@ -44,6 +56,9 @@ func TestDHTFindsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "c fetches the log", func() bool { return nc.Log().Len() == l.Len() })
+	// C joined with no log, so it learns B only from the fetched log, then finds and dials
+	// B through the DHT on its own.
+	eventually(t, "c connects to b directly", func() bool { return connected(nc, b) })
 
 	ctx := t.Context()
 	var ai peer.AddrInfo
@@ -55,10 +70,29 @@ func TestDHTFindsMembers(t *testing.T) {
 	if ai.ID != b {
 		t.Fatalf("found %s, want %s", ai.ID, b)
 	}
-	// Start looks every live member up the same way, so C ends up connected to B.
-	eventually(t, "c connects to b directly", func() bool { return connected(nc, b) })
 	if nc.Self().Routing == 0 || na.Self().Routing == 0 {
 		t.Errorf("routing tables: c %d, a %d", nc.Self().Routing, na.Self().Routing)
+	}
+	// A log update makes every node dial the members it lacks again: with C cut off from
+	// B and B's address forgotten, a new admission on A brings C back to B through the DHT.
+	if err := nc.h.Network().ClosePeer(b); err != nil {
+		t.Fatal(err)
+	}
+	nc.h.Peerstore().ClearAddrs(b)
+	eventually(t, "c drops b", func() bool { return !connected(nc, b) })
+	admit(t, l, key, randomID(t), "laptop-d")
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.ReloadLog(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "c fetches the new entry", func() bool { return nc.Log().Len() == l.Len() })
+	eventually(t, "c dials b again", func() bool { return connected(nc, b) })
+
+	// The DHT routes peers only: it stores no values and no provider records.
+	if err := nc.dht.PutValue(ctx, "/ahto/x", []byte("v")); !errors.Is(err, routing.ErrNotSupported) {
+		t.Errorf("PutValue = %v, want ErrNotSupported", err)
 	}
 }
 
