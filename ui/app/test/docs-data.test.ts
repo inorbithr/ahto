@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { GROUP_ORDER, LAYOUT, docMdUrl, docUrl, llmsFull, llmsTxt, rewriteLinks, splitDocs, stripPrivate, summaryOf } from "../src/docs-data.ts";
+import { GROUP_NAMES, GROUP_ORDER, LAYOUT, docMdUrl, docUrl, llmsFull, llmsTxt, rewriteLinks, splitDocs, stripPrivate, summaryOf } from "../src/docs-data.ts";
 
 const README = `# ahto
 
@@ -156,4 +156,18 @@ test("every README section and docs file is placed in a group, once", () => {
   assert.deepEqual(GROUP_ORDER, LAYOUT.map(([g]) => g));
   const missing = splitDocs(files).map((p) => p.slug).filter((s) => !placed.includes(s));
   assert.deepEqual(missing, []);
+});
+
+test("the README's More table lists every page of LAYOUT in LAYOUT's groups", () => {
+  const root = new URL("../../../", import.meta.url);
+  const readme = readFileSync(new URL("README.md", root), "utf8");
+  const more = readme.slice(readme.indexOf("\n## More\n"), readme.indexOf("\n## Licence"));
+  const rows = [...more.matchAll(/^\| (.+?) \| (.+) \|$/gm)].filter((m) => m[1] !== "Group" && !m[1].startsWith("---"));
+  assert.deepEqual(rows.map((m) => m[1]), GROUP_ORDER.map((g) => GROUP_NAMES[g]));
+  // A docs file links as docs/<slug>.md, a README section as #<slug>; the overview is the README itself.
+  const slugOf = (href: string) => href.replace(/^docs\//, "").replace(/\.md$/, "").replace(/^#/, "");
+  LAYOUT.forEach(([g, slugs], i) => {
+    const got = [...rows[i][2].matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((h) => !h.startsWith("atlas/")).map(slugOf);
+    assert.deepEqual(got, slugs.filter((s) => s), `README More row "${GROUP_NAMES[g]}" differs from LAYOUT`);
+  });
 });

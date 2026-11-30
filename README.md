@@ -12,7 +12,7 @@ ahto is a code intelligence engine that runs on your machine. Point it at a repo
 
 `No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
-**[Try the live demo](https://demo.ahto.dev)**: the histories of Linux, Go, Rust, PHP and Node in 35
+**[Try the live demo](https://demo.ahto.dev)**: the histories of Linux, Go, Rust, PHP and Node in 34
 tables, with the web app, the SQL workbench and the [API explorer](https://demo.ahto.dev/docs/api).
 More at [ahto.dev](https://ahto.dev).
 
@@ -165,13 +165,13 @@ says when files are parsed again.
 
 | Group | Pages |
 |---|---|
-| Start | [Getting started](docs/getting-started.md), [How to](docs/how-to.md) |
-| Use ahto | [Querying](docs/querying.md), [Parsing](docs/parsing.md), [The lake](docs/lake.md), [Commands](docs/commands.md) |
+| Start | [Getting started](docs/getting-started.md), [Quick start](#quick-start), [What you get](#what-you-get), [How to](docs/how-to.md) |
+| Use ahto | [Querying](docs/querying.md), [Parsing](docs/parsing.md), [Languages](#languages), [The lake](docs/lake.md), [Commands](docs/commands.md) |
 | Agents and tools | [Agents](docs/agents.md), [Checks and the build cache](docs/checks.md), [Debugger](docs/debugger.md) |
-| API | [The gateway](docs/gateway.md) |
+| API | [The API](#the-api), [The gateway](docs/gateway.md) |
 | Security and access | [Security](docs/security.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
 | Run and operate | [Configuration](docs/configuration.md), [Networking and peers](docs/networking.md), [Storage adapters](docs/adapters.md) |
-| Project | [Development](docs/development.md), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
+| Project | [Development](docs/development.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
 
 ## Licence
 

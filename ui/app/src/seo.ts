@@ -3,7 +3,7 @@
 // Vite plugin in vite.config.ts writes them next to index.html; test/seo.test.ts checks them. ahto.dev has the same
 // head, built from its own registry (ahto-site src/seo.mjs): the product, the company and the preview image are
 // described there, and these pages point to them by @id.
-import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, type DocGroup, type DocPage } from "./docs-data.ts";
+import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, GROUP_ORDER, type DocPage } from "./docs-data.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 
 export const origin = "https://demo.ahto.dev";
@@ -181,7 +181,7 @@ function topBar(): string {
 }
 
 function sideNav(pages: DocPage[], here: string): string {
-  const groups = (Object.keys(GROUP_NAMES) as DocGroup[])
+  const groups = GROUP_ORDER
     .map((g) => {
       const items = pages
         .filter((p) => p.group === g)

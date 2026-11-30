@@ -142,7 +142,7 @@ are not separated by the category efficiently."
 
 - The sidebar had two buckets, Guides and Reference (`ui/app/src/docs-data.ts`, `REFERENCE`/`START` lists), with 20
   pages in two long lists. A reader looking for "how do I sign in" or "how do I tune it" had no group to open.
-- README claims out of date: "2.19 billion rows" in the demo line; Quick start and What you get did not mention the
+- README claims out of date: the demo line gave a row count with no source; the new line states none (the figure in PRD 0001 is "2.19 billion rows in 34 tables", measured 2026-11-26); Quick start and What you get did not mention the
   API surfaces, agents, checks, the debugger or networking. The Languages table lived in `docs/parsing.md`.
 - `docs/gateway.md` said there were two backends and `GetSyntax` took only `.go` files; a local serve shows 8 backends
   and 87 rpcs in `/readyz`, and `GetSyntax` reads any parsed language.
@@ -168,3 +168,8 @@ section or docs file is missing from `LAYOUT`.
 moved from `parsing.md` to the README and `parsing.md` links to it; the stale claims above fixed; the overview's "Read on"
 cards are now one per group. Every page's description is 70 to 160 characters. `pnpm build` (with the NEVER_PUBLIC check)
 and `pnpm test` (398 pass) were run in `ui/app`.
+Review fixes (2026-11-30): `seo.ts` `sideNav` now orders groups by `GROUP_ORDER`; the README More table lists every page of
+`LAYOUT` and a test fails when it drifts (`test/docs-data.test.ts`); `gateway.md` says `base` has six rpcs
+(`proto/ahto/base/v1/base.proto`), identity adds a ninth backend and `debug.*` is denied when public or remote
+(`cli/settings.go:129,161`); the README demo line says 34 tables (studies/0012). `pnpm build` and `pnpm test` (399 pass) ran.
+`PAGE_ICON`/`GROUP_ICON` in `views/docs.tsx` stay hand-kept.
