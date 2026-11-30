@@ -24,30 +24,38 @@ option go_package = "github.com/inorbithr/ahto/src/pb/ahto/debug/v1;debugv1";
 // DebugService reads the traces, logs and crashes running services sent, mapped to the
 // code in the lake.
 service DebugService {
-  // The services that sent anything, with the builds they ran, their counts, and whether
-  // the OTLP listener is on.
+  // Lists the services that sent traces, logs or crashes, with the builds they ran, their
+  // counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+  // how many days the store keeps what it got.
   rpc ListTargets(ListTargetsRequest) returns (ListTargetsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/targets"};
   }
-  // Traces, newest first: their root span, duration, span count and first error. Paged.
+  // Finds traces, newest first, each with its root span, duration, span count and first
+  // error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+  // next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
   rpc FindTraces(FindTracesRequest) returns (FindTracesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/traces"};
   }
-  // One trace: every span with its attributes, events and code, and the logs that carry
-  // its trace id.
+  // Returns one trace: every span with its attributes, events and code, and the logs that
+  // carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+  // NOT_FOUND when the store no longer has it.
   rpc GetTrace(GetTraceRequest) returns (GetTraceResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/traces/{trace_id}"};
   }
-  // Log records, newest first. Paged.
+  // Lists log records, newest first, or in time order when trace_id is set. All filters
+  // are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+  // on. INVALID_ARGUMENT for a min_severity that is not a severity name.
   rpc ListLogs(ListLogsRequest) returns (ListLogsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/logs"};
   }
-  // Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-  // answers the crash group it joined.
+  // Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+  // stderr, and returns the crash group it joined (a new group, or one with a higher
+  // count). Pass service, version and text. Writes to the debug store only; it runs
+  // nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
   rpc ReportCrash(ReportCrashRequest) returns (ReportCrashResponse) {
     option (google.api.http) = {
       post: "/v1/debug/crashes"
@@ -55,13 +63,15 @@ service DebugService {
     };
     option (ahto.base.v1.tool) = {destructive: false};
   }
-  // Crash groups (one per crashing stack and build), newest first. Paged.
+  // Lists crash groups (one per crashing stack and build), newest first. Filter by
+  // service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
   rpc ListCrashes(ListCrashesRequest) returns (ListCrashesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/crashes"};
   }
-  // One crash group: the panic, the crashing goroutine, and every goroutine of its last
-  // crash grouped by state and stack.
+  // Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+  // its last crash grouped by state and stack. Pass the id from ListCrashes or
+  // ReportCrash; NOT_FOUND when the store no longer has it.
   rpc GetCrash(GetCrashRequest) returns (GetCrashResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/crashes/{id}"};
@@ -77,7 +87,9 @@ message CodeRef {
   string commit = 2;
   // The file, relative to the repository root.
   string path = 3;
+  // The line, 1-based.
   int32 line = 4;
+  // The function's name, as the frame or span gave it.
   string function = 5;
   // The build had local changes (vcs.modified): the lines may not match the commit.
   bool modified = 6;
@@ -89,9 +101,13 @@ message Build {
   string version = 1;
   // The commit it maps to; empty when it maps to none in the lake.
   string commit = 2;
+  // The lake's repository id the commit belongs to; empty when it maps to none.
   string repository = 3;
+  // The build had local changes (vcs.modified).
   bool modified = 4;
+  // When the store first saw this build.
   google.protobuf.Timestamp first_seen = 5;
+  // When the store last saw this build.
   google.protobuf.Timestamp last_seen = 6;
 }
 
@@ -101,18 +117,24 @@ message Target {
   string service = 1;
   // Its builds, newest first.
   repeated Build builds = 2;
+  // How many traces it sent that the store still has.
   int64 traces = 3;
   // Traces with an error span.
   int64 errors = 4;
+  // How many log records it sent that the store still has.
   int64 logs = 5;
   // Crash groups.
   int64 crashes = 6;
+  // When it last sent anything.
   google.protobuf.Timestamp last_seen = 7;
 }
 
+// ListTargetsRequest is the input of ListTargets. It takes no fields.
 message ListTargetsRequest {}
 
+// ListTargetsResponse is the output of ListTargets.
 message ListTargetsResponse {
+  // The services that sent anything, by name.
   repeated Target targets = 1;
   // The OTLP listener runs.
   bool ingest_on = 2;
@@ -124,49 +146,73 @@ message ListTargetsResponse {
 
 // One attribute, its value as text.
 message Attribute {
+  // The attribute's name, for example "http.method".
   string key = 1;
+  // The value, as text.
   string value = 2;
 }
 
+// An event on a span, such as an exception.
 message SpanEvent {
+  // The event's name.
   string name = 1;
+  // When it happened.
   google.protobuf.Timestamp time = 2;
+  // The event's attributes.
   repeated Attribute attributes = 3;
 }
 
+// One span of a trace.
 message Span {
   // Hex, as OTLP JSON writes it.
   string span_id = 1;
+  // The parent's span_id, hex; empty for the root span.
   string parent_span_id = 2;
+  // The span's name.
   string name = 3;
+  // The service.name that sent it.
   string service = 4;
   // server, client, internal, producer or consumer.
   string kind = 5;
+  // When the span started.
   google.protobuf.Timestamp start = 6;
+  // How long it took, in microseconds.
   int64 duration_us = 7;
   // The span's status is ERROR.
   bool error = 8;
+  // The status message the service gave, usually for an error.
   string status_message = 9;
+  // The span's attributes.
   repeated Attribute attributes = 10;
+  // The span's events, in time order.
   repeated SpanEvent events = 11;
   // From the code.* attributes, mapped to the lake. Unset when the span has none.
   CodeRef code = 12;
 }
 
+// A trace in brief, as FindTraces lists it.
 message TraceSummary {
+  // The trace id, 32 hex digits.
   string trace_id = 1;
+  // The service.name of the root span.
   string service = 2;
   // The root span's name, for example "POST /checkout".
   string root = 3;
+  // When the root span started.
   google.protobuf.Timestamp start = 4;
+  // How long the trace took, in microseconds.
   int64 duration_us = 5;
+  // How many spans it has.
   int32 spans = 6;
+  // Whether any span has status ERROR.
   bool error = 7;
   // The first error span's status message, or its exception.message.
   string error_message = 8;
+  // The build, as service.version.
   string version = 9;
 }
 
+// FindTracesRequest is the input of FindTraces.
 message FindTracesRequest {
   // A service.name; empty is every service.
   string service = 1;
@@ -184,18 +230,23 @@ message FindTracesRequest {
   string page_token = 7;
 }
 
+// FindTracesResponse is the output of FindTraces.
 message FindTracesResponse {
+  // One page of traces, newest first.
   repeated TraceSummary traces = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
 }
 
+// GetTraceRequest is the input of GetTrace.
 message GetTraceRequest {
-  // Hex.
+  // The trace id, 32 hex digits.
   string trace_id = 1;
 }
 
+// GetTraceResponse is the output of GetTrace.
 message GetTraceResponse {
+  // The trace in brief.
   TraceSummary summary = 1;
   // In start order.
   repeated Span spans = 2;
@@ -203,18 +254,27 @@ message GetTraceResponse {
   repeated LogRecord logs = 3;
 }
 
+// One log record a service sent.
 message LogRecord {
+  // When the record was written.
   google.protobuf.Timestamp time = 1;
+  // The service.name that sent it.
   string service = 2;
   // TRACE, DEBUG, INFO, WARN, ERROR or FATAL.
   string severity = 3;
+  // The message.
   string body = 4;
+  // The trace it belongs to, hex; empty when it has none.
   string trace_id = 5;
+  // The span it belongs to, hex; empty when it has none.
   string span_id = 6;
+  // The record's attributes.
   repeated Attribute attributes = 7;
+  // The code that wrote it, from the code.* attributes. Unset when it has none.
   CodeRef code = 8;
 }
 
+// ListLogsRequest is the input of ListLogs.
 message ListLogsRequest {
   // A service.name; empty is every service.
   string service = 1;
@@ -232,7 +292,9 @@ message ListLogsRequest {
   string page_token = 7;
 }
 
+// ListLogsResponse is the output of ListLogs.
 message ListLogsResponse {
+  // One page of log records.
   repeated LogRecord logs = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
@@ -240,19 +302,25 @@ message ListLogsResponse {
 
 // One frame of a goroutine's stack.
 message Frame {
+  // The function's name, as the panic printed it.
   string function = 1;
   // The file as the panic printed it.
   string file = 2;
+  // The line, 1-based.
   int32 line = 3;
   // The file in the lake, when the build maps.
   CodeRef code = 4;
 }
 
+// One goroutine of a crash.
 message Goroutine {
+  // The goroutine's number.
   int64 id = 1;
   // running, chan receive, IO wait, ...
   string state = 2;
+  // How many minutes it had waited, when the dump says; 0 otherwise.
   int32 wait_minutes = 3;
+  // Its stack, the innermost frame first.
   repeated Frame frames = 4;
   // The function that started it, from its "created by" line.
   string created_by = 5;
@@ -260,17 +328,23 @@ message Goroutine {
 
 // Goroutines with the same state and stack.
 message GoroutineGroup {
+  // The state they share.
   string state = 1;
+  // How many goroutines are in the group.
   int32 count = 2;
+  // Their numbers.
   repeated int64 ids = 3;
   // The stack they share.
   repeated Frame frames = 4;
 }
 
+// A crash group in brief, as ListCrashes lists it.
 message CrashSummary {
   // The group: a hash of the crashing stack and the build.
   string id = 1;
+  // The service.name that crashed.
   string service = 2;
+  // The build, as a commit or service.version.
   string version = 3;
   // The panic value, for example "runtime error: index out of range [3] with length 3".
   string panic = 4;
@@ -278,12 +352,15 @@ message CrashSummary {
   Frame top = 5;
   // How many crashes joined the group.
   int32 count = 6;
+  // When the group's first crash was seen.
   google.protobuf.Timestamp first_seen = 7;
+  // When the group's last crash was seen.
   google.protobuf.Timestamp last_seen = 8;
   // report (ReportCrash) or otel (an exception event with exception.stacktrace).
   string source = 9;
 }
 
+// ReportCrashRequest is the input of ReportCrash.
 message ReportCrashRequest {
   // service.name of the service that crashed.
   string service = 1;
@@ -293,10 +370,13 @@ message ReportCrashRequest {
   string text = 3;
 }
 
+// ReportCrashResponse is the output of ReportCrash.
 message ReportCrashResponse {
+  // The crash group the report joined.
   CrashSummary crash = 1;
 }
 
+// ListCrashesRequest is the input of ListCrashes.
 message ListCrashesRequest {
   // A service.name; empty is every service.
   string service = 1;
@@ -308,19 +388,25 @@ message ListCrashesRequest {
   string page_token = 4;
 }
 
+// ListCrashesResponse is the output of ListCrashes.
 message ListCrashesResponse {
+  // One page of crash groups, newest first.
   repeated CrashSummary crashes = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
 }
 
+// GetCrashRequest is the input of GetCrash.
 message GetCrashRequest {
   // The id of a crash group, from ListCrashes or ReportCrash.
   string id = 1;
 }
 
+// GetCrashResponse is the output of GetCrash.
 message GetCrashResponse {
+  // The group in brief.
   CrashSummary summary = 1;
+  // The goroutine that crashed.
   Goroutine crashing = 2;
   // Every goroutine of the last crash, grouped by state and stack.
   repeated GoroutineGroup groups = 3;
