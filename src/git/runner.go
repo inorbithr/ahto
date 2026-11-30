@@ -158,7 +158,7 @@ func (r *Runner) Run(ctx context.Context, gitDir string, stdin io.Reader, args .
 	r.mu.Lock()
 	used := r.login
 	r.mu.Unlock()
-	out, err := r.run(ctx, gitDir, stdin, args...)
+	out, err := r.run(ctx, gitDir, stdin, nil, args...)
 	if err == nil || ctx.Err() != nil {
 		return out, err
 	}
@@ -171,7 +171,14 @@ func (r *Runner) Run(ctx context.Context, gitDir string, stdin io.Reader, args .
 	if stdin != nil || !NeedsLogin(err) {
 		return out, err
 	}
-	return r.withLogin(ctx, used, err, func() ([]byte, error) { return r.run(ctx, gitDir, nil, args...) })
+	return r.withLogin(ctx, used, err, func() ([]byte, error) { return r.run(ctx, gitDir, nil, nil, args...) })
+}
+
+// RunEnv is Run for work in a local repository that needs a variable of its own, such as
+// GIT_INDEX_FILE for a throwaway index. env holds NAME=value pairs added to the runner's
+// environment for this call only. It never looks for a login.
+func (r *Runner) RunEnv(ctx context.Context, gitDir string, stdin io.Reader, env []string, args ...string) ([]byte, error) {
+	return r.run(ctx, gitDir, stdin, env, args...)
 }
 
 // withLogin finds a login the remote takes and runs again with it. used is the login
@@ -236,10 +243,11 @@ func errStderr(err error) string {
 	return ""
 }
 
-func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, args ...string) ([]byte, error) {
+func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, env []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	cmd := r.Command(ctx, gitDir, args...)
+	cmd.Env = append(cmd.Env, env...)
 	var stdout bytes.Buffer
 	stderr := &limitedBuffer{max: stderrLimit}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, stderr
