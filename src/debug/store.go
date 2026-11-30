@@ -1,0 +1,547 @@
+// Package debug is ahto's debugger without execution (atlas/prd/0005, atlas/rfc/0021): it
+// takes what running services send, OpenTelemetry traces and logs over OTLP/HTTP and Go
+// panics, keeps it a few days in a DuckDB file beside the lake, and reads it back joined
+// to the code of the build that ran. Nothing here pauses, changes or runs a process.
+package debug
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+)
+
+// Store is the debug store of one node. It is safe for concurrent use.
+type Store struct {
+	db   *duckdb.DB
+	days int
+	now  func() time.Time
+
+	mu      sync.Mutex
+	touched map[[2]string]int64 // the last time a build's last_us was written
+}
+
+// Open opens (or makes) the store file read-write, brings its schema up to date and drops
+// what is older than the retention. It fails when another process holds the file.
+func Open(ctx context.Context, s Settings) (*Store, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return nil, fmt.Errorf("debug store: %w", err)
+	}
+	ds := duckdb.Settings{Path: s.Path}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
+	}
+	st := &Store{db: db, days: s.RetentionDays, now: time.Now, touched: map[[2]string]int64{}}
+	m, err := adapters.NewMigrator("debug", duckdb.Kind, db, &ds)
+	if err == nil {
+		_, err = m.Up(ctx)
+	}
+	if err == nil {
+		_, err = st.Prune(ctx)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
+	}
+	return st, nil
+}
+
+// Close closes the file.
+func (st *Store) Close() error { return st.db.Close() }
+
+// RetentionDays is how many days the store keeps what it got.
+func (st *Store) RetentionDays() int { return st.days }
+
+func (st *Store) nowUS() int64 { return st.now().UnixMicro() }
+
+// Prune drops everything received before the retention and answers how many rows went.
+func (st *Store) Prune(ctx context.Context) (int64, error) {
+	cut := st.now().Add(-time.Duration(st.days) * 24 * time.Hour).UnixMicro()
+	var n int64
+	for _, q := range []string{
+		`DELETE FROM debug_spans WHERE received_us < ?`,
+		`DELETE FROM debug_logs WHERE received_us < ?`,
+		`DELETE FROM debug_crashes WHERE last_us < ?`,
+		`DELETE FROM debug_builds WHERE last_us < ?`,
+	} {
+		res, err := st.db.ExecContext(ctx, q, cut)
+		if err != nil {
+			return n, err
+		}
+		k, _ := res.RowsAffected()
+		n += k
+	}
+	return n, nil
+}
+
+// PruneEvery prunes the store every interval until ctx ends.
+func (st *Store) PruneEvery(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_, _ = st.Prune(ctx)
+		}
+	}
+}
+
+// build is what a resource says about the build that sent it.
+type build struct {
+	Service, Version string
+	// Revisions are what to try against the lake, in order (see revisions).
+	Revisions []string
+	Modified  bool
+}
+
+// touchBuild records that the build sent something now. It writes at most once a minute
+// per build.
+func (st *Store) touchBuild(ctx context.Context, b build) error {
+	now := st.nowUS()
+	k := [2]string{b.Service, b.Version}
+	st.mu.Lock()
+	last, ok := st.touched[k]
+	if ok && now-last < int64(time.Minute/time.Microsecond) {
+		st.mu.Unlock()
+		return nil
+	}
+	st.touched[k] = now
+	st.mu.Unlock()
+	revs, _ := json.Marshal(b.Revisions)
+	_, err := st.db.ExecContext(ctx, `
+INSERT INTO debug_builds (service, version, revisions, modified, repository, commit_id, tried_us, first_us, last_us)
+VALUES (?, ?, ?, ?, '', '', 0, ?, ?)
+ON CONFLICT (service, version) DO UPDATE SET last_us = excluded.last_us, modified = excluded.modified,
+  revisions = excluded.revisions`, b.Service, b.Version, string(revs), b.Modified, now, now)
+	return err
+}
+
+// spanRow is one row of debug_spans.
+type spanRow struct {
+	TraceID, SpanID, Parent, Service, Version, Name, Kind string
+	StartUS, EndUS                                        int64
+	Error                                                 bool
+	StatusMessage, ErrorText                              string
+	Attributes                                            []kv
+	Events                                                []event
+	CodeFile                                              string
+	CodeLine                                              int32
+	CodeFunction                                          string
+}
+
+// kv is an attribute with its value as text; it is stored as a JSON pair.
+type kv [2]string
+
+type event struct {
+	Name       string `json:"name"`
+	TimeUS     int64  `json:"time_us"`
+	Attributes []kv   `json:"attributes"`
+}
+
+// logRow is one row of debug_logs.
+type logRow struct {
+	TimeUS                     int64
+	Service, Version, Severity string
+	SeverityNumber             int32
+	Body, TraceID, SpanID      string
+	Attributes                 []kv
+	CodeFile                   string
+	CodeLine                   int32
+	CodeFunction               string
+}
+
+func jsonText(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "null"
+	}
+	return string(b)
+}
+
+// addSpans writes the spans one resource sent.
+func (st *Store) addSpans(ctx context.Context, b build, rows []spanRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := st.touchBuild(ctx, b); err != nil {
+		return err
+	}
+	now := st.nowUS()
+	vals := make([][]any, len(rows))
+	for i, r := range rows {
+		vals[i] = []any{r.TraceID, r.SpanID, r.Parent, r.Service, r.Version, r.Name, r.Kind, r.StartUS, r.EndUS,
+			r.Error, r.StatusMessage, r.ErrorText, jsonText(r.Attributes), jsonText(r.Events),
+			r.CodeFile, r.CodeLine, r.CodeFunction, now}
+	}
+	_, err := st.db.AppendRows(ctx, "", "debug_spans", vals)
+	return err
+}
+
+// addLogs writes the log records one resource sent.
+func (st *Store) addLogs(ctx context.Context, b build, rows []logRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := st.touchBuild(ctx, b); err != nil {
+		return err
+	}
+	now := st.nowUS()
+	vals := make([][]any, len(rows))
+	for i, r := range rows {
+		vals[i] = []any{r.TimeUS, r.Service, r.Version, r.Severity, r.SeverityNumber, r.Body, r.TraceID, r.SpanID,
+			jsonText(r.Attributes), r.CodeFile, r.CodeLine, r.CodeFunction, now}
+	}
+	_, err := st.db.AppendRows(ctx, "", "debug_logs", vals)
+	return err
+}
+
+// maxRaw is how much of a crash's text the store keeps.
+const maxRaw = 64 << 10
+
+// crashRow is one row of debug_crashes.
+type crashRow struct {
+	ID, Service, Version, Panic, Source string
+	Count                               int32
+	FirstUS, LastUS                     int64
+	Raw, TraceID                        string
+}
+
+// addCrash joins a crash to its group, or starts one, and answers the group.
+func (st *Store) addCrash(ctx context.Context, b build, source, traceID, raw string, c crash) (crashRow, error) {
+	if err := st.touchBuild(ctx, b); err != nil {
+		return crashRow{}, err
+	}
+	if len(raw) > maxRaw {
+		raw = strings.ToValidUTF8(raw[:maxRaw], "")
+	}
+	id := groupID(b.Service, b.Version, c)
+	now := st.nowUS()
+	if _, err := st.db.ExecContext(ctx, `
+INSERT INTO debug_crashes (id, service, version, panic, source, count, first_us, last_us, raw, trace_id)
+VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET count = debug_crashes.count + 1, last_us = excluded.last_us,
+  panic = excluded.panic, source = excluded.source, raw = excluded.raw, trace_id = excluded.trace_id`,
+		id, b.Service, b.Version, c.Panic, source, now, now, raw, traceID); err != nil {
+		return crashRow{}, err
+	}
+	return st.crash(ctx, id)
+}
+
+const crashCols = `id, service, version, panic, source, count, first_us, last_us, raw, trace_id`
+
+func scanCrash(sc interface{ Scan(...any) error }) (crashRow, error) {
+	var r crashRow
+	err := sc.Scan(&r.ID, &r.Service, &r.Version, &r.Panic, &r.Source, &r.Count, &r.FirstUS, &r.LastUS, &r.Raw, &r.TraceID)
+	return r, err
+}
+
+// errNotFound is a trace or a crash the store does not have (any more).
+var errNotFound = errors.New("not found")
+
+func (st *Store) crash(ctx context.Context, id string) (crashRow, error) {
+	r, err := scanCrash(st.db.QueryRowContext(ctx, `SELECT `+crashCols+` FROM debug_crashes WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, errNotFound
+	}
+	return r, err
+}
+
+// crashes lists crash groups, newest first, and how many match in all.
+func (st *Store) crashes(ctx context.Context, service string, sinceUS int64, offset, size int) ([]crashRow, int, error) {
+	rows, err := st.db.QueryContext(ctx, `
+SELECT `+crashCols+`, count(*) OVER () FROM debug_crashes
+WHERE (? = '' OR service = ?) AND last_us >= ?
+ORDER BY last_us DESC, id LIMIT ? OFFSET ?`, service, service, sinceUS, size, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []crashRow
+	total := 0
+	for rows.Next() {
+		var r crashRow
+		if err := rows.Scan(&r.ID, &r.Service, &r.Version, &r.Panic, &r.Source, &r.Count, &r.FirstUS, &r.LastUS, &r.Raw, &r.TraceID, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && offset > 0 {
+		total, err = st.count(ctx, `SELECT count(*) FROM debug_crashes WHERE (? = '' OR service = ?) AND last_us >= ?`, service, service, sinceUS)
+	}
+	return out, total, err
+}
+
+func (st *Store) count(ctx context.Context, q string, args ...any) (int, error) {
+	var n int
+	err := st.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	return n, err
+}
+
+// buildRow is one row of debug_builds.
+type buildRow struct {
+	Service, Version   string
+	Revisions          []string
+	Modified           bool
+	Repository, Commit string
+	TriedUS            int64
+	FirstUS, LastUS    int64
+}
+
+const buildCols = `service, version, revisions, modified, repository, commit_id, tried_us, first_us, last_us`
+
+func scanBuild(sc interface{ Scan(...any) error }) (buildRow, error) {
+	var r buildRow
+	var revs string
+	err := sc.Scan(&r.Service, &r.Version, &revs, &r.Modified, &r.Repository, &r.Commit, &r.TriedUS, &r.FirstUS, &r.LastUS)
+	if err == nil {
+		_ = json.Unmarshal([]byte(revs), &r.Revisions)
+	}
+	return r, err
+}
+
+// builds lists every build, newest first.
+func (st *Store) builds(ctx context.Context) ([]buildRow, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT `+buildCols+` FROM debug_builds ORDER BY last_us DESC, service, version`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []buildRow
+	for rows.Next() {
+		r, err := scanBuild(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (st *Store) build(ctx context.Context, service, version string) (buildRow, bool, error) {
+	r, err := scanBuild(st.db.QueryRowContext(ctx, `SELECT `+buildCols+` FROM debug_builds WHERE service = ? AND version = ?`, service, version))
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false, nil
+	}
+	return r, err == nil, err
+}
+
+// setMapped records what a build mapped to (empty when it mapped to nothing) and when.
+func (st *Store) setMapped(ctx context.Context, service, version, repo, commit string) error {
+	_, err := st.db.ExecContext(ctx, `UPDATE debug_builds SET repository = ?, commit_id = ?, tried_us = ? WHERE service = ? AND version = ?`,
+		repo, commit, st.nowUS(), service, version)
+	return err
+}
+
+// counts is what each service sent, for ListTargets.
+type counts struct{ Traces, Errors, Logs, Crashes int64 }
+
+func (st *Store) counts(ctx context.Context) (map[string]*counts, error) {
+	out := map[string]*counts{}
+	get := func(s string) *counts {
+		if out[s] == nil {
+			out[s] = &counts{}
+		}
+		return out[s]
+	}
+	for _, q := range []struct {
+		sql string
+		set func(c *counts, a, b int64)
+	}{
+		{`SELECT service, count(DISTINCT trace_id), count(DISTINCT trace_id) FILTER (WHERE error) FROM debug_spans GROUP BY service`,
+			func(c *counts, a, b int64) { c.Traces, c.Errors = a, b }},
+		{`SELECT service, count(*), 0 FROM debug_logs GROUP BY service`, func(c *counts, a, _ int64) { c.Logs = a }},
+		{`SELECT service, count(*), 0 FROM debug_crashes GROUP BY service`, func(c *counts, a, _ int64) { c.Crashes = a }},
+	} {
+		rows, err := st.db.QueryContext(ctx, q.sql)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var s string
+			var a, b int64
+			if err := rows.Scan(&s, &a, &b); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			q.set(get(s), a, b)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// traceRow is a trace summed up from its spans.
+type traceRow struct {
+	TraceID, Service, Version, Root string
+	StartUS, DurationUS             int64
+	Spans                           int32
+	Error                           bool
+	ErrorMessage                    string
+}
+
+// traceFilter narrows findTraces.
+type traceFilter struct {
+	Service       string
+	ErrorsOnly    bool
+	MinDurationUS int64
+	SinceUS       int64
+	Query         string
+	TraceID       string
+}
+
+// rootKey orders a trace's spans root first (no parent), then by start: the root span
+// names the trace, and a trace whose root has not arrived is named by its first span.
+const rootKey = `(CASE WHEN parent_span_id = '' THEN 0 ELSE 4611686018427387904 END + start_us)`
+
+const tracesCTE = `
+WITH t AS (
+  SELECT trace_id,
+    arg_min(service, ` + rootKey + `) AS service,
+    arg_min(version, ` + rootKey + `) AS version,
+    arg_min(name, ` + rootKey + `) AS root,
+    min(start_us) AS start_us,
+    max(end_us) - min(start_us) AS duration_us,
+    count(*) AS spans,
+    bool_or(error) AS error,
+    coalesce(arg_min(error_text, start_us) FILTER (WHERE error), '') AS error_message
+  FROM debug_spans
+  WHERE (? = '' OR trace_id = ?)
+  GROUP BY trace_id
+)
+SELECT trace_id, service, version, root, start_us, duration_us, spans, error, error_message, count(*) OVER ()
+FROM t
+WHERE (? = '' OR service = ?) AND (NOT ? OR error) AND duration_us >= ? AND start_us >= ?
+  AND (? = '' OR root ILIKE '%' || ? || '%' ESCAPE '\')
+ORDER BY start_us DESC, trace_id
+LIMIT ? OFFSET ?`
+
+// findTraces lists traces, newest first, and how many match in all.
+func (st *Store) findTraces(ctx context.Context, f traceFilter, offset, size int) ([]traceRow, int, error) {
+	q := escapeLike(f.Query)
+	rows, err := st.db.QueryContext(ctx, tracesCTE, f.TraceID, f.TraceID, f.Service, f.Service, f.ErrorsOnly,
+		f.MinDurationUS, f.SinceUS, q, q, size, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []traceRow
+	total := 0
+	for rows.Next() {
+		var r traceRow
+		if err := rows.Scan(&r.TraceID, &r.Service, &r.Version, &r.Root, &r.StartUS, &r.DurationUS, &r.Spans, &r.Error, &r.ErrorMessage, &total); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && offset > 0 {
+		// Past the last page: count without the page.
+		var all []traceRow
+		all, total, err = st.findTraces(ctx, f, 0, 1)
+		_ = all
+	}
+	return out, total, err
+}
+
+// escapeLike makes s a literal ILIKE pattern part.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
+const spanCols = `trace_id, span_id, parent_span_id, service, version, name, kind, start_us, end_us, error,
+  status_message, error_text, attributes, events, code_file, code_line, code_function`
+
+// spans are a trace's spans in start order.
+func (st *Store) spans(ctx context.Context, traceID string) ([]spanRow, error) {
+	rows, err := st.db.QueryContext(ctx, `SELECT `+spanCols+` FROM debug_spans WHERE trace_id = ? ORDER BY start_us, span_id`, traceID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []spanRow
+	for rows.Next() {
+		var r spanRow
+		var attrs, events string
+		if err := rows.Scan(&r.TraceID, &r.SpanID, &r.Parent, &r.Service, &r.Version, &r.Name, &r.Kind, &r.StartUS, &r.EndUS,
+			&r.Error, &r.StatusMessage, &r.ErrorText, &attrs, &events, &r.CodeFile, &r.CodeLine, &r.CodeFunction); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(attrs), &r.Attributes)
+		_ = json.Unmarshal([]byte(events), &r.Events)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// logFilter narrows logs.
+type logFilter struct {
+	Service     string
+	MinSeverity int32
+	TraceID     string
+	Query       string
+	SinceUS     int64
+	// Oldest lists in time order (a trace's logs); the default is newest first.
+	Oldest bool
+}
+
+const logCols = `time_us, service, version, severity, severity_number, body, trace_id, span_id, attributes, code_file, code_line, code_function`
+
+// logs lists log records and how many match in all.
+func (st *Store) logs(ctx context.Context, f logFilter, offset, size int) ([]logRow, int, error) {
+	order := "time_us DESC"
+	if f.Oldest {
+		order = "time_us"
+	}
+	where := `(? = '' OR service = ?) AND severity_number >= ? AND (? = '' OR trace_id = ?) AND time_us >= ?
+  AND (? = '' OR body ILIKE '%' || ? || '%' ESCAPE '\')`
+	q := escapeLike(f.Query)
+	args := []any{f.Service, f.Service, f.MinSeverity, f.TraceID, f.TraceID, f.SinceUS, q, q}
+	rows, err := st.db.QueryContext(ctx, `SELECT `+logCols+`, count(*) OVER () FROM debug_logs WHERE `+where+
+		` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, size, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []logRow
+	total := 0
+	for rows.Next() {
+		var r logRow
+		var attrs string
+		if err := rows.Scan(&r.TimeUS, &r.Service, &r.Version, &r.Severity, &r.SeverityNumber, &r.Body, &r.TraceID, &r.SpanID,
+			&attrs, &r.CodeFile, &r.CodeLine, &r.CodeFunction, &total); err != nil {
+			return nil, 0, err
+		}
+		_ = json.Unmarshal([]byte(attrs), &r.Attributes)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(out) == 0 && offset > 0 {
+		total, err = st.count(ctx, `SELECT count(*) FROM debug_logs WHERE `+where, args...)
+	}
+	return out, total, err
+}

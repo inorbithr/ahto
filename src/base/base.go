@@ -5,7 +5,6 @@ package base
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"runtime"
 	"runtime/debug"
@@ -17,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 )
@@ -92,7 +92,7 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		Version: s.Version, Environment: s.Environment,
 		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
 		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS, Public: s.Public,
-		Local:           !s.Public && !s.AllowRemote && loopback(s.Listen),
+		Local:           !s.Public && !s.AllowRemote && loopback.Addr(s.Listen),
 		ParsedLanguages: s.Parsed,
 	}
 	if s.Public {
@@ -118,20 +118,6 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		out.DeniedRpcs = s.Denied()
 	}
 	return out, nil
-}
-
-// loopback says whether listen, host:port, names a loopback host. An empty host
-// listens on every address.
-func loopback(listen string) bool {
-	host, _, err := net.SplitHostPort(listen)
-	if err != nil {
-		host = listen
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.

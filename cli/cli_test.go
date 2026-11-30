@@ -195,6 +195,7 @@ func TestProtocolSection(t *testing.T) {
 		titles[tool.Name] = tool.Title
 	}
 	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_list_agents,agent_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
+		"debug_find_traces,debug_get_crash,debug_get_trace,debug_list_crashes,debug_list_logs,debug_list_targets,debug_report_crash,"+
 		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_update_settings,"+
@@ -292,9 +293,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                      no migrations", "local    duckdb   00001_schema_info.sql  pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql  applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 2"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 3"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00003_debug.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00002_tasks.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00001_schema_info.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): nothing to roll back"}},
