@@ -198,7 +198,8 @@ on Linux. Without `--on` nothing changes.
 Make dispatch work end to end from a laptop to a Linux peer: `--on` and `--provider` on
 `ahto agent run` and on RunRequest, the run row on the caller, the trust checks on the peer,
 the Firecracker run with egress limited to the model API, the patch summary event and the
-lost-on-expiry path. Stacked on #137 (run table in serve) and #140 (Firecracker sandbox).
+lost-on-expiry path. Stacked on #137 (run table in serve). It was first stacked on #140
+(Firecracker sandbox) too; #140 is merged into main since, and the branch merged main.
 
 ### Found (code read 2026-11-30, branch merging #137 and #140 onto origin/main 51c7ea9)
 
@@ -297,19 +298,32 @@ sandboxed run share `feed`; the firecracker live test's copy helper became `fcte
 `TestDispatchLive` (`AHTO_FIRECRACKER_LIVE=1`, run as root for the jailer) sends runs from
 one in-process peer to another that runs them in real Firecracker microVMs. The peer fetches
 `https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`.
-Four runs of each subtest:
+Four runs of each subtest, on the branch with main merged (main has #140 and its later
+sandbox fixes: no root in the guest, host bounds, egress refusing the host's own addresses):
 
 | Subtest | Agent | First event | Done | Result |
 |---|---|---|---|---|
-| stub | a shell stub in place of claude | 0.74 to 0.82 s | 0.83 to 0.91 s | finished; patch `README`, `+two`; `example.org` in `refused_hosts`; the key it printed masked |
-| claude | the real claude CLI of the image, with a made-up key | 1.94 to 2.16 s | 2.09 to 2.31 s | failed with "Invalid API key"; `api.anthropic.com` reached through the gate; the key in no event |
+| stub | a shell stub in place of claude | 0.72 to 0.80 s | 0.81 to 0.88 s | finished; patch `README`, `+two`; `example.org` in `refused_hosts`; the key it printed masked |
+| claude | the real claude CLI of the image, with a made-up key | 1.93 to 2.09 s | 2.07 to 2.25 s | failed with "Invalid API key"; `api.anthropic.com` reached through the gate; the key in no event |
 
 The times include the GitHub fetch, the boot and the setup. The firecracker `TestLive` on
-the same host boots in 218 ms at the median (200 to 228 ms over 5 boots). Nothing was left
+the same host boots in 200 ms at the median (185 to 234 ms over 5 boots), and all its subtests pass,
+the guest's command user not becoming root among them. Nothing was left
 behind: no jail folders and no cgroups.
 
 Found live: node's `fetch` does not use `HTTPS_PROXY`, so the stub checks the refusal with
 `git ls-remote`, which does. Claude itself does use the proxy, as the reached host shows.
+
+### Merging main (2026-11-30)
+
+Main took #140 while this was open, with later fixes to `src/sandbox` and `src/egress`. The
+branch merged main and keeps main's code there, with its own additions on top: `GuestUser`
+and `GuestHome`, `Egress.Report`, `Gate.Decided`, `fctest.Stage`. Two clashes came with it:
+
+- Main has an RFC 0029 (sync on change), so this RFC is 0030.
+- `words.Clip` had two meanings: #137 counted the cut mark in the limit, main adds `...`
+  after it. Main's stays; #137 now leaves room for the mark itself, so a run's text is still
+  at most `runs.MaxText` bytes.
 
 ### Limits
 
