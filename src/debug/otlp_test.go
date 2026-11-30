@@ -10,7 +10,9 @@ import (
 // A value a probe captured keeps its JSON type at every depth: a struct's int field is a
 // number, not a quoted string, and only what JSON cannot hold (NaN, infinity) is text.
 func TestJSONValueKeepsTypes(t *testing.T) {
-	i := func(n int64) *commonpb.AnyValue { return &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: n}} }
+	i := func(n int64) *commonpb.AnyValue {
+		return &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: n}}
+	}
 	f := func(n float64) *commonpb.AnyValue {
 		return &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: n}}
 	}
