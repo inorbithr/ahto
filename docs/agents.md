@@ -100,8 +100,11 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   agent there. The microVM reaches the model API (`api.anthropic.com`) and nothing else; each
   `--egress-host` adds one more host by name, and only a host the peer lists in its
   `egress_hosts`. Wildcards and IP addresses are refused. The fetch follows no redirect and
-  stops once it passes 128 MiB on the peer's disk. The agent reads no `.claude` settings of the
-  repository, so the repository's hooks do not run.
+  stops once it passes 128 MiB on the peer's disk. The agent reads no `.claude` settings and no
+  `.mcp.json` of the repository, so the repository's hooks and MCP servers do not run.
+- The peer's API key or subscription token never enters the microVM. The agent gets a token
+  that is good for this run only, and the peer adds the real credential to its model API calls
+  on the way out.
 - The run ends with a `patch` event: the changed files, the commands the agent ran, the hosts
   it reached or was refused, and the SHA-256 of the diff. Each list keeps its first 1000
   entries (commands 200), and the event says when one was cut. `--patch file` writes the diff;
