@@ -324,6 +324,8 @@ func TestOpenAPI(t *testing.T) {
 		Info    struct{ Title, Version string }
 		Paths   map[string]map[string]struct {
 			OperationID string `json:"operationId"`
+			Summary     string
+			Description string
 			Parameters  []struct{ Name, In string }
 			RequestBody *struct{ Content map[string]any } `json:"requestBody"`
 			Responses   map[string]struct{ Content map[string]any }
@@ -347,6 +349,10 @@ func TestOpenAPI(t *testing.T) {
 				t.Errorf("%s %s: %+v, %v", b.Verb, path, op, ok)
 			}
 			ids[op.OperationID] = true
+			// The summary is the first sentence of the rpc's comment; the description is all of it.
+			if op.Summary != firstSentence(rpc.Comment) || op.Description != rpc.Comment {
+				t.Errorf("%s %s: summary %q, description %q, comment %q", b.Verb, path, op.Summary, op.Description, rpc.Comment)
+			}
 			if (b.Body != "") != (op.RequestBody != nil) {
 				t.Errorf("%s %s: body %q, requestBody %v", b.Verb, path, b.Body, op.RequestBody)
 			}

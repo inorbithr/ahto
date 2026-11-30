@@ -53,6 +53,7 @@ func (g *Gateway) OpenAPI() map[string]any {
 				op["operationId"] = rpc.Name + "_" + strings.ToLower(b.Verb) + "_" + string(rune('a'+i))
 			}
 			if rpc.Comment != "" {
+				op["summary"] = firstSentence(rpc.Comment)
 				op["description"] = rpc.Comment
 			}
 
