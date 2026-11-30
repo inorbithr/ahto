@@ -249,7 +249,9 @@ func TestStartRefuses(t *testing.T) {
 		{"any port", Config{UDSPath: uds, Ports: map[uint32]string{0xFFFFFFFF: "127.0.0.1:80"}}, "reserved"},
 		{"too long", Config{UDSPath: long, Ports: map[uint32]string{52: "127.0.0.1:80"}}, "longer than"},
 		{"no directory", Config{UDSPath: filepath.Join(dir, "missing", "v.sock"), Ports: map[uint32]string{52: "127.0.0.1:80"}}, "socket directory"},
-		{"open directory", Config{UDSPath: open, Ports: map[uint32]string{52: "127.0.0.1:80"}}, "writable by group or others"},
+		{"open directory", Config{UDSPath: open, Ports: map[uint32]string{52: "127.0.0.1:80"}}, "gives others access"},
+		{"negative group", Config{UDSPath: uds, Ports: map[uint32]string{52: "127.0.0.1:80"}, Group: -1}, "not a gid"},
+		{"chroot without group", Config{UDSPath: uds, Ports: map[uint32]string{52: "127.0.0.1:80"}, Chroot: dir}, "needs Group"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

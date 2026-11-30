@@ -6,11 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"golang.org/x/sys/unix"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
 )
@@ -36,10 +37,26 @@ var maxPath = len(syscall.RawSockaddrUnix{}.Path) - 1
 
 // Config says where the vsock device's sockets live and which guest port goes where.
 type Config struct {
-	// UDSPath is the vsock device's uds_path. Each port listens on UDSPath + "_" + port.
-	// Its directory must exist, belong to this user, and not be writable by group or
-	// others.
+	// UDSPath is the vsock device's uds_path on the host. Each port listens on UDSPath +
+	// "_" + port. Its directory must exist, belong to this user and give others no access
+	// at all. Without Group it gives its group no access either (mode 0700). With Group it
+	// must have that group, let the group enter it, and let the group write it only
+	// together with the sticky bit (mode 01770, the jail layout): then Firecracker can
+	// create uds_path there but cannot remove or replace the forwarder's sockets.
 	UDSPath string
+	// Group is the numeric gid that may connect besides this user. When it is not zero,
+	// each socket is chowned to it and gets mode 0660; zero means this user only (mode
+	// 0600). Under Firecracker's jailer it is the jail's --gid, and it should be a group
+	// for that jail alone, since every member can reach the ports. This user must be a
+	// member of it, or root.
+	Group int
+	// Chroot is the jail's <chroot_dir> on the host (the jailer's
+	// <chroot_base>/<exec_file_name>/<id>/root) when Firecracker runs under the jailer.
+	// The socket directory must then sit directly in it with mode 01770, Chroot must have
+	// group Group (the jailer chowns it to --uid:--gid), and Group must be set. Firecracker
+	// resolves uds_path inside the jail, so it is given "/" + base(dir) + "/" +
+	// base(UDSPath). Chroot needs Linux's /proc/self/fd (see Start).
+	Chroot string
 	// Ports maps a guest port to the host TCP address it reaches, such as
 	// "127.0.0.1:41234". Every address must be a loopback host with a port. A port the map
 	// does not name has no socket, so Firecracker refuses the guest's connection.
@@ -57,7 +74,12 @@ type Config struct {
 // Forwarder is a running Config.
 type Forwarder struct {
 	cfg   Config
+	dir   string // the socket directory as the config names it, for messages
+	fd    int    // the socket directory, open from the check until Close
+	via   string // the path that reaches the directory fd holds (see entryDir)
+	byFD  bool   // via reaches the directory through fd, not through its name
 	lis   []*net.UnixListener
+	names []string // the socket files the forwarder made, relative to fd
 	paths map[uint32]string
 	slots chan struct{} // one per connection open or being dialed
 	stop  chan struct{} // closed on Close; ends dials in flight
@@ -71,6 +93,12 @@ type Forwarder struct {
 
 // Start checks cfg, listens on one socket per port and forwards until ctx ends or Close.
 // Nothing is left listening when it returns an error.
+//
+// Start opens the socket directory once, checks that descriptor, and makes, chowns,
+// chmods and later removes every socket relative to it. On Linux it binds through
+// /proc/self/fd/N, so a directory renamed or replaced after the check cannot redirect a
+// socket; elsewhere it binds through the directory's name and refuses to go on if that
+// name stops naming the directory it checked.
 func Start(ctx context.Context, cfg Config) (*Forwarder, error) {
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = 64
@@ -84,8 +112,22 @@ func Start(ctx context.Context, cfg Config) (*Forwarder, error) {
 	if err := check(cfg); err != nil {
 		return nil, err
 	}
+	dir := filepath.Dir(cfg.UDSPath)
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("vsock: socket directory %s: %w", dir, err)
+	}
+	via, byFD := entryDir(fd, dir)
+	if err := checkDir(fd, dir, cfg, byFD); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
 	f := &Forwarder{
 		cfg:   cfg,
+		dir:   dir,
+		fd:    fd,
+		via:   via,
+		byFD:  byFD,
 		paths: map[uint32]string{},
 		slots: make(chan struct{}, cfg.MaxConns),
 		stop:  make(chan struct{}),
@@ -93,7 +135,7 @@ func Start(ctx context.Context, cfg Config) (*Forwarder, error) {
 	}
 	for _, port := range slices.Sorted(maps.Keys(cfg.Ports)) {
 		path := PortPath(cfg.UDSPath, port)
-		lis, err := listen(ctx, path)
+		lis, err := f.listen(ctx, filepath.Base(path))
 		if err != nil {
 			f.Close()
 			return nil, err
@@ -126,15 +168,19 @@ func PortPath(udsPath string, port uint32) string {
 // Paths returns the socket path of every port.
 func (f *Forwarder) Paths() map[uint32]string { return maps.Clone(f.paths) }
 
-// Close stops every listener, which removes its socket file, ends the connections in
-// flight and waits for every goroutine of the forwarder. It is safe to call more than
-// once.
+// Close stops every listener, removes its socket file from the directory Start checked,
+// ends the connections in flight and waits for every goroutine of the forwarder. It is
+// safe to call more than once.
 func (f *Forwarder) Close() {
 	f.once.Do(func() {
 		close(f.stop)
 		for _, l := range f.lis {
 			_ = l.Close()
 		}
+		for _, name := range f.names {
+			_ = unix.Unlinkat(f.fd, name, 0)
+		}
+		_ = unix.Close(f.fd)
 		f.mu.Lock()
 		f.closed = true
 		for c := range f.conns {
@@ -169,51 +215,152 @@ func check(cfg Config) error {
 			return fmt.Errorf("vsock: socket path %q is %d bytes, longer than the %d a Unix socket allows", path, len(path), maxPath)
 		}
 	}
-	dir := filepath.Dir(cfg.UDSPath)
-	info, err := os.Stat(dir)
-	if err != nil {
-		return fmt.Errorf("vsock: socket directory: %w", err)
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
 	switch {
-	case !info.IsDir():
-		return fmt.Errorf("vsock: %s is not a directory", dir)
-	case !ok || int(st.Uid) != os.Geteuid():
-		return fmt.Errorf("vsock: directory %s does not belong to this user", dir)
-	case info.Mode().Perm()&0o022 != 0:
-		return fmt.Errorf("vsock: directory %s is writable by group or others", dir)
+	case cfg.Group < 0:
+		return fmt.Errorf("vsock: group %d is not a gid", cfg.Group)
+	case cfg.Chroot != "" && cfg.Group == 0:
+		return errors.New("vsock: Chroot needs Group, the jail's gid")
 	}
 	return nil
 }
 
-// listen binds a socket at path with mode 0600. A stale socket at path is removed first;
-// a live one, or any other kind of file, is refused.
-func listen(ctx context.Context, path string) (*net.UnixListener, error) {
-	switch info, err := os.Lstat(path); {
-	case errors.Is(err, fs.ErrNotExist):
+// entryDir returns the path through which the forwarder names entries of the directory
+// that fd holds. On Linux that is /proc/self/fd/N, which reaches that directory even when
+// its own path has come to name something else; byFD reports that. Elsewhere, or with no
+// /proc, it is the directory's path.
+func entryDir(fd int, dir string) (via string, byFD bool) {
+	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
+		p := "/proc/self/fd/" + strconv.Itoa(fd)
+		var a, b unix.Stat_t
+		if unix.Stat(p, &a) == nil && unix.Fstat(fd, &b) == nil && a.Dev == b.Dev && a.Ino == b.Ino {
+			return p, true
+		}
+	}
+	return dir, false
+}
+
+// checkDir refuses a socket directory that is not this user's, that gives others any
+// access, or that gives its group more than cfg allows. Since the sockets get their final
+// mode only after bind, this is what keeps anyone else from connecting in that moment.
+func checkDir(fd int, dir string, cfg Config, byFD bool) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("vsock: socket directory %s: %w", dir, err)
+	}
+	perm := uint32(st.Mode) & 0o7777
+	switch {
+	case int(st.Uid) != os.Geteuid():
+		return fmt.Errorf("vsock: directory %s does not belong to this user", dir)
+	case perm&0o007 != 0:
+		return fmt.Errorf("vsock: directory %s gives others access (mode %#o)", dir, perm)
+	case cfg.Group == 0 && perm&0o070 != 0:
+		return fmt.Errorf("vsock: directory %s gives its group access and no Group is set (mode %#o)", dir, perm)
+	case cfg.Group != 0 && int(st.Gid) != cfg.Group:
+		return fmt.Errorf("vsock: directory %s has group %d, not Group %d", dir, st.Gid, cfg.Group)
+	case cfg.Group != 0 && perm&0o010 == 0:
+		return fmt.Errorf("vsock: directory %s does not let group %d enter it (mode %#o)", dir, cfg.Group, perm)
+	case cfg.Group != 0 && perm&0o020 != 0 && perm&0o1000 == 0:
+		return fmt.Errorf("vsock: directory %s lets its group write without the sticky bit (mode %#o)", dir, perm)
+	}
+	if cfg.Chroot == "" {
+		return nil
+	}
+	var parent, root unix.Stat_t
+	if err := unix.Fstatat(fd, "..", &parent, 0); err != nil {
+		return fmt.Errorf("vsock: socket directory %s: %w", dir, err)
+	}
+	if err := unix.Stat(cfg.Chroot, &root); err != nil {
+		return fmt.Errorf("vsock: chroot %s: %w", cfg.Chroot, err)
+	}
+	switch {
+	case parent.Dev != root.Dev || parent.Ino != root.Ino:
+		return fmt.Errorf("vsock: directory %s is not directly in the chroot %s", dir, cfg.Chroot)
+	case int(root.Gid) != cfg.Group:
+		return fmt.Errorf("vsock: chroot %s has group %d, not Group %d (the jailer gives it --gid)", cfg.Chroot, root.Gid, cfg.Group)
+	case perm&0o1030 != 0o1030:
+		return fmt.Errorf("vsock: directory %s needs mode 01770 in a jail, so Firecracker can create uds_path there (mode %#o)", dir, perm)
+	case !byFD:
+		// The jail owns the chroot and can rename the directory at any time, so every
+		// step must go through the descriptor.
+		return errors.New("vsock: Chroot needs /proc/self/fd, which only Linux has")
+	}
+	return nil
+}
+
+// testHookBeforeBind, when set by a test, runs between the last check and the bind: the
+// moment another user who can rename the directory would have to win.
+var testHookBeforeBind func()
+
+// sameDir refuses to go on when the directory's path no longer names the directory the
+// forwarder checked. It is needed only where entries go by that path (byFD is false).
+func (f *Forwarder) sameDir() error {
+	if f.byFD {
+		return nil
+	}
+	var a, b unix.Stat_t
+	if err := unix.Lstat(f.dir, &a); err != nil {
+		return fmt.Errorf("vsock: socket directory %s: %w", f.dir, err)
+	}
+	if err := unix.Fstat(f.fd, &b); err != nil {
+		return fmt.Errorf("vsock: socket directory %s: %w", f.dir, err)
+	}
+	if a.Dev != b.Dev || a.Ino != b.Ino {
+		return fmt.Errorf("vsock: socket directory %s was replaced after the check", f.dir)
+	}
+	return nil
+}
+
+// listen binds the socket name in the forwarder's directory and gives it mode 0600, or
+// group Group and mode 0660. A stale socket there is removed first; a live one, or any
+// other kind of file, is refused.
+func (f *Forwarder) listen(ctx context.Context, name string) (*net.UnixListener, error) {
+	shown := filepath.Join(f.dir, name)
+	at := f.via + "/" + name
+	var st unix.Stat_t
+	switch err := unix.Fstatat(f.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, unix.ENOENT):
 	case err != nil:
-		return nil, fmt.Errorf("vsock: %w", err)
-	case info.Mode().Type() != fs.ModeSocket:
-		return nil, fmt.Errorf("vsock: %s exists and is not a socket", path)
+		return nil, fmt.Errorf("vsock: %s: %w", shown, err)
+	case st.Mode&unix.S_IFMT != unix.S_IFSOCK:
+		return nil, fmt.Errorf("vsock: %s exists and is not a socket", shown)
 	default:
-		if c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", path); err == nil {
+		if c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", at); err == nil {
 			_ = c.Close()
-			return nil, fmt.Errorf("vsock: %s is in use", path)
+			return nil, fmt.Errorf("vsock: %s is in use", shown)
 		}
-		if err := os.Remove(path); err != nil {
-			return nil, fmt.Errorf("vsock: removing a stale socket: %w", err)
+		if err := unix.Unlinkat(f.fd, name, 0); err != nil {
+			return nil, fmt.Errorf("vsock: removing the stale socket %s: %w", shown, err)
 		}
 	}
-	lis, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err := f.sameDir(); err != nil {
+		return nil, err
+	}
+	if testHookBeforeBind != nil {
+		testHookBeforeBind()
+	}
+	lis, err := net.ListenUnix("unix", &net.UnixAddr{Name: at, Net: "unix"})
 	if err != nil {
-		return nil, fmt.Errorf("vsock: listen: %w", err)
+		return nil, fmt.Errorf("vsock: listen on %s: %w", shown, err)
 	}
-	// Until the chmod the socket has the umask's mode. No one else can write the
-	// directory (check), so no one can swap the file; a directory only this user may
-	// enter (0700) also keeps others from connecting in that moment.
-	if err := os.Chmod(path, 0o600); err != nil {
+	lis.SetUnlinkOnClose(false) // Close removes it through fd
+	if err := f.sameDir(); err != nil {
 		_ = lis.Close()
-		return nil, fmt.Errorf("vsock: %w", err)
+		return nil, err
+	}
+	f.names = append(f.names, name)
+	// Until the chmod the socket has the umask's mode, but checkDir let no one past the
+	// directory but this user and, with Group, the group the socket is meant for.
+	mode := uint32(0o600)
+	if f.cfg.Group != 0 {
+		if err := unix.Fchownat(f.fd, name, -1, f.cfg.Group, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			_ = lis.Close()
+			return nil, fmt.Errorf("vsock: giving %s to group %d: %w", shown, f.cfg.Group, err)
+		}
+		mode = 0o660
+	}
+	if err := unix.Fchmodat(f.fd, name, mode, 0); err != nil {
+		_ = lis.Close()
+		return nil, fmt.Errorf("vsock: %s: %w", shown, err)
 	}
 	return lis, nil
 }
