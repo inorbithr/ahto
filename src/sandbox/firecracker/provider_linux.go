@@ -382,7 +382,7 @@ func (v *vm) fail(err error) error { return fmt.Errorf("%w%s", err, v.log.Suffix
 // startEgress starts the sandbox's gate and the forwarder from the guest's EgressPort to
 // it.
 func (v *vm) startEgress(eg *sandbox.Egress) error {
-	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports, Decided: eg.Report})
+	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports, Decided: eg.Report, Route: eg.Route})
 	if err != nil {
 		return fmt.Errorf("firecracker: egress gate: %w", err)
 	}
@@ -445,7 +445,12 @@ func (v *vm) waitAgent(ctx context.Context) error {
 	}
 }
 
-// Exec runs req in the guest. With egress, the proxy variables are added to req.Env.
+// noProxy is the guest's NO_PROXY: only the loopback names.
+const noProxy = "127.0.0.1,localhost"
+
+// Exec runs req in the guest. With egress, the proxy variables are added to req.Env, and
+// the loopback names skip the proxy: a client sends an Egress.Route request straight to
+// the proxy's address, which a proxy client would wrap in a CONNECT the gate refuses.
 func (v *vm) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
 	if err := req.Validate(); err != nil {
 		return 0, err
@@ -453,7 +458,7 @@ func (v *vm) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbo
 	if v.proxy != "" {
 		req.Env = sandbox.WithEnv(req.Env,
 			"HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy, "http_proxy="+v.proxy,
-			"NO_PROXY=", "no_proxy=")
+			"NO_PROXY="+noProxy, "no_proxy="+noProxy)
 	}
 	return v.agent.Exec(ctx, req, emit)
 }

@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
@@ -26,8 +28,9 @@ const (
 )
 
 // stubClaude stands in for the claude CLI in the microVM: it changes README, tries a
-// host the egress does not allow, prints the credential in a tool result (which the run
-// must mask) and answers in claude's stream-json.
+// host the egress does not allow, prints its key and its whole environment base64 encoded
+// in tool results (neither may hold the credential, which stays on the host) and answers
+// in claude's stream-json.
 const stubClaude = `#!/bin/sh
 cat > /dev/null
 echo two > README
@@ -35,6 +38,7 @@ git ls-remote https://example.org/none.git > /dev/null 2>&1
 printf '%s\n' '{"type":"system","subtype":"init","model":"stub"}'
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo two > README"}}]}}'
 printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"key %s"}]}}\n' "$ANTHROPIC_API_KEY"
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"env %s"}]}}\n' "$(env | base64 | tr -d '\n')"
 printf '%s\n' '{"type":"result","subtype":"success","result":"Changed README.","is_error":false,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'
 `
 
@@ -50,6 +54,20 @@ func (p stubProvider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sa
 }
 
 type stubBox struct{ sandbox.Sandbox }
+
+// routeProvider records the model API route of every sandbox it creates, so a test can
+// tell that the agent reached the model API through the host's route.
+type routeProvider struct {
+	sandbox.Provider
+	routes *[]*egress.Handler
+}
+
+func (p routeProvider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+	if h, ok := spec.Egress.Route.(*egress.Handler); ok {
+		*p.routes = append(*p.routes, h)
+	}
+	return p.Provider.Create(ctx, spec)
+}
 
 func (b stubBox) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
 	if len(req.Argv) > 3 && req.Argv[3] == "claude" {
@@ -125,8 +143,10 @@ func TestDispatchLive(t *testing.T) {
 			if pp := m.GetEvent().GetPatch(); pp != nil {
 				patch = pp
 			}
-			if strings.Contains(m.String(), key) {
-				t.Errorf("the caller saw the credential: %v", m)
+			for _, enc := range encodings(key) {
+				if strings.Contains(m.String(), enc) {
+					t.Errorf("the caller saw the credential: %v", m)
+				}
 			}
 		}
 		var kinds []string
@@ -163,12 +183,32 @@ func TestDispatchLive(t *testing.T) {
 		if last := msgs[len(msgs)-1].GetEvent(); last.GetKind() != EventDone || last.GetText() != "Changed README." {
 			t.Errorf("last event %v", last)
 		}
+		var env []byte
+		for _, m := range msgs {
+			if out, ok := strings.CutPrefix(m.GetEvent().GetTool().GetOutput(), "env "); ok {
+				if env, err = base64.StdEncoding.DecodeString(out); err != nil {
+					t.Fatalf("env dump: %v", err)
+				}
+			}
+		}
+		if !strings.Contains(string(env), "ANTHROPIC_BASE_URL=http://127.0.0.1:3128\n") || strings.Contains(string(env), key) {
+			t.Errorf("the sandbox env (%d bytes) lacks the route or holds the credential", len(env))
+		}
+		t.Logf("sandbox env: %d bytes, no credential", len(env))
 	})
 
 	t.Run("claude", func(t *testing.T) {
-		msgs, patch, r := run(t, p, "Reply with the single word ok. Do not use any tool.")
+		var routes []*egress.Handler
+		msgs, patch, r := run(t, routeProvider{p, &routes}, "Reply with the single word ok. Do not use any tool.")
 		last := msgs[len(msgs)-1].GetEvent()
 		t.Logf("real key %v, state %s (%s), last %s: %.200s", realKey, r.State, r.Error, last.GetKind(), last.GetText())
+		if len(routes) != 1 || routes[0].Sent() == 0 {
+			t.Fatalf("claude did not reach the model API through the route: %d routes", len(routes))
+		}
+		t.Logf("route forwarded %d requests", routes[0].Sent())
+		if strings.Contains(last.GetText(), "egress:") {
+			t.Errorf("the route refused claude: %s", last.GetText())
+		}
 		if patch == nil {
 			t.Fatal("no patch")
 		}

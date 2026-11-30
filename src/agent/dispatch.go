@@ -528,9 +528,10 @@ func (s *Server) lease() time.Duration {
 // at least a second and at most maxBeat.
 func heartbeat(d time.Duration) time.Duration { return min(maxBeat, max(time.Second, d/3)) }
 
-// credential is the one variable that lets the CLI reach the model from a sandbox: an
-// API key, or the OAuth token of a subscription (`claude setup-token`) from the
-// gateway's own environment. It goes into the agent's exec only.
+// credential is what lets the CLI reach the model from a sandbox: an API key, or the
+// OAuth token of a subscription (`claude setup-token`) from the gateway's own
+// environment. It never enters the sandbox: the gate's Route adds it on the host, and
+// the agent's exec holds only that route's per-run token (RFC 0030).
 func (a *claudeAgent) credential() (secret, error) {
 	if a.cfg.Auth == AuthAPIKey {
 		if a.cfg.APIKey == "" {
@@ -544,7 +545,18 @@ func (a *claudeAgent) credential() (secret, error) {
 	return secret{}, errors.New("a subscription runs in a sandbox with CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) in the gateway's environment, or set auth to api_key")
 }
 
-// secret is a credential as an environment variable.
+// secret is a credential and the environment variable the CLI reads it from.
 type secret struct{ name, value string }
 
-func (c secret) env() string { return c.name + "=" + c.value }
+// route is api with the credential set the way the CLI would send it: the API key in
+// api's header, or the OAuth token as a bearer.
+func (c secret) route(api egress.Route) egress.Route {
+	api.Header, api.Value = cmp.Or(api.Header, "x-api-key"), c.value
+	if c.name == "CLAUDE_CODE_OAUTH_TOKEN" {
+		api.Header, api.Value = "Authorization", "Bearer "+c.value
+	}
+	return api
+}
+
+// env is the variable with token, the route's per-run token, in place of the credential.
+func (c secret) env(token string) string { return c.name + "=" + token }

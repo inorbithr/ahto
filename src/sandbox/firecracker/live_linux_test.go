@@ -134,7 +134,7 @@ func TestLive(t *testing.T) {
 		got := strings.Split(want0("env", "-0"), "\x00")
 		got = slices.DeleteFunc(got, func(s string) bool { return s == "" })
 		want := sandbox.WithEnv(env, "HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy,
-			"http_proxy="+v.proxy, "NO_PROXY=", "no_proxy=")
+			"http_proxy="+v.proxy, "NO_PROXY="+noProxy, "no_proxy="+noProxy)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {

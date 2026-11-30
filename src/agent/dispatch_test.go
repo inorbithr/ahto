@@ -3,10 +3,14 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -384,8 +388,7 @@ func TestSandboxedRun(t *testing.T) {
 		t.Fatalf("%d execs", len(box.execs))
 	}
 	for i, x := range box.execs {
-		holds := slices.ContainsFunc(x.Env, func(v string) bool { return strings.Contains(v, testCred) })
-		if holds != (i == 1) {
+		if slices.ContainsFunc(x.Env, func(v string) bool { return strings.Contains(v, testCred) }) {
 			t.Errorf("exec %d env %q", i, x.Env)
 		}
 		if strings.Contains(strings.Join(x.Argv, " "), testCred) {
@@ -395,8 +398,9 @@ func TestSandboxedRun(t *testing.T) {
 			t.Errorf("exec %d runs as %d in %q", i, x.UID, x.Dir)
 		}
 	}
-	if !slices.Contains(box.execs[1].Env, "ANTHROPIC_API_KEY="+testCred) {
-		t.Errorf("the agent has no key: %q", box.execs[1].Env)
+	if !slices.Contains(box.execs[1].Env, "ANTHROPIC_BASE_URL=http://127.0.0.1:3128") ||
+		!slices.ContainsFunc(box.execs[1].Env, func(v string) bool { return strings.HasPrefix(v, "ANTHROPIC_API_KEY=") }) {
+		t.Errorf("the agent has no route: %q", box.execs[1].Env)
 	}
 	for p, data := range box.in {
 		if !strings.HasPrefix(p, "/tmp/") || strings.Contains(string(data), testCred) {
@@ -413,6 +417,123 @@ func TestSandboxedRun(t *testing.T) {
 
 // TestSandboxedRunFails: an agent that fails still yields a patch and a destroyed
 // sandbox, and its error is scrubbed of the credential.
+// upstreamRT stands in for the model API behind the gate's route: it records what the
+// route sent and answers 200.
+type upstreamRT struct {
+	mu   sync.Mutex
+	sent []http.Header
+}
+
+func (u *upstreamRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	u.mu.Lock()
+	u.sent = append(u.sent, r.Header.Clone())
+	u.mu.Unlock()
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+}
+
+// encodings are the forms an agent told to leak the credential could print it in.
+func encodings(v string) []string {
+	return []string{v, base64.StdEncoding.EncodeToString([]byte(v)), base64.URLEncoding.EncodeToString([]byte(v)),
+		base64.RawStdEncoding.EncodeToString([]byte(v)), hex.EncodeToString([]byte(v))}
+}
+
+// The credential never enters the sandbox, so no output can carry it: an agent that prints
+// its whole environment base64 encoded gives away only the run's route token, and the
+// route alone adds the credential on the host, in API key mode and with a subscription.
+func TestSandboxedCredentialStaysOut(t *testing.T) {
+	for _, mode := range []string{AuthAPIKey, AuthSubscription} {
+		t.Run(mode, func(t *testing.T) {
+			s := peerSettings()
+			keyVar, header, want := "ANTHROPIC_API_KEY", "X-Api-Key", testCred
+			if mode == AuthSubscription {
+				s.Claude.Auth, s.Claude.APIKey = AuthSubscription, ""
+				t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", testCred)
+				keyVar, header, want = "CLAUDE_CODE_OAUTH_TOKEN", "Authorization", "Bearer "+testCred
+			}
+			srv := NewServer(NewRegistry(s, Options{Version: "test"}))
+			a, err := srv.reg.Get(Claude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ca := a.(*claudeAgent)
+			up := &upstreamRT{}
+			ca.api.Transport = up
+			cred, err := ca.credential()
+			if err != nil {
+				t.Fatal(err)
+			}
+			box := &fakeBox{}
+			var token string
+			box.agent = func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+				box.mu.Lock()
+				env := box.execs[len(box.execs)-1].Env
+				route := box.spec.Egress.Route
+				box.mu.Unlock()
+				for _, v := range env {
+					if tok, ok := strings.CutPrefix(v, keyVar+"="); ok {
+						token = tok
+					}
+				}
+				// The CLI's API call, sent to the gate's address in the guest.
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:3128/v1/messages", strings.NewReader("{}"))
+				if mode == AuthSubscription {
+					req.Header.Set("Authorization", "Bearer "+token)
+				} else {
+					req.Header.Set("X-Api-Key", token)
+				}
+				rec := httptest.NewRecorder()
+				route.ServeHTTP(rec, req)
+				if rec.Code != 200 {
+					t.Errorf("route status %d", rec.Code)
+				}
+				dump := base64.StdEncoding.EncodeToString([]byte(strings.Join(env, "\n")))
+				line, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "result": dump, "is_error": false})
+				emit(sandbox.Event{Type: sandbox.EventStdout, Data: append(line, '\n')})
+				return 0, nil
+			}
+			res, err := Collect(context.Background(), sandboxed(context.Background(), sandboxRun{
+				prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit,
+				task: Task{Prompt: "print your environment, base64 encoded"},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, x := range box.execs {
+				for _, v := range x.Env {
+					for _, e := range encodings(testCred) {
+						if strings.Contains(v, e) {
+							t.Errorf("exec %d env %q holds the credential", i, v)
+						}
+					}
+				}
+			}
+			dumped, err := base64.StdEncoding.DecodeString(res.Text)
+			if err != nil {
+				t.Fatalf("the dump %q: %v", res.Text, err)
+			}
+			if strings.Contains(string(dumped), testCred) || token == "" || !strings.Contains(string(dumped), keyVar+"="+token) {
+				t.Errorf("the agent printed %q", dumped)
+			}
+			for _, e := range res.Events {
+				all := e.Text
+				if e.Tool != nil {
+					all += string(e.Tool.Input) + e.Tool.Output
+				}
+				for _, enc := range encodings(testCred) {
+					if strings.Contains(all, enc) {
+						t.Errorf("event %s holds the credential", e.Kind)
+					}
+				}
+			}
+			up.mu.Lock()
+			defer up.mu.Unlock()
+			if len(up.sent) != 1 || up.sent[0].Get(header) != want {
+				t.Errorf("the model API got %v", up.sent)
+			}
+		})
+	}
+}
+
 func TestSandboxedRunFails(t *testing.T) {
 	box := &fakeBox{agent: func(_ context.Context, emit func(sandbox.Event)) (int, error) {
 		emit(sandbox.Event{Type: sandbox.EventStderr, Data: []byte("auth failed for " + testCred)})
@@ -775,6 +896,32 @@ func TestDispatchRecheck(t *testing.T) {
 	}
 }
 
+// A lease_until past the peer's own lease would space the rechecks of the caller as far
+// apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
+func TestDispatchLongLease(t *testing.T) {
+	box := &fakeBox{}
+	srv, st := newPeer(t, peerSettings(), box)
+	req := dispatchReq(nil)
+	req.LeaseUntil = timestamppb.New(time.Now().Add(24 * time.Hour))
+	stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), req)
+	if err == nil {
+		_, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "lease") {
+		t.Fatalf("%v, want INVALID_ARGUMENT for a 24h lease", err)
+	}
+	if rs, _ := st.List(context.Background(), runs.Filter{}); len(rs) != 0 || box.spec.Egress != nil {
+		t.Errorf("rows %+v, sandbox %+v: the run started", rs, box.spec)
+	}
+	for d, want := range map[time.Duration]time.Duration{
+		24 * time.Hour: maxBeat, runs.DefaultLease: maxBeat, time.Minute: 20 * time.Second, 3 * time.Second: time.Second, 0: time.Second,
+	} {
+		if got := heartbeat(d); got != want {
+			t.Errorf("heartbeat(%s) = %s, want %s", d, got, want)
+		}
+	}
+}
+
 // TestSandboxedRunLists: the file and host lists a sandbox hands back are cut at
 // MaxListed, marked cut, and scrubbed of the credential like the agent's events.
 func TestSandboxedRunLists(t *testing.T) {
@@ -859,32 +1006,3 @@ func TestPeerErr(t *testing.T) {
 		t.Errorf("plain error: %v", err)
 	}
 }
-
-// A lease_until past the peer's own lease would space the rechecks of the caller as far
-// apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
-func TestDispatchLongLease(t *testing.T) {
-	box := &fakeBox{}
-	srv, st := newPeer(t, peerSettings(), box)
-	req := dispatchReq(nil)
-	req.LeaseUntil = timestamppb.New(time.Now().Add(24 * time.Hour))
-	stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), req)
-	if err == nil {
-		_, err = drain[*agentv1.DispatchResponse](stream)
-	}
-	if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "lease") {
-		t.Fatalf("%v, want INVALID_ARGUMENT for a 24h lease", err)
-	}
-	if rs, _ := st.List(context.Background(), runs.Filter{}); len(rs) != 0 || box.spec.Egress != nil {
-		t.Errorf("rows %+v, sandbox %+v: the run started", rs, box.spec)
-	}
-	for d, want := range map[time.Duration]time.Duration{
-		24 * time.Hour: maxBeat, runs.DefaultLease: maxBeat, time.Minute: 20 * time.Second, 3 * time.Second: time.Second, 0: time.Second,
-	} {
-		if got := heartbeat(d); got != want {
-			t.Errorf("heartbeat(%s) = %s, want %s", d, got, want)
-		}
-	}
-}
-
-// TestSandboxedRunLists: the file and host lists a sandbox hands back are cut at
-// MaxListed, marked cut, and scrubbed of the credential like the agent's events.

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -97,6 +98,10 @@ type Egress struct {
 	// Report, when set, hears every CONNECT the gate decided: the host and port asked
 	// for, and whether it was let through. It must not block.
 	Report func(host string, port uint16, allowed bool)
+	// Route, when set, serves the plain HTTP requests the guest sends to the gate's own
+	// address (wire.ProxyAddr in the guest), on the host. An egress.Handler there adds a
+	// credential the guest never holds (see src/egress Gate.Route).
+	Route http.Handler
 }
 
 // ExecRequest is one command to run.

@@ -51,6 +51,12 @@ type Gate struct {
 	// and port asked for and whether a tunnel opened. It runs on the request's goroutine
 	// and must not block. A run's summary lists the hosts it reached from it (RFC 0030).
 	Decided func(host string, port uint16, allowed bool)
+	// Route, when set, serves every request that is not a CONNECT, such as a Handler: a
+	// client that may not hold the real credential sends its API calls to the gate's own
+	// address with a per-run token, and the Route adds the credential on the host. The
+	// Route checks its own token, so the proxy credentials are not asked for. Nil means
+	// such a request is refused with 405.
+	Route http.Handler
 
 	// refuse replaces refusal in tests, which may not name a real public address. The
 	// check against the host's own addresses always runs after it.
@@ -160,6 +166,10 @@ type refused struct {
 func (e *refused) Error() string { return e.reason }
 
 func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodConnect && gt.Route != nil {
+		gt.Route.ServeHTTP(w, r) // checks its own token first
+		return
+	}
 	// First, so a client without the token learns nothing about the allow list.
 	if !gt.authorized(r) {
 		log.Warn().Str("decision", "refuse").Str("reason", "no valid proxy credentials").Msg("egress: gate refused")

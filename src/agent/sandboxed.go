@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/internal/tail"
@@ -60,6 +61,7 @@ type sandboxRun struct {
 	fetch        func(ctx context.Context, repo, commit string) ([]byte, error)
 	agent        *claudeAgent
 	cred         secret
+	token        string // the gate route's per-run token, set by run
 	repo, commit string
 	// hosts are the hosts the run named beside ModelAPIHost.
 	hosts []string
@@ -94,13 +96,24 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 		return "", nil, fmt.Errorf("the tree of %s is %d bytes, over the sandbox's %d", r.commit, len(tree), maxCopy)
 	}
 
+	// The credential stays on the host: the guest sends its API calls to the gate's own
+	// address with this route's token, and the route adds the credential on the way out.
+	route, err := egress.NewHandler(ctx, r.cred.route(r.agent.api))
+	if err != nil {
+		return "", nil, fmt.Errorf("the model API route: %w", err)
+	}
+	defer route.Close() // after Destroy below: no request is left
+	r.token = route.Token()
+
 	var (
 		mu               sync.Mutex
 		reached, refused = map[string]bool{}, map[string]bool{}
 		cut              bool // a host list reached MaxListed
 	)
 	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
+		// ModelAPIHost stays listed: a tunnel to it carries only the route's token.
 		Hosts: slices.Concat([]string{ModelAPIHost}, r.hosts),
+		Route: route,
 		Report: func(host string, _ uint16, allowed bool) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -205,6 +218,9 @@ sha256sum ` + guestPatch
 		p.Diff, p.DiffSHA256 = diff, hex.EncodeToString(h[:])
 	}
 	mu.Lock()
+	if route.Sent() > 0 {
+		reached[ModelAPIHost] = true
+	}
 	p.Hosts, p.RefusedHosts = r.scrubAll(slices.Sorted(maps.Keys(reached))), r.scrubAll(slices.Sorted(maps.Keys(refused)))
 	p.ListsCut = p.ListsCut || cut
 	mu.Unlock()
@@ -212,12 +228,15 @@ sha256sum ` + guestPatch
 	return text, code, runErr
 }
 
-// agentRun runs the claude CLI at /work. The credential is in this exec's environment
-// only: it is never written to the sandbox's disks, and every event is scrubbed of it.
+// agentRun runs the claude CLI at /work. The credential never enters the sandbox: the CLI
+// sends its API calls to the gate's address in the guest (wire.ProxyAddr) with the
+// route's per-run token, which is good for nothing once the run ends. Every event is
+// still scrubbed of the credential.
 func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitter) (string, *int, []string, error) {
 	argv := append([]string{"/bin/sh", "-c", `exec "$0" "$@" < ` + guestPrompt, "claude"}, r.agent.args(r.task, true)...)
 	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
-		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", r.cred.env()}
+		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+		"ANTHROPIC_BASE_URL=http://" + wire.ProxyAddr, r.cred.env(r.token)}
 	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}}, scrub: r.scrub}
 	pr, pw := io.Pipe()
 	fed := make(chan error, 1)
