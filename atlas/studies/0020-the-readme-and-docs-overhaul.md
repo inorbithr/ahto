@@ -354,3 +354,54 @@ alternative, and remove the leftover "no release yet" text now that v0.1.1 is ou
 - `scripts/docs-public.sh` passes on both files.
 - `git grep -iE 'no release|release yet|first release|no packaged'` over `README.md` and
   `docs/` finds nothing.
+
+## Eighth pass (2026-11-30): v0.1.2
+
+### Asked
+
+The owner, 2026-11-30: cut another release once the open work is ready, within 30 to 40
+minutes.
+
+### Found (2026-11-30, about 11:00 UTC)
+
+- `main` was at 4f685dc, 36 commits after v0.1.1 (9b2af24), and its CI was green.
+- Open PRs: #96 (p2p member dialing), #97 (debugger backend), #98 (study 0008 crawl),
+  #99 (Debugger UI), #100 (p2p Start), #101 (actions bump), #102 (lucide-react bump) and
+  #103 (identity persons, RFC 0014).
+- No two of #96 to #99 and #101 to #103 change the same file. The `check` rule on `main` is
+  not strict, so they can merge one after another without updating each branch.
+- #100's check fails on `TestLeaseFailover` in `src/p2p/authority`. Its vulnerability step
+  reports GO-2024-3218, but that ID is accepted by ADR 0016 and `scripts/vuln.sh` passes it.
+
+### Decided
+
+- v0.1.2 takes #98, #101, #102, #96, #103, #97 and #99, in that order. #99 needs #97's API.
+- #100 waits for the next release, until its check is green.
+- The tag goes on `main` only after `main`'s own CI run passes on the last merge. Tags are
+  immutable, so a red `main` is never tagged.
+- The merges are the owner's: the merge guard stops agents from merging. One script does
+  it all: it waits for each PR's required check, merges it, waits for `main`'s CI run, tags
+  v0.1.2 and watches the release workflow.
+
+### Built (2026-11-30)
+
+- #96 merged on its own at 11:16 UTC, before the script ran. Two PRs went green while the
+  script was being written and joined it: #104 (credential proxy for the claude agent) and
+  #105 (gateway sign-in in the web app).
+- The owner's script merged #98, #101, #102, #103, #104, #97, #99 and #105 between 12:06
+  and 12:08 UTC. `main` ended at 38c88d9; its CI run (`check`) passed in 9 min 20 s.
+- v0.1.2 was tagged at 38c88d9. The release workflow ran from 12:17 to 12:26 UTC: four
+  builds (linux/amd64 3 min 10 s, linux/arm64 2 min 6 s, darwin/arm64 3 min 14 s,
+  darwin/amd64 7 min 11 s) and the publish job (39 s). The release was published at
+  12:26:12 UTC.
+- #100 (p2p Start) was left out: it conflicts with `main` and its check still fails. It
+  waits for the next release.
+
+### Proof (2026-11-30)
+
+- The release carries `ahto-darwin-amd64`, `ahto-darwin-arm64`, `ahto-linux-amd64`,
+  `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`; it is not a draft.
+- On the bench host (linux/amd64), `ahto-linux-amd64` passed `sha256sum -c` against
+  `SHA256SUMS` and printed `ahto version v0.1.2`.
+- On a Mac (darwin/arm64), `ahto-darwin-arm64` was installed by the new `ahto upgrade`
+  (ADR 0018), its sha256 matched `SHA256SUMS`, and it printed `ahto version v0.1.2`.
