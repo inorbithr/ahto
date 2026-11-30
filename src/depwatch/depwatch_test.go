@@ -2,6 +2,7 @@ package depwatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -174,7 +175,7 @@ func fakeGo(t *testing.T, infos *atomic.Int32) *httptest.Server {
 		if r.Header.Get("User-Agent") != Agent {
 			t.Errorf("agent %q", r.Header.Get("User-Agent"))
 		}
-		fmt.Fprint(w, "v1.0.0\nv1.1.0\nv1.2.0\nnot-a-version\n")
+		_, _ = fmt.Fprint(w, "v1.0.0\nv1.1.0\nv1.2.0\nnot-a-version\n")
 	})
 	mux.HandleFunc("/proxy/example.com/!mixed/@v/", func(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimPrefix(r.URL.Path, "/proxy/example.com/!mixed/@v/")
@@ -183,22 +184,22 @@ func fakeGo(t *testing.T, infos *atomic.Int32) *httptest.Server {
 			infos.Add(1)
 			v = strings.TrimSuffix(v, ".info")
 			ts := map[string]string{"v1.0.0": "2026-01-01T00:00:00Z", "v1.1.0": "2026-06-01T00:00:00Z", "v1.2.0": "2026-11-01T00:00:00Z"}[v]
-			fmt.Fprintf(w, `{"Version":%q,"Time":%q}`, v, ts)
+			_, _ = fmt.Fprintf(w, `{"Version":%q,"Time":%q}`, v, ts)
 		case v == "v1.2.0.mod":
-			fmt.Fprint(w, "module example.com/Mixed\n\nretract v1.1.0 // broken\n")
+			_, _ = fmt.Fprint(w, "module example.com/Mixed\n\nretract v1.1.0 // broken\n")
 		default:
 			http.NotFound(w, r)
 		}
 	})
 	mux.HandleFunc("/proxy/example.com/untagged/@v/list", func(w http.ResponseWriter, r *http.Request) {})
 	mux.HandleFunc("/proxy/example.com/untagged/@latest", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"Version":"v0.0.0-20261101000000-abcdefabcdef","Time":"2026-11-01T00:00:00Z"}`)
+		_, _ = fmt.Fprint(w, `{"Version":"v0.0.0-20261101000000-abcdefabcdef","Time":"2026-11-01T00:00:00Z"}`)
 	})
 	mux.HandleFunc("/index", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("limit") != "2000" || r.URL.Query().Get("since") == "" {
 			t.Errorf("index query %s", r.URL.RawQuery)
 		}
-		fmt.Fprint(w, `{"Path":"example.com/other","Version":"v1.0.0","Timestamp":"2026-11-30T11:00:00Z"}`+"\n")
+		_, _ = fmt.Fprint(w, `{"Path":"example.com/other","Version":"v1.0.0","Timestamp":"2026-11-30T11:00:00Z"}`+"\n")
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -250,7 +251,7 @@ func TestNPM(t *testing.T) {
 			return
 		}
 		w.Header().Set("ETag", `"e1"`)
-		fmt.Fprint(w, `{"name":"@scope/pkg","time":{"created":"2020-01-01T00:00:00.000Z","modified":"2026-11-01T00:00:00.000Z",
+		_, _ = fmt.Fprint(w, `{"name":"@scope/pkg","time":{"created":"2020-01-01T00:00:00.000Z","modified":"2026-11-01T00:00:00.000Z",
 			"1.0.0":"2026-01-01T00:00:00.000Z","1.1.0":"2026-11-01T00:00:00.000Z"},
 			"versions":{"1.0.0":{"deprecated":"use 1.1"},"1.1.0":{"deprecated":false}}}`)
 	}))
@@ -307,7 +308,7 @@ func TestTools(t *testing.T) {
 	if _, err := m.Releases(t.Context(), Query{Name: "-x"}); err == nil || len(calls) != n {
 		t.Errorf("flag-like tool read: %v, %d calls", err, len(calls)-n)
 	}
-	if _, err := (&Mise{Bin: "", Run: fake("")}).bin(); err != nil && err != ErrNoMise {
+	if _, err := (&Mise{Bin: "", Run: fake("")}).bin(); err != nil && !errors.Is(err, ErrNoMise) {
 		t.Errorf("lookup %v", err)
 	}
 }

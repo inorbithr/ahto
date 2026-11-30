@@ -41,7 +41,7 @@ func (n *NPM) Releases(ctx context.Context, q Query) ([]Release, error) {
 	if n.Now != nil {
 		now = n.Now
 	}
-	if err := os.MkdirAll(n.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(n.Dir, 0o750); err != nil {
 		return nil, err
 	}
 	// A scoped name keeps its @ and escapes its slash, as the registry asks.

@@ -97,7 +97,7 @@ type candidate struct {
 // planWant plans one dependency: at most a patch-or-minor update and a major one.
 func planWant(p Policy, w Want, rows []lake.PackageVersionRow, now time.Time) []Update {
 	cur := w.Current
-	pre := semver.Prerelease(canon(cur)) != "" && !(w.Ecosystem == deps.Go && module.IsPseudoVersion(cur))
+	pre := semver.Prerelease(canon(cur)) != "" && (w.Ecosystem != deps.Go || !module.IsPseudoVersion(cur))
 	dots := strings.Count(cur, ".")
 	var minor, major []candidate
 	for _, r := range rows { // oldest first

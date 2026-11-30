@@ -119,7 +119,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 	// The module index says which Go modules moved since the last sync; the others keep
 	// their rows. A first sync, or an index that cannot be read to the end, reads them all.
 	dir := filepath.Join(l.FeedDir(), "deps")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Report{}, err
 	}
 	cursorPath := filepath.Join(dir, "go-index.json")
