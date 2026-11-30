@@ -1,0 +1,156 @@
+== env
+Linux 6.8.0-117-generic aarch64
+go version go1.27.4 linux/arm64
+bpftrace v0.17.0
+Delve Debugger
+Version: 1.27.2
+== probe line 28 in the optimized build
+  main.go:22		0xada70			f9400b90		MOVD 16(R28), R16			
+  main.go:22		0xada74			eb3063ff		CMP R16, RSP				
+  main.go:22		0xada78			54000329		BLS 25(PC)				
+  main.go:22		0xada7c			f81a0ffe		MOVD.W R30, -96(RSP)			
+  main.go:22		0xada80			f81f83fd		MOVD R29, -8(RSP)			
+  main.go:22		0xada84			d10023fd		SUB $8, RSP, R29			
+  main.go:28		0xadac8			f9402be5		MOVD 80(RSP), R5			
+  main.go:28		0xadacc			8b050020		ADD R5, R1, R0				
+  main.go:22		0xadadc			a90087e0		STP (R0, R1), 8(RSP)			
+  main.go:22		0xadae0			aa1e03e3		MOVD R30, R3				
+  main.go:22		0xadae4			97ff6beb		CALL runtime.morestack_noctxt.abi0(SB)	
+  main.go:22		0xadae8			a94087e0		LDP 8(RSP), (R0, R1)			
+work=0xada70 line28=0xadac8 offset=88
+== A baseline (8 s)
+pid 2825
+sec=1 calls=8129048 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=1505496 tick_late_max_us=42016
+sec=2 calls=8271184 mean_ns=29 p50_ns=41 p99_ns=83 max_ns=3591758 tick_late_max_us=21147
+sec=3 calls=8759389 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=4248274 tick_late_max_us=10024
+sec=4 calls=7853240 mean_ns=29 p50_ns=41 p99_ns=83 max_ns=2421685 tick_late_max_us=30583
+sec=5 calls=2883777 mean_ns=113 p50_ns=41 p99_ns=84 max_ns=51772631 tick_late_max_us=88423
+sec=6 calls=2734304 mean_ns=72 p50_ns=41 p99_ns=84 max_ns=24398611 tick_late_max_us=27101
+sec=7 calls=2558052 mean_ns=86 p50_ns=41 p99_ns=84 max_ns=35343592 tick_late_max_us=26787
+sec=8 calls=7486041 mean_ns=31 p50_ns=41 p99_ns=83 max_ns=8727968 tick_late_max_us=19715
+== B dlv trace (ptrace) attached from second 3 to 6 (10 s run)
+pid 2829
+sec=1 calls=8728694 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=1051234 tick_late_max_us=16556
+sec=2 calls=8997149 mean_ns=26 p50_ns=41 p99_ns=42 max_ns=277507 tick_late_max_us=13460
+sec=3 calls=7372476 mean_ns=34 p50_ns=41 p99_ns=42 max_ns=3853679 tick_late_max_us=75840
+sec=4 calls=434 mean_ns=2307969 p50_ns=2222430 p99_ns=4241855 max_ns=4621614 tick_late_max_us=7458
+sec=5 calls=321 mean_ns=3123235 p50_ns=2218055 p99_ns=16819833 max_ns=63157359 tick_late_max_us=56210
+sec=6 calls=156 mean_ns=7084688 p50_ns=3043076 p99_ns=129533416 max_ns=208030235 tick_late_max_us=141659
+/spike/run.sh: line 26:  2829 Trace/breakpoint trap   (core dumped) /tmp/svc -secs 10
+/spike/run.sh: line 26:  2834 Killed                  dlv trace --pid $P 'main.work' > /tmp/dlvtrace.out 2>&1
+dlv trace lines: 1893
+> goroutine(1): main.work(7372456, (*main.order)(0x1a744c4e28))
+>> goroutine(1): main.work => ((unreadable empty OP stack))
+> goroutine(1): main.work(7372457, (*main.order)(0x1a744c4e28))
+>> goroutine(1): main.work => ((unreadable empty OP stack))
+== C dlv trace --ebpf
+pid 2856
+sec=1 calls=5332037 mean_ns=39 p50_ns=41 p99_ns=84 max_ns=11842750 tick_late_max_us=57470
+unable to set tracepoint on function main.work: "eBPF is not supported"
+no breakpoints set
+sec=2 calls=7825619 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=2309223 tick_late_max_us=17257
+sec=3 calls=8215315 mean_ns=29 p50_ns=41 p99_ns=42 max_ns=1320324 tick_late_max_us=14218
+sec=4 calls=8276740 mean_ns=29 p50_ns=41 p99_ns=42 max_ns=4562654 tick_late_max_us=10720
+== D bpftrace uprobe at function entry, reading arg i (R0 on arm64), from second 3 to 6
+pid 2879
+sec=1 calls=7907261 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=3226121 tick_late_max_us=13083
+sec=2 calls=8771368 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=3884429 tick_late_max_us=7535
+sec=3 calls=8612014 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=1015817 tick_late_max_us=14710
+sec=4 calls=969384 mean_ns=935 p50_ns=875 p99_ns=1125 max_ns=1485287 tick_late_max_us=6206
+sec=5 calls=993484 mean_ns=908 p50_ns=834 p99_ns=1125 max_ns=1242572 tick_late_max_us=3758
+sec=6 calls=2482318 mean_ns=312 p50_ns=42 p99_ns=1000 max_ns=6138317 tick_late_max_us=2777
+sec=7 calls=8718574 mean_ns=26 p50_ns=41 p99_ns=42 max_ns=858563 tick_late_max_us=13419
+sec=8 calls=8202180 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=3622172 tick_late_max_us=10567
+sec=9 calls=8485519 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=1672957 tick_late_max_us=13173
+sec=10 calls=8848422 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=759310 tick_late_max_us=10452
+Attaching 1 probe...
+
+
+@hits: 2780168
+@i_max: 993483
+== E bpftrace uprobe at line 28 (offset 88), from second 3 to 6
+pid 2887
+sec=1 calls=8537104 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=459178 tick_late_max_us=20105
+sec=2 calls=8091682 mean_ns=29 p50_ns=41 p99_ns=83 max_ns=1921296 tick_late_max_us=10048
+sec=3 calls=8283875 mean_ns=29 p50_ns=41 p99_ns=42 max_ns=1658998 tick_late_max_us=12369
+sec=4 calls=7249735 mean_ns=33 p50_ns=41 p99_ns=83 max_ns=10599133 tick_late_max_us=19305
+sec=5 calls=3164417 mean_ns=86 p50_ns=41 p99_ns=84 max_ns=28515110 tick_late_max_us=40573
+/spike/run.sh: line 40: kill: (2892) - No such process
+sec=6 calls=8131501 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=992024 tick_late_max_us=21912
+sec=7 calls=8834071 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=679225 tick_late_max_us=10167
+sec=8 calls=8884222 mean_ns=26 p50_ns=41 p99_ns=42 max_ns=795353 tick_late_max_us=12026
+sec=9 calls=7430814 mean_ns=32 p50_ns=41 p99_ns=83 max_ns=11543113 tick_late_max_us=20702
+sec=10 calls=8051721 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=1985340 tick_late_max_us=10117
+Attaching 1 probe...
+ERROR: Can't check if uprobe is in proper place (compiled without (k|u)probe offset support): /tmp/svc:main.work+88
+== F uretprobe on main.work (Go stack moves)
+pid 2895
+sec=1 calls=8282855 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=1094819 tick_late_max_us=12632
+sec=2 calls=8753315 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=1596872 tick_late_max_us=8393
+SIGILL: illegal instruction
+PC=0xfffffffff000 m=3 sigcode=128
+instruction bytes:/spike/run.sh: line 45:  2895 Segmentation fault      (core dumped) /tmp/svc -secs 6
+svc exit=139
+Attaching 1 probe...
+
+
+@r: 10812
+== G locals at line 28 with dlv, optimized build
+Type 'help' for list of commands.
+(dlv) Breakpoint 1 set at 0xadac8 for main.work() ./main.go:28
+(dlv) pid 2913
+> [Breakpoint 1] main.work() ./main.go:28 (hits goroutine(1):1 total:1) (PC: 0xadac8)
+Warning: debugging optimized function
+[33m  [34m  23:	[0m[90m	[0mtotal := i * [0m3[0m
+[33m  [34m  24:	[0m[90m	[0mfor[0m _, it := range o.Items {
+[33m  [34m  25:	[0m[90m	[0m[90m	[0mtotal += it
+[33m  [34m  26:	[0m[90m	[0m}
+[33m  [34m  27:	[0m[90m	[0mlabel := o.Name + [32m"!"[0m
+[33m=>[34m  28:	[0m[90m	[0mtotal += len(label) [95m// probe line: total, label, i, o are in scope[0m
+[33m  [34m  29:	[0m[90m	[0mreturn[0m total
+[33m  [34m  30:	[0m}
+[33m  [34m  31:	[0m
+[33m  [34m  32:	[0m[0mvar[0m sink int64
+[33m  [34m  33:	[0m[0mvar[0m lateMax atomic.Int64
+(dlv) i = (unreadable could not find loclist entry at 0x7ca9 for address 0xadac8)
+o = (unreadable could not find loclist entry at 0x7cb1 for address 0xadac8)
+~r0 = (unreadable empty OP stack)
+(dlv) total = 6
+== H locals at line 28 with dlv, -N -l build
+Type 'help' for list of commands.
+(dlv) Breakpoint 1 set at 0xc7090 for main.work() ./main.go:28
+(dlv) pid 2935
+> [Breakpoint 1] main.work() ./main.go:28 (hits goroutine(1):1 total:1) (PC: 0xc7090)
+[33m  [34m  23:	[0m[90m	[0mtotal := i * [0m3[0m
+[33m  [34m  24:	[0m[90m	[0mfor[0m _, it := range o.Items {
+[33m  [34m  25:	[0m[90m	[0m[90m	[0mtotal += it
+[33m  [34m  26:	[0m[90m	[0m}
+[33m  [34m  27:	[0m[90m	[0mlabel := o.Name + [32m"!"[0m
+[33m=>[34m  28:	[0m[90m	[0mtotal += len(label) [95m// probe line: total, label, i, o are in scope[0m
+[33m  [34m  29:	[0m[90m	[0mreturn[0m total
+[33m  [34m  30:	[0m}
+[33m  [34m  31:	[0m
+[33m  [34m  32:	[0m[0mvar[0m sink int64
+[33m  [34m  33:	[0m[0mvar[0m lateMax atomic.Int64
+(dlv) i = 0
+o = (*main.order)(0x3f132bf2dd80)
+~r0 = 0
+(dlv) total = 6
+label = "cart!"
+== DWARF location lists for work's variables, optimized build
+    <470cc>   DW_AT_name        : work
+    <470d7>   DW_AT_location    : 0x1f268 (location list)
+    <470dc>   DW_AT_name        : asleep
+    <470e9>   DW_AT_location    : 0x1f271 (location list)
+    <470f3>   DW_AT_name        : newg
+    <470fe>   DW_AT_location    : 0x1f27b (location list)
+    <47137>   DW_AT_location    : 0x1f286 (location list)
+    <4714f>   DW_AT_location    : 0x1f296 (location list)
+    <47189>   DW_AT_location    : 0x1f2a6 (location list)
+    <471a2>   DW_AT_location    : 0x1f2b1 (location list)
+    <471bb>   DW_AT_location    : 0x1f2bc (location list)
+    <471f4>   DW_AT_location    : 0x1f2c7 (location list)
+    <4720c>   DW_AT_location    : 0x1f2d2 (location list)
+    <47234>   DW_AT_name        : runtime.sysAlloc
+    <47252>   DW_AT_name        : n
+    <4725a>   DW_AT_location    : 0x1f2dd (location list)
