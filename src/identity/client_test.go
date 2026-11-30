@@ -51,7 +51,14 @@ func TestSignInClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = conn.Close(); cancel(); <-done; g.Close() }()
+	defer func() {
+		_ = conn.Close()
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+		g.Close()
+	}()
 
 	if _, err := SignIn(ctx, conn, dev, "another-network"); !errors.Is(err, ErrOtherNetwork) || dev.signed != 0 {
 		t.Errorf("another network: %v, %d signatures", err, dev.signed)

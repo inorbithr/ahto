@@ -36,9 +36,14 @@ func Stage(t testing.TB) Image {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	img, err := os.OpenRoot(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = img.Close() }()
 	cp := func(name string, mode os.FileMode) string {
 		dst := filepath.Join(dir, name)
-		in, err := os.Open(filepath.Join(src, name))
+		in, err := img.Open(name)
 		if err != nil {
 			t.Fatal(err)
 		}
