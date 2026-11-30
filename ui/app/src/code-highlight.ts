@@ -325,8 +325,8 @@ export function loadLanguage(f: Lang | null): Promise<boolean> {
 export const languageReady = (f: Lang | null): boolean => !f || ready.has(f);
 
 /** Past this the text is drawn plain: a parse should never hold a page up. 4 MB parses in well under a second
- *  (a 2.57 MB generated C parser took 204 ms on 2026-11-28), and the code browser draws a file's first 2,000
- *  lines until asked for the rest, so only "Show all" of a file this large parses all of it. */
+ *  (a 2.57 MB generated C parser took 204 ms on 2026-11-28). The file page colours 2,000 lines at a time (a
+ *  window of file-windows.ts), so only a diff's "Show all" can bring a text this large here. */
 export const MAX_CHARS = 4_000_000;
 
 /** The text as lines of pieces, coloured when `f` is loaded, plain until then (and for plain text). */

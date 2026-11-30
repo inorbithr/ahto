@@ -4,8 +4,9 @@
 // select `#L10` or `#L10-L20`. The file's facts, life and co-changes are in the workbench's Inspector, its
 // outline in the left panel. Written for ahto on 2026-11-23.
 //
-// A binary file, or one too large to read in the tab, shows its size and a download link. A long text
-// shows its first CUT_LINES lines and a "Show all" button; the selected lines are always shown.
+// A binary file shows its size and a download link. A text over FLAT lines draws only the rows near the screen,
+// and a text over READ_MAX is read a window of 2,000 lines at a time as it scrolls (file-windows.ts,
+// atlas/studies/0027-large-file-streaming.md, 2026-11-30); the selected lines are always drawn.
 //
 // With `vs` in the address (chunk 21) the page shows the file's changes instead: from the file at `vs` (a
 // commit, or `<id>^` for that commit's first parent) to the file at the page's ref, as a line diff (diff.ts)
@@ -33,6 +34,7 @@ import {
   getCommit,
   getBlame,
   getFile,
+  getFileLines,
   getText,
   listHistory,
   rawHref,
@@ -41,15 +43,17 @@ import {
 } from "../source.ts";
 import { langTone, languageOf, outlineOf } from "../workbench-data.ts";
 import { linesText, useCodeReload, useSourceLoad } from "./code.tsx";
+import { bandOf, rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
 
-/** Above this the text is not fetched into the tab: download it instead. */
+/** Above this the text is not fetched whole: it is read a window at a time. */
 const READ_MAX = 4 << 20;
-/** A longer text shows this many lines until "Show all". */
+/** A longer diff shows this many lines until "Show all". */
 const CUT_LINES = 2000;
 /** The tab strip keeps this many files per repository. */
 const TABS = 8;
 
-export type Loaded = { commit: string; file: GetFileResponse; text: string | null };
+/** `windowed` is a text too large to read whole (`text` is null): the page reads its lines a window at a time. */
+export type Loaded = { commit: string; file: GetFileResponse; text: string | null; windowed?: boolean };
 
 /** A file at a ref and its text when it is text and small enough. GetFile and the raw text are kept, so the
  *  page, the outline and the inspector share one read. */
@@ -57,8 +61,9 @@ export async function readFile(repo: string, at: string, path: string): Promise<
   const commit = await commitOf(repo, at);
   const file = await getFile(repo, commit, path);
   const e = file.entry;
-  const readable = !!file.rawUrl && !e?.binary && e?.kind !== "gitlink" && Number(e?.size ?? 0) <= READ_MAX;
-  return { commit, file, text: readable ? await getText(file.rawUrl) : null };
+  const isText = !!file.rawUrl && !e?.binary && e?.kind !== "gitlink";
+  const whole = isText && Number(e?.size ?? 0) <= READ_MAX;
+  return { commit, file, text: whole ? await getText(file.rawUrl) : null, windowed: isText && !whole };
 }
 
 /** A file's two sides for its changes: `before` at `base`, `after` at `head`, null where the path is not in
@@ -261,7 +266,7 @@ function Controls(p: {
       ? "Blame shows on the file, not on its changes: press Hide changes"
       : p.md && p.rendered
         ? "Blame shows on the source: press Source"
-        : d && d.text == null
+        : d && d.text == null && !d.windowed
           ? "This file has no lines to blame"
           : "";
   const helper = (k: keyof Helpers, label: string, what: string) => (
@@ -367,10 +372,10 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
 function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean; on: Helpers }) {
   const e = d.file.entry;
   if (e?.kind === "gitlink") return <Note>A submodule at commit {e.oid}. Its files are not in this repository.</Note>;
-  if (d.text == null)
+  if (d.text == null && !d.windowed)
     return (
       <Note>
-        {e?.binary ? "A binary file" : "A file too large to show here"}
+        {e?.binary ? "A binary file" : "A file that is not text"}
         {e?.size !== undefined ? `, ${bytesText(Number(e.size))}` : ""}.{" "}
         {d.file.rawUrl ? (
           <a className="underline underline-offset-2" href={rawHref(d.file.rawUrl)} download={e?.name || undefined}>
@@ -379,7 +384,7 @@ function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: st
         ) : null}
       </Note>
     );
-  if (rendered)
+  if (rendered && d.text != null)
     return (
       <div className="mx-auto max-w-[860px] px-8 py-6">
         <Markdown text={d.text} at={{ repo, ref: at, path }} line={lines?.from} />
@@ -392,17 +397,60 @@ function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: st
           <Link2 className="size-3.5" />A symbolic link to <span className="font-mono">{e.symlinkTarget}</span>
         </p>
       ) : null}
-      <Code key={d.commit} repo={repo} at={at} commit={d.commit} path={path} blob={e?.oid} lake={e?.language} text={d.text} lines={lines} on={on} />
+      <Code
+        key={d.commit}
+        repo={repo}
+        at={at}
+        commit={d.commit}
+        path={path}
+        blob={e?.oid}
+        lake={e?.language}
+        text={d.text}
+        total={Number(e?.lines ?? 0)}
+        lines={lines}
+        on={on}
+      />
     </>
   );
 }
 
-/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. Only the shown lines
- *  are coloured, so a generated parser of a few MB colours its first 2000 lines at once (codeLines caps the rest). */
-function Code(p: { repo: string; at: string; commit: string; path: string; blob?: string; lake?: string; text: string; lines?: Lines; on: Helpers }) {
+/** A file of up to FLAT lines draws every row, so the browser's find sees all of it; a longer one draws the rows
+ *  near the screen, with spacers of ROW px a line for the rest. */
+const FLAT = 3000;
+/** A row's height: the <pre>'s line height, which every row keeps (the Blame gutter and the notes too). */
+const ROW = 19;
+/** A chunk of a whole text is coloured with this many lines before it, so a comment or string opened just above
+ *  it still reads as one. */
+const LEAD = 200;
+/** Coloured chunks kept per file. */
+const CHUNKS = 12;
+
+/** The nearest box above `el` that scrolls. */
+function scrollerOf(el: HTMLElement | null): HTMLElement | null {
+  for (let e = el?.parentElement; e; e = e.parentElement) if (/(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e;
+  return null;
+}
+
+/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. `text` is the whole
+ *  file, or null for one too large to read whole, whose windows of WINDOW lines are read as they come near the
+ *  screen. Lines are coloured a chunk of WINDOW at a time, only where they are drawn, so opening a generated
+ *  file of 100,000 lines colours a few thousand. */
+function Code(p: {
+  repo: string;
+  at: string;
+  commit: string;
+  path: string;
+  blob?: string;
+  lake?: string;
+  text: string | null;
+  total: number;
+  lines?: Lines;
+  on: Helpers;
+}) {
   const { repo, at, path, text, lines, on } = p;
-  // A name in the code opens its card on hover (or a click), from explain_symbol.
-  const nc = useNameCard({ repo, at, commit: p.commit, path, blob: p.blob, text });
+  // A name in the code opens its card on hover (or a click), from explain_symbol. It reads the whole text, so a
+  // windowed file has none.
+  const nc = useNameCard({ repo, at, commit: p.commit, path, blob: text == null ? undefined : p.blob, text: text ?? "" });
   const want = on.blame || on.heat;
   const b = useLoad(
     () => (want ? getBlame(repo, p.commit, path) : Promise.resolve(null)),
@@ -410,32 +458,142 @@ function Code(p: { repo: string; at: string; commit: string; path: string; blob?
   );
   const blamed = useMemo(() => (b.data ? blameLines(b.data) : []), [b.data]);
   const gutter = on.blame && !!b.data;
-  const all = useMemo(() => textLines(text), [text]);
-  const [full, setFull] = useState(false);
-  const shown = full || all.length <= CUT_LINES ? all.length : Math.max(CUT_LINES, lines ? Math.min(lines.to, all.length) : 0);
+  const all = useMemo(() => (text == null ? null : textLines(text)), [text]);
+  const [, landed] = useState(0);
+  const ws = useMemo(
+    () =>
+      text != null
+        ? null
+        : new Windows(
+            (s, e) => getFileLines(repo, p.commit, path, s, e),
+            () => landed((n) => n + 1),
+            p.total,
+          ),
+    [repo, p.commit, path, text == null],
+  );
+  const total = all ? all.length : ws!.total;
   const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
-  const pieces = useMemo(() => codeLines(all.slice(0, shown).join("\n"), lang), [all, shown, lang, ready]);
+  // The coloured chunks, by first line, the last CHUNKS used.
+  const chunks = useMemo(() => new Map<number, Piece[][]>(), [all, ws, lang, ready]);
+  const chunk = (s: number): Piece[][] | undefined => {
+    const c = chunks.get(s);
+    if (c) return chunks.delete(s), chunks.set(s, c), c;
+    let out: Piece[][];
+    if (all) {
+      const from = Math.max(1, s - LEAD);
+      out = codeLines(all.slice(from - 1, s + WINDOW - 1).join("\n"), lang).slice(s - from);
+    } else {
+      const w = ws!.get(s);
+      if (!w) return undefined;
+      out = codeLines(w.lines.join("\n"), lang);
+    }
+    chunks.set(s, out);
+    while (chunks.size > CHUNKS) chunks.delete(chunks.keys().next().value!);
+    return out;
+  };
   const box = useRef<HTMLDivElement>(null);
+  const pre = useRef<HTMLPreElement>(null);
   // Select lines and a toolbar under them offers their blame, why, history, callers and a pinned link.
   const sb = useSelectionBar({ repo, at, commit: p.commit, path, blob: p.blob, lines, box });
-  // A selection that came with the address (not from a click here) scrolls into view.
+  // The rows drawn of a long file: the screen's and BAND more each side, moved by the scroll.
+  const flat = total <= FLAT;
+  const [band, setBand] = useState(() => bandOf(lines?.from ?? 1, (lines?.from ?? 1) + 60, Infinity));
+  useEffect(() => {
+    if (flat) return;
+    const sc = scrollerOf(box.current);
+    if (!sc) return;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      if (!pre.current) return;
+      const top = pre.current.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+      const first = Math.floor((sc.scrollTop - top) / ROW) + 1;
+      const n = bandOf(first, first + Math.ceil(sc.clientHeight / ROW), Infinity);
+      setBand((o) => (o.from === n.from && o.to === n.to ? o : n));
+    };
+    const moved = () => (raf ||= requestAnimationFrame(measure));
+    sc.addEventListener("scroll", moved, { passive: true });
+    addEventListener("resize", moved);
+    measure();
+    return () => {
+      cancelAnimationFrame(raf);
+      sc.removeEventListener("scroll", moved);
+      removeEventListener("resize", moved);
+    };
+  }, [flat]);
+  const runs = flat
+    ? rowRuns([[1, total]], total)
+    : rowRuns([[band.from, band.to], ...(lines ? ([[lines.from, lines.from], [lines.to, lines.to]] as [number, number][]) : [])], total);
+  // A windowed file asks for the windows of the rows it draws; "Try again" asks again after a failed read.
+  const [tries, retry] = useState(0);
+  const key = runs.map((r) => r.join("-")).join(",");
+  useEffect(() => {
+    if (ws) ws.want(total ? runs.flatMap(([a, z]) => windowsIn(a, z, total)) : [1]);
+  }, [ws, key, total, tries]);
+  // A selection that came with the address (not from a click here) scrolls into view; its first row is always
+  // drawn, at its place under the spacers.
   const clicked = useRef(false);
   useEffect(() => {
-    if (!lines) return;
+    if (!lines || !total) return;
     if (clicked.current) {
       clicked.current = false;
       return;
     }
     box.current?.querySelector(`[data-line="${lines.from}"]`)?.scrollIntoView({ block: "center" });
-  }, [lines?.from, lines?.to]);
+  }, [lines?.from, lines?.to, total > 0]);
   const pick = (n: number) => (ev: MouseEvent<HTMLAnchorElement>) => {
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     ev.preventDefault();
     clicked.current = true;
     location.hash = formatCode({ view: "blob", repo, ref: at, path, lines: pickLines(lines, n, ev.shiftKey) });
   };
-  const width = `${String(all.length).length + 1}ch`;
+  const width = `${String(total).length + 1}ch`;
+  const row = (n: number) => {
+    const sel = !!lines && n >= lines.from && n <= lines.to;
+    const bl = blamed[n - 1];
+    const s = windowOf(n);
+    const line = chunk(s)?.[n - s];
+    const long = !!ws?.long(n);
+    return (
+      <div key={n} data-line={n} id={`L${n}`} className={cn("flex", sel ? "bg-accent" : "bg-background")}>
+        {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
+        <a
+          href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
+          onClick={pick(n)}
+          aria-label={`Line ${n}`}
+          className={cn(
+            "sticky shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground",
+            gutter ? "" : "left-0",
+            sel ? "text-foreground" : "text-muted-foreground/55",
+          )}
+          style={{ minWidth: `calc(${width} + 2rem)`, left: gutter ? BLAME_W : undefined }}
+        >
+          {on.heat && bl ? <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: heatTone(bl.heat) }} /> : null}
+          {n}
+        </a>
+        {long ? (
+          <span data-code className="text-muted-foreground pr-6 font-sans text-[12.5px] whitespace-pre italic">
+            This line is longer than 256 KiB. Download the file to read it.
+          </span>
+        ) : (
+          <span data-code className="pr-6 whitespace-pre">
+            {line ? <Pieces line={line} /> : null}
+            {line?.length ? null : " "}
+          </span>
+        )}
+      </div>
+    );
+  };
+  const gap = (from: number, to: number) => (to >= from ? <div key={`gap${from}`} aria-hidden style={{ height: (to - from + 1) * ROW }} /> : null);
+  const drawn: ReactNode[] = [];
+  let next = 1;
+  for (const [a, z] of runs) {
+    drawn.push(gap(next, a - 1));
+    for (let n = a; n <= z; n++) drawn.push(row(n));
+    next = z + 1;
+  }
+  drawn.push(gap(next, total));
   return (
     <div ref={box} className="relative py-2.5">
       {want && (b.loading || b.error) && !b.data ? (
@@ -443,50 +601,19 @@ function Code(p: { repo: string; at: string; commit: string; path: string; blob?
           {b.error ? (unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`) : "Reading the blame…"}
         </p>
       ) : null}
-      <pre className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]" {...nc.on}>
-        {pieces.map((line, i) => {
-          const n = i + 1;
-          const on = !!lines && n >= lines.from && n <= lines.to;
-          const bl = blamed[i];
-          return (
-            <div key={n} data-line={n} id={`L${n}`} className={cn("flex", on ? "bg-accent" : "bg-background")}>
-              {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
-              <a
-                href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
-                onClick={pick(n)}
-                aria-label={`Line ${n}`}
-                className={cn(
-                  "sticky shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground",
-                  gutter ? "" : "left-0",
-                  on ? "text-foreground" : "text-muted-foreground/55",
-                )}
-                style={{ minWidth: `calc(${width} + 2rem)`, left: gutter ? BLAME_W : undefined }}
-              >
-                {p.on.heat && bl ? (
-                  <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: heatTone(bl.heat) }} />
-                ) : null}
-                {n}
-              </a>
-              <span data-code className="pr-6 whitespace-pre">
-                <Pieces line={line} />
-                {line.length ? null : " "}
-              </span>
-            </div>
-          );
-        })}
+      {ws?.error ? (
+        <p role="status" className="text-muted-foreground flex items-center gap-3 border-b px-4 pb-2 text-[12.5px]">
+          Reading lines failed: {ws.error}
+          <button type="button" className={BTN} onClick={() => retry((n) => n + 1)}>
+            Try again
+          </button>
+        </p>
+      ) : null}
+      <pre ref={pre} className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]" {...nc.on}>
+        {drawn}
       </pre>
       {nc.card}
       {sb.bar}
-      {shown < all.length ? (
-        <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
-          <span className="text-muted-foreground">
-            Showing {shown.toLocaleString("en")} of {all.length.toLocaleString("en")} lines.
-          </span>
-          <button type="button" className={BTN} onClick={() => setFull(true)}>
-            Show all
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }

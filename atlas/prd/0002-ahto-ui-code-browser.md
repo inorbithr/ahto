@@ -3697,6 +3697,39 @@ colour: "make sure we have all the languages syntaxed".
   coloured, and ahto's Dockerfile, SQL, TOML and `.gitignore` are unchanged.
 - No console errors on any run.
 
+### Chunk 78: large files open and scroll a window at a time (2026-11-30)
+
+**Asked:** the owner (2026-11-29) found that files open slowly and a large file can only be downloaded,
+and asked for a file to be read chunk by chunk as it scrolls; on 2026-11-30 they asked for it to be built.
+
+**Found** (Study 0027): the page read the whole text and "Show all" drew every row (214 ms of Lezer alone
+for 118k lines), and above 4 MiB it offered only a download. On the gateway, a new line window reruns the
+lake query (253–269 ms cold), every read splits the whole blob, reads in one repository queue on one
+cat-file stream, and a line over 256 KiB cannot be read.
+
+**Decided:**
+- No new RPC: the page reads GetFile's line windows, the same path MCP reads.
+- Up to 4 MiB a text is still read whole; above that it is read 2,000 lines at a time.
+- Above 3,000 lines only the rows near the screen are drawn; up to that every row is, so Ctrl+F works.
+- The gateway's half (cache key, line offsets, long lines, gzip) goes to the gateway side with its RFC.
+
+**Built** (`file-windows.ts`, `source.ts` `getFileLines`, `views/code-file.tsx`, `code-highlight.ts`, a
+new `test/file-windows.test.ts`):
+- Windows of 2,000 lines joined across 256 KiB answers, the last 8 kept, each asked once; a long line says
+  so and offers the download.
+- Rows drawn in a band of 200 past the screen each side, coloured per 2,000-line chunk with 200 lines of
+  lead, the last 12 chunks kept; the selected lines are always drawn. "Show all" is gone from the file page.
+
+**Proven** (2026-11-30, built UI on `vite preview` :8095 against the local gateway, headless Chrome
+1440×900, light and dark):
+- **Checks.** `npx tsc` is clean, `node --test` passes 357 of 357, `mise run lint` has 0 issues.
+- **rewriteAMD64.go** (117,759 lines, read whole): opens in 0.88 s cold, 0.30 s warm, 300 rows drawn at
+  19 px; at line 90,000 the screen shows 90,000–90,034 coloured, no blank rows.
+- **opGen.go** (133,394 lines, 4.5 MB, a download before): opens in 0.96 s cold, 0.12 s warm, reading only
+  lines 1–2,000; a jump to line 120,000 fills in 0.65 s cold, 0.10 s warm, reading two windows.
+- **`#L50000-L50004`** in opGen.go opens there with the lines selected, reads two windows, and Blame lines
+  up with the rows. `fmt/print.go` draws all 1,212 rows. No console errors.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4286,3 +4319,4 @@ move into Settings.
 - 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
 - 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
 - 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).
+- 2026-11-30, chunk 78: large files open and scroll a window of 2,000 lines at a time; opGen.go (4.5 MB, a download before) opens in 0.96 s and a jump to line 120,000 fills in 0.65 s, only the rows near the screen are drawn (Study 0027).
