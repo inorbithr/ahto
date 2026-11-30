@@ -7,18 +7,20 @@
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Search, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Lock, Search, ShieldCheck } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
 import { formatCode, shortRef } from "../code-route.ts";
-import { Pieces, useLanguage } from "../code.tsx";
+import { CodeText, Pieces, useLanguage } from "../code.tsx";
 import {
   codeHref,
   excerptOf,
+  focusOf,
   findTraces,
   getCrash,
   getTrace,
+  httpStatusOf,
   funcText,
   groupMatches,
   int,
@@ -32,11 +34,14 @@ import {
   readFailure,
   recentOf,
   severityTone,
+  servicesOf,
   sinceOf,
+  spanSort,
   usOf,
   usText,
   waterfall,
   buildsOf,
+  type Bar,
   type Build,
   type BuildRow,
   type CodeRef,
@@ -45,6 +50,7 @@ import {
   type Frame,
   type LogRecord,
   type Range,
+  type SpanSort,
   type Span,
   type Target,
   type Targets,
@@ -129,8 +135,7 @@ function Frame({ children, head = true, action }: { children: ReactNode; head?: 
             <div className={EYEBROW}>Debugger</div>
             <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Debug running services without stopping them</h1>
             <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] leading-[1.55]">
-              Traces, logs and Go panics your services send over OpenTelemetry. Nothing is paused and no code is changed. A span or a stack frame opens
-              the file and line at the commit the service was built from, when the lake holds that commit.
+              Traces, logs and Go panics from your services, each opened at the line of code that ran. Nothing is paused and no code is changed.
             </p>
           </div>
           {action}
@@ -160,19 +165,122 @@ function ConnectButton() {
   );
 }
 
-/** Why the page shows nothing: the gateway refuses the service. */
+/** The Debugger on a gateway that refuses it (public, or open to other machines): one line on why, the two
+ *  lines that run it on your own machine, and small pictures of what it then shows. The pictures are drawn
+ *  examples, not data from any service. */
 function Off({ remote }: { remote: boolean }) {
+  const run = "curl -fsSL https://ahto.dev/install.sh | sh\nahto serve";
   return (
-    <div className={cn(CARD, "px-5 py-6 text-[13.5px]")}>
-      <p className="font-medium">The Debugger is off on this gateway.</p>
-      <p className="text-muted-foreground mt-1.5 max-w-[70ch]">
-        Traces and logs can hold anything a service wrote, and the gateway has no sign-in yet.{" "}
-        {remote ? "This gateway takes clients from other machines, so it" : "A public gateway"} refuses the debug service. Run ahto on your own
-        machine, on loopback, to use it.
-      </p>
+    <div className="grid gap-4">
+      <section className={cn(CARD, "grid gap-x-8 gap-y-4 px-5 py-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] md:items-center")}>
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold">Run it on your machine</h2>
+          <p className="text-muted-foreground mt-1.5 text-[13px] leading-[1.55]">
+            <Code>ahto serve</Code> opens the Debugger on <Code>127.0.0.1:8080</Code> and takes OpenTelemetry on <Code>127.0.0.1:4318</Code>. Point a
+            service there and its traces, logs and panics show up here.
+          </p>
+          <p className="text-muted-foreground mt-3 flex items-start gap-2 text-[12px] leading-[1.5]">
+            <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>
+              Off on this {remote ? "gateway: it takes clients from other machines" : "public gateway"}, because traces can hold anything a service
+              wrote.
+            </span>
+          </p>
+        </div>
+        <Snippet lang="shell" text={run} />
+      </section>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Preview title="Every request as a waterfall" text="Each span opens the line that ran it, at the commit that was deployed.">
+          <PreviewTrace />
+        </Preview>
+        <Preview title="A panic, at its line" text="The stack of a Go panic, with the frame that failed opened in the code.">
+          <PreviewPanic />
+        </Preview>
+        <Preview title="Logs beside the code" text="Logs from the same request, each at the file and line that wrote it.">
+          <PreviewLogs />
+        </Preview>
+      </div>
     </div>
   );
 }
+
+/** One picture of what the Debugger shows, with a title and a line under it. */
+function Preview({ title, text, children }: { title: string; text: string; children: ReactNode }) {
+  return (
+    <figure className={cn(CARD, "flex min-w-0 flex-col overflow-hidden")}>
+      <div className="bg-muted/40 border-b px-4 py-4" aria-hidden>
+        <div className="bg-background h-[148px] overflow-hidden rounded-md border px-3 py-2.5 shadow-sm">{children}</div>
+      </div>
+      <figcaption className="px-4 pt-3 pb-4">
+        <div className="text-[13.5px] font-semibold">{title}</div>
+        <p className="text-muted-foreground mt-1 text-[12.5px] leading-[1.5]">{text}</p>
+      </figcaption>
+    </figure>
+  );
+}
+
+const PreviewTrace = () => (
+  <div className="grid gap-[7px] font-mono text-[10.5px]">
+    {(
+      [
+        ["GET /checkout", 0, 100, "in", 0],
+        ["auth.Check", 2, 14, "in", 1],
+        ["SELECT orders", 18, 34, "db", 1],
+        ["POST payments", 54, 30, "out", 1],
+        ["cart.Total", 86, 12, "error", 1],
+      ] as [string, number, number, SpanSort, number][]
+    ).map(([name, at, len, k, depth]) => (
+      <div key={name} className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-2">
+        <span className={cn("truncate", k === "error" && "text-destructive")} style={{ paddingLeft: depth * 10 }}>
+          {name}
+        </span>
+        <span className="bg-muted relative h-2.5 rounded-[3px]">
+          <span className={cn("absolute inset-y-0 rounded-[3px]", BAR[k])} style={{ left: `${at}%`, width: `${len}%` }} />
+        </span>
+      </div>
+    ))}
+  </div>
+);
+
+const PreviewPanic = () => (
+  <div className="font-mono text-[10.5px] leading-[1.6]">
+    <div className="text-destructive truncate font-semibold">panic: index out of range [5]</div>
+    <div className="text-muted-foreground">goroutine 1 [running]:</div>
+    <div className="bg-destructive/10 -mx-3 mt-0.5 px-3 shadow-[inset_3px_0_0_var(--destructive)]">
+      main.pick <span className="text-muted-foreground">main.go:12</span>
+    </div>
+    <div className="text-muted-foreground">main.main main.go:7</div>
+    <div className="bg-muted/60 mt-1.5 rounded px-2 py-1 leading-[1.5]">
+      <div>
+        <span className="text-muted-foreground mr-2">11</span>func pick(xs []int) int {"{"}
+      </div>
+      <div className="text-destructive">
+        <span className="mr-2">12</span>
+        {"  "}return xs[5]
+      </div>
+    </div>
+  </div>
+);
+
+const PreviewLogs = () => (
+  <div className="grid gap-[6px] font-mono text-[10.5px]">
+    {(
+      [
+        ["INFO", "", "order received", "handler.go:41"],
+        ["DEBUG", "", "cart has 2 items", "cart.go:88"],
+        ["WARN", "text-warning", "payment retry", "pay.go:120"],
+        ["ERROR", "text-destructive", "total failed", "cart.go:12"],
+        ["INFO", "", "response sent", "handler.go:57"],
+      ] as const
+    ).map(([lvl, tone, msg, at]) => (
+      <div key={msg} className="grid grid-cols-[40px_minmax(0,1fr)_auto] gap-2">
+        <span className={cn("font-semibold", tone || "text-muted-foreground")}>{lvl}</span>
+        <span className="truncate">{msg}</span>
+        <span className="text-[var(--tone-blue)]">{at}</span>
+      </div>
+    ))}
+  </div>
+);
 
 /** A failed read, as a card that says what went wrong and what to do (readFailure), with the gateway's text
  *  under Details. A gateway with no debug service has nothing to try again. */
@@ -290,12 +398,14 @@ function Overview({ d }: { d: Targets }) {
           ) : null}
         </div>
       </section>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <Recent now={now} />
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <div className="grid min-w-0 gap-4">
+          <Recent now={now} />
+          {builds.length ? <BuildsTable rows={builds} now={now} /> : null}
+          <Guard d={d} />
+        </div>
         <Ingest d={d} />
       </div>
-      {builds.length ? <BuildsTable rows={builds} now={now} /> : null}
-      <Guard d={d} />
       <p className="text-muted-foreground flex flex-wrap gap-x-2 gap-y-1 border-t pt-3 font-mono text-[11px]" aria-label="Status">
         <span>{plural(n, "target")}</span>
         <span aria-hidden>·</span>
@@ -451,16 +561,13 @@ function BuildsTable({ rows, now }: { rows: BuildRow[]; now: number }) {
     <section className="grid gap-3" aria-label="Builds running now">
       <Head title="Builds running now" sub="the commit comes from each build's service.version" />
       <div className={cn(CARD, "relative overflow-x-auto")}>
-        <table className="w-full min-w-[620px] text-left text-[13px]">
+        <table className="w-full min-w-[460px] text-left text-[13px]">
           <thead>
-            <tr className="text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py-[7px] [&>th]:font-medium [&>th:first-child]:pl-4">
+            <tr className="text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py-[7px] [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
               <th>Target</th>
               <th>Running</th>
               <th>Repository</th>
-              <th>Last seen</th>
-              <th>
-                <span className="sr-only">Code</span>
-              </th>
+              <th className="text-right">Last seen</th>
             </tr>
           </thead>
           <tbody>
@@ -481,21 +588,22 @@ function BuildsTable({ rows, now }: { rows: BuildRow[]; now: number }) {
                   {b.modified ? <span className="text-warning text-[12px]"> · modified</span> : null}
                 </td>
                 <td>
-                  {b.repository ? (
+                  {b.repository && b.commit ? (
+                    <a
+                      href={formatCode({ view: "tree", repo: b.repository, ref: b.commit, path: "" })}
+                      title="Open the code at this commit"
+                      className={cn(LINK, "font-mono text-[12px]")}
+                    >
+                      {repoName(b.repository)}
+                    </a>
+                  ) : b.repository ? (
                     <span className="font-mono text-[12px]">{repoName(b.repository)}</span>
                   ) : (
                     <span className="text-muted-foreground">not in the lake</span>
                   )}
                 </td>
-                <td className="text-muted-foreground">
+                <td className="text-muted-foreground text-right">
                   <When ts={b.last_seen} now={now} />
-                </td>
-                <td className="text-right">
-                  {b.repository && b.commit ? (
-                    <a href={formatCode({ view: "tree", repo: b.repository, ref: b.commit, path: "" })} className={cn(LINK, "text-[12.5px]")}>
-                      Open the code
-                    </a>
-                  ) : null}
                 </td>
               </tr>
             ))}
@@ -506,63 +614,87 @@ function BuildsTable({ rows, now }: { rows: BuildRow[]; now: number }) {
   );
 }
 
-/** Where to send telemetry and panics, with lines to copy. The header's "Connect a service" scrolls here. */
+/** How to send the Debugger something, as three steps with lines to copy: point an OpenTelemetry SDK at the
+ *  gateway, record a panic on its span, and post one that stopped the process. The header's "Connect a
+ *  service" scrolls here. */
 function Ingest({ d }: { d: Targets }) {
   const crashUrl = `${location.origin}${API}/v1/debug/crashes`;
   const env = [
-    `OTEL_EXPORTER_OTLP_ENDPOINT=http://${d.ingest_address}`,
+    `OTEL_EXPORTER_OTLP_ENDPOINT=http://${d.ingest_address || "127.0.0.1:4318"}`,
     "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf",
     "OTEL_SERVICE_NAME=my-service",
     'OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse HEAD)"',
   ].join("\n");
-  const crash = `./my-service 2> panic.txt
-jq -Rs --arg v "$(git rev-parse HEAD)" \\
-  '{service:"my-service",version:$v,text:.}' \\
-  panic.txt |
-curl -sX POST -H 'content-type: application/json' \\
-  --data-binary @- \\
+  const span = `ctx, span := tracer.Start(ctx, "checkout")
+defer span.End(trace.WithStackTrace(true))`;
+  const post = `jq -Rs --arg v "$(git rev-parse HEAD)" \\
+  '{service: "my-service", version: $v, text: .}' \\
+  panic.txt | curl -s --json @- \\
   ${crashUrl}`;
   return (
-    <section id="connect" className={cn(CARD, "grid min-w-0 scroll-mt-4 gap-3.5 px-4 pt-3.5 pb-4 text-[13px]")} aria-label="Connect a service">
-      <Head title="Connect a service" sub={d.ingest_on ? "OTLP/HTTP" : "OTLP off"} />
-      <div className="min-w-0">
-        <h3 className="text-[13px] font-medium">Traces and logs</h3>
-        {d.ingest_on ? (
-          <>
-            <p className="text-muted-foreground mt-0.5 leading-[1.5]">
-              Set these in the service's environment. Any OpenTelemetry SDK then sends to{" "}
-              <span className="text-foreground font-mono text-[12px]">{d.ingest_address}</span>
-              {loopback(d.ingest_address) ? ", on this machine only" : ""}.
-            </p>
-            <Snippet label="environment" text={env} />
-          </>
-        ) : (
-          <p className="text-muted-foreground mt-0.5 leading-[1.5]">This gateway is not receiving OTLP now. What it kept before is still listed.</p>
-        )}
+    <section id="connect" className={cn(CARD, "min-w-0 scroll-mt-4 text-[13px]")} aria-label="Connect a service">
+      <div className="flex items-baseline justify-between gap-3 border-b px-4 py-3">
+        <h2 className="text-[14px] font-semibold">Connect a service</h2>
+        <span className="text-muted-foreground inline-flex items-center gap-1.5 font-mono text-[11px]">
+          <Dot tone={d.ingest_on ? "ok" : "idle"} />
+          {d.ingest_on ? `OTLP/HTTP on ${d.ingest_address}` : "OTLP intake off"}
+        </span>
       </div>
-      <div className="min-w-0">
-        <h3 className="text-[13px] font-medium">Go panics</h3>
-        <p className="text-muted-foreground mt-0.5 leading-[1.5]">
-          A panic recorded on a span shows up by itself. For one a process printed, post its output:
-        </p>
-        <Snippet label="shell" text={crash} />
-      </div>
-      <p className="text-muted-foreground text-[12px] leading-[1.5]">
-        Set <span className="font-mono">service.version</span> to the commit the service was built from. That is how a frame opens the right code.
+      <ol className="grid gap-4 px-4 pt-3.5 pb-4">
+        <Step n={1} title="Send traces and logs" code={<Snippet lang="shell" text={env} />}>
+          {d.ingest_on ? (
+            <>
+              Put these in the service's environment. Any OpenTelemetry SDK reads them{loopback(d.ingest_address) ? "; the port answers on this machine only" : ""}.
+            </>
+          ) : (
+            <>This gateway is not taking OTLP now, so nothing new arrives. What it kept is still listed.</>
+          )}
+        </Step>
+        <Step n={2} title="Catch a panic on its span" code={<Snippet lang="go" text={span} />}>
+          With the stack option, <Code>span.End</Code> records a panic and its goroutine stack, then lets the panic go on. It shows up under Crashes,
+          tied to the trace.
+        </Step>
+        <Step n={3} title="Report a panic that stopped the process" code={<Snippet lang="shell" text={post} />}>
+          The process died before its spans were sent. Save what it printed to <Code>panic.txt</Code> and post it. An agent can send the same text
+          with the <Code>debug_report_crash</Code> tool.
+        </Step>
+      </ol>
+      <p className="text-muted-foreground border-t px-4 py-3 text-[12px] leading-[1.5]">
+        <Code>service.version</Code> is the commit the service was built from. With it, every span and stack frame opens the right line of code.
       </p>
     </section>
   );
 }
 
-/** Lines to copy, under a bar that names them. Long lines wrap inside the box; the page never scrolls sideways. */
-function Snippet({ label, text }: { label: string; text: string }) {
+/** One numbered step of Connect a service. */
+function Step({ n, title, code, children }: { n: number; title: string; code: ReactNode; children: ReactNode }) {
   return (
-    <div className="bg-muted/40 mt-2 overflow-hidden rounded-lg border">
-      <div className="text-muted-foreground flex h-9 items-center justify-between border-b pr-1.5 pl-3 font-mono text-[11px]">
-        {label}
-        <CopyButton text={text} />
+    <li className="grid grid-cols-[22px_minmax(0,1fr)] gap-x-2.5">
+      <span className="bg-accent text-foreground grid size-[22px] place-content-center rounded-full font-mono text-[11px] font-semibold">{n}</span>
+      <div className="min-w-0">
+        <h3 className="text-[13px] leading-[22px] font-semibold">{title}</h3>
+        <div className="text-muted-foreground mt-0.5 leading-[1.5]">{children}</div>
       </div>
-      <pre className="px-3 py-2.5 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
+      <div className="col-span-2 min-w-0">{code}</div>
+    </li>
+  );
+}
+
+/** An inline name of code: a variable, a function, a file. */
+const Code = ({ children }: { children: ReactNode }) => <span className="text-foreground font-mono text-[12px]">{children}</span>;
+
+/** Lines to copy, coloured as `lang`, with the language and a copy button on top. Long lines wrap inside the
+ *  box; the page never scrolls sideways. */
+function Snippet({ lang, text }: { lang: "shell" | "go"; text: string }) {
+  return (
+    <div className="bg-muted/40 text-foreground mt-2 overflow-hidden rounded-lg border">
+      <div className="text-muted-foreground flex h-8 items-center justify-between border-b pr-1 pl-3 font-mono text-[11px]">
+        {lang === "go" ? "Go" : "shell"}
+        <CopyButton text={text} className={cn(COPY_SMALL, "border-transparent! bg-transparent!")} />
+      </div>
+      <pre className="px-3 py-2.5 font-mono text-[11px] leading-[1.65] whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <CodeText text={text} lang={lang} />
+      </pre>
     </div>
   );
 }
@@ -737,8 +869,8 @@ function Logs(p: ListProps) {
   );
 }
 
-/** Log lines: in the Logs tab (with the service and a trace link), or under a trace (`inTrace`: the clock only). */
-function LogTable({ logs, inTrace, onSpan }: { logs: LogRecord[]; inTrace?: boolean; onSpan?: (id: string) => void }) {
+/** Log lines in the Logs tab: when, how bad, which service, the message, the line that wrote it and its trace. */
+function LogTable({ logs }: { logs: LogRecord[] }) {
   const now = useNow();
   return (
     <table className={TABLE}>
@@ -746,34 +878,28 @@ function LogTable({ logs, inTrace, onSpan }: { logs: LogRecord[]; inTrace?: bool
         <tr className={HEAD}>
           <th>Time</th>
           <th>Level</th>
-          {inTrace ? null : <th>Service</th>}
+          <th>Service</th>
           <th>Message</th>
           <th>Code</th>
-          <th>{inTrace ? "Span" : "Trace"}</th>
+          <th>Trace</th>
         </tr>
       </thead>
       <tbody>
         {logs.map((l, i) => (
           <tr key={`${l.time}|${l.span_id}|${i}`} className="border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-4">
-            <td className="font-mono text-[12px]">{inTrace ? clockText(l.time) : <When ts={l.time} now={now} clock />}</td>
+            <td className="font-mono text-[12px]">
+              <When ts={l.time} now={now} clock />
+            </td>
             <td>
               <Pill tone={severityTone(l.severity)}>{l.severity || "—"}</Pill>
             </td>
-            {inTrace ? null : <td className="whitespace-nowrap">{l.service}</td>}
+            <td className="whitespace-nowrap">{l.service}</td>
             <td className="max-w-[520px] font-mono text-[12px] break-words whitespace-pre-wrap">{l.body}</td>
             <td>
               <CodeLink code={l.code} />
             </td>
             <td className="font-mono text-[12px]">
-              {inTrace ? (
-                l.span_id && onSpan ? (
-                  <button type="button" className={LINK} onClick={() => onSpan(l.span_id)}>
-                    {l.span_id.slice(0, 8)}
-                  </button>
-                ) : (
-                  "—"
-                )
-              ) : l.trace_id ? (
+              {l.trace_id ? (
                 <a href={traceAt(l.trace_id, l.span_id || undefined)} className={LINK}>
                   {l.trace_id.slice(0, 8)}
                 </a>
@@ -865,132 +991,347 @@ function Back({ href, text }: { href: string; text: string }) {
   );
 }
 
+/** A trace as the canvas's Telemetry board draws it: the services in it and how long ahto keeps data on the
+ *  left; the trace's spans as a waterfall and the logs that carry its id in the middle; the span the trace
+ *  turns on (the one that threw, else the deepest failure, else the root) in the inspector on the right.
+ *  `?span=<id>` picks another span and `?span=none` closes the inspector. Below xl the span sits under the
+ *  waterfall; below lg the left panel gives way to the Back link. */
 function TraceView({ id }: { id: string }) {
   const now = useNow();
   const { params, set } = useHashQuery();
   const r = useLoad((s) => getTrace(id, s), `debug:trace:${id}`);
+  const t = useLoad((s) => listTargets(s), "debug:targets", EVERY);
+  const spans = r.data?.spans ?? [];
+  const logs = r.data?.logs ?? [];
   const bars = useMemo(() => waterfall(r.data?.spans ?? []), [r.data]);
-  const pick = params.get("span") ?? "";
+  const asked = params.get("span") ?? "";
+  const pick = asked === "none" ? "" : bars.some((b) => b.span.span_id === asked) ? asked : focusOf(bars);
   const picked = bars.find((b) => b.span.span_id === pick)?.span;
   const s = r.data?.summary;
   const length = s ? int(s.duration_us) : 0;
+  const t0 = Math.min(...spans.map((x) => usOf(x.start)).filter((n) => !Number.isNaN(n)));
+  const names = useMemo(() => new Map(spans.map((x) => [x.span_id, x.name])), [spans]);
+  const choose = (sid: string) => set({ span: sid === pick ? "none" : sid });
+  const close = () => set({ span: "none" });
   return (
-    <Frame head={false}>
-      <Back href={debuggerAt("traces", s?.service ? { service: s.service } : {})} text="Traces" />
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+      <Back href={debuggerAt("traces", s?.service ? { service: s.service } : {})} text={s?.service ? `Traces from ${s.service}` : "Traces"} />
+      {r.data ? <TraceSide spans={spans} current={s?.service ?? ""} targets={t.data} /> : null}
       {r.error && !r.data ? (
         <Failed error={r.error} retry={r.reload} />
-      ) : !r.data ? (
+      ) : !r.data || !s ? (
         <Note>Loading…</Note>
       ) : (
         <>
-          <header>
-            <div className={EYEBROW}>Trace</div>
-            <h1 className="mt-1 text-[22px] font-semibold tracking-[-0.01em] break-words">{s?.root || id}</h1>
-            <div className="text-muted-foreground mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
-              {s?.error ? <Pill tone="bad">error</Pill> : <Pill tone="live">ok</Pill>}
-              <span>{s?.service}</span>
-              {s?.version ? <span className="font-mono">{shortRef(s.version)}</span> : null}
-              <span className="tabular-nums">{usText(length)}</span>
-              <span>{plural(bars.length, "span")}</span>
-              {s?.start ? <When ts={s.start} now={now} clock /> : null}
-              <span className="font-mono">{id}</span>
-              <CopyButton text={id} label="Copy id" />
-            </div>
-            {s?.error && s.error_message ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words">{s.error_message}</p> : null}
+          <header className="min-w-0">
+            <h1 className="flex flex-wrap items-baseline gap-x-2 text-[18px] font-semibold tracking-[-0.01em]">
+              <span className="min-w-0 font-mono break-all">{s.root || id}</span>
+              <span className="text-muted-foreground text-[14px] font-normal">on {s.service || "an unnamed service"}</span>
+            </h1>
+            <p className="text-muted-foreground mt-1 flex flex-wrap items-baseline gap-x-1.5 font-mono text-[11.5px]">
+              <span title={s.version || undefined}>build {s.version ? shortRef(s.version) : "not reported"}</span>
+              <span>·</span>
+              <span>started {clockText(s.start).slice(0, 8)} UTC,</span>
+              <When ts={s.start} now={now} />
+            </p>
+            {s.error && s.error_message ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words">{s.error_message}</p> : null}
           </header>
-          <section className={cn(CARD, "overflow-x-auto")}>
-            {bars.length ? <Waterfall bars={bars} length={length} pick={pick} onPick={(sid) => set({ span: sid === pick ? null : sid })} /> : <Note>This trace has no spans.</Note>}
+          <section className={cn(CARD, "overflow-hidden")}>
+            <TraceHead id={id} bars={bars} length={length} start={s.start} />
+            {bars.length ? (
+              <div className="overflow-x-auto">
+                <Waterfall bars={bars} length={length} pick={pick} onPick={choose} />
+              </div>
+            ) : (
+              <Note>The trace has no spans yet. Spans arrive in batches, so a trace can be read before all of them are in.</Note>
+            )}
+            <Legend bars={bars} />
           </section>
-          <section className={cn(CARD, "overflow-x-auto")}>
-            <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">Logs in this trace</h2>
-            {r.data.logs.length ? <LogTable logs={r.data.logs} inTrace onSpan={(sid) => set({ span: sid })} /> : <Note>No log line carries this trace's id.</Note>}
-          </section>
-          {picked ? <SpanPanel span={picked} t0={bars.length ? usOf(r.data.spans.map((x) => x.start).sort()[0]) : NaN} logs={r.data.logs} onClose={() => set({ span: null })} /> : null}
+          {picked ? (
+            <section className={cn(CARD, "overflow-hidden xl:hidden")}>
+              <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+                <h2 className="min-w-0 truncate text-[13px] font-semibold">Span · {picked.name}</h2>
+                <button type="button" onClick={close} className="text-muted-foreground hover:text-foreground text-[12px]">
+                  Close
+                </button>
+              </div>
+              <SpanDetail span={picked} t0={t0} logs={logs} version={s.version} />
+            </section>
+          ) : null}
+          <TraceLogs logs={logs} names={names} pick={pick} onPick={(sid) => set({ span: sid })} />
+          <Intake d={t.data} />
+          {picked ? (
+            <RightPanel>
+              <InspectorHead title={`Span · ${picked.name}`} onClose={close} />
+              <SpanDetail span={picked} t0={t0} logs={logs} version={s.version} />
+            </RightPanel>
+          ) : null}
         </>
       )}
-    </Frame>
+    </div>
   );
 }
 
-function Waterfall({ bars, length, pick, onPick }: { bars: ReturnType<typeof waterfall>; length: number; pick: string; onPick: (id: string) => void }) {
-  const ticks = [0, 0.25, 0.5, 0.75, 1];
+/** The left panel: the services that sent spans to this trace, and how long ahto keeps what it is sent. */
+function TraceSide({ spans, current, targets }: { spans: Span[]; current: string; targets: Targets | null }) {
+  const rows = servicesOf(spans);
   return (
-    <div className="min-w-[760px] text-[12.5px]" role="list" aria-label="Spans">
-      <div className="text-muted-foreground grid grid-cols-[minmax(240px,36%)_1fr_84px] border-b text-[11px]">
-        <div className="px-4 py-2">Span</div>
-        <div className="relative py-2">
-          {ticks.map((t) => (
-            <span key={t} className="absolute top-2 whitespace-nowrap tabular-nums" style={{ left: `${t * 100}%`, transform: t === 0 ? "none" : t === 1 ? "translateX(-100%)" : "translateX(-50%)" }}>
-              {usText(length * t)}
-            </span>
-          ))}
-          &nbsp;
-        </div>
-        <div className="px-3 py-2 text-right">Duration</div>
+    <LeftPanel>
+      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
+        <h3 className="text-[13px] font-semibold">Services</h3>
+        <span className="text-muted-foreground font-mono text-[11px]">service.name</span>
       </div>
-      {bars.map(({ span, depth, left, width }) => (
-        <button
-          type="button"
-          role="listitem"
-          key={span.span_id}
-          aria-selected={span.span_id === pick}
-          onClick={() => onPick(span.span_id)}
-          className="hover:bg-accent/50 aria-selected:bg-accent/70 grid w-full grid-cols-[minmax(240px,36%)_1fr_84px] items-center border-b text-left last:border-b-0"
-        >
-          <span className="flex min-w-0 items-center gap-1.5 py-1.5 pr-2 pl-4" style={{ paddingLeft: `${16 + depth * 14}px` }}>
-            {span.error ? <span className="bg-destructive size-1.5 shrink-0 rounded-full" aria-label="error" /> : null}
-            <span className="truncate">{span.name}</span>
-            <span className="text-muted-foreground shrink-0 truncate text-[11px]">{span.service}</span>
-          </span>
-          <span className="relative h-5">
-            {[0.25, 0.5, 0.75].map((t) => (
-              <span key={t} className="bg-border absolute inset-y-0 w-px" style={{ left: `${t * 100}%` }} />
-            ))}
-            <span
-              className={cn("absolute top-1/2 h-2.5 -translate-y-1/2 rounded-[3px]", span.error ? "bg-destructive" : "bg-[var(--tone-blue)]")}
-              style={{ left: `${left * 100}%`, width: `max(2px, ${width * 100}%)` }}
-            />
-          </span>
-          <span className="px-3 text-right font-mono text-[11.5px] tabular-nums">{usText(int(span.duration_us))}</span>
-        </button>
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+        {rows.map((v) => (
+          <li key={v.service}>
+            <a
+              href={debuggerAt("traces", { service: v.service })}
+              aria-current={v.service === current ? "true" : undefined}
+              title={`${plural(v.spans, "span")} in this trace${v.errors ? `, ${num(v.errors)} failed` : ""}. Open the traces from ${v.service}.`}
+              className="hover:bg-accent/60 aria-[current=true]:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5"
+            >
+              <Dot tone={v.errors ? "bad" : "ok"} />
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{v.service}</span>
+              <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{plural(v.spans, "span")}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {targets ? (
+        <div className="border-t px-3.5 py-3">
+          <h3 className="text-[13px] font-semibold">Kept for</h3>
+          <p className="text-muted-foreground mt-1 text-[12px] leading-[1.5]">
+            Traces, logs and crashes: <span className="text-foreground">{plural(targets.retention_days, "day")}</span>, then deleted. Change it with{" "}
+            <span className="text-foreground font-mono">debug.retention_days</span> in the gateway's config, 1 to 90.
+          </p>
+        </div>
+      ) : null}
+    </LeftPanel>
+  );
+}
+
+/** A copy button small enough to sit beside an id. `cn` only joins classes, so these win over the outlined
+ *  button's size with Tailwind's important modifier. */
+const COPY_SMALL = "h-6! px-2! text-[11px]! shadow-none!";
+
+/** The trace card's head: its id, how long it took and how many spans, and the root's outcome. */
+function TraceHead({ id, bars, length, start }: { id: string; bars: Bar[]; length: number; start: string | null }) {
+  const errors = bars.filter((b) => b.span.error).length;
+  const status = bars[0] ? httpStatusOf(bars[0].span) : "";
+  const bad = errors > 0 || Number(status) >= 500;
+  const tag = status ? (errors ? `${status} · ${plural(errors, "error")}` : status) : errors ? plural(errors, "error") : "ok";
+  return (
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-3.5 py-2.5">
+      <span className="text-[12px] font-semibold">Trace</span>
+      <span className="min-w-0 truncate font-mono text-[12px]" title={id}>
+        {id}
+      </span>
+      <CopyButton text={id} className={COPY_SMALL} />
+      <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
+        {usText(length)} · {plural(bars.length, "span")} · {clockText(start)}
+      </span>
+      <span className="ml-auto">
+        <Pill square tone={bad ? "bad" : "live"} title={status ? "The root span's HTTP status, and the spans that failed" : "Spans that ended with an error"}>
+          {tag}
+        </Pill>
+      </span>
+    </div>
+  );
+}
+
+const BAR: Record<SpanSort, string> = {
+  in: "bg-[var(--tone-blue)]",
+  db: "bg-[var(--tone-teal)]",
+  out: "bg-[var(--tone-green)]",
+  error: "bg-destructive",
+};
+const SORT_TEXT: Record<SpanSort, string> = { in: "in the service", db: "database call", out: "call to another service", error: "ended with an error" };
+const WATERFALL = "grid grid-cols-[minmax(0,1.5fr)_96px_minmax(0,1.3fr)_64px] items-center gap-x-3 px-3.5";
+
+/** The spans in tree order, each a bar on the trace's time line. A row picks its span. */
+function Waterfall({ bars, length, pick, onPick }: { bars: Bar[]; length: number; pick: string; onPick: (id: string) => void }) {
+  return (
+    <div className="min-w-[640px] text-[12.5px]">
+      <div className={cn(WATERFALL, "text-muted-foreground border-b py-2 text-[11px]")}>
+        <span>Span</span>
+        <span>Service</span>
+        <span className="flex justify-between font-mono tabular-nums">
+          <span>0</span>
+          <span>{usText(length / 2)}</span>
+          <span>{usText(length)}</span>
+        </span>
+        <span className="text-right">Time</span>
+      </div>
+      <ul aria-label="Spans">
+        {bars.map(({ span, depth, left, width }) => (
+          <li key={span.span_id}>
+            <button
+              type="button"
+              aria-pressed={span.span_id === pick}
+              onClick={() => onPick(span.span_id)}
+              title={`${span.name} · ${SORT_TEXT[spanSort(span)]}`}
+              className={cn(WATERFALL, "hover:bg-accent/50 aria-pressed:bg-accent w-full border-b py-[7px] text-left last:border-b-0")}
+            >
+              <span className={cn("min-w-0 truncate", span.error && "text-destructive font-semibold")} style={{ paddingLeft: `${depth * 14}px` }}>
+                {span.name || "(no name)"}
+              </span>
+              <span className="text-muted-foreground truncate font-mono text-[11.5px]">{span.service}</span>
+              <span className="relative h-2.5">
+                <span className="bg-border absolute inset-y-[-6px] left-1/2 w-px" />
+                <span className={cn("absolute inset-y-0 rounded-[3px]", BAR[spanSort(span)])} style={{ left: `${left * 100}%`, width: `max(3px, ${width * 100}%)` }} />
+              </span>
+              <span className="text-right font-mono text-[11.5px] tabular-nums">{usText(int(span.duration_us))}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** What the bar colours mean, for the kinds of span this trace has. */
+function Legend({ bars }: { bars: Bar[] }) {
+  const sorts = (["in", "db", "out", "error"] as SpanSort[]).filter((k) => bars.some((b) => spanSort(b.span) === k));
+  if (sorts.length < 2) return null;
+  return (
+    <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-3.5 py-2 text-[11.5px]">
+      {sorts.map((k) => (
+        <span key={k} className="inline-flex items-center gap-1.5">
+          <span className={cn("h-2 w-3 rounded-[2px]", BAR[k])} />
+          {SORT_TEXT[k]}
+        </span>
       ))}
     </div>
   );
 }
 
-function SpanPanel({ span, t0, logs, onClose }: { span: Span; t0: number; logs: LogRecord[]; onClose: () => void }) {
+const LEVEL_TEXT = { bad: "text-destructive", warn: "text-warning", info: "text-[var(--tone-blue)]", muted: "text-muted-foreground" } as const;
+
+/** The log records that carry this trace's id, in time order, each naming the span that wrote it. */
+function TraceLogs({ logs, names, pick, onPick }: { logs: LogRecord[]; names: Map<string, string>; pick: string; onPick: (id: string) => void }) {
+  return (
+    <section className={cn(CARD, "overflow-hidden")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b px-3.5 py-2.5">
+        <h2 className="text-[13px] font-semibold">Logs with this trace id</h2>
+        <span className="text-muted-foreground font-mono text-[11px]">OTLP logs · trace_id and span_id on each record</span>
+      </div>
+      {logs.length ? (
+        <ul>
+          {logs.map((l, i) => (
+            <li
+              key={`${l.time}|${l.span_id}|${i}`}
+              className={cn(
+                "grid grid-cols-[88px_44px_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-b px-3.5 py-2 text-[12.5px] last:border-b-0 md:grid-cols-[88px_44px_minmax(0,1fr)_minmax(0,240px)]",
+                l.span_id && l.span_id === pick && "bg-accent/50",
+              )}
+            >
+              <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">{clockText(l.time)}</span>
+              <span className={cn("font-mono text-[11px] font-semibold", LEVEL_TEXT[severityTone(l.severity)])}>{l.severity || "—"}</span>
+              <span className="min-w-0 font-mono text-[12px] break-words whitespace-pre-wrap">{l.body}</span>
+              <span className="col-start-3 flex min-w-0 flex-wrap items-baseline gap-x-2 md:col-start-auto md:justify-end">
+                {l.span_id ? (
+                  <button type="button" className={cn(LINK, "max-w-full truncate text-[12px]")} onClick={() => onPick(l.span_id)} title={`Span ${l.span_id}`}>
+                    {names.get(l.span_id) || l.span_id.slice(0, 8)}
+                  </button>
+                ) : null}
+                <CodeLink code={l.code} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground px-3.5 py-3 text-[12.5px] leading-[1.55]">
+          No log record carries this trace id. A log joins its trace when the logger is given the request's context, so the record gets the active span's
+          trace_id and span_id: with OpenTelemetry's slog bridge, log with <span className="text-foreground font-mono">slog.InfoContext(ctx, …)</span>.
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The line under the page: whether the gateway is taking OTLP, and how long it keeps it. */
+function Intake({ d }: { d: Targets | null }) {
+  if (!d) return null;
+  return (
+    <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px]">
+      <Dot tone={d.ingest_on ? "ok" : "idle"} />
+      <span>{d.ingest_on ? `OTLP/HTTP receiving on ${d.ingest_address}` : "OTLP intake is off"}</span>
+      <span>·</span>
+      <span>kept {plural(d.retention_days, "day")}</span>
+    </p>
+  );
+}
+
+/** One span: whether it failed and why, its OpenTelemetry attributes and events, the logs it wrote, and the
+ *  line of code that made it, opened at the build that ran. */
+function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs: LogRecord[]; version: string }) {
   const at = usOf(span.start);
   const mine = logs.filter((l) => l.span_id === span.span_id);
+  const href = codeHref(span.code);
+  const where = placeText(span.code?.path ?? "", span.code?.line ?? 0);
   return (
-    <RightPanel>
-      <InspectorHead title="Span" onClose={onClose} />
-      <Sec title={span.name || "Span"}>
-        <Kv
-          rows={[
-            ["Service", span.service],
-            ["Kind", span.kind || "—"],
-            ["Starts at", Number.isNaN(at) || Number.isNaN(t0) ? "—" : `+${usText(at - t0)}`],
-            ["Duration", usText(int(span.duration_us))],
-            ["Status", span.error ? <span className="text-destructive">error</span> : "ok"],
-            ["Span id", span.span_id],
-          ]}
-        />
-        {span.error && span.status_message ? <p className="text-destructive mt-2.5 font-mono text-[12px] break-words">{span.status_message}</p> : null}
+    <>
+      <Sec title="Status">
+        <div className="flex items-start gap-2">
+          <Pill square tone={span.error ? "bad" : "live"}>
+            {span.error ? "Error" : "Ok"}
+          </Pill>
+          <span className={cn("min-w-0 pt-px font-mono text-[12px] break-words", span.error ? "text-destructive" : "text-muted-foreground")}>
+            {span.status_message || (span.error ? "No status message." : "Ended without an error.")}
+          </span>
+        </div>
+        <div className="mt-3">
+          <Kv
+            rows={[
+              ["Service", span.service || "—"],
+              ["Kind", span.kind || "—"],
+              ["Started", Number.isNaN(at) || !Number.isFinite(t0) ? "—" : `+${usText(at - t0)} into the trace`],
+              ["Took", usText(int(span.duration_us))],
+              [
+                "Span id",
+                <span className="flex items-center gap-1.5">
+                  <span className="min-w-0 truncate font-mono text-[12px]">{span.span_id}</span>
+                  <CopyButton text={span.span_id} className={COPY_SMALL} />
+                </span>,
+              ],
+            ]}
+          />
+        </div>
       </Sec>
-      <Sec title="Code">
-        {span.code?.path ? (
-          <div className="grid gap-1.5 text-[12.5px]">
-            <CodeLink code={span.code} />
-            {span.code.function ? <div className="text-muted-foreground font-mono text-[11.5px] break-all">{span.code.function}</div> : null}
-            {!span.code.repository ? <p className="text-muted-foreground text-[12px]">This build is not in the lake, so the line cannot be opened.</p> : null}
-            {span.code.modified ? <p className="text-[12px] text-[var(--tone-amber,inherit)]">Built from a checkout with changes: the lines may not match.</p> : null}
+      <Sec title="Go deeper">
+        {href && span.code ? (
+          <div className="grid gap-1 text-[12.5px]">
+            <a href={href} className={LINK}>
+              Open the code at {shortRef(span.code.commit || "HEAD")}
+            </a>
+            <span className="text-muted-foreground font-mono text-[11.5px] break-all">
+              {where}
+              {span.code.function ? ` · ${funcText(span.code.function)}` : ""}
+            </span>
+            {span.code.modified ? <span className="text-[12px] text-[var(--tone-amber,inherit)]">Built from a checkout with changes: the lines may not match.</span> : null}
           </div>
+        ) : span.code?.path ? (
+          <p className="text-muted-foreground text-[12px] leading-[1.5]">
+            The span names <span className="text-foreground font-mono">{where}</span>, but build{" "}
+            <span className="text-foreground font-mono">{version || "(none)"}</span> is not a commit in the lake, so it cannot be opened. Set{" "}
+            <span className="text-foreground font-mono">service.version</span> to the commit the service was built from, and add its repository to the lake.
+          </p>
         ) : (
-          <p className="text-muted-foreground text-[12px]">This span has no code.* attributes.</p>
+          <p className="text-muted-foreground text-[12px] leading-[1.5]">
+            The span has no <span className="text-foreground font-mono">code.file.path</span> or <span className="text-foreground font-mono">code.filepath</span>{" "}
+            attribute, so there is no line to open.
+          </p>
         )}
+        <p className="text-muted-foreground mt-2.5 text-[11.5px] leading-[1.5]">
+          <span className="font-mono">service.version</span> names the build. ahto opens the code at that commit, with blame and history.
+        </p>
       </Sec>
-      <Sec title={`Attributes · ${span.attributes.length}`}>
-        {span.attributes.length ? <Facts wrap rows={span.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} /> : <p className="text-muted-foreground text-[12px]">None.</p>}
+      <Sec title="Attributes" aside={<span className="text-muted-foreground font-mono text-[11px]">OpenTelemetry</span>}>
+        {span.attributes.length ? (
+          <Facts wrap rows={span.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} />
+        ) : (
+          <p className="text-muted-foreground text-[12px]">The span has no attributes.</p>
+        )}
       </Sec>
       {span.events.length ? (
         <Sec title={`Events · ${span.events.length}`}>
@@ -1000,31 +1341,35 @@ function SpanPanel({ span, t0, logs, onClose }: { span: Span; t0: number; logs: 
               return (
                 <li key={i}>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className={cn("font-medium", e.name === "exception" && "text-destructive")}>{e.name}</span>
+                    <span className={cn("font-mono text-[12px] font-medium", e.name === "exception" && "text-destructive")}>{e.name}</span>
                     <span className="text-muted-foreground font-mono text-[11px]">{Number.isNaN(et) || Number.isNaN(at) ? "" : `+${usText(et - at)}`}</span>
                   </div>
-                  {e.attributes.length ? <Facts wrap rows={e.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} /> : null}
+                  {e.attributes.length ? (
+                    <div className="mt-1">
+                      <Facts wrap rows={e.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} />
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
           </ul>
         </Sec>
       ) : null}
-      <Sec title={`Logs · ${mine.length}`}>
+      <Sec title={`Logs from this span · ${mine.length}`}>
         {mine.length ? (
           <ul className="grid gap-1.5 text-[12px]">
             {mine.map((l, i) => (
-              <li key={i} className="flex gap-2">
-                <Pill tone={severityTone(l.severity)}>{l.severity || "—"}</Pill>
+              <li key={i} className="flex items-baseline gap-2">
+                <span className={cn("font-mono text-[11px] font-semibold", LEVEL_TEXT[severityTone(l.severity)])}>{l.severity || "—"}</span>
                 <span className="min-w-0 font-mono break-words">{l.body}</span>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground text-[12px]">No log line from this span.</p>
+          <p className="text-muted-foreground text-[12px]">The span wrote no log record.</p>
         )}
       </Sec>
-    </RightPanel>
+    </>
   );
 }
 

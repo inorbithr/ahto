@@ -222,6 +222,50 @@ export function waterfall(spans: Span[]): Bar[] {
   return out;
 }
 
+/** A span attribute's value under the first of `keys` it carries; "" when none. */
+export function attrOf(s: Span, ...keys: string[]): string {
+  for (const k of keys) {
+    const a = s.attributes.find((x) => x.key === k);
+    if (a && a.value !== "") return a.value;
+  }
+  return "";
+}
+
+/** The HTTP status a span answered, under the current semantic conventions or the old one; "" when it has none. */
+export const httpStatusOf = (s: Span) => attrOf(s, "http.response.status_code", "http.status_code");
+
+/** What a waterfall bar shows: a failed span, a database call, a call out of the service, or work inside it. */
+export type SpanSort = "error" | "db" | "out" | "in";
+export function spanSort(s: Span): SpanSort {
+  if (s.error) return "error";
+  if (attrOf(s, "db.system", "db.system.name")) return "db";
+  if (s.kind === "client" || s.kind === "producer") return "out";
+  return "in";
+}
+
+/** The span a trace opens on: the failed span where the error began (one with an exception event, else the
+ *  deepest failed one), or the root when nothing failed. "" for a trace with no spans. */
+export function focusOf(bars: Bar[]): string {
+  const failed = bars.filter((b) => b.span.error);
+  const thrown = failed.find((b) => b.span.events.some((e) => e.name === "exception"));
+  if (thrown) return thrown.span.span_id;
+  const deepest = failed.reduce<Bar | null>((d, b) => (!d || b.depth > d.depth ? b : d), null);
+  return (deepest ?? bars[0])?.span.span_id ?? "";
+}
+
+/** The services in a trace in the order they first appear, with their span and failed-span counts. */
+export function servicesOf(spans: Span[]): { service: string; spans: number; errors: number }[] {
+  const by = new Map<string, { service: string; spans: number; errors: number }>();
+  for (const s of spans) {
+    const name = s.service || "unknown";
+    const row = by.get(name) ?? { service: name, spans: 0, errors: 0 };
+    row.spans++;
+    if (s.error) row.errors++;
+    by.set(name, row);
+  }
+  return [...by.values()];
+}
+
 /** The code browser's address for a code reference at its build's commit, at its line; null when the build is
  *  not in the lake or the reference has no file. */
 export function codeHref(c: CodeRef | null | undefined): string | null {

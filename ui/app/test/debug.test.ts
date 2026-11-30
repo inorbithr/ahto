@@ -6,8 +6,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
+  attrOf,
   buildsOf,
   codeHref,
+  focusOf,
+  httpStatusOf,
+  servicesOf,
+  spanSort,
   excerptOf,
   funcText,
   groupMatches,
@@ -291,4 +296,41 @@ test("builds: one row per service and commit, the newest first", () => {
       ["web", "abc", "2026-11-30T07:00:00Z", "2026-11-30T07:30:00Z", 1],
     ],
   );
+});
+
+test("attrOf and httpStatusOf read the first attribute a span carries, new names before old", () => {
+  const s = { ...span("a", "", 0, 1), attributes: [{ key: "http.status_code", value: "404" }, { key: "db.system", value: "" }] };
+  assert.equal(httpStatusOf(s), "404");
+  assert.equal(httpStatusOf({ ...s, attributes: [{ key: "http.response.status_code", value: "200" }, ...s.attributes] }), "200");
+  assert.equal(attrOf(s, "db.system"), "");
+  assert.equal(httpStatusOf(span("b", "", 0, 1)), "");
+});
+
+test("spanSort: a failure first, then a database call, a call out, and work inside the service", () => {
+  const base = span("a", "", 0, 1);
+  assert.equal(spanSort({ ...base, error: true, kind: "client" }), "error");
+  assert.equal(spanSort({ ...base, kind: "client", attributes: [{ key: "db.system.name", value: "postgresql" }] }), "db");
+  assert.equal(spanSort({ ...base, kind: "client" }), "out");
+  assert.equal(spanSort({ ...base, kind: "producer" }), "out");
+  assert.equal(spanSort(base), "in");
+});
+
+test("focusOf opens on the span that threw, else the deepest failure, else the root", () => {
+  const ok = waterfall([span("root", "", 0, 100), span("kid", "root", 10, 20)]);
+  assert.equal(focusOf(ok), "root");
+  const failed = (id: string, parent: string) => ({ ...span(id, parent, 0, 10), error: true });
+  const deep = waterfall([failed("root", ""), failed("kid", "root"), failed("grand", "kid")]);
+  assert.equal(focusOf(deep), "grand");
+  const thrown = waterfall([failed("root", ""), { ...failed("kid", "root"), events: [{ name: "exception", time: null, attributes: [] }] }, failed("grand", "kid")]);
+  assert.equal(focusOf(thrown), "kid");
+  assert.equal(focusOf([]), "");
+});
+
+test("servicesOf counts spans and failures per service in first-seen order", () => {
+  const rows = servicesOf([{ ...span("a", "", 0, 1), service: "api" }, { ...span("b", "a", 0, 1), service: "db", error: true }, { ...span("c", "a", 0, 1), service: "api" }, { ...span("d", "a", 0, 1), service: "" }]);
+  assert.deepEqual(rows, [
+    { service: "api", spans: 2, errors: 0 },
+    { service: "db", spans: 1, errors: 1 },
+    { service: "unknown", spans: 1, errors: 0 },
+  ]);
 });
