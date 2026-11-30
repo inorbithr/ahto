@@ -300,8 +300,12 @@ func TestTools(t *testing.T) {
 	if err != nil || len(rels) != 2 || rels[0].Published.Month() != 10 || !rels[1].Published.IsZero() {
 		t.Fatalf("mise %+v, %v", rels, err)
 	}
-	if !strings.Contains(calls[len(calls)-1], "mise ls-remote --json node MISE_GLOBAL_CONFIG_FILE=") {
+	if !strings.Contains(calls[len(calls)-1], "mise ls-remote --json -- node MISE_GLOBAL_CONFIG_FILE=") {
 		t.Errorf("call %s", calls[len(calls)-1])
+	}
+	n := len(calls)
+	if _, err := m.Releases(t.Context(), Query{Name: "-x"}); err == nil || len(calls) != n {
+		t.Errorf("flag-like tool read: %v, %d calls", err, len(calls)-n)
 	}
 	if _, err := (&Mise{Bin: "", Run: fake("")}).bin(); err != nil && err != ErrNoMise {
 		t.Errorf("lookup %v", err)

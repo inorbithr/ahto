@@ -133,7 +133,7 @@ func (m *Mise) Releases(ctx context.Context, q Query) ([]Release, error) {
 		"MISE_CONFIG_DIR=" + scratch,
 		"MISE_CEILING_PATHS=" + os.TempDir(),
 	}
-	out, err := r(ctx, env, bin, "ls-remote", "--json", q.Name)
+	out, err := r(ctx, env, bin, "ls-remote", "--json", "--", q.Name)
 	if err != nil {
 		return nil, err
 	}
