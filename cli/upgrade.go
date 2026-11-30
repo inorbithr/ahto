@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	ucli "github.com/urfave/cli/v3"
+
+	"github.com/inorbithr/ahto/src/upgrade"
+)
+
+// upgradeResult is what `ahto upgrade` reports.
+type upgradeResult struct {
+	Current  string `json:"current"`
+	Latest   string `json:"latest,omitempty"`
+	Path     string `json:"path"`
+	Upgraded bool   `json:"upgraded"`
+	Version  string `json:"version,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
+// UpgradeCommand returns the "upgrade" command (alias "update"): replace this binary with
+// the newest release, checked against the release's SHA256SUMS. Same steps as
+// scripts/get.sh, on the binary that runs.
+func UpgradeCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "upgrade",
+		Aliases:  []string{"update"},
+		Usage:    "replace this ahto with the newest release",
+		Category: "Setup",
+		Description: "Downloads ahto-<os>-<arch> of the newest GitHub release, checks it against the release's\n" +
+			"SHA256SUMS, runs it once, then moves it over this binary. A gateway that is running keeps\n" +
+			"its file until it is restarted. It never uses sudo. A build from source is left alone\n" +
+			"unless --force is given; update it with `git pull && mise run build`.",
+		Flags: []ucli.Flag{
+			&ucli.BoolFlag{Name: "check", Usage: "only say whether a newer release exists"},
+			&ucli.StringFlag{Name: "version", Usage: "install this release, such as v0.1.2, also an older one"},
+			&ucli.StringFlag{Name: "from", Usage: "a release URL or directory instead of GitHub, as scripts/get.sh --from", Sources: ucli.EnvVars("AHTO_DOWNLOAD_URL")},
+			&ucli.BoolFlag{Name: "force", Usage: "replace a build from source, or reinstall the same release"},
+			outputFlag(),
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			if exe, err = filepath.EvalSymlinks(exe); err != nil {
+				return err
+			}
+			r, err := runUpgrade(ctx, upgrade.Client{}, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
+				cmd.String("version"), cmd.String("from"), cmd.Bool("check"), cmd.Bool("force"))
+			if err != nil {
+				return err
+			}
+			t := table{Header: []string{"CURRENT", "LATEST", "UPGRADED", "PATH", "NOTE"}}
+			t.Rows = append(t.Rows, []string{r.Current, r.Latest, fmt.Sprint(r.Upgraded), r.Path, r.Note})
+			return printRecords(cmd, []upgradeResult{r}, r, t)
+		},
+	}
+}
+
+// runUpgrade decides and installs. want is --version, from is --from.
+func runUpgrade(ctx context.Context, c upgrade.Client, current, exe, goos, goarch, want, from string, check, force bool) (upgradeResult, error) {
+	r := upgradeResult{Current: current, Path: exe}
+	name := upgrade.Asset(goos, goarch)
+	if want != "" && !strings.HasPrefix(want, "v") {
+		want = "v" + want
+	}
+	if want != "" && !upgrade.IsRelease(want) {
+		return r, fmt.Errorf("--version %s is not a release version, such as v0.1.2", want)
+	}
+	if from == "" {
+		if want == "" {
+			lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			rel, err := c.Latest(lctx)
+			cancel()
+			if err != nil {
+				return r, err
+			}
+			if !rel.Has(name) {
+				return r, fmt.Errorf("release %s has no build for %s/%s", rel.Tag, goos, goarch)
+			}
+			want = rel.Tag
+		}
+		from = upgrade.Downloads + "/" + want
+	}
+	r.Latest = want
+	source := !upgrade.IsRelease(current)
+	switch {
+	case check:
+		switch {
+		case want == "":
+			r.Note = "--check compares with GitHub's newest release; --from has no version to compare"
+		case source:
+			r.Note = "a build from source: update it with `git pull && mise run build`, or ahto upgrade --force"
+		case upgrade.Newer(current, want):
+			r.Note = "a newer release exists: run ahto upgrade"
+		default:
+			r.Note = "up to date"
+		}
+		return r, nil
+	case source && !force:
+		return r, fmt.Errorf("this ahto (%s) is a build from source; update it with `git pull && mise run build`, or replace it with release %s with --force",
+			current, orNewest(want))
+	case want != "" && want == current && !force:
+		r.Note = "up to date"
+		return r, nil
+	}
+	got, err := c.Install(ctx, from, name, exe, want)
+	if err != nil {
+		return r, err
+	}
+	r.Upgraded, r.Version = true, got
+	r.Note = "installed " + got + "; restart a running `ahto serve` to use it"
+	return r, nil
+}
+
+func orNewest(v string) string {
+	if v == "" {
+		return "from --from"
+	}
+	return v
+}

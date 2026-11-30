@@ -908,17 +908,18 @@ type CheckUpdateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The version of the running gateway, as GetInfo says it.
 	Current string `protobuf:"bytes,1,opt,name=current,proto3" json:"current,omitempty"`
-	// The latest commit of the default branch, 12 hex digits, such as b937550015a1.
+	// For a release build the newest release, such as v0.1.2; for a build from source the
+	// latest commit of the default branch, 12 hex digits, such as b937550015a1.
 	// Empty when GitHub did not answer.
 	Latest string `protobuf:"bytes,2,opt,name=latest,proto3" json:"latest,omitempty"`
-	// When that commit was made, RFC 3339 in UTC.
+	// When that release was published or that commit made, RFC 3339 in UTC.
 	LatestTime string `protobuf:"bytes,3,opt,name=latest_time,json=latestTime,proto3" json:"latest_time,omitempty"`
-	// True when latest is ahead of the running commit. False when either is unknown: a
+	// True when latest is newer than the running build. False when either is unknown: a
 	// "dev" build with no commit, or a commit GitHub does not have, cannot tell.
 	UpdateAvailable bool `protobuf:"varint,4,opt,name=update_available,json=updateAvailable,proto3" json:"update_available,omitempty"`
 	// Whether current could be compared at all.
 	Known bool `protobuf:"varint,5,opt,name=known,proto3" json:"known,omitempty"`
-	// How to update, as a shell command.
+	// How to update, as a shell command: `ahto upgrade` for a release build.
 	Install string `protobuf:"bytes,6,opt,name=install,proto3" json:"install,omitempty"`
 	// When GitHub was asked, RFC 3339 in UTC.
 	CheckedTime string `protobuf:"bytes,7,opt,name=checked_time,json=checkedTime,proto3" json:"checked_time,omitempty"`
