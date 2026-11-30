@@ -89,6 +89,18 @@ tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
 ```
 
+## Runs
+
+The run table keeps every agent run `ahto serve` starts, with its events
+([agents](agents.md#runs)). Only `ahto serve` opens its file.
+
+```yaml
+runs:
+  path: ~/.local/share/ahto/runs/runs.duckdb   # the default is runs/runs.duckdb in ahto's data folder
+  lease: 2m                                    # a run is lost when it goes this long unrenewed; at least 3s
+  expire_every: 30s                            # how often lapsed leases are marked lost; at least 100ms
+```
+
 ## Agents and the debugger
 
 ```yaml
