@@ -604,3 +604,40 @@ func TestApplyRefusesGitSettings(t *testing.T) {
 		})
 	}
 }
+
+// TestApplyKeepsUntouchedGitSettings proves that the refusal looks only at the paths a
+// patch changes: a repository that already has .gitattributes, .gitmodules and
+// .lfsconfig still takes a patch that edits another file, and those files stay as they were.
+func TestApplyKeepsUntouchedGitSettings(t *testing.T) {
+	seed := map[string]string{
+		".gitattributes":     "*.dat binary\n",
+		"sub/.gitattributes": "*.bin binary\n",
+		".gitmodules":        "[submodule \"m\"]\n\tpath = m\n\turl = https://example.com/m.git\n",
+		".lfsconfig":         "[lfs]\n\turl = https://example.com/lfs\n",
+	}
+	w := newWS(t, 0)
+	repo, _ := fixture(t, "sha1")
+	for _, f := range slices.Sorted(maps.Keys(seed)) {
+		write(t, repo, f, seed[f], 0o644)
+		gittest.Git(t, repo, "add", f)
+	}
+	gittest.Git(t, repo, "commit", "-q", "-m", "seed")
+	base := git.OID(gittest.Git(t, repo, "rev-parse", "HEAD"))
+	work, _ := unpack(t, w, repo)
+	write(t, work, "notes.txt", "a change next to the settings files\n", 0o644)
+	patch, err := w.Patch(t.Context(), work, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Apply(t.Context(), repo, base, patch); err != nil {
+		t.Fatalf("Apply = %v; want the patch to apply\n%s", err, patch)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, "notes.txt")); err != nil || string(got) != "a change next to the settings files\n" {
+		t.Errorf("notes.txt = %q, %v; want the patched content", got, err)
+	}
+	for f, want := range seed {
+		if got, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f))); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want it untouched", f, got, err)
+		}
+	}
+}
