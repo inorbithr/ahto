@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -152,7 +156,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if s := cfg.MCPServers["web"]; s["type"] != "http" || s["url"] != "https://example.test/mcp" {
 		t.Errorf("http server %v", s)
 	}
-	env := a.env()
+	env := a.env("")
 	if _, ok := envOf(env, "ANTHROPIC_API_KEY"); ok {
 		t.Error("the shell's API key reaches a subscription run")
 	}
@@ -165,8 +169,12 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if !slices.Contains(args, "--bare") || args[slices.Index(args, "--permission-mode")+1] != "acceptEdits" || slices.Contains(args, "--mcp-config") {
 		t.Errorf("api key args %v", args)
 	}
-	if v, _ := envOf(a.env(), "ANTHROPIC_API_KEY"); v != "k" {
+	env = a.env("http://127.0.0.1:1")
+	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != claudeAPIKeyPlaceholder {
 		t.Errorf("api key env %q", v)
+	}
+	if v, _ := envOf(env, "ANTHROPIC_BASE_URL"); v != "http://127.0.0.1:1" {
+		t.Errorf("base url env %q", v)
 	}
 }
 
@@ -177,8 +185,8 @@ func TestChildEnvIsAllowList(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "gh")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth")
 	t.Setenv("LC_CTYPE", "UTF-8")
-	sub := newClaude(Config{Auth: AuthSubscription}, nil, true).env()
-	key := newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, nil, true).env()
+	sub := newClaude(Config{Auth: AuthSubscription}, nil, true).env("")
+	key := newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, nil, true).env("http://127.0.0.1:1")
 	codex := newCodex(Config{Auth: AuthSubscription}, nil, true).env()
 	mcp := childEnv(nil, map[string]string{"GITHUB_TOKEN": "given"})
 	for name, env := range map[string][]string{"claude": sub, "claude api key": key, "codex": codex, "mcp": mcp} {
@@ -375,5 +383,53 @@ func TestSetLive(t *testing.T) {
 		if s.SetLive(k, "x") {
 			t.Errorf("%s is not live", k)
 		}
+	}
+}
+
+// TestClaudeAPIKeyThroughProxy runs a fake claude in API key mode: the CLI's environment
+// holds no real key, only a placeholder and the run's proxy URL, and the key still
+// reaches the upstream because the proxy adds it.
+func TestClaudeAPIKeyThroughProxy(t *testing.T) {
+	ctx := context.Background()
+	gotKey := make(chan string, 1)
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey <- r.Header.Get("X-Api-Key")
+		_, _ = io.WriteString(w, "pong")
+	}))
+	defer up.Close()
+	cli := fakeCLI(t, `env | grep -q real-key && exit 4
+case "$ANTHROPIC_BASE_URL" in http://127.0.0.1:*) ;; *) exit 5 ;; esac
+[ "$ANTHROPIC_API_KEY" = "`+claudeAPIKeyPlaceholder+`" ] || exit 6
+body=$(curl -sf -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/v1/messages") || exit 7
+printf '{"type":"result","result":"%s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body"`)
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl is not on PATH")
+	}
+
+	a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
+	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
+	r, err := Collect(ctx, mustRun(ctx, t, a))
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	proxy, body, _ := strings.Cut(r.Text, " ")
+	if body != "pong" {
+		t.Fatalf("result %q", r.Text)
+	}
+	if k := <-gotKey; k != "real-key" {
+		t.Errorf("the upstream got key %q", k)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, proxy+"/v1/messages", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			break
+		}
+		_ = resp.Body.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("the proxy still answers after the run ended")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
