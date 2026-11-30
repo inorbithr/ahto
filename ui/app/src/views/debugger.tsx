@@ -56,6 +56,7 @@ import {
   probeVars,
   removeProbe,
   eventKindText,
+  eventText,
   exitText,
   getRun,
   leaseText,
@@ -1593,7 +1594,7 @@ function EventRow({ e }: { e: RunEvent }) {
             {e.text ? <span className="text-muted-foreground"> · {e.text}</span> : null}
           </span>
         ) : (
-          <Folded text={tool ? tool.rest : e.text} mono={!!tool || e.kind === "usage"} bad={!!tool?.failed} />
+          <Folded text={tool ? tool.rest : eventText(e.kind, e.text)} mono={!!tool || e.kind === "usage"} bad={!!tool?.failed} />
         )}
       </div>
     </li>

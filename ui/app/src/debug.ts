@@ -429,8 +429,19 @@ export function eventKindText(kind: string): string {
     usage: "Usage",
     answer: "Answer",
     late_finish: "Late finish",
+    dispatched: "Dispatched",
+    patch: "Changes",
+    error: "Error",
   };
   return known[kind] ?? (kind ? kind[0].toUpperCase() + kind.slice(1).replaceAll("_", " ") : "Event");
+}
+
+/** An event's text as the page shows it. A dispatched run's "by <person>, caller run <id>" shows the person
+ *  through personText, so an address never reaches the page; any other text is as sent. */
+export function eventText(kind: string, text: string): string {
+  if (kind !== "dispatched") return text;
+  const m = /^by (.*?), caller run (.*)$/s.exec(text);
+  return m ? `by ${personText(m[1]) || "someone"}, caller run ${m[2]}` : personText(text);
 }
 
 /** A tool event's text split into the tool's name and the rest: a call is "name input", a result "name: output"

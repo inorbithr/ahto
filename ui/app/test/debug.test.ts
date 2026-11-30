@@ -38,6 +38,7 @@ import {
   probeStateText,
   probeVars,
   eventKindText,
+  eventText,
   exitText,
   leaseText,
   runFailure,
@@ -560,6 +561,16 @@ test("event kinds read as words, and a new kind still reads", () => {
   assert.equal(eventKindText("late_finish"), "Late finish");
   assert.equal(eventKindText("model_switch"), "Model switch");
   assert.equal(eventKindText(""), "Event");
+  assert.equal(eventKindText("dispatched"), "Dispatched");
+  assert.equal(eventKindText("patch"), "Changes");
+});
+
+test("a dispatched run names its caller without an address", () => {
+  assert.equal(eventText("dispatched", "by p-admin, caller run 01ABC"), "by p-admin, caller run 01ABC");
+  assert.equal(eventText("dispatched", "by ana@example.com, caller run none"), "by ana, caller run none");
+  assert.equal(eventText("dispatched", "by local, caller run none"), "by this machine, caller run none");
+  assert.equal(eventText("dispatched", "ana@example.com"), "ana");
+  assert.equal(eventText("answer", "mail ana@example.com"), "mail ana@example.com", "only dispatched text is rewritten");
 });
 
 test("a tool event splits into the tool and the rest; a failed result says so", () => {
