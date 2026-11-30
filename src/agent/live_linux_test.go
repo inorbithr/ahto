@@ -31,7 +31,7 @@ const (
 const stubClaude = `#!/bin/sh
 cat > /dev/null
 echo two > README
-node -e "fetch('https://example.org').catch(() => {})" 2>/dev/null
+git ls-remote https://example.org/none.git > /dev/null 2>&1
 printf '%s\n' '{"type":"system","subtype":"init","model":"stub"}'
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo two > README"}}]}}'
 printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"key %s"}]}}\n' "$ANTHROPIC_API_KEY"
@@ -129,7 +129,11 @@ func TestDispatchLive(t *testing.T) {
 				t.Errorf("the caller saw the credential: %v", m)
 			}
 		}
-		t.Logf("first event after %v, run done after %v, %d events", first, time.Since(start), len(msgs))
+		var kinds []string
+		for _, m := range msgs {
+			kinds = append(kinds, m.GetEvent().GetKind())
+		}
+		t.Logf("first event after %v, run done after %v, events %s", first, time.Since(start), strings.Join(kinds, ","))
 		if len(msgs) == 0 {
 			t.Fatal("no events")
 		}
@@ -164,7 +168,7 @@ func TestDispatchLive(t *testing.T) {
 	t.Run("claude", func(t *testing.T) {
 		msgs, patch, r := run(t, p, "Reply with the single word ok. Do not use any tool.")
 		last := msgs[len(msgs)-1].GetEvent()
-		t.Logf("real key %v, state %s, last %s: %.200s", realKey, r.State, last.GetKind(), last.GetText())
+		t.Logf("real key %v, state %s (%s), last %s: %.200s", realKey, r.State, r.Error, last.GetKind(), last.GetText())
 		if patch == nil {
 			t.Fatal("no patch")
 		}
