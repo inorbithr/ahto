@@ -1,8 +1,10 @@
-// Package egress keeps a secret out of the process that uses it. A Route is a local
-// listener that forwards plain HTTP to one fixed upstream over TLS and adds the real
-// credential on the way out, so the client only ever holds a placeholder.
+// Package egress decides what may leave a process and keeps a secret out of it. A Route
+// is a local listener that forwards plain HTTP to one fixed upstream over TLS and adds
+// the real credential on the way out, so the client only ever holds a placeholder. A Gate
+// is a local CONNECT proxy that opens tunnels only to listed hosts and only to public
+// addresses.
 //
-// It knows nothing about agents: anything that speaks HTTP to one API can sit behind it.
+// It knows nothing about agents: anything that speaks HTTP can sit behind it.
 package egress
 
 import (
@@ -41,12 +43,12 @@ type Route struct {
 // route sets its own.
 var dropped = []string{"Authorization", "X-Api-Key", "Proxy-Authorization"}
 
-// Server is a running Route.
+// Server is a running Route or Gate.
 type Server struct {
 	url  string
 	srv  *http.Server
-	own  *http.Transport // closed with the server; nil when the route gave its own
-	done chan struct{}   // closed when Serve has returned
+	stop func()        // runs once Serve has returned: closes what the server owns
+	done chan struct{} // closed when Serve has returned
 	once sync.Once
 }
 
@@ -59,11 +61,10 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 	if http.CanonicalHeaderKey(r.Header) == "" || r.Value == "" {
 		return nil, errors.New("egress: a route needs a header and a value")
 	}
-	s := &Server{done: make(chan struct{})}
-	rt := r.Transport
+	rt, stop := r.Transport, func() {}
 	if rt == nil {
-		s.own = http.DefaultTransport.(*http.Transport).Clone()
-		rt = s.own
+		own := http.DefaultTransport.(*http.Transport).Clone()
+		rt, stop = own, own.CloseIdleConnections
 	}
 	log := zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()
 	proxy := &httputil.ReverseProxy{
@@ -90,12 +91,19 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		}
 		proxy.ServeHTTP(w, req)
 	})
-	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	return serve(ctx, "127.0.0.1:0", handler, stop)
+}
+
+// serve listens on addr and serves h until ctx ends or Close. stop runs in Close once
+// Serve has returned.
+func serve(ctx context.Context, addr string, h http.Handler, stop func()) (*Server, error) {
+	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
+		stop()
 		return nil, fmt.Errorf("egress: listen: %w", err)
 	}
-	s.url = "http://" + lis.Addr().String()
-	s.srv = &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
+	s := &Server{url: "http://" + lis.Addr().String(), stop: stop, done: make(chan struct{})}
+	s.srv = &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 	go func() {
 		defer close(s.done)
 		_ = s.srv.Serve(lis)
@@ -110,18 +118,17 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 	return s, nil
 }
 
-// URL is the route's base URL, such as http://127.0.0.1:41234.
+// URL is the server's base URL, such as http://127.0.0.1:41234. For a Gate it is the
+// proxy URL to put in HTTPS_PROXY.
 func (s *Server) URL() string { return s.url }
 
-// Close stops the listener, ends requests in flight and waits for the server to stop.
-// It is safe to call more than once.
+// Close stops the listener, ends requests and tunnels in flight and waits for them to
+// stop. It is safe to call more than once.
 func (s *Server) Close() {
 	s.once.Do(func() {
 		_ = s.srv.Close()
 		<-s.done
-		if s.own != nil {
-			s.own.CloseIdleConnections()
-		}
+		s.stop()
 	})
 }
 
