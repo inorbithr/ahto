@@ -326,6 +326,12 @@ func (s *Service) note(action, person, cred, target string, err error) {
 	s.journal.note(s.now(), r)
 }
 
+// Note journals one action another service of this gateway took for a person (the
+// debugger's probes): what, by whom ("" for none), on what, and how it ended.
+func (s *Service) Note(action, person, target string, err error) {
+	s.note(action, person, "", target, err)
+}
+
 // noteSignIn journals a sign-in or a reauth. A session names its person, credential and
 // itself; a refused one names who the grant or key showed, else the credential tried,
 // when the log knows it. Never the code, the nonce, the signature or a secret.

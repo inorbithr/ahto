@@ -497,11 +497,15 @@ func TestREST(t *testing.T) {
 	t.Cleanup(g.Close)
 	hs := httptest.NewServer(g.Router())
 	t.Cleanup(hs.Close)
+	origin := ""
 	call := func(method, p, body string) (int, map[string]any) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, hs.URL+p, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
 		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -531,5 +535,21 @@ func TestREST(t *testing.T) {
 	}
 	if code, _ := call(http.MethodGet, "/v1/debug/traces/zz", ""); code != http.StatusBadRequest {
 		t.Fatalf("bad trace id: %d", code)
+	}
+
+	// With sign-in off, the gateway still tells the service a call came from a page: a
+	// page approves a probe, a client with no Origin (an agent, curl) does not.
+	code, out = call(http.MethodPost, "/v1/debug/probes", `{"service":"shop","version":"v1.2.0","file":"a.go","line":3,"kind":"snapshot"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create probe: %d %v", code, out)
+	}
+	pid := out["probe"].(map[string]any)["id"].(string)
+	if code, out := call(http.MethodPost, "/v1/debug/probes/"+pid+":approve", "{}"); code != http.StatusForbidden {
+		t.Fatalf("approve with no Origin: %d %v", code, out)
+	}
+	origin = "http://127.0.0.1:8081"
+	code, out = call(http.MethodPost, "/v1/debug/probes/"+pid+":approve", "{}")
+	if code != http.StatusOK || out["probe"].(map[string]any)["state"] != "live" {
+		t.Fatalf("approve from a page: %d %v", code, out)
 	}
 }

@@ -284,8 +284,20 @@ The smallest useful slice reuses the `src/debug` store and receiver. It needs no
 8. They choose snapshot, logpoint or record. The probe shows as "waiting for approval" until a signed-in person approves it.
 9. The Debugger page lists probes and their hits. A hit links to its trace when it has a trace id.
 
+### What was built (2026-11-30)
+
+Steps 1 to 5 and 7 to 9 are built; PRD 0005's status log has the details and the proof. Where the build differs from the plan above:
+
+- **The migration is `00005_debug_probes.sql`.** `00004` was taken on `main` by the runs table first.
+- **Kinds are snapshot and logpoint.** Record is left out until the first two have been used; it needs a ring buffer in the service.
+- **Expiry is not journaled.** Create, approve (refused ones too) and remove are, through a `SetAudit` hook that `cli/settings.go` points at the identity journal's exported `Service.Note`. An expiry happens inside the store with no caller, and the probe's row keeps its end time.
+- **The SDK posts its hits itself.** `sdk/go/probe` sends each hit as an OTLP log record straight to the receiver's `/v1/logs`, not through the service's OTel logger, so a service needs no OTel log pipeline to take probes. A hit carries the trace id when its `context.Context` has a span.
+- **The rewriter (step 6) is not built.** Sites are placed by hand with `agent.Site(file, line)`. So the gateway cannot yet refuse a probe on a line that has no site; such a probe goes live and takes no hits until it expires.
+- **ApproveProbe is denied on MCP** by name in `cli/settings.go`, besides needing a browser Origin, so an agent can ask for a probe but never approve one.
+
 ## Open risks
 
+- **No site table yet.** Until the rewriter reports each build's sites, the code view offers Add probe on any line of a Go file, and a probe on a line with no site never fires.
 - **Real overhead.** The overhead with a site at every statement has not been measured on real code. 0.4 ns a site in a tight benchmark says nothing about binary size, inlining budgets or I-cache. Measure it on ahto's own gateway built with the rewriter.
 - **Escape analysis.** A capture that takes the address of a local, or takes it as `any`, moves it to the heap even when the site is off (measured: 1 allocation a call). The rewriter must capture by value into typed slots only, and a test must check `-gcflags=-m` output.
 - **Trace ids.** A site has a trace id only when a `context.Context` is in scope. Hits without one carry none.
@@ -300,3 +312,7 @@ The smallest useful slice reuses the `src/debug` store and receiver. It needs no
 - The count past the last page is computed three ways. `findTraces` calls itself and discards a value, while `crashes` and `logs` use `st.count`.
 - RFC 0021 already lists the larger ones: the loopback checks (folded), pprof and the DuckDB profile, the shared migration set, the collector types, and `taskService`/`debugService`.
 - Probes add no new store. They reuse `debug.duckdb`, `addLogs`, `code.go` and the identity journal.
+- Found while building (2026-11-30):
+  - No second tab row was added: the Probes tab is one more entry in the existing `TabNav` in `parts.tsx`, which now scrolls sideways with the same `[scrollbar-width:none]` the other sideways rows use, and `tabClass` gained an `inScroller` flag rather than a copy.
+  - No second OTLP value converter was added: `jsonValue` in `src/debug/otlp.go` now keeps booleans and numbers typed at every depth, where before its leaves went through `text` and came out as strings.
+  - The probe limits live in Go (`src/debug/probes.go`) and again in `PROBE_LIMITS` in `ui/app/src/debug.ts`. They are kept in step by hand; `ListProbes` could answer them when a third place needs them.

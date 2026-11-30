@@ -76,6 +76,51 @@ service DebugService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/crashes/{id}"};
   }
+  // Asks a build of a service to capture what it holds at one line, the first few times
+  // the line runs, without pausing it. The probe starts pending: it does nothing until a
+  // person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
+  // one does. A snapshot captures the line's values; a logpoint writes message. Pass
+  // service, version, file (as the build reports code.file.path), line and kind.
+  // INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
+  // or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
+  // the build already has 2 probes pending or live.
+  rpc CreateProbe(CreateProbeRequest) returns (CreateProbeResponse) {
+    option (google.api.http) = {
+      post: "/v1/debug/probes"
+      body: "*"
+    };
+    option (ahto.base.v1.tool) = {destructive: false};
+  }
+  // Approves a pending probe, which makes it live: the service picks it up on its next
+  // poll. Only a person in the browser may approve; MCP clients never see this rpc and
+  // any other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;
+  // FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
+  // live probes.
+  rpc ApproveProbe(ApproveProbeRequest) returns (ApproveProbeResponse) {
+    option (google.api.http) = {
+      post: "/v1/debug/probes/{id}:approve"
+      body: "*"
+    };
+    option (ahto.base.v1.tool) = {destructive: false};
+  }
+  // Lists probes, newest first: pending and live ones, and the ended ones the store
+  // still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
+  // next_page_token reads on. A probe's hits are the log records ListLogs returns for
+  // its probe_id.
+  rpc ListProbes(ListProbesRequest) returns (ListProbesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/probes"};
+  }
+  // Ends a pending or live probe (state removed); the service drops it on its next
+  // poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
+  // probe returns it unchanged.
+  rpc RemoveProbe(RemoveProbeRequest) returns (RemoveProbeResponse) {
+    option (google.api.http) = {delete: "/v1/debug/probes/{id}"};
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+  }
 }
 
 // Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -272,6 +317,8 @@ message LogRecord {
   repeated Attribute attributes = 7;
   // The code that wrote it, from the code.* attributes. Unset when it has none.
   CodeRef code = 8;
+  // The probe whose hit this is (ahto.probe.id); empty for any other record.
+  string probe_id = 9;
 }
 
 // ListLogsRequest is the input of ListLogs.
@@ -290,6 +337,8 @@ message ListLogsRequest {
   int32 page_size = 6;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 7;
+  // Only the hits of this probe, from ListProbes or CreateProbe.
+  string probe_id = 8;
 }
 
 // ListLogsResponse is the output of ListLogs.
@@ -414,4 +463,108 @@ message GetCrashResponse {
   string trace_id = 4;
   // The text as received, cut at 64 KiB.
   string raw = 5;
+}
+
+// One line probe: what a build of a service is asked to capture at one line.
+message Probe {
+  // The probe's id (a ULID); hits carry it as ahto.probe.id.
+  string id = 1;
+  // The service.name of the build.
+  string service = 2;
+  // The service.version of the build.
+  string version = 3;
+  // The file as the build reports code.file.path.
+  string file = 4;
+  // The line, 1-based.
+  int32 line = 5;
+  // snapshot or logpoint.
+  string kind = 6;
+  // A logpoint's text; empty for a snapshot.
+  string message = 7;
+  // pending, live, done (reached max_hits), expired or removed.
+  string state = 8;
+  // Who asked for it: the person, else "local".
+  string requested_by = 9;
+  // Who approved it; empty until approved.
+  string approved_by = 10;
+  // When it was asked for.
+  google.protobuf.Timestamp create_time = 11;
+  // Unset until approved.
+  google.protobuf.Timestamp approve_time = 12;
+  // When it became done, expired or removed; unset while pending or live.
+  google.protobuf.Timestamp end_time = 13;
+  // When it lapses, pending or live.
+  google.protobuf.Timestamp expire_time = 14;
+  // Hits received so far.
+  int32 hits = 15;
+  // It is done after this many hits.
+  int32 max_hits = 16;
+  // Where the line is in the lake, when the build maps to a repository.
+  CodeRef code = 17;
+}
+
+// CreateProbeRequest is the input of CreateProbe.
+message CreateProbeRequest {
+  // The service.name of the build, as ListTargets gives it.
+  string service = 1;
+  // The service.version of the build.
+  string version = 2;
+  // The file as the build reports code.file.path.
+  string file = 3;
+  // The line, 1-based.
+  int32 line = 4;
+  // snapshot or logpoint.
+  string kind = 5;
+  // A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+  string message = 6;
+}
+
+// CreateProbeResponse is the output of CreateProbe.
+message CreateProbeResponse {
+  // The new probe, pending.
+  Probe probe = 1;
+}
+
+// ApproveProbeRequest is the input of ApproveProbe.
+message ApproveProbeRequest {
+  // The id of a pending probe.
+  string id = 1;
+}
+
+// ApproveProbeResponse is the output of ApproveProbe.
+message ApproveProbeResponse {
+  // The probe, live.
+  Probe probe = 1;
+}
+
+// ListProbesRequest is the input of ListProbes.
+message ListProbesRequest {
+  // A service.name; empty is every service.
+  string service = 1;
+  // pending, live, done, expired or removed; empty is every state.
+  string state = 2;
+  // 0 is 50; at most 500.
+  int32 page_size = 3;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 4;
+}
+
+// ListProbesResponse is the output of ListProbes.
+message ListProbesResponse {
+  // One page of probes, newest first.
+  repeated Probe probes = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+// RemoveProbeRequest is the input of RemoveProbe.
+message RemoveProbeRequest {
+  // The probe's id.
+  string id = 1;
+}
+
+// RemoveProbeResponse is the output of RemoveProbe.
+message RemoveProbeResponse {
+  // The probe as it is now.
+  Probe probe = 1;
 }
