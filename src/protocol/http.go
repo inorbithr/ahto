@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/src/internal/loopback"
 	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -69,7 +70,7 @@ func (g *Gateway) Router() http.Handler {
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		local := loopbackHost(r.RemoteAddr) && loopbackHost(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		local := loopback.Addr(r.RemoteAddr) && loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
 		if !g.settings.AllowRemote && !local {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return

@@ -209,7 +209,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, err
 	}
 	return &identityv1.AcceptInviteResponse{
-		Person: &identityv1.Person{Id: person, State: identityv1.State_STATE_ACTIVE}, Session: s.sessionPB(n, true),
+		Person: s.personPB(person), Session: s.sessionPB(n, true),
 	}, nil
 }
 

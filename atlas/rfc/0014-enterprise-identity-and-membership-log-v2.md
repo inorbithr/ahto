@@ -2641,3 +2641,42 @@ The duplicate lists in c1, d1 and the review above, and the follow-up named in t
 - Tests in `src/internal/atomicfile`: replace and refuse (`TestWrite`, `TestWriteOnce`),
   the hidden name while writing and a second finish refused (`TestFile`), and two
   concurrent writers of one name, one of which wins whole (`TestWriteInConcurrent`).
+
+## Built: persons from the log (2026-11-30)
+
+Asked: the UI's sign-in, built against main at `4f685dc` with `authority.member` on, found
+that `GetPerson` and `ListPersons` answered unimplemented, and that `VerifySignIn`,
+`GetSession` and the redeem path returned a person with only its id: no display name, no
+owner flag, no grants and state unspecified, even for the node owner.
+
+Found: the service had no view of a person at all. It read grants from the snapshot per
+credential, and the audit index (`netIndex` in `src/identity/audit.go`) already read the log
+once, appending only new entries.
+
+Decided and built:
+
+- **One index.** `netIndex` now also keeps the persons (`src/identity/persons.go`). Its
+  `read` follows `apply` for `KindPerson`, `KindJoin`, `KindInvite`, `KindGrant`,
+  `KindUngrant` and `KindRevokePerson`, so a request reads only the entries appended since
+  the last one, never the whole log. A new head starts it over, as before.
+- **A person's fields.**
+  - `grants`: one per live grant, its id the hex hash of the entry that made it, role admin
+    or member, resource the glob (empty is network-wide). A join's grant is the join entry.
+  - `state`: active; revoked once a revoke names the person's admission; expired after the
+    admission's `expires`.
+  - `owner`: the first person the log admits, while they are live. That is the person the
+    network was founded with (the CLI's founding, `cli/p2p_members.go`, names them `owner`). It reads the same on
+    every node and needs no node key.
+  - `display_name`: the name in the person's `KindPerson` entry when it differs from the id.
+    Founding writes the id as the name and a join writes none, so today it is empty and a
+    client shows the id.
+  - `created_at`: the admission entry's time.
+- **Where it is used.** `VerifySignIn`, the redeem path, `GetSession` and `AcceptInvite`
+  answer with this person, or the bare id if the log does not name them.
+- **`ListPersons` and `GetPerson`.** Both need a session. An admin (admin network-wide on
+  the session's credential) lists everyone in admission order, revoked persons only with
+  `include_revoked`, paged by the one paging rule (50 by default, 200 at most). Anyone else
+  lists and reads only themselves. Another person's id is NotFound to a non-admin, so ids
+  cannot be probed.
+- **Test.** `TestPersons` covers the owner and grants on sign-in and on `GetSession`, admin
+  listing and paging with a revoked person, member visibility, NotFound and the empty id.

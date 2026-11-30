@@ -728,6 +728,83 @@ Later the same day, member dialing and the live run:
 - Next: the same run across two machines (a laptop and a separate test node on the
   demo host, on its own port and never the public demo service).
 
+### Chunk 3 review follow-up (2026-11-30)
+
+The review of the DHT pull request found six things. Each is fixed or answered here.
+
+1. **Starvation.** `dialMembers` walked the log in order and stopped after 16 tries, so with
+   more than 16 unreachable members the ones further down were never tried. Now
+   `pickMembers` chooses: members never tried first, then those whose wait has passed,
+   least recently tried first. Every member is tried within a bounded number of runs.
+   `TestPickMembers`: 40 failing members are all tried within 3 runs. Mutation: with the
+   ordering comparator returning 0, the test fails; it passes with the line restored.
+2. **Misleading log line.** Every success logged "member found through the DHT", also for
+   a member whose address the peerstore already held. `reachedMsg` now says "member
+   reached" for a known address and "member found through the DHT" only after a lookup.
+   It is unit-tested (`TestReachedMsg`), not asserted from the integration test's logs:
+   which side opens the connection is a race there, so a log assertion would be flaky.
+3. **Noise and load.** A server retried a client member, which has no address to dial, on
+   every 30 s tick and logged each failure. A member not reached now waits 30 s, doubling
+   after each further failure, up to 10 minutes (`dialTry`, `memberRetryMin`,
+   `memberRetryMax`). The first failure logs at Info with the next retry; repeats log at
+   Debug. A reached, revoked or expired member leaves `tried`, so it never outgrows the log.
+4. **Binary weight.** Measured on darwin/arm64 with the release flags of `scripts/build.sh`
+   (without the web UI): 148,037,170 bytes before the DHT, 150,701,698 after, +2,664,528
+   bytes (2.54 MiB, +1.8%). The module graph grew from 156 to 175 modules (+19): kad-dht,
+   kbucket, record, routing-helpers, go-cidranger, boxo, go-datastore, go-log/v2,
+   go-ipld-prime, refmt, go-keyspace, sha256-simd, gopacket, logr, stdr, gonum and three
+   OpenTelemetry modules (auto/sdk, log, metric). Accepted: discovery inside a network is
+   chunk 3 of this plan, and `dht: false` keeps the code path off.
+5. **Default on.** Kept on, because a member that knows only the bootstrap nodes otherwise
+   reaches nobody else. Now documented in `docs/configuration.md` and the setting's doc
+   comment: `dht: false` starts no DHT.
+6. **Lookup wait on every run.** `awaitRouting` ran before the first try even when every
+   member's address was known. It now runs only before the first member that needs a
+   lookup, at most once a run.
+
+The run took its candidates before waiting for the routing table, so it still dialed a
+member that had connected to it during the wait. Each member's connectedness is now
+checked again just before its try.
+
+**Flaky tests on main (2026-11-30).** Repeated runs under `-race` fail now and then, on main
+as with this change, so they are not caused by it. `TestMembers` 58 times: main failed 7,
+this change 5; `TestDHTFindsMembers` timed out on "c fetches the log" on main as well. Two
+causes, both older than the DHT dial loop:
+
+- *"b fetches the log"* (also "c fetches the log" in `TestDHTFindsMembers`). A node that
+  joins without a log asks for it only from the connectedness event of a connection it
+  dialed. In the failing runs that sync never ran and nothing was logged, and nothing
+  retries it, so the node stays without a log until its next new connection.
+- *"got in"*. A peer the gater refuses sees the close only after the QUIC handshake.
+  `connect` checks connectedness after identify, and sometimes checks before the close
+  arrives, so `Start` returns nil for a refused node (`TestMembers` "got in",
+  `TestPeerList` "a disabled peer got in").
+
+The connectedness re-check above does not fix the first. Both are left for their own change: `Start` syncing the log
+with each bootstrap peer it reached would give the joining node its log without the event
+and turn a refusal into an error.
+
+**Two-machine run (2026-11-30).** A bootstrap node on a separate host (its own process,
+ports and data directory, never the public demo service, removed after the run), reached
+from the laptop through a tunnel, and two nodes on the laptop, each with its own home and
+data directory: B a server listening on TCP, C a client with no listen address. C's only
+configured peer is the bootstrap node.
+
+- **Log sync.** C logged "membership log updated entries=4" with the bootstrap node's head
+  within a second of starting.
+- **Discovery.** C logged "member reached name=mac-b routing=1" within a second. C was never
+  given B's address: kad-dht's bootstrap walk asked the bootstrap node and filled C's
+  peerstore with B's address, so the dial loop found it known and made no lookup of its
+  own. The log line says so ("member reached", not "found through the DHT"), which is the
+  distinction finding 2 asked for. The explicit lookup path is covered by
+  `TestDHTFindsMembers`.
+- **Client.** B logged "member not reached name=mac-c error=routing: not found fails=1
+  retry=30s" once and was quiet after, as finding 3 intends: C has no address to dial.
+- **Backoff on a real network.** Started C first and B 10 s later. C's walk brought a stale
+  address for B, so the first try failed ("dial backoff", fails=1, retry 30 s). The next
+  due run reached B ("member reached", 59 s after the failure, inside one 30 s expire tick
+  of the wait).
+- **Control.** C with `dht: false` logged "node up dht=false" and reached no member in 25 s.
 ## Built: Start trades the log and reports a refusal (2026-11-30)
 
 Asked: fix the intermittent `src/p2p` test failures found while reviewing the private DHT.

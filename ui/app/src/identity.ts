@@ -1,0 +1,236 @@
+// Sign-in for the web UI (atlas/prd/0005, chunk 2): the gateway's IdentityService over REST
+// (proto/ahto/identity/v1/identity.proto). Written for ahto on 2026-11-30. The types are the REST JSON as the
+// gateway writes it (src/protocol/transcode/bind.go: proto field names, every field present, int64 as a
+// string, bytes as standard base64, a Timestamp as RFC 3339), the way debug.ts types the Debugger's reads.
+//
+// Identity is on only when the gateway is in a network and its authority (RFC 0014). Then every route but
+// /healthz answers 401 "sign in first" until the browser holds the `ahto_session` cookie, which the gateway
+// sets on a sign-in (HttpOnly, SameSite Strict): this file never sees it. With identity off, the routes
+// below answer 404 and the UI works as before. The helpers at the end are pure, so test/identity.test.ts
+// checks them on their own.
+import { ApiError, call, serverText, unserved } from "./api.ts";
+
+export type Session = {
+  id: string;
+  person_id: string;
+  credential_id: string;
+  created_at: string | null;
+  last_used_at: string | null;
+  idle_expires_at: string | null;
+  expires_at: string | null;
+  /** The network's profile asks for a fresh sign-in: every call but this one and sign-out is refused. */
+  needs_reauth: boolean;
+  /** This browser's session, in a list of them. */
+  current: boolean;
+  /** What signed in (the browser's user agent, or the CLI), as the gateway recorded it. */
+  client: string;
+};
+export type Grant = { id: string; principal_id: string; role: string; resource: string };
+export type Person = { id: string; display_name: string; owner: boolean; grants: Grant[]; state: string; created_at: string | null };
+export type SessionAnswer = { session: Session | null; person: Person | null };
+export type Challenge = { nonce: string; expires_at: string | null; network_fingerprint: string; rp_id: string; attestation_required: boolean };
+export type Sessions = { sessions: Session[]; next_page_token: string; total_size: string };
+export type AuthorityNode = { peer_id: string; leader: boolean; reachable: boolean };
+export type Authority = {
+  lease_state: string;
+  lease_expires_at: string | null;
+  last_verified_at: string | null;
+  serve_last_verified_until: string | null;
+  epoch: string;
+  nodes: AuthorityNode[];
+  outage: string;
+  certificate_superseded: boolean;
+};
+export type Credential = {
+  id: string;
+  person_id: string;
+  kind: string;
+  label: string;
+  key_type: string;
+  fingerprint: string;
+  state: string;
+  created_at: string | null;
+  last_used_at: string | null;
+};
+export type Credentials = { credentials: Credential[]; next_page_token: string; total_size: string };
+
+const post = <T>(path: string, body: unknown) =>
+  call<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
+
+export const getSession = (signal?: AbortSignal) => call<SessionAnswer>("/v1/identity/session", { signal });
+export const createChallenge = () => post<Challenge>("/v1/identity/signin/challenge", {});
+export const signInWithCode = (code: string) => post<SessionAnswer>("/v1/identity/signin", { one_time_code: code });
+export const signOut = () => post<Record<string, never>>("/v1/identity/signout", {});
+export const listSessions = (signal?: AbortSignal) => call<Sessions>("/v1/identity/sessions?page_size=50", { signal });
+export const revokeSession = (id: string) => post<Record<string, never>>("/v1/identity/sessions/revoke", { id });
+export const getAuthority = (signal?: AbortSignal) => call<Authority>("/v1/identity/authority", { signal });
+/** One person's device keys and passkeys (an admin with no person would get the whole network's). */
+export const listCredentials = (personId: string, signal?: AbortSignal) =>
+  call<Credentials>(`/v1/identity/credentials?${new URLSearchParams({ person_id: personId, page_size: "50" })}`, { signal });
+
+// ── Passkeys (WebAuthn) ─────────────────────────────────────────────────────
+// The gateway is the relying party: the challenge is the sign-in nonce, the relying party ID is the host the
+// page is on (`rp_id`, or the page's own host when the gateway gives none), and user verification is required.
+// The user handle is the person's id as UTF-8 (src/identity/webauthn.go), so a passkey made here signs in as
+// that person and nobody else. Browsers refuse an IP address as the relying party: use `localhost`.
+
+export const passkeysHere = () => typeof window !== "undefined" && !!window.PublicKeyCredential && !!navigator.credentials;
+/** Whether a page on this host can use passkeys: browsers take a host name as the relying party, never an IP
+ *  address (127.0.0.1 or [::1]), so `ahto ui`'s address needs `localhost` instead. */
+export const passkeyHost = (hostname: string) => !!hostname && !/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) && !hostname.includes(":") && !hostname.startsWith("[");
+
+/** Sign in, or sign in again, with a passkey this device or a phone holds. */
+export async function signInWithPasskey(): Promise<SessionAnswer> {
+  const ch = await createChallenge();
+  const got = (await navigator.credentials.get({
+    publicKey: { challenge: bytesOf(ch.nonce), rpId: rpOf(ch), userVerification: "required", allowCredentials: [], timeout: 120_000 },
+  })) as PublicKeyCredential | null;
+  if (!got) throw new Error("No passkey was chosen.");
+  const a = got.response as AuthenticatorAssertionResponse;
+  return post<SessionAnswer>("/v1/identity/signin", {
+    nonce: ch.nonce,
+    passkey: {
+      credential_id: b64url(new Uint8Array(got.rawId)),
+      client_data_json: b64(new Uint8Array(a.clientDataJSON)),
+      authenticator_data: b64(new Uint8Array(a.authenticatorData)),
+      signature: b64(new Uint8Array(a.signature)),
+      user_handle: a.userHandle ? b64(new Uint8Array(a.userHandle)) : "",
+    },
+  });
+}
+
+/** Make a passkey for the signed-in person and add it to their credentials. The gateway takes it only within
+ *  five minutes of a sign-in. */
+export async function addPasskey(person: Person, label: string): Promise<Credential> {
+  const ch = await createChallenge();
+  const made = (await navigator.credentials.create({
+    publicKey: {
+      challenge: bytesOf(ch.nonce),
+      rp: { id: rpOf(ch), name: "ahto" },
+      user: { id: new TextEncoder().encode(person.id), name: person.id, displayName: personName(person) },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -8 },
+        { type: "public-key", alg: -257 },
+      ],
+      authenticatorSelection: { userVerification: "required", residentKey: "required" },
+      attestation: ch.attestation_required ? "direct" : "none",
+      timeout: 120_000,
+    },
+  })) as PublicKeyCredential | null;
+  if (!made) throw new Error("No passkey was made.");
+  const r = made.response as AuthenticatorAttestationResponse;
+  const got = await post<{ credential: Credential }>("/v1/identity/credentials", {
+    nonce: ch.nonce,
+    credential: { label, passkey: { client_data_json: b64(new Uint8Array(r.clientDataJSON)), attestation_object: b64(new Uint8Array(r.attestationObject)) } },
+  });
+  return got.credential;
+}
+
+const rpOf = (ch: Challenge) => ch.rp_id || location.hostname;
+
+// ── Pure helpers ────────────────────────────────────────────────────────────
+
+/** Standard base64, the way protojson writes bytes. */
+export function b64(b: Uint8Array): string {
+  let s = "";
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s);
+}
+/** URL-safe base64 without padding: a WebAuthn credential id. */
+export const b64url = (b: Uint8Array) => b64(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** Bytes from either base64 alphabet, with or without padding. */
+export function bytesOf(s: string): Uint8Array<ArrayBuffer> {
+  const std = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(std + "=".repeat((4 - (std.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** The one-time code in the address `ahto ui` opens (`http://host/#CODE`): eight letters A–Z and digits 2–7. */
+export function codeFromHash(hash: string): string | null {
+  const m = /^#([A-Za-z2-7]{8})$/.exec(hash.trim());
+  return m ? m[1].toUpperCase() : null;
+}
+/** What a person types into the code field: spaces and dashes dropped, upper case, at most eight. */
+export const codeInput = (s: string) =>
+  s
+    .toUpperCase()
+    .replace(/[^A-Z2-7]/g, "")
+    .slice(0, 8);
+
+/** Where the UI stands with the gateway's identity service, from GetSession's answer or failure.
+ *  off: the gateway has no identity service (not in a network, or a public gateway): nothing changes.
+ *  signin: identity is on and this browser has no session.
+ *  in: signed in. error: the service answered something else; the UI says so and does not lock anyone out. */
+export type IdState = { kind: "off" } | { kind: "signin"; why: string } | { kind: "in"; session: Session; person: Person } | { kind: "error"; message: string };
+export function identityState(got: SessionAnswer | null, err: unknown): IdState {
+  if (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.code === "not_found" || err.code === "unimplemented")) return { kind: "off" };
+    if (unserved(err)) return { kind: "off" };
+    if (err instanceof ApiError && (err.status === 401 || err.code === "unauthenticated")) return { kind: "signin", why: "" };
+    return { kind: "error", message: serverText(err) };
+  }
+  if (!got?.session) return { kind: "signin", why: "" };
+  return { kind: "in", session: got.session, person: got.person ?? { id: got.session.person_id, display_name: "", owner: false, grants: [], state: "", created_at: null } };
+}
+
+/** A person's name: the display name, else their id. */
+export const personName = (p: Pick<Person, "id" | "display_name"> | null | undefined) => p?.display_name?.trim() || p?.id || "";
+
+/** The role to show: Owner, Admin or Member, from the person's grants. Nothing when the gateway gives none. */
+export function roleOf(p: Pick<Person, "owner" | "grants"> | null | undefined): string {
+  if (!p) return "";
+  if (p.owner) return "Owner";
+  const roles = new Set((p.grants ?? []).map((g) => g.role));
+  if (roles.has("ROLE_ADMIN")) return "Admin";
+  if (roles.has("ROLE_MEMBER")) return "Member";
+  return "";
+}
+
+/** The lease line: nothing when the node holds its lease, else what people should know. */
+export function leaseText(a: Pick<Authority, "lease_state" | "serve_last_verified_until"> | null | undefined, now = Date.now()): { tone: "warn" | "bad"; text: string } | null {
+  switch (a?.lease_state) {
+    case "LEASE_STATE_RECONNECTING":
+      return { tone: "warn", text: "Reconnecting to the network's authority. Calls to other nodes wait until it is back." };
+    case "LEASE_STATE_SERVING_LAST_VERIFIED": {
+      const until = a.serve_last_verified_until ? Date.parse(a.serve_last_verified_until) : NaN;
+      const left = Number.isFinite(until) && until > now ? ` for ${minutesText(until - now)}` : "";
+      return { tone: "warn", text: `The network's authority is unreachable. Members are checked against the last verified list${left}.` };
+    }
+    case "LEASE_STATE_OFF":
+      return { tone: "bad", text: "This node has no lease from the network's authority. Sign-ins and calls to other nodes are refused." };
+    default:
+      return null;
+  }
+}
+const minutesText = (ms: number) => {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+};
+
+/** A session's client as a short name: the browser and OS from a user agent, or the text as it is. */
+export function clientText(ua: string): string {
+  const s = ua.trim();
+  if (!s) return "Unknown client";
+  if (!/Mozilla\//.test(s)) return s.length > 40 ? `${s.slice(0, 39)}…` : s;
+  const browser = /Edg\//.test(s) ? "Edge" : /Firefox\//.test(s) ? "Firefox" : /Chrome\//.test(s) ? "Chrome" : /Safari\//.test(s) ? "Safari" : "Browser";
+  const os = /iPhone|iPad/.test(s) ? "iOS" : /Android/.test(s) ? "Android" : /Mac OS X/.test(s) ? "macOS" : /Windows/.test(s) ? "Windows" : /Linux/.test(s) ? "Linux" : "";
+  return os ? `${browser} on ${os}` : browser;
+}
+
+/** A sign-in failure as a person reads it: the gateway's own line, with the WebAuthn errors browsers throw. */
+export function signInError(e: unknown): string {
+  if (e instanceof DOMException) {
+    if (e.name === "NotAllowedError") return "The passkey request was cancelled or timed out.";
+    if (e.name === "InvalidStateError") return "This device already holds a passkey for you here.";
+    if (e.name === "SecurityError") return "Passkeys need a host name, not an IP address: open the page on localhost or its domain.";
+    if (e.name === "NotSupportedError") return "This browser or device cannot make that kind of passkey.";
+  }
+  const t = serverText(e);
+  if (/one-time code is not valid/i.test(t)) return "That code is not valid. Codes work once and for a few minutes: run ahto ui for a new one.";
+  if (/reauthenticate first|last five minutes/i.test(t)) return "Adding a passkey needs a recent sign-in. Sign out and in again, then add it.";
+  if (/bound already/i.test(t)) return "That passkey is already added.";
+  return t;
+}

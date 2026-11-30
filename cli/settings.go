@@ -6,6 +6,9 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -13,6 +16,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/logger"
@@ -56,7 +60,14 @@ type Settings struct {
 	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
 	// `ahto serve` opens its file.
 	Tasks task.Settings `yaml:"tasks"`
+
+	// Debug is the debugger's store of telemetry and crashes; see package debug and
+	// atlas/rfc/0021. Only `ahto serve` opens its file.
+	Debug debug.Settings `yaml:"debug"`
 }
+
+// PublicMode reports public mode, for what runs before the gateway is built (startPerf).
+func (s *Settings) PublicMode() bool { return s.Public }
 
 // SetDefaults fills the settings env starts from.
 func (s *Settings) SetDefaults(env config.Environment) {
@@ -66,11 +77,12 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.P2P.SetDefaults()
 	s.Agents.SetDefaults()
 	s.Tasks.SetDefaults()
+	s.Debug.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate())
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -108,10 +120,22 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	}
 	ts, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
+	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
+	if err != nil {
+		closeTasks()
+		closeBack()
+		return nil, nil, nil, err
+	}
+	// The debugger has no sign-in: a public gateway, or one remote clients reach, leaves
+	// its rpcs out of the catalog (base.Info lists them in denied_rpcs), and the service
+	// refuses them as well in case a policy lets them back in.
+	if cfg.Public || cfg.Protocol.AllowRemote {
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
+	}
 	closeSources := closeBack
-	closeBack = func() { closeSources(); closeTasks() }
-	local := make([]protocol.Local, 0, 7)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local, ts.Local} {
+	closeBack = func() { closeDebug(); closeSources(); closeTasks() }
+	local := make([]protocol.Local, 0, 8)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -161,6 +185,104 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Se
 		return task.NewServer(nil, err), func() {}
 	}
 	return task.NewServer(st, nil), func() { _ = st.Close() }
+}
+
+// debugService is the debugger (package debug). Like the task service only `ahto serve`
+// opens its store. A store that does not open (another process holds the file) serves
+// it closed, each call answering UNAVAILABLE with the reason, and the next call tries to
+// open it again, so a freed file heals without a restart. A serve on a port also takes
+// OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
+// protocol.allow_remote) and prunes the store to its retention every hour.
+func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
+	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
+		// Closed: with public mode or allow_remote every call is refused, so the store is
+		// not even opened, and a receiver asked for by name is an error.
+		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
+			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
+		}
+		srv := debug.NewServer(nil, nil, nil)
+		srv.SetPublic(cfg.Public)
+		srv.AllowRemote(cfg.Protocol.AllowRemote)
+		return srv, func() {}, nil
+	}
+	var (
+		mu       sync.Mutex
+		closed   bool
+		stops    []func()
+		stopping = errors.New("the gateway is stopping")
+	)
+	stop := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closed = true
+		for _, f := range stops {
+			f()
+		}
+		stops = nil
+	}
+	// run starts what an open store needs, the hourly prune and the OTLP receiver, and
+	// answers the receiver's address ("" when it is off).
+	run := func(srv *debug.Server, st *debug.Store) (string, error) {
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			_ = st.Close()
+			return "", stopping
+		}
+		ictx, cancel := context.WithCancel(ctx)
+		stops = append(stops, func() { cancel(); _ = st.Close() })
+		mu.Unlock()
+		go st.PruneEvery(ictx, time.Hour)
+		addr, err := otlpListen(ictx, cmd, st)
+		if addr != "" {
+			srv.SetIngest(addr)
+			log.Info().Str("addr", "http://"+addr+"/v1/traces").Msg("OTLP/HTTP receiver listening")
+		}
+		return addr, err
+	}
+	st, err := debug.Open(ctx, cfg.Debug)
+	if err != nil {
+		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
+		srv := debug.NewServer(nil, err, src)
+		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
+			st, err := debug.Open(rctx, cfg.Debug)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := run(srv, st); err != nil {
+				if errors.Is(err, stopping) {
+					return nil, err
+				}
+				log.Warn().Err(err).Msg("the OTLP/HTTP receiver is off")
+			}
+			log.Info().Str("path", cfg.Debug.Path).Msg("the debug store is open")
+			return st, nil
+		})
+		return srv, stop, nil
+	}
+	srv := debug.NewServer(st, nil, src)
+	if _, err := run(srv, st); err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return srv, stop, nil
+}
+
+// otlpListen starts the OTLP/HTTP receiver --otlp-listen asks for and answers its
+// address, or "" when it is off ("" or "off", or --stdio). The default port may be another
+// collector's: then the gateway runs without ingest and says so; an address asked for by
+// name that does not bind is an error.
+func otlpListen(ctx context.Context, cmd *ucli.Command, st *debug.Store) (string, error) {
+	addr := cmd.String("otlp-listen")
+	if addr == "" || addr == "off" || cmd.Bool("stdio") {
+		return "", nil
+	}
+	bound, err := st.Listen(ctx, addr)
+	if err != nil && !cmd.IsSet("otlp-listen") {
+		log.Warn().Err(err).Msg("the OTLP/HTTP receiver is off")
+		return "", nil
+	}
+	return bound, err
 }
 
 // taskOptions are what the node gives its task store: with p2p on and its key there, ops
@@ -289,6 +411,7 @@ func ServeCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
 			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
+			&ucli.StringFlag{Name: "otlp-listen", Value: debug.DefaultListen, Sources: ucli.EnvVars(EnvPrefix + "OTLP_LISTEN"), Usage: "loopback host:port that takes OpenTelemetry traces and logs over OTLP/HTTP for the debugger (/v1/traces, /v1/logs); \"off\" turns it off. Never in public mode or with protocol.allow_remote"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Bool("stdio") {

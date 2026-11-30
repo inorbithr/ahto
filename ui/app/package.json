@@ -24,7 +24,7 @@
     "@inorbithr/ui": "github:inorbithr/sdk#92464e85&path:/ui",
     "@lezer/highlight": "1.2.5",
     "@xyflow/react": "13.0.2",
-    "lucide-react": "1.77.0",
+    "lucide-react": "1.78.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

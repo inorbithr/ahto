@@ -42,6 +42,7 @@ type proc struct {
 	dir     string // empty: a new empty folder, removed after the run
 	stdin   string
 	timeout time.Duration
+	done    func() // when not nil, called once when the run ends or fails to start
 }
 
 const (
@@ -52,13 +53,18 @@ const (
 
 // runProcess starts the CLI and streams the events its parser makes.
 func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
-	dir, cleanup := p.dir, func() {}
+	done := p.done
+	if done == nil {
+		done = func() {}
+	}
+	dir, cleanup := p.dir, done
 	if dir == "" {
 		d, err := os.MkdirTemp("", "ahto-agent-*")
 		if err != nil {
+			done()
 			return nil, err
 		}
-		dir, cleanup = d, func() { _ = os.RemoveAll(d) }
+		dir, cleanup = d, func() { _ = os.RemoveAll(d); done() }
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	if p.timeout > 0 {

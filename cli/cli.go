@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -236,7 +237,8 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			},
 		})
 		ctx = config.WithContext(config.WithContext(ctx, base), cfg)
-		return startPerf(ctx, cmd)
+		p, ok := any(&cfg).(interface{ PublicMode() bool })
+		return startPerf(ctx, cmd, ok && p.PublicMode())
 	}
 }
 
@@ -245,11 +247,16 @@ func Before[T any](o Options) ucli.BeforeFunc {
 const perfKey = "ahto.perf"
 
 // startPerf starts the perf session --profile and --pprof-listen ask for. It runs last
-// in Before, so nothing after it can fail and leave the session running.
-func startPerf(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
+// in Before, so nothing after it can fail and leave the session running. In public mode
+// --pprof-listen is refused: pprof has no sign-in, and a public gateway is reached by
+// people other than the owner.
+func startPerf(ctx context.Context, cmd *ucli.Command, public bool) (context.Context, error) {
 	root := cmd.Root()
 	o := perf.Parse(root.String("profile"), root.ErrWriter)
 	o.Listen = root.String("pprof-listen")
+	if public && o.Listen != "" {
+		return ctx, errors.New("--pprof-listen is off in public mode: pprof has no sign-in")
+	}
 	ctx, s, err := perf.Start(ctx, o)
 	if err != nil {
 		return ctx, err

@@ -104,7 +104,7 @@ are three transports:
 
 | Name | Transport | Subscription | Key |
 |---|---|---|---|
-| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` | `--bare` with `ANTHROPIC_API_KEY` set |
+| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` | `--bare`; the key stays in ahto: a credential proxy on 127.0.0.1 (`src/egress`, RFC 0022) adds it, and the CLI gets `ANTHROPIC_BASE_URL` and a placeholder key |
 | `codex` | Process: `codex exec --json --skip-git-repo-check --ephemeral` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CODEX_HOME` | `CODEX_API_KEY` set |
 | `grok` | Chat at `https://api.x.ai/v1` | not offered: there is no Grok CLI here | `api_key` |
 | `mistral` | Chat at `https://api.mistral.ai/v1` | not offered | `api_key` |
@@ -250,3 +250,6 @@ service, live checks.
 - 2026-11-30: the CLI environment changed from a deny list to an allow list ("Process" above).
   A test sets a cloud secret and a forge token in ahto's environment and checks that neither
   reaches a Claude, Codex or MCP server process, unless an MCP server's config names it.
+- 2026-11-30: in API key mode the Claude key no longer enters the CLI's environment. Each run
+  starts a credential proxy on 127.0.0.1 that sets the real key on the way to the API; the CLI
+  holds a placeholder (RFC 0022).

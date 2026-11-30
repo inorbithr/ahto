@@ -175,3 +175,23 @@ func TestSettingsReadOnlyWhenPublic(t *testing.T) {
 		t.Errorf("public gateway wrote %s: %v", saved, err)
 	}
 }
+
+// A public gateway serves neither pprof nor the OTLP receiver: neither has a sign-in
+// (atlas/rfc/0021).
+func TestPublicRefusesUnsignedListeners(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	path := filepath.Join(t.TempDir(), "ahto.yaml")
+	dir := t.TempDir()
+	body := "public: true\nlake:\n  dir: " + filepath.Join(dir, "lake") + "\ntasks:\n  path: " + filepath.Join(dir, "tasks.duckdb") + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run(t, "--config", path, "--pprof-listen", "127.0.0.1:0", "config"); err == nil || !strings.Contains(err.Error(), "pprof") {
+		t.Errorf("public --pprof-listen: %v", err)
+	}
+	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--otlp-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "otlp-listen") {
+		t.Errorf("public --otlp-listen: %v", err)
+	}
+}

@@ -32,7 +32,7 @@ func (s *Service) GetSession(ctx context.Context, _ *identityv1.GetSessionReques
 	if err != nil {
 		return nil, err
 	}
-	return &identityv1.GetSessionResponse{Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: cur.person}}, nil
+	return &identityv1.GetSessionResponse{Session: s.sessionPB(cur, true), Person: s.personPB(cur.person)}, nil
 }
 
 // ListSessions is a person's sessions, newest first: the caller's own for an empty

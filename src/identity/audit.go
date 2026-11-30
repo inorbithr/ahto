@@ -112,6 +112,10 @@ type netIndex struct {
 	head   [sha256.Size]byte // the log's head after them
 	rows   []auditRow
 	people map[string]string // credential key to person id
+
+	persons map[string]*personRow    // person id to what the log says of them (persons.go)
+	invites map[[32]byte]p2p.RoleSet // invite entry hash to the roles a join through it gets
+	owner   string                   // the first person the log admits
 }
 
 // update reads the entries appended to log since the last call and returns every row.
@@ -119,11 +123,19 @@ type netIndex struct {
 func (x *netIndex) update(log *p2p.LogV2) []auditRow {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.read(log)
+	return x.rows[:len(x.rows):len(x.rows)]
+}
+
+// read takes in the entries appended to log since the last read. The caller holds mu.
+func (x *netIndex) read(log *p2p.LogV2) {
 	if h, ok := log.HeadAt(x.n); !ok || h != x.head || x.people == nil {
 		x.n, x.head, x.rows, x.people = 0, [sha256.Size]byte{}, nil, map[string]string{}
+		x.persons, x.invites, x.owner = map[string]*personRow{}, map[[32]byte]p2p.RoleSet{}, ""
 	}
 	for _, raw := range log.Since(x.n) {
-		x.n, x.head = x.n+1, sha256.Sum256(raw)
+		h := sha256.Sum256(raw)
+		x.n, x.head = x.n+1, h
 		e, err := p2p.ParseV2(raw)
 		if err != nil {
 			continue
@@ -134,6 +146,7 @@ func (x *netIndex) update(log *p2p.LogV2) []auditRow {
 		case p2p.KindJoin:
 			x.people[string(e.F[2])] = string(e.F[1])
 		}
+		x.track(e, x.n, h)
 		action, _ := audited(e)
 		t := int64(e.Time) //nolint:gosec // unix seconds of a verified entry
 		if k := len(x.rows); k > 0 {
@@ -141,7 +154,6 @@ func (x *netIndex) update(log *p2p.LogV2) []auditRow {
 		}
 		x.rows = append(x.rows, auditRow{t: t, seq: x.n, action: action, person: x.people[string(actor(e))], raw: raw})
 	}
-	return x.rows[:len(x.rows):len(x.rows)]
 }
 
 // actor is the key that made an entry: the one it names, else its signer.

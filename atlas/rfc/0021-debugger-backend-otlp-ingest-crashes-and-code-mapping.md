@@ -1,0 +1,189 @@
+---
+kind: rfc
+number: 21
+title: "Debugger backend: OTLP ingest, crashes and code mapping"
+status: accepted
+date: 2026-11-30
+public: false
+summary: "Chunk 1 of the Debugger (PRD 0005): a DebugService (targets, traces, logs, crashes) on REST, gRPC and MCP; an OTLP/HTTP receiver on a loopback port, 4318 by default, that is off in public mode and with allow_remote; a DuckDB store beside the lake with a 7-day retention; Go panic parsing and grouping by stack and build; and mapping of every build and code location to a commit and file of the lake. A public gateway, or one with allow_remote, refuses every debug call."
+---
+
+## Problem
+
+PRD 0005 asks for a Debugger that reads what running services send, joins it to the code at
+the build that ran, and never pauses or runs anything. Study 0028 compared the ways to get
+that telemetry in (OpenTelemetry, Prometheus, probes) and recommended OpenTelemetry over
+OTLP/HTTP first, with Go panics as plain text beside it.
+
+What was asked for chunk 1 (2026-11-30):
+
+- A `DebugService` with `ListTargets`, `FindTraces`, `GetTrace`, `ListLogs`, `ReportCrash`,
+  `ListCrashes` and `GetCrash`, reaching REST, gRPC and MCP (`debug_*` tools) through the
+  existing gateway, for the Debugger page the UI work builds at the same time.
+- An OTLP/HTTP receiver for traces and logs, protobuf and JSON, on loopback only and never in
+  public mode.
+- A store outside the lake with a retention, on the DuckDB adapter.
+- Code mapping: a build's `service.version` or `vcs.revision` to a lake commit, the `code.*`
+  attributes to a code reference, panic frames to files by path suffix.
+- Crashes: Go panic text parsed and grouped by stack and build; OTel exception events with
+  `exception.stacktrace` taken too.
+- A public gateway, or one with `protocol.allow_remote`, refuses every debug call.
+
+## What was found (2026-11-30)
+
+- **Gateway.** Services reach every surface by being one `protocol.Local` in `cli/settings.go`
+  `gateway()`, and the policy's `rpcs.deny` globs (`src/protocol/config.go`) refuse calls by
+  short name. `base.GetInfo` lists what is denied as `denied_rpcs`. The task service
+  (`cli/settings.go` `taskService`, RFC 0020) already opens a DuckDB store only for
+  `ahto serve` and serves a closed server answering UNAVAILABLE otherwise.
+- **DuckDB.** `src/adapters/duckdb` opens files and runs the goose set in `migrations/duckdb`
+  for every DuckDB file. A new table set is one more numbered migration.
+- **Loopback checks.** Three copies of "is this address loopback" existed: in
+  `src/base/base.go`, `src/perf/perf.go` and `src/protocol/http.go`/`config.go`.
+- **pprof.** `startPerf` in `cli/cli.go` served `--pprof-listen` without checking public mode.
+- **OTLP protos.** `go.opentelemetry.io/proto/otlp` (v1.11.1, the latest on the proxy) has
+  `TracesData` and `LogsData`, which carry the same fields as the collector's
+  `Export*ServiceRequest`. The collector packages pull grpc-gateway in; the data packages
+  do not.
+- **Lake.** The source service answers `Resolve` (a revision to a commit) and `FindFiles`
+  (files by name at a commit), which is all the mapping needs.
+
+## Proposal (built)
+
+```mermaid
+flowchart LR
+  svc[Running service] -->|OTLP HTTP traces and logs| rx[Receiver on loopback 4318]
+  ops[Person or agent] -->|ReportCrash panic text| api[DebugService]
+  rx --> st[(debug.duckdb)]
+  api --> st
+  st --> map[Mapper]
+  map -->|Resolve and FindFiles| lake[Source service over the lake]
+  api -->|REST gRPC MCP| ui[Debugger page and debug tools]
+```
+
+### Service and surfaces
+
+`proto/ahto/debug/v1/debug.proto` defines `DebugService`. REST routes are
+`GET /v1/debug/targets`, `/traces`, `/traces/{trace_id}`, `/logs`, `/crashes`,
+`/crashes/{id}` and `POST /v1/debug/crashes`, with snake_case JSON. Lists page with
+`page_size` and `page_token` and answer `next_page_token`. `ListLogs.min_severity` is a name
+(`TRACE` to `FATAL`). The MCP tools are `debug_find_traces`, `debug_get_crash`,
+`debug_get_trace`, `debug_list_crashes`, `debug_list_logs`, `debug_list_targets` and
+`debug_report_crash`. `ListTargets` also says whether ingest is on, where, and the retention,
+so the page can tell a person how to send data.
+
+### Receiver
+
+`src/debug/otlp.go` serves `POST /v1/traces` and `POST /v1/logs` on `--otlp-listen`
+(`AHTO_OTLP_LISTEN`), default the OTLP/HTTP port 4318 on loopback, `off` to turn it off. It
+takes `application/x-protobuf` and `application/json`, gzip or not, up to 8 MiB, and answers
+an empty success as OTLP asks. A non-loopback address is refused at start. In public mode or
+with `allow_remote`, an explicit `--otlp-listen` is an error and the default stays off: the
+receiver has no sign-in. If the default port is taken, `ahto serve` logs a warning and goes
+on without it; an explicit address that does not bind is an error.
+
+### Store
+
+`src/debug/store.go` keeps `debug_spans`, `debug_logs`, `debug_builds` and `debug_crashes`
+(`migrations/duckdb/00003_debug.sql`) in `debug/debug.duckdb` in ahto's data folder
+(`debug.path`), beside the lake and not in it: telemetry is not history. `debug.retention_days`
+is 7 by default (1 to 90); `ahto serve` prunes every hour by received time. Only `ahto serve`
+opens the file, so other commands never contend with it; one that fails to open serves the
+service closed with the reason.
+
+### Code mapping
+
+`src/debug/code.go`. A build is (service, version). Its revisions are tried in order:
+`vcs.revision`, the `+<rev>` or 12-hex suffix of a Go pseudo-version, then `service.version`
+as sent. Each is resolved against the lake's repositories, the ones whose name matches the
+service first. A build that maps to nothing is tried again after a minute, since the lake may
+crawl the commit later. A file a service names (absolute build path or module relative) maps
+to the file of that commit sharing the most trailing path elements, at least two (a relative
+name may also be the file's whole path); a tie maps to nothing so a frame never points at the
+wrong file. Go's own frames and dependencies never map: a file under a GOROOT
+(`.../go/src/<std package>`, `libexec/src/`) or the module cache (`/pkg/mod/`), or a function
+whose package path starts without a dot (`net/http.(*conn).serve`). Before this rule, a
+`net/http/server.go` frame from a live crash mapped to the module's `src/protocol/server.go`
+by base name alone (found on the dev gateway on 2026-11-30, fixed the same day). `code.filepath`/`code.file.path`,
+`code.lineno`/`code.line.number` and `code.function`/`code.function.name` (old and new
+semantic conventions) become a `CodeRef`.
+
+### Crashes
+
+`src/debug/crash.go` parses Go panic text: the panic value, each goroutine with its state and
+wait, and frames with file, line and offset. A crash group is keyed by service, version and
+the functions of the panicking goroutine's stack, so the same panic in another build is a new
+group and a repeat raises the count. An OTel span event `exception` with
+`exception.stacktrace` holding a Go stack is parsed the same way and joins the group a report
+of the same stack made (`source` says `report` or `otel`). `Target.crashes` counts groups.
+
+### Policy
+
+With `public` or `protocol.allow_remote`, `gateway()` appends `debug.*` to the deny globs, so
+every call is refused on every surface and `denied_rpcs` lists the seven methods; the store
+is not opened at all. `startPerf` now refuses `--pprof-listen` in public mode for the same
+reason (no sign-in).
+
+## Alternatives considered
+
+- **The collector's `Export*ServiceRequest` types.** Same wire format as `TracesData` and
+  `LogsData`, but the packages need grpc-gateway. The data types decode the same bodies.
+- **OTLP over gRPC on 4317.** One more listener and the HTTP form is what browser and most
+  SDK exporters send by default; gRPC can come later on the same store.
+- **Telemetry in the lake.** The lake is git history, crawled and immutable. Telemetry is
+  short-lived, high-volume and pruned; a separate file keeps the lake's guarantees.
+- **A separate DuckDB migration set for the debug store.** The shared set already makes the
+  task tables in every DuckDB file; one set keeps one numbering. The cost is empty debug
+  tables in other DuckDB files.
+
+## Trade-offs
+
+- No sign-in yet (that is chunk 2 of PRD 0005): the debugger is local only, so a public demo
+  shows no Debugger data.
+- Mapping by trailing path elements can miss a file that was renamed between the build and the
+  lake's commit; the frame then keeps the path as sent.
+- Grouping includes the version, so a panic that survives a release shows as a new group per
+  build. That keeps "which builds crash" exact at the cost of a longer list.
+
+## Duplicates found and what was done
+
+1. Three loopback checks: folded into `src/internal/loopback` and used by base, perf,
+   protocol and the receiver.
+2. pprof and the DuckDB query profile both profile the process; left as they are (different
+   audiences), noted for a later unification.
+3. The shared `migrations/duckdb` set makes task and debug tables in every DuckDB file; kept
+   (see Alternatives).
+4. The OTLP collector request types duplicate `TracesData` and `LogsData`; only the data types
+   are used.
+5. `taskService` and `debugService` in `cli/settings.go` repeat the "open only for serve,
+   else a closed server" pattern; a shared helper fits when a third store comes.
+
+## Proof (2026-11-30)
+
+- Tests: `go test -race -count=1 -tags=duckdb_arrow` over `src/debug`, `cli`, `src/perf`,
+  `src/protocol/...`, `src/base`, `src/task`, `src/adapters/...` pass. `src/debug` covers panic
+  parsing, revisions and suffix mapping, ingest of OTLP JSON and protobuf, the receiver
+  refusing non-loopback, the policy deny in public and `allow_remote` mode, and REST. `cli`
+  covers the new migration, the `debug_*` tool names, and public mode refusing
+  `--pprof-listen` and `--otlp-listen`. `mise run lint`: 0 issues.
+- End to end against a dev gateway started with `serve --otlp-listen` on loopback port 4318:
+  an OTLP JSON trace posted to `/v1/traces` answered 200 and read back from
+  `GET /v1/debug/traces` and `/v1/debug/traces/{trace_id}` with its `code.*` reference; a Go
+  panic posted to `POST /v1/debug/crashes` answered 200 with its parsed top frame and read
+  back from `/v1/debug/crashes`. A build stamped with a lake commit mapped to that repository
+  and commit, and a CI build path of `src/source/service.go` mapped to that file in the lake, while the
+  same crash's `net/http/server.go` and `runtime/netpoll.go` frames stayed unmapped.
+
+## Open questions
+
+- Sign-in for remote senders and readers (PRD 0005 chunk 2), after which the receiver and the
+  service can open beyond loopback.
+- OTLP metrics and gRPC ingest.
+
+## Decision
+
+Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
+
+## Status log
+
+- 2026-11-30: opened with `iohr atlas new`; chunk 1 built, tested and proven end to end.

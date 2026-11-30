@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";
 import { App } from "./app.tsx";
 import { NotificationsProvider } from "./notifications.tsx";
+import { IdentityGate } from "./views/signin.tsx";
 import "./styles.css";
 // index.html set the first theme; theme.ts follows the system when it switches, unless a theme was picked.
 import "./theme.ts";
@@ -49,9 +50,11 @@ window.addEventListener("vite:preloadError", (e) => {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <NotificationsProvider>
-      <Root />
-    </NotificationsProvider>
+    <IdentityGate>
+      <NotificationsProvider>
+        <Root />
+      </NotificationsProvider>
+    </IdentityGate>
     <ContextMenuHost />
   </StrictMode>,
 );
