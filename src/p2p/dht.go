@@ -16,7 +16,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/routing"
 )
 
-// maxMemberDials bounds how many log-listed members one dialMembers run looks up.
+// maxMemberDials bounds how many log-listed members one dialMembers run dials. A member
+// skipped without a dial (no peer to ask for its address) does not count.
 const maxMemberDials = 16
 
 // DHTPrefix is the protocol prefix of the network's private DHT. Peers of another network
@@ -159,12 +160,12 @@ func (t dialTry) failed(now time.Time) dialTry {
 	return t
 }
 
-// pickMembers chooses up to limit of cands to dial now: members never tried first, then
+// pickMembers orders the cands to dial now: members never tried first, then
 // those whose wait has passed, least recently tried first. A run therefore never starts
 // with the same failing members, and every member is tried within a bounded number of
 // runs however many fail. It drops from tried every member that is no longer a candidate
 // (reached, revoked or expired), so tried never outgrows the log.
-func pickMembers(cands []Member, tried map[peer.ID]dialTry, now time.Time, limit int) []Member {
+func pickMembers(cands []Member, tried map[peer.ID]dialTry, now time.Time) []Member {
 	in := make(map[peer.ID]struct{}, len(cands))
 	var due []Member
 	for _, m := range cands {
@@ -175,7 +176,7 @@ func pickMembers(cands []Member, tried map[peer.ID]dialTry, now time.Time, limit
 	}
 	maps.DeleteFunc(tried, func(id peer.ID, _ dialTry) bool { _, ok := in[id]; return !ok })
 	slices.SortStableFunc(due, func(a, b Member) int { return tried[a.ID].last.Compare(tried[b.ID].last) })
-	return due[:min(len(due), limit)]
+	return due
 }
 
 // dialMembers connects to the live members of the log this node is not yet connected to,
@@ -196,8 +197,9 @@ func (nd *Node) dialMembers(ctx context.Context) {
 		nd.tried = make(map[peer.ID]dialTry)
 	}
 	routable := 0 // 0 not asked yet, 1 the table holds a peer, -1 it stayed empty
-	for _, m := range pickMembers(cands, nd.tried, now, maxMemberDials) {
-		if ctx.Err() != nil {
+	dials := 0
+	for _, m := range pickMembers(cands, nd.tried, now) {
+		if dials == maxMemberDials || ctx.Err() != nil {
 			return
 		}
 		if nd.h.Network().Connectedness(m.ID) == network.Connected {
@@ -216,6 +218,7 @@ func (nd *Node) dialMembers(ctx context.Context) {
 				continue // nobody to ask yet; the next run tries again, with no backoff
 			}
 		}
+		dials++
 		dctx, cancel := context.WithTimeout(ctx, DialTimeout)
 		err := nd.connect(dctx, peer.AddrInfo{ID: m.ID})
 		cancel()
@@ -238,7 +241,8 @@ func (nd *Node) dialMembers(ctx context.Context) {
 }
 
 // reachedMsg is the log line for a member reached: known says the peerstore held an
-// address for it, so no DHT lookup was made.
+// address for it, so the dial needed no DHT lookup first. When every known address fails,
+// the routed host looks the member up and dials what it finds; that line says "reached".
 func reachedMsg(known bool) string {
 	if known {
 		return "p2p: member reached"
@@ -248,13 +252,17 @@ func reachedMsg(known bool) string {
 
 // awaitRouting waits, up to DialTimeout, for the DHT to hold a peer to ask. kad-dht adds a
 // bootstrap peer to its table only after identify, so a lookup right after the connect
-// would find nobody to ask. It reports whether the table holds a peer.
+// would find nobody to ask. It reports whether the table holds a peer. A node with no
+// connection does not wait: the table fills only from connections.
 func (nd *Node) awaitRouting(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	t := time.NewTicker(50 * time.Millisecond)
 	defer t.Stop()
 	for nd.RoutingTableSize() == 0 {
+		if len(nd.h.Network().Peers()) == 0 {
+			return false
+		}
 		select {
 		case <-ctx.Done():
 			return false

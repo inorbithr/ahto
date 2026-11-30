@@ -853,6 +853,56 @@ alone passed 3 runs of 15 tries on both transports, but the same 30-run comparis
 want a refusal" on quic-v1. The refusal race needs the parallel load of the other tests
 to show; the restored check passes all 30 runs.
 
+## Built: dial budget and the stale-address retry (2026-11-30)
+
+Asked: two review notes left open by the private DHT follow-up. A member skipped because
+nobody could be asked for its address used one of the 16 member dials of a run, and a dial
+to a stale peerstore address should get one DHT lookup before the member counts as not
+reached.
+
+Found:
+
+- **The budget counted skips.** `pickMembers` cut its list at `maxMemberDials` before the
+  loop knew which members it would dial. With more than 16 members whose address is unknown
+  and an empty routing table (a node that reaches no peer yet), those members filled the run
+  and a member listed after them with a known address was not dialed.
+- **The routing wait ran with no connection.** `awaitRouting` waited up to `DialTimeout`
+  for a routing table that fills only from connections, also when the host had none.
+- **The stale-address retry already exists.** The node's host is a routed host
+  (`libp2p.Routing` wraps it with `routed.Wrap`). `RoutedHost.Connect` in go-libp2p v0.52.0
+  (`p2p/host/routed/routed.go`, lines 111-140) dials the peerstore's addresses, and when
+  that dial fails it calls `FindPeer` and redials once if the lookup returns an address it
+  did not try. A second retry in our dial loop would duplicate it, so none was added.
+
+Built, in `src/p2p/dht.go`:
+
+- `pickMembers` returns every due member in its fair order; `dialMembers` counts a dial only
+  when it starts one, and stops at `maxMemberDials` dials. A member skipped because the
+  routing table stayed empty, or already connected, does not count.
+- `awaitRouting` returns false at once when the host has no connection.
+- `reachedMsg` says that the "member reached" line also covers a member found by the routed
+  host's lookup after its known addresses failed.
+
+Tests:
+
+- `TestDialBudgetSkipsUnroutable`: 20 members with no address and no peer to ask, sorted
+  before a reachable server; one run must reach the server.
+- `TestDHTFindsMembers` gains a stale-address case: B is dropped, its addresses cleared and
+  replaced with a dead one, and C must reach B again through the DHT. This guards the routed
+  host's retry; it is go-libp2p behaviour, so there is no mutation of our code for it. The
+  first version waited to see C drop B and then reloaded the log; in 10 runs under `-race`
+  one timed out on the drop, because B's own dial loop still held C's address and
+  reconnected first. The case now clears the address on both sides, calls `connect` itself,
+  and starts over if anything reconnects the two before it dials. `go test -race -count=10
+  ./src/p2p/` then passed with no failure (darwin/arm64, Go 1.27.4).
+
+Mutations, each caught by `TestDialBudgetSkipsUnroutable`:
+
+| Mutation | Result |
+|---|---|
+| `dials++` before the known-address check (skips count again) | times out, 2 of 2 runs |
+| no-connection return removed from `awaitRouting` | times out, 1 of 1 run (the wait is 15 s, the check 10 s) |
+
 ## Risks
 
 - The membership layer is our own security code.
