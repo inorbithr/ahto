@@ -2,7 +2,9 @@ package wire
 
 import (
 	"context"
+	"io"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +147,56 @@ func TestClientWithoutDial(t *testing.T) {
 	var c Client
 	if err := c.PowerOff(context.Background()); err == nil {
 		t.Fatal("no error")
+	}
+}
+
+// An agent that starts a command and then never answers cannot hold Exec past the
+// request's Timeout plus Grace: the host ends the call itself.
+func TestClientExecEndsAtTimeoutPlusGrace(t *testing.T) {
+	c := fake(t, func(g net.Conn, _ Request) {
+		send(g, Event{Seq: 1, Type: EvStart, PID: 7})
+		_, _ = io.Copy(io.Discard, g) // silent until the host closes
+	})
+	c.Grace = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Exec(context.Background(), sandbox.ExecRequest{Argv: []string{"x"}, Env: []string{}, Timeout: 50 * time.Millisecond},
+			func(sandbox.Event) {})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "no exit") {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("exec waited on a silent agent past its timeout")
+	}
+}
+
+// A get buffers only what arrives: an agent that announces MaxCopy and sends a few bytes
+// costs a few bytes, not MaxCopy.
+func TestClientGetGrowsWithTheData(t *testing.T) {
+	c := fake(t, func(g net.Conn, _ Request) {
+		send(g, Event{Seq: 1, Type: EvData, Size: MaxCopy})
+		_, _ = g.Write([]byte("abc"))
+	})
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := c.Get(context.Background(), "/work/x")
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("a short file was accepted")
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > MaxCopy/4 {
+		t.Fatalf("get allocated %d bytes for 3 bytes of data", grew)
+	}
+	ok := fake(t, func(g net.Conn, _ Request) {
+		send(g, Event{Seq: 1, Type: EvData, Size: 3})
+		_, _ = g.Write([]byte("abc"))
+	})
+	if b, err := ok.Get(context.Background(), "/work/x"); err != nil || string(b) != "abc" {
+		t.Fatalf("get = %q, %v", b, err)
 	}
 }

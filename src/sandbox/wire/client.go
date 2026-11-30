@@ -10,6 +10,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/sandbox"
 )
 
@@ -20,7 +21,14 @@ import (
 type Client struct {
 	// Dial connects to the agent's port.
 	Dial func(ctx context.Context) (net.Conn, error)
+	// Grace is how long past an exec's Timeout the client waits for the exit before it
+	// closes the connection itself. Zero means ExecGrace.
+	Grace time.Duration
 }
+
+// ExecGrace is the default Grace: the agent kills a command at its Timeout, and the host
+// gives it this long to say so before it stops waiting.
+const ExecGrace = 5 * time.Second
 
 // Ping asks the agent for its hello and checks the protocol version.
 func (c *Client) Ping(ctx context.Context) error {
@@ -62,10 +70,21 @@ func (c *Client) PowerOff(ctx context.Context) error {
 
 // Exec runs req in the guest and emits its events in order. It returns the exit code once
 // the agent sent it. Ending ctx closes the connection, and the agent then kills the
-// command and every process it started.
+// command and every process it started. A request with a Timeout also ends on the host
+// at Timeout plus Grace, so a guest that never answers cannot hold the call open.
 func (c *Client) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
 	if err := req.Validate(); err != nil {
 		return 0, err
+	}
+	if req.Timeout > 0 {
+		grace := c.Grace
+		if grace <= 0 {
+			grace = ExecGrace
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, req.Timeout+grace,
+			fmt.Errorf("wire: exec: no exit from the agent %s after the %s timeout", grace, req.Timeout))
+		defer cancel()
 	}
 	conn, r, err := c.open(ctx, Request{
 		Op: OpExec, Argv: req.Argv, Env: req.Env, Dir: req.Dir,
@@ -82,14 +101,14 @@ func (c *Client) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sa
 		ev, err := next(r, seq)
 		if err != nil {
 			if ctx.Err() != nil {
-				return 0, ctx.Err()
+				return 0, context.Cause(ctx)
 			}
 			return 0, err
 		}
 		out := sandbox.Event{Source: "guest", Time: time.Unix(0, ev.TimeNS)}
 		switch {
 		case ev.Type == EvError:
-			return 0, fmt.Errorf("wire: exec: %s", clip(ev.Msg))
+			return 0, fmt.Errorf("wire: exec: %s", words.Clip(ev.Msg, 200))
 		case ev.Type == EvStart && !started:
 			started = true
 			out.Type, out.PID = sandbox.EventStart, ev.PID
@@ -106,7 +125,7 @@ func (c *Client) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sa
 			emit(out)
 			return ev.Code, nil
 		default:
-			return 0, fmt.Errorf("wire: exec: unexpected %s event", clip(ev.Type))
+			return 0, fmt.Errorf("wire: exec: unexpected %s event", words.Clip(ev.Type, 200))
 		}
 		emit(out)
 	}
@@ -138,9 +157,9 @@ func (c *Client) Put(ctx context.Context, path string, data []byte, mode fs.File
 	case err != nil:
 		return err
 	case ev.Type == EvError:
-		return fmt.Errorf("wire: put %s: %s", path, clip(ev.Msg))
+		return fmt.Errorf("wire: put %s: %s", path, words.Clip(ev.Msg, 200))
 	case ev.Type != EvDone:
-		return fmt.Errorf("wire: put: unexpected %s event", clip(ev.Type))
+		return fmt.Errorf("wire: put: unexpected %s event", words.Clip(ev.Type, 200))
 	}
 	return nil
 }
@@ -158,15 +177,20 @@ func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
 	case err != nil:
 		return nil, err
 	case ev.Type == EvError:
-		return nil, fmt.Errorf("wire: get %s: %s", path, clip(ev.Msg))
+		return nil, fmt.Errorf("wire: get %s: %s", path, words.Clip(ev.Msg, 200))
 	case ev.Type != EvData:
-		return nil, fmt.Errorf("wire: get: unexpected %s event", clip(ev.Type))
+		return nil, fmt.Errorf("wire: get: unexpected %s event", words.Clip(ev.Type, 200))
 	case ev.Size < 0 || ev.Size > MaxCopy:
 		return nil, fmt.Errorf("wire: get: size %d is outside 0 to %d", ev.Size, MaxCopy)
 	}
-	b := make([]byte, ev.Size)
-	if _, err := io.ReadFull(r, b); err != nil {
+	// The buffer grows with what arrives, capped at the size the agent announced, so a
+	// claimed size costs nothing until the bytes are really sent.
+	b, err := io.ReadAll(io.LimitReader(r, ev.Size))
+	if err != nil {
 		return nil, fmt.Errorf("wire: get %s: %w", path, err)
+	}
+	if int64(len(b)) != ev.Size {
+		return nil, fmt.Errorf("wire: get %s: %d of %d bytes: %w", path, len(b), ev.Size, io.ErrUnexpectedEOF)
 	}
 	return b, nil
 }
@@ -203,12 +227,4 @@ func next(r *bufio.Reader, seq uint64) (Event, error) {
 		return ev, fmt.Errorf("wire: event number %d, want %d", ev.Seq, seq)
 	}
 	return ev, nil
-}
-
-// clip shortens a string the guest sent before it goes into an error.
-func clip(s string) string {
-	if len(s) > 200 {
-		return s[:200] + "..."
-	}
-	return s
 }
