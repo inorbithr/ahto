@@ -183,6 +183,14 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if slices.Contains(a.args(Task{}, false), "--setting-sources") {
 		t.Error("a run here limits the setting sources")
 	}
+	// Nor are the repository's MCP servers (.mcp.json) started: --strict-mcp-config with
+	// no --mcp-config means none, in either auth mode (RFC 0030).
+	for _, auth := range []string{AuthAPIKey, AuthSubscription} {
+		args := newClaude(Config{Auth: auth, APIKey: "k"}, mcp, true).args(Task{}, true)
+		if !slices.Contains(args, "--strict-mcp-config") || slices.Contains(args, "--mcp-config") {
+			t.Errorf("%s sandbox args may start the repository's MCP servers: %v", auth, args)
+		}
+	}
 	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
 	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != "run-token" {
 		t.Errorf("api key env %q", v)
