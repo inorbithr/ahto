@@ -469,7 +469,9 @@ func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
 }
 
 // Start dials every bootstrap peer at once and returns when each has answered or
-// failed. It fails only when there are bootstrap peers and none answered.
+// failed, and with a membership log, when each one reached has traded entries with it,
+// so a node that joins without a log holds it on return. It fails only when there are
+// bootstrap peers and none answered.
 func (nd *Node) Start(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errs := make([]error, len(nd.n.Bootstrap))
@@ -492,7 +494,9 @@ func (nd *Node) Start(ctx context.Context) error {
 			if err != nil {
 				errs[i] = fmt.Errorf("bootstrap %s: %w", ai.ID, err)
 				nd.lg.Warn().Err(err).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap did not answer")
+				return
 			}
+			nd.startSync(ctx, ai.ID)
 		})
 	}
 	wg.Wait()
@@ -507,27 +511,79 @@ func (nd *Node) Start(ctx context.Context) error {
 	return nil
 }
 
-// connect dials ai and waits for identify. A peer that refuses this node closes the
-// connection right after its handshake, which the dialer only sees here: libp2p's
-// Connect has already returned nil by then.
+// startSync trades membership entries with a bootstrap peer Start reached, before Start
+// returns. The connectedness event starts a sync too, but only for a connection this
+// node dialed and with no retry, so a joining node could miss the log. A failure is
+// logged, not returned: the peer answered.
+func (nd *Node) startSync(ctx context.Context, id peer.ID) {
+	if nd.log == nil {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, SyncTimeout)
+	defer cancel()
+	if _, _, err := nd.Sync(sctx, id); err != nil && ctx.Err() == nil {
+		nd.syncFailed(id, err)
+	}
+}
+
+// errRefused is connect's answer when the peer closed every new connection before identify.
+var errRefused = errors.New("the peer closed the connection; this node is not on its list")
+
+// connect dials ai and waits for identify on each connection to it. A peer that refuses
+// this node closes the connection right after its handshake, which the dialer only sees
+// here: libp2p's Connect has already returned nil by then. Connectedness is no answer, as
+// the swarm drops the closed connection some time after identify failed on it, so a new
+// connection counts only once identify completed on it. One that was open before this
+// call counts while it is open: its identify ran before the subscription.
 func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 	ai = nd.findAddrs(ctx, ai)
+	ids, ok := nd.h.(interface{ IDService() identify.IDService })
+	if !ok {
+		return nd.h.Connect(ctx, ai)
+	}
+	sub, err := nd.h.EventBus().Subscribe(new(event.EvtPeerIdentificationCompleted))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = sub.Close() }()
+	old := map[network.Conn]bool{}
+	for _, c := range nd.h.Network().ConnsToPeer(ai.ID) {
+		old[c] = true
+	}
 	if err := nd.h.Connect(ctx, ai); err != nil {
 		return err
 	}
-	if ids, ok := nd.h.(interface{ IDService() identify.IDService }); ok {
-		for _, c := range nd.h.Network().ConnsToPeer(ai.ID) {
+	done := map[network.Conn]bool{}
+	note := func(e any) {
+		if ev, _ := e.(event.EvtPeerIdentificationCompleted); ev.Peer == ai.ID {
+			done[ev.Conn] = true
+		}
+	}
+	for _, c := range nd.h.Network().ConnsToPeer(ai.ID) {
+		wait := ids.IDService().IdentifyWait(c)
+		for wait != nil {
 			select {
-			case <-ids.IDService().IdentifyWait(c):
+			case <-wait:
+				wait = nil
+			case e := <-sub.Out():
+				note(e)
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
+		for drained := false; !drained; { // identify emits before it closes the wait channel
+			select {
+			case e := <-sub.Out():
+				note(e)
+			default:
+				drained = true
+			}
+		}
+		if !c.IsClosed() && (old[c] || done[c]) {
+			return nil
+		}
 	}
-	if nd.h.Network().Connectedness(ai.ID) != network.Connected {
-		return errors.New("the peer closed the connection; this node is not on its list")
-	}
-	return nil
+	return errRefused
 }
 
 // ID is the node's peer ID.

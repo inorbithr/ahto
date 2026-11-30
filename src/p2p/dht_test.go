@@ -55,7 +55,9 @@ func TestDHTFindsMembers(t *testing.T) {
 	if err := nc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "c fetches the log", func() bool { return nc.Log().Len() == l.Len() })
+	if n := nc.Log().Len(); n != l.Len() {
+		t.Fatalf("c holds %d entries when Start returns, want %d", n, l.Len())
+	}
 	// C joined with no log, so it learns B only from the fetched log, then finds and dials
 	// B through the DHT on its own.
 	eventually(t, "c connects to b directly", func() bool { return connected(nc, b) })
