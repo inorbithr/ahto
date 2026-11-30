@@ -13,6 +13,7 @@ import {
   Boxes,
   Braces,
   ChevronRight,
+  Lock,
   Compass,
   Database,
   Download,
@@ -52,7 +53,7 @@ import { docLink, docMdUrl, docTitle, docUrl, GROUP_BLURBS, GROUP_NAMES, GROUP_O
 import { renderMarkdown, type TocEntry } from "../markdown-render.ts";
 import { Markdown } from "../markdown.tsx";
 import { go, ownLink, useLocation } from "../nav.ts";
-import { operations, opSlug, type Spec } from "../openapi.ts";
+import { matches, operations, opSlug, type Spec } from "../openapi.ts";
 import {
   EYEBROW,
   outlineButton,
@@ -197,7 +198,7 @@ export function DocsApp() {
     body = <ApiIndex spec={api.spec} ops={api.ops} slugs={api.slugs} />;
   else if (view.kind === "op")
     body = op ? (
-      <ApiOperation key={view.slug} op={op} />
+      <ApiOperation key={view.slug} op={op} ops={api.ops} slugs={api.slugs} />
     ) : api.spec.loading && !api.spec.data ? (
       <p className="text-muted-foreground py-16 text-center text-[14px]">
         Reading the gateway's API…
@@ -333,6 +334,7 @@ function Sidebar({
 }) {
   const wide = useMedia("(min-width: 64rem)");
   const here = path.replace(/\/+$/, "") || "/docs";
+  const [find, setFind] = useState("");
   const tags = [...new Set(api.ops.map((o) => o.tag))];
   const openTag = here.startsWith("/docs/api/") ? here.split("/")[3] : "";
   const box = useDismiss<HTMLElement>(open && !wide, onClose);
@@ -386,10 +388,21 @@ function Sidebar({
             >
               Explorer
             </NavLink>
+            {api.ops.length ? (
+              <input
+                type="search"
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+                placeholder="Find a method"
+                aria-label="Find a method in the API"
+                className="bg-background placeholder:text-muted-foreground focus-visible:border-ring mx-1 my-1 h-8 rounded-lg border px-2.5 text-[13.5px] outline-none"
+              />
+            ) : null}
             {tags.map((t) => {
-              const ops = api.ops.filter((o) => o.tag === t);
+              const ops = api.ops.filter((o) => o.tag === t && matches(o, find));
+              if (!ops.length) return null;
               return (
-                <details key={t} open={t === openTag} className="group/tag">
+                <details key={t} open={t === openTag || find.trim() !== ""} className="group/tag">
                   <summary className="text-muted-foreground hover:bg-muted/70 hover:text-foreground flex min-h-8 cursor-pointer list-none items-center gap-2.5 rounded-lg px-2.5 py-1 text-[14px] transition-colors group-open/tag:text-foreground [&::-webkit-details-marker]:hidden">
                     <ChevronRight
                       aria-hidden
@@ -405,9 +418,10 @@ function Sidebar({
                       const href = `/docs/api/${api.slugs.get(o)}`;
                       return (
                         <NavLink key={href} href={href} here={here === href}>
-                          <span className="flex min-w-0 items-center gap-2">
-                            <Method m={o.method} />
-                            <span className="min-w-0 truncate">{o.name}</span>
+                          <span className="flex min-w-0 items-center gap-2" title={o.served ? undefined : `Documented only: ${o.reason}`}>
+                            <Method m={o.method} className={o.served ? undefined : "opacity-50"} />
+                            <span className={cn("min-w-0 truncate", !o.served && "opacity-60")}>{o.name}</span>
+                            {o.served ? null : <Lock aria-label={o.reason} className="ml-auto size-3 shrink-0 opacity-60" />}
                           </span>
                         </NavLink>
                       );

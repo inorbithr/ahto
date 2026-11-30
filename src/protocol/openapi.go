@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/inorbithr/ahto/src/pb"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -30,7 +31,85 @@ func restPath(prefix string, b transcode.Binding) string {
 // OpenAPI returns the OpenAPI 3.1 document of the REST surface: one operation per
 // google.api.http route of the catalog, with the same JSON Schemas the MCP tools use.
 // Paths carry the prefix the REST surface is mounted at.
+//
+// The document names every method of ahto's own protos, not only the ones this gateway
+// serves. A method it does not serve (identity is off, public mode leaves it out, protocol.rpcs
+// refuses it) has "x-served": false and "x-reason" saying why, so the API explorer can document
+// all of them and offer "Try it" only for the rest (atlas/rfc/0026).
 func (g *Gateway) OpenAPI() map[string]any {
+	live := g.Rpcs()
+	entries := make([]apiRpc, 0, len(live))
+	served := map[string]bool{}
+	for _, rpc := range live {
+		served[rpc.FullMethod()] = true
+		entries = append(entries, apiRpc{rpc: rpc})
+	}
+	backends := map[string]*backend{}
+	for _, b := range g.backends {
+		backends[b.name] = b
+	}
+	denied := g.Denied()
+	for _, rpc := range catalogRpcs() {
+		if served[rpc.FullMethod()] {
+			continue
+		}
+		reason := "this gateway does not serve it"
+		switch b := backends[rpc.Backend]; {
+		case slices.Contains(denied, string(rpc.Method.FullName())):
+			reason = "refused by this gateway's rpc policy"
+			if g.opts.Public {
+				reason = "off in public mode"
+			}
+		case b == nil && rpc.Backend == "identity":
+			reason = "identity is off here"
+		case b != nil && !b.loaded:
+			reason = "its backend is not ready"
+		}
+		entries = append(entries, apiRpc{rpc: rpc, reason: reason})
+	}
+	return g.openAPIOf(entries)
+}
+
+// apiRpc is one method of the document: reason is empty when the gateway serves it, else
+// why it does not.
+type apiRpc struct {
+	rpc    *transcode.Rpc
+	reason string
+}
+
+// catalogRpcs lists every rpc of ahto's own protos, a backend per package ("ahto.source.v1" is
+// "source"), in the order of the descriptor set. It is what a gateway could serve with every
+// service on; the live table is what it does.
+func catalogRpcs() []*transcode.Rpc {
+	files, err := pb.Files()
+	if err != nil {
+		return nil
+	}
+	var out []*transcode.Rpc
+	files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		parts := strings.Split(string(fd.Package()), ".")
+		if len(parts) < 2 || parts[0] != "ahto" || fd.Services().Len() == 0 {
+			return true
+		}
+		var services []protoreflect.ServiceDescriptor
+		for i := range fd.Services().Len() {
+			services = append(services, fd.Services().Get(i))
+		}
+		rpcs, err := transcode.Rpcs(parts[1], services)
+		if err != nil {
+			return true
+		}
+		for i := range rpcs {
+			out = append(out, &rpcs[i])
+		}
+		return true
+	})
+	slices.SortFunc(out, func(a, b *transcode.Rpc) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// openAPIOf builds the document of the given methods.
+func (g *Gateway) openAPIOf(entries []apiRpc) map[string]any {
 	prefix := g.restPrefix()
 	problem := map[string]any{"$ref": "#/components/schemas/Problem"}
 	failed := map[string]any{
@@ -39,7 +118,8 @@ func (g *Gateway) OpenAPI() map[string]any {
 	}
 
 	paths := map[string]any{}
-	for _, rpc := range g.Rpcs() {
+	for _, e := range entries {
+		rpc := e.rpc
 		in := transcode.Schema(rpc.Method.Input())
 		props, _ := in["properties"].(map[string]any)
 		out := transcode.Schema(rpc.Method.Output())
@@ -55,6 +135,10 @@ func (g *Gateway) OpenAPI() map[string]any {
 			if rpc.Comment != "" {
 				op["summary"] = firstSentence(rpc.Comment)
 				op["description"] = rpc.Comment
+			}
+			if e.reason != "" {
+				op["x-served"] = false
+				op["x-reason"] = e.reason
 			}
 
 			inPath := b.Template.Fields()
@@ -111,7 +195,7 @@ func (g *Gateway) OpenAPI() map[string]any {
 		"info": map[string]any{
 			"title":       ServerName,
 			"version":     g.opts.Version,
-			"description": "The REST routes of the gateway's backends. " + access(identity, g.opts.Public),
+			"description": "Every method of the gateway's backends. One this gateway does not serve has x-served false and x-reason. " + access(identity, g.opts.Public),
 		},
 		"paths":      paths,
 		"components": components,

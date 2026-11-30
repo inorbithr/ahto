@@ -132,6 +132,8 @@ Checked on 2026-11-26 against the public demo API:
   - ahto.dev links to `/docs`, `/docs/api`, `/docs/first-crawl` and `/docs/asking-questions` on the demo.
   - Still open: the 404 for a missing `.md` (see Open).
 
+The explorer lists every method of the protos and marks the ones a gateway will not run: atlas/rfc/0026.
+
 ## 2026-11-30: README rewrite and docs grouped by task
 
 **Asked** (owner): "Ahto's main README.md is outdated based on all the things and docs ... see what you are actually

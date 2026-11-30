@@ -25,6 +25,9 @@ type RawOp = {
   requestBody?: { content?: Record<string, { schema?: Schema }> };
   responses?: Record<string, { content?: Record<string, { schema?: Schema }> } | { $ref: string }>;
   "x-rpc"?: string;
+  /** False when the gateway lists the method but does not serve it (src/protocol/openapi.go). */
+  "x-served"?: boolean;
+  "x-reason"?: string;
 };
 
 export type Spec = {
@@ -57,6 +60,10 @@ export type Operation = {
   stream: boolean;
   /** The answer's schema (one event's, for a stream). */
   response?: Schema;
+  /** False when the gateway documents the method but will not run it. */
+  served: boolean;
+  /** Why it will not: "off in public mode", "identity is off here"; empty when it is served. */
+  reason: string;
 };
 
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -107,6 +114,8 @@ export function operations(spec: Spec): Operation[] {
         body: raw.requestBody?.content?.["application/json"]?.schema,
         stream,
         response: (stream ? content["text/event-stream"] : content["application/json"])?.schema,
+        served: raw["x-served"] !== false,
+        reason: raw["x-served"] === false ? (raw["x-reason"] ?? "this gateway does not serve it") : "",
       });
     }
   }
@@ -121,7 +130,8 @@ export function operations(spec: Spec): Operation[] {
 }
 
 /** The operation's address under /docs/api: "source/RunQuery", with the method when the rpc has two routes. */
-export function opSlug(op: Operation, all: Operation[]): string {
+type Named = Pick<Operation, "tag" | "name"> & { method: string };
+export function opSlug(op: Named, all: Named[]): string {
   const twin = all.some((o) => o !== op && o.tag === op.tag && o.name === op.name);
   return `${op.tag}/${op.name}${twin ? `-${op.method.toLowerCase()}` : ""}`;
 }
@@ -443,4 +453,27 @@ export function pretty(text: string, type: string): string {
     }
   }
   return text;
+}
+
+/** The first paragraph of a description as one plain line, without Markdown's marks: a list row's summary. */
+export const firstLine = (s: string) =>
+  (s.split(/\n\s*\n/)[0] ?? "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** A description's first sentence, for a header's one-line summary. */
+export function summaryOf(s: string): string {
+  const line = firstLine(s);
+  const m = /^.*?[.!?](?=\s|$)/.exec(line);
+  return m ? m[0] : line;
+}
+
+/** Whether an operation matches a search: every word is in its name, route, backend or summary, any case. */
+export function matches(o: Pick<Operation, "name" | "path" | "tag" | "description" | "canonical">, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = `${o.name} ${o.path} ${o.tag} ${o.canonical} ${firstLine(o.description)}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
 }

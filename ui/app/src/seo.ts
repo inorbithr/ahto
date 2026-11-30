@@ -4,7 +4,9 @@
 // head, built from its own registry (ahto-site src/seo.mjs): the product, the company and the preview image are
 // described there, and these pages point to them by @id.
 import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, GROUP_ORDER, type DocPage } from "./docs-data.ts";
+import catalog from "./api-catalog.json" with { type: "json" };
 import { renderMarkdown } from "./markdown-render.ts";
+import { firstLine, opSlug } from "./openapi.ts";
 
 export const origin = "https://demo.ahto.dev";
 const site = "https://ahto.dev";
@@ -218,19 +220,38 @@ export function docBody(pages: DocPage[], page: DocPage): string {
   return frame(pages, docUrl(page.slug), `<article class="md-docs max-w-3xl min-w-0"><div class="md-prose">${html}</div></article>${foot}${steps(pages, page)}`);
 }
 
-/** The body of the API explorer, for `#root`: what it is and where the document is. The routes draw from the live
- *  OpenAPI document in the app. */
+/** The API explorer's methods as plain HTML, every service with each method's verb, route and summary: what the app
+ *  draws from the live OpenAPI document, written out from the same methods (src/protocol/apicatalog.go, rewritten
+ *  by `mise run proto`) so a crawler and a reader without JavaScript see them. */
+export function apiMethods(): string {
+  const tags = [...new Set(catalog.map((o) => o.tag))];
+  return tags
+    .map((t) => {
+      const list = catalog.filter((o) => o.tag === t);
+      const items = list
+        .map((o) => {
+          const summary = firstLine(o.description);
+          return `<li class="py-1.5"><a href="/docs/api/${opSlug(o, catalog)}" class="font-medium underline-offset-4 hover:underline">${esc(o.name)}</a> <code class="text-muted-foreground font-mono text-[13px]">${o.method} /api${esc(o.path)}</code>${o.stream ? " <em>stream</em>" : ""}${summary ? `<br><span class="text-muted-foreground">${esc(summary)}</span>` : ""}</li>`;
+        })
+        .join("");
+      return `<section id="tag-${t}" class="mt-8"><h2 class="font-mono text-[17px] font-semibold">${esc(t)} <span class="text-muted-foreground text-[13px]">${list.length} methods</span></h2><ul class="mt-2 divide-y">${items}</ul></section>`;
+    })
+    .join("");
+}
+
+/** The body of the API explorer, for `#root`: what it is, where the document is and every method. The app draws the
+ *  same list from the live OpenAPI document. */
 export function apiBody(pages: DocPage[]): string {
   const text = [
     "# API explorer",
     "",
-    "Every route of this ahto's API, read from its OpenAPI document. Each route has a form that sends a real request to this instance, the answer as it comes, and the same call as curl, fetch and Go over REST, and over JSON-RPC, GraphQL, WebSocket, MQTT, MCP and gRPC.",
+    `Every method of the ahto API: ${catalog.length} in ${new Set(catalog.map((o) => o.tag)).size} services, each with its fields, a form that sends a real request to this instance, the answer as it comes, and the same call as curl, fetch and Go over REST, and over JSON-RPC, GraphQL, WebSocket, MQTT, MCP and gRPC. A gateway runs the ones its mode allows and documents the rest.`,
     "",
     "- The OpenAPI document: [/api/openapi.json](/api/openapi.json)",
     "- For agents: [/llms.txt](/llms.txt) lists every docs page as Markdown, [/llms-full.txt](/llms-full.txt) holds them all.",
     "",
   ].join("\n");
-  return frame(pages, api.path, `<article class="md-docs max-w-3xl min-w-0"><div class="md-prose">${renderMarkdown(text, docLink).html}</div></article>`);
+  return frame(pages, api.path, `<article class="md-docs max-w-3xl min-w-0"><div class="md-prose">${renderMarkdown(text, docLink).html}</div>${apiMethods()}</article>`);
 }
 
 /** The 404 page's body: no app, only links on. */
