@@ -2,7 +2,7 @@
 kind: rfc
 number: 27
 title: ahto replaces Dependabot with event-driven dependency updates
-status: proposed
+status: accepted
 date: 2026-11-30
 public: false
 summary: "A plan to turn Dependabot off and let ahto keep dependencies current: watch the registries for new versions of only the packages the lake already knows, act the minute a version clears its cooldown (at once for a security fix), apply with each ecosystem's own tool in a scratch export, prove it with ahto check, and keep one rolling update pull request per repository instead of a pile of superseded ones. Built in five chunks, run beside Dependabot until the numbers show it is faster, then cut over."
@@ -268,15 +268,35 @@ Each chunk ships with its tests and a study of its measurements.
 - The npm `_changes` feed had outages in 2025. The per-package fallback keeps updates moving
   without it.
 
-## Open questions for the owner
+## Decisions (owner, 2026-11-30)
 
-1. **Scope:** ahto first, then the whole organization (the plan assumes this), or ahto only?
-2. **Where it runs:** the demo server, the build server, or a node of the owner's choosing.
-3. **The GitHub App:** creating it is the owner's step (an account action).
-4. **Majors:** may an agent-adapted major merge on a green check, or does every major wait
-   for a person?
-5. **Dependabot alerts:** keep them after the cutover as a second source, or turn them off?
+1. **Scope:** ahto first, then every repository of the organization. The aim is a production
+   system, not a prototype.
+2. **Where it runs:** on the demo server, which already runs `ahto serve`. It runs as its own
+   system user and unit (`ahto-deps`) with its own data directory, not inside the public
+   gateway: the public gateway never serves `DepsService`. Only that user can read the App's
+   private key (mode 0600).
+3. **The GitHub App:** the owner creates it in the organization's settings. It is private, has
+   no webhook, and is installed on the chosen repositories only. Permissions:
+
+   | Permission | Access | Why |
+   |---|---|---|
+   | Metadata | read | required by GitHub |
+   | Contents | write | push the `deps/*` branches |
+   | Pull requests | write | open and update the rolling pull request, and merge it |
+   | Workflows | write | push updates to the action pins in `.github/workflows` |
+   | Checks | read | wait for the required `check` |
+   | Actions | read | read a failed run's logs for the split |
+   | Dependabot alerts | read | compare against Dependabot during the shadow run |
+
+   It gets no administration permission. The cutover setting changes stay with the owner.
+4. **Majors:** an agent-adapted major may merge once `check` passes and the owner has approved
+   the pull request on GitHub. ahto waits for that approving review and does not ask anywhere
+   else.
+5. **Dependabot alerts:** they stay on until the shadow numbers show ahto is better. After that,
+   they are turned off with the rest of Dependabot.
 
 ## Status log
 
 - 2026-11-30: proposed. Plan only. Nothing is built.
+- 2026-11-30: accepted with the owner's decisions above. Chunk 1 starts.
