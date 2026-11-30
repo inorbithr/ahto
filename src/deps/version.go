@@ -26,7 +26,7 @@ type Event struct {
 // Rule names how a version was compared, so a finding can say it.
 func Rule(ecosystem string) string {
 	switch ecosystem {
-	case Go, NPM, Crates:
+	case Go, NPM, Crates, Actions, Mise:
 		return "semver"
 	case PyPI:
 		return "pep440"

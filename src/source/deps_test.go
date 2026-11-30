@@ -1,0 +1,140 @@
+package source
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	depsv1 "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1"
+	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/depwatch"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// fakeRegistry is a reader with fixed releases, by package.
+type fakeRegistry struct {
+	eco  string
+	rels map[string][]depwatch.Release
+}
+
+func (f *fakeRegistry) Ecosystem() string { return f.eco }
+func (f *fakeRegistry) Source() string    { return "fake" }
+func (f *fakeRegistry) Releases(_ context.Context, q depwatch.Query) ([]depwatch.Release, error) {
+	return f.rels[q.Name], nil
+}
+
+// TestDepsRoutes syncs a repository's dependencies from fake registries over REST, lists
+// the updates ahto would propose with and without the pending ones, and checks the
+// refusals.
+func TestDepsRoutes(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	ago := func(days int) time.Time { return now.AddDate(0, 0, -days) }
+	readers := []depwatch.Reader{
+		&fakeRegistry{eco: deps.Go, rels: map[string][]depwatch.Release{"example.com/fetch": {
+			{Version: "v1.4.0", Published: ago(90)}, {Version: "v1.5.0", Published: ago(30)}, {Version: "v1.6.0", Published: ago(2)},
+		}}},
+		&fakeRegistry{eco: deps.Actions, rels: map[string][]depwatch.Release{"actions/checkout": {
+			{Version: "v4"}, {Version: "v4.2.0"}, {Version: "v5"}, {Version: "v5.0.0"},
+		}}},
+		&fakeRegistry{eco: deps.Mise, rels: map[string][]depwatch.Release{"go": {
+			{Version: "1.25.0"}, {Version: "1.25.5"},
+		}}},
+	}
+
+	w0 := fixture(t)
+	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire example.com/fetch v1.4.0\n", "go")
+	gittest.Commit(t, w0, ".github/workflows/ci.yml", "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n", "ci")
+	gittest.Commit(t, w0, "mise.toml", "[tools]\ngo = \"1.25.0\"\n", "mise")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w0, false)
+	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		d := src.Deps()
+		d.Readers, d.Now = readers, func() time.Time { return now }
+		local, err := d.Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+
+	// Before a sync every dependency is unknown.
+	var before depsv1.ListOutdatedResponse
+	f.rest(t, "/v1/deps/outdated", nil, &before)
+	if len(before.GetRepos()) != 1 || len(before.GetRepos()[0].GetUpdates()) != 0 || len(before.GetRepos()[0].GetUnknown()) != 3 {
+		t.Fatalf("before a sync = %v", &before)
+	}
+
+	f.srv.SetPublic(true)
+	code, body := f.sendAs(t, http.MethodPost, "/v1/deps/sync", "application/json", []byte(`{}`))
+	f.srv.SetPublic(false)
+	if code != http.StatusForbidden {
+		t.Fatalf("a sync in public mode: %d %s", code, body)
+	}
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/deps/sync", "application/json", []byte(`{"repos":["nope"]}`)); code != http.StatusNotFound {
+		t.Fatalf("an unknown repository: %d %s", code, body)
+	}
+	if code, body := f.get(t, "/v1/deps/outdated?commit=HEAD"); code.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a commit without a repository: %d %s", code.StatusCode, body)
+	}
+
+	code, body = f.sendAs(t, http.MethodPost, "/v1/deps/sync", "application/json", []byte(`{}`))
+	if code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var sync depsv1.SyncVersionsResponse
+	if err := protojson.Unmarshal(body, &sync); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	if len(sync.GetEcosystems()) != 3 || sync.GetVersions() != 9 || sync.GetProposed() == 0 || sync.GetManifestSeq() == 0 {
+		t.Fatalf("sync = %v", &sync)
+	}
+
+	var ready depsv1.ListOutdatedResponse
+	f.rest(t, "/v1/deps/outdated", nil, &ready)
+	if len(ready.GetRepos()) != 1 {
+		t.Fatalf("outdated = %v", &ready)
+	}
+	plan := ready.GetRepos()[0]
+	got := map[string]*depsv1.Update{}
+	for _, u := range plan.GetUpdates() {
+		if u.GetPending() {
+			t.Errorf("a pending update without pending: %v", u)
+		}
+		got[u.GetEcosystem()+" "+u.GetName()] = u
+	}
+	if u := got["Go example.com/fetch"]; u.GetTo() != "v1.5.0" || u.GetLatest() != "v1.6.0" || u.GetKind() != "minor" ||
+		u.GetEligibleAt() == nil || u.GetCooldownDays() != 7 || len(u.GetPaths()) != 1 {
+		t.Errorf("Go update = %v", u)
+	}
+	if len(got) != 1 {
+		t.Errorf("ready updates = %v", got)
+	}
+	if len(plan.GetUnknown()) != 0 || plan.GetCommit() == "" || ready.GetManifestSeq() < sync.GetManifestSeq() {
+		t.Errorf("plan = %v", plan)
+	}
+
+	// With pending, the action and the mise tool show too: their registries give no dates,
+	// so their cooldown runs from the sync that first saw them.
+	var all depsv1.ListOutdatedResponse
+	f.rest(t, "/v1/deps/outdated", url.Values{"repo": {plan.GetRepo()}, "pending": {"true"}}, &all)
+	var pending []string
+	for _, u := range all.GetRepos()[0].GetUpdates() {
+		if u.GetPending() {
+			pending = append(pending, u.GetName()+"@"+u.GetTo()+" "+u.GetKind()+" "+u.GetEligibleAt().AsTime().Format(time.DateOnly))
+		}
+	}
+	week := now.AddDate(0, 0, 7).Format(time.DateOnly)
+	if want := "actions/checkout@v5 major " + week + ",go@1.25.5 patch " + week; strings.Join(pending, ",") != want {
+		t.Errorf("pending = %v, want %s", pending, want)
+	}
+}

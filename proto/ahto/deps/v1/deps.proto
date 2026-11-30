@@ -1,0 +1,166 @@
+syntax = "proto3";
+
+// The dependency service: what the lake's repositories use, what the registries offer and
+// the updates ahto would propose (atlas/rfc/0027). It reads and plans only; nothing is
+// written to a repository.
+//
+// A sync reads the registries for the direct dependencies of every repository (the Go
+// module proxy and its index, the npm registry, git ls-remote for GitHub Actions and mise
+// ls-remote for mise tools), replaces the package_versions table of the lake and adds to
+// deps_shadow the updates it would have proposed, so the tables can be queried with SQL
+// like any other. A plan picks, per dependency, the newest version past its cooldown: the
+// repository's .ahto/deps.yaml, else its .github/dependabot.yml, else 7 days.
+//
+// There is no sign-in. A sync writes the lake, so it is refused in public mode.
+package ahto.deps.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1;depsv1";
+
+// DepsService plans dependency updates from the versions the registries list.
+service DepsService {
+  // Lists the updates ahto would propose for a repository at a commit, or for every
+  // repository when repo is empty, from the versions the last sync read: per direct
+  // dependency the newest version past its cooldown, or the next one to clear it as
+  // pending, and a fixed version ahead of its cooldown when an advisory affects the one in
+  // use. Dependencies the last sync did not read are listed as unknown. Pass repo and,
+  // optionally, a commit or ref (the default branch head when empty), and pending to list
+  // the pending updates too. Fails with INVALID_ARGUMENT for a bad argument and with
+  // NOT_FOUND when the repository or commit is not in the lake.
+  rpc ListOutdated(ListOutdatedRequest) returns (ListOutdatedResponse) {
+    option (google.api.http) = {get: "/v1/deps/outdated"};
+  }
+  // Reads the registries for the direct dependencies of the repositories at their default
+  // branch heads (every repository when repos is empty), replaces package_versions with
+  // what it read and adds the new updates it would propose to deps_shadow. A package whose
+  // read fails keeps its versions from the last sync. This writes the lake. Fails with
+  // NOT_FOUND for a repository not in the lake, and with PERMISSION_DENIED in public mode.
+  rpc SyncVersions(SyncVersionsRequest) returns (SyncVersionsResponse) {
+    option (google.api.http) = {
+      post: "/v1/deps/sync"
+      body: "*"
+    };
+  }
+}
+
+// ListOutdatedRequest is the input of ListOutdated.
+message ListOutdatedRequest {
+  // The repository, as the source service names it; empty means every repository at its
+  // default branch head.
+  string repo = 1;
+  // A full commit id or a ref (branch or tag); empty means the default branch head. Only
+  // with repo.
+  string commit = 2;
+  // List the pending updates (still in their cooldown) too.
+  bool pending = 3;
+}
+
+// ListOutdatedResponse is the output of ListOutdated.
+message ListOutdatedResponse {
+  // One plan per repository, by name.
+  repeated RepoPlan repos = 1;
+  // The lake manifest the plans were read from.
+  int64 manifest_seq = 2;
+}
+
+// RepoPlan is the plan of one repository at one commit.
+message RepoPlan {
+  // The repository, as the source service names it.
+  string repo = 1;
+  // The commit planned, in full.
+  string commit = 2;
+  // The file the policy was read from: .ahto/deps.yaml, .github/dependabot.yml, or empty
+  // for the default (a 7 day cooldown).
+  string policy = 3;
+  // The updates: ready ones first, then by ecosystem and name, majors last.
+  repeated Update updates = 4;
+  // How many direct dependencies are at their newest eligible version.
+  int32 up_to_date = 5;
+  // The direct dependencies the last sync did not read (none before the first).
+  repeated Dependency unknown = 6;
+  // Pin files that could not be read, with why.
+  repeated string skipped = 7;
+}
+
+// Dependency is one direct dependency at the version in use.
+message Dependency {
+  // Go, npm, GitHub Actions or mise.
+  string ecosystem = 1;
+  string name = 2;
+  string version = 3;
+  // The files that pin it.
+  repeated string paths = 4;
+}
+
+// Update is one update ahto would propose.
+message Update {
+  // Go, npm, GitHub Actions or mise.
+  string ecosystem = 1;
+  string name = 2;
+  // The version in use.
+  string from = 3;
+  // The version proposed. For an action or a mise tool it keeps the precision of the pin
+  // (v4 stays a major tag, 24 stays a major).
+  string to = 4;
+  // The newest version the registry lists, eligible or not.
+  string latest = 5;
+  // major, minor or patch.
+  string kind = 6;
+  // The files that pin the dependency.
+  repeated string paths = 7;
+  // When the registry published to; unset when it gives no date.
+  google.protobuf.Timestamp published_at = 8;
+  // When a sync first saw to.
+  google.protobuf.Timestamp first_seen_at = 9;
+  // When to clears its cooldown: published (else first seen) plus the cooldown.
+  google.protobuf.Timestamp eligible_at = 10;
+  // The cooldown applied, in days.
+  int32 cooldown_days = 11;
+  // to is still in its cooldown: the next version to clear it.
+  bool pending = 12;
+  // to fixes an advisory that affects from and is proposed ahead of its cooldown.
+  bool security = 13;
+  // The advisories to fixes.
+  repeated string advisories = 14;
+}
+
+// SyncVersionsRequest is the input of SyncVersions.
+message SyncVersionsRequest {
+  // The repositories to read, as the source service names them; empty means every one.
+  repeated string repos = 1;
+}
+
+// SyncVersionsResponse is the output of SyncVersions.
+message SyncVersionsResponse {
+  // One report per ecosystem.
+  repeated EcosystemReport ecosystems = 1;
+  // Rows of package_versions after the sync.
+  int64 versions = 2;
+  // Updates the sync added to deps_shadow.
+  int64 proposed = 3;
+  // The lake manifest the sync published.
+  int64 manifest_seq = 4;
+  // Repositories that could not be planned, with why.
+  repeated string skipped = 5;
+}
+
+// EcosystemReport is what a sync read of one ecosystem.
+message EcosystemReport {
+  // Go, npm, GitHub Actions or mise.
+  string ecosystem = 1;
+  // Where it read: the registry's host, git ls-remote or mise ls-remote.
+  string source = 2;
+  // Packages read and their versions.
+  int64 packages = 3;
+  int64 versions = 4;
+  // Go modules the module index said did not move; they keep their versions.
+  int64 unchanged = 5;
+  // Packages not read because the reader cannot run here (mise is not installed).
+  int64 skipped = 6;
+  // Packages whose read failed; they keep their versions from the last sync.
+  int64 failed = 7;
+  // The first few failures.
+  repeated string errors = 8;
+}

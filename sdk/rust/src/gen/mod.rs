@@ -21,6 +21,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.debug.v1)
         }
     }
+    pub mod deps {
+        // @@protoc_insertion_point(attribute:ahto.deps.v1)
+        pub mod v1 {
+            include!("ahto/deps/v1/ahto.deps.v1.rs");
+            // @@protoc_insertion_point(ahto.deps.v1)
+        }
+    }
     pub mod function {
         // @@protoc_insertion_point(attribute:ahto.function.v1)
         pub mod v1 {

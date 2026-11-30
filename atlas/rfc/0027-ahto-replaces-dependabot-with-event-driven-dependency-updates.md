@@ -300,3 +300,17 @@ Each chunk ships with its tests and a study of its measurements.
 
 - 2026-11-30: proposed. Plan only. Nothing is built.
 - 2026-11-30: accepted with the owner's decisions above. Chunk 1 starts.
+- 2026-11-30: chunk 1 built (watch and plan, read-only). The lake has two new tables:
+  `package_versions` (what the registries list, replaced by each sync) and `deps_shadow` (the
+  updates ahto would have proposed, appended). Readers: the Go module proxy (`@v/list` and
+  `.info`) with the module index as a since-feed, the npm registry (one document per package,
+  ETag cached), `git ls-remote --tags` for GitHub Actions, and `mise ls-remote --json` for mise
+  tools. `mise outdated` was not used because it lists only installed tools (mise 2026.9.12,
+  checked 2026-11-30). The advisory feed fetch and its ETag cache moved to
+  `src/internal/httpcache`, so both syncs share them. The planner picks, per direct dependency,
+  the newest version past its cooldown. The cooldown comes from `.ahto/deps.yaml`, else
+  `.github/dependabot.yml`, else 7 days. A release with no date waits its cooldown from the sync
+  that first saw it. A version that fixes an advisory affecting the one in use skips the
+  cooldown. Surfaces: `ahto deps outdated [repo]`, `ahto deps sync [repo...]` and `DepsService`
+  (`ListOutdated`, `SyncVersions`) over REST, gRPC and MCP. A sync is refused in public mode.
+  Nothing is written to a repository yet.
