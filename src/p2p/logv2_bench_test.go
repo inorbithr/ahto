@@ -250,3 +250,31 @@ func benchLoadV1(b *testing.B, n int) {
 
 func BenchmarkLoadV1_10k(b *testing.B)  { benchLoadV1(b, 10_000) }
 func BenchmarkLoadV1_100k(b *testing.B) { benchLoadV1(b, 100_000) }
+
+// benchRestoreV2 is a node's restart from its own snapshot of n entries: with trust=full
+// every signature is checked again, with trust=marked the node's verified marker covers the
+// whole log (RFC 0014). Compare the two with benchstat -col /trust.
+func benchRestoreV2(b *testing.B, n int) {
+	l, err := LoadLogV2(cachedV2(b, n).path, "acme", nil, testMethods)
+	if err != nil {
+		b.Fatal(err)
+	}
+	snap, t := l.EncodeTrust()
+	for _, marked := range []bool{false, true} {
+		b.Run(map[bool]string{false: "trust=full", true: "trust=marked"}[marked], func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				r := NewLogV2("acme", nil, testMethods)
+				if marked {
+					r.TrustNext(&t)
+				}
+				if err := r.Restore(snap); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRestoreV2_10k(b *testing.B)  { benchRestoreV2(b, 10_000) }
+func BenchmarkRestoreV2_100k(b *testing.B) { benchRestoreV2(b, 100_000) }

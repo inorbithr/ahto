@@ -10,7 +10,12 @@ import (
 
 // FSM applies committed entries to a membership log. Each Raft command is one v2 entry,
 // appended through LogV2.Append and its checks; a snapshot is the log in its file form.
-type FSM struct{ Log *p2p.LogV2 }
+// Once a snapshot is stored, the verified marker records the log it holds, which this node
+// checked entry by entry.
+type FSM struct {
+	Log  *p2p.LogV2
+	mark *marker
+}
 
 // Apply appends the entry and answers the error of Append, nil for one already held. The
 // checks are deterministic, so every voter refuses the same entries.
@@ -22,7 +27,10 @@ func (f FSM) Apply(l *raft.Log) any {
 }
 
 // Snapshot captures the log.
-func (f FSM) Snapshot() (raft.FSMSnapshot, error) { return fileForm(f.Log.Encode()), nil }
+func (f FSM) Snapshot() (raft.FSMSnapshot, error) {
+	b, t := f.Log.EncodeTrust()
+	return fileForm{b, t, f.mark}, nil
+}
 
 // Restore replaces the log with a snapshot, checked as a log file is checked on load.
 func (f FSM) Restore(rc io.ReadCloser) error {
@@ -34,14 +42,23 @@ func (f FSM) Restore(rc io.ReadCloser) error {
 	return f.Log.Restore(b)
 }
 
-type fileForm []byte
+type fileForm struct {
+	b    []byte
+	t    p2p.Trust
+	mark *marker
+}
 
-func (b fileForm) Persist(sink raft.SnapshotSink) error {
-	if _, err := sink.Write(b); err != nil {
+// Persist writes the snapshot and, once it is stored, the marker.
+func (f fileForm) Persist(sink raft.SnapshotSink) error {
+	if _, err := sink.Write(f.b); err != nil {
 		_ = sink.Cancel()
 		return err
 	}
-	return sink.Close()
+	if err := sink.Close(); err != nil {
+		return err
+	}
+	f.mark.write(f.t)
+	return nil
 }
 
 func (fileForm) Release() {}

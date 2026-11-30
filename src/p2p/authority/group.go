@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,7 +52,7 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	var err error
 	if g.root, err = os.OpenRoot(dir); err == nil {
 		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
-			err = g.start(conf, trans, voters)
+			err = g.start(conf, trans, voters, newMarker(g.root, log.Network(), string(conf.LocalID), slog.Default()))
 		}
 	}
 	if err != nil {
@@ -189,7 +190,7 @@ func (g *Group) follow(c p2p.Cert, timeout time.Duration) error {
 	return nil
 }
 
-func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Server) error {
+func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Server, mark *marker) error {
 	snaps, err := OpenSnapshots(g.snapRoot)
 	if err != nil {
 		return err
@@ -203,7 +204,15 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 			return err
 		}
 	}
-	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log}, g.store, g.store, snaps, trans)
+	// NewRaft restores the newest snapshot before it returns, and that Restore takes the
+	// trust. A snapshot installed from the leader later is checked in full.
+	t := mark.trust()
+	g.log.TrustNext(t)
+	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark}, g.store, g.store, snaps, trans)
+	g.log.TrustNext(nil)
+	if err == nil {
+		mark.started(t, g.log.Trusted())
+	}
 	return err
 }
 

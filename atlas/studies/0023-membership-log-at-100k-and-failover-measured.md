@@ -238,3 +238,31 @@ entry), which is its own change.
 To reproduce: build the test binary at the parent commit and at this one, run each with
 `-test.bench 'LoadV2' -test.benchmem -test.count 12` (and once more with `-test.cpu 4
 -test.count 9`), and compare the two outputs with benchstat.
+
+## Verified marker (2026-11-30)
+
+**What changed.** A node now remembers which part of its log it already checked. After it
+stores a snapshot, it writes a marker with the verifier version, the entry count, the head
+at that count and an HMAC under a random secret only this node holds, over those and the
+network and node id. On restart, the restore skips the ed25519 check of that prefix when
+the head still matches. Everything else (parsing, chaining, role checks, key checks) still
+runs on every entry, and a trusted load that fails is run again in full. Entries after the
+marker and every snapshot installed from the leader are always checked in full. The
+conditions it meets are in RFC 0014, "Built: the verified marker".
+
+**Measured** with benchstat, `BenchmarkRestoreV2_10k` and `_100k`, `trust=full` against
+`trust=marked`, n=10, darwin/arm64 (M4 Pro, 14 cores), Go 1.27.4. Other builds ran on the host during the run, so the spread is wide (±33 to 65%); the ratio is what holds. An earlier run of the same skip path on a quieter host measured 648.7 → 70.1 ms at 100k and 83.8 → 5.77 ms at 10k.
+
+| Case | Full | Marked | Change | Memory | Allocs |
+|---|---|---|---|---|---|
+| 10k | 108.7 ms ± 48% | 8.14 ms ± 65% | −92.5% (p=0.000) | 8.86 MiB, unchanged | 27.3k, unchanged |
+| 100k | 1,216.6 ms ± 36% | 99.7 ms ± 33% | −91.8% (p=0.000) | 67.27 MiB, unchanged | 270.2k, unchanged |
+
+**Test.** `TestMarker`, `TestMarkerSecret` and `TestRestoreTrust`. Twelve mutations were
+each caught (RFC 0014 lists them).
+
+**Decision.** Kept. The marker cuts a restart by about 92% at both sizes. At 100k it restores in about 70 ms on a quiet host and about 100 ms on a loaded one, against the 100 ms target. Memory stays at 67 MiB, so the 10 MB target is still open. A
+state checkpoint (step 2) is built only if a busy host still misses 100 ms.
+
+To reproduce: `go test ./src/p2p/ -run '^$' -bench 'RestoreV2_' -benchmem -count 10`, then
+`benchstat -col /trust` on the output.
