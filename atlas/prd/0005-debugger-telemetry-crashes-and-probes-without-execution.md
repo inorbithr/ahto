@@ -174,3 +174,39 @@ Chunk 1 is done when all of these hold:
     - **Left out, because the gateway does not send them yet:** how long each goroutine group waited, instances per target, what changed since the last good build, the cores and values of a crash, and the sources list. They are asked of the gateway.
     - **Verified (2026-11-30):** headless Chrome against the running gateway with a mapped crash (`src/source/service.go:96`, 4 goroutines in 3 groups) and an unmapped one, light and dark, 1440 and 390 px: no console errors, no sideways scroll, no local path or address on the page; the goroutines filter ("chan") and an opened row.
       - `npx tsc` clean; `npm test` 385 of 385; `vite build` with no repository, `pages.dev` or personal address in `dist`.
+  - **Changed the same day:** how to connect a service, the page a public gateway shows, and the trace page.
+    - **Asked:**
+      - The Overview's connect panel had to show its snippets coloured, and say plainly how a Go panic reaches the Debugger.
+      - The page a gateway shows with the Debugger off had to show what you get once ahto runs on your machine, with pictures and less text.
+      - The trace page had to follow the design's telemetry board.
+      - The builds table cut its last column.
+    - **Found:**
+      - otel-go records a recovered panic on its span with `span.End(trace.WithStackTrace(true))`. The gateway turns that exception event into a crash.
+      - A process that dies before its spans are sent leaves only what it printed. `POST /v1/debug/crashes` and the `debug_report_crash` tool take that text.
+      - `cn` (`@inorbithr/ui/frame/cn`) only joins class names; it does not merge them. A smaller size passed to `CopyButton` lost to the outlined button's `h-8 px-3 text-[13px]`. The Debugger's small copy button uses Tailwind's important modifier (`h-6!`) instead.
+    - **Built (`views/debugger.tsx`, `debug.ts`):**
+      - **Connect a service:** three numbered steps, each with a snippet coloured by the code highlighter (`CodeText`) and a copy button:
+        1. The `OTEL_*` environment, with `service.version` set from `git rev-parse HEAD`.
+        2. The Go line that records a panic on its span.
+        3. Posting a panic's printed text with `jq` and `curl`, or with the MCP tool.
+        - A line under the steps says why `service.version` matters: it is the commit every span and frame opens at.
+      - **Off:** the page says how to run the Debugger yourself:
+        - `ahto serve` on 127.0.0.1:8080, OTLP on 127.0.0.1:4318, and the install lines to copy.
+        - One line on why it is off here: the gateway is public, or it takes clients from other machines, and traces can hold anything a service wrote.
+        - Three drawn previews with a one-line caption each: a request's waterfall, a panic at its line, and logs beside the code.
+      - **Builds running now:** the columns are Target, Running, Repository and Last seen. The repository name links to the code at that commit, which drops a column, and the table scrolls inside its card below 460 px.
+      - **Trace page:**
+        - On the left: the trace's services with their span counts, and how long data is kept.
+        - The head: the root span's name and service, its build and start, and its error.
+        - The trace card: the id with a copy button, the length, the span count, the start time, and the HTTP status with the error count (`httpStatusOf`).
+        - The waterfall: Span, Service, a time scale and Time columns, with bars coloured by kind (`spanSort`: work inside, database, call out, error) and a legend when the trace has more than one kind.
+        - "Logs with this trace id": each record names the span that wrote it and links to its file and line.
+        - The OTLP status line.
+        - The trace opens on the span where the error began (`focusOf`). That span's panel shows:
+          - its status, service, kind, start, length and span id;
+          - "Go deeper": the code at the build's commit and the function's place;
+          - its attributes, events and logs.
+    - **Verified (2026-11-30):** headless Chrome, light and dark, at 1440 and 390 px. No console errors and no sideways scroll in any of them:
+      - against the dev gateway: the Overview with two builds (one in the lake, one not), and an OK trace (3 spans) and a failed one (404, 2 errors) where the full span id shows beside its copy button;
+      - against a throwaway public gateway: the Off page.
+      - `npx tsc` clean, `npm test` 396 of 396 and `vite build` clean, on a clean copy of `main` with the change applied. `dist` holds no repository name, no `pages.dev` host and no personal address.
