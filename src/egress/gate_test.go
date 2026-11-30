@@ -3,6 +3,7 @@ package egress
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -142,8 +143,22 @@ func startGateTo(t *testing.T, ctx context.Context, up *httptest.Server, g Gate,
 
 var public = []netip.Addr{netip.MustParseAddr("203.0.113.10")}
 
-// connect sends CONNECT target to the gate and returns the connection and the status.
+// basic is a Proxy-Authorization value for user and pass.
+func basic(user, pass string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+}
+
+// connect sends line (a request line and headers) to the gate with its token and returns
+// the connection and the status.
 func connect(t *testing.T, s *Server, line string) (net.Conn, *bufio.Reader, int) {
+	t.Helper()
+	c, br, code, _ := send(t, s, line+"\r\nProxy-Authorization: "+basic("ahto", s.Token()))
+	return c, br, code
+}
+
+// send sends line to the gate as is and returns the connection, the status and the
+// response header. After a 200 the reader carries the tunnel.
+func send(t *testing.T, s *Server, line string) (net.Conn, *bufio.Reader, int, http.Header) {
 	t.Helper()
 	var d net.Dialer
 	c, err := d.DialContext(t.Context(), "tcp", strings.TrimPrefix(s.URL(), "http://"))
@@ -164,7 +179,7 @@ func connect(t *testing.T, s *Server, line string) (net.Conn, *bufio.Reader, int
 		_ = resp.Body.Close()
 	}
 	_ = c.SetDeadline(time.Time{})
-	return c, br, resp.StatusCode
+	return c, br, resp.StatusCode, resp.Header
 }
 
 func status(t *testing.T, s *Server, target string) int {
@@ -177,7 +192,7 @@ func status(t *testing.T, s *Server, target string) int {
 // client is an HTTPS client that goes through the gate and trusts up's certificate.
 func client(r *rig) *http.Client {
 	tr := r.up.Client().Transport.(*http.Transport).Clone()
-	u, _ := url.Parse(r.gate.URL())
+	u, _ := url.Parse(r.gate.ProxyURL())
 	tr.Proxy = http.ProxyURL(u)
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
@@ -201,7 +216,7 @@ func TestGateTunnelsToAllowedHost(t *testing.T) {
 		t.Errorf("dialed %v", got)
 	}
 	logs := r.logs.String()
-	if strings.Contains(logs, "secret-payload") || strings.Contains(logs, "got ") {
+	if strings.Contains(logs, "secret-payload") || strings.Contains(logs, "got ") || strings.Contains(logs, r.gate.Token()) {
 		t.Errorf("payload in the log: %s", logs)
 	}
 	for _, want := range []string{`"host":"api.example.com"`, `"port":443`, `"decision":"allow"`, `"addr":"203.0.113.10:443"`} {
@@ -280,6 +295,7 @@ func TestGateRefusesOtherPortsMethodsAndTargets(t *testing.T) {
 	}
 	for _, m := range []string{http.MethodGet, http.MethodPost} {
 		req, _ := http.NewRequestWithContext(t.Context(), m, r.gate.URL()+"/", nil)
+		req.Header.Set("Proxy-Authorization", basic("ahto", r.gate.Token()))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -409,17 +425,108 @@ func TestGateWithCurl(t *testing.T) {
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.up.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := func(target string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), curl, "-sS", "--fail", "--max-time", "10", "--cacert", ca, "--data", "hello", target)
-		cmd.Env = []string{"HTTPS_PROXY=" + r.gate.URL(), "PATH=" + os.Getenv("PATH")}
+	run := func(proxy, target string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), curl, "-sS", "--fail", "--max-time", "10", "--cacert", ca, "--data", "hello",
+			"--write-out", " connect=%{http_connect}", target)
+		cmd.Env = []string{"HTTPS_PROXY=" + proxy, "PATH=" + os.Getenv("PATH")}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	if out, err := run("https://api.example.com/v1/x"); err != nil || out != "got hello" {
+	if !strings.HasPrefix(r.gate.ProxyURL(), "http://ahto:"+r.gate.Token()+"@127.0.0.1:") {
+		t.Fatalf("proxy URL is not http://ahto:<token>@127.0.0.1:<port>")
+	}
+	if out, err := run(r.gate.ProxyURL(), "https://api.example.com/v1/x"); err != nil || out != "got hello connect=200" {
 		t.Errorf("allowed host: %q, %v", out, err)
 	}
-	if out, err := run("https://other.example.com/"); err == nil {
+	if out, err := run(r.gate.ProxyURL(), "https://other.example.com/"); err == nil {
 		t.Errorf("unlisted host went through: %q", out)
+	}
+	// Without the token, or with another one, curl gets 407 and nothing is looked up.
+	wrong, _ := url.Parse(r.gate.URL())
+	wrong.User = url.UserPassword("ahto", newToken())
+	for _, proxy := range []string{r.gate.URL(), wrong.String()} {
+		if out, err := run(proxy, "https://api.example.com/v1/x"); err == nil || !strings.HasSuffix(out, " connect=407") {
+			t.Errorf("without the token: %q, %v", out, err)
+		}
+	}
+	if n := r.dns.count(); n != 1 {
+		t.Errorf("%d lookups, want the one of the allowed request", n)
+	}
+}
+
+// TestGateRequiresToken checks that a request without the gate's token gets 407 before
+// any other check: the same answer for a listed and an unlisted host, a bad port or a
+// GET, and no lookup or dial.
+func TestGateRequiresToken(t *testing.T) {
+	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}},
+		map[string][]netip.Addr{"api.example.com": public, "other.example.com": public})
+	tok := r.gate.Token()
+	other := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}}, nil).gate.Token()
+	if tok == other || len(tok) < 43 || strings.Trim(tok, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+		t.Fatalf("token is not a fresh url-safe value of 32 bytes or more (len %d)", len(tok))
+	}
+	enc := base64.StdEncoding.EncodeToString
+	for _, auth := range []string{
+		"",
+		basic("ahto", ""),
+		basic("ahto", other),            // another gate's token
+		basic("ahto", tok[:len(tok)-1]), // a prefix
+		basic("ahto", tok+"x"),
+		basic(tok, ""),              // the token as the user name
+		"Bearer " + tok,             // not Basic
+		"Basic " + enc([]byte(tok)), // no colon
+		"Basic " + tok,              // not base64 of user:pass
+		"basic " + enc([]byte("ahto:" + tok))[1:], // broken base64
+	} {
+		for _, line := range []string{
+			"CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443",
+			"CONNECT other.example.com:443 HTTP/1.1\r\nHost: other.example.com:443",
+			"CONNECT api.example.com:22 HTTP/1.1\r\nHost: api.example.com:22",
+			"GET http://api.example.com/ HTTP/1.1\r\nHost: api.example.com",
+		} {
+			if auth != "" {
+				line += "\r\nProxy-Authorization: " + auth
+			}
+			c, _, code, h := send(t, r.gate, line)
+			_ = c.Close()
+			if code != http.StatusProxyAuthRequired || h.Get("Proxy-Authenticate") != `Basic realm="ahto"` {
+				t.Errorf("%q with auth #%d: status %d, Proxy-Authenticate %q", line, len(auth), code, h.Get("Proxy-Authenticate"))
+			}
+		}
+	}
+	if n, d := r.dns.count(), r.net.got(); n != 0 || len(d) != 0 {
+		t.Errorf("%d lookups and dials %v without the token", n, d)
+	}
+	// The right token passes with any user name, also an empty one.
+	for _, user := range []string{"ahto", "", "anyone"} {
+		c, _, code, _ := send(t, r.gate, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\nProxy-Authorization: "+basic(user, tok))
+		_ = c.Close()
+		if code != http.StatusOK {
+			t.Errorf("user %q with the token: status %d", user, code)
+		}
+	}
+	if logs := r.logs.String(); strings.Contains(logs, tok) || strings.Contains(logs, other) {
+		t.Error("a token is in the log")
+	}
+}
+
+func TestStartGateRefusesNonLoopbackListen(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "[::]:0", "192.0.2.1:0", "example.com:0"} {
+		s, err := StartGate(context.Background(), Gate{Hosts: []string{"api.example.com"}, Listen: addr})
+		if err == nil {
+			s.Close()
+			t.Errorf("%s: started", addr)
+		} else if !strings.Contains(err.Error(), "not loopback") {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:0", "localhost:0"} {
+		s, err := StartGate(context.Background(), Gate{Hosts: []string{"api.example.com"}, Listen: addr})
+		if err != nil {
+			t.Errorf("%s: %v", addr, err)
+			continue
+		}
+		s.Close()
 	}
 }
 

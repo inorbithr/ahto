@@ -5,7 +5,7 @@ title: A credential proxy and a CONNECT gate for agent egress
 status: accepted
 date: 2026-11-30
 public: false
-summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, drops every auth header the client sent and sets the real one on the way out. The claude driver in API key mode starts one per run, gives the CLI ANTHROPIC_BASE_URL and a placeholder key, and closes it when the run ends, so the real key never enters the CLI's environment. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM. The same package runs a Gate: a CONNECT proxy on 127.0.0.1 that opens a tunnel only to a listed host and port, resolves the name itself and dials only a checked public address, so neither the allow list nor a DNS answer can reach loopback, the local network or a cloud metadata address."
+summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, drops every auth header the client sent and sets the real one on the way out. The claude driver in API key mode starts one per run, gives the CLI ANTHROPIC_BASE_URL and a placeholder key, and closes it when the run ends, so the real key never enters the CLI's environment. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM. The same package runs a Gate: a CONNECT proxy on a loopback address that serves only a client holding its per-run token, opens a tunnel only to a listed host and port, resolves the name itself and dials only a checked public address, so neither the allow list nor a DNS answer can reach loopback, the local network or a cloud metadata address."
 ---
 
 ## Problem
@@ -68,7 +68,7 @@ without reading it. The Gate is that: an HTTP CONNECT proxy that a client uses t
 type Gate struct {
 	Hosts       []string      // "api.example.com", "*.example.com", or an IP listed as is
 	Ports       []uint16      // empty: 443 only
-	Listen      string        // empty: 127.0.0.1:0
+	Listen      string        // empty: 127.0.0.1:0; any other value must be loopback
 	MaxTunnels  int           // 0: 64; one more is refused with 503
 	IdleTimeout time.Duration // 0: 5 minutes with no byte either way
 	DialTimeout time.Duration // 0: 10 seconds for the lookup and the dial together
@@ -81,12 +81,21 @@ type Resolver interface {
 }
 
 func StartGate(ctx context.Context, g Gate) (*Server, error) // the same Server as a Route
+func (s *Server) Token() string    // the per-run secret a client must present; never logged
+func (s *Server) ProxyURL() string // http://ahto:<token>@127.0.0.1:<port>, for HTTPS_PROXY
 ```
+
+`StartGate` refuses a `Listen` that is not a loopback address (`loopback.Addr` from
+`src/internal/loopback`, the check every other loopback-only listener uses), so the gate is
+never an open proxy on the network. Each start draws a fresh token: 32 bytes from
+`crypto/rand`, base64url without padding (43 characters). A client puts `ProxyURL()` in
+`HTTPS_PROXY`; curl and Go send its user and password as `Proxy-Authorization: Basic`.
 
 A request goes through these steps, in order. The first one that fails answers and ends it.
 
 | Step | Refused with |
 |---|---|
+| `Proxy-Authorization` is `Basic` with the gate's token as the password (any user name), compared in constant time (`crypto/subtle`). It comes first, so a client without the token cannot learn the allow list, the ports or the method rule. | 407, `Proxy-Authenticate: Basic realm="ahto"` |
 | The method is CONNECT. | 405, `Allow: CONNECT` |
 | The request line's target is `host:port` (a `Host` header does not stand in for it). | 400 |
 | The port is in `Ports`. | 403, before any lookup |
@@ -116,7 +125,7 @@ in flight, closes both ends of every tunnel and waits for every handler to retur
 tunnel there are two goroutines: the handler and the second copy loop.
 
 Logs carry the host, the port, the decision (`allow` or `refuse`), the reason and the dialed
-address. They never carry bytes from the tunnel; the closing line at debug level has byte
+address, never the token or a header value. They never carry bytes from the tunnel; the closing line at debug level has byte
 counts only.
 
 ### Addresses the gate never dials
@@ -346,10 +355,8 @@ The chunk 1 route tests pass unchanged. `GOOS=windows go build ./src/egress` bui
 
 ### Not done
 
-- The gate has no client authentication. Any local process can use it while it listens on
-  127.0.0.1; inside a VM only the guest will reach it, through the vsock forwarder.
-- `Listen` accepts any address. On a non-loopback address the gate is an open proxy to the
-  listed hosts.
+- The gate had no client authentication, and `Listen` accepted any address. Both are fixed
+  in "The gate's token and a loopback listen" below.
 - A Route is not reachable through the gate; an agent gets two URLs (the Route as its API
   base URL, the gate as `HTTPS_PROXY`).
 - Plain HTTP proxying (absolute-URL GET) is refused, not forwarded: http-only hosts cannot
@@ -359,6 +366,77 @@ The chunk 1 route tests pass unchanged. `GOOS=windows go build ./src/egress` bui
 - Resolver answers are used in their order; there is no happy-eyeballs race between IPv4
   and IPv6.
 - No agent driver uses the gate yet.
+
+## The gate's token and a loopback listen (2026-11-30)
+
+### Asked (2026-11-30)
+
+Close two holes in the Gate before it is used. Any local process could open tunnels
+through it, because it had no client authentication; and a non-loopback `Listen` made it
+an open proxy on the network. Give each Gate a per-run random token (at least 32 bytes,
+URL-safe, from `crypto/rand`), require it as `Proxy-Authorization: Basic` (any user name,
+the password compared in constant time), answer 407 with `Proxy-Authenticate` before any
+check that reveals the allow list, and refuse a non-loopback `Listen` at `StartGate`. Put
+the token generation and the compare in one helper the Route will use too.
+
+### Found (2026-11-30)
+
+- A credential proxy is safe only when it refuses by default a request that carries no
+  secret of the client's, and serving such a request takes an explicit opt-in. The gate
+  takes that default and has no opt-in: no token, no tunnel.
+- RFC 9110 (sections 11.6.2, 11.7.1 and 15.5.8) defines `Proxy-Authorization`,
+  `Proxy-Authenticate` and 407; RFC 7617 defines Basic. curl 8.7.1 sends the user and
+  password of `HTTPS_PROXY` as `Proxy-Authorization: Basic` on the CONNECT; Go's
+  `http.Transport` does the same for a proxy URL with a user.
+- Code read: `src/internal/loopback` (`Host`, `Addr`) is the one check behind every
+  listener that must stay on loopback (`protocol.listen`, `--pprof-listen`,
+  `--otlp-listen`). `serve` in `src/egress/egress.go` is where both the Route and the Gate
+  listen, so the check goes there.
+- Code read: random secrets elsewhere (`src/identity/service.go`, `invites.go`,
+  `src/agent/chat.go`) each call `crypto/rand.Read` inline for their own format; the one
+  constant-time compare is in `src/identity/service.go` for one-time codes. None is a
+  reusable helper in a package `src/egress` may import, so the egress helper is new and
+  small, and nothing was folded.
+- `net/http` parses Basic only from `Authorization` (`Request.BasicAuth`). The gate hands
+  it the proxy header under that name instead of writing a second parser.
+
+### Decided
+
+1. The token is per Gate start, not configured: nothing outside the process holds it until
+   the caller hands `ProxyURL()` to its client.
+2. `src/egress/token.go` holds `newToken` and `tokenOK` (empty never matches,
+   `subtle.ConstantTimeCompare`), for the Gate now and the Route next.
+3. The token check runs before the method check, so every answer a client without the
+   token can get is the same 407. That also covers an unlisted host, a bad port and a GET.
+4. The loopback check sits in `serve`, so any listener the package opens must be loopback.
+   The Route always listens on `127.0.0.1:0` and has no listen option.
+5. `Server.URL()` stays free of the secret and may be logged; `ProxyURL()` carries it.
+
+### Built (2026-11-30)
+
+- `src/egress/token.go`: `newToken`, `tokenOK`.
+- `src/egress/egress.go`: `Server.token`, `Token()`, `ProxyURL()`; `serve` refuses a
+  non-loopback address with `loopback.Addr`.
+- `src/egress/gate.go`: `gate.token`, `authorized`, the 407 step first.
+- `src/egress/gate_test.go`: every helper sends the token; `TestGateRequiresToken`,
+  `TestStartGateRefusesNonLoopbackListen`; `TestGateWithCurl` uses `ProxyURL()` and checks
+  407 without the token and with another one.
+
+### Proof (2026-11-30)
+
+`go test -race -count=3 ./src/egress` passes.
+
+| Test | What it proves |
+|---|---|
+| `TestGateRequiresToken` | Ten wrong `Proxy-Authorization` values (none, an empty password, another gate's token, a prefix, one character more, the token as the user name, `Bearer`, no colon, not base64, broken base64) each get 407 with `Proxy-Authenticate: Basic realm="ahto"` for a listed host, an unlisted host, port 22 and a proxy GET, with zero lookups and zero dials. The token with user `ahto`, an empty user or any other user gets 200. Two gates get different tokens of 43 URL-safe characters. Neither token is in the log. |
+| `TestStartGateRefusesNonLoopbackListen` | `0.0.0.0:0`, `:0`, `[::]:0`, `192.0.2.1:0` and `example.com:0` are refused at `StartGate`; `127.0.0.1:0` and `localhost:0` start. |
+| `TestGateWithCurl` | The real curl with `HTTPS_PROXY=http://ahto:<token>@127.0.0.1:<port>` reaches the allowed host (CONNECT 200). With `HTTPS_PROXY` holding no user, or another token, curl gets CONNECT 407 and the gate does no lookup. |
+| `TestGateTunnelsToAllowedHost` | Also checks that the token is not in the log. |
+
+With `authorized` changed to accept anything, `TestGateRequiresToken` and
+`TestGateWithCurl` fail. With the loopback check removed from `serve`,
+`TestStartGateRefusesNonLoopbackListen` fails. `GOOS=windows` and `GOOS=linux` builds of
+`./src/egress` pass.
 
 ## Next chunks
 
@@ -376,5 +454,8 @@ The chunk 1 route tests pass unchanged. `GOOS=windows go build ./src/egress` bui
 - 2026-11-30: opened and built (chunk 1). Package and agent tests pass, the agent test
   fails on the old code, the real CLI was seen going through the route; the live test was
   not run for lack of a key.
+- 2026-11-30: the gate's token and a loopback listen. Package tests pass with the race
+  detector, a real curl went through with the token in `HTTPS_PROXY` and got 407 without
+  it, and the new tests fail with the checks removed.
 - 2026-11-30: chunk 2, the Gate. Package tests pass with the race detector, a real curl
   went through it with `HTTPS_PROXY`, and the guard tests fail with the guards removed.

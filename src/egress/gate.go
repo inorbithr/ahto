@@ -20,8 +20,10 @@ import (
 )
 
 // Gate is a CONNECT proxy that opens a tunnel only to a listed host and port, and only to
-// a public address. A client uses it through HTTPS_PROXY; the bytes in the tunnel (TLS
-// from the client to the host) pass through untouched and are never logged.
+// a public address. A client uses it through HTTPS_PROXY set to Server.ProxyURL: every
+// request must carry the gate's token as the password of Proxy-Authorization Basic, or it
+// is refused with 407 before anything else is checked. The bytes in the tunnel (TLS from
+// the client to the host) pass through untouched and are never logged.
 type Gate struct {
 	// Hosts are the names a tunnel may go to: an exact name ("api.example.com") or a
 	// suffix pattern ("*.example.com", any name below example.com, not example.com
@@ -29,7 +31,8 @@ type Gate struct {
 	Hosts []string
 	// Ports are the ports a tunnel may go to. Empty means 443 only.
 	Ports []uint16
-	// Listen is the address the gate listens on. Empty means 127.0.0.1:0.
+	// Listen is the address the gate listens on. It must be a loopback address. Empty
+	// means 127.0.0.1:0.
 	Listen string
 	// MaxTunnels caps the tunnels open (or being dialed) at once; one more is refused
 	// with 503. Zero means 64.
@@ -57,6 +60,7 @@ type Resolver interface {
 // gate is a running Gate.
 type gate struct {
 	Gate
+	token    string              // the client's secret, checked on every request
 	names    map[string]bool     // exact names
 	suffixes []string            // ".example.com" for "*.example.com"
 	ips      map[netip.Addr]bool // listed IP addresses
@@ -72,7 +76,7 @@ type gate struct {
 
 // StartGate checks g and serves it until ctx ends or Close.
 func StartGate(ctx context.Context, g Gate) (*Server, error) {
-	gt := &gate{Gate: g, names: map[string]bool{}, ips: map[netip.Addr]bool{}, conns: map[net.Conn]struct{}{}}
+	gt := &gate{Gate: g, token: newToken(), names: map[string]bool{}, ips: map[netip.Addr]bool{}, conns: map[net.Conn]struct{}{}}
 	for _, raw := range g.Hosts {
 		h := strings.TrimSuffix(strings.ToLower(raw), ".")
 		if a, err := netip.ParseAddr(h); err == nil {
@@ -119,7 +123,7 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 	gt.slots = make(chan struct{}, gt.MaxTunnels)
 	gt.ctx, gt.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	log := zerolog.Ctx(ctx).With().Str("egress", "gate").Logger()
-	return serve(ctx, gt.Listen, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return serve(ctx, gt.Listen, gt.token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gt.serveHTTP(log, w, r)
 	}), gt.stop)
 }
@@ -151,6 +155,13 @@ type refused struct {
 func (e *refused) Error() string { return e.reason }
 
 func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Request) {
+	// First, so a client without the token learns nothing about the allow list.
+	if !gt.authorized(r) {
+		log.Warn().Str("decision", "refuse").Str("reason", "no valid proxy credentials").Msg("egress: gate refused")
+		w.Header().Set("Proxy-Authenticate", `Basic realm="ahto"`)
+		http.Error(w, "egress: proxy authentication required", http.StatusProxyAuthRequired)
+		return
+	}
 	if r.Method != http.MethodConnect {
 		log.Warn().Str("method", r.Method).Str("decision", "refuse").Str("reason", "not CONNECT").Msg("egress: gate refused")
 		w.Header().Set("Allow", http.MethodConnect)
@@ -203,6 +214,15 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 	}
 	up, down := gt.splice(client, upstream, early)
 	ev.Debug().Int64("up", up).Int64("down", down).Msg("egress: gate tunnel closed")
+}
+
+// authorized reports whether r carries Proxy-Authorization Basic with the gate's token as
+// the password. The user name may be anything.
+func (gt *gate) authorized(r *http.Request) bool {
+	// BasicAuth parses only Authorization; hand it the proxy header under that name.
+	h := http.Header{"Authorization": {r.Header.Get("Proxy-Authorization")}}
+	_, pass, ok := (&http.Request{Header: h}).BasicAuth()
+	return ok && tokenOK(pass, gt.token)
 }
 
 // splitTarget parses a CONNECT target "host:port" into a lowercase host without a

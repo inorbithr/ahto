@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
 // Route is one upstream and the credential added to every request sent to it.
@@ -45,11 +47,12 @@ var dropped = []string{"Authorization", "X-Api-Key", "Proxy-Authorization"}
 
 // Server is a running Route or Gate.
 type Server struct {
-	url  string
-	srv  *http.Server
-	stop func()        // runs once Serve has returned: closes what the server owns
-	done chan struct{} // closed when Serve has returned
-	once sync.Once
+	url   string
+	token string // the client's secret for this server; never logged
+	srv   *http.Server
+	stop  func()        // runs once Serve has returned: closes what the server owns
+	done  chan struct{} // closed when Serve has returned
+	once  sync.Once
 }
 
 // Start listens on a random port of 127.0.0.1 and serves r until ctx ends or Close.
@@ -91,18 +94,23 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		}
 		proxy.ServeHTTP(w, req)
 	})
-	return serve(ctx, "127.0.0.1:0", handler, stop)
+	return serve(ctx, "127.0.0.1:0", "", handler, stop)
 }
 
-// serve listens on addr and serves h until ctx ends or Close. stop runs in Close once
-// Serve has returned.
-func serve(ctx context.Context, addr string, h http.Handler, stop func()) (*Server, error) {
+// serve listens on addr, which must be a loopback address, and serves h until ctx ends
+// or Close. token is the server's client secret, which h checks. stop runs in Close once
+// Serve has returned, and at once when serve fails.
+func serve(ctx context.Context, addr, token string, h http.Handler, stop func()) (*Server, error) {
+	if !loopback.Addr(addr) {
+		stop()
+		return nil, fmt.Errorf("egress: listen address %q is not loopback", addr)
+	}
 	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		stop()
 		return nil, fmt.Errorf("egress: listen: %w", err)
 	}
-	s := &Server{url: "http://" + lis.Addr().String(), stop: stop, done: make(chan struct{})}
+	s := &Server{url: "http://" + lis.Addr().String(), token: token, stop: stop, done: make(chan struct{})}
 	s.srv = &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 	go func() {
 		defer close(s.done)
@@ -118,9 +126,22 @@ func serve(ctx context.Context, addr string, h http.Handler, stop func()) (*Serv
 	return s, nil
 }
 
-// URL is the server's base URL, such as http://127.0.0.1:41234. For a Gate it is the
-// proxy URL to put in HTTPS_PROXY.
+// URL is the server's base URL, such as http://127.0.0.1:41234. It holds no secret and
+// may be logged.
 func (s *Server) URL() string { return s.url }
+
+// Token is the secret a client must present: a fresh random value per server. A Gate
+// takes it as the password of Proxy-Authorization Basic. Never log it.
+func (s *Server) Token() string { return s.token }
+
+// ProxyURL is URL with the token as its password, such as
+// http://ahto:<token>@127.0.0.1:41234: the value to put in HTTPS_PROXY for a Gate. It
+// carries the secret; never log it.
+func (s *Server) ProxyURL() string {
+	u, _ := url.Parse(s.url)
+	u.User = url.UserPassword("ahto", s.token)
+	return u.String()
+}
 
 // Close stops the listener, ends requests and tunnels in flight and waits for them to
 // stop. It is safe to call more than once.
