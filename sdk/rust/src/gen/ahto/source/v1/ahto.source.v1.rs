@@ -208,6 +208,7 @@ pub struct SyncJob {
     /// The repository id and name; empty for an add until its crawl starts.
     #[prost(string, tag="5")]
     pub repo: ::prost::alloc::string::String,
+    /// The repository's display name.
     #[prost(string, tag="6")]
     pub repo_name: ::prost::alloc::string::String,
     /// "queued", "running", "done" or "failed".
@@ -217,10 +218,13 @@ pub struct SyncJob {
     /// "parsing".
     #[prost(string, tag="8")]
     pub stage: ::prost::alloc::string::String,
+    /// When the job was queued.
     #[prost(message, optional, tag="9")]
     pub queue_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it started running; unset while queued.
     #[prost(message, optional, tag="10")]
     pub start_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it ended; unset while it runs.
     #[prost(message, optional, tag="11")]
     pub finish_time: ::core::option::Option<::prost_types::Timestamp>,
     /// Why the job failed.
@@ -243,36 +247,47 @@ pub struct SyncStep {
     /// done of total; total is 0 when not known (git's fetch, the listing).
     #[prost(int64, tag="2")]
     pub done: i64,
+    /// How many there are in all; 0 when not known.
     #[prost(int64, tag="3")]
     pub total: i64,
     /// What is happening in words: the refs selected, git's progress line, the counts.
     #[prost(string, tag="4")]
     pub detail: ::prost::alloc::string::String,
+    /// When the step started.
     #[prost(message, optional, tag="5")]
     pub start_time: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// SyncResult is what the crawl of a done job wrote.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SyncResult {
+    /// The id of the sync run.
     #[prost(string, tag="1")]
     pub run_id: ::prost::alloc::string::String,
+    /// The id of the snapshot the run wrote.
     #[prost(string, tag="2")]
     pub snapshot_id: ::prost::alloc::string::String,
     /// "published", or "unchanged" when the remote had nothing new.
     #[prost(string, tag="3")]
     pub status: ::prost::alloc::string::String,
+    /// How many refs (branches and tags) the run read.
     #[prost(int32, tag="4")]
     pub refs_selected: i32,
+    /// Commits this run added to the lake.
     #[prost(int64, tag="5")]
     pub new_commits: i64,
+    /// Trees this run added.
     #[prost(int64, tag="6")]
     pub new_trees: i64,
+    /// Blobs this run added.
     #[prost(int64, tag="7")]
     pub new_blobs: i64,
+    /// Tags this run added.
     #[prost(int64, tag="8")]
     pub new_tags: i64,
+    /// File changes this run added.
     #[prost(int64, tag="9")]
     pub new_changes: i64,
+    /// File versions this run added.
     #[prost(int64, tag="10")]
     pub new_file_versions: i64,
     /// A note the crawl logged, such as a selection that matched no ref.
@@ -286,7 +301,7 @@ pub struct ListRepositoriesRequest {
     /// Words that must all appear in the name, ignoring case.
     #[prost(string, tag="1")]
     pub query: ::prost::alloc::string::String,
-    /// At most this many, 0 to 1000; 0 means up to 1000 (ADR 0004).
+    /// How many to return: 0 means 1000, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="2")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
@@ -324,6 +339,7 @@ pub struct ListRepositoriesResponse {
     /// How many repositories match query in each state, whatever state asks.
     #[prost(int64, tag="4")]
     pub ok_count: i64,
+    /// Repositories with no snapshot yet or whose last sync failed, over the whole match.
     #[prost(int64, tag="5")]
     pub needs_attention_count: i64,
     /// The sums over every repository that matches query and state, when totals is asked.
@@ -344,11 +360,13 @@ pub struct LakeTotals {
     /// The files and their bytes at each head, added up.
     #[prost(int64, tag="3")]
     pub files: i64,
+    /// The size of all files at their repositories' heads, in bytes.
     #[prost(int64, tag="4")]
     pub bytes: i64,
     /// The author time of the earliest and of the latest change in any of them.
     #[prost(message, optional, tag="5")]
     pub first_change_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The author time of the newest change.
     #[prost(message, optional, tag="6")]
     pub last_change_time: ::core::option::Option<::prost_types::Timestamp>,
     /// How many repositories the sums cover.
@@ -375,16 +393,19 @@ pub struct RepositoryStats {
     /// most commits. Never an email.
     #[prost(int64, tag="5")]
     pub people: i64,
+    /// The people with the most commits, most first.
     #[prost(string, repeated, tag="6")]
     pub top_people: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The files at the head and the sum of their sizes.
     #[prost(int64, tag="7")]
     pub files: i64,
+    /// The size of the files at the head, in bytes.
     #[prost(int64, tag="8")]
     pub bytes: i64,
     /// The author time and author name of the head commit.
     #[prost(message, optional, tag="9")]
     pub last_change_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The author of the newest change.
     #[prost(string, tag="10")]
     pub last_change_author: ::prost::alloc::string::String,
     /// The error of the last sync job when it failed; empty otherwise.
@@ -420,6 +441,7 @@ pub struct Repository {
     /// "unchanged").
     #[prost(message, optional, tag="8")]
     pub last_sync_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// How the last sync ended, such as ok or failed.
     #[prost(string, tag="9")]
     pub last_sync_status: ::prost::alloc::string::String,
     /// When the schedule syncs it next; unset without a schedule. A time in the past means
@@ -433,6 +455,64 @@ pub struct Repository {
     /// which is not "no stats".
     #[prost(message, optional, tag="12")]
     pub stats: ::core::option::Option<RepositoryStats>,
+}
+/// ListRefsRequest is the input of ListRefs.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRefsRequest {
+    /// The repository id or name. Optional when the lake has one repository.
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// branch or tag keeps only that kind of ref. Empty keeps both.
+    #[prost(string, tag="2")]
+    pub kind: ::prost::alloc::string::String,
+    /// The most refs to return; 0 is 200, at most 1000.
+    #[prost(int32, tag="3")]
+    pub page_size: i32,
+    /// The next_page_token of the previous answer, to read the next page.
+    #[prost(string, tag="4")]
+    pub page_token: ::prost::alloc::string::String,
+}
+/// ListRefsResponse is the output of ListRefs.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListRefsResponse {
+    /// The repository id.
+    #[prost(string, tag="1")]
+    pub repo: ::prost::alloc::string::String,
+    /// The refs of one page, in name order.
+    #[prost(message, repeated, tag="2")]
+    pub refs: ::prost::alloc::vec::Vec<Ref>,
+    /// The page_token of the next page; empty on the last page.
+    #[prost(string, tag="3")]
+    pub next_page_token: ::prost::alloc::string::String,
+    /// The snapshot the answer comes from.
+    #[prost(string, tag="4")]
+    pub snapshot: ::prost::alloc::string::String,
+    /// How many refs match kind, over every page.
+    #[prost(int64, tag="5")]
+    pub total_size: i64,
+}
+/// Ref is a branch or a tag of a repository.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Ref {
+    /// The full ref name, such as "refs/heads/main" or "refs/tags/v1".
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+    /// The name without its refs/heads/ or refs/tags/ prefix.
+    #[prost(string, tag="2")]
+    pub short_name: ::prost::alloc::string::String,
+    /// branch or tag.
+    #[prost(string, tag="3")]
+    pub kind: ::prost::alloc::string::String,
+    /// The id of the object the ref points at: a commit, or the tag object of an annotated tag.
+    #[prost(string, tag="4")]
+    pub target: ::prost::alloc::string::String,
+    /// The commit the ref leads to, after peeling an annotated tag. Equal to target for a
+    /// branch and a lightweight tag.
+    #[prost(string, tag="5")]
+    pub commit: ::prost::alloc::string::String,
+    /// Whether the crawl selected the ref, so that its history is in the lake.
+    #[prost(bool, tag="6")]
+    pub selected: bool,
 }
 /// ResolveRequest is the input of Resolve.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -493,6 +573,7 @@ pub struct GetTreeResponse {
     /// The commit and the directory listed.
     #[prost(string, tag="1")]
     pub commit: ::prost::alloc::string::String,
+    /// The directory read, from the repository root; empty for the root.
     #[prost(string, tag="2")]
     pub path: ::prost::alloc::string::String,
     /// The id of the directory's tree.
@@ -508,6 +589,7 @@ pub struct TreeEntry {
     /// The name in the directory and the full path.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// The full path from the repository root.
     #[prost(string, tag="2")]
     pub path: ::prost::alloc::string::String,
     /// tree, file, exec, symlink or gitlink.
@@ -534,10 +616,13 @@ pub struct TreeEntry {
     /// Whether the path is vendored, generated, a test or documentation.
     #[prost(bool, tag="10")]
     pub vendored: bool,
+    /// Whether the file is generated.
     #[prost(bool, tag="11")]
     pub generated: bool,
+    /// Whether the file is a test.
     #[prost(bool, tag="12")]
     pub test: bool,
+    /// Whether the file is documentation.
     #[prost(bool, tag="13")]
     pub documentation: bool,
     /// Where a symlink points.
@@ -550,6 +635,7 @@ pub struct TreeEntry {
     /// how many distinct authors made them.
     #[prost(int64, tag="16")]
     pub commits: i64,
+    /// How many distinct authors made those commits.
     #[prost(int64, tag="17")]
     pub authors: i64,
     /// The part the file plays in the repository: code, test, docs, config, build, ci,
@@ -637,6 +723,7 @@ pub struct GetFileResponse {
     /// The commit and the file's tree entry with its history.
     #[prost(string, tag="1")]
     pub commit: ::prost::alloc::string::String,
+    /// The file's entry, as GetTree lists it.
     #[prost(message, optional, tag="2")]
     pub entry: ::core::option::Option<TreeEntry>,
     /// The authors who changed the file most along the first-parent history, at most 10.
@@ -673,6 +760,7 @@ pub struct Owner {
     /// leaves the server.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// The author's email; empty in public mode.
     #[prost(string, tag="2")]
     pub email: ::prost::alloc::string::String,
     /// The number of first-parent commits by the author that changed the file.
@@ -681,6 +769,7 @@ pub struct Owner {
     /// The author times of the first and the last of those commits.
     #[prost(message, optional, tag="4")]
     pub first_time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The author time of the author's latest commit that changed the file.
     #[prost(message, optional, tag="5")]
     pub last_time: ::core::option::Option<::prost_types::Timestamp>,
     /// The author's account on the forge, when known.
@@ -710,7 +799,7 @@ pub struct GetSyntaxRequest {
     /// A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
-    /// The path of a Go file.
+    /// The path of a file in a language ahto parses.
     #[prost(string, tag="3")]
     pub path: ::prost::alloc::string::String,
 }
@@ -720,20 +809,24 @@ pub struct GetSyntaxResponse {
     /// The commit, the path and the blob it names.
     #[prost(string, tag="1")]
     pub commit: ::prost::alloc::string::String,
+    /// The file, from the repository root.
     #[prost(string, tag="2")]
     pub path: ::prost::alloc::string::String,
+    /// The blob id the path names at the commit.
     #[prost(string, tag="3")]
     pub blob: ::prost::alloc::string::String,
     /// The language, Go, and the parser with ahto's extraction version, such as
     /// go/parser go1.27.4 v1.
     #[prost(string, tag="4")]
     pub language: ::prost::alloc::string::String,
+    /// The parser and the version of ahto's extraction, such as go/parser go1.27.4 v1.
     #[prost(string, tag="5")]
     pub parser: ::prost::alloc::string::String,
     /// ok, or syntax_error with the first error in error: the tree is then what go/parser
     /// recovered.
     #[prost(string, tag="6")]
     pub status: ::prost::alloc::string::String,
+    /// The first syntax error; empty when status is ok.
     #[prost(string, tag="7")]
     pub error: ::prost::alloc::string::String,
     /// Whether the tree came from the syntax_nodes table; false when it was parsed for this
@@ -761,6 +854,7 @@ pub struct SyntaxNode {
     /// The node's bytes in the blob: start inclusive, end exclusive.
     #[prost(int32, tag="4")]
     pub start: i32,
+    /// The end of the node's bytes in the blob, exclusive.
     #[prost(int32, tag="5")]
     pub end: i32,
     /// Ident: the name; BasicLit: the literal as written; the operator or keyword of a
@@ -842,20 +936,24 @@ pub struct StreamHistoryRequest {
 /// HistoryCommit is a commit of StreamHistory with how much it changed.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct HistoryCommit {
+    /// The commit.
     #[prost(message, optional, tag="1")]
     pub commit: ::core::option::Option<CommitSummary>,
     /// The files the commit changed against its first parent, and how many of them it
     /// added and deleted. A root commit counts against the empty tree.
     #[prost(int64, tag="2")]
     pub changed: i64,
+    /// Files the commit added.
     #[prost(int64, tag="3")]
     pub added: i64,
+    /// Files the commit deleted.
     #[prost(int64, tag="4")]
     pub deleted: i64,
     /// With paths in the request: the paths the commit changed against its first parent
     /// under the request's path, sorted, at most 1000. paths_cut says there were more.
     #[prost(string, repeated, tag="5")]
     pub paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Whether the commit changed more paths than paths lists.
     #[prost(bool, tag="6")]
     pub paths_cut: bool,
 }
@@ -903,6 +1001,7 @@ pub struct StreamTimeLapseRequest {
 /// TimeLapseChange is one path a bucket changed, with its net status over the bucket.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TimeLapseChange {
+    /// The full path from the repository root.
     #[prost(string, tag="1")]
     pub path: ::prost::alloc::string::String,
     /// A when the path is new in the bucket, D when the bucket ends with it deleted, else the
@@ -914,12 +1013,14 @@ pub struct TimeLapseChange {
     /// gitlink, or when the lake does not describe the blob.
     #[prost(int64, optional, tag="3")]
     pub size: ::core::option::Option<i64>,
+    /// The number of lines of a text blob.
     #[prost(int64, optional, tag="4")]
     pub lines: ::core::option::Option<i64>,
     /// The language and the role at the end of the bucket, as in ListFileStats. A deleted
     /// path has no language; its role comes from its path.
     #[prost(string, tag="5")]
     pub language: ::prost::alloc::string::String,
+    /// The part the file plays, as in FileStat.
     #[prost(string, tag="6")]
     pub role: ::prost::alloc::string::String,
 }
@@ -937,6 +1038,7 @@ pub struct StreamTimeLapseResponse {
     /// email) made them.
     #[prost(int64, tag="3")]
     pub commits: i64,
+    /// How many distinct authors made them.
     #[prost(int64, tag="4")]
     pub authors: i64,
     /// The changes of this part, by path.
@@ -948,6 +1050,7 @@ pub struct StreamTimeLapseResponse {
     /// The frame's place, from 1 to frames, and how many frames there are.
     #[prost(int64, tag="7")]
     pub frame: i64,
+    /// How many frames there are in all.
     #[prost(int64, tag="8")]
     pub frames: i64,
     /// Set on the last message.
@@ -981,6 +1084,7 @@ pub struct StreamActivityRequest {
 /// StreamActivityResponse is the activity of one path of StreamActivity.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamActivityResponse {
+    /// The path this message is about.
     #[prost(string, tag="1")]
     pub path: ::prost::alloc::string::String,
     /// The buckets with at least one commit, oldest first, as GetActivity answers.
@@ -989,6 +1093,7 @@ pub struct StreamActivityResponse {
     /// The paths sent so far, this one included, and how many were asked.
     #[prost(int64, tag="3")]
     pub sent: i64,
+    /// How many paths were asked.
     #[prost(int64, tag="4")]
     pub total: i64,
     /// Set on the last message.
@@ -1015,6 +1120,7 @@ pub struct StreamUpkeepRequest {
 /// StreamUpkeepResponse is the upkeep of one path of StreamUpkeep.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct StreamUpkeepResponse {
+    /// The path this message is about.
     #[prost(string, tag="1")]
     pub path: ::prost::alloc::string::String,
     /// What GetUpkeep answers for the path.
@@ -1023,6 +1129,7 @@ pub struct StreamUpkeepResponse {
     /// The paths sent so far, this one included, and how many were asked.
     #[prost(int64, tag="3")]
     pub sent: i64,
+    /// How many paths were asked.
     #[prost(int64, tag="4")]
     pub total: i64,
     /// Set on the last message.
@@ -1045,6 +1152,7 @@ pub struct GetCommitResponse {
     /// The commit id and its tree id.
     #[prost(string, tag="1")]
     pub commit: ::prost::alloc::string::String,
+    /// The id of the commit's tree.
     #[prost(string, tag="2")]
     pub tree: ::prost::alloc::string::String,
     /// The parent ids, first parent first.
@@ -1053,6 +1161,7 @@ pub struct GetCommitResponse {
     /// Who wrote the change and who committed it.
     #[prost(message, optional, tag="4")]
     pub author: ::core::option::Option<Signature>,
+    /// Who committed it; the same as the author unless the commit says otherwise.
     #[prost(message, optional, tag="5")]
     pub committer: ::core::option::Option<Signature>,
     /// The whole message.
@@ -1069,6 +1178,7 @@ pub struct Signature {
     /// server.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// The email; empty in public mode, where no address leaves the server.
     #[prost(string, tag="2")]
     pub email: ::prost::alloc::string::String,
     /// When.
@@ -1090,10 +1200,13 @@ pub struct FileChange {
     /// The mode and blob id before and after. Empty for the side that does not exist.
     #[prost(string, tag="3")]
     pub old_mode: ::prost::alloc::string::String,
+    /// The Git mode after the change.
     #[prost(string, tag="4")]
     pub new_mode: ::prost::alloc::string::String,
+    /// The blob id before the change; empty for an added file.
     #[prost(string, tag="5")]
     pub old_oid: ::prost::alloc::string::String,
+    /// The blob id after the change; empty for a deleted file.
     #[prost(string, tag="6")]
     pub new_oid: ::prost::alloc::string::String,
     /// The lines the change adds and deletes, as `git diff-tree --numstat` counts them on the
@@ -1101,6 +1214,7 @@ pub struct FileChange {
     /// mirror, or git failed) and for a binary file.
     #[prost(int32, optional, tag="7")]
     pub additions: ::core::option::Option<i32>,
+    /// Lines deleted; unset for a binary file or when the line counts are not known.
     #[prost(int32, optional, tag="8")]
     pub deletions: ::core::option::Option<i32>,
     /// Whether git counts the file as binary: no line counts then.
@@ -1130,11 +1244,13 @@ pub struct Review {
     /// "github_pr" or "gerrit_change".
     #[prost(string, tag="1")]
     pub kind: ::prost::alloc::string::String,
+    /// The pull request or change number on the forge.
     #[prost(int64, tag="2")]
     pub number: i64,
     /// The review's page on its forge.
     #[prost(string, tag="3")]
     pub url: ::prost::alloc::string::String,
+    /// The review's title.
     #[prost(string, tag="4")]
     pub title: ::prost::alloc::string::String,
     /// "open", "merged", "closed" or "abandoned".
@@ -1143,6 +1259,7 @@ pub struct Review {
     /// The author's name or login.
     #[prost(string, tag="6")]
     pub author: ::prost::alloc::string::String,
+    /// Who reviewed it, with their verdicts.
     #[prost(message, repeated, tag="7")]
     pub reviewers: ::prost::alloc::vec::Vec<Reviewer>,
     /// The conversation, oldest first: the description, comments and review summaries.
@@ -1158,6 +1275,7 @@ pub struct Review {
 /// Reviewer is one verdict on a review.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Reviewer {
+    /// The reviewer's name or login.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
     /// GitHub: "approved", "changes_requested" or "commented", the latest of the person.
@@ -1168,20 +1286,26 @@ pub struct Reviewer {
 /// ReviewMessage is one entry of a review's conversation.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReviewMessage {
+    /// The author's name or login.
     #[prost(string, tag="1")]
     pub author: ::prost::alloc::string::String,
+    /// When it was written.
     #[prost(message, optional, tag="2")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The text.
     #[prost(string, tag="3")]
     pub body: ::prost::alloc::string::String,
 }
 /// ReviewComment is an inline comment on a line of a file.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReviewComment {
+    /// The author's name or login.
     #[prost(string, tag="1")]
     pub author: ::prost::alloc::string::String,
+    /// When it was written.
     #[prost(message, optional, tag="2")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The file the comment is on.
     #[prost(string, tag="3")]
     pub path: ::prost::alloc::string::String,
     /// The line, 0 for a comment on the whole file.
@@ -1190,6 +1314,7 @@ pub struct ReviewComment {
     /// "old" (the parent's side) or "new".
     #[prost(string, tag="5")]
     pub side: ::prost::alloc::string::String,
+    /// The text.
     #[prost(string, tag="6")]
     pub body: ::prost::alloc::string::String,
 }
@@ -1300,6 +1425,7 @@ pub struct ActivityBucket {
     /// (by email) made them.
     #[prost(int64, tag="2")]
     pub commits: i64,
+    /// How many distinct authors made them.
     #[prost(int64, tag="3")]
     pub authors: i64,
     /// The newest commit of the bucket: the first ListHistory gives for the bucket's window,
@@ -1364,6 +1490,7 @@ pub struct GetFileSummaryResponse {
     /// The sum of their sizes and of their lines, where the lake knows them.
     #[prost(int64, tag="2")]
     pub bytes: i64,
+    /// The number of lines of the file.
     #[prost(int64, tag="3")]
     pub lines: i64,
     /// How many folders hold them under the path, the path itself left out.
@@ -1386,6 +1513,7 @@ pub struct FileStat {
     /// describe the blob, and for a gitlink.
     #[prost(int64, optional, tag="3")]
     pub size: ::core::option::Option<i64>,
+    /// The number of lines of a text blob.
     #[prost(int64, optional, tag="4")]
     pub lines: ::core::option::Option<i64>,
     /// The go-enry language; empty when none.
@@ -1395,11 +1523,13 @@ pub struct FileStat {
     /// authors; 0 when its changes are out of the lake.
     #[prost(int64, tag="6")]
     pub commits: i64,
+    /// How many distinct authors made those commits.
     #[prost(int64, tag="7")]
     pub authors: i64,
     /// The last of those commits and its author time; unset when commits is 0.
     #[prost(string, tag="8")]
     pub last_commit: ::prost::alloc::string::String,
+    /// The author time of last_commit.
     #[prost(message, optional, tag="9")]
     pub last_time: ::core::option::Option<::prost_types::Timestamp>,
     /// The part the file plays in the repository: code, test, docs, config, build, ci,
@@ -1547,6 +1677,7 @@ pub struct SearchResponse {
 /// SearchGroup is the hits of one kind.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SearchGroup {
+    /// What the hits are: files, symbols, commits, people or code.
     #[prost(enumeration="SearchKind", tag="1")]
     pub kind: i32,
     /// How many hits there are in all. When more is true it is a lower bound: the search
@@ -1587,14 +1718,19 @@ pub struct SearchHit {
 pub mod search_hit {
     #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Hit {
+        /// Set when the hit is a file.
         #[prost(message, tag="3")]
         File(super::FileHit),
+        /// Set when the hit is a symbol.
         #[prost(message, tag="4")]
         Symbol(super::SymbolHit),
+        /// Set when the hit is a commit.
         #[prost(message, tag="5")]
         CommitHit(super::CommitHit),
+        /// Set when the hit is a person.
         #[prost(message, tag="6")]
         Person(super::PersonHit),
+        /// Set when the hit is a line of code.
         #[prost(message, tag="7")]
         Code(super::CodeHit),
     }
@@ -1625,6 +1761,7 @@ pub struct SymbolHit {
     /// The file it is declared in, and the line of its declaration, from 1.
     #[prost(string, tag="4")]
     pub path: ::prost::alloc::string::String,
+    /// The line where the symbol starts, from 1.
     #[prost(int32, tag="5")]
     pub start_line: i32,
     /// The parameters and results of a function or method, as written.
@@ -1640,14 +1777,17 @@ pub struct CommitHit {
     /// The first line of the message.
     #[prost(string, tag="2")]
     pub subject: ::prost::alloc::string::String,
+    /// The author's name.
     #[prost(string, tag="3")]
     pub author_name: ::prost::alloc::string::String,
+    /// When the author made the commit.
     #[prost(message, optional, tag="4")]
     pub author_time: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// PersonHit is an author Search found, by name. It never carries an email.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PersonHit {
+    /// The person's name.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
     /// How many first-parent commits of the default branch they authored.
@@ -1666,12 +1806,14 @@ pub struct CodeHit {
     /// The file, and the line, from 1.
     #[prost(string, tag="1")]
     pub path: ::prost::alloc::string::String,
+    /// The line, from 1.
     #[prost(int32, tag="2")]
     pub line: i32,
     /// The line, without its line ending. A line longer than 400 characters is cut to the
     /// 400 around the first match, and cut says so.
     #[prost(string, tag="3")]
     pub text: ::prost::alloc::string::String,
+    /// Whether text was cut to 400 characters.
     #[prost(bool, tag="4")]
     pub cut: bool,
     /// Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
@@ -1682,8 +1824,10 @@ pub struct CodeHit {
 /// TextRange is a span of a text: from start, end excluded.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TextRange {
+    /// The first code point of the match.
     #[prost(int32, tag="1")]
     pub start: i32,
+    /// The code point after the last one of the match.
     #[prost(int32, tag="2")]
     pub end: i32,
 }
@@ -1745,8 +1889,10 @@ pub struct SchemaColumn {
     /// The name, the SQL type (VARCHAR, BIGINT, TIMESTAMP and so on) and what it holds.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// The SQL type, such as VARCHAR, BIGINT or TIMESTAMP.
     #[prost(string, tag="2")]
     pub r#type: ::prost::alloc::string::String,
+    /// What the column holds.
     #[prost(string, tag="3")]
     pub description: ::prost::alloc::string::String,
 }
@@ -1871,6 +2017,7 @@ pub struct BlameCommit {
     /// leaves the server.
     #[prost(string, tag="2")]
     pub author: ::prost::alloc::string::String,
+    /// The author's email; empty in public mode.
     #[prost(string, tag="3")]
     pub email: ::prost::alloc::string::String,
     /// When the author made it.
@@ -1887,6 +2034,7 @@ pub struct BlameCommit {
     /// the lines.
     #[prost(string, tag="7")]
     pub previous: ::prost::alloc::string::String,
+    /// The path in the previous commit.
     #[prost(string, tag="8")]
     pub previous_path: ::prost::alloc::string::String,
     /// The author's account on the forge, when known.

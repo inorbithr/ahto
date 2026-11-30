@@ -118,6 +118,8 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
   os: string;
 
   /**
+   * The CPU architecture, as Go names it, such as arm64.
+   *
    * @generated from field: string arch = 5;
    */
   arch: string;
@@ -139,6 +141,9 @@ export type GetInfoResponse = Message<"ahto.base.v1.GetInfoResponse"> & {
   commit: string;
 
   /**
+   * The time of the commit the binary was built from, as RFC 3339; empty when the build
+   * did not stamp it.
+   *
    * @generated from field: string build_time = 8;
    */
   buildTime: string;

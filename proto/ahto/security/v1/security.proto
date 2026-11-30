@@ -20,47 +20,69 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/security/v1;securityv
 
 // SecurityService searches and syncs the advisories.
 service SecurityService {
-  // Lists the feeds of the last sync and how each went.
+  // Lists the advisory feeds as the last sync left them, with how each one went. Takes no
+  // arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
+  // lake is not open.
   rpc GetSources(GetSourcesRequest) returns (GetSourcesResponse) {
     option (google.api.http) = {get: "/v1/security/sources"};
   }
-  // Downloads the feeds and replaces the advisory tables, streaming progress as it goes.
-  // The last message has report set. Refused in public mode. Over REST it is a
-  // server-sent event stream.
+  // Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
+  // Pass feeds to sync only some of them, or offline to read the kept copies without
+  // downloading. This writes the lake. It is a server stream: each message reports one
+  // step of one feed, and the last message has report set. A feed that fails keeps its
+  // earlier copy; the call fails only when no feed could be read. Fails with
+  // INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
+  // Over REST it is a server-sent event stream.
   rpc SyncAdvisories(SyncAdvisoriesRequest) returns (stream SyncAdvisoriesResponse) {
     option (google.api.http) = {
       post: "/v1/security/sync"
       body: "*"
     };
   }
-  // Searches the advisories: words, ids, packages, filters, facets and pages.
+  // Searches the advisories and returns one page of matches with facet counts for the
+  // whole result. Pass words, an ecosystem, a package, a minimum severity, KEV or EPSS
+  // filters, an order, and page_size and page_token (default 50, at most 200). Withdrawn
+  // advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
+  // size or token, and with UNAVAILABLE while the lake is not open.
   rpc SearchAdvisories(SearchAdvisoriesRequest) returns (SearchAdvisoriesResponse) {
     option (google.api.http) = {get: "/v1/security/advisories"};
   }
   // Gets one advisory by its id or any alias, with its affected ranges, references, the
   // KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
+  // Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
+  // that id or alias.
   rpc GetAdvisory(GetAdvisoryRequest) returns (GetAdvisoryResponse) {
     option (google.api.http) = {get: "/v1/security/advisories/{id}"};
   }
-  // How safe a repository is at a commit: its findings by severity, a grade, its
-  // dependencies, its manifests, and what the advisories say of the packages it uses.
+  // Gets how safe a repository is at a commit: a grade from A to F, its findings by
+  // severity, its dependencies, its manifests, and what the advisories say of the
+  // packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+  // when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
+  // the repository or commit is not in the lake.
   rpc GetPosture(GetPostureRequest) returns (GetPostureResponse) {
     option (google.api.http) = {get: "/v1/security/posture"};
   }
-  // Lists the packages a repository's manifests and lockfiles pin at a commit.
+  // Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
+  // per ecosystem, name and version. Filter by ecosystem, words in the name, direct only,
+  // or vulnerable only. Paged with page_size (default 200, at most 1000) and page_token.
+  // Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
+  // or commit is not in the lake.
   rpc ListDependencies(ListDependenciesRequest) returns (ListDependenciesResponse) {
     option (google.api.http) = {get: "/v1/security/dependencies"};
   }
-  // Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
-  // a version an advisory says is affected (vulnerable_dependency), or the commit itself
-  // inside an advisory's GIT range (vulnerable_commit).
+  // Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
+  // at an affected version (vulnerable_dependency), the commit inside an advisory's GIT
+  // range (vulnerable_commit), and, when asked for by kinds, secrets, dangerous calls and
+  // sensitive files found in the files. Filters, order and paging (page_size default 100,
+  // at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
+  // with NOT_FOUND when the repository or commit is not in the lake.
   rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
     option (google.api.http) = {get: "/v1/security/findings"};
   }
-  // Sends the findings of a repository at a commit as they are found, with the filters of
-  // ListFindings: the advisory findings first, then the code findings as the files are
-  // scanned, then a last message with phase done and the counts. Over REST it is a
-  // server-sent event stream.
+  // Streams the findings of a repository at a commit as they are found, with the filters
+  // of ListFindings but no paging: the advisory findings first, then the code findings as
+  // the files are scanned, then a last message with phase done and the counts. Fails like
+  // ListFindings. Over REST it is a server-sent event stream.
   rpc StreamFindings(StreamFindingsRequest) returns (stream StreamFindingsResponse) {
     option (google.api.http) = {get: "/v1/security/findings/stream"};
   }
@@ -107,8 +129,10 @@ message Source {
   int64 duration_ms = 9;
 }
 
+// GetSourcesRequest is the input of GetSources. It takes no fields.
 message GetSourcesRequest {}
 
+// GetSourcesResponse is the output of GetSources.
 message GetSourcesResponse {
   // The feeds by name. Empty before the first sync.
   repeated Source sources = 1;
@@ -118,6 +142,7 @@ message GetSourcesResponse {
   repeated string known = 3;
 }
 
+// SyncAdvisoriesRequest is the input of SyncAdvisories.
 message SyncAdvisoriesRequest {
   // Feeds to download, by name or by ecosystem ("Go", "osv:Go", "kev"); empty means the
   // defaults. Feeds synced before and not named are read again from their kept copy.
@@ -126,6 +151,7 @@ message SyncAdvisoriesRequest {
   bool offline = 2;
 }
 
+// SyncAdvisoriesResponse is one step of a sync; the last one carries the report.
 message SyncAdvisoriesResponse {
   // The feed this step is about.
   string feed = 1;
@@ -151,6 +177,7 @@ message SyncReport {
   int64 skipped = 3;
   // The manifest the sync published.
   int64 manifest_seq = 4;
+  // The feeds as the sync left them.
   repeated Source sources = 5;
 }
 
@@ -168,6 +195,7 @@ enum Order {
   ORDER_PUBLISHED = 4;
 }
 
+// SearchAdvisoriesRequest is the input of SearchAdvisories.
 message SearchAdvisoriesRequest {
   // Words that must all appear in the id, aliases, summary or package names, ignoring
   // case. An id or alias such as "CVE-2024-1086" or "GO-2025-4272" matches it exactly.
@@ -184,9 +212,9 @@ message SearchAdvisoriesRequest {
   bool include_withdrawn = 6;
   // The order of the answer: exact id or alias matches first, then the newest, when unset.
   Order order = 7;
-  // At most this many, 1 to 200; 0 means 50.
+  // How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
   int32 page_size = 8;
-  // The next_page_token of the answer before.
+  // The next_page_token of the previous page. Empty for the first page.
   string page_token = 9;
   // Only advisories with an EPSS score at least this, 0 to 1.
   double epss_min = 10;
@@ -200,13 +228,17 @@ message Advisory {
   repeated string aliases = 2;
   // The CVE id among the id and aliases; empty when there is none.
   string cve = 3;
+  // A one-line description.
   string summary = 4;
+  // The rating: the feed's own, else from its CVSS v3 score.
   Severity severity = 5;
   // The CVSS base score, 0 to 10; absent when unknown.
   optional double score = 6;
   // The CVSS vector the feed gives; empty when none.
   string vector = 7;
+  // When the feed first published it.
   google.protobuf.Timestamp published = 8;
+  // When the feed last changed it.
   google.protobuf.Timestamp modified = 9;
   // Set when the advisory was withdrawn.
   google.protobuf.Timestamp withdrawn = 10;
@@ -216,8 +248,11 @@ message Advisory {
   optional double epss = 12;
   // Its EPSS rank among all scored CVEs, 0 to 1; absent when unscored.
   optional double epss_percentile = 13;
+  // The ecosystems of the packages it affects.
   repeated string ecosystems = 14;
+  // The packages it affects.
   repeated string packages = 15;
+  // Weakness classes (CWE) it is filed under.
   repeated string cwes = 16;
   // The feed it came from, such as "osv:Go".
   string feed = 17;
@@ -225,11 +260,15 @@ message Advisory {
 
 // Facet is how many results have one value of a field.
 message Facet {
+  // The value counted, such as an ecosystem or a severity.
   string value = 1;
+  // How many match it.
   int64 count = 2;
 }
 
+// SearchAdvisoriesResponse is the output of SearchAdvisories.
 message SearchAdvisoriesResponse {
+  // This page of the matches.
   repeated Advisory advisories = 1;
   // All results, over every page.
   int64 total = 2;
@@ -238,7 +277,9 @@ message SearchAdvisoriesResponse {
   // Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
   // every key present), with every filter applied; and how many are in KEV.
   repeated Facet ecosystems = 4;
+  // Matches per severity, over every page.
   repeated Facet severities = 5;
+  // Matches whose CVE is in KEV, over every page.
   int64 kev = 6;
   // The lake manifest the answer was read from.
   int64 manifest_seq = 7;
@@ -254,6 +295,7 @@ message SearchAdvisoriesResponse {
   repeated Facet cwes = 11;
 }
 
+// GetAdvisoryRequest is the input of GetAdvisory.
 message GetAdvisoryRequest {
   // An id or an alias.
   string id = 1 [(google.api.field_behavior) = REQUIRED];
@@ -273,6 +315,7 @@ message Range {
   string type = 1;
   // The repository URL of a GIT range.
   string repo = 2;
+  // The events that open and close the range, in order.
   repeated Event events = 3;
 }
 
@@ -280,16 +323,21 @@ message Range {
 message Affected {
   // Empty for a bare GIT range.
   string ecosystem = 1;
+  // The package name.
   string package = 2;
+  // The package URL, when the advisory gives one.
   string purl = 3;
+  // The affected ranges.
   repeated Range ranges = 4;
   // Affected versions listed by name.
   repeated string versions = 5;
 }
 
+// Reference is a link an advisory gives.
 message Reference {
   // ADVISORY, ARTICLE, FIX, PACKAGE, REPORT, WEB and the other OSV types.
   string type = 1;
+  // The link.
   string url = 2;
   // The commit id a fix link names; empty when none.
   string commit = 3;
@@ -297,10 +345,15 @@ message Reference {
 
 // Kev is a CVE's entry in CISA's KEV catalog.
 message Kev {
+  // The vendor of the product.
   string vendor = 1;
+  // The affected product.
   string product = 2;
+  // The vulnerability's name.
   string name = 3;
+  // What the flaw is.
   string description = 4;
+  // What CISA says to do.
   string required_action = 5;
   // YYYY-MM-DD.
   string date_added = 6;
@@ -313,6 +366,7 @@ message Kev {
 // CommitInLake is a commit an advisory names (a fix, or a range event) that a lake
 // repository holds.
 message CommitInLake {
+  // The lake repository that holds the commit.
   string repo = 1;
   // The full commit id.
   string commit = 2;
@@ -320,16 +374,21 @@ message CommitInLake {
   string role = 3;
 }
 
+// GetAdvisoryResponse is the output of GetAdvisory.
 message GetAdvisoryResponse {
+  // The advisory as a search lists it.
   Advisory advisory = 1;
   // The long description, Markdown.
   string details = 2;
+  // The packages and ranges it affects.
   repeated Affected affected = 3;
+  // Links it gives.
   repeated Reference references = 4;
   // Ids of related issues.
   repeated string related = 5;
   // Set when its CVE is in KEV.
   Kev kev_entry = 6;
+  // Commits it names that a lake repository holds.
   repeated CommitInLake commits = 7;
 }
 
@@ -350,6 +409,7 @@ enum Grade {
   GRADE_F = 6;
 }
 
+// GetPostureRequest is the input of GetPosture.
 message GetPostureRequest {
   // The repository, as the source service names it.
   string repo = 1;
@@ -359,7 +419,9 @@ message GetPostureRequest {
 
 // Manifest is one manifest or lockfile read at the commit.
 message Manifest {
+  // The file, from the repository root.
   string path = 1;
+  // The ecosystem it belongs to, such as Go or npm.
   string ecosystem = 2;
   // Packages it pins.
   int64 dependencies = 3;
@@ -370,6 +432,7 @@ message Manifest {
 // Exposure is what the advisories say of the packages a repository uses in one ecosystem,
 // at any version: flaws (advisories folded by alias, not withdrawn) that name one of them.
 message Exposure {
+  // The ecosystem, such as Go or npm.
   string ecosystem = 1;
   // Distinct packages the repository uses in it.
   int64 packages = 2;
@@ -383,16 +446,21 @@ message Exposure {
 
 // DependencyCounts counts the distinct packages (ecosystem, name and version).
 message DependencyCounts {
+  // Distinct packages.
   int64 total = 1;
   // Named by a manifest itself, not only pulled in by another package.
   int64 direct = 2;
+  // Packages per ecosystem.
   repeated Facet by_ecosystem = 3;
 }
 
+// GetPostureResponse is the output of GetPosture.
 message GetPostureResponse {
+  // The repository, as the source service names it.
   string repo = 1;
   // The full commit id read.
   string commit = 2;
+  // The safety level, A (no finding) to F (a known exploited flaw).
   Grade grade = 3;
   // Why the grade, in words.
   string grade_reason = 4;
@@ -409,8 +477,11 @@ message GetPostureResponse {
   // When the oldest advisory among the findings was published: how long a known flaw has
   // been left open.
   google.protobuf.Timestamp oldest_open_published = 10;
+  // How many packages it pins.
   DependencyCounts dependencies = 11;
+  // What the advisories say of its packages, per ecosystem.
   repeated Exposure exposure = 12;
+  // The manifests and lockfiles read.
   repeated Manifest manifests = 13;
   // More manifests than the server reads (5000); the rest were not read.
   bool manifests_truncated = 14;
@@ -445,9 +516,13 @@ message CodeScan {
 
 // CodeCount is how often one counted rule matched in a commit's files.
 message CodeCount {
+  // The rule's id.
   string rule_id = 1;
+  // What the rule looks for.
   string title = 2;
+  // The rule's CWE, such as CWE-798.
   string cwe = 3;
+  // How often it matched.
   int64 count = 4;
   // Matches with the safety comment the language asks for (Rust: a SAFETY comment above
   // an unsafe block, a Safety section in an unsafe function's documentation).
@@ -456,6 +531,7 @@ message CodeCount {
   int64 in_tests = 6;
 }
 
+// ListDependenciesRequest is the input of ListDependencies.
 message ListDependenciesRequest {
   // The repository, as the source service names it.
   string repo = 1;
@@ -469,17 +545,21 @@ message ListDependenciesRequest {
   bool direct_only = 5;
   // Only packages with a finding.
   bool vulnerable_only = 6;
-  // At most this many, 1 to 1000; 0 means 200.
+  // How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 7;
-  // The next_page_token of the answer before.
+  // The next_page_token of the previous page. Empty for the first page.
   string page_token = 8;
 }
 
 // Dependency is one package at one version that the repository pins.
 message Dependency {
+  // The package's ecosystem, such as Go or npm.
   string ecosystem = 1;
+  // The package name.
   string name = 2;
+  // The pinned version.
   string version = 3;
+  // Whether a manifest names it itself.
   bool direct = 4;
   // The manifests that pin it.
   repeated string paths = 5;
@@ -491,12 +571,17 @@ message Dependency {
   bool kev = 8;
 }
 
+// ListDependenciesResponse is one page of dependencies.
 message ListDependenciesResponse {
+  // The repository, as the source service names it.
   string repo = 1;
+  // The full commit id read.
   string commit = 2;
+  // This page of the dependencies.
   repeated Dependency dependencies = 3;
   // All that match, over every page.
   int64 total = 4;
+  // Pass it as page_token for the next page; empty on the last page.
   string next_page_token = 5;
   // Per ecosystem, with the other filters applied.
   repeated Facet ecosystems = 6;
@@ -514,6 +599,7 @@ enum FindingOrder {
   FINDING_ORDER_PACKAGE = 3;
 }
 
+// ListFindingsRequest is the input of ListFindings.
 message ListFindingsRequest {
   // The repository, as the source service names it.
   string repo = 1;
@@ -533,9 +619,9 @@ message ListFindingsRequest {
   string query = 8;
   // The order of the answer: riskiest first when unset.
   FindingOrder order = 9;
-  // At most this many, 1 to 500; 0 means 100.
+  // How many to return: 0 means 100, at most 500 (more is INVALID_ARGUMENT).
   int32 page_size = 10;
-  // The next_page_token of the answer before.
+  // The next_page_token of the previous page. Empty for the first page.
   string page_token = 11;
   // Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
   // sensitive_file); empty means all. The files are scanned only when a code kind is asked.
@@ -559,7 +645,9 @@ message Finding {
   // For a commit, the ecosystem and package of the advisory's affected entry; empty, or
   // GIT, when the range names only a repository.
   string ecosystem = 5;
+  // The package name.
   string package = 6;
+  // The pinned version.
   string version = 7;
   // The manifests that pin it.
   repeated string paths = 8;
@@ -585,10 +673,13 @@ message Finding {
   // For a code finding: the file, from the repository root, and the 1-based line (0 for a
   // finding on the whole file).
   string path = 16;
+  // The line, from 1.
   int32 line = 17;
   // For a code finding: the rule that found it, its CWE (such as CWE-798) and title.
   string rule_id = 18;
+  // The rule's CWE, such as CWE-798.
   string cwe = 19;
+  // What the rule looks for.
   string title = 20;
   // For a secret: "sha256:" and 16 hex digits that identify it without holding it. The
   // same token in two files has one fingerprint; a password assigned by name is hashed with
@@ -596,18 +687,28 @@ message Finding {
   string fingerprint = 21;
 }
 
+// ListFindingsResponse is one page of findings with counts for the whole result.
 message ListFindingsResponse {
+  // The repository, as the source service names it.
   string repo = 1;
+  // The full commit id read.
   string commit = 2;
+  // This page of the findings.
   repeated Finding findings = 3;
+  // All findings that match, over every page.
   int64 total = 4;
+  // Pass it as page_token for the next page; empty on the last page.
   string next_page_token = 5;
   // With the filters applied: per severity (every key present), per ecosystem, and how
   // many are known exploited and fixable.
   repeated Facet severities = 6;
+  // Matches per ecosystem.
   repeated Facet ecosystems = 7;
+  // Matches whose CVE is in KEV.
   int64 kev = 8;
+  // Matches with a fix known.
   int64 fixable = 9;
+  // The lake manifest the advisories were read from.
   int64 manifest_seq = 10;
   // Per kind, with the other filters applied, every kind present.
   repeated Facet kinds = 11;
@@ -617,6 +718,7 @@ message ListFindingsResponse {
   repeated Facet folders = 12;
 }
 
+// StreamFindingsRequest is the input of StreamFindings.
 message StreamFindingsRequest {
   // The repository, as the source service names it.
   string repo = 1;
@@ -651,6 +753,8 @@ message StreamFindingsResponse {
   // On the last message: the repository, the commit read, and the code scan (not set
   // when no code kind was asked).
   string repo = 4;
+  // The full commit id read; set on the last message.
   string commit = 5;
+  // The code scan; set on the last message when a code kind was asked.
   CodeScan code = 6;
 }

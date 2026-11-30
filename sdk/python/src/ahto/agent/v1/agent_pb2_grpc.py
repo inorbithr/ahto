@@ -46,14 +46,21 @@ class AgentServiceServicer:
     def Run(self, request, context):
         """Runs an agent and streams what it does: text as it comes, tool calls and their
         results, usage, and one done event at the end (after an error event when it failed).
+        Pass name and prompt; dir, model, system and max_turns are optional. The agent may
+        change files in dir, as its sandbox allows. Server stream: the first message may
+        take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+        empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
+        unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
+        PERMISSION_DENIED on a public gateway or one that accepts remote clients.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Ask(self, request, context):
-        """Runs an agent to its end and answers with the whole run. For a client that cannot
-        read a stream; Run is better for anything a person watches.
+        """Runs an agent to its end and returns its final answer, its usage and every event of
+        the run. Takes the same input and gives the same errors as Run; use it from a client
+        that cannot read a stream, and Run for anything a person watches.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

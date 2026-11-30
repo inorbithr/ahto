@@ -31,9 +31,11 @@ pub struct Source {
     #[prost(int64, tag="9")]
     pub duration_ms: i64,
 }
+/// GetSourcesRequest is the input of GetSources. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetSourcesRequest {
 }
+/// GetSourcesResponse is the output of GetSources.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetSourcesResponse {
     /// The feeds by name. Empty before the first sync.
@@ -46,6 +48,7 @@ pub struct GetSourcesResponse {
     #[prost(string, repeated, tag="3")]
     pub known: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// SyncAdvisoriesRequest is the input of SyncAdvisories.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SyncAdvisoriesRequest {
     /// Feeds to download, by name or by ecosystem ("Go", "osv:Go", "kev"); empty means the
@@ -56,6 +59,7 @@ pub struct SyncAdvisoriesRequest {
     #[prost(bool, tag="2")]
     pub offline: bool,
 }
+/// SyncAdvisoriesResponse is one step of a sync; the last one carries the report.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SyncAdvisoriesResponse {
     /// The feed this step is about.
@@ -92,9 +96,11 @@ pub struct SyncReport {
     /// The manifest the sync published.
     #[prost(int64, tag="4")]
     pub manifest_seq: i64,
+    /// The feeds as the sync left them.
     #[prost(message, repeated, tag="5")]
     pub sources: ::prost::alloc::vec::Vec<Source>,
 }
+/// SearchAdvisoriesRequest is the input of SearchAdvisories.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SearchAdvisoriesRequest {
     /// Words that must all appear in the id, aliases, summary or package names, ignoring
@@ -119,10 +125,10 @@ pub struct SearchAdvisoriesRequest {
     /// The order of the answer: exact id or alias matches first, then the newest, when unset.
     #[prost(enumeration="Order", tag="7")]
     pub order: i32,
-    /// At most this many, 1 to 200; 0 means 50.
+    /// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="8")]
     pub page_size: i32,
-    /// The next_page_token of the answer before.
+    /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="9")]
     pub page_token: ::prost::alloc::string::String,
     /// Only advisories with an EPSS score at least this, 0 to 1.
@@ -141,8 +147,10 @@ pub struct Advisory {
     /// The CVE id among the id and aliases; empty when there is none.
     #[prost(string, tag="3")]
     pub cve: ::prost::alloc::string::String,
+    /// A one-line description.
     #[prost(string, tag="4")]
     pub summary: ::prost::alloc::string::String,
+    /// The rating: the feed's own, else from its CVSS v3 score.
     #[prost(enumeration="Severity", tag="5")]
     pub severity: i32,
     /// The CVSS base score, 0 to 10; absent when unknown.
@@ -151,8 +159,10 @@ pub struct Advisory {
     /// The CVSS vector the feed gives; empty when none.
     #[prost(string, tag="7")]
     pub vector: ::prost::alloc::string::String,
+    /// When the feed first published it.
     #[prost(message, optional, tag="8")]
     pub published: ::core::option::Option<::prost_types::Timestamp>,
+    /// When the feed last changed it.
     #[prost(message, optional, tag="9")]
     pub modified: ::core::option::Option<::prost_types::Timestamp>,
     /// Set when the advisory was withdrawn.
@@ -167,10 +177,13 @@ pub struct Advisory {
     /// Its EPSS rank among all scored CVEs, 0 to 1; absent when unscored.
     #[prost(double, optional, tag="13")]
     pub epss_percentile: ::core::option::Option<f64>,
+    /// The ecosystems of the packages it affects.
     #[prost(string, repeated, tag="14")]
     pub ecosystems: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The packages it affects.
     #[prost(string, repeated, tag="15")]
     pub packages: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Weakness classes (CWE) it is filed under.
     #[prost(string, repeated, tag="16")]
     pub cwes: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// The feed it came from, such as "osv:Go".
@@ -180,13 +193,17 @@ pub struct Advisory {
 /// Facet is how many results have one value of a field.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Facet {
+    /// The value counted, such as an ecosystem or a severity.
     #[prost(string, tag="1")]
     pub value: ::prost::alloc::string::String,
+    /// How many match it.
     #[prost(int64, tag="2")]
     pub count: i64,
 }
+/// SearchAdvisoriesResponse is the output of SearchAdvisories.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SearchAdvisoriesResponse {
+    /// This page of the matches.
     #[prost(message, repeated, tag="1")]
     pub advisories: ::prost::alloc::vec::Vec<Advisory>,
     /// All results, over every page.
@@ -199,8 +216,10 @@ pub struct SearchAdvisoriesResponse {
     /// every key present), with every filter applied; and how many are in KEV.
     #[prost(message, repeated, tag="4")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
+    /// Matches per severity, over every page.
     #[prost(message, repeated, tag="5")]
     pub severities: ::prost::alloc::vec::Vec<Facet>,
+    /// Matches whose CVE is in KEV, over every page.
     #[prost(int64, tag="6")]
     pub kev: i64,
     /// The lake manifest the answer was read from.
@@ -221,6 +240,7 @@ pub struct SearchAdvisoriesResponse {
     #[prost(message, repeated, tag="11")]
     pub cwes: ::prost::alloc::vec::Vec<Facet>,
 }
+/// GetAdvisoryRequest is the input of GetAdvisory.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetAdvisoryRequest {
     /// An id or an alias.
@@ -246,6 +266,7 @@ pub struct Range {
     /// The repository URL of a GIT range.
     #[prost(string, tag="2")]
     pub repo: ::prost::alloc::string::String,
+    /// The events that open and close the range, in order.
     #[prost(message, repeated, tag="3")]
     pub events: ::prost::alloc::vec::Vec<Event>,
 }
@@ -255,21 +276,26 @@ pub struct Affected {
     /// Empty for a bare GIT range.
     #[prost(string, tag="1")]
     pub ecosystem: ::prost::alloc::string::String,
+    /// The package name.
     #[prost(string, tag="2")]
     pub package: ::prost::alloc::string::String,
+    /// The package URL, when the advisory gives one.
     #[prost(string, tag="3")]
     pub purl: ::prost::alloc::string::String,
+    /// The affected ranges.
     #[prost(message, repeated, tag="4")]
     pub ranges: ::prost::alloc::vec::Vec<Range>,
     /// Affected versions listed by name.
     #[prost(string, repeated, tag="5")]
     pub versions: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// Reference is a link an advisory gives.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Reference {
     /// ADVISORY, ARTICLE, FIX, PACKAGE, REPORT, WEB and the other OSV types.
     #[prost(string, tag="1")]
     pub r#type: ::prost::alloc::string::String,
+    /// The link.
     #[prost(string, tag="2")]
     pub url: ::prost::alloc::string::String,
     /// The commit id a fix link names; empty when none.
@@ -279,14 +305,19 @@ pub struct Reference {
 /// Kev is a CVE's entry in CISA's KEV catalog.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Kev {
+    /// The vendor of the product.
     #[prost(string, tag="1")]
     pub vendor: ::prost::alloc::string::String,
+    /// The affected product.
     #[prost(string, tag="2")]
     pub product: ::prost::alloc::string::String,
+    /// The vulnerability's name.
     #[prost(string, tag="3")]
     pub name: ::prost::alloc::string::String,
+    /// What the flaw is.
     #[prost(string, tag="4")]
     pub description: ::prost::alloc::string::String,
+    /// What CISA says to do.
     #[prost(string, tag="5")]
     pub required_action: ::prost::alloc::string::String,
     /// YYYY-MM-DD.
@@ -303,6 +334,7 @@ pub struct Kev {
 /// repository holds.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitInLake {
+    /// The lake repository that holds the commit.
     #[prost(string, tag="1")]
     pub repo: ::prost::alloc::string::String,
     /// The full commit id.
@@ -312,15 +344,19 @@ pub struct CommitInLake {
     #[prost(string, tag="3")]
     pub role: ::prost::alloc::string::String,
 }
+/// GetAdvisoryResponse is the output of GetAdvisory.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetAdvisoryResponse {
+    /// The advisory as a search lists it.
     #[prost(message, optional, tag="1")]
     pub advisory: ::core::option::Option<Advisory>,
     /// The long description, Markdown.
     #[prost(string, tag="2")]
     pub details: ::prost::alloc::string::String,
+    /// The packages and ranges it affects.
     #[prost(message, repeated, tag="3")]
     pub affected: ::prost::alloc::vec::Vec<Affected>,
+    /// Links it gives.
     #[prost(message, repeated, tag="4")]
     pub references: ::prost::alloc::vec::Vec<Reference>,
     /// Ids of related issues.
@@ -329,9 +365,11 @@ pub struct GetAdvisoryResponse {
     /// Set when its CVE is in KEV.
     #[prost(message, optional, tag="6")]
     pub kev_entry: ::core::option::Option<Kev>,
+    /// Commits it names that a lake repository holds.
     #[prost(message, repeated, tag="7")]
     pub commits: ::prost::alloc::vec::Vec<CommitInLake>,
 }
+/// GetPostureRequest is the input of GetPosture.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetPostureRequest {
     /// The repository, as the source service names it.
@@ -344,8 +382,10 @@ pub struct GetPostureRequest {
 /// Manifest is one manifest or lockfile read at the commit.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Manifest {
+    /// The file, from the repository root.
     #[prost(string, tag="1")]
     pub path: ::prost::alloc::string::String,
+    /// The ecosystem it belongs to, such as Go or npm.
     #[prost(string, tag="2")]
     pub ecosystem: ::prost::alloc::string::String,
     /// Packages it pins.
@@ -359,6 +399,7 @@ pub struct Manifest {
 /// at any version: flaws (advisories folded by alias, not withdrawn) that name one of them.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Exposure {
+    /// The ecosystem, such as Go or npm.
     #[prost(string, tag="1")]
     pub ecosystem: ::prost::alloc::string::String,
     /// Distinct packages the repository uses in it.
@@ -377,21 +418,26 @@ pub struct Exposure {
 /// DependencyCounts counts the distinct packages (ecosystem, name and version).
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct DependencyCounts {
+    /// Distinct packages.
     #[prost(int64, tag="1")]
     pub total: i64,
     /// Named by a manifest itself, not only pulled in by another package.
     #[prost(int64, tag="2")]
     pub direct: i64,
+    /// Packages per ecosystem.
     #[prost(message, repeated, tag="3")]
     pub by_ecosystem: ::prost::alloc::vec::Vec<Facet>,
 }
+/// GetPostureResponse is the output of GetPosture.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetPostureResponse {
+    /// The repository, as the source service names it.
     #[prost(string, tag="1")]
     pub repo: ::prost::alloc::string::String,
     /// The full commit id read.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
+    /// The safety level, A (no finding) to F (a known exploited flaw).
     #[prost(enumeration="Grade", tag="3")]
     pub grade: i32,
     /// Why the grade, in words.
@@ -416,10 +462,13 @@ pub struct GetPostureResponse {
     /// been left open.
     #[prost(message, optional, tag="10")]
     pub oldest_open_published: ::core::option::Option<::prost_types::Timestamp>,
+    /// How many packages it pins.
     #[prost(message, optional, tag="11")]
     pub dependencies: ::core::option::Option<DependencyCounts>,
+    /// What the advisories say of its packages, per ecosystem.
     #[prost(message, repeated, tag="12")]
     pub exposure: ::prost::alloc::vec::Vec<Exposure>,
+    /// The manifests and lockfiles read.
     #[prost(message, repeated, tag="13")]
     pub manifests: ::prost::alloc::vec::Vec<Manifest>,
     /// More manifests than the server reads (5000); the rest were not read.
@@ -464,12 +513,16 @@ pub struct CodeScan {
 /// CodeCount is how often one counted rule matched in a commit's files.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CodeCount {
+    /// The rule's id.
     #[prost(string, tag="1")]
     pub rule_id: ::prost::alloc::string::String,
+    /// What the rule looks for.
     #[prost(string, tag="2")]
     pub title: ::prost::alloc::string::String,
+    /// The rule's CWE, such as CWE-798.
     #[prost(string, tag="3")]
     pub cwe: ::prost::alloc::string::String,
+    /// How often it matched.
     #[prost(int64, tag="4")]
     pub count: i64,
     /// Matches with the safety comment the language asks for (Rust: a SAFETY comment above
@@ -480,6 +533,7 @@ pub struct CodeCount {
     #[prost(int64, tag="6")]
     pub in_tests: i64,
 }
+/// ListDependenciesRequest is the input of ListDependencies.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListDependenciesRequest {
     /// The repository, as the source service names it.
@@ -500,22 +554,26 @@ pub struct ListDependenciesRequest {
     /// Only packages with a finding.
     #[prost(bool, tag="6")]
     pub vulnerable_only: bool,
-    /// At most this many, 1 to 1000; 0 means 200.
+    /// How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="7")]
     pub page_size: i32,
-    /// The next_page_token of the answer before.
+    /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="8")]
     pub page_token: ::prost::alloc::string::String,
 }
 /// Dependency is one package at one version that the repository pins.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Dependency {
+    /// The package's ecosystem, such as Go or npm.
     #[prost(string, tag="1")]
     pub ecosystem: ::prost::alloc::string::String,
+    /// The package name.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
+    /// The pinned version.
     #[prost(string, tag="3")]
     pub version: ::prost::alloc::string::String,
+    /// Whether a manifest names it itself.
     #[prost(bool, tag="4")]
     pub direct: bool,
     /// The manifests that pin it.
@@ -531,23 +589,29 @@ pub struct Dependency {
     #[prost(bool, tag="8")]
     pub kev: bool,
 }
+/// ListDependenciesResponse is one page of dependencies.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListDependenciesResponse {
+    /// The repository, as the source service names it.
     #[prost(string, tag="1")]
     pub repo: ::prost::alloc::string::String,
+    /// The full commit id read.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
+    /// This page of the dependencies.
     #[prost(message, repeated, tag="3")]
     pub dependencies: ::prost::alloc::vec::Vec<Dependency>,
     /// All that match, over every page.
     #[prost(int64, tag="4")]
     pub total: i64,
+    /// Pass it as page_token for the next page; empty on the last page.
     #[prost(string, tag="5")]
     pub next_page_token: ::prost::alloc::string::String,
     /// Per ecosystem, with the other filters applied.
     #[prost(message, repeated, tag="6")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
 }
+/// ListFindingsRequest is the input of ListFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListFindingsRequest {
     /// The repository, as the source service names it.
@@ -577,10 +641,10 @@ pub struct ListFindingsRequest {
     /// The order of the answer: riskiest first when unset.
     #[prost(enumeration="FindingOrder", tag="9")]
     pub order: i32,
-    /// At most this many, 1 to 500; 0 means 100.
+    /// How many to return: 0 means 100, at most 500 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="10")]
     pub page_size: i32,
-    /// The next_page_token of the answer before.
+    /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="11")]
     pub page_token: ::prost::alloc::string::String,
     /// Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
@@ -611,8 +675,10 @@ pub struct Finding {
     /// GIT, when the range names only a repository.
     #[prost(string, tag="5")]
     pub ecosystem: ::prost::alloc::string::String,
+    /// The package name.
     #[prost(string, tag="6")]
     pub package: ::prost::alloc::string::String,
+    /// The pinned version.
     #[prost(string, tag="7")]
     pub version: ::prost::alloc::string::String,
     /// The manifests that pin it.
@@ -648,13 +714,16 @@ pub struct Finding {
     /// finding on the whole file).
     #[prost(string, tag="16")]
     pub path: ::prost::alloc::string::String,
+    /// The line, from 1.
     #[prost(int32, tag="17")]
     pub line: i32,
     /// For a code finding: the rule that found it, its CWE (such as CWE-798) and title.
     #[prost(string, tag="18")]
     pub rule_id: ::prost::alloc::string::String,
+    /// The rule's CWE, such as CWE-798.
     #[prost(string, tag="19")]
     pub cwe: ::prost::alloc::string::String,
+    /// What the rule looks for.
     #[prost(string, tag="20")]
     pub title: ::prost::alloc::string::String,
     /// For a secret: "sha256:" and 16 hex digits that identify it without holding it. The
@@ -663,28 +732,38 @@ pub struct Finding {
     #[prost(string, tag="21")]
     pub fingerprint: ::prost::alloc::string::String,
 }
+/// ListFindingsResponse is one page of findings with counts for the whole result.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListFindingsResponse {
+    /// The repository, as the source service names it.
     #[prost(string, tag="1")]
     pub repo: ::prost::alloc::string::String,
+    /// The full commit id read.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
+    /// This page of the findings.
     #[prost(message, repeated, tag="3")]
     pub findings: ::prost::alloc::vec::Vec<Finding>,
+    /// All findings that match, over every page.
     #[prost(int64, tag="4")]
     pub total: i64,
+    /// Pass it as page_token for the next page; empty on the last page.
     #[prost(string, tag="5")]
     pub next_page_token: ::prost::alloc::string::String,
     /// With the filters applied: per severity (every key present), per ecosystem, and how
     /// many are known exploited and fixable.
     #[prost(message, repeated, tag="6")]
     pub severities: ::prost::alloc::vec::Vec<Facet>,
+    /// Matches per ecosystem.
     #[prost(message, repeated, tag="7")]
     pub ecosystems: ::prost::alloc::vec::Vec<Facet>,
+    /// Matches whose CVE is in KEV.
     #[prost(int64, tag="8")]
     pub kev: i64,
+    /// Matches with a fix known.
     #[prost(int64, tag="9")]
     pub fixable: i64,
+    /// The lake manifest the advisories were read from.
     #[prost(int64, tag="10")]
     pub manifest_seq: i64,
     /// Per kind, with the other filters applied, every kind present.
@@ -696,6 +775,7 @@ pub struct ListFindingsResponse {
     #[prost(message, repeated, tag="12")]
     pub folders: ::prost::alloc::vec::Vec<Facet>,
 }
+/// StreamFindingsRequest is the input of StreamFindings.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StreamFindingsRequest {
     /// The repository, as the source service names it.
@@ -744,8 +824,10 @@ pub struct StreamFindingsResponse {
     /// when no code kind was asked).
     #[prost(string, tag="4")]
     pub repo: ::prost::alloc::string::String,
+    /// The full commit id read; set on the last message.
     #[prost(string, tag="5")]
     pub commit: ::prost::alloc::string::String,
+    /// The code scan; set on the last message when a code kind was asked.
     #[prost(message, optional, tag="6")]
     pub code: ::core::option::Option<CodeScan>,
 }

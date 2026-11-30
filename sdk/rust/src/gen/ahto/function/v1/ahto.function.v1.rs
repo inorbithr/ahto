@@ -258,13 +258,16 @@ pub struct FunctionInfo {
     /// a slash matches the base name at any depth, as in .gitignore. There is no **.
     #[prost(string, repeated, tag="5")]
     pub match_languages: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Path patterns a blob must match, for a blob trigger; see match_languages.
     #[prost(string, repeated, tag="6")]
     pub match_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The largest blob, in bytes, that matches; 0 matches any size.
     #[prost(int64, tag="7")]
     pub match_max_bytes: i64,
-    /// The table its output goes to, and the output columns.
+    /// The table its output goes to.
     #[prost(string, tag="8")]
     pub output_table: ::prost::alloc::string::String,
+    /// The output columns, in order.
     #[prost(message, repeated, tag="9")]
     pub output_columns: ::prost::alloc::vec::Vec<OutputColumn>,
     /// What it may call: "blobs" and "sql".
@@ -274,8 +277,10 @@ pub struct FunctionInfo {
     /// one batch.
     #[prost(int64, tag="11")]
     pub memory_bytes: i64,
+    /// The deadline of one batch, in milliseconds.
     #[prost(int64, tag="12")]
     pub deadline_ms: i64,
+    /// How many rows go in one batch.
     #[prost(int32, tag="13")]
     pub batch_rows: i32,
     /// The size of the module.
@@ -300,9 +305,10 @@ pub struct FunctionInfo {
     /// Words a search matches, like "kev" or "ownership".
     #[prost(string, repeated, tag="19")]
     pub tags: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// A short title and a sentence or two on what it answers.
+    /// A short title.
     #[prost(string, tag="20")]
     pub title: ::prost::alloc::string::String,
+    /// A sentence or two on what it answers.
     #[prost(string, tag="21")]
     pub description: ::prost::alloc::string::String,
     /// The args a Call takes, in order.
@@ -312,16 +318,19 @@ pub struct FunctionInfo {
 /// Param is one named argument of a function.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Param {
+    /// The argument's name, the key in CallRequest.args.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
     /// "string", "int", "path" or "choice".
     #[prost(string, tag="2")]
     pub r#type: ::prost::alloc::string::String,
+    /// What the argument means.
     #[prost(string, tag="3")]
     pub description: ::prost::alloc::string::String,
     /// The value used when the Call leaves it out.
     #[prost(string, tag="4")]
     pub default: ::prost::alloc::string::String,
+    /// Whether a Call must give it.
     #[prost(bool, tag="5")]
     pub required: bool,
     /// The values a choice takes.
@@ -332,8 +341,10 @@ pub struct Param {
 /// (FunctionInfo.inputs).
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct OutputColumn {
+    /// The column's name.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// The column's type.
     #[prost(enumeration="ColumnType", tag="2")]
     pub r#type: i32,
     /// What the column holds, for a built-in.
@@ -360,6 +371,7 @@ pub struct ListRequest {
 /// ListResponse is the output of List.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListResponse {
+    /// The functions that match, by name.
     #[prost(message, repeated, tag="1")]
     pub functions: ::prost::alloc::vec::Vec<FunctionInfo>,
     /// The counts per category, kind and tag over the functions the query matches, before
@@ -373,8 +385,10 @@ pub struct Facet {
     /// "category", "kind" or "tag".
     #[prost(string, tag="1")]
     pub field: ::prost::alloc::string::String,
+    /// The value of that field, for example "security".
     #[prost(string, tag="2")]
     pub value: ::prost::alloc::string::String,
+    /// How many functions have it.
     #[prost(int32, tag="3")]
     pub count: i32,
 }
@@ -388,6 +402,7 @@ pub struct GetRequest {
 /// GetResponse is the output of Get.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetResponse {
+    /// The function.
     #[prost(message, optional, tag="1")]
     pub function: ::core::option::Option<FunctionInfo>,
 }
@@ -422,11 +437,13 @@ pub struct AddRequest {
     /// Replace a function of the same name. Without it, a taken name is refused.
     #[prost(bool, tag="3")]
     pub replace: bool,
+    /// Where the function comes from; exactly one.
     #[prost(oneof="add_request::Source", tags="1, 2, 4")]
     pub source: ::core::option::Option<add_request::Source>,
 }
 /// Nested message and enum types in `AddRequest`.
 pub mod add_request {
+    /// Where the function comes from; exactly one.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Source {
         /// A folder on the server's machine that holds function.yaml and its module, as an
@@ -445,6 +462,7 @@ pub mod add_request {
 /// AddResponse is the output of Add.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AddResponse {
+    /// The function as it is now kept.
     #[prost(message, optional, tag="1")]
     pub function: ::core::option::Option<FunctionInfo>,
     /// Whether a function of the same name was replaced.
@@ -503,11 +521,13 @@ pub struct TestRequest {
     /// The input rows as an Arrow IPC stream.
     #[prost(bytes="vec", tag="8")]
     pub input: ::prost::alloc::vec::Vec<u8>,
+    /// Where the function comes from; exactly one.
     #[prost(oneof="test_request::Source", tags="1, 2, 3")]
     pub source: ::core::option::Option<test_request::Source>,
 }
 /// Nested message and enum types in `TestRequest`.
 pub mod test_request {
+    /// Where the function comes from; exactly one.
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Source {
         /// A folder on the server's machine that holds function.yaml and its built module, as
@@ -562,14 +582,16 @@ pub struct TestResponse {
     #[prost(message, optional, tag="5")]
     pub run: ::core::option::Option<FunctionRun>,
 }
-/// FunctionRun is one call of a function, kept in memory for the last runs.
+/// FunctionRun is one call of a function, one of the last 50 the server keeps per function.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FunctionRun {
-    /// The run id, unique while the server runs.
+    /// The run id, a number that counts up per function.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// The function's name.
     #[prost(string, tag="2")]
     pub function: ::prost::alloc::string::String,
+    /// The function's version (FunctionInfo.version) at the time of the run.
     #[prost(string, tag="3")]
     pub version: ::prost::alloc::string::String,
     /// "ok" or "failed".
@@ -578,18 +600,25 @@ pub struct FunctionRun {
     /// Set when the function failed.
     #[prost(message, optional, tag="5")]
     pub error: ::core::option::Option<Error>,
+    /// The lines the function logged.
     #[prost(string, repeated, tag="6")]
     pub logs: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// How many input rows it read.
     #[prost(int64, tag="7")]
     pub rows_in: i64,
+    /// How many output rows it wrote.
     #[prost(int64, tag="8")]
     pub rows_out: i64,
+    /// Whether the answer came from the cache without running the module.
     #[prost(bool, tag="9")]
     pub cached: bool,
+    /// When the run started, on the server.
     #[prost(message, optional, tag="10")]
     pub started_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// How long it took, in milliseconds.
     #[prost(int64, tag="11")]
     pub duration_ms: i64,
+    /// The repository the call named, if any.
     #[prost(string, tag="12")]
     pub repository: ::prost::alloc::string::String,
 }
@@ -603,6 +632,7 @@ pub struct ListRunsRequest {
 /// ListRunsResponse is the output of ListRuns.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListRunsResponse {
+    /// The runs the server keeps, newest first.
     #[prost(message, repeated, tag="1")]
     pub runs: ::prost::alloc::vec::Vec<FunctionRun>,
 }
@@ -637,6 +667,7 @@ pub struct GetRunRequest {
 /// GetRunResponse is the output of GetRun.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetRunResponse {
+    /// The run.
     #[prost(message, optional, tag="1")]
     pub run: ::core::option::Option<FunctionRun>,
 }

@@ -91,10 +91,13 @@ pub struct Rollup {
 /// Link is one link between two tasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Link {
+    /// The id of the task that depends on, relates to or duplicates the other.
     #[prost(string, tag="1")]
     pub from_id: ::prost::alloc::string::String,
+    /// The id of the task at the other end.
     #[prost(string, tag="2")]
     pub to_id: ::prost::alloc::string::String,
+    /// How from_id stands to to_id.
     #[prost(enumeration="LinkKind", tag="3")]
     pub kind: i32,
     /// The title of the task at the other end, for reading. Empty in exports.
@@ -160,6 +163,7 @@ pub struct Conflict {
     #[prost(message, optional, tag="1")]
     pub current: ::core::option::Option<Task>,
 }
+/// ListTasksRequest is the input of ListTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListTasksRequest {
     /// Only the subtree under this task, the task itself left out. Empty is every task.
@@ -186,15 +190,17 @@ pub struct ListTasksRequest {
     /// Include removed tasks.
     #[prost(bool, tag="8")]
     pub include_deleted: bool,
-    /// At most this many, 0 to 1000; 0 means 200 (ADR 0004).
+    /// How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="9")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="10")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListTasksResponse is the output of ListTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListTasksResponse {
+    /// This page of tasks, in tree order.
     #[prost(message, repeated, tag="1")]
     pub tasks: ::prost::alloc::vec::Vec<Task>,
     /// Pass it as page_token for the next page. Empty on the last page.
@@ -204,14 +210,17 @@ pub struct ListTasksResponse {
     #[prost(int32, tag="3")]
     pub total: i32,
 }
+/// GetTaskRequest is the input of GetTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetTaskRequest {
     /// The task.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
 }
+/// GetTaskResponse is the output of GetTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetTaskResponse {
+    /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
     /// The ancestors, the project first and the parent last.
@@ -223,6 +232,7 @@ pub struct GetTaskResponse {
     /// How many of them are not done or dropped.
     #[prost(int32, tag="4")]
     pub open_children: i32,
+    /// The totals over the task's subtree.
     #[prost(message, optional, tag="5")]
     pub rollup: ::core::option::Option<Rollup>,
     /// Its links: the ones from it, then the ones to it.
@@ -232,6 +242,7 @@ pub struct GetTaskResponse {
     #[prost(int32, tag="7")]
     pub comments: i32,
 }
+/// GetTreeRequest is the input of GetTree.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetTreeRequest {
     /// The task at the top. Empty is every project.
@@ -243,13 +254,14 @@ pub struct GetTreeRequest {
     /// Include removed tasks.
     #[prost(bool, tag="3")]
     pub include_deleted: bool,
-    /// At most this many nodes, 0 to 10000; 0 means 1000 (ADR 0004).
+    /// How many nodes to return: 0 means 1000, at most 10000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="4")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// GetTreeResponse is the output of GetTree.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetTreeResponse {
     /// The nodes in tree order: each after its parent, siblings by rank.
@@ -265,14 +277,17 @@ pub struct GetTreeResponse {
 /// TreeNode is a task in a tree.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct TreeNode {
+    /// The task.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
     /// 0 for the top of the tree, 1 for its children.
     #[prost(int32, tag="2")]
     pub depth: i32,
+    /// The totals over this node's subtree.
     #[prost(message, optional, tag="3")]
     pub rollup: ::core::option::Option<Rollup>,
 }
+/// AddTaskRequest is the input of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AddTaskRequest {
     /// The parent. Empty adds a project.
@@ -318,11 +333,14 @@ pub struct AddTaskRequest {
     #[prost(string, tag="14")]
     pub after_id: ::prost::alloc::string::String,
 }
+/// AddTaskResponse is the output of AddTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AddTaskResponse {
+    /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
 }
+/// UpdateTaskRequest is the input of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct UpdateTaskRequest {
     /// The task.
@@ -339,11 +357,14 @@ pub struct UpdateTaskRequest {
     #[prost(message, optional, tag="4")]
     pub update_mask: ::core::option::Option<::prost_types::FieldMask>,
 }
+/// UpdateTaskResponse is the output of UpdateTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct UpdateTaskResponse {
+    /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
 }
+/// MoveTaskRequest is the input of MoveTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MoveTaskRequest {
     /// The task.
@@ -362,11 +383,14 @@ pub struct MoveTaskRequest {
     #[prost(string, tag="5")]
     pub after_id: ::prost::alloc::string::String,
 }
+/// MoveTaskResponse is the output of MoveTask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct MoveTaskResponse {
+    /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
 }
+/// SetStateRequest is the input of SetState.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetStateRequest {
     /// The task.
@@ -391,11 +415,14 @@ pub struct SetStateRequest {
     #[prost(string, tag="7")]
     pub force_reason: ::prost::alloc::string::String,
 }
+/// SetStateResponse is the output of SetState.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SetStateResponse {
+    /// The task as it is now.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
 }
+/// AddLinkRequest is the input of AddLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AddLinkRequest {
     /// The task the link starts at: for depends_on, the one that waits.
@@ -408,11 +435,14 @@ pub struct AddLinkRequest {
     #[prost(enumeration="LinkKind", tag="3")]
     pub kind: i32,
 }
+/// AddLinkResponse is the output of AddLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AddLinkResponse {
+    /// The link, as it is now.
     #[prost(message, optional, tag="1")]
     pub link: ::core::option::Option<Link>,
 }
+/// RemoveLinkRequest is the input of RemoveLink.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveLinkRequest {
     /// The task the link starts at.
@@ -425,9 +455,11 @@ pub struct RemoveLinkRequest {
     #[prost(enumeration="LinkKind", tag="3")]
     pub kind: i32,
 }
+/// RemoveLinkResponse is the output of RemoveLink. It has no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveLinkResponse {
 }
+/// AddCommentRequest is the input of AddComment.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AddCommentRequest {
     /// The task.
@@ -437,11 +469,14 @@ pub struct AddCommentRequest {
     #[prost(string, tag="2")]
     pub text: ::prost::alloc::string::String,
 }
+/// AddCommentResponse is the output of AddComment.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AddCommentResponse {
+    /// The comment, as the op that was written.
     #[prost(message, optional, tag="1")]
     pub op: ::core::option::Option<Op>,
 }
+/// RemoveTaskRequest is the input of RemoveTask.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveTaskRequest {
     /// The task; its subtree goes with it.
@@ -454,12 +489,14 @@ pub struct RemoveTaskRequest {
     #[prost(string, tag="3")]
     pub reason: ::prost::alloc::string::String,
 }
+/// RemoveTaskResponse is the output of RemoveTask.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveTaskResponse {
     /// How many tasks were removed: the task and its subtree.
     #[prost(int32, tag="1")]
     pub removed: i32,
 }
+/// ListHistoryRequest is the input of ListHistory.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListHistoryRequest {
     /// Only the ops of this task. Empty is every task.
@@ -471,13 +508,14 @@ pub struct ListHistoryRequest {
     /// Only ops of these kinds, for example OP_KIND_COMMENT for the comments.
     #[prost(enumeration="OpKind", repeated, tag="3")]
     pub kinds: ::prost::alloc::vec::Vec<i32>,
-    /// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+    /// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="4")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListHistoryResponse is the output of ListHistory.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListHistoryResponse {
     /// Newest first.
@@ -487,6 +525,7 @@ pub struct ListHistoryResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// ListNextRequest is the input of ListNext.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListNextRequest {
     /// Only tasks under this one.
@@ -501,21 +540,24 @@ pub struct ListNextRequest {
     /// Only tasks about this repository.
     #[prost(string, tag="4")]
     pub repository_id: ::prost::alloc::string::String,
-    /// At most this many, 0 to 1000; 0 means 20 (ADR 0004).
+    /// How many to return: 0 means 20, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="5")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="6")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListNextResponse is the output of ListNext.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListNextResponse {
+    /// This page of ready tasks, most urgent first.
     #[prost(message, repeated, tag="1")]
     pub tasks: ::prost::alloc::vec::Vec<Task>,
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// PlanTasksRequest is the input of PlanTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PlanTasksRequest {
     /// The task to plan: it and its open subtree. Empty is every open task.
@@ -527,13 +569,14 @@ pub struct PlanTasksRequest {
     /// The first day of the plan, as 2026-12-01. Empty is today (UTC).
     #[prost(string, tag="3")]
     pub start_on: ::prost::alloc::string::String,
-    /// At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+    /// How many days to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="4")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// PlanTasksResponse is the output of PlanTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PlanTasksResponse {
     /// The days with work planned, in order.
@@ -572,8 +615,10 @@ pub struct PlanDay {
 /// on into the days after it.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PlanItem {
+    /// The task's id.
     #[prost(string, tag="1")]
     pub task_id: ::prost::alloc::string::String,
+    /// The task's title.
     #[prost(string, tag="2")]
     pub title: ::prost::alloc::string::String,
     /// The hours of the task planned on this day.
@@ -589,6 +634,7 @@ pub struct PlanItem {
 /// Miss is a task that is late or cannot fit.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Miss {
+    /// The task that cannot be planned in time.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
     /// overdue (its due day is before the plan starts), after_due (the plan ends it after
@@ -603,18 +649,20 @@ pub struct Miss {
     #[prost(string, repeated, tag="4")]
     pub task_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// GetChainRequest is the input of GetChain.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetChainRequest {
     /// The task whose chain to find: it and its open subtree. Empty is every open task.
     #[prost(string, tag="1")]
     pub root_id: ::prost::alloc::string::String,
-    /// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+    /// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="2")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="3")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// GetChainResponse is the output of GetChain.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetChainResponse {
     /// The chain, the task to start first first.
@@ -630,6 +678,7 @@ pub struct GetChainResponse {
     #[prost(string, tag="4")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// ListLateRequest is the input of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListLateRequest {
     /// Only root_id and its subtree. Empty is every open task.
@@ -642,13 +691,14 @@ pub struct ListLateRequest {
     /// is overdue. Empty is today (UTC).
     #[prost(string, tag="3")]
     pub start_on: ::prost::alloc::string::String,
-    /// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+    /// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
     #[prost(int32, tag="4")]
     pub page_size: i32,
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="5")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListLateResponse is the output of ListLate.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListLateResponse {
     /// Each with the reason overdue or after_due, soonest due first.
@@ -658,6 +708,7 @@ pub struct ListLateResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// WatchTasksRequest is the input of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchTasksRequest {
     /// Only ops of this task and its subtree, as it is when each op is written.
@@ -667,16 +718,21 @@ pub struct WatchTasksRequest {
     #[prost(string, tag="2")]
     pub after_hlc: ::prost::alloc::string::String,
 }
+/// WatchTasksResponse is the output of WatchTasks.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WatchTasksResponse {
+    /// The op that was written.
     #[prost(message, optional, tag="1")]
     pub op: ::core::option::Option<Op>,
 }
+/// ExportRequest is the input of Export. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ExportRequest {
 }
+/// ExportResponse is the output of Export.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ExportResponse {
+    /// The node's op log.
     #[prost(message, optional, tag="1")]
     pub export: ::core::option::Option<TaskExport>,
 }
@@ -696,12 +752,14 @@ pub struct TaskExport {
     #[prost(message, repeated, tag="4")]
     pub ops: ::prost::alloc::vec::Vec<Op>,
 }
+/// ImportRequest is the input of Import.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ImportRequest {
     /// What Export answered, on this node or another.
     #[prost(message, optional, tag="1")]
     pub export: ::core::option::Option<TaskExport>,
 }
+/// ImportResponse is the output of Import.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ImportResponse {
     /// Ops that were not here before.

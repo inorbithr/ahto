@@ -31,17 +31,21 @@ pub struct Agent {
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
 }
+/// ListAgentsRequest is the input of ListAgents. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListAgentsRequest {
 }
+/// ListAgentsResponse is the output of ListAgents.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListAgentsResponse {
+    /// Every agent the server knows, enabled or not.
     #[prost(message, repeated, tag="1")]
     pub agents: ::prost::alloc::vec::Vec<Agent>,
     /// The agent "default" runs: agents.default.
     #[prost(string, tag="2")]
     pub default_agent: ::prost::alloc::string::String,
 }
+/// RunRequest is the input of Run.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunRequest {
     /// The agent: claude, codex, grok, mistral or ollama, or "default".
@@ -64,11 +68,14 @@ pub struct RunRequest {
     #[prost(int32, tag="6")]
     pub max_turns: i32,
 }
+/// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct RunResponse {
+    /// The thing the agent just did.
     #[prost(message, optional, tag="1")]
     pub event: ::core::option::Option<Event>,
 }
+/// AskRequest is the input of Ask, the same as RunRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AskRequest {
     /// The agent: claude, codex, grok, mistral or ollama, or "default".
@@ -91,11 +98,13 @@ pub struct AskRequest {
     #[prost(int32, tag="6")]
     pub max_turns: i32,
 }
+/// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct AskResponse {
     /// The agent's final answer.
     #[prost(string, tag="1")]
     pub text: ::prost::alloc::string::String,
+    /// What the whole run used.
     #[prost(message, optional, tag="2")]
     pub usage: ::core::option::Option<Usage>,
     /// Every event of the run, in order, without the deltas.
@@ -111,40 +120,51 @@ pub struct Event {
     /// The text of a text, delta, error or done event.
     #[prost(string, tag="2")]
     pub text: ::prost::alloc::string::String,
+    /// The call or the result, for a tool_call or tool_result event.
     #[prost(message, optional, tag="3")]
     pub tool: ::core::option::Option<ToolCall>,
+    /// The usage so far, for a usage event.
     #[prost(message, optional, tag="4")]
     pub usage: ::core::option::Option<Usage>,
+    /// When the event happened, on the server.
     #[prost(message, optional, tag="5")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
 }
 /// ToolCall is a call an agent made, or its result.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCall {
+    /// The call's id, which ties a result to its call.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// The tool's name.
     #[prost(string, tag="2")]
     pub name: ::prost::alloc::string::String,
     /// The arguments, as JSON.
     #[prost(string, tag="3")]
     pub input_json: ::prost::alloc::string::String,
+    /// What the tool answered, in a result.
     #[prost(string, tag="4")]
     pub output: ::prost::alloc::string::String,
+    /// Whether the tool failed, in a result.
     #[prost(bool, tag="5")]
     pub is_error: bool,
 }
 /// Usage is what a run has used so far.
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct Usage {
+    /// Tokens sent to the model.
     #[prost(int64, tag="1")]
     pub input_tokens: i64,
+    /// Tokens the model wrote.
     #[prost(int64, tag="2")]
     pub output_tokens: i64,
+    /// Input tokens the model served from its cache.
     #[prost(int64, tag="3")]
     pub cached_tokens: i64,
-    /// What the CLI says the run cost, when it says.
+    /// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
     #[prost(double, tag="4")]
     pub cost_usd: f64,
+    /// How many rounds the agent took.
     #[prost(int32, tag="5")]
     pub turns: i32,
 }

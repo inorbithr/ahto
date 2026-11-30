@@ -67,45 +67,56 @@ class FunctionServiceServicer:
     """
 
     def List(self, request, context):
-        """Lists the functions, by name.
+        """Lists the functions the server keeps, built-in and added, by name, with facets that
+        count them per category, kind and tag. Every filter (query, category, kind, tag) is
+        optional and they combine. There is no paging: the answer holds them all.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Get(self, request, context):
-        """Gets one function.
+        """Returns one function: its manifest, version, trigger, columns, params and limits.
+        Pass its name as List gives it; NOT_FOUND when there is none.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Add(self, request, context):
-        """Adds a function from a folder on the server's machine or from an upload. The module
-        must compile; a name that is taken is refused unless replace is set.
+        """Adds a function from a folder on the server's machine, an upload or a module URL,
+        and returns it. Writes the manifest and module under the lake folder. The module must
+        compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+        is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+        taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Remove(self, request, context):
-        """Removes a function and its files. Its runs go with it.
+        """Removes a function, its files and its runs, and returns nothing. Pass its name;
+        NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Call(self, request, context):
-        """Calls a function over rows and answers its output rows. A function that fails is an
-        answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-        built-ins only: any other kind is refused with PERMISSION_DENIED.
+        """Calls a function over input rows and returns its output rows, the lines it logged
+        and the run it made. Pass name; add repository and commit_oid, args, and rows or
+        input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
+        function that fails is an answer with error set, not a failed call. A public gateway
+        (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListRuns(self, request, context):
-        """Lists the last runs of a function, newest first.
+        """Lists the last runs of a function, newest first. The server keeps the last 50 runs
+        of each function in a file under the lake folder, so they survive a restart.
+        NOT_FOUND for an unknown function.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -114,16 +125,18 @@ class FunctionServiceServicer:
     def WatchRuns(self, request, context):
         """Streams the runs of a function: first the runs ListRuns lists with reset set, then
         each new run as it finishes. When the function is replaced its runs start again, and
-        the next message has reset set. The stream ends with NOT_FOUND when the function is
-        removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-        that its route wins over runs/{id}.
+        the next message has reset set. The stream never ends by itself; it ends with
+        NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+        It is declared before GetRun so that its route wins over runs/{id}.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetRun(self, request, context):
-        """Gets one run of a function.
+        """Returns one run of a function: its status, error, logs, row counts and duration.
+        Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+        longer keeps it (it keeps the last 50).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -131,10 +144,11 @@ class FunctionServiceServicer:
 
     def Test(self, request, context):
         """Tries a function without adding it: compiles the module of the request, calls it
-        once over the request's rows and answers as Call does. Nothing is kept: the server's
-        functions, runs and cache stay as they were, so a module can be tried while others
-        use the function of the same name. A public gateway refuses it, as it refuses Call
-        of a wasm function.
+        once over the request's rows and returns what Call returns. Pass a folder, an upload
+        or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+        kept: the server's functions, runs and cache stay as they were, so a module can be
+        tried while others use the function of the same name. A public gateway refuses it
+        (PERMISSION_DENIED), as it refuses Call of a wasm function.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

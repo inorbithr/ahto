@@ -85,6 +85,7 @@ message GetInfoResponse {
   // The operating system and the architecture it runs on, as Go names them:
   // "darwin" and "arm64".
   string os = 4;
+  // The CPU architecture, as Go names it, such as arm64.
   string arch = 5;
   // When the gateway process started, RFC 3339 in UTC.
   string started_at = 6;
@@ -92,6 +93,8 @@ message GetInfoResponse {
   // them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
   // leave them out, and the version then carries the commit.
   string commit = 7;
+  // The time of the commit the binary was built from, as RFC 3339; empty when the build
+  // did not stamp it.
   string build_time = 8;
   // The address the gateway listens on, host:port (protocol.listen). Empty in public
   // mode, where it is an address inside the server, not one a visitor can use.

@@ -37,6 +37,7 @@ pub struct GetInfoResponse {
     /// "darwin" and "arm64".
     #[prost(string, tag="4")]
     pub os: ::prost::alloc::string::String,
+    /// The CPU architecture, as Go names it, such as arm64.
     #[prost(string, tag="5")]
     pub arch: ::prost::alloc::string::String,
     /// When the gateway process started, RFC 3339 in UTC.
@@ -47,6 +48,8 @@ pub struct GetInfoResponse {
     /// leave them out, and the version then carries the commit.
     #[prost(string, tag="7")]
     pub commit: ::prost::alloc::string::String,
+    /// The time of the commit the binary was built from, as RFC 3339; empty when the build
+    /// did not stamp it.
     #[prost(string, tag="8")]
     pub build_time: ::prost::alloc::string::String,
     /// The address the gateway listens on, host:port (protocol.listen). Empty in public

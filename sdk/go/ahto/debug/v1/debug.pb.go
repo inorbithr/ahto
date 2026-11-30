@@ -47,8 +47,10 @@ type CodeRef struct {
 	// The commit of the build (from vcs.revision or service.version).
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
 	// The file, relative to the repository root.
-	Path     string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
-	Line     int32  `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// The line, 1-based.
+	Line int32 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
+	// The function's name, as the frame or span gave it.
 	Function string `protobuf:"bytes,5,opt,name=function,proto3" json:"function,omitempty"`
 	// The build had local changes (vcs.modified): the lines may not match the commit.
 	Modified      bool `protobuf:"varint,6,opt,name=modified,proto3" json:"modified,omitempty"`
@@ -134,10 +136,14 @@ type Build struct {
 	// service.version as sent.
 	Version string `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
 	// The commit it maps to; empty when it maps to none in the lake.
-	Commit        string                 `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	Repository    string                 `protobuf:"bytes,3,opt,name=repository,proto3" json:"repository,omitempty"`
-	Modified      bool                   `protobuf:"varint,4,opt,name=modified,proto3" json:"modified,omitempty"`
-	FirstSeen     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
+	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
+	// The lake's repository id the commit belongs to; empty when it maps to none.
+	Repository string `protobuf:"bytes,3,opt,name=repository,proto3" json:"repository,omitempty"`
+	// The build had local changes (vcs.modified).
+	Modified bool `protobuf:"varint,4,opt,name=modified,proto3" json:"modified,omitempty"`
+	// When the store first saw this build.
+	FirstSeen *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
+	// When the store last saw this build.
 	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -222,12 +228,15 @@ type Target struct {
 	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
 	// Its builds, newest first.
 	Builds []*Build `protobuf:"bytes,2,rep,name=builds,proto3" json:"builds,omitempty"`
-	Traces int64    `protobuf:"varint,3,opt,name=traces,proto3" json:"traces,omitempty"`
+	// How many traces it sent that the store still has.
+	Traces int64 `protobuf:"varint,3,opt,name=traces,proto3" json:"traces,omitempty"`
 	// Traces with an error span.
 	Errors int64 `protobuf:"varint,4,opt,name=errors,proto3" json:"errors,omitempty"`
-	Logs   int64 `protobuf:"varint,5,opt,name=logs,proto3" json:"logs,omitempty"`
+	// How many log records it sent that the store still has.
+	Logs int64 `protobuf:"varint,5,opt,name=logs,proto3" json:"logs,omitempty"`
 	// Crash groups.
-	Crashes       int64                  `protobuf:"varint,6,opt,name=crashes,proto3" json:"crashes,omitempty"`
+	Crashes int64 `protobuf:"varint,6,opt,name=crashes,proto3" json:"crashes,omitempty"`
+	// When it last sent anything.
 	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -312,6 +321,7 @@ func (x *Target) GetLastSeen() *timestamppb.Timestamp {
 	return nil
 }
 
+// ListTargetsRequest is the input of ListTargets. It takes no fields.
 type ListTargetsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -348,9 +358,11 @@ func (*ListTargetsRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{3}
 }
 
+// ListTargetsResponse is the output of ListTargets.
 type ListTargetsResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Targets []*Target              `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The services that sent anything, by name.
+	Targets []*Target `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
 	// The OTLP listener runs.
 	IngestOn bool `protobuf:"varint,2,opt,name=ingest_on,json=ingestOn,proto3" json:"ingest_on,omitempty"`
 	// Where it listens, a loopback address; empty when it is off.
@@ -421,9 +433,11 @@ func (x *ListTargetsResponse) GetRetentionDays() int32 {
 
 // One attribute, its value as text.
 type Attribute struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The attribute's name, for example "http.method".
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The value, as text.
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -472,11 +486,15 @@ func (x *Attribute) GetValue() string {
 	return ""
 }
 
+// An event on a span, such as an exception.
 type SpanEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Time          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
-	Attributes    []*Attribute           `protobuf:"bytes,3,rep,name=attributes,proto3" json:"attributes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The event's name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// When it happened.
+	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
+	// The event's attributes.
+	Attributes    []*Attribute `protobuf:"bytes,3,rep,name=attributes,proto3" json:"attributes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -532,22 +550,31 @@ func (x *SpanEvent) GetAttributes() []*Attribute {
 	return nil
 }
 
+// One span of a trace.
 type Span struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Hex, as OTLP JSON writes it.
-	SpanId       string `protobuf:"bytes,1,opt,name=span_id,json=spanId,proto3" json:"span_id,omitempty"`
+	SpanId string `protobuf:"bytes,1,opt,name=span_id,json=spanId,proto3" json:"span_id,omitempty"`
+	// The parent's span_id, hex; empty for the root span.
 	ParentSpanId string `protobuf:"bytes,2,opt,name=parent_span_id,json=parentSpanId,proto3" json:"parent_span_id,omitempty"`
-	Name         string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Service      string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
+	// The span's name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// The service.name that sent it.
+	Service string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
 	// server, client, internal, producer or consumer.
-	Kind       string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	Start      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=start,proto3" json:"start,omitempty"`
-	DurationUs int64                  `protobuf:"varint,7,opt,name=duration_us,json=durationUs,proto3" json:"duration_us,omitempty"`
+	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	// When the span started.
+	Start *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=start,proto3" json:"start,omitempty"`
+	// How long it took, in microseconds.
+	DurationUs int64 `protobuf:"varint,7,opt,name=duration_us,json=durationUs,proto3" json:"duration_us,omitempty"`
 	// The span's status is ERROR.
-	Error         bool         `protobuf:"varint,8,opt,name=error,proto3" json:"error,omitempty"`
-	StatusMessage string       `protobuf:"bytes,9,opt,name=status_message,json=statusMessage,proto3" json:"status_message,omitempty"`
-	Attributes    []*Attribute `protobuf:"bytes,10,rep,name=attributes,proto3" json:"attributes,omitempty"`
-	Events        []*SpanEvent `protobuf:"bytes,11,rep,name=events,proto3" json:"events,omitempty"`
+	Error bool `protobuf:"varint,8,opt,name=error,proto3" json:"error,omitempty"`
+	// The status message the service gave, usually for an error.
+	StatusMessage string `protobuf:"bytes,9,opt,name=status_message,json=statusMessage,proto3" json:"status_message,omitempty"`
+	// The span's attributes.
+	Attributes []*Attribute `protobuf:"bytes,10,rep,name=attributes,proto3" json:"attributes,omitempty"`
+	// The span's events, in time order.
+	Events []*SpanEvent `protobuf:"bytes,11,rep,name=events,proto3" json:"events,omitempty"`
 	// From the code.* attributes, mapped to the lake. Unset when the span has none.
 	Code          *CodeRef `protobuf:"bytes,12,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -668,18 +695,26 @@ func (x *Span) GetCode() *CodeRef {
 	return nil
 }
 
+// A trace in brief, as FindTraces lists it.
 type TraceSummary struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	TraceId string                 `protobuf:"bytes,1,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
-	Service string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The trace id, 32 hex digits.
+	TraceId string `protobuf:"bytes,1,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	// The service.name of the root span.
+	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
 	// The root span's name, for example "POST /checkout".
-	Root       string                 `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
-	Start      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=start,proto3" json:"start,omitempty"`
-	DurationUs int64                  `protobuf:"varint,5,opt,name=duration_us,json=durationUs,proto3" json:"duration_us,omitempty"`
-	Spans      int32                  `protobuf:"varint,6,opt,name=spans,proto3" json:"spans,omitempty"`
-	Error      bool                   `protobuf:"varint,7,opt,name=error,proto3" json:"error,omitempty"`
+	Root string `protobuf:"bytes,3,opt,name=root,proto3" json:"root,omitempty"`
+	// When the root span started.
+	Start *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=start,proto3" json:"start,omitempty"`
+	// How long the trace took, in microseconds.
+	DurationUs int64 `protobuf:"varint,5,opt,name=duration_us,json=durationUs,proto3" json:"duration_us,omitempty"`
+	// How many spans it has.
+	Spans int32 `protobuf:"varint,6,opt,name=spans,proto3" json:"spans,omitempty"`
+	// Whether any span has status ERROR.
+	Error bool `protobuf:"varint,7,opt,name=error,proto3" json:"error,omitempty"`
 	// The first error span's status message, or its exception.message.
-	ErrorMessage  string `protobuf:"bytes,8,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	ErrorMessage string `protobuf:"bytes,8,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// The build, as service.version.
 	Version       string `protobuf:"bytes,9,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -778,6 +813,7 @@ func (x *TraceSummary) GetVersion() string {
 	return ""
 }
 
+// FindTracesRequest is the input of FindTraces.
 type FindTracesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A service.name; empty is every service.
@@ -877,9 +913,11 @@ func (x *FindTracesRequest) GetPageToken() string {
 	return ""
 }
 
+// FindTracesResponse is the output of FindTraces.
 type FindTracesResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Traces []*TraceSummary        `protobuf:"bytes,1,rep,name=traces,proto3" json:"traces,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of traces, newest first.
+	Traces []*TraceSummary `protobuf:"bytes,1,rep,name=traces,proto3" json:"traces,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -930,9 +968,10 @@ func (x *FindTracesResponse) GetNextPageToken() string {
 	return ""
 }
 
+// GetTraceRequest is the input of GetTrace.
 type GetTraceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Hex.
+	// The trace id, 32 hex digits.
 	TraceId       string `protobuf:"bytes,1,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -975,9 +1014,11 @@ func (x *GetTraceRequest) GetTraceId() string {
 	return ""
 }
 
+// GetTraceResponse is the output of GetTrace.
 type GetTraceResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Summary *TraceSummary          `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The trace in brief.
+	Summary *TraceSummary `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
 	// In start order.
 	Spans []*Span `protobuf:"bytes,2,rep,name=spans,proto3" json:"spans,omitempty"`
 	// In time order.
@@ -1037,17 +1078,25 @@ func (x *GetTraceResponse) GetLogs() []*LogRecord {
 	return nil
 }
 
+// One log record a service sent.
 type LogRecord struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Time    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	Service string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// When the record was written.
+	Time *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	// The service.name that sent it.
+	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
 	// TRACE, DEBUG, INFO, WARN, ERROR or FATAL.
-	Severity      string       `protobuf:"bytes,3,opt,name=severity,proto3" json:"severity,omitempty"`
-	Body          string       `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
-	TraceId       string       `protobuf:"bytes,5,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
-	SpanId        string       `protobuf:"bytes,6,opt,name=span_id,json=spanId,proto3" json:"span_id,omitempty"`
-	Attributes    []*Attribute `protobuf:"bytes,7,rep,name=attributes,proto3" json:"attributes,omitempty"`
-	Code          *CodeRef     `protobuf:"bytes,8,opt,name=code,proto3" json:"code,omitempty"`
+	Severity string `protobuf:"bytes,3,opt,name=severity,proto3" json:"severity,omitempty"`
+	// The message.
+	Body string `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	// The trace it belongs to, hex; empty when it has none.
+	TraceId string `protobuf:"bytes,5,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
+	// The span it belongs to, hex; empty when it has none.
+	SpanId string `protobuf:"bytes,6,opt,name=span_id,json=spanId,proto3" json:"span_id,omitempty"`
+	// The record's attributes.
+	Attributes []*Attribute `protobuf:"bytes,7,rep,name=attributes,proto3" json:"attributes,omitempty"`
+	// The code that wrote it, from the code.* attributes. Unset when it has none.
+	Code          *CodeRef `protobuf:"bytes,8,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1138,6 +1187,7 @@ func (x *LogRecord) GetCode() *CodeRef {
 	return nil
 }
 
+// ListLogsRequest is the input of ListLogs.
 type ListLogsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A service.name; empty is every service.
@@ -1237,9 +1287,11 @@ func (x *ListLogsRequest) GetPageToken() string {
 	return ""
 }
 
+// ListLogsResponse is the output of ListLogs.
 type ListLogsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Logs  []*LogRecord           `protobuf:"bytes,1,rep,name=logs,proto3" json:"logs,omitempty"`
+	// One page of log records.
+	Logs []*LogRecord `protobuf:"bytes,1,rep,name=logs,proto3" json:"logs,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1292,11 +1344,13 @@ func (x *ListLogsResponse) GetNextPageToken() string {
 
 // One frame of a goroutine's stack.
 type Frame struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Function string                 `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The function's name, as the panic printed it.
+	Function string `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
 	// The file as the panic printed it.
 	File string `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
-	Line int32  `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
+	// The line, 1-based.
+	Line int32 `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
 	// The file in the lake, when the build maps.
 	Code          *CodeRef `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1361,13 +1415,17 @@ func (x *Frame) GetCode() *CodeRef {
 	return nil
 }
 
+// One goroutine of a crash.
 type Goroutine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The goroutine's number.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	// running, chan receive, IO wait, ...
-	State       string   `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	WaitMinutes int32    `protobuf:"varint,3,opt,name=wait_minutes,json=waitMinutes,proto3" json:"wait_minutes,omitempty"`
-	Frames      []*Frame `protobuf:"bytes,4,rep,name=frames,proto3" json:"frames,omitempty"`
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// How many minutes it had waited, when the dump says; 0 otherwise.
+	WaitMinutes int32 `protobuf:"varint,3,opt,name=wait_minutes,json=waitMinutes,proto3" json:"wait_minutes,omitempty"`
+	// Its stack, the innermost frame first.
+	Frames []*Frame `protobuf:"bytes,4,rep,name=frames,proto3" json:"frames,omitempty"`
 	// The function that started it, from its "created by" line.
 	CreatedBy     string `protobuf:"bytes,5,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1442,9 +1500,12 @@ func (x *Goroutine) GetCreatedBy() string {
 // Goroutines with the same state and stack.
 type GoroutineGroup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	State string                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
-	Count int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
-	Ids   []int64                `protobuf:"varint,3,rep,packed,name=ids,proto3" json:"ids,omitempty"`
+	// The state they share.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// How many goroutines are in the group.
+	Count int32 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	// Their numbers.
+	Ids []int64 `protobuf:"varint,3,rep,packed,name=ids,proto3" json:"ids,omitempty"`
 	// The stack they share.
 	Frames        []*Frame `protobuf:"bytes,4,rep,name=frames,proto3" json:"frames,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1509,20 +1570,25 @@ func (x *GoroutineGroup) GetFrames() []*Frame {
 	return nil
 }
 
+// A crash group in brief, as ListCrashes lists it.
 type CrashSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The group: a hash of the crashing stack and the build.
-	Id      string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The service.name that crashed.
 	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// The build, as a commit or service.version.
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	// The panic value, for example "runtime error: index out of range [3] with length 3".
 	Panic string `protobuf:"bytes,4,opt,name=panic,proto3" json:"panic,omitempty"`
 	// The first frame in the service's own code (not the runtime or the standard library).
 	Top *Frame `protobuf:"bytes,5,opt,name=top,proto3" json:"top,omitempty"`
 	// How many crashes joined the group.
-	Count     int32                  `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
+	Count int32 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
+	// When the group's first crash was seen.
 	FirstSeen *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
-	LastSeen  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	// When the group's last crash was seen.
+	LastSeen *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
 	// report (ReportCrash) or otel (an exception event with exception.stacktrace).
 	Source        string `protobuf:"bytes,9,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1622,6 +1688,7 @@ func (x *CrashSummary) GetSource() string {
 	return ""
 }
 
+// ReportCrashRequest is the input of ReportCrash.
 type ReportCrashRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// service.name of the service that crashed.
@@ -1685,9 +1752,11 @@ func (x *ReportCrashRequest) GetText() string {
 	return ""
 }
 
+// ReportCrashResponse is the output of ReportCrash.
 type ReportCrashResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Crash         *CrashSummary          `protobuf:"bytes,1,opt,name=crash,proto3" json:"crash,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The crash group the report joined.
+	Crash         *CrashSummary `protobuf:"bytes,1,opt,name=crash,proto3" json:"crash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1729,6 +1798,7 @@ func (x *ReportCrashResponse) GetCrash() *CrashSummary {
 	return nil
 }
 
+// ListCrashesRequest is the input of ListCrashes.
 type ListCrashesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A service.name; empty is every service.
@@ -1801,9 +1871,11 @@ func (x *ListCrashesRequest) GetPageToken() string {
 	return ""
 }
 
+// ListCrashesResponse is the output of ListCrashes.
 type ListCrashesResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Crashes []*CrashSummary        `protobuf:"bytes,1,rep,name=crashes,proto3" json:"crashes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of crash groups, newest first.
+	Crashes []*CrashSummary `protobuf:"bytes,1,rep,name=crashes,proto3" json:"crashes,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1854,6 +1926,7 @@ func (x *ListCrashesResponse) GetNextPageToken() string {
 	return ""
 }
 
+// GetCrashRequest is the input of GetCrash.
 type GetCrashRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The id of a crash group, from ListCrashes or ReportCrash.
@@ -1899,10 +1972,13 @@ func (x *GetCrashRequest) GetId() string {
 	return ""
 }
 
+// GetCrashResponse is the output of GetCrash.
 type GetCrashResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Summary  *CrashSummary          `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
-	Crashing *Goroutine             `protobuf:"bytes,2,opt,name=crashing,proto3" json:"crashing,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The group in brief.
+	Summary *CrashSummary `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The goroutine that crashed.
+	Crashing *Goroutine `protobuf:"bytes,2,opt,name=crashing,proto3" json:"crashing,omitempty"`
 	// Every goroutine of the last crash, grouped by state and stack.
 	Groups []*GoroutineGroup `protobuf:"bytes,3,rep,name=groups,proto3" json:"groups,omitempty"`
 	// The trace, when the crash came from a span's exception event.

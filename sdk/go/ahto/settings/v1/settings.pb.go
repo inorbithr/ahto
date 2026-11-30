@@ -30,6 +30,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// ListSettingsRequest is the input of ListSettings. It takes no fields.
 type ListSettingsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -66,9 +67,11 @@ func (*ListSettingsRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_settings_v1_settings_proto_rawDescGZIP(), []int{0}
 }
 
+// ListSettingsResponse is the output of ListSettings.
 type ListSettingsResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Settings []*Setting             `protobuf:"bytes,1,rep,name=settings,proto3" json:"settings,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every setting, by key.
+	Settings []*Setting `protobuf:"bytes,1,rep,name=settings,proto3" json:"settings,omitempty"`
 	// Whether UpdateSettings may save here.
 	Writable bool `protobuf:"varint,2,opt,name=writable,proto3" json:"writable,omitempty"`
 	// Why it may not, when writable is false: public mode, no saved file.
@@ -155,7 +158,8 @@ type Setting struct {
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	// The value the files and variables give now. It differs from value when a change
 	// waits for a restart (pending).
-	NextValue    string `protobuf:"bytes,3,opt,name=next_value,json=nextValue,proto3" json:"next_value,omitempty"`
+	NextValue string `protobuf:"bytes,3,opt,name=next_value,json=nextValue,proto3" json:"next_value,omitempty"`
+	// The value when nothing sets it, as YAML text.
 	DefaultValue string `protobuf:"bytes,4,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
 	// Where next_value comes from: default, file, saved, environment or flag.
 	Source string `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
@@ -301,6 +305,7 @@ func (x *Setting) GetKind() string {
 	return ""
 }
 
+// UpdateSettingsRequest is the input of UpdateSettings. Give values, unset or both.
 type UpdateSettingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// New values by key, as YAML text, read the way the config file reads them.
@@ -355,6 +360,7 @@ func (x *UpdateSettingsRequest) GetUnset() []string {
 	return nil
 }
 
+// UpdateSettingsResponse is the output of UpdateSettings.
 type UpdateSettingsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Every setting after the save, as ListSettings answers.

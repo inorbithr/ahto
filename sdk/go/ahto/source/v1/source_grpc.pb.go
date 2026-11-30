@@ -35,6 +35,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	SourceService_ListRepositories_FullMethodName = "/ahto.source.v1.SourceService/ListRepositories"
+	SourceService_ListRefs_FullMethodName         = "/ahto.source.v1.SourceService/ListRefs"
 	SourceService_Resolve_FullMethodName          = "/ahto.source.v1.SourceService/Resolve"
 	SourceService_GetTree_FullMethodName          = "/ahto.source.v1.SourceService/GetTree"
 	SourceService_GetFile_FullMethodName          = "/ahto.source.v1.SourceService/GetFile"
@@ -79,6 +80,12 @@ type SourceServiceClient interface {
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
 	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(ctx context.Context, in *ListRepositoriesRequest, opts ...grpc.CallOption) (*ListRepositoriesResponse, error)
+	// Lists the branches and tags of a repository as the last snapshot has them, in name
+	// order, each with the object it points at and the commit it leads to. Pass kind to keep
+	// only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
+	// NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
+	// a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
+	ListRefs(ctx context.Context, in *ListRefsRequest, opts ...grpc.CallOption) (*ListRefsResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
 	// per page, then call the other rpcs with the commit id.
@@ -92,9 +99,10 @@ type SourceServiceClient interface {
 	// content set the text is in the answer too, whole or a range of lines, so a client
 	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(ctx context.Context, in *GetFileRequest, opts ...grpc.CallOption) (*GetFileResponse, error)
-	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	// Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+	// tree-sitter languages), every node in preorder with its byte span: from the
+	// syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+	// A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
 	GetSyntax(ctx context.Context, in *GetSyntaxRequest, opts ...grpc.CallOption) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
@@ -240,6 +248,16 @@ func (c *sourceServiceClient) ListRepositories(ctx context.Context, in *ListRepo
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRepositoriesResponse)
 	err := c.cc.Invoke(ctx, SourceService_ListRepositories_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) ListRefs(ctx context.Context, in *ListRefsRequest, opts ...grpc.CallOption) (*ListRefsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRefsResponse)
+	err := c.cc.Invoke(ctx, SourceService_ListRefs_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -648,6 +666,12 @@ type SourceServiceServer interface {
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
 	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(context.Context, *ListRepositoriesRequest) (*ListRepositoriesResponse, error)
+	// Lists the branches and tags of a repository as the last snapshot has them, in name
+	// order, each with the object it points at and the commit it leads to. Pass kind to keep
+	// only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
+	// NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
+	// a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
+	ListRefs(context.Context, *ListRefsRequest) (*ListRefsResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
 	// per page, then call the other rpcs with the commit id.
@@ -661,9 +685,10 @@ type SourceServiceServer interface {
 	// content set the text is in the answer too, whole or a range of lines, so a client
 	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(context.Context, *GetFileRequest) (*GetFileResponse, error)
-	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	// Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+	// tree-sitter languages), every node in preorder with its byte span: from the
+	// syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+	// A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
 	GetSyntax(context.Context, *GetSyntaxRequest) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
@@ -808,6 +833,9 @@ type UnimplementedSourceServiceServer struct{}
 func (UnimplementedSourceServiceServer) ListRepositories(context.Context, *ListRepositoriesRequest) (*ListRepositoriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRepositories not implemented")
 }
+func (UnimplementedSourceServiceServer) ListRefs(context.Context, *ListRefsRequest) (*ListRefsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRefs not implemented")
+}
 func (UnimplementedSourceServiceServer) Resolve(context.Context, *ResolveRequest) (*ResolveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Resolve not implemented")
 }
@@ -939,6 +967,24 @@ func _SourceService_ListRepositories_Handler(srv interface{}, ctx context.Contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SourceServiceServer).ListRepositories(ctx, req.(*ListRepositoriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_ListRefs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRefsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).ListRefs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_ListRefs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).ListRefs(ctx, req.(*ListRefsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1473,6 +1519,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRepositories",
 			Handler:    _SourceService_ListRepositories_Handler,
+		},
+		{
+			MethodName: "ListRefs",
+			Handler:    _SourceService_ListRefs_Handler,
 		},
 		{
 			MethodName: "Resolve",

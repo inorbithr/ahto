@@ -152,6 +152,7 @@ func (x *Agent) GetVersion() string {
 	return ""
 }
 
+// ListAgentsRequest is the input of ListAgents. It takes no fields.
 type ListAgentsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -188,9 +189,11 @@ func (*ListAgentsRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_agent_v1_agent_proto_rawDescGZIP(), []int{1}
 }
 
+// ListAgentsResponse is the output of ListAgents.
 type ListAgentsResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Agents []*Agent               `protobuf:"bytes,1,rep,name=agents,proto3" json:"agents,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Every agent the server knows, enabled or not.
+	Agents []*Agent `protobuf:"bytes,1,rep,name=agents,proto3" json:"agents,omitempty"`
 	// The agent "default" runs: agents.default.
 	DefaultAgent  string `protobuf:"bytes,2,opt,name=default_agent,json=defaultAgent,proto3" json:"default_agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -241,6 +244,7 @@ func (x *ListAgentsResponse) GetDefaultAgent() string {
 	return ""
 }
 
+// RunRequest is the input of Run.
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The agent: claude, codex, grok, mistral or ollama, or "default".
@@ -332,9 +336,11 @@ func (x *RunRequest) GetMaxTurns() int32 {
 	return 0
 }
 
+// RunResponse is one message of the Run stream.
 type RunResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Event         *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The thing the agent just did.
+	Event         *Event `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -376,6 +382,7 @@ func (x *RunResponse) GetEvent() *Event {
 	return nil
 }
 
+// AskRequest is the input of Ask, the same as RunRequest.
 type AskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The agent: claude, codex, grok, mistral or ollama, or "default".
@@ -467,10 +474,12 @@ func (x *AskRequest) GetMaxTurns() int32 {
 	return 0
 }
 
+// AskResponse is the output of Ask.
 type AskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The agent's final answer.
-	Text  string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	// What the whole run used.
 	Usage *Usage `protobuf:"bytes,2,opt,name=usage,proto3" json:"usage,omitempty"`
 	// Every event of the run, in order, without the deltas.
 	Events        []*Event `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
@@ -535,9 +544,12 @@ type Event struct {
 	// text, delta, tool_call, tool_result, usage, error or done.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The text of a text, delta, error or done event.
-	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Tool          *ToolCall              `protobuf:"bytes,3,opt,name=tool,proto3" json:"tool,omitempty"`
-	Usage         *Usage                 `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
+	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// The call or the result, for a tool_call or tool_result event.
+	Tool *ToolCall `protobuf:"bytes,3,opt,name=tool,proto3" json:"tool,omitempty"`
+	// The usage so far, for a usage event.
+	Usage *Usage `protobuf:"bytes,4,opt,name=usage,proto3" json:"usage,omitempty"`
+	// When the event happened, on the server.
 	Time          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=time,proto3" json:"time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -611,12 +623,16 @@ func (x *Event) GetTime() *timestamppb.Timestamp {
 // ToolCall is a call an agent made, or its result.
 type ToolCall struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The call's id, which ties a result to its call.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The tool's name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The arguments, as JSON.
-	InputJson     string `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
-	Output        string `protobuf:"bytes,4,opt,name=output,proto3" json:"output,omitempty"`
-	IsError       bool   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	InputJson string `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	// What the tool answered, in a result.
+	Output string `protobuf:"bytes,4,opt,name=output,proto3" json:"output,omitempty"`
+	// Whether the tool failed, in a result.
+	IsError       bool `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -688,13 +704,17 @@ func (x *ToolCall) GetIsError() bool {
 
 // Usage is what a run has used so far.
 type Usage struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	InputTokens  int64                  `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
-	OutputTokens int64                  `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
-	CachedTokens int64                  `protobuf:"varint,3,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
-	// What the CLI says the run cost, when it says.
-	CostUsd       float64 `protobuf:"fixed64,4,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
-	Turns         int32   `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tokens sent to the model.
+	InputTokens int64 `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	// Tokens the model wrote.
+	OutputTokens int64 `protobuf:"varint,2,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	// Input tokens the model served from its cache.
+	CachedTokens int64 `protobuf:"varint,3,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
+	CostUsd float64 `protobuf:"fixed64,4,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	// How many rounds the agent took.
+	Turns         int32 `protobuf:"varint,5,opt,name=turns,proto3" json:"turns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

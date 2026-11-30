@@ -49,18 +49,23 @@ type FunctionInfo struct {
 	// slash is Go path.Match against the whole path from the repository root; one without
 	// a slash matches the base name at any depth, as in .gitignore. There is no **.
 	MatchLanguages []string `protobuf:"bytes,5,rep,name=match_languages,json=matchLanguages,proto3" json:"match_languages,omitempty"`
-	MatchPaths     []string `protobuf:"bytes,6,rep,name=match_paths,json=matchPaths,proto3" json:"match_paths,omitempty"`
-	MatchMaxBytes  int64    `protobuf:"varint,7,opt,name=match_max_bytes,json=matchMaxBytes,proto3" json:"match_max_bytes,omitempty"`
-	// The table its output goes to, and the output columns.
-	OutputTable   string          `protobuf:"bytes,8,opt,name=output_table,json=outputTable,proto3" json:"output_table,omitempty"`
+	// Path patterns a blob must match, for a blob trigger; see match_languages.
+	MatchPaths []string `protobuf:"bytes,6,rep,name=match_paths,json=matchPaths,proto3" json:"match_paths,omitempty"`
+	// The largest blob, in bytes, that matches; 0 matches any size.
+	MatchMaxBytes int64 `protobuf:"varint,7,opt,name=match_max_bytes,json=matchMaxBytes,proto3" json:"match_max_bytes,omitempty"`
+	// The table its output goes to.
+	OutputTable string `protobuf:"bytes,8,opt,name=output_table,json=outputTable,proto3" json:"output_table,omitempty"`
+	// The output columns, in order.
 	OutputColumns []*OutputColumn `protobuf:"bytes,9,rep,name=output_columns,json=outputColumns,proto3" json:"output_columns,omitempty"`
 	// What it may call: "blobs" and "sql".
 	Grants []string `protobuf:"bytes,10,rep,name=grants,proto3" json:"grants,omitempty"`
 	// Its memory limit in bytes, the deadline of one batch in milliseconds, and the rows of
 	// one batch.
 	MemoryBytes int64 `protobuf:"varint,11,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
-	DeadlineMs  int64 `protobuf:"varint,12,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
-	BatchRows   int32 `protobuf:"varint,13,opt,name=batch_rows,json=batchRows,proto3" json:"batch_rows,omitempty"`
+	// The deadline of one batch, in milliseconds.
+	DeadlineMs int64 `protobuf:"varint,12,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
+	// How many rows go in one batch.
+	BatchRows int32 `protobuf:"varint,13,opt,name=batch_rows,json=batchRows,proto3" json:"batch_rows,omitempty"`
 	// The size of the module.
 	ModuleBytes int64 `protobuf:"varint,14,opt,name=module_bytes,json=moduleBytes,proto3" json:"module_bytes,omitempty"`
 	// When it was added or last replaced.
@@ -77,8 +82,9 @@ type FunctionInfo struct {
 	Category string `protobuf:"bytes,18,opt,name=category,proto3" json:"category,omitempty"`
 	// Words a search matches, like "kev" or "ownership".
 	Tags []string `protobuf:"bytes,19,rep,name=tags,proto3" json:"tags,omitempty"`
-	// A short title and a sentence or two on what it answers.
-	Title       string `protobuf:"bytes,20,opt,name=title,proto3" json:"title,omitempty"`
+	// A short title.
+	Title string `protobuf:"bytes,20,opt,name=title,proto3" json:"title,omitempty"`
+	// A sentence or two on what it answers.
 	Description string `protobuf:"bytes,21,opt,name=description,proto3" json:"description,omitempty"`
 	// The args a Call takes, in order.
 	Params        []*Param `protobuf:"bytes,22,rep,name=params,proto3" json:"params,omitempty"`
@@ -273,13 +279,16 @@ func (x *FunctionInfo) GetParams() []*Param {
 // Param is one named argument of a function.
 type Param struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The argument's name, the key in CallRequest.args.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// "string", "int", "path" or "choice".
-	Type        string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	// What the argument means.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// The value used when the Call leaves it out.
-	Default  string `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
-	Required bool   `protobuf:"varint,5,opt,name=required,proto3" json:"required,omitempty"`
+	Default string `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
+	// Whether a Call must give it.
+	Required bool `protobuf:"varint,5,opt,name=required,proto3" json:"required,omitempty"`
 	// The values a choice takes.
 	Choices       []string `protobuf:"bytes,6,rep,name=choices,proto3" json:"choices,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -362,8 +371,10 @@ func (x *Param) GetChoices() []string {
 // (FunctionInfo.inputs).
 type OutputColumn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Type  ColumnType             `protobuf:"varint,2,opt,name=type,proto3,enum=ahto.function.v1.ColumnType" json:"type,omitempty"`
+	// The column's name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The column's type.
+	Type ColumnType `protobuf:"varint,2,opt,name=type,proto3,enum=ahto.function.v1.ColumnType" json:"type,omitempty"`
 	// What the column holds, for a built-in.
 	Description   string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -497,8 +508,9 @@ func (x *ListRequest) GetTag() string {
 
 // ListResponse is the output of List.
 type ListResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Functions []*FunctionInfo        `protobuf:"bytes,1,rep,name=functions,proto3" json:"functions,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The functions that match, by name.
+	Functions []*FunctionInfo `protobuf:"bytes,1,rep,name=functions,proto3" json:"functions,omitempty"`
 	// The counts per category, kind and tag over the functions the query matches, before
 	// the category, kind and tag filters, so a client can draw its filter chips.
 	Facets        []*Facet `protobuf:"bytes,2,rep,name=facets,proto3" json:"facets,omitempty"`
@@ -554,9 +566,11 @@ func (x *ListResponse) GetFacets() []*Facet {
 type Facet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "category", "kind" or "tag".
-	Field         string `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
-	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Count         int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	Field string `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	// The value of that field, for example "security".
+	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	// How many functions have it.
+	Count         int32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -660,8 +674,9 @@ func (x *GetRequest) GetName() string {
 
 // GetResponse is the output of Get.
 type GetResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Function      *FunctionInfo          `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The function.
+	Function      *FunctionInfo `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -827,6 +842,8 @@ func (x *Fetch) GetModuleSha256() string {
 // AddRequest is the input of Add.
 type AddRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where the function comes from; exactly one.
+	//
 	// Types that are valid to be assigned to Source:
 	//
 	//	*AddRequest_Folder
@@ -939,8 +956,9 @@ func (*AddRequest_Fetch) isAddRequest_Source() {}
 
 // AddResponse is the output of Add.
 type AddResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Function *FunctionInfo          `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The function as it is now kept.
+	Function *FunctionInfo `protobuf:"bytes,1,opt,name=function,proto3" json:"function,omitempty"`
 	// Whether a function of the same name was replaced.
 	Replaced      bool `protobuf:"varint,2,opt,name=replaced,proto3" json:"replaced,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1169,6 +1187,8 @@ func (x *CallRequest) GetInput() []byte {
 // takes it.
 type TestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Where the function comes from; exactly one.
+	//
 	// Types that are valid to be assigned to Source:
 	//
 	//	*TestRequest_Folder
@@ -1480,24 +1500,33 @@ func (x *TestResponse) GetRun() *FunctionRun {
 	return nil
 }
 
-// FunctionRun is one call of a function, kept in memory for the last runs.
+// FunctionRun is one call of a function, one of the last 50 the server keeps per function.
 type FunctionRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The run id, unique while the server runs.
-	Id       string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The run id, a number that counts up per function.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The function's name.
 	Function string `protobuf:"bytes,2,opt,name=function,proto3" json:"function,omitempty"`
-	Version  string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// The function's version (FunctionInfo.version) at the time of the run.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	// "ok" or "failed".
 	Status string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	// Set when the function failed.
-	Error         *Error                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	Logs          []string               `protobuf:"bytes,6,rep,name=logs,proto3" json:"logs,omitempty"`
-	RowsIn        int64                  `protobuf:"varint,7,opt,name=rows_in,json=rowsIn,proto3" json:"rows_in,omitempty"`
-	RowsOut       int64                  `protobuf:"varint,8,opt,name=rows_out,json=rowsOut,proto3" json:"rows_out,omitempty"`
-	Cached        bool                   `protobuf:"varint,9,opt,name=cached,proto3" json:"cached,omitempty"`
-	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	DurationMs    int64                  `protobuf:"varint,11,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
-	Repository    string                 `protobuf:"bytes,12,opt,name=repository,proto3" json:"repository,omitempty"`
+	Error *Error `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// The lines the function logged.
+	Logs []string `protobuf:"bytes,6,rep,name=logs,proto3" json:"logs,omitempty"`
+	// How many input rows it read.
+	RowsIn int64 `protobuf:"varint,7,opt,name=rows_in,json=rowsIn,proto3" json:"rows_in,omitempty"`
+	// How many output rows it wrote.
+	RowsOut int64 `protobuf:"varint,8,opt,name=rows_out,json=rowsOut,proto3" json:"rows_out,omitempty"`
+	// Whether the answer came from the cache without running the module.
+	Cached bool `protobuf:"varint,9,opt,name=cached,proto3" json:"cached,omitempty"`
+	// When the run started, on the server.
+	StartedAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// How long it took, in milliseconds.
+	DurationMs int64 `protobuf:"varint,11,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	// The repository the call named, if any.
+	Repository    string `protobuf:"bytes,12,opt,name=repository,proto3" json:"repository,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1664,8 +1693,9 @@ func (x *ListRunsRequest) GetName() string {
 
 // ListRunsResponse is the output of ListRuns.
 type ListRunsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Runs          []*FunctionRun         `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The runs the server keeps, newest first.
+	Runs          []*FunctionRun `protobuf:"bytes,1,rep,name=runs,proto3" json:"runs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1866,8 +1896,9 @@ func (x *GetRunRequest) GetId() string {
 
 // GetRunResponse is the output of GetRun.
 type GetRunResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           *FunctionRun           `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The run.
+	Run           *FunctionRun `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

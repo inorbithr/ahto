@@ -548,10 +548,13 @@ func (x *Rollup) GetLatestDueOn() string {
 
 // Link is one link between two tasks.
 type Link struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	FromId string                 `protobuf:"bytes,1,opt,name=from_id,json=fromId,proto3" json:"from_id,omitempty"`
-	ToId   string                 `protobuf:"bytes,2,opt,name=to_id,json=toId,proto3" json:"to_id,omitempty"`
-	Kind   LinkKind               `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.task.v1.LinkKind" json:"kind,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id of the task that depends on, relates to or duplicates the other.
+	FromId string `protobuf:"bytes,1,opt,name=from_id,json=fromId,proto3" json:"from_id,omitempty"`
+	// The id of the task at the other end.
+	ToId string `protobuf:"bytes,2,opt,name=to_id,json=toId,proto3" json:"to_id,omitempty"`
+	// How from_id stands to to_id.
+	Kind LinkKind `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.task.v1.LinkKind" json:"kind,omitempty"`
 	// The title of the task at the other end, for reading. Empty in exports.
 	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	// The state of the task at the other end.
@@ -864,6 +867,7 @@ func (x *Conflict) GetCurrent() *Task {
 	return nil
 }
 
+// ListTasksRequest is the input of ListTasks.
 type ListTasksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only the subtree under this task, the task itself left out. Empty is every task.
@@ -882,7 +886,7 @@ type ListTasksRequest struct {
 	Assignee string `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	// Include removed tasks.
 	IncludeDeleted bool `protobuf:"varint,8,opt,name=include_deleted,json=includeDeleted,proto3" json:"include_deleted,omitempty"`
-	// At most this many, 0 to 1000; 0 means 200 (ADR 0004).
+	// How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,9,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,10,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -990,9 +994,11 @@ func (x *ListTasksRequest) GetPageToken() string {
 	return ""
 }
 
+// ListTasksResponse is the output of ListTasks.
 type ListTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Tasks []*Task                `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// This page of tasks, in tree order.
+	Tasks []*Task `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// How many tasks match, over every page.
@@ -1052,6 +1058,7 @@ func (x *ListTasksResponse) GetTotal() int32 {
 	return 0
 }
 
+// GetTaskRequest is the input of GetTask.
 type GetTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task.
@@ -1097,16 +1104,19 @@ func (x *GetTaskRequest) GetId() string {
 	return ""
 }
 
+// GetTaskResponse is the output of GetTask.
 type GetTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// The task as it is now.
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// The ancestors, the project first and the parent last.
 	Path []*Task `protobuf:"bytes,2,rep,name=path,proto3" json:"path,omitempty"`
 	// How many children it has.
 	Children int32 `protobuf:"varint,3,opt,name=children,proto3" json:"children,omitempty"`
 	// How many of them are not done or dropped.
-	OpenChildren int32   `protobuf:"varint,4,opt,name=open_children,json=openChildren,proto3" json:"open_children,omitempty"`
-	Rollup       *Rollup `protobuf:"bytes,5,opt,name=rollup,proto3" json:"rollup,omitempty"`
+	OpenChildren int32 `protobuf:"varint,4,opt,name=open_children,json=openChildren,proto3" json:"open_children,omitempty"`
+	// The totals over the task's subtree.
+	Rollup *Rollup `protobuf:"bytes,5,opt,name=rollup,proto3" json:"rollup,omitempty"`
 	// Its links: the ones from it, then the ones to it.
 	Links []*Link `protobuf:"bytes,6,rep,name=links,proto3" json:"links,omitempty"`
 	// How many comments it has (ListHistory reads them).
@@ -1194,6 +1204,7 @@ func (x *GetTaskResponse) GetComments() int32 {
 	return 0
 }
 
+// GetTreeRequest is the input of GetTree.
 type GetTreeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task at the top. Empty is every project.
@@ -1202,7 +1213,7 @@ type GetTreeRequest struct {
 	Depth int32 `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
 	// Include removed tasks.
 	IncludeDeleted bool `protobuf:"varint,3,opt,name=include_deleted,json=includeDeleted,proto3" json:"include_deleted,omitempty"`
-	// At most this many nodes, 0 to 10000; 0 means 1000 (ADR 0004).
+	// How many nodes to return: 0 means 1000, at most 10000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -1275,6 +1286,7 @@ func (x *GetTreeRequest) GetPageToken() string {
 	return ""
 }
 
+// GetTreeResponse is the output of GetTree.
 type GetTreeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The nodes in tree order: each after its parent, siblings by rank.
@@ -1341,9 +1353,11 @@ func (x *GetTreeResponse) GetTotal() int32 {
 // TreeNode is a task in a tree.
 type TreeNode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// The task.
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// 0 for the top of the tree, 1 for its children.
-	Depth         int32   `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
+	Depth int32 `protobuf:"varint,2,opt,name=depth,proto3" json:"depth,omitempty"`
+	// The totals over this node's subtree.
 	Rollup        *Rollup `protobuf:"bytes,3,opt,name=rollup,proto3" json:"rollup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1400,6 +1414,7 @@ func (x *TreeNode) GetRollup() *Rollup {
 	return nil
 }
 
+// AddTaskRequest is the input of AddTask.
 type AddTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The parent. Empty adds a project.
@@ -1562,9 +1577,11 @@ func (x *AddTaskRequest) GetAfterId() string {
 	return ""
 }
 
+// AddTaskResponse is the output of AddTask.
 type AddTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task as it is now.
+	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1606,6 +1623,7 @@ func (x *AddTaskResponse) GetTask() *Task {
 	return nil
 }
 
+// UpdateTaskRequest is the input of UpdateTask.
 type UpdateTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task.
@@ -1679,9 +1697,11 @@ func (x *UpdateTaskRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 	return nil
 }
 
+// UpdateTaskResponse is the output of UpdateTask.
 type UpdateTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task as it is now.
+	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1723,6 +1743,7 @@ func (x *UpdateTaskResponse) GetTask() *Task {
 	return nil
 }
 
+// MoveTaskRequest is the input of MoveTask.
 type MoveTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task.
@@ -1804,9 +1825,11 @@ func (x *MoveTaskRequest) GetAfterId() string {
 	return ""
 }
 
+// MoveTaskResponse is the output of MoveTask.
 type MoveTaskResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task as it is now.
+	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1848,6 +1871,7 @@ func (x *MoveTaskResponse) GetTask() *Task {
 	return nil
 }
 
+// SetStateRequest is the input of SetState.
 type SetStateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task.
@@ -1947,9 +1971,11 @@ func (x *SetStateRequest) GetForceReason() string {
 	return ""
 }
 
+// SetStateResponse is the output of SetState.
 type SetStateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Task          *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task as it is now.
+	Task          *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1991,6 +2017,7 @@ func (x *SetStateResponse) GetTask() *Task {
 	return nil
 }
 
+// AddLinkRequest is the input of AddLink.
 type AddLinkRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task the link starts at: for depends_on, the one that waits.
@@ -2054,9 +2081,11 @@ func (x *AddLinkRequest) GetKind() LinkKind {
 	return LinkKind_LINK_KIND_UNSPECIFIED
 }
 
+// AddLinkResponse is the output of AddLink.
 type AddLinkResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Link          *Link                  `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The link, as it is now.
+	Link          *Link `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2098,6 +2127,7 @@ func (x *AddLinkResponse) GetLink() *Link {
 	return nil
 }
 
+// RemoveLinkRequest is the input of RemoveLink.
 type RemoveLinkRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task the link starts at.
@@ -2161,6 +2191,7 @@ func (x *RemoveLinkRequest) GetKind() LinkKind {
 	return LinkKind_LINK_KIND_UNSPECIFIED
 }
 
+// RemoveLinkResponse is the output of RemoveLink. It has no fields.
 type RemoveLinkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2197,6 +2228,7 @@ func (*RemoveLinkResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{24}
 }
 
+// AddCommentRequest is the input of AddComment.
 type AddCommentRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task.
@@ -2251,9 +2283,11 @@ func (x *AddCommentRequest) GetText() string {
 	return ""
 }
 
+// AddCommentResponse is the output of AddComment.
 type AddCommentResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Op            *Op                    `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The comment, as the op that was written.
+	Op            *Op `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2295,6 +2329,7 @@ func (x *AddCommentResponse) GetOp() *Op {
 	return nil
 }
 
+// RemoveTaskRequest is the input of RemoveTask.
 type RemoveTaskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task; its subtree goes with it.
@@ -2358,6 +2393,7 @@ func (x *RemoveTaskRequest) GetReason() string {
 	return ""
 }
 
+// RemoveTaskResponse is the output of RemoveTask.
 type RemoveTaskResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// How many tasks were removed: the task and its subtree.
@@ -2403,6 +2439,7 @@ func (x *RemoveTaskResponse) GetRemoved() int32 {
 	return 0
 }
 
+// ListHistoryRequest is the input of ListHistory.
 type ListHistoryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only the ops of this task. Empty is every task.
@@ -2411,7 +2448,7 @@ type ListHistoryRequest struct {
 	Subtree bool `protobuf:"varint,2,opt,name=subtree,proto3" json:"subtree,omitempty"`
 	// Only ops of these kinds, for example OP_KIND_COMMENT for the comments.
 	Kinds []OpKind `protobuf:"varint,3,rep,packed,name=kinds,proto3,enum=ahto.task.v1.OpKind" json:"kinds,omitempty"`
-	// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+	// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -2484,6 +2521,7 @@ func (x *ListHistoryRequest) GetPageToken() string {
 	return ""
 }
 
+// ListHistoryResponse is the output of ListHistory.
 type ListHistoryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Newest first.
@@ -2538,6 +2576,7 @@ func (x *ListHistoryResponse) GetNextPageToken() string {
 	return ""
 }
 
+// ListNextRequest is the input of ListNext.
 type ListNextRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only tasks under this one.
@@ -2548,7 +2587,7 @@ type ListNextRequest struct {
 	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
 	// Only tasks about this repository.
 	RepositoryId string `protobuf:"bytes,4,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
-	// At most this many, 0 to 1000; 0 means 20 (ADR 0004).
+	// How many to return: 0 means 20, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -2628,9 +2667,11 @@ func (x *ListNextRequest) GetPageToken() string {
 	return ""
 }
 
+// ListNextResponse is the output of ListNext.
 type ListNextResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Tasks []*Task                `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// This page of ready tasks, most urgent first.
+	Tasks []*Task `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2681,6 +2722,7 @@ func (x *ListNextResponse) GetNextPageToken() string {
 	return ""
 }
 
+// PlanTasksRequest is the input of PlanTasks.
 type PlanTasksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task to plan: it and its open subtree. Empty is every open task.
@@ -2689,7 +2731,7 @@ type PlanTasksRequest struct {
 	HoursPerDay float64 `protobuf:"fixed64,2,opt,name=hours_per_day,json=hoursPerDay,proto3" json:"hours_per_day,omitempty"`
 	// The first day of the plan, as 2026-12-01. Empty is today (UTC).
 	StartOn string `protobuf:"bytes,3,opt,name=start_on,json=startOn,proto3" json:"start_on,omitempty"`
-	// At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+	// How many days to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -2762,6 +2804,7 @@ func (x *PlanTasksRequest) GetPageToken() string {
 	return ""
 }
 
+// PlanTasksResponse is the output of PlanTasks.
 type PlanTasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The days with work planned, in order.
@@ -2919,9 +2962,11 @@ func (x *PlanDay) GetItems() []*PlanItem {
 // PlanItem is a task's share of one day. A task longer than what is left of a day goes
 // on into the days after it.
 type PlanItem struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task's id.
+	TaskId string `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// The task's title.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	// The hours of the task planned on this day.
 	Hours float64 `protobuf:"fixed64,3,opt,name=hours,proto3" json:"hours,omitempty"`
 	// Whether the task ends on this day.
@@ -3000,7 +3045,8 @@ func (x *PlanItem) GetDueOn() string {
 // Miss is a task that is late or cannot fit.
 type Miss struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// The task that cannot be planned in time.
+	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// overdue (its due day is before the plan starts), after_due (the plan ends it after
 	// its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
 	// beyond_horizon (it would end more than 3660 days after the plan starts).
@@ -3071,11 +3117,12 @@ func (x *Miss) GetTaskIds() []string {
 	return nil
 }
 
+// GetChainRequest is the input of GetChain.
 type GetChainRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The task whose chain to find: it and its open subtree. Empty is every open task.
 	RootId string `protobuf:"bytes,1,opt,name=root_id,json=rootId,proto3" json:"root_id,omitempty"`
-	// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+	// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -3134,6 +3181,7 @@ func (x *GetChainRequest) GetPageToken() string {
 	return ""
 }
 
+// GetChainResponse is the output of GetChain.
 type GetChainResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The chain, the task to start first first.
@@ -3206,6 +3254,7 @@ func (x *GetChainResponse) GetNextPageToken() string {
 	return ""
 }
 
+// ListLateRequest is the input of ListLate.
 type ListLateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only root_id and its subtree. Empty is every open task.
@@ -3215,7 +3264,7 @@ type ListLateRequest struct {
 	// As in PlanTasks: the day the plan starts, which is also the day a due day before it
 	// is overdue. Empty is today (UTC).
 	StartOn string `protobuf:"bytes,3,opt,name=start_on,json=startOn,proto3" json:"start_on,omitempty"`
-	// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+	// How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -3288,6 +3337,7 @@ func (x *ListLateRequest) GetPageToken() string {
 	return ""
 }
 
+// ListLateResponse is the output of ListLate.
 type ListLateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Each with the reason overdue or after_due, soonest due first.
@@ -3342,6 +3392,7 @@ func (x *ListLateResponse) GetNextPageToken() string {
 	return ""
 }
 
+// WatchTasksRequest is the input of WatchTasks.
 type WatchTasksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only ops of this task and its subtree, as it is when each op is written.
@@ -3396,9 +3447,11 @@ func (x *WatchTasksRequest) GetAfterHlc() string {
 	return ""
 }
 
+// WatchTasksResponse is the output of WatchTasks.
 type WatchTasksResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Op            *Op                    `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The op that was written.
+	Op            *Op `protobuf:"bytes,1,opt,name=op,proto3" json:"op,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3440,6 +3493,7 @@ func (x *WatchTasksResponse) GetOp() *Op {
 	return nil
 }
 
+// ExportRequest is the input of Export. It takes no fields.
 type ExportRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3476,9 +3530,11 @@ func (*ExportRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{44}
 }
 
+// ExportResponse is the output of Export.
 type ExportResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Export        *TaskExport            `protobuf:"bytes,1,opt,name=export,proto3" json:"export,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The node's op log.
+	Export        *TaskExport `protobuf:"bytes,1,opt,name=export,proto3" json:"export,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3593,6 +3649,7 @@ func (x *TaskExport) GetOps() []*Op {
 	return nil
 }
 
+// ImportRequest is the input of Import.
 type ImportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What Export answered, on this node or another.
@@ -3638,6 +3695,7 @@ func (x *ImportRequest) GetExport() *TaskExport {
 	return nil
 }
 
+// ImportResponse is the output of Import.
 type ImportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Ops that were not here before.

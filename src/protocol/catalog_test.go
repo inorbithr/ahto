@@ -139,8 +139,22 @@ func TestPolicy(t *testing.T) {
 		t.Errorf("watch: %s", body)
 	}
 	_, doc := do(t, "GET", url+"/openapi.json", "")
-	if strings.Contains(doc, "/v1/base/info") || !strings.Contains(doc, "/v1/base/watch") {
-		t.Errorf("openapi: %s", doc)
+	// A refused rpc stays documented, marked as not served; a served one is not.
+	var spec struct {
+		Paths map[string]map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(doc), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.Paths["/v1/base/info"]["get"]["x-served"]; got != false {
+		t.Errorf("a denied rpc is not marked unserved: %v", got)
+	}
+	watch, ok := spec.Paths["/v1/base/watch"]["post"]
+	if !ok {
+		t.Fatal("a served rpc is missing from the document")
+	}
+	if got := watch["x-served"]; got != nil {
+		t.Errorf("a served rpc is marked: %v", got)
 	}
 
 	// GetInfo names what protocol.rpcs refuses, so a client can disable it; what only
@@ -324,6 +338,8 @@ func TestOpenAPI(t *testing.T) {
 		Info    struct{ Title, Version string }
 		Paths   map[string]map[string]struct {
 			OperationID string `json:"operationId"`
+			Summary     string
+			Description string
 			Parameters  []struct{ Name, In string }
 			RequestBody *struct{ Content map[string]any } `json:"requestBody"`
 			Responses   map[string]struct{ Content map[string]any }
@@ -347,6 +363,10 @@ func TestOpenAPI(t *testing.T) {
 				t.Errorf("%s %s: %+v, %v", b.Verb, path, op, ok)
 			}
 			ids[op.OperationID] = true
+			// The summary is the first sentence of the rpc's comment; the description is all of it.
+			if op.Summary != firstSentence(rpc.Comment) || op.Description != rpc.Comment {
+				t.Errorf("%s %s: summary %q, description %q, comment %q", b.Verb, path, op.Summary, op.Description, rpc.Comment)
+			}
 			if (b.Body != "") != (op.RequestBody != nil) {
 				t.Errorf("%s %s: body %q, requestBody %v", b.Verb, path, b.Body, op.RequestBody)
 			}

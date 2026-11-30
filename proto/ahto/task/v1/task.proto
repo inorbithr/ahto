@@ -24,7 +24,7 @@ option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/task/v1;taskv1";
 service TaskService {
   // Lists tasks in tree order (a parent before its children, siblings by rank). With
   // parent_id, the subtree under that task to depth levels; without it, every task.
-  // The filters combine with AND. Paged (ADR 0004).
+  // The filters combine with AND. Paged with page_size and page_token.
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks"};
@@ -38,7 +38,7 @@ service TaskService {
   }
   // Gets a subtree as a flat list in tree order, each node with its depth and the
   // rollup of everything under it. Without id, every project and what is under it.
-  // Paged (ADR 0004).
+  // Paged with page_size and page_token.
   rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/tree"};
@@ -116,13 +116,13 @@ service TaskService {
   }
   // Lists the ops of a task (or of its subtree, or of every task), newest first: who
   // changed what and when, the comments, and the force_reason of each forced write.
-  // Paged (ADR 0004).
+  // Paged with page_size and page_token.
   rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/history"};
   }
   // Lists what to work on next: ready tasks whose dependencies are all done, soonest
-  // due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+  // due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
   rpc ListNext(ListNextRequest) returns (ListNextResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/next"};
@@ -134,20 +134,20 @@ service TaskService {
   // out) and, on the first page, what cannot fit: tasks the plan ends after their due
   // day, tasks already overdue, tasks whose dependencies loop and tasks past the
   // horizon. A task without hours takes none and is counted in unestimated. Every day
-  // counts as a work day. Paged by day (ADR 0004).
+  // counts as a work day. Paged by day with page_size and page_token.
   rpc PlanTasks(PlanTasksRequest) returns (PlanTasksResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/plan"};
   }
   // Gets the longest chain of open tasks under root_id by hours: each task in it waits
   // for the one before (it depends on it, or it is its parent). The first task is the
-  // one to start first. Paged (ADR 0004).
+  // one to start first. Paged with page_size and page_token.
   rpc GetChain(GetChainRequest) returns (GetChainResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/chain"};
   }
   // Lists what is late: open tasks past their due day, and tasks the plan (as
-  // PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+  // PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
   rpc ListLate(ListLateRequest) returns (ListLateResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/late"};
@@ -292,8 +292,11 @@ message Rollup {
 
 // Link is one link between two tasks.
 message Link {
+  // The id of the task that depends on, relates to or duplicates the other.
   string from_id = 1;
+  // The id of the task at the other end.
   string to_id = 2;
+  // How from_id stands to to_id.
   LinkKind kind = 3;
   // The title of the task at the other end, for reading. Empty in exports.
   string title = 4;
@@ -343,6 +346,7 @@ message Conflict {
   Task current = 1;
 }
 
+// ListTasksRequest is the input of ListTasks.
 message ListTasksRequest {
   // Only the subtree under this task, the task itself left out. Empty is every task.
   string parent_id = 1;
@@ -360,13 +364,15 @@ message ListTasksRequest {
   string assignee = 7;
   // Include removed tasks.
   bool include_deleted = 8;
-  // At most this many, 0 to 1000; 0 means 200 (ADR 0004).
+  // How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 9;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 10;
 }
 
+// ListTasksResponse is the output of ListTasks.
 message ListTasksResponse {
+  // This page of tasks, in tree order.
   repeated Task tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
@@ -374,12 +380,15 @@ message ListTasksResponse {
   int32 total = 3;
 }
 
+// GetTaskRequest is the input of GetTask.
 message GetTaskRequest {
   // The task.
   string id = 1;
 }
 
+// GetTaskResponse is the output of GetTask.
 message GetTaskResponse {
+  // The task as it is now.
   Task task = 1;
   // The ancestors, the project first and the parent last.
   repeated Task path = 2;
@@ -387,6 +396,7 @@ message GetTaskResponse {
   int32 children = 3;
   // How many of them are not done or dropped.
   int32 open_children = 4;
+  // The totals over the task's subtree.
   Rollup rollup = 5;
   // Its links: the ones from it, then the ones to it.
   repeated Link links = 6;
@@ -394,6 +404,7 @@ message GetTaskResponse {
   int32 comments = 7;
 }
 
+// GetTreeRequest is the input of GetTree.
 message GetTreeRequest {
   // The task at the top. Empty is every project.
   string id = 1;
@@ -401,12 +412,13 @@ message GetTreeRequest {
   int32 depth = 2;
   // Include removed tasks.
   bool include_deleted = 3;
-  // At most this many nodes, 0 to 10000; 0 means 1000 (ADR 0004).
+  // How many nodes to return: 0 means 1000, at most 10000 (more is INVALID_ARGUMENT).
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
 }
 
+// GetTreeResponse is the output of GetTree.
 message GetTreeResponse {
   // The nodes in tree order: each after its parent, siblings by rank.
   repeated TreeNode nodes = 1;
@@ -418,12 +430,15 @@ message GetTreeResponse {
 
 // TreeNode is a task in a tree.
 message TreeNode {
+  // The task.
   Task task = 1;
   // 0 for the top of the tree, 1 for its children.
   int32 depth = 2;
+  // The totals over this node's subtree.
   Rollup rollup = 3;
 }
 
+// AddTaskRequest is the input of AddTask.
 message AddTaskRequest {
   // The parent. Empty adds a project.
   string parent_id = 1;
@@ -455,10 +470,13 @@ message AddTaskRequest {
   string after_id = 14;
 }
 
+// AddTaskResponse is the output of AddTask.
 message AddTaskResponse {
+  // The task as it is now.
   Task task = 1;
 }
 
+// UpdateTaskRequest is the input of UpdateTask.
 message UpdateTaskRequest {
   // The task.
   string id = 1;
@@ -471,10 +489,13 @@ message UpdateTaskRequest {
   google.protobuf.FieldMask update_mask = 4;
 }
 
+// UpdateTaskResponse is the output of UpdateTask.
 message UpdateTaskResponse {
+  // The task as it is now.
   Task task = 1;
 }
 
+// MoveTaskRequest is the input of MoveTask.
 message MoveTaskRequest {
   // The task.
   string id = 1;
@@ -488,10 +509,13 @@ message MoveTaskRequest {
   string after_id = 5;
 }
 
+// MoveTaskResponse is the output of MoveTask.
 message MoveTaskResponse {
+  // The task as it is now.
   Task task = 1;
 }
 
+// SetStateRequest is the input of SetState.
 message SetStateRequest {
   // The task.
   string id = 1;
@@ -509,10 +533,13 @@ message SetStateRequest {
   string force_reason = 7;
 }
 
+// SetStateResponse is the output of SetState.
 message SetStateResponse {
+  // The task as it is now.
   Task task = 1;
 }
 
+// AddLinkRequest is the input of AddLink.
 message AddLinkRequest {
   // The task the link starts at: for depends_on, the one that waits.
   string from_id = 1;
@@ -522,10 +549,13 @@ message AddLinkRequest {
   LinkKind kind = 3;
 }
 
+// AddLinkResponse is the output of AddLink.
 message AddLinkResponse {
+  // The link, as it is now.
   Link link = 1;
 }
 
+// RemoveLinkRequest is the input of RemoveLink.
 message RemoveLinkRequest {
   // The task the link starts at.
   string from_id = 1;
@@ -535,8 +565,10 @@ message RemoveLinkRequest {
   LinkKind kind = 3;
 }
 
+// RemoveLinkResponse is the output of RemoveLink. It has no fields.
 message RemoveLinkResponse {}
 
+// AddCommentRequest is the input of AddComment.
 message AddCommentRequest {
   // The task.
   string task_id = 1;
@@ -544,10 +576,13 @@ message AddCommentRequest {
   string text = 2;
 }
 
+// AddCommentResponse is the output of AddComment.
 message AddCommentResponse {
+  // The comment, as the op that was written.
   Op op = 1;
 }
 
+// RemoveTaskRequest is the input of RemoveTask.
 message RemoveTaskRequest {
   // The task; its subtree goes with it.
   string id = 1;
@@ -557,11 +592,13 @@ message RemoveTaskRequest {
   string reason = 3;
 }
 
+// RemoveTaskResponse is the output of RemoveTask.
 message RemoveTaskResponse {
   // How many tasks were removed: the task and its subtree.
   int32 removed = 1;
 }
 
+// ListHistoryRequest is the input of ListHistory.
 message ListHistoryRequest {
   // Only the ops of this task. Empty is every task.
   string task_id = 1;
@@ -569,12 +606,13 @@ message ListHistoryRequest {
   bool subtree = 2;
   // Only ops of these kinds, for example OP_KIND_COMMENT for the comments.
   repeated OpKind kinds = 3;
-  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  // How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
 }
 
+// ListHistoryResponse is the output of ListHistory.
 message ListHistoryResponse {
   // Newest first.
   repeated Op ops = 1;
@@ -582,6 +620,7 @@ message ListHistoryResponse {
   string next_page_token = 2;
 }
 
+// ListNextRequest is the input of ListNext.
 message ListNextRequest {
   // Only tasks under this one.
   string parent_id = 1;
@@ -591,18 +630,21 @@ message ListNextRequest {
   string label = 3;
   // Only tasks about this repository.
   string repository_id = 4;
-  // At most this many, 0 to 1000; 0 means 20 (ADR 0004).
+  // How many to return: 0 means 20, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 5;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 6;
 }
 
+// ListNextResponse is the output of ListNext.
 message ListNextResponse {
+  // This page of ready tasks, most urgent first.
   repeated Task tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
 }
 
+// PlanTasksRequest is the input of PlanTasks.
 message PlanTasksRequest {
   // The task to plan: it and its open subtree. Empty is every open task.
   string root_id = 1;
@@ -610,12 +652,13 @@ message PlanTasksRequest {
   double hours_per_day = 2;
   // The first day of the plan, as 2026-12-01. Empty is today (UTC).
   string start_on = 3;
-  // At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+  // How many days to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
 }
 
+// PlanTasksResponse is the output of PlanTasks.
 message PlanTasksResponse {
   // The days with work planned, in order.
   repeated PlanDay days = 1;
@@ -644,7 +687,9 @@ message PlanDay {
 // PlanItem is a task's share of one day. A task longer than what is left of a day goes
 // on into the days after it.
 message PlanItem {
+  // The task's id.
   string task_id = 1;
+  // The task's title.
   string title = 2;
   // The hours of the task planned on this day.
   double hours = 3;
@@ -656,6 +701,7 @@ message PlanItem {
 
 // Miss is a task that is late or cannot fit.
 message Miss {
+  // The task that cannot be planned in time.
   Task task = 1;
   // overdue (its due day is before the plan starts), after_due (the plan ends it after
   // its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
@@ -667,15 +713,17 @@ message Miss {
   repeated string task_ids = 4;
 }
 
+// GetChainRequest is the input of GetChain.
 message GetChainRequest {
   // The task whose chain to find: it and its open subtree. Empty is every open task.
   string root_id = 1;
-  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  // How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 2;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 3;
 }
 
+// GetChainResponse is the output of GetChain.
 message GetChainResponse {
   // The chain, the task to start first first.
   repeated Task tasks = 1;
@@ -687,6 +735,7 @@ message GetChainResponse {
   string next_page_token = 4;
 }
 
+// ListLateRequest is the input of ListLate.
 message ListLateRequest {
   // Only root_id and its subtree. Empty is every open task.
   string root_id = 1;
@@ -695,12 +744,13 @@ message ListLateRequest {
   // As in PlanTasks: the day the plan starts, which is also the day a due day before it
   // is overdue. Empty is today (UTC).
   string start_on = 3;
-  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  // How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 4;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 5;
 }
 
+// ListLateResponse is the output of ListLate.
 message ListLateResponse {
   // Each with the reason overdue or after_due, soonest due first.
   repeated Miss tasks = 1;
@@ -708,6 +758,7 @@ message ListLateResponse {
   string next_page_token = 2;
 }
 
+// WatchTasksRequest is the input of WatchTasks.
 message WatchTasksRequest {
   // Only ops of this task and its subtree, as it is when each op is written.
   string task_id = 1;
@@ -715,13 +766,18 @@ message WatchTasksRequest {
   string after_hlc = 2;
 }
 
+// WatchTasksResponse is the output of WatchTasks.
 message WatchTasksResponse {
+  // The op that was written.
   Op op = 1;
 }
 
+// ExportRequest is the input of Export. It takes no fields.
 message ExportRequest {}
 
+// ExportResponse is the output of Export.
 message ExportResponse {
+  // The node's op log.
   TaskExport export = 1;
 }
 
@@ -737,11 +793,13 @@ message TaskExport {
   repeated Op ops = 4;
 }
 
+// ImportRequest is the input of Import.
 message ImportRequest {
   // What Export answered, on this node or another.
   TaskExport export = 1;
 }
 
+// ImportResponse is the output of Import.
 message ImportResponse {
   // Ops that were not here before.
   int32 added = 1;

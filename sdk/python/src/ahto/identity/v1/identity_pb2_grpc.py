@@ -167,213 +167,279 @@ class IdentityServiceServicer:
     """
 
     def CreateSignInChallenge(self, request, context):
-        """Starts a sign-in: a one-time nonce, valid 5 minutes, bound to this network and the
-        caller's origin. The device or passkey signs it and VerifySignIn checks it.
+        """Creates a sign-in challenge and returns its one-time nonce, the network fingerprint
+        and the relying party id. The nonce is valid for 5 minutes and bound to this network
+        and the caller's origin. The device key or passkey signs it, and VerifySignIn checks
+        the signature. Needs no session and takes no input.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def VerifySignIn(self, request, context):
-        """Checks a signed challenge, a passkey assertion or the local one-time code and starts
-        a session. With a session cookie present it renews that session instead: the one tap
-        the enterprise profile asks for after an hour idle.
+        """Checks a signed challenge (a device key signature, a passkey assertion or the local
+        one-time code) and starts a session, returning the session and the person. The
+        session secret is set as a cookie, never in the answer. With a session cookie present
+        it renews that session instead: the one tap the enterprise profile asks for after an
+        hour idle. Needs no session. The one-time code is refused whenever allow_remote is
+        true, and over a remote connection.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def CreateOneTimeCode(self, request, context):
-        """The one-time code `ahto ui` prints: the node's own key signs a challenge, over
-        loopback only, and gets a code that signs one browser in as the node owner through
-        VerifySignIn within 5 minutes. A new code replaces the last. Refused whenever
-        allow_remote is true.
+        """Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge
+        from CreateSignInChallenge and gets a code that signs one browser in as the node
+        owner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no
+        session, but works over loopback only: it is refused from any other address, and
+        whenever allow_remote is true.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetSession(self, request, context):
-        """The caller's session and person. UNAUTHENTICATED when there is none.
+        """Returns the caller's session and person. UNAUTHENTICATED when there is none. Works
+        for a session that needs reauthentication, so a client can read needs_reauth.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListSessions(self, request, context):
-        """Sessions on this node: the caller's own, or a person's for an admin.
+        """Lists the sessions on this node, newest first: the caller's own, or, for an admin who
+        names person_id, another person's. Sessions are kept on this node only, not in the
+        network's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,
+        and total_size counts them all.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def RevokeSession(self, request, context):
-        """Ends one session on this node. Needs no lease: sessions are local.
+        """Ends one session on this node by its id and returns nothing. A member may end only
+        their own sessions; an admin may end any. Needs no lease, since sessions are local.
+        Errors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is
+        no such session.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def SignOut(self, request, context):
-        """Ends the caller's session and clears the cookie.
+        """Ends the caller's own session and clears the session cookie. Takes no input and
+        returns nothing. Works for a session that needs reauthentication.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetAuthorityStatus(self, request, context):
-        """The network's authority as this node sees it: lease, epoch, group, outage policy.
-        "Reconnecting" in the UI is lease_state RECONNECTING; nobody is signed out.
+        """Returns the network's authority as this node sees it: the lease state and expiry, the
+        epoch and its certificate, the group of nodes and which are reachable, the newest log
+        entry applied, and the outage policy. "Reconnecting" in the UI is lease_state
+        RECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log
+        and identity is off. Takes no input.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListPersons(self, request, context):
-        """People in the network.
+        """Lists the people in the network in the order they were admitted: everyone for an
+        admin, only the caller for anyone else. Revoked people are left out unless
+        include_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token
+        reads on, and total_size counts them all.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetPerson(self, request, context):
-        """One person with their roles.
+        """Returns one person with their roles (grants), by id. Anyone may read themselves;
+        another person is for an admin, and NOT_FOUND for anyone else, so ids cannot be
+        probed.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListCredentials(self, request, context):
-        """Device keys and passkeys of the network or of one person.
+        """Lists the live device keys and passkeys ordered by key: of person_id when set, else
+        of the whole network for an admin and the caller's own for anyone else. Only an admin
+        may name another person. The log keeps no label or times for a credential, so those
+        stay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def AddCredential(self, request, context):
-        """Adds a device key or a passkey to the signed-in person.
+        """Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce
+        from CreateSignInChallenge and the new credential with its proof that its holder has
+        the key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED
+        otherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to
+        the membership log.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListWorkloads(self, request, context):
-        """Service principals, such as build nodes. A workload is never a person.
+        """Lists the workloads, that is the service principals such as build nodes. A workload
+        is never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads
+        on.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def AdmitWorkload(self, request, context):
-        """Admits a service principal. Admins only; default deny.
+        """Admits a service principal by its peer id and returns it. It gets no role until
+        GrantRole gives it one (default deny). Admins only. Writes to the membership log.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def CreateInvite(self, request, context):
-        """Creates an invite. The token is in this answer only; the log keeps its hash.
+        """Creates an invite for a new person with a role and returns the invite and its token.
+        The token is in this answer only; the log keeps its hash. The invite lives for ttl, 0
+        meaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a
+        role that is not admin or member or a ttl over the longest an invite may live.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListInvites(self, request, context):
-        """Invites of the network, open and used.
+        """Lists the invites of the network, open and used, oldest first. Admins only. Paged:
+        page_size 0 means 50, at most 200; next_page_token reads on, and total_size counts
+        them all.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def AcceptInvite(self, request, context):
-        """Joins with an invite: creates the person and their first credential and signs in.
+        """Joins the network with an invite: creates the person and their first credential,
+        starts a session and returns both. Pass the invite's token, a nonce from
+        CreateSignInChallenge that the credential signed, a display_name and the credential.
+        Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
+        expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
+        already.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GrantRole(self, request, context):
-        """Grants a role to a person or a workload, optionally on resources that match a glob.
+        """Grants a role (admin or member) to a person or a workload and returns the grant.
+        resource is a glob over a repository name, and empty means the whole network. Admins
+        only. Writes to the membership log.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def RevokeRole(self, request, context):
-        """Takes back a grant.
+        """Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an
+        unknown grant; FAILED_PRECONDITION when it would leave the network with no admin.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def Revoke(self, request, context):
-        """Revokes a person, a credential, a workload or an invite. Open sessions and streams
-        of what is revoked end at once on every node the authority reaches.
+        """Revokes a person, a credential, a workload or an invite, whichever target names, and
+        returns its position in the log. Open sessions and streams of what is revoked end at
+        once on every node the authority reaches. Pass a short reason with no names or
+        personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
+        it would revoke the last admin or an invite that is used already.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetNetworkPolicy(self, request, context):
-        """The network-wide rules: session profile, outage policy, names.
+        """Returns the network-wide rules: the session profile and its timeouts, the outage
+        policy and the passkey authenticator rules. Takes no input.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def SetNetworkPolicy(self, request, context):
-        """Changes the network-wide rules. A field left UNSPECIFIED or zero keeps its value.
+        """Changes the network-wide rules and returns the policy now in force. A field left
+        UNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names
+        and epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.
+        FAILED_PRECONDITION when the change would refuse the caller's own passkey.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListGuardians(self, request, context):
-        """The guardians who can recover the network, the threshold, the last rehearsal and the
-        quorum requests still open.
+        """Lists the guardians who can recover the network, the threshold, when a rehearsal last
+        passed and the quorum requests still open. Admins only. Takes no input.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def SetGuardians(self, request, context):
-        """Proposes a new guardian set. It applies once the current guardians sign the request.
+        """Proposes a new guardian set and threshold and returns the quorum request that carries
+        it. The set replaces the one in force and applies once enough current guardians sign
+        the request (SignQuorumRequest). Admins only.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def StartRecoveryRehearsal(self, request, context):
-        """Starts a recovery rehearsal: the guardians sign a throwaway successor, proving the
-        network can be recovered. It passes once the threshold have signed.
+        """Starts a recovery rehearsal and returns its quorum request. The guardians sign a
+        throwaway successor, which proves the network can be recovered; it passes once the
+        threshold have signed (SignQuorumRequest). Admins only. Takes no input.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def SignQuorumRequest(self, request, context):
-        """Adds one guardian's signature to a quorum request (a guardian change or a rehearsal).
+        """Adds one guardian's signature to an open quorum request (a guardian change or a
+        rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
+        and its signature over the request's payload. The signature is the authority, so any
+        signed-in caller may hand it in. FAILED_PRECONDITION when no open request has that
+        id.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def CancelQuorumRequest(self, request, context):
-        """Cancels an open quorum request, which frees its slot at once. Only an admin may.
+        """Cancels an open quorum request, which frees its slot at once, and returns the request
+        in state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that
+        id.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListAuditEvents(self, request, context):
-        """Audit events: who did what, with which outcome; never request content.
+        """Lists audit events, newest first: who did what, with which outcome, never the
+        request's content. Filter by action, person and time range (since, until). Admins
+        only. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and
+        total_size counts them all.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ExportAuditEvents(self, request, context):
-        """Streams the audit events of a time range in order, for a SIEM or an archive.
+        """Streams the audit events of a time range, oldest first, one per message, for a SIEM
+        or an archive. Admins only. Server stream: it ends after the last event up to until
+        (or now).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

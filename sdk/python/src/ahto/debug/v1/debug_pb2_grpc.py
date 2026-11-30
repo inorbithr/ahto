@@ -59,53 +59,63 @@ class DebugServiceServicer:
     """
 
     def ListTargets(self, request, context):
-        """The services that sent anything, with the builds they ran, their counts, and whether
-        the OTLP listener is on.
+        """Lists the services that sent traces, logs or crashes, with the builds they ran, their
+        counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+        how many days the store keeps what it got.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def FindTraces(self, request, context):
-        """Traces, newest first: their root span, duration, span count and first error. Paged.
+        """Finds traces, newest first, each with its root span, duration, span count and first
+        error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+        next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetTrace(self, request, context):
-        """One trace: every span with its attributes, events and code, and the logs that carry
-        its trace id.
+        """Returns one trace: every span with its attributes, events and code, and the logs that
+        carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+        NOT_FOUND when the store no longer has it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListLogs(self, request, context):
-        """Log records, newest first. Paged.
+        """Lists log records, newest first, or in time order when trace_id is set. All filters
+        are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+        on. INVALID_ARGUMENT for a min_severity that is not a severity name.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ReportCrash(self, request, context):
-        """Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-        answers the crash group it joined.
+        """Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+        stderr, and returns the crash group it joined (a new group, or one with a higher
+        count). Pass service, version and text. Writes to the debug store only; it runs
+        nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListCrashes(self, request, context):
-        """Crash groups (one per crashing stack and build), newest first. Paged.
+        """Lists crash groups (one per crashing stack and build), newest first. Filter by
+        service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def GetCrash(self, request, context):
-        """One crash group: the panic, the crashing goroutine, and every goroutine of its last
-        crash grouped by state and stack.
+        """Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+        its last crash grouped by state and stack. Pass the id from ListCrashes or
+        ReportCrash; NOT_FOUND when the store no longer has it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

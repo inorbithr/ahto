@@ -116,6 +116,30 @@ pub mod source_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        pub async fn list_refs(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListRefsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListRefsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.source.v1.SourceService/ListRefs",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.source.v1.SourceService", "ListRefs"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn resolve(
             &mut self,
             request: impl tonic::IntoRequest<super::ResolveRequest>,
@@ -927,6 +951,13 @@ pub mod source_service_server {
             tonic::Response<super::ListRepositoriesResponse>,
             tonic::Status,
         >;
+        async fn list_refs(
+            &self,
+            request: tonic::Request<super::ListRefsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListRefsResponse>,
+            tonic::Status,
+        >;
         async fn resolve(
             &self,
             request: tonic::Request<super::ResolveRequest>,
@@ -1295,6 +1326,51 @@ pub mod source_service_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = ListRepositoriesSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.source.v1.SourceService/ListRefs" => {
+                    #[allow(non_camel_case_types)]
+                    struct ListRefsSvc<T: SourceService>(pub Arc<T>);
+                    impl<
+                        T: SourceService,
+                    > tonic::server::UnaryService<super::ListRefsRequest>
+                    for ListRefsSvc<T> {
+                        type Response = super::ListRefsResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::ListRefsRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as SourceService>::list_refs(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = ListRefsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

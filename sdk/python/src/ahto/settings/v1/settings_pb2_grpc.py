@@ -32,16 +32,22 @@ class SettingsServiceServicer:
     """
 
     def ListSettings(self, request, context):
-        """Lists every setting: the value in effect, the value the files give now, its default,
-        where it came from, and whether a change applies at once or after a restart.
+        """Lists every setting of the gateway: the value in effect, the value the files give
+        now, its default, where it came from, and whether a change applies at once or after a
+        restart. Takes no input. Also says whether settings can be saved here (writable) and
+        why not. A setting that holds a secret is shown as a fingerprint, never its value.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def UpdateSettings(self, request, context):
-        """Saves values to the saved file and applies the ones that change while the gateway
-        runs. All the values are checked together first; one bad value saves nothing.
+        """Saves values to the saved file, takes the keys in unset out of it, and applies the
+        changes that can apply while the gateway runs; the rest wait for a restart. Returns
+        every setting after the save and the keys applied and waiting. All the values are
+        checked together first; one bad value saves nothing. Errors: INVALID_ARGUMENT for
+        nothing to change, an unknown or locked key, or a value that does not read;
+        FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

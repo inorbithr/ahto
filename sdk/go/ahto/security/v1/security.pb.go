@@ -408,6 +408,7 @@ func (x *Source) GetDurationMs() int64 {
 	return 0
 }
 
+// GetSourcesRequest is the input of GetSources. It takes no fields.
 type GetSourcesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -444,6 +445,7 @@ func (*GetSourcesRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_security_v1_security_proto_rawDescGZIP(), []int{1}
 }
 
+// GetSourcesResponse is the output of GetSources.
 type GetSourcesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The feeds by name. Empty before the first sync.
@@ -507,6 +509,7 @@ func (x *GetSourcesResponse) GetKnown() []string {
 	return nil
 }
 
+// SyncAdvisoriesRequest is the input of SyncAdvisories.
 type SyncAdvisoriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Feeds to download, by name or by ecosystem ("Go", "osv:Go", "kev"); empty means the
@@ -562,6 +565,7 @@ func (x *SyncAdvisoriesRequest) GetOffline() bool {
 	return false
 }
 
+// SyncAdvisoriesResponse is one step of a sync; the last one carries the report.
 type SyncAdvisoriesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The feed this step is about.
@@ -662,7 +666,8 @@ type SyncReport struct {
 	// Records that did not decode.
 	Skipped int64 `protobuf:"varint,3,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// The manifest the sync published.
-	ManifestSeq   int64     `protobuf:"varint,4,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	ManifestSeq int64 `protobuf:"varint,4,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	// The feeds as the sync left them.
 	Sources       []*Source `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -733,6 +738,7 @@ func (x *SyncReport) GetSources() []*Source {
 	return nil
 }
 
+// SearchAdvisoriesRequest is the input of SearchAdvisories.
 type SearchAdvisoriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Words that must all appear in the id, aliases, summary or package names, ignoring
@@ -750,9 +756,9 @@ type SearchAdvisoriesRequest struct {
 	IncludeWithdrawn bool `protobuf:"varint,6,opt,name=include_withdrawn,json=includeWithdrawn,proto3" json:"include_withdrawn,omitempty"`
 	// The order of the answer: exact id or alias matches first, then the newest, when unset.
 	Order Order `protobuf:"varint,7,opt,name=order,proto3,enum=ahto.security.v1.Order" json:"order,omitempty"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,9,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only advisories with an EPSS score at least this, 0 to 1.
 	EpssMin       float64 `protobuf:"fixed64,10,opt,name=epss_min,json=epssMin,proto3" json:"epss_min,omitempty"`
@@ -868,15 +874,19 @@ type Advisory struct {
 	// Other ids of the same issue (CVE, GHSA).
 	Aliases []string `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
 	// The CVE id among the id and aliases; empty when there is none.
-	Cve      string   `protobuf:"bytes,3,opt,name=cve,proto3" json:"cve,omitempty"`
-	Summary  string   `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Cve string `protobuf:"bytes,3,opt,name=cve,proto3" json:"cve,omitempty"`
+	// A one-line description.
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The rating: the feed's own, else from its CVSS v3 score.
 	Severity Severity `protobuf:"varint,5,opt,name=severity,proto3,enum=ahto.security.v1.Severity" json:"severity,omitempty"`
 	// The CVSS base score, 0 to 10; absent when unknown.
 	Score *float64 `protobuf:"fixed64,6,opt,name=score,proto3,oneof" json:"score,omitempty"`
 	// The CVSS vector the feed gives; empty when none.
-	Vector    string                 `protobuf:"bytes,7,opt,name=vector,proto3" json:"vector,omitempty"`
+	Vector string `protobuf:"bytes,7,opt,name=vector,proto3" json:"vector,omitempty"`
+	// When the feed first published it.
 	Published *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=published,proto3" json:"published,omitempty"`
-	Modified  *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=modified,proto3" json:"modified,omitempty"`
+	// When the feed last changed it.
+	Modified *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=modified,proto3" json:"modified,omitempty"`
 	// Set when the advisory was withdrawn.
 	Withdrawn *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=withdrawn,proto3" json:"withdrawn,omitempty"`
 	// Whether its CVE is in CISA's KEV catalog.
@@ -885,9 +895,12 @@ type Advisory struct {
 	Epss *float64 `protobuf:"fixed64,12,opt,name=epss,proto3,oneof" json:"epss,omitempty"`
 	// Its EPSS rank among all scored CVEs, 0 to 1; absent when unscored.
 	EpssPercentile *float64 `protobuf:"fixed64,13,opt,name=epss_percentile,json=epssPercentile,proto3,oneof" json:"epss_percentile,omitempty"`
-	Ecosystems     []string `protobuf:"bytes,14,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
-	Packages       []string `protobuf:"bytes,15,rep,name=packages,proto3" json:"packages,omitempty"`
-	Cwes           []string `protobuf:"bytes,16,rep,name=cwes,proto3" json:"cwes,omitempty"`
+	// The ecosystems of the packages it affects.
+	Ecosystems []string `protobuf:"bytes,14,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	// The packages it affects.
+	Packages []string `protobuf:"bytes,15,rep,name=packages,proto3" json:"packages,omitempty"`
+	// Weakness classes (CWE) it is filed under.
+	Cwes []string `protobuf:"bytes,16,rep,name=cwes,proto3" json:"cwes,omitempty"`
 	// The feed it came from, such as "osv:Go".
 	Feed          string `protobuf:"bytes,17,opt,name=feed,proto3" json:"feed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1045,9 +1058,11 @@ func (x *Advisory) GetFeed() string {
 
 // Facet is how many results have one value of a field.
 type Facet struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	Count         int64                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The value counted, such as an ecosystem or a severity.
+	Value string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// How many match it.
+	Count         int64 `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1096,9 +1111,11 @@ func (x *Facet) GetCount() int64 {
 	return 0
 }
 
+// SearchAdvisoriesResponse is the output of SearchAdvisories.
 type SearchAdvisoriesResponse struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Advisories []*Advisory            `protobuf:"bytes,1,rep,name=advisories,proto3" json:"advisories,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// This page of the matches.
+	Advisories []*Advisory `protobuf:"bytes,1,rep,name=advisories,proto3" json:"advisories,omitempty"`
 	// All results, over every page.
 	Total int64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
@@ -1106,8 +1123,10 @@ type SearchAdvisoriesResponse struct {
 	// Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
 	// every key present), with every filter applied; and how many are in KEV.
 	Ecosystems []*Facet `protobuf:"bytes,4,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	// Matches per severity, over every page.
 	Severities []*Facet `protobuf:"bytes,5,rep,name=severities,proto3" json:"severities,omitempty"`
-	Kev        int64    `protobuf:"varint,6,opt,name=kev,proto3" json:"kev,omitempty"`
+	// Matches whose CVE is in KEV, over every page.
+	Kev int64 `protobuf:"varint,6,opt,name=kev,proto3" json:"kev,omitempty"`
 	// The lake manifest the answer was read from.
 	ManifestSeq int64 `protobuf:"varint,7,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
 	// Results per month (value YYYY-MM) of publication, over the 36 months up to the
@@ -1231,6 +1250,7 @@ func (x *SearchAdvisoriesResponse) GetCwes() []*Facet {
 	return nil
 }
 
+// GetAdvisoryRequest is the input of GetAdvisory.
 type GetAdvisoryRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An id or an alias.
@@ -1337,7 +1357,8 @@ type Range struct {
 	// GIT, SEMVER or ECOSYSTEM.
 	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
 	// The repository URL of a GIT range.
-	Repo          string   `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	Repo string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The events that open and close the range, in order.
 	Events        []*Event `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1398,10 +1419,13 @@ func (x *Range) GetEvents() []*Event {
 type Affected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty for a bare GIT range.
-	Ecosystem string   `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
-	Package   string   `protobuf:"bytes,2,opt,name=package,proto3" json:"package,omitempty"`
-	Purl      string   `protobuf:"bytes,3,opt,name=purl,proto3" json:"purl,omitempty"`
-	Ranges    []*Range `protobuf:"bytes,4,rep,name=ranges,proto3" json:"ranges,omitempty"`
+	Ecosystem string `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	// The package name.
+	Package string `protobuf:"bytes,2,opt,name=package,proto3" json:"package,omitempty"`
+	// The package URL, when the advisory gives one.
+	Purl string `protobuf:"bytes,3,opt,name=purl,proto3" json:"purl,omitempty"`
+	// The affected ranges.
+	Ranges []*Range `protobuf:"bytes,4,rep,name=ranges,proto3" json:"ranges,omitempty"`
 	// Affected versions listed by name.
 	Versions      []string `protobuf:"bytes,5,rep,name=versions,proto3" json:"versions,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1473,11 +1497,13 @@ func (x *Affected) GetVersions() []string {
 	return nil
 }
 
+// Reference is a link an advisory gives.
 type Reference struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ADVISORY, ARTICLE, FIX, PACKAGE, REPORT, WEB and the other OSV types.
 	Type string `protobuf:"bytes,1,opt,name=type,proto3" json:"type,omitempty"`
-	Url  string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	// The link.
+	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	// The commit id a fix link names; empty when none.
 	Commit        string `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1537,12 +1563,17 @@ func (x *Reference) GetCommit() string {
 
 // Kev is a CVE's entry in CISA's KEV catalog.
 type Kev struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Vendor         string                 `protobuf:"bytes,1,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	Product        string                 `protobuf:"bytes,2,opt,name=product,proto3" json:"product,omitempty"`
-	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Description    string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	RequiredAction string                 `protobuf:"bytes,5,opt,name=required_action,json=requiredAction,proto3" json:"required_action,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The vendor of the product.
+	Vendor string `protobuf:"bytes,1,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	// The affected product.
+	Product string `protobuf:"bytes,2,opt,name=product,proto3" json:"product,omitempty"`
+	// The vulnerability's name.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// What the flaw is.
+	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	// What CISA says to do.
+	RequiredAction string `protobuf:"bytes,5,opt,name=required_action,json=requiredAction,proto3" json:"required_action,omitempty"`
 	// YYYY-MM-DD.
 	DateAdded string `protobuf:"bytes,6,opt,name=date_added,json=dateAdded,proto3" json:"date_added,omitempty"`
 	// YYYY-MM-DD.
@@ -1643,7 +1674,8 @@ func (x *Kev) GetRansomware() string {
 // repository holds.
 type CommitInLake struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The lake repository that holds the commit.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// The full commit id.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
 	// fix (a reference), introduced, fixed or last_affected (a GIT range).
@@ -1703,17 +1735,22 @@ func (x *CommitInLake) GetRole() string {
 	return ""
 }
 
+// GetAdvisoryResponse is the output of GetAdvisory.
 type GetAdvisoryResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Advisory *Advisory              `protobuf:"bytes,1,opt,name=advisory,proto3" json:"advisory,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The advisory as a search lists it.
+	Advisory *Advisory `protobuf:"bytes,1,opt,name=advisory,proto3" json:"advisory,omitempty"`
 	// The long description, Markdown.
-	Details    string       `protobuf:"bytes,2,opt,name=details,proto3" json:"details,omitempty"`
-	Affected   []*Affected  `protobuf:"bytes,3,rep,name=affected,proto3" json:"affected,omitempty"`
+	Details string `protobuf:"bytes,2,opt,name=details,proto3" json:"details,omitempty"`
+	// The packages and ranges it affects.
+	Affected []*Affected `protobuf:"bytes,3,rep,name=affected,proto3" json:"affected,omitempty"`
+	// Links it gives.
 	References []*Reference `protobuf:"bytes,4,rep,name=references,proto3" json:"references,omitempty"`
 	// Ids of related issues.
 	Related []string `protobuf:"bytes,5,rep,name=related,proto3" json:"related,omitempty"`
 	// Set when its CVE is in KEV.
-	KevEntry      *Kev            `protobuf:"bytes,6,opt,name=kev_entry,json=kevEntry,proto3" json:"kev_entry,omitempty"`
+	KevEntry *Kev `protobuf:"bytes,6,opt,name=kev_entry,json=kevEntry,proto3" json:"kev_entry,omitempty"`
+	// Commits it names that a lake repository holds.
 	Commits       []*CommitInLake `protobuf:"bytes,7,rep,name=commits,proto3" json:"commits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1798,6 +1835,7 @@ func (x *GetAdvisoryResponse) GetCommits() []*CommitInLake {
 	return nil
 }
 
+// GetPostureRequest is the input of GetPosture.
 type GetPostureRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The repository, as the source service names it.
@@ -1854,9 +1892,11 @@ func (x *GetPostureRequest) GetCommit() string {
 
 // Manifest is one manifest or lockfile read at the commit.
 type Manifest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Path      string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Ecosystem string                 `protobuf:"bytes,2,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The file, from the repository root.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The ecosystem it belongs to, such as Go or npm.
+	Ecosystem string `protobuf:"bytes,2,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
 	// Packages it pins.
 	Dependencies int64 `protobuf:"varint,3,opt,name=dependencies,proto3" json:"dependencies,omitempty"`
 	// Why it could not be read; empty when it was.
@@ -1926,8 +1966,9 @@ func (x *Manifest) GetError() string {
 // Exposure is what the advisories say of the packages a repository uses in one ecosystem,
 // at any version: flaws (advisories folded by alias, not withdrawn) that name one of them.
 type Exposure struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Ecosystem string                 `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ecosystem, such as Go or npm.
+	Ecosystem string `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
 	// Distinct packages the repository uses in it.
 	Packages int64 `protobuf:"varint,2,opt,name=packages,proto3" json:"packages,omitempty"`
 	// Flaws that name one of them.
@@ -2008,9 +2049,11 @@ func (x *Exposure) GetKev() int64 {
 // DependencyCounts counts the distinct packages (ecosystem, name and version).
 type DependencyCounts struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Total int64                  `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	// Distinct packages.
+	Total int64 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
 	// Named by a manifest itself, not only pulled in by another package.
-	Direct        int64    `protobuf:"varint,2,opt,name=direct,proto3" json:"direct,omitempty"`
+	Direct int64 `protobuf:"varint,2,opt,name=direct,proto3" json:"direct,omitempty"`
+	// Packages per ecosystem.
 	ByEcosystem   []*Facet `protobuf:"bytes,3,rep,name=by_ecosystem,json=byEcosystem,proto3" json:"by_ecosystem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2067,12 +2110,15 @@ func (x *DependencyCounts) GetByEcosystem() []*Facet {
 	return nil
 }
 
+// GetPostureResponse is the output of GetPosture.
 type GetPostureResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// The full commit id read.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	Grade  Grade  `protobuf:"varint,3,opt,name=grade,proto3,enum=ahto.security.v1.Grade" json:"grade,omitempty"`
+	// The safety level, A (no finding) to F (a known exploited flaw).
+	Grade Grade `protobuf:"varint,3,opt,name=grade,proto3,enum=ahto.security.v1.Grade" json:"grade,omitempty"`
 	// Why the grade, in words.
 	GradeReason string `protobuf:"bytes,4,opt,name=grade_reason,json=gradeReason,proto3" json:"grade_reason,omitempty"`
 	// Findings, one per flaw and package version, or per flaw for the commit itself.
@@ -2088,9 +2134,12 @@ type GetPostureResponse struct {
 	// When the oldest advisory among the findings was published: how long a known flaw has
 	// been left open.
 	OldestOpenPublished *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=oldest_open_published,json=oldestOpenPublished,proto3" json:"oldest_open_published,omitempty"`
-	Dependencies        *DependencyCounts      `protobuf:"bytes,11,opt,name=dependencies,proto3" json:"dependencies,omitempty"`
-	Exposure            []*Exposure            `protobuf:"bytes,12,rep,name=exposure,proto3" json:"exposure,omitempty"`
-	Manifests           []*Manifest            `protobuf:"bytes,13,rep,name=manifests,proto3" json:"manifests,omitempty"`
+	// How many packages it pins.
+	Dependencies *DependencyCounts `protobuf:"bytes,11,opt,name=dependencies,proto3" json:"dependencies,omitempty"`
+	// What the advisories say of its packages, per ecosystem.
+	Exposure []*Exposure `protobuf:"bytes,12,rep,name=exposure,proto3" json:"exposure,omitempty"`
+	// The manifests and lockfiles read.
+	Manifests []*Manifest `protobuf:"bytes,13,rep,name=manifests,proto3" json:"manifests,omitempty"`
 	// More manifests than the server reads (5000); the rest were not read.
 	ManifestsTruncated bool `protobuf:"varint,14,opt,name=manifests_truncated,json=manifestsTruncated,proto3" json:"manifests_truncated,omitempty"`
 	// The lake manifest the advisories were read from.
@@ -2343,11 +2392,15 @@ func (x *CodeScan) GetCounted() []*CodeCount {
 
 // CodeCount is how often one counted rule matched in a commit's files.
 type CodeCount struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	RuleId string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
-	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	Cwe    string                 `protobuf:"bytes,3,opt,name=cwe,proto3" json:"cwe,omitempty"`
-	Count  int64                  `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The rule's id.
+	RuleId string `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
+	// What the rule looks for.
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// The rule's CWE, such as CWE-798.
+	Cwe string `protobuf:"bytes,3,opt,name=cwe,proto3" json:"cwe,omitempty"`
+	// How often it matched.
+	Count int64 `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
 	// Matches with the safety comment the language asks for (Rust: a SAFETY comment above
 	// an unsafe block, a Safety section in an unsafe function's documentation).
 	Documented int64 `protobuf:"varint,5,opt,name=documented,proto3" json:"documented,omitempty"`
@@ -2429,6 +2482,7 @@ func (x *CodeCount) GetInTests() int64 {
 	return 0
 }
 
+// ListDependenciesRequest is the input of ListDependencies.
 type ListDependenciesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The repository, as the source service names it.
@@ -2443,9 +2497,9 @@ type ListDependenciesRequest struct {
 	DirectOnly bool `protobuf:"varint,5,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
 	// Only packages with a finding.
 	VulnerableOnly bool `protobuf:"varint,6,opt,name=vulnerable_only,json=vulnerableOnly,proto3" json:"vulnerable_only,omitempty"`
-	// At most this many, 1 to 1000; 0 means 200.
+	// How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,8,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2539,11 +2593,15 @@ func (x *ListDependenciesRequest) GetPageToken() string {
 
 // Dependency is one package at one version that the repository pins.
 type Dependency struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Ecosystem string                 `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
-	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Version   string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
-	Direct    bool                   `protobuf:"varint,4,opt,name=direct,proto3" json:"direct,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The package's ecosystem, such as Go or npm.
+	Ecosystem string `protobuf:"bytes,1,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	// The package name.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The pinned version.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// Whether a manifest names it itself.
+	Direct bool `protobuf:"varint,4,opt,name=direct,proto3" json:"direct,omitempty"`
 	// The manifests that pin it.
 	Paths []string `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
 	// Its findings.
@@ -2642,13 +2700,18 @@ func (x *Dependency) GetKev() bool {
 	return false
 }
 
+// ListDependenciesResponse is one page of dependencies.
 type ListDependenciesResponse struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	Repo         string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Commit       string                 `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	Dependencies []*Dependency          `protobuf:"bytes,3,rep,name=dependencies,proto3" json:"dependencies,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The full commit id read.
+	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
+	// This page of the dependencies.
+	Dependencies []*Dependency `protobuf:"bytes,3,rep,name=dependencies,proto3" json:"dependencies,omitempty"`
 	// All that match, over every page.
-	Total         int64  `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
+	Total int64 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
+	// Pass it as page_token for the next page; empty on the last page.
 	NextPageToken string `protobuf:"bytes,5,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// Per ecosystem, with the other filters applied.
 	Ecosystems    []*Facet `protobuf:"bytes,6,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
@@ -2728,6 +2791,7 @@ func (x *ListDependenciesResponse) GetEcosystems() []*Facet {
 	return nil
 }
 
+// ListFindingsRequest is the input of ListFindings.
 type ListFindingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The repository, as the source service names it.
@@ -2748,9 +2812,9 @@ type ListFindingsRequest struct {
 	Query string `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
 	// The order of the answer: riskiest first when unset.
 	Order FindingOrder `protobuf:"varint,9,opt,name=order,proto3,enum=ahto.security.v1.FindingOrder" json:"order,omitempty"`
-	// At most this many, 1 to 500; 0 means 100.
+	// How many to return: 0 means 100, at most 500 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
 	// sensitive_file); empty means all. The files are scanned only when a code kind is asked.
@@ -2891,8 +2955,10 @@ type Finding struct {
 	// For a commit, the ecosystem and package of the advisory's affected entry; empty, or
 	// GIT, when the range names only a repository.
 	Ecosystem string `protobuf:"bytes,5,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
-	Package   string `protobuf:"bytes,6,opt,name=package,proto3" json:"package,omitempty"`
-	Version   string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
+	// The package name.
+	Package string `protobuf:"bytes,6,opt,name=package,proto3" json:"package,omitempty"`
+	// The pinned version.
+	Version string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
 	// The manifests that pin it.
 	Paths []string `protobuf:"bytes,8,rep,name=paths,proto3" json:"paths,omitempty"`
 	// For a dependency: named by a manifest itself. Always false for the other kinds, whose
@@ -2917,11 +2983,14 @@ type Finding struct {
 	// For a code finding: the file, from the repository root, and the 1-based line (0 for a
 	// finding on the whole file).
 	Path string `protobuf:"bytes,16,opt,name=path,proto3" json:"path,omitempty"`
-	Line int32  `protobuf:"varint,17,opt,name=line,proto3" json:"line,omitempty"`
+	// The line, from 1.
+	Line int32 `protobuf:"varint,17,opt,name=line,proto3" json:"line,omitempty"`
 	// For a code finding: the rule that found it, its CWE (such as CWE-798) and title.
 	RuleId string `protobuf:"bytes,18,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
-	Cwe    string `protobuf:"bytes,19,opt,name=cwe,proto3" json:"cwe,omitempty"`
-	Title  string `protobuf:"bytes,20,opt,name=title,proto3" json:"title,omitempty"`
+	// The rule's CWE, such as CWE-798.
+	Cwe string `protobuf:"bytes,19,opt,name=cwe,proto3" json:"cwe,omitempty"`
+	// What the rule looks for.
+	Title string `protobuf:"bytes,20,opt,name=title,proto3" json:"title,omitempty"`
 	// For a secret: "sha256:" and 16 hex digits that identify it without holding it. The
 	// same token in two files has one fingerprint; a password assigned by name is hashed with
 	// its name and file, never its value. The secret itself is never stored or sent.
@@ -3107,20 +3176,30 @@ func (x *Finding) GetFingerprint() string {
 	return ""
 }
 
+// ListFindingsResponse is one page of findings with counts for the whole result.
 type ListFindingsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	Commit        string                 `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	Findings      []*Finding             `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
-	Total         int64                  `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
-	NextPageToken string                 `protobuf:"bytes,5,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The full commit id read.
+	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
+	// This page of the findings.
+	Findings []*Finding `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
+	// All findings that match, over every page.
+	Total int64 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
+	// Pass it as page_token for the next page; empty on the last page.
+	NextPageToken string `protobuf:"bytes,5,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// With the filters applied: per severity (every key present), per ecosystem, and how
 	// many are known exploited and fixable.
-	Severities  []*Facet `protobuf:"bytes,6,rep,name=severities,proto3" json:"severities,omitempty"`
-	Ecosystems  []*Facet `protobuf:"bytes,7,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
-	Kev         int64    `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
-	Fixable     int64    `protobuf:"varint,9,opt,name=fixable,proto3" json:"fixable,omitempty"`
-	ManifestSeq int64    `protobuf:"varint,10,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	Severities []*Facet `protobuf:"bytes,6,rep,name=severities,proto3" json:"severities,omitempty"`
+	// Matches per ecosystem.
+	Ecosystems []*Facet `protobuf:"bytes,7,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	// Matches whose CVE is in KEV.
+	Kev int64 `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
+	// Matches with a fix known.
+	Fixable int64 `protobuf:"varint,9,opt,name=fixable,proto3" json:"fixable,omitempty"`
+	// The lake manifest the advisories were read from.
+	ManifestSeq int64 `protobuf:"varint,10,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
 	// Per kind, with the other filters applied, every kind present.
 	Kinds []*Facet `protobuf:"bytes,11,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// With every filter applied, per top folder of the finding's file (a code finding's path,
@@ -3245,6 +3324,7 @@ func (x *ListFindingsResponse) GetFolders() []*Facet {
 	return nil
 }
 
+// StreamFindingsRequest is the input of StreamFindings.
 type StreamFindingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The repository, as the source service names it.
@@ -3375,8 +3455,10 @@ type StreamFindingsResponse struct {
 	Sent int64 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
 	// On the last message: the repository, the commit read, and the code scan (not set
 	// when no code kind was asked).
-	Repo          string    `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
-	Commit        string    `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
+	Repo string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The full commit id read; set on the last message.
+	Commit string `protobuf:"bytes,5,opt,name=commit,proto3" json:"commit,omitempty"`
+	// The code scan; set on the last message when a code kind was asked.
 	Code          *CodeScan `protobuf:"bytes,6,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

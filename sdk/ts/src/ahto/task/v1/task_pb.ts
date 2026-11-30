@@ -246,16 +246,22 @@ export const RollupSchema: GenMessage<Rollup> = /*@__PURE__*/
  */
 export type Link = Message<"ahto.task.v1.Link"> & {
   /**
+   * The id of the task that depends on, relates to or duplicates the other.
+   *
    * @generated from field: string from_id = 1;
    */
   fromId: string;
 
   /**
+   * The id of the task at the other end.
+   *
    * @generated from field: string to_id = 2;
    */
   toId: string;
 
   /**
+   * How from_id stands to to_id.
+   *
    * @generated from field: ahto.task.v1.LinkKind kind = 3;
    */
   kind: LinkKind;
@@ -425,6 +431,8 @@ export const ConflictSchema: GenMessage<Conflict> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 5);
 
 /**
+ * ListTasksRequest is the input of ListTasks.
+ *
  * @generated from message ahto.task.v1.ListTasksRequest
  */
 export type ListTasksRequest = Message<"ahto.task.v1.ListTasksRequest"> & {
@@ -485,7 +493,7 @@ export type ListTasksRequest = Message<"ahto.task.v1.ListTasksRequest"> & {
   includeDeleted: boolean;
 
   /**
-   * At most this many, 0 to 1000; 0 means 200 (ADR 0004).
+   * How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 9;
    */
@@ -507,10 +515,14 @@ export const ListTasksRequestSchema: GenMessage<ListTasksRequest> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 6);
 
 /**
+ * ListTasksResponse is the output of ListTasks.
+ *
  * @generated from message ahto.task.v1.ListTasksResponse
  */
 export type ListTasksResponse = Message<"ahto.task.v1.ListTasksResponse"> & {
   /**
+   * This page of tasks, in tree order.
+   *
    * @generated from field: repeated ahto.task.v1.Task tasks = 1;
    */
   tasks: Task[];
@@ -538,6 +550,8 @@ export const ListTasksResponseSchema: GenMessage<ListTasksResponse> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 7);
 
 /**
+ * GetTaskRequest is the input of GetTask.
+ *
  * @generated from message ahto.task.v1.GetTaskRequest
  */
 export type GetTaskRequest = Message<"ahto.task.v1.GetTaskRequest"> & {
@@ -557,10 +571,14 @@ export const GetTaskRequestSchema: GenMessage<GetTaskRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 8);
 
 /**
+ * GetTaskResponse is the output of GetTask.
+ *
  * @generated from message ahto.task.v1.GetTaskResponse
  */
 export type GetTaskResponse = Message<"ahto.task.v1.GetTaskResponse"> & {
   /**
+   * The task as it is now.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -587,6 +605,8 @@ export type GetTaskResponse = Message<"ahto.task.v1.GetTaskResponse"> & {
   openChildren: number;
 
   /**
+   * The totals over the task's subtree.
+   *
    * @generated from field: ahto.task.v1.Rollup rollup = 5;
    */
   rollup?: Rollup | undefined;
@@ -614,6 +634,8 @@ export const GetTaskResponseSchema: GenMessage<GetTaskResponse> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 9);
 
 /**
+ * GetTreeRequest is the input of GetTree.
+ *
  * @generated from message ahto.task.v1.GetTreeRequest
  */
 export type GetTreeRequest = Message<"ahto.task.v1.GetTreeRequest"> & {
@@ -639,7 +661,7 @@ export type GetTreeRequest = Message<"ahto.task.v1.GetTreeRequest"> & {
   includeDeleted: boolean;
 
   /**
-   * At most this many nodes, 0 to 10000; 0 means 1000 (ADR 0004).
+   * How many nodes to return: 0 means 1000, at most 10000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 4;
    */
@@ -661,6 +683,8 @@ export const GetTreeRequestSchema: GenMessage<GetTreeRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 10);
 
 /**
+ * GetTreeResponse is the output of GetTree.
+ *
  * @generated from message ahto.task.v1.GetTreeResponse
  */
 export type GetTreeResponse = Message<"ahto.task.v1.GetTreeResponse"> & {
@@ -700,6 +724,8 @@ export const GetTreeResponseSchema: GenMessage<GetTreeResponse> = /*@__PURE__*/
  */
 export type TreeNode = Message<"ahto.task.v1.TreeNode"> & {
   /**
+   * The task.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -712,6 +738,8 @@ export type TreeNode = Message<"ahto.task.v1.TreeNode"> & {
   depth: number;
 
   /**
+   * The totals over this node's subtree.
+   *
    * @generated from field: ahto.task.v1.Rollup rollup = 3;
    */
   rollup?: Rollup | undefined;
@@ -725,6 +753,8 @@ export const TreeNodeSchema: GenMessage<TreeNode> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 12);
 
 /**
+ * AddTaskRequest is the input of AddTask.
+ *
  * @generated from message ahto.task.v1.AddTaskRequest
  */
 export type AddTaskRequest = Message<"ahto.task.v1.AddTaskRequest"> & {
@@ -835,10 +865,14 @@ export const AddTaskRequestSchema: GenMessage<AddTaskRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 13);
 
 /**
+ * AddTaskResponse is the output of AddTask.
+ *
  * @generated from message ahto.task.v1.AddTaskResponse
  */
 export type AddTaskResponse = Message<"ahto.task.v1.AddTaskResponse"> & {
   /**
+   * The task as it is now.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -852,6 +886,8 @@ export const AddTaskResponseSchema: GenMessage<AddTaskResponse> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 14);
 
 /**
+ * UpdateTaskRequest is the input of UpdateTask.
+ *
  * @generated from message ahto.task.v1.UpdateTaskRequest
  */
 export type UpdateTaskRequest = Message<"ahto.task.v1.UpdateTaskRequest"> & {
@@ -893,10 +929,14 @@ export const UpdateTaskRequestSchema: GenMessage<UpdateTaskRequest> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 15);
 
 /**
+ * UpdateTaskResponse is the output of UpdateTask.
+ *
  * @generated from message ahto.task.v1.UpdateTaskResponse
  */
 export type UpdateTaskResponse = Message<"ahto.task.v1.UpdateTaskResponse"> & {
   /**
+   * The task as it is now.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -910,6 +950,8 @@ export const UpdateTaskResponseSchema: GenMessage<UpdateTaskResponse> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 16);
 
 /**
+ * MoveTaskRequest is the input of MoveTask.
+ *
  * @generated from message ahto.task.v1.MoveTaskRequest
  */
 export type MoveTaskRequest = Message<"ahto.task.v1.MoveTaskRequest"> & {
@@ -957,10 +999,14 @@ export const MoveTaskRequestSchema: GenMessage<MoveTaskRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 17);
 
 /**
+ * MoveTaskResponse is the output of MoveTask.
+ *
  * @generated from message ahto.task.v1.MoveTaskResponse
  */
 export type MoveTaskResponse = Message<"ahto.task.v1.MoveTaskResponse"> & {
   /**
+   * The task as it is now.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -974,6 +1020,8 @@ export const MoveTaskResponseSchema: GenMessage<MoveTaskResponse> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 18);
 
 /**
+ * SetStateRequest is the input of SetState.
+ *
  * @generated from message ahto.task.v1.SetStateRequest
  */
 export type SetStateRequest = Message<"ahto.task.v1.SetStateRequest"> & {
@@ -1035,10 +1083,14 @@ export const SetStateRequestSchema: GenMessage<SetStateRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 19);
 
 /**
+ * SetStateResponse is the output of SetState.
+ *
  * @generated from message ahto.task.v1.SetStateResponse
  */
 export type SetStateResponse = Message<"ahto.task.v1.SetStateResponse"> & {
   /**
+   * The task as it is now.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -1052,6 +1104,8 @@ export const SetStateResponseSchema: GenMessage<SetStateResponse> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 20);
 
 /**
+ * AddLinkRequest is the input of AddLink.
+ *
  * @generated from message ahto.task.v1.AddLinkRequest
  */
 export type AddLinkRequest = Message<"ahto.task.v1.AddLinkRequest"> & {
@@ -1085,10 +1139,14 @@ export const AddLinkRequestSchema: GenMessage<AddLinkRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 21);
 
 /**
+ * AddLinkResponse is the output of AddLink.
+ *
  * @generated from message ahto.task.v1.AddLinkResponse
  */
 export type AddLinkResponse = Message<"ahto.task.v1.AddLinkResponse"> & {
   /**
+   * The link, as it is now.
+   *
    * @generated from field: ahto.task.v1.Link link = 1;
    */
   link?: Link | undefined;
@@ -1102,6 +1160,8 @@ export const AddLinkResponseSchema: GenMessage<AddLinkResponse> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 22);
 
 /**
+ * RemoveLinkRequest is the input of RemoveLink.
+ *
  * @generated from message ahto.task.v1.RemoveLinkRequest
  */
 export type RemoveLinkRequest = Message<"ahto.task.v1.RemoveLinkRequest"> & {
@@ -1135,6 +1195,8 @@ export const RemoveLinkRequestSchema: GenMessage<RemoveLinkRequest> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 23);
 
 /**
+ * RemoveLinkResponse is the output of RemoveLink. It has no fields.
+ *
  * @generated from message ahto.task.v1.RemoveLinkResponse
  */
 export type RemoveLinkResponse = Message<"ahto.task.v1.RemoveLinkResponse"> & {
@@ -1148,6 +1210,8 @@ export const RemoveLinkResponseSchema: GenMessage<RemoveLinkResponse> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 24);
 
 /**
+ * AddCommentRequest is the input of AddComment.
+ *
  * @generated from message ahto.task.v1.AddCommentRequest
  */
 export type AddCommentRequest = Message<"ahto.task.v1.AddCommentRequest"> & {
@@ -1174,10 +1238,14 @@ export const AddCommentRequestSchema: GenMessage<AddCommentRequest> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 25);
 
 /**
+ * AddCommentResponse is the output of AddComment.
+ *
  * @generated from message ahto.task.v1.AddCommentResponse
  */
 export type AddCommentResponse = Message<"ahto.task.v1.AddCommentResponse"> & {
   /**
+   * The comment, as the op that was written.
+   *
    * @generated from field: ahto.task.v1.Op op = 1;
    */
   op?: Op | undefined;
@@ -1191,6 +1259,8 @@ export const AddCommentResponseSchema: GenMessage<AddCommentResponse> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 26);
 
 /**
+ * RemoveTaskRequest is the input of RemoveTask.
+ *
  * @generated from message ahto.task.v1.RemoveTaskRequest
  */
 export type RemoveTaskRequest = Message<"ahto.task.v1.RemoveTaskRequest"> & {
@@ -1224,6 +1294,8 @@ export const RemoveTaskRequestSchema: GenMessage<RemoveTaskRequest> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 27);
 
 /**
+ * RemoveTaskResponse is the output of RemoveTask.
+ *
  * @generated from message ahto.task.v1.RemoveTaskResponse
  */
 export type RemoveTaskResponse = Message<"ahto.task.v1.RemoveTaskResponse"> & {
@@ -1243,6 +1315,8 @@ export const RemoveTaskResponseSchema: GenMessage<RemoveTaskResponse> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 28);
 
 /**
+ * ListHistoryRequest is the input of ListHistory.
+ *
  * @generated from message ahto.task.v1.ListHistoryRequest
  */
 export type ListHistoryRequest = Message<"ahto.task.v1.ListHistoryRequest"> & {
@@ -1268,7 +1342,7 @@ export type ListHistoryRequest = Message<"ahto.task.v1.ListHistoryRequest"> & {
   kinds: OpKind[];
 
   /**
-   * At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+   * How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 4;
    */
@@ -1290,6 +1364,8 @@ export const ListHistoryRequestSchema: GenMessage<ListHistoryRequest> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 29);
 
 /**
+ * ListHistoryResponse is the output of ListHistory.
+ *
  * @generated from message ahto.task.v1.ListHistoryResponse
  */
 export type ListHistoryResponse = Message<"ahto.task.v1.ListHistoryResponse"> & {
@@ -1316,6 +1392,8 @@ export const ListHistoryResponseSchema: GenMessage<ListHistoryResponse> = /*@__P
   messageDesc(file_ahto_task_v1_task, 30);
 
 /**
+ * ListNextRequest is the input of ListNext.
+ *
  * @generated from message ahto.task.v1.ListNextRequest
  */
 export type ListNextRequest = Message<"ahto.task.v1.ListNextRequest"> & {
@@ -1348,7 +1426,7 @@ export type ListNextRequest = Message<"ahto.task.v1.ListNextRequest"> & {
   repositoryId: string;
 
   /**
-   * At most this many, 0 to 1000; 0 means 20 (ADR 0004).
+   * How many to return: 0 means 20, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 5;
    */
@@ -1370,10 +1448,14 @@ export const ListNextRequestSchema: GenMessage<ListNextRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 31);
 
 /**
+ * ListNextResponse is the output of ListNext.
+ *
  * @generated from message ahto.task.v1.ListNextResponse
  */
 export type ListNextResponse = Message<"ahto.task.v1.ListNextResponse"> & {
   /**
+   * This page of ready tasks, most urgent first.
+   *
    * @generated from field: repeated ahto.task.v1.Task tasks = 1;
    */
   tasks: Task[];
@@ -1394,6 +1476,8 @@ export const ListNextResponseSchema: GenMessage<ListNextResponse> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 32);
 
 /**
+ * PlanTasksRequest is the input of PlanTasks.
+ *
  * @generated from message ahto.task.v1.PlanTasksRequest
  */
 export type PlanTasksRequest = Message<"ahto.task.v1.PlanTasksRequest"> & {
@@ -1419,7 +1503,7 @@ export type PlanTasksRequest = Message<"ahto.task.v1.PlanTasksRequest"> & {
   startOn: string;
 
   /**
-   * At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+   * How many days to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 4;
    */
@@ -1441,6 +1525,8 @@ export const PlanTasksRequestSchema: GenMessage<PlanTasksRequest> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 33);
 
 /**
+ * PlanTasksResponse is the output of PlanTasks.
+ *
  * @generated from message ahto.task.v1.PlanTasksResponse
  */
 export type PlanTasksResponse = Message<"ahto.task.v1.PlanTasksResponse"> & {
@@ -1537,11 +1623,15 @@ export const PlanDaySchema: GenMessage<PlanDay> = /*@__PURE__*/
  */
 export type PlanItem = Message<"ahto.task.v1.PlanItem"> & {
   /**
+   * The task's id.
+   *
    * @generated from field: string task_id = 1;
    */
   taskId: string;
 
   /**
+   * The task's title.
+   *
    * @generated from field: string title = 2;
    */
   title: string;
@@ -1582,6 +1672,8 @@ export const PlanItemSchema: GenMessage<PlanItem> = /*@__PURE__*/
  */
 export type Miss = Message<"ahto.task.v1.Miss"> & {
   /**
+   * The task that cannot be planned in time.
+   *
    * @generated from field: ahto.task.v1.Task task = 1;
    */
   task?: Task | undefined;
@@ -1618,6 +1710,8 @@ export const MissSchema: GenMessage<Miss> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 37);
 
 /**
+ * GetChainRequest is the input of GetChain.
+ *
  * @generated from message ahto.task.v1.GetChainRequest
  */
 export type GetChainRequest = Message<"ahto.task.v1.GetChainRequest"> & {
@@ -1629,7 +1723,7 @@ export type GetChainRequest = Message<"ahto.task.v1.GetChainRequest"> & {
   rootId: string;
 
   /**
-   * At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+   * How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 2;
    */
@@ -1651,6 +1745,8 @@ export const GetChainRequestSchema: GenMessage<GetChainRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 38);
 
 /**
+ * GetChainResponse is the output of GetChain.
+ *
  * @generated from message ahto.task.v1.GetChainResponse
  */
 export type GetChainResponse = Message<"ahto.task.v1.GetChainResponse"> & {
@@ -1691,6 +1787,8 @@ export const GetChainResponseSchema: GenMessage<GetChainResponse> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 39);
 
 /**
+ * ListLateRequest is the input of ListLate.
+ *
  * @generated from message ahto.task.v1.ListLateRequest
  */
 export type ListLateRequest = Message<"ahto.task.v1.ListLateRequest"> & {
@@ -1717,7 +1815,7 @@ export type ListLateRequest = Message<"ahto.task.v1.ListLateRequest"> & {
   startOn: string;
 
   /**
-   * At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+   * How many to return: 0 means 100, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 4;
    */
@@ -1739,6 +1837,8 @@ export const ListLateRequestSchema: GenMessage<ListLateRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 40);
 
 /**
+ * ListLateResponse is the output of ListLate.
+ *
  * @generated from message ahto.task.v1.ListLateResponse
  */
 export type ListLateResponse = Message<"ahto.task.v1.ListLateResponse"> & {
@@ -1765,6 +1865,8 @@ export const ListLateResponseSchema: GenMessage<ListLateResponse> = /*@__PURE__*
   messageDesc(file_ahto_task_v1_task, 41);
 
 /**
+ * WatchTasksRequest is the input of WatchTasks.
+ *
  * @generated from message ahto.task.v1.WatchTasksRequest
  */
 export type WatchTasksRequest = Message<"ahto.task.v1.WatchTasksRequest"> & {
@@ -1791,10 +1893,14 @@ export const WatchTasksRequestSchema: GenMessage<WatchTasksRequest> = /*@__PURE_
   messageDesc(file_ahto_task_v1_task, 42);
 
 /**
+ * WatchTasksResponse is the output of WatchTasks.
+ *
  * @generated from message ahto.task.v1.WatchTasksResponse
  */
 export type WatchTasksResponse = Message<"ahto.task.v1.WatchTasksResponse"> & {
   /**
+   * The op that was written.
+   *
    * @generated from field: ahto.task.v1.Op op = 1;
    */
   op?: Op | undefined;
@@ -1808,6 +1914,8 @@ export const WatchTasksResponseSchema: GenMessage<WatchTasksResponse> = /*@__PUR
   messageDesc(file_ahto_task_v1_task, 43);
 
 /**
+ * ExportRequest is the input of Export. It takes no fields.
+ *
  * @generated from message ahto.task.v1.ExportRequest
  */
 export type ExportRequest = Message<"ahto.task.v1.ExportRequest"> & {
@@ -1821,10 +1929,14 @@ export const ExportRequestSchema: GenMessage<ExportRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 44);
 
 /**
+ * ExportResponse is the output of Export.
+ *
  * @generated from message ahto.task.v1.ExportResponse
  */
 export type ExportResponse = Message<"ahto.task.v1.ExportResponse"> & {
   /**
+   * The node's op log.
+   *
    * @generated from field: ahto.task.v1.TaskExport export = 1;
    */
   export?: TaskExport | undefined;
@@ -1880,6 +1992,8 @@ export const TaskExportSchema: GenMessage<TaskExport> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 46);
 
 /**
+ * ImportRequest is the input of Import.
+ *
  * @generated from message ahto.task.v1.ImportRequest
  */
 export type ImportRequest = Message<"ahto.task.v1.ImportRequest"> & {
@@ -1899,6 +2013,8 @@ export const ImportRequestSchema: GenMessage<ImportRequest> = /*@__PURE__*/
   messageDesc(file_ahto_task_v1_task, 47);
 
 /**
+ * ImportResponse is the output of Import.
+ *
  * @generated from message ahto.task.v1.ImportResponse
  */
 export type ImportResponse = Message<"ahto.task.v1.ImportResponse"> & {
@@ -2135,7 +2251,7 @@ export const TaskService: GenService<{
   /**
    * Lists tasks in tree order (a parent before its children, siblings by rank). With
    * parent_id, the subtree under that task to depth levels; without it, every task.
-   * The filters combine with AND. Paged (ADR 0004).
+   * The filters combine with AND. Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.ListTasks
    */
@@ -2159,7 +2275,7 @@ export const TaskService: GenService<{
   /**
    * Gets a subtree as a flat list in tree order, each node with its depth and the
    * rollup of everything under it. Without id, every project and what is under it.
-   * Paged (ADR 0004).
+   * Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.GetTree
    */
@@ -2263,7 +2379,7 @@ export const TaskService: GenService<{
   /**
    * Lists the ops of a task (or of its subtree, or of every task), newest first: who
    * changed what and when, the comments, and the force_reason of each forced write.
-   * Paged (ADR 0004).
+   * Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.ListHistory
    */
@@ -2274,7 +2390,7 @@ export const TaskService: GenService<{
   },
   /**
    * Lists what to work on next: ready tasks whose dependencies are all done, soonest
-   * due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+   * due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.ListNext
    */
@@ -2291,7 +2407,7 @@ export const TaskService: GenService<{
    * out) and, on the first page, what cannot fit: tasks the plan ends after their due
    * day, tasks already overdue, tasks whose dependencies loop and tasks past the
    * horizon. A task without hours takes none and is counted in unestimated. Every day
-   * counts as a work day. Paged by day (ADR 0004).
+   * counts as a work day. Paged by day with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.PlanTasks
    */
@@ -2303,7 +2419,7 @@ export const TaskService: GenService<{
   /**
    * Gets the longest chain of open tasks under root_id by hours: each task in it waits
    * for the one before (it depends on it, or it is its parent). The first task is the
-   * one to start first. Paged (ADR 0004).
+   * one to start first. Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.GetChain
    */
@@ -2314,7 +2430,7 @@ export const TaskService: GenService<{
   },
   /**
    * Lists what is late: open tasks past their due day, and tasks the plan (as
-   * PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+   * PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
    *
    * @generated from rpc ahto.task.v1.TaskService.ListLate
    */

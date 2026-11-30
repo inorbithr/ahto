@@ -22,6 +22,8 @@ export const file_ahto_settings_v1_settings: GenFile = /*@__PURE__*/
   fileDesc("Ch9haHRvL3NldHRpbmdzL3YxL3NldHRpbmdzLnByb3RvEhBhaHRvLnNldHRpbmdzLnYxIhUKE0xpc3RTZXR0aW5nc1JlcXVlc3QimwEKFExpc3RTZXR0aW5nc1Jlc3BvbnNlEisKCHNldHRpbmdzGAEgAygLMhkuYWh0by5zZXR0aW5ncy52MS5TZXR0aW5nEhAKCHdyaXRhYmxlGAIgASgIEhgKEHJlYWRfb25seV9yZWFzb24YAyABKAkSEgoKc2F2ZWRfZmlsZRgEIAEoCRIWCg5yZXN0YXJ0X25lZWRlZBgFIAEoCCLpAQoHU2V0dGluZxILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAkSEgoKbmV4dF92YWx1ZRgDIAEoCRIVCg1kZWZhdWx0X3ZhbHVlGAQgASgJEg4KBnNvdXJjZRgFIAEoCRITCgtzb3VyY2VfZmlsZRgGIAEoCRILCgNlbnYYByABKAkSDQoFYXBwbHkYCCABKAkSEAoIZWRpdGFibGUYCSABKAgSFQoNbG9ja2VkX3JlYXNvbhgKIAEoCRIOCgZzZWNyZXQYCyABKAgSDwoHcGVuZGluZxgMIAEoCBIMCgRraW5kGA0gASgJIpoBChVVcGRhdGVTZXR0aW5nc1JlcXVlc3QSQwoGdmFsdWVzGAEgAygLMjMuYWh0by5zZXR0aW5ncy52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QuVmFsdWVzRW50cnkSDQoFdW5zZXQYAiADKAkaLQoLVmFsdWVzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJ0ChZVcGRhdGVTZXR0aW5nc1Jlc3BvbnNlEjgKCHNldHRpbmdzGAEgASgLMiYuYWh0by5zZXR0aW5ncy52MS5MaXN0U2V0dGluZ3NSZXNwb25zZRIPCgdhcHBsaWVkGAIgAygJEg8KB3Jlc3RhcnQYAyADKAkyhwIKD1NldHRpbmdzU2VydmljZRJ2CgxMaXN0U2V0dGluZ3MSJS5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1JlcXVlc3QaJi5haHRvLnNldHRpbmdzLnYxLkxpc3RTZXR0aW5nc1Jlc3BvbnNlIheQAgGC0+STAg4SDC92MS9zZXR0aW5ncxJ8Cg5VcGRhdGVTZXR0aW5ncxInLmFodG8uc2V0dGluZ3MudjEuVXBkYXRlU2V0dGluZ3NSZXF1ZXN0GiguYWh0by5zZXR0aW5ncy52MS5VcGRhdGVTZXR0aW5nc1Jlc3BvbnNlIheC0+STAhE6ASoiDC92MS9zZXR0aW5nc0I+WjxnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3NldHRpbmdzL3YxO3NldHRpbmdzdjFiBnByb3RvMw", [file_google_api_annotations]);
 
 /**
+ * ListSettingsRequest is the input of ListSettings. It takes no fields.
+ *
  * @generated from message ahto.settings.v1.ListSettingsRequest
  */
 export type ListSettingsRequest = Message<"ahto.settings.v1.ListSettingsRequest"> & {
@@ -35,10 +37,14 @@ export const ListSettingsRequestSchema: GenMessage<ListSettingsRequest> = /*@__P
   messageDesc(file_ahto_settings_v1_settings, 0);
 
 /**
+ * ListSettingsResponse is the output of ListSettings.
+ *
  * @generated from message ahto.settings.v1.ListSettingsResponse
  */
 export type ListSettingsResponse = Message<"ahto.settings.v1.ListSettingsResponse"> & {
   /**
+   * Every setting, by key.
+   *
    * @generated from field: repeated ahto.settings.v1.Setting settings = 1;
    */
   settings: Setting[];
@@ -108,6 +114,8 @@ export type Setting = Message<"ahto.settings.v1.Setting"> & {
   nextValue: string;
 
   /**
+   * The value when nothing sets it, as YAML text.
+   *
    * @generated from field: string default_value = 4;
    */
   defaultValue: string;
@@ -185,6 +193,8 @@ export const SettingSchema: GenMessage<Setting> = /*@__PURE__*/
   messageDesc(file_ahto_settings_v1_settings, 2);
 
 /**
+ * UpdateSettingsRequest is the input of UpdateSettings. Give values, unset or both.
+ *
  * @generated from message ahto.settings.v1.UpdateSettingsRequest
  */
 export type UpdateSettingsRequest = Message<"ahto.settings.v1.UpdateSettingsRequest"> & {
@@ -211,6 +221,8 @@ export const UpdateSettingsRequestSchema: GenMessage<UpdateSettingsRequest> = /*
   messageDesc(file_ahto_settings_v1_settings, 3);
 
 /**
+ * UpdateSettingsResponse is the output of UpdateSettings.
+ *
  * @generated from message ahto.settings.v1.UpdateSettingsResponse
  */
 export type UpdateSettingsResponse = Message<"ahto.settings.v1.UpdateSettingsResponse"> & {
@@ -250,8 +262,10 @@ export const UpdateSettingsResponseSchema: GenMessage<UpdateSettingsResponse> = 
  */
 export const SettingsService: GenService<{
   /**
-   * Lists every setting: the value in effect, the value the files give now, its default,
-   * where it came from, and whether a change applies at once or after a restart.
+   * Lists every setting of the gateway: the value in effect, the value the files give
+   * now, its default, where it came from, and whether a change applies at once or after a
+   * restart. Takes no input. Also says whether settings can be saved here (writable) and
+   * why not. A setting that holds a secret is shown as a fingerprint, never its value.
    *
    * @generated from rpc ahto.settings.v1.SettingsService.ListSettings
    */
@@ -261,8 +275,12 @@ export const SettingsService: GenService<{
     output: typeof ListSettingsResponseSchema;
   },
   /**
-   * Saves values to the saved file and applies the ones that change while the gateway
-   * runs. All the values are checked together first; one bad value saves nothing.
+   * Saves values to the saved file, takes the keys in unset out of it, and applies the
+   * changes that can apply while the gateway runs; the rest wait for a restart. Returns
+   * every setting after the save and the keys applied and waiting. All the values are
+   * checked together first; one bad value saves nothing. Errors: INVALID_ARGUMENT for
+   * nothing to change, an unknown or locked key, or a value that does not read;
+   * FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
    *
    * @generated from rpc ahto.settings.v1.SettingsService.UpdateSettings
    */

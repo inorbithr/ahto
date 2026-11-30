@@ -59,11 +59,15 @@ export type CodeRef = Message<"ahto.debug.v1.CodeRef"> & {
   path: string;
 
   /**
+   * The line, 1-based.
+   *
    * @generated from field: int32 line = 4;
    */
   line: number;
 
   /**
+   * The function's name, as the frame or span gave it.
+   *
    * @generated from field: string function = 5;
    */
   function: string;
@@ -104,21 +108,29 @@ export type Build = Message<"ahto.debug.v1.Build"> & {
   commit: string;
 
   /**
+   * The lake's repository id the commit belongs to; empty when it maps to none.
+   *
    * @generated from field: string repository = 3;
    */
   repository: string;
 
   /**
+   * The build had local changes (vcs.modified).
+   *
    * @generated from field: bool modified = 4;
    */
   modified: boolean;
 
   /**
+   * When the store first saw this build.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 5;
    */
   firstSeen?: Timestamp | undefined;
 
   /**
+   * When the store last saw this build.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 6;
    */
   lastSeen?: Timestamp | undefined;
@@ -152,6 +164,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   builds: Build[];
 
   /**
+   * How many traces it sent that the store still has.
+   *
    * @generated from field: int64 traces = 3;
    */
   traces: bigint;
@@ -164,6 +178,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   errors: bigint;
 
   /**
+   * How many log records it sent that the store still has.
+   *
    * @generated from field: int64 logs = 5;
    */
   logs: bigint;
@@ -176,6 +192,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   crashes: bigint;
 
   /**
+   * When it last sent anything.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 7;
    */
   lastSeen?: Timestamp | undefined;
@@ -189,6 +207,8 @@ export const TargetSchema: GenMessage<Target> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 2);
 
 /**
+ * ListTargetsRequest is the input of ListTargets. It takes no fields.
+ *
  * @generated from message ahto.debug.v1.ListTargetsRequest
  */
 export type ListTargetsRequest = Message<"ahto.debug.v1.ListTargetsRequest"> & {
@@ -202,10 +222,14 @@ export const ListTargetsRequestSchema: GenMessage<ListTargetsRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 3);
 
 /**
+ * ListTargetsResponse is the output of ListTargets.
+ *
  * @generated from message ahto.debug.v1.ListTargetsResponse
  */
 export type ListTargetsResponse = Message<"ahto.debug.v1.ListTargetsResponse"> & {
   /**
+   * The services that sent anything, by name.
+   *
    * @generated from field: repeated ahto.debug.v1.Target targets = 1;
    */
   targets: Target[];
@@ -246,11 +270,15 @@ export const ListTargetsResponseSchema: GenMessage<ListTargetsResponse> = /*@__P
  */
 export type Attribute = Message<"ahto.debug.v1.Attribute"> & {
   /**
+   * The attribute's name, for example "http.method".
+   *
    * @generated from field: string key = 1;
    */
   key: string;
 
   /**
+   * The value, as text.
+   *
    * @generated from field: string value = 2;
    */
   value: string;
@@ -264,20 +292,28 @@ export const AttributeSchema: GenMessage<Attribute> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 5);
 
 /**
+ * An event on a span, such as an exception.
+ *
  * @generated from message ahto.debug.v1.SpanEvent
  */
 export type SpanEvent = Message<"ahto.debug.v1.SpanEvent"> & {
   /**
+   * The event's name.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
+   * When it happened.
+   *
    * @generated from field: google.protobuf.Timestamp time = 2;
    */
   time?: Timestamp | undefined;
 
   /**
+   * The event's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 3;
    */
   attributes: Attribute[];
@@ -291,6 +327,8 @@ export const SpanEventSchema: GenMessage<SpanEvent> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 6);
 
 /**
+ * One span of a trace.
+ *
  * @generated from message ahto.debug.v1.Span
  */
 export type Span = Message<"ahto.debug.v1.Span"> & {
@@ -302,16 +340,22 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   spanId: string;
 
   /**
+   * The parent's span_id, hex; empty for the root span.
+   *
    * @generated from field: string parent_span_id = 2;
    */
   parentSpanId: string;
 
   /**
+   * The span's name.
+   *
    * @generated from field: string name = 3;
    */
   name: string;
 
   /**
+   * The service.name that sent it.
+   *
    * @generated from field: string service = 4;
    */
   service: string;
@@ -324,11 +368,15 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   kind: string;
 
   /**
+   * When the span started.
+   *
    * @generated from field: google.protobuf.Timestamp start = 6;
    */
   start?: Timestamp | undefined;
 
   /**
+   * How long it took, in microseconds.
+   *
    * @generated from field: int64 duration_us = 7;
    */
   durationUs: bigint;
@@ -341,16 +389,22 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   error: boolean;
 
   /**
+   * The status message the service gave, usually for an error.
+   *
    * @generated from field: string status_message = 9;
    */
   statusMessage: string;
 
   /**
+   * The span's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 10;
    */
   attributes: Attribute[];
 
   /**
+   * The span's events, in time order.
+   *
    * @generated from field: repeated ahto.debug.v1.SpanEvent events = 11;
    */
   events: SpanEvent[];
@@ -371,15 +425,21 @@ export const SpanSchema: GenMessage<Span> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 7);
 
 /**
+ * A trace in brief, as FindTraces lists it.
+ *
  * @generated from message ahto.debug.v1.TraceSummary
  */
 export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   /**
+   * The trace id, 32 hex digits.
+   *
    * @generated from field: string trace_id = 1;
    */
   traceId: string;
 
   /**
+   * The service.name of the root span.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
@@ -392,21 +452,29 @@ export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   root: string;
 
   /**
+   * When the root span started.
+   *
    * @generated from field: google.protobuf.Timestamp start = 4;
    */
   start?: Timestamp | undefined;
 
   /**
+   * How long the trace took, in microseconds.
+   *
    * @generated from field: int64 duration_us = 5;
    */
   durationUs: bigint;
 
   /**
+   * How many spans it has.
+   *
    * @generated from field: int32 spans = 6;
    */
   spans: number;
 
   /**
+   * Whether any span has status ERROR.
+   *
    * @generated from field: bool error = 7;
    */
   error: boolean;
@@ -419,6 +487,8 @@ export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   errorMessage: string;
 
   /**
+   * The build, as service.version.
+   *
    * @generated from field: string version = 9;
    */
   version: string;
@@ -432,6 +502,8 @@ export const TraceSummarySchema: GenMessage<TraceSummary> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 8);
 
 /**
+ * FindTracesRequest is the input of FindTraces.
+ *
  * @generated from message ahto.debug.v1.FindTracesRequest
  */
 export type FindTracesRequest = Message<"ahto.debug.v1.FindTracesRequest"> & {
@@ -493,10 +565,14 @@ export const FindTracesRequestSchema: GenMessage<FindTracesRequest> = /*@__PURE_
   messageDesc(file_ahto_debug_v1_debug, 9);
 
 /**
+ * FindTracesResponse is the output of FindTraces.
+ *
  * @generated from message ahto.debug.v1.FindTracesResponse
  */
 export type FindTracesResponse = Message<"ahto.debug.v1.FindTracesResponse"> & {
   /**
+   * One page of traces, newest first.
+   *
    * @generated from field: repeated ahto.debug.v1.TraceSummary traces = 1;
    */
   traces: TraceSummary[];
@@ -517,11 +593,13 @@ export const FindTracesResponseSchema: GenMessage<FindTracesResponse> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 10);
 
 /**
+ * GetTraceRequest is the input of GetTrace.
+ *
  * @generated from message ahto.debug.v1.GetTraceRequest
  */
 export type GetTraceRequest = Message<"ahto.debug.v1.GetTraceRequest"> & {
   /**
-   * Hex.
+   * The trace id, 32 hex digits.
    *
    * @generated from field: string trace_id = 1;
    */
@@ -536,10 +614,14 @@ export const GetTraceRequestSchema: GenMessage<GetTraceRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 11);
 
 /**
+ * GetTraceResponse is the output of GetTrace.
+ *
  * @generated from message ahto.debug.v1.GetTraceResponse
  */
 export type GetTraceResponse = Message<"ahto.debug.v1.GetTraceResponse"> & {
   /**
+   * The trace in brief.
+   *
    * @generated from field: ahto.debug.v1.TraceSummary summary = 1;
    */
   summary?: TraceSummary | undefined;
@@ -567,15 +649,21 @@ export const GetTraceResponseSchema: GenMessage<GetTraceResponse> = /*@__PURE__*
   messageDesc(file_ahto_debug_v1_debug, 12);
 
 /**
+ * One log record a service sent.
+ *
  * @generated from message ahto.debug.v1.LogRecord
  */
 export type LogRecord = Message<"ahto.debug.v1.LogRecord"> & {
   /**
+   * When the record was written.
+   *
    * @generated from field: google.protobuf.Timestamp time = 1;
    */
   time?: Timestamp | undefined;
 
   /**
+   * The service.name that sent it.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
@@ -588,26 +676,36 @@ export type LogRecord = Message<"ahto.debug.v1.LogRecord"> & {
   severity: string;
 
   /**
+   * The message.
+   *
    * @generated from field: string body = 4;
    */
   body: string;
 
   /**
+   * The trace it belongs to, hex; empty when it has none.
+   *
    * @generated from field: string trace_id = 5;
    */
   traceId: string;
 
   /**
+   * The span it belongs to, hex; empty when it has none.
+   *
    * @generated from field: string span_id = 6;
    */
   spanId: string;
 
   /**
+   * The record's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 7;
    */
   attributes: Attribute[];
 
   /**
+   * The code that wrote it, from the code.* attributes. Unset when it has none.
+   *
    * @generated from field: ahto.debug.v1.CodeRef code = 8;
    */
   code?: CodeRef | undefined;
@@ -621,6 +719,8 @@ export const LogRecordSchema: GenMessage<LogRecord> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 13);
 
 /**
+ * ListLogsRequest is the input of ListLogs.
+ *
  * @generated from message ahto.debug.v1.ListLogsRequest
  */
 export type ListLogsRequest = Message<"ahto.debug.v1.ListLogsRequest"> & {
@@ -682,10 +782,14 @@ export const ListLogsRequestSchema: GenMessage<ListLogsRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 14);
 
 /**
+ * ListLogsResponse is the output of ListLogs.
+ *
  * @generated from message ahto.debug.v1.ListLogsResponse
  */
 export type ListLogsResponse = Message<"ahto.debug.v1.ListLogsResponse"> & {
   /**
+   * One page of log records.
+   *
    * @generated from field: repeated ahto.debug.v1.LogRecord logs = 1;
    */
   logs: LogRecord[];
@@ -712,6 +816,8 @@ export const ListLogsResponseSchema: GenMessage<ListLogsResponse> = /*@__PURE__*
  */
 export type Frame = Message<"ahto.debug.v1.Frame"> & {
   /**
+   * The function's name, as the panic printed it.
+   *
    * @generated from field: string function = 1;
    */
   function: string;
@@ -724,6 +830,8 @@ export type Frame = Message<"ahto.debug.v1.Frame"> & {
   file: string;
 
   /**
+   * The line, 1-based.
+   *
    * @generated from field: int32 line = 3;
    */
   line: number;
@@ -744,10 +852,14 @@ export const FrameSchema: GenMessage<Frame> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 16);
 
 /**
+ * One goroutine of a crash.
+ *
  * @generated from message ahto.debug.v1.Goroutine
  */
 export type Goroutine = Message<"ahto.debug.v1.Goroutine"> & {
   /**
+   * The goroutine's number.
+   *
    * @generated from field: int64 id = 1;
    */
   id: bigint;
@@ -760,11 +872,15 @@ export type Goroutine = Message<"ahto.debug.v1.Goroutine"> & {
   state: string;
 
   /**
+   * How many minutes it had waited, when the dump says; 0 otherwise.
+   *
    * @generated from field: int32 wait_minutes = 3;
    */
   waitMinutes: number;
 
   /**
+   * Its stack, the innermost frame first.
+   *
    * @generated from field: repeated ahto.debug.v1.Frame frames = 4;
    */
   frames: Frame[];
@@ -791,16 +907,22 @@ export const GoroutineSchema: GenMessage<Goroutine> = /*@__PURE__*/
  */
 export type GoroutineGroup = Message<"ahto.debug.v1.GoroutineGroup"> & {
   /**
+   * The state they share.
+   *
    * @generated from field: string state = 1;
    */
   state: string;
 
   /**
+   * How many goroutines are in the group.
+   *
    * @generated from field: int32 count = 2;
    */
   count: number;
 
   /**
+   * Their numbers.
+   *
    * @generated from field: repeated int64 ids = 3;
    */
   ids: bigint[];
@@ -821,6 +943,8 @@ export const GoroutineGroupSchema: GenMessage<GoroutineGroup> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 18);
 
 /**
+ * A crash group in brief, as ListCrashes lists it.
+ *
  * @generated from message ahto.debug.v1.CrashSummary
  */
 export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
@@ -832,11 +956,15 @@ export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
   id: string;
 
   /**
+   * The service.name that crashed.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
 
   /**
+   * The build, as a commit or service.version.
+   *
    * @generated from field: string version = 3;
    */
   version: string;
@@ -863,11 +991,15 @@ export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
   count: number;
 
   /**
+   * When the group's first crash was seen.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 7;
    */
   firstSeen?: Timestamp | undefined;
 
   /**
+   * When the group's last crash was seen.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 8;
    */
   lastSeen?: Timestamp | undefined;
@@ -888,6 +1020,8 @@ export const CrashSummarySchema: GenMessage<CrashSummary> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 19);
 
 /**
+ * ReportCrashRequest is the input of ReportCrash.
+ *
  * @generated from message ahto.debug.v1.ReportCrashRequest
  */
 export type ReportCrashRequest = Message<"ahto.debug.v1.ReportCrashRequest"> & {
@@ -921,10 +1055,14 @@ export const ReportCrashRequestSchema: GenMessage<ReportCrashRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 20);
 
 /**
+ * ReportCrashResponse is the output of ReportCrash.
+ *
  * @generated from message ahto.debug.v1.ReportCrashResponse
  */
 export type ReportCrashResponse = Message<"ahto.debug.v1.ReportCrashResponse"> & {
   /**
+   * The crash group the report joined.
+   *
    * @generated from field: ahto.debug.v1.CrashSummary crash = 1;
    */
   crash?: CrashSummary | undefined;
@@ -938,6 +1076,8 @@ export const ReportCrashResponseSchema: GenMessage<ReportCrashResponse> = /*@__P
   messageDesc(file_ahto_debug_v1_debug, 21);
 
 /**
+ * ListCrashesRequest is the input of ListCrashes.
+ *
  * @generated from message ahto.debug.v1.ListCrashesRequest
  */
 export type ListCrashesRequest = Message<"ahto.debug.v1.ListCrashesRequest"> & {
@@ -978,10 +1118,14 @@ export const ListCrashesRequestSchema: GenMessage<ListCrashesRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 22);
 
 /**
+ * ListCrashesResponse is the output of ListCrashes.
+ *
  * @generated from message ahto.debug.v1.ListCrashesResponse
  */
 export type ListCrashesResponse = Message<"ahto.debug.v1.ListCrashesResponse"> & {
   /**
+   * One page of crash groups, newest first.
+   *
    * @generated from field: repeated ahto.debug.v1.CrashSummary crashes = 1;
    */
   crashes: CrashSummary[];
@@ -1002,6 +1146,8 @@ export const ListCrashesResponseSchema: GenMessage<ListCrashesResponse> = /*@__P
   messageDesc(file_ahto_debug_v1_debug, 23);
 
 /**
+ * GetCrashRequest is the input of GetCrash.
+ *
  * @generated from message ahto.debug.v1.GetCrashRequest
  */
 export type GetCrashRequest = Message<"ahto.debug.v1.GetCrashRequest"> & {
@@ -1021,15 +1167,21 @@ export const GetCrashRequestSchema: GenMessage<GetCrashRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 24);
 
 /**
+ * GetCrashResponse is the output of GetCrash.
+ *
  * @generated from message ahto.debug.v1.GetCrashResponse
  */
 export type GetCrashResponse = Message<"ahto.debug.v1.GetCrashResponse"> & {
   /**
+   * The group in brief.
+   *
    * @generated from field: ahto.debug.v1.CrashSummary summary = 1;
    */
   summary?: CrashSummary | undefined;
 
   /**
+   * The goroutine that crashed.
+   *
    * @generated from field: ahto.debug.v1.Goroutine crashing = 2;
    */
   crashing?: Goroutine | undefined;
@@ -1071,8 +1223,9 @@ export const GetCrashResponseSchema: GenMessage<GetCrashResponse> = /*@__PURE__*
  */
 export const DebugService: GenService<{
   /**
-   * The services that sent anything, with the builds they ran, their counts, and whether
-   * the OTLP listener is on.
+   * Lists the services that sent traces, logs or crashes, with the builds they ran, their
+   * counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+   * how many days the store keeps what it got.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListTargets
    */
@@ -1082,7 +1235,9 @@ export const DebugService: GenService<{
     output: typeof ListTargetsResponseSchema;
   },
   /**
-   * Traces, newest first: their root span, duration, span count and first error. Paged.
+   * Finds traces, newest first, each with its root span, duration, span count and first
+   * error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+   * next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
    *
    * @generated from rpc ahto.debug.v1.DebugService.FindTraces
    */
@@ -1092,8 +1247,9 @@ export const DebugService: GenService<{
     output: typeof FindTracesResponseSchema;
   },
   /**
-   * One trace: every span with its attributes, events and code, and the logs that carry
-   * its trace id.
+   * Returns one trace: every span with its attributes, events and code, and the logs that
+   * carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+   * NOT_FOUND when the store no longer has it.
    *
    * @generated from rpc ahto.debug.v1.DebugService.GetTrace
    */
@@ -1103,7 +1259,9 @@ export const DebugService: GenService<{
     output: typeof GetTraceResponseSchema;
   },
   /**
-   * Log records, newest first. Paged.
+   * Lists log records, newest first, or in time order when trace_id is set. All filters
+   * are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+   * on. INVALID_ARGUMENT for a min_severity that is not a severity name.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListLogs
    */
@@ -1113,8 +1271,10 @@ export const DebugService: GenService<{
     output: typeof ListLogsResponseSchema;
   },
   /**
-   * Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-   * answers the crash group it joined.
+   * Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+   * stderr, and returns the crash group it joined (a new group, or one with a higher
+   * count). Pass service, version and text. Writes to the debug store only; it runs
+   * nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ReportCrash
    */
@@ -1124,7 +1284,8 @@ export const DebugService: GenService<{
     output: typeof ReportCrashResponseSchema;
   },
   /**
-   * Crash groups (one per crashing stack and build), newest first. Paged.
+   * Lists crash groups (one per crashing stack and build), newest first. Filter by
+   * service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListCrashes
    */
@@ -1134,8 +1295,9 @@ export const DebugService: GenService<{
     output: typeof ListCrashesResponseSchema;
   },
   /**
-   * One crash group: the panic, the crashing goroutine, and every goroutine of its last
-   * crash grouped by state and stack.
+   * Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+   * its last crash grouped by state and stack. Pass the id from ListCrashes or
+   * ReportCrash; NOT_FOUND when the store no longer has it.
    *
    * @generated from rpc ahto.debug.v1.DebugService.GetCrash
    */

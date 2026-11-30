@@ -13,8 +13,10 @@ pub struct CodeRef {
     /// The file, relative to the repository root.
     #[prost(string, tag="3")]
     pub path: ::prost::alloc::string::String,
+    /// The line, 1-based.
     #[prost(int32, tag="4")]
     pub line: i32,
+    /// The function's name, as the frame or span gave it.
     #[prost(string, tag="5")]
     pub function: ::prost::alloc::string::String,
     /// The build had local changes (vcs.modified): the lines may not match the commit.
@@ -30,12 +32,16 @@ pub struct Build {
     /// The commit it maps to; empty when it maps to none in the lake.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
+    /// The lake's repository id the commit belongs to; empty when it maps to none.
     #[prost(string, tag="3")]
     pub repository: ::prost::alloc::string::String,
+    /// The build had local changes (vcs.modified).
     #[prost(bool, tag="4")]
     pub modified: bool,
+    /// When the store first saw this build.
     #[prost(message, optional, tag="5")]
     pub first_seen: ::core::option::Option<::prost_types::Timestamp>,
+    /// When the store last saw this build.
     #[prost(message, optional, tag="6")]
     pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
 }
@@ -48,24 +54,30 @@ pub struct Target {
     /// Its builds, newest first.
     #[prost(message, repeated, tag="2")]
     pub builds: ::prost::alloc::vec::Vec<Build>,
+    /// How many traces it sent that the store still has.
     #[prost(int64, tag="3")]
     pub traces: i64,
     /// Traces with an error span.
     #[prost(int64, tag="4")]
     pub errors: i64,
+    /// How many log records it sent that the store still has.
     #[prost(int64, tag="5")]
     pub logs: i64,
     /// Crash groups.
     #[prost(int64, tag="6")]
     pub crashes: i64,
+    /// When it last sent anything.
     #[prost(message, optional, tag="7")]
     pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
 }
+/// ListTargetsRequest is the input of ListTargets. It takes no fields.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListTargetsRequest {
 }
+/// ListTargetsResponse is the output of ListTargets.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListTargetsResponse {
+    /// The services that sent anything, by name.
     #[prost(message, repeated, tag="1")]
     pub targets: ::prost::alloc::vec::Vec<Target>,
     /// The OTLP listener runs.
@@ -81,74 +93,98 @@ pub struct ListTargetsResponse {
 /// One attribute, its value as text.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Attribute {
+    /// The attribute's name, for example "http.method".
     #[prost(string, tag="1")]
     pub key: ::prost::alloc::string::String,
+    /// The value, as text.
     #[prost(string, tag="2")]
     pub value: ::prost::alloc::string::String,
 }
+/// An event on a span, such as an exception.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpanEvent {
+    /// The event's name.
     #[prost(string, tag="1")]
     pub name: ::prost::alloc::string::String,
+    /// When it happened.
     #[prost(message, optional, tag="2")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The event's attributes.
     #[prost(message, repeated, tag="3")]
     pub attributes: ::prost::alloc::vec::Vec<Attribute>,
 }
+/// One span of a trace.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Span {
     /// Hex, as OTLP JSON writes it.
     #[prost(string, tag="1")]
     pub span_id: ::prost::alloc::string::String,
+    /// The parent's span_id, hex; empty for the root span.
     #[prost(string, tag="2")]
     pub parent_span_id: ::prost::alloc::string::String,
+    /// The span's name.
     #[prost(string, tag="3")]
     pub name: ::prost::alloc::string::String,
+    /// The service.name that sent it.
     #[prost(string, tag="4")]
     pub service: ::prost::alloc::string::String,
     /// server, client, internal, producer or consumer.
     #[prost(string, tag="5")]
     pub kind: ::prost::alloc::string::String,
+    /// When the span started.
     #[prost(message, optional, tag="6")]
     pub start: ::core::option::Option<::prost_types::Timestamp>,
+    /// How long it took, in microseconds.
     #[prost(int64, tag="7")]
     pub duration_us: i64,
     /// The span's status is ERROR.
     #[prost(bool, tag="8")]
     pub error: bool,
+    /// The status message the service gave, usually for an error.
     #[prost(string, tag="9")]
     pub status_message: ::prost::alloc::string::String,
+    /// The span's attributes.
     #[prost(message, repeated, tag="10")]
     pub attributes: ::prost::alloc::vec::Vec<Attribute>,
+    /// The span's events, in time order.
     #[prost(message, repeated, tag="11")]
     pub events: ::prost::alloc::vec::Vec<SpanEvent>,
     /// From the code.* attributes, mapped to the lake. Unset when the span has none.
     #[prost(message, optional, tag="12")]
     pub code: ::core::option::Option<CodeRef>,
 }
+/// A trace in brief, as FindTraces lists it.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TraceSummary {
+    /// The trace id, 32 hex digits.
     #[prost(string, tag="1")]
     pub trace_id: ::prost::alloc::string::String,
+    /// The service.name of the root span.
     #[prost(string, tag="2")]
     pub service: ::prost::alloc::string::String,
     /// The root span's name, for example "POST /checkout".
     #[prost(string, tag="3")]
     pub root: ::prost::alloc::string::String,
+    /// When the root span started.
     #[prost(message, optional, tag="4")]
     pub start: ::core::option::Option<::prost_types::Timestamp>,
+    /// How long the trace took, in microseconds.
     #[prost(int64, tag="5")]
     pub duration_us: i64,
+    /// How many spans it has.
     #[prost(int32, tag="6")]
     pub spans: i32,
+    /// Whether any span has status ERROR.
     #[prost(bool, tag="7")]
     pub error: bool,
     /// The first error span's status message, or its exception.message.
     #[prost(string, tag="8")]
     pub error_message: ::prost::alloc::string::String,
+    /// The build, as service.version.
     #[prost(string, tag="9")]
     pub version: ::prost::alloc::string::String,
 }
+/// FindTracesRequest is the input of FindTraces.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FindTracesRequest {
     /// A service.name; empty is every service.
@@ -173,22 +209,27 @@ pub struct FindTracesRequest {
     #[prost(string, tag="7")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// FindTracesResponse is the output of FindTraces.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct FindTracesResponse {
+    /// One page of traces, newest first.
     #[prost(message, repeated, tag="1")]
     pub traces: ::prost::alloc::vec::Vec<TraceSummary>,
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// GetTraceRequest is the input of GetTrace.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetTraceRequest {
-    /// Hex.
+    /// The trace id, 32 hex digits.
     #[prost(string, tag="1")]
     pub trace_id: ::prost::alloc::string::String,
 }
+/// GetTraceResponse is the output of GetTrace.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetTraceResponse {
+    /// The trace in brief.
     #[prost(message, optional, tag="1")]
     pub summary: ::core::option::Option<TraceSummary>,
     /// In start order.
@@ -198,26 +239,35 @@ pub struct GetTraceResponse {
     #[prost(message, repeated, tag="3")]
     pub logs: ::prost::alloc::vec::Vec<LogRecord>,
 }
+/// One log record a service sent.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct LogRecord {
+    /// When the record was written.
     #[prost(message, optional, tag="1")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The service.name that sent it.
     #[prost(string, tag="2")]
     pub service: ::prost::alloc::string::String,
     /// TRACE, DEBUG, INFO, WARN, ERROR or FATAL.
     #[prost(string, tag="3")]
     pub severity: ::prost::alloc::string::String,
+    /// The message.
     #[prost(string, tag="4")]
     pub body: ::prost::alloc::string::String,
+    /// The trace it belongs to, hex; empty when it has none.
     #[prost(string, tag="5")]
     pub trace_id: ::prost::alloc::string::String,
+    /// The span it belongs to, hex; empty when it has none.
     #[prost(string, tag="6")]
     pub span_id: ::prost::alloc::string::String,
+    /// The record's attributes.
     #[prost(message, repeated, tag="7")]
     pub attributes: ::prost::alloc::vec::Vec<Attribute>,
+    /// The code that wrote it, from the code.* attributes. Unset when it has none.
     #[prost(message, optional, tag="8")]
     pub code: ::core::option::Option<CodeRef>,
 }
+/// ListLogsRequest is the input of ListLogs.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListLogsRequest {
     /// A service.name; empty is every service.
@@ -242,8 +292,10 @@ pub struct ListLogsRequest {
     #[prost(string, tag="7")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListLogsResponse is the output of ListLogs.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListLogsResponse {
+    /// One page of log records.
     #[prost(message, repeated, tag="1")]
     pub logs: ::prost::alloc::vec::Vec<LogRecord>,
     /// Pass it as page_token for the next page. Empty on the last page.
@@ -253,26 +305,32 @@ pub struct ListLogsResponse {
 /// One frame of a goroutine's stack.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Frame {
+    /// The function's name, as the panic printed it.
     #[prost(string, tag="1")]
     pub function: ::prost::alloc::string::String,
     /// The file as the panic printed it.
     #[prost(string, tag="2")]
     pub file: ::prost::alloc::string::String,
+    /// The line, 1-based.
     #[prost(int32, tag="3")]
     pub line: i32,
     /// The file in the lake, when the build maps.
     #[prost(message, optional, tag="4")]
     pub code: ::core::option::Option<CodeRef>,
 }
+/// One goroutine of a crash.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Goroutine {
+    /// The goroutine's number.
     #[prost(int64, tag="1")]
     pub id: i64,
     /// running, chan receive, IO wait, ...
     #[prost(string, tag="2")]
     pub state: ::prost::alloc::string::String,
+    /// How many minutes it had waited, when the dump says; 0 otherwise.
     #[prost(int32, tag="3")]
     pub wait_minutes: i32,
+    /// Its stack, the innermost frame first.
     #[prost(message, repeated, tag="4")]
     pub frames: ::prost::alloc::vec::Vec<Frame>,
     /// The function that started it, from its "created by" line.
@@ -282,23 +340,29 @@ pub struct Goroutine {
 /// Goroutines with the same state and stack.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GoroutineGroup {
+    /// The state they share.
     #[prost(string, tag="1")]
     pub state: ::prost::alloc::string::String,
+    /// How many goroutines are in the group.
     #[prost(int32, tag="2")]
     pub count: i32,
+    /// Their numbers.
     #[prost(int64, repeated, tag="3")]
     pub ids: ::prost::alloc::vec::Vec<i64>,
     /// The stack they share.
     #[prost(message, repeated, tag="4")]
     pub frames: ::prost::alloc::vec::Vec<Frame>,
 }
+/// A crash group in brief, as ListCrashes lists it.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CrashSummary {
     /// The group: a hash of the crashing stack and the build.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
+    /// The service.name that crashed.
     #[prost(string, tag="2")]
     pub service: ::prost::alloc::string::String,
+    /// The build, as a commit or service.version.
     #[prost(string, tag="3")]
     pub version: ::prost::alloc::string::String,
     /// The panic value, for example "runtime error: index out of range \[3\] with length 3".
@@ -310,14 +374,17 @@ pub struct CrashSummary {
     /// How many crashes joined the group.
     #[prost(int32, tag="6")]
     pub count: i32,
+    /// When the group's first crash was seen.
     #[prost(message, optional, tag="7")]
     pub first_seen: ::core::option::Option<::prost_types::Timestamp>,
+    /// When the group's last crash was seen.
     #[prost(message, optional, tag="8")]
     pub last_seen: ::core::option::Option<::prost_types::Timestamp>,
     /// report (ReportCrash) or otel (an exception event with exception.stacktrace).
     #[prost(string, tag="9")]
     pub source: ::prost::alloc::string::String,
 }
+/// ReportCrashRequest is the input of ReportCrash.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReportCrashRequest {
     /// service.name of the service that crashed.
@@ -330,11 +397,14 @@ pub struct ReportCrashRequest {
     #[prost(string, tag="3")]
     pub text: ::prost::alloc::string::String,
 }
+/// ReportCrashResponse is the output of ReportCrash.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReportCrashResponse {
+    /// The crash group the report joined.
     #[prost(message, optional, tag="1")]
     pub crash: ::core::option::Option<CrashSummary>,
 }
+/// ListCrashesRequest is the input of ListCrashes.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListCrashesRequest {
     /// A service.name; empty is every service.
@@ -350,24 +420,30 @@ pub struct ListCrashesRequest {
     #[prost(string, tag="4")]
     pub page_token: ::prost::alloc::string::String,
 }
+/// ListCrashesResponse is the output of ListCrashes.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListCrashesResponse {
+    /// One page of crash groups, newest first.
     #[prost(message, repeated, tag="1")]
     pub crashes: ::prost::alloc::vec::Vec<CrashSummary>,
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// GetCrashRequest is the input of GetCrash.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetCrashRequest {
     /// The id of a crash group, from ListCrashes or ReportCrash.
     #[prost(string, tag="1")]
     pub id: ::prost::alloc::string::String,
 }
+/// GetCrashResponse is the output of GetCrash.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetCrashResponse {
+    /// The group in brief.
     #[prost(message, optional, tag="1")]
     pub summary: ::core::option::Option<CrashSummary>,
+    /// The goroutine that crashed.
     #[prost(message, optional, tag="2")]
     pub crashing: ::core::option::Option<Goroutine>,
     /// Every goroutine of the last crash, grouped by state and stack.

@@ -29,6 +29,8 @@ export const file_ahto_identity_v1_identity: GenFile = /*@__PURE__*/
   fileDesc("Ch9haHRvL2lkZW50aXR5L3YxL2lkZW50aXR5LnByb3RvEhBhaHRvLmlkZW50aXR5LnYxIh4KHENyZWF0ZVNpZ25JbkNoYWxsZW5nZVJlcXVlc3QiqAEKHUNyZWF0ZVNpZ25JbkNoYWxsZW5nZVJlc3BvbnNlEg0KBW5vbmNlGAEgASgMEi4KCmV4cGlyZXNfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhsKE25ldHdvcmtfZmluZ2VycHJpbnQYAyABKAkSDQoFcnBfaWQYBCABKAkSHAoUYXR0ZXN0YXRpb25fcmVxdWlyZWQYBSABKAgirQEKE1ZlcmlmeVNpZ25JblJlcXVlc3QSDQoFbm9uY2UYASABKAwSLQoDa2V5GAIgASgLMh4uYWh0by5pZGVudGl0eS52MS5LZXlTaWduYXR1cmVIABI2CgdwYXNza2V5GAMgASgLMiMuYWh0by5pZGVudGl0eS52MS5XZWJBdXRobkFzc2VydGlvbkgAEhcKDW9uZV90aW1lX2NvZGUYBCABKAlIAEIHCgVwcm9vZiI4CgxLZXlTaWduYXR1cmUSFQoNY3JlZGVudGlhbF9pZBgBIAEoCRIRCglzaWduYXR1cmUYAiABKAwiiAEKEVdlYkF1dGhuQXNzZXJ0aW9uEhUKDWNyZWRlbnRpYWxfaWQYASABKAkSGAoQY2xpZW50X2RhdGFfanNvbhgCIAEoDBIaChJhdXRoZW50aWNhdG9yX2RhdGEYAyABKAwSEQoJc2lnbmF0dXJlGAQgASgMEhMKC3VzZXJfaGFuZGxlGAUgASgMImwKFFZlcmlmeVNpZ25JblJlc3BvbnNlEioKB3Nlc3Npb24YASABKAsyGS5haHRvLmlkZW50aXR5LnYxLlNlc3Npb24SKAoGcGVyc29uGAIgASgLMhguYWh0by5pZGVudGl0eS52MS5QZXJzb24iVgoYQ3JlYXRlT25lVGltZUNvZGVSZXF1ZXN0Eg0KBW5vbmNlGAEgASgMEisKA2tleRgCIAEoCzIeLmFodG8uaWRlbnRpdHkudjEuS2V5U2lnbmF0dXJlIlkKGUNyZWF0ZU9uZVRpbWVDb2RlUmVzcG9uc2USDAoEY29kZRgBIAEoCRIuCgpleHBpcmVzX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCK9AgoHU2Vzc2lvbhIKCgJpZBgBIAEoCRIRCglwZXJzb25faWQYAiABKAkSFQoNY3JlZGVudGlhbF9pZBgDIAEoCRIuCgpjcmVhdGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxsYXN0X3VzZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKD2lkbGVfZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMbmVlZHNfcmVhdXRoGAggASgIEg8KB2N1cnJlbnQYCSABKAgSDgoGY2xpZW50GAogASgJIhMKEUdldFNlc3Npb25SZXF1ZXN0ImoKEkdldFNlc3Npb25SZXNwb25zZRIqCgdzZXNzaW9uGAEgASgLMhkuYWh0by5pZGVudGl0eS52MS5TZXNzaW9uEigKBnBlcnNvbhgCIAEoCzIYLmFodG8uaWRlbnRpdHkudjEuUGVyc29uIk8KE0xpc3RTZXNzaW9uc1JlcXVlc3QSEQoJcGVyc29uX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJInAKFExpc3RTZXNzaW9uc1Jlc3BvbnNlEisKCHNlc3Npb25zGAEgAygLMhkuYWh0by5pZGVudGl0eS52MS5TZXNzaW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRISCgp0b3RhbF9zaXplGAMgASgDIiIKFFJldm9rZVNlc3Npb25SZXF1ZXN0EgoKAmlkGAEgASgJIhcKFVJldm9rZVNlc3Npb25SZXNwb25zZSIQCg5TaWduT3V0UmVxdWVzdCIRCg9TaWduT3V0UmVzcG9uc2UiGwoZR2V0QXV0aG9yaXR5U3RhdHVzUmVxdWVzdCKeBQoaR2V0QXV0aG9yaXR5U3RhdHVzUmVzcG9uc2USTAoLbGVhc2Vfc3RhdGUYASABKA4yNy5haHRvLmlkZW50aXR5LnYxLkdldEF1dGhvcml0eVN0YXR1c1Jlc3BvbnNlLkxlYXNlU3RhdGUSNAoQbGVhc2VfZXhwaXJlc19hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASNAoQbGFzdF92ZXJpZmllZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASPQoZc2VydmVfbGFzdF92ZXJpZmllZF91bnRpbBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZXBvY2gYBSABKAQSOQoVY2VydGlmaWNhdGVfbm90X2FmdGVyGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghoZWFkX3NlcRgHIAEoBBIRCgloZWFkX2hhc2gYCCABKAwSLgoFbm9kZXMYCSADKAsyHy5haHRvLmlkZW50aXR5LnYxLkF1dGhvcml0eU5vZGUSLgoGb3V0YWdlGAogASgOMh4uYWh0by5pZGVudGl0eS52MS5PdXRhZ2VQb2xpY3kSHgoWY2VydGlmaWNhdGVfc3VwZXJzZWRlZBgLIAEoCCKXAQoKTGVhc2VTdGF0ZRIbChdMRUFTRV9TVEFURV9VTlNQRUNJRklFRBAAEhIKDkxFQVNFX1NUQVRFX09LEAESHAoYTEVBU0VfU1RBVEVfUkVDT05ORUNUSU5HEAISJQohTEVBU0VfU1RBVEVfU0VSVklOR19MQVNUX1ZFUklGSUVEEAMSEwoPTEVBU0VfU1RBVEVfT0ZGEAQiQwoNQXV0aG9yaXR5Tm9kZRIPCgdwZWVyX2lkGAEgASgJEg4KBmxlYWRlchgCIAEoCBIRCglyZWFjaGFibGUYAyABKAgiugEKBlBlcnNvbhIKCgJpZBgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSDQoFb3duZXIYAyABKAgSJwoGZ3JhbnRzGAQgAygLMhcuYWh0by5pZGVudGl0eS52MS5HcmFudBImCgVzdGF0ZRgFIAEoDjIXLmFodG8uaWRlbnRpdHkudjEuU3RhdGUSLgoKY3JlYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiYQoFR3JhbnQSCgoCaWQYASABKAkSFAoMcHJpbmNpcGFsX2lkGAIgASgJEiQKBHJvbGUYAyABKA4yFi5haHRvLmlkZW50aXR5LnYxLlJvbGUSEAoIcmVzb3VyY2UYBCABKAkiVAoSTGlzdFBlcnNvbnNSZXF1ZXN0EhEKCXBhZ2Vfc2l6ZRgBIAEoBRISCgpwYWdlX3Rva2VuGAIgASgJEhcKD2luY2x1ZGVfcmV2b2tlZBgDIAEoCCJtChNMaXN0UGVyc29uc1Jlc3BvbnNlEikKB3BlcnNvbnMYASADKAsyGC5haHRvLmlkZW50aXR5LnYxLlBlcnNvbhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSEgoKdG90YWxfc2l6ZRgDIAEoAyIeChBHZXRQZXJzb25SZXF1ZXN0EgoKAmlkGAEgASgJIj0KEUdldFBlcnNvblJlc3BvbnNlEigKBnBlcnNvbhgBIAEoCzIYLmFodG8uaWRlbnRpdHkudjEuUGVyc29uIucDCgpDcmVkZW50aWFsEgoKAmlkGAEgASgJEhEKCXBlcnNvbl9pZBgCIAEoCRIvCgRraW5kGAMgASgOMiEuYWh0by5pZGVudGl0eS52MS5DcmVkZW50aWFsLktpbmQSDQoFbGFiZWwYBCABKAkSKwoIa2V5X3R5cGUYBSABKA4yGS5haHRvLmlkZW50aXR5LnYxLktleVR5cGUSEwoLZmluZ2VycHJpbnQYBiABKAkSDwoHcGVlcl9pZBgHIAEoCRI3Cg50cmFuc3BvcnRfcm9sZRgIIAEoDjIfLmFodG8uaWRlbnRpdHkudjEuVHJhbnNwb3J0Um9sZRIOCgZhYWd1aWQYCSABKAkSJgoFc3RhdGUYCiABKA4yFy5haHRvLmlkZW50aXR5LnYxLlN0YXRlEi4KCmNyZWF0ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGxhc3RfdXNlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiVAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASEwoPS0lORF9ERVZJQ0VfS0VZEAESEAoMS0lORF9QQVNTS0VZEAIiBAgDEAMqCUtJTkRfT0lEQyJSChZMaXN0Q3JlZGVudGlhbHNSZXF1ZXN0EhEKCXBlcnNvbl9pZBgBIAEoCRIRCglwYWdlX3NpemUYAiABKAUSEgoKcGFnZV90b2tlbhgDIAEoCSJ5ChdMaXN0Q3JlZGVudGlhbHNSZXNwb25zZRIxCgtjcmVkZW50aWFscxgBIAMoCzIcLmFodG8uaWRlbnRpdHkudjEuQ3JlZGVudGlhbBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSEgoKdG90YWxfc2l6ZRgDIAEoAyKTAQoNTmV3Q3JlZGVudGlhbBINCgVsYWJlbBgBIAEoCRIxCgpkZXZpY2Vfa2V5GAIgASgLMhsuYWh0by5pZGVudGl0eS52MS5EZXZpY2VLZXlIABI5CgdwYXNza2V5GAMgASgLMiYuYWh0by5pZGVudGl0eS52MS5XZWJBdXRoblJlZ2lzdHJhdGlvbkgAQgUKA2tleSKYAQoJRGV2aWNlS2V5EisKCGtleV90eXBlGAEgASgOMhkuYWh0by5pZGVudGl0eS52MS5LZXlUeXBlEhIKCnB1YmxpY19rZXkYAiABKAwSEQoJc2lnbmF0dXJlGAMgASgMEjcKDnRyYW5zcG9ydF9yb2xlGAQgASgOMh8uYWh0by5pZGVudGl0eS52MS5UcmFuc3BvcnRSb2xlIkwKFFdlYkF1dGhuUmVnaXN0cmF0aW9uEhgKEGNsaWVudF9kYXRhX2pzb24YASABKAwSGgoSYXR0ZXN0YXRpb25fb2JqZWN0GAIgASgMIloKFEFkZENyZWRlbnRpYWxSZXF1ZXN0Eg0KBW5vbmNlGAEgASgMEjMKCmNyZWRlbnRpYWwYAiABKAsyHy5haHRvLmlkZW50aXR5LnYxLk5ld0NyZWRlbnRpYWwiSQoVQWRkQ3JlZGVudGlhbFJlc3BvbnNlEjAKCmNyZWRlbnRpYWwYASABKAsyHC5haHRvLmlkZW50aXR5LnYxLkNyZWRlbnRpYWwiiAIKCFdvcmtsb2FkEgoKAmlkGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbmFtZRgDIAEoCRI3Cg50cmFuc3BvcnRfcm9sZRgEIAEoDjIfLmFodG8uaWRlbnRpdHkudjEuVHJhbnNwb3J0Um9sZRIXCg9vd25lcl9wZXJzb25faWQYBSABKAkSJgoFc3RhdGUYBiABKA4yFy5haHRvLmlkZW50aXR5LnYxLlN0YXRlEicKBmdyYW50cxgHIAMoCzIXLmFodG8uaWRlbnRpdHkudjEuR3JhbnQSLgoKY3JlYXRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiPQoUTGlzdFdvcmtsb2Fkc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkicwoVTGlzdFdvcmtsb2Fkc1Jlc3BvbnNlEi0KCXdvcmtsb2FkcxgBIAMoCzIaLmFodG8uaWRlbnRpdHkudjEuV29ya2xvYWQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhIKCnRvdGFsX3NpemUYAyABKAMibgoUQWRtaXRXb3JrbG9hZFJlcXVlc3QSDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEjcKDnRyYW5zcG9ydF9yb2xlGAMgASgOMh8uYWh0by5pZGVudGl0eS52MS5UcmFuc3BvcnRSb2xlIkUKFUFkbWl0V29ya2xvYWRSZXNwb25zZRIsCgh3b3JrbG9hZBgBIAEoCzIaLmFodG8uaWRlbnRpdHkudjEuV29ya2xvYWQihwIKBkludml0ZRIKCgJpZBgBIAEoCRIkCgRyb2xlGAIgASgOMhYuYWh0by5pZGVudGl0eS52MS5Sb2xlEhwKFGNyZWF0ZWRfYnlfcGVyc29uX2lkGAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiYKBXN0YXRlGAcgASgOMhcuYWh0by5pZGVudGl0eS52MS5TdGF0ZRIZChF1c2VkX2J5X3BlcnNvbl9pZBgIIAEoCUoECAMQBFIEbm90ZSJvChNDcmVhdGVJbnZpdGVSZXF1ZXN0EiQKBHJvbGUYASABKA4yFi5haHRvLmlkZW50aXR5LnYxLlJvbGUSJgoDdHRsGAMgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uSgQIAhADUgRub3RlIk8KFENyZWF0ZUludml0ZVJlc3BvbnNlEigKBmludml0ZRgBIAEoCzIYLmFodG8uaWRlbnRpdHkudjEuSW52aXRlEg0KBXRva2VuGAIgASgJIjsKEkxpc3RJbnZpdGVzUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEgoKcGFnZV90b2tlbhgCIAEoCSJtChNMaXN0SW52aXRlc1Jlc3BvbnNlEikKB2ludml0ZXMYASADKAsyGC5haHRvLmlkZW50aXR5LnYxLkludml0ZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSEgoKdG90YWxfc2l6ZRgDIAEoAyJ+ChNBY2NlcHRJbnZpdGVSZXF1ZXN0Eg0KBXRva2VuGAEgASgJEg0KBW5vbmNlGAIgASgMEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRIzCgpjcmVkZW50aWFsGAQgASgLMh8uYWh0by5pZGVudGl0eS52MS5OZXdDcmVkZW50aWFsImwKFEFjY2VwdEludml0ZVJlc3BvbnNlEigKBnBlcnNvbhgBIAEoCzIYLmFodG8uaWRlbnRpdHkudjEuUGVyc29uEioKB3Nlc3Npb24YAiABKAsyGS5haHRvLmlkZW50aXR5LnYxLlNlc3Npb24iYAoQR3JhbnRSb2xlUmVxdWVzdBIUCgxwcmluY2lwYWxfaWQYASABKAkSJAoEcm9sZRgCIAEoDjIWLmFodG8uaWRlbnRpdHkudjEuUm9sZRIQCghyZXNvdXJjZRgDIAEoCSI7ChFHcmFudFJvbGVSZXNwb25zZRImCgVncmFudBgBIAEoCzIXLmFodG8uaWRlbnRpdHkudjEuR3JhbnQiJQoRUmV2b2tlUm9sZVJlcXVlc3QSEAoIZ3JhbnRfaWQYASABKAkiFAoSUmV2b2tlUm9sZVJlc3BvbnNlIoMBCg1SZXZva2VSZXF1ZXN0EhMKCXBlcnNvbl9pZBgBIAEoCUgAEhcKDWNyZWRlbnRpYWxfaWQYAiABKAlIABIVCgt3b3JrbG9hZF9pZBgDIAEoCUgAEhMKCWludml0ZV9pZBgEIAEoCUgAEg4KBnJlYXNvbhgFIAEoCUIICgZ0YXJnZXQiHQoOUmV2b2tlUmVzcG9uc2USCwoDc2VxGAEgASgEItIFCg1OZXR3b3JrUG9saWN5EkcKD3Nlc3Npb25fcHJvZmlsZRgBIAEoDjIuLmFodG8uaWRlbnRpdHkudjEuTmV0d29ya1BvbGljeS5TZXNzaW9uUHJvZmlsZRIvCgxpZGxlX3RpbWVvdXQYAiABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SMwoQYWJzb2x1dGVfdGltZW91dBgDIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIuCgZvdXRhZ2UYBCABKA4yHi5haHRvLmlkZW50aXR5LnYxLk91dGFnZVBvbGljeRIWCg5vdXRhZ2VfbWludXRlcxgFIAEoBRI0CgVuYW1lcxgGIAEoDjIlLmFodG8uaWRlbnRpdHkudjEuTmV0d29ya1BvbGljeS5OYW1lcxIxCg5lcG9jaF9saWZldGltZRgHIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhJGCg5hdXRoZW50aWNhdG9ycxgIIAEoCzIuLmFodG8uaWRlbnRpdHkudjEuTmV0d29ya1BvbGljeS5BdXRoZW50aWNhdG9ycxpTCg5BdXRoZW50aWNhdG9ycxIPCgdhYWd1aWRzGAEgAygJEhUKDXJlZnVzZV9zeW5jZWQYAiABKAgSGQoRYXR0ZXN0YXRpb25fcm9vdHMYAyADKAwibwoOU2Vzc2lvblByb2ZpbGUSHwobU0VTU0lPTl9QUk9GSUxFX1VOU1BFQ0lGSUVEEAASHAoYU0VTU0lPTl9QUk9GSUxFX1BFUlNPTkFMEAESHgoaU0VTU0lPTl9QUk9GSUxFX0VOVEVSUFJJU0UQAiJTCgVOYW1lcxIVChFOQU1FU19VTlNQRUNJRklFRBAAEhAKDE5BTUVTX1NIQVJFRBABEhAKDE5BTUVTX0FETUlOUxACEg8KC05BTUVTX0xPQ0FMEAMiGQoXR2V0TmV0d29ya1BvbGljeVJlcXVlc3QiSwoYR2V0TmV0d29ya1BvbGljeVJlc3BvbnNlEi8KBnBvbGljeRgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuTmV0d29ya1BvbGljeSJKChdTZXROZXR3b3JrUG9saWN5UmVxdWVzdBIvCgZwb2xpY3kYASABKAsyHy5haHRvLmlkZW50aXR5LnYxLk5ldHdvcmtQb2xpY3kiSwoYU2V0TmV0d29ya1BvbGljeVJlc3BvbnNlEi8KBnBvbGljeRgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuTmV0d29ya1BvbGljeSKjAQoIR3VhcmRpYW4SDQoFbGFiZWwYASABKAkSKwoIa2V5X3R5cGUYAiABKA4yGS5haHRvLmlkZW50aXR5LnYxLktleVR5cGUSEgoKcHVibGljX2tleRgDIAEoDBITCgtmaW5nZXJwcmludBgEIAEoCRIyCg5sYXN0X3NpZ25lZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAizQMKDVF1b3J1bVJlcXVlc3QSCgoCaWQYASABKAkSMgoEa2luZBgCIAEoDjIkLmFodG8uaWRlbnRpdHkudjEuUXVvcnVtUmVxdWVzdC5LaW5kEg8KB3BheWxvYWQYCSABKAwSEQoJdGhyZXNob2xkGAQgASgFEg8KB3NpZ25lcnMYBSADKAkSNAoFc3RhdGUYBiABKA4yJS5haHRvLmlkZW50aXR5LnYxLlF1b3J1bVJlcXVlc3QuU3RhdGUSLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFZXJyb3IYCCABKAkiSgoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASGAoUS0lORF9HVUFSRElBTl9DSEFOR0UQARISCg5LSU5EX1JFSEVBUlNBTBACIngKBVN0YXRlEhUKEVNUQVRFX1VOU1BFQ0lGSUVEEAASDgoKU1RBVEVfT1BFThABEg4KClNUQVRFX0RPTkUQAhIQCgxTVEFURV9GQUlMRUQQAxIRCg1TVEFURV9FWFBJUkVEEAQSEwoPU1RBVEVfQ0FOQ0VMTEVEEAVKBAgDEARSBmRpZ2VzdCIWChRMaXN0R3VhcmRpYW5zUmVxdWVzdCLIAQoVTGlzdEd1YXJkaWFuc1Jlc3BvbnNlEi0KCWd1YXJkaWFucxgBIAMoCzIaLmFodG8uaWRlbnRpdHkudjEuR3VhcmRpYW4SEQoJdGhyZXNob2xkGAIgASgFEjUKEWxhc3RfcmVoZWFyc2FsX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI2Cg1vcGVuX3JlcXVlc3RzGAQgAygLMh8uYWh0by5pZGVudGl0eS52MS5RdW9ydW1SZXF1ZXN0IlcKE1NldEd1YXJkaWFuc1JlcXVlc3QSLQoJZ3VhcmRpYW5zGAEgAygLMhouYWh0by5pZGVudGl0eS52MS5HdWFyZGlhbhIRCgl0aHJlc2hvbGQYAiABKAUiSAoUU2V0R3VhcmRpYW5zUmVzcG9uc2USMAoHcmVxdWVzdBgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuUXVvcnVtUmVxdWVzdCIfCh1TdGFydFJlY292ZXJ5UmVoZWFyc2FsUmVxdWVzdCJSCh5TdGFydFJlY292ZXJ5UmVoZWFyc2FsUmVzcG9uc2USMAoHcmVxdWVzdBgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuUXVvcnVtUmVxdWVzdCJOChhTaWduUXVvcnVtUmVxdWVzdFJlcXVlc3QSCgoCaWQYASABKAkSEwoLZmluZ2VycHJpbnQYAiABKAkSEQoJc2lnbmF0dXJlGAMgASgMIk0KGVNpZ25RdW9ydW1SZXF1ZXN0UmVzcG9uc2USMAoHcmVxdWVzdBgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuUXVvcnVtUmVxdWVzdCIoChpDYW5jZWxRdW9ydW1SZXF1ZXN0UmVxdWVzdBIKCgJpZBgBIAEoCSJPChtDYW5jZWxRdW9ydW1SZXF1ZXN0UmVzcG9uc2USMAoHcmVxdWVzdBgBIAEoCzIfLmFodG8uaWRlbnRpdHkudjEuUXVvcnVtUmVxdWVzdCLGAwoKQXVkaXRFdmVudBILCgNzZXEYASABKAQSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGYWN0aW9uGAMgASgJEhcKD2FjdG9yX3BlcnNvbl9pZBgEIAEoCRIbChNhY3Rvcl9jcmVkZW50aWFsX2lkGAUgASgJEg4KBnRhcmdldBgGIAEoCRI1CgdvdXRjb21lGAcgASgOMiQuYWh0by5pZGVudGl0eS52MS5BdWRpdEV2ZW50Lk91dGNvbWUSMQoFc2NvcGUYCCABKA4yIi5haHRvLmlkZW50aXR5LnYxLkF1ZGl0RXZlbnQuU2NvcGUSEgoKZW50cnlfaGFzaBgJIAEoDBIOCgZyZWFzb24YCiABKAkiWgoHT3V0Y29tZRIXChNPVVRDT01FX1VOU1BFQ0lGSUVEEAASDgoKT1VUQ09NRV9PSxABEhIKDk9VVENPTUVfREVOSUVEEAISEgoOT1VUQ09NRV9GQUlMRUQQAyJBCgVTY29wZRIVChFTQ09QRV9VTlNQRUNJRklFRBAAEhEKDVNDT1BFX05FVFdPUksQARIOCgpTQ09QRV9OT0RFEAIiuAEKFkxpc3RBdWRpdEV2ZW50c1JlcXVlc3QSDgoGYWN0aW9uGAEgASgJEhEKCXBlcnNvbl9pZBgCIAEoCRIpCgVzaW5jZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFdW50aWwYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgFIAEoBRISCgpwYWdlX3Rva2VuGAYgASgJInQKF0xpc3RBdWRpdEV2ZW50c1Jlc3BvbnNlEiwKBmV2ZW50cxgBIAMoCzIcLmFodG8uaWRlbnRpdHkudjEuQXVkaXRFdmVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkSEgoKdG90YWxfc2l6ZRgDIAEoAyJwChhFeHBvcnRBdWRpdEV2ZW50c1JlcXVlc3QSKQoFc2luY2UYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEikKBXVudGlsGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJIChlFeHBvcnRBdWRpdEV2ZW50c1Jlc3BvbnNlEisKBWV2ZW50GAEgASgLMhwuYWh0by5pZGVudGl0eS52MS5BdWRpdEV2ZW50KmQKB0tleVR5cGUSGAoUS0VZX1RZUEVfVU5TUEVDSUZJRUQQABIUChBLRVlfVFlQRV9FRDI1NTE5EAESEQoNS0VZX1RZUEVfUDI1NhACEhYKEktFWV9UWVBFX01MX0RTQV82NRADKj0KBFJvbGUSFAoQUk9MRV9VTlNQRUNJRklFRBAAEg4KClJPTEVfQURNSU4QARIPCgtST0xFX01FTUJFUhACKp0BCg1UcmFuc3BvcnRSb2xlEh4KGlRSQU5TUE9SVF9ST0xFX1VOU1BFQ0lGSUVEEAASGQoVVFJBTlNQT1JUX1JPTEVfTUVNQkVSEAESHAoYVFJBTlNQT1JUX1JPTEVfQk9PVFNUUkFQEAISGAoUVFJBTlNQT1JUX1JPTEVfUkVMQVkQAxIZChVUUkFOU1BPUlRfUk9MRV9DTElFTlQQBCpWCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhAKDFNUQVRFX0FDVElWRRABEhEKDVNUQVRFX1JFVk9LRUQQAhIRCg1TVEFURV9FWFBJUkVEEAMqcwoMT3V0YWdlUG9saWN5Eh0KGU9VVEFHRV9QT0xJQ1lfVU5TUEVDSUZJRUQQABIdChlPVVRBR0VfUE9MSUNZX0ZBSUxfQ0xPU0VEEAESJQohT1VUQUdFX1BPTElDWV9TRVJWRV9MQVNUX1ZFUklGSUVEEAIygh8KD0lkZW50aXR5U2VydmljZRKiAQoVQ3JlYXRlU2lnbkluQ2hhbGxlbmdlEi4uYWh0by5pZGVudGl0eS52MS5DcmVhdGVTaWduSW5DaGFsbGVuZ2VSZXF1ZXN0Gi8uYWh0by5pZGVudGl0eS52MS5DcmVhdGVTaWduSW5DaGFsbGVuZ2VSZXNwb25zZSIogtPkkwIiOgEqIh0vdjEvaWRlbnRpdHkvc2lnbmluL2NoYWxsZW5nZRJ9CgxWZXJpZnlTaWduSW4SJS5haHRvLmlkZW50aXR5LnYxLlZlcmlmeVNpZ25JblJlcXVlc3QaJi5haHRvLmlkZW50aXR5LnYxLlZlcmlmeVNpZ25JblJlc3BvbnNlIh6C0+STAhg6ASoiEy92MS9pZGVudGl0eS9zaWduaW4SkQEKEUNyZWF0ZU9uZVRpbWVDb2RlEiouYWh0by5pZGVudGl0eS52MS5DcmVhdGVPbmVUaW1lQ29kZVJlcXVlc3QaKy5haHRvLmlkZW50aXR5LnYxLkNyZWF0ZU9uZVRpbWVDb2RlUmVzcG9uc2UiI4LT5JMCHToBKiIYL3YxL2lkZW50aXR5L3NpZ25pbi9jb2RlEngKCkdldFNlc3Npb24SIy5haHRvLmlkZW50aXR5LnYxLkdldFNlc3Npb25SZXF1ZXN0GiQuYWh0by5pZGVudGl0eS52MS5HZXRTZXNzaW9uUmVzcG9uc2UiH5ACAYLT5JMCFhIUL3YxL2lkZW50aXR5L3Nlc3Npb24SfwoMTGlzdFNlc3Npb25zEiUuYWh0by5pZGVudGl0eS52MS5MaXN0U2Vzc2lvbnNSZXF1ZXN0GiYuYWh0by5pZGVudGl0eS52MS5MaXN0U2Vzc2lvbnNSZXNwb25zZSIgkAIBgtPkkwIXEhUvdjEvaWRlbnRpdHkvc2Vzc2lvbnMSiQEKDVJldm9rZVNlc3Npb24SJi5haHRvLmlkZW50aXR5LnYxLlJldm9rZVNlc3Npb25SZXF1ZXN0GicuYWh0by5pZGVudGl0eS52MS5SZXZva2VTZXNzaW9uUmVzcG9uc2UiJ4LT5JMCIToBKiIcL3YxL2lkZW50aXR5L3Nlc3Npb25zL3Jldm9rZRJvCgdTaWduT3V0EiAuYWh0by5pZGVudGl0eS52MS5TaWduT3V0UmVxdWVzdBohLmFodG8uaWRlbnRpdHkudjEuU2lnbk91dFJlc3BvbnNlIh+C0+STAhk6ASoiFC92MS9pZGVudGl0eS9zaWdub3V0EpIBChJHZXRBdXRob3JpdHlTdGF0dXMSKy5haHRvLmlkZW50aXR5LnYxLkdldEF1dGhvcml0eVN0YXR1c1JlcXVlc3QaLC5haHRvLmlkZW50aXR5LnYxLkdldEF1dGhvcml0eVN0YXR1c1Jlc3BvbnNlIiGQAgGC0+STAhgSFi92MS9pZGVudGl0eS9hdXRob3JpdHkSewoLTGlzdFBlcnNvbnMSJC5haHRvLmlkZW50aXR5LnYxLkxpc3RQZXJzb25zUmVxdWVzdBolLmFodG8uaWRlbnRpdHkudjEuTGlzdFBlcnNvbnNSZXNwb25zZSIfkAIBgtPkkwIWEhQvdjEvaWRlbnRpdHkvcGVyc29ucxJ6CglHZXRQZXJzb24SIi5haHRvLmlkZW50aXR5LnYxLkdldFBlcnNvblJlcXVlc3QaIy5haHRvLmlkZW50aXR5LnYxLkdldFBlcnNvblJlc3BvbnNlIiSQAgGC0+STAhsSGS92MS9pZGVudGl0eS9wZXJzb25zL3tpZH0SiwEKD0xpc3RDcmVkZW50aWFscxIoLmFodG8uaWRlbnRpdHkudjEuTGlzdENyZWRlbnRpYWxzUmVxdWVzdBopLmFodG8uaWRlbnRpdHkudjEuTGlzdENyZWRlbnRpYWxzUmVzcG9uc2UiI5ACAYLT5JMCGhIYL3YxL2lkZW50aXR5L2NyZWRlbnRpYWxzEoUBCg1BZGRDcmVkZW50aWFsEiYuYWh0by5pZGVudGl0eS52MS5BZGRDcmVkZW50aWFsUmVxdWVzdBonLmFodG8uaWRlbnRpdHkudjEuQWRkQ3JlZGVudGlhbFJlc3BvbnNlIiOC0+STAh06ASoiGC92MS9pZGVudGl0eS9jcmVkZW50aWFscxKDAQoNTGlzdFdvcmtsb2FkcxImLmFodG8uaWRlbnRpdHkudjEuTGlzdFdvcmtsb2Fkc1JlcXVlc3QaJy5haHRvLmlkZW50aXR5LnYxLkxpc3RXb3JrbG9hZHNSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvaWRlbnRpdHkvd29ya2xvYWRzEoMBCg1BZG1pdFdvcmtsb2FkEiYuYWh0by5pZGVudGl0eS52MS5BZG1pdFdvcmtsb2FkUmVxdWVzdBonLmFodG8uaWRlbnRpdHkudjEuQWRtaXRXb3JrbG9hZFJlc3BvbnNlIiGC0+STAhs6ASoiFi92MS9pZGVudGl0eS93b3JrbG9hZHMSfgoMQ3JlYXRlSW52aXRlEiUuYWh0by5pZGVudGl0eS52MS5DcmVhdGVJbnZpdGVSZXF1ZXN0GiYuYWh0by5pZGVudGl0eS52MS5DcmVhdGVJbnZpdGVSZXNwb25zZSIfgtPkkwIZOgEqIhQvdjEvaWRlbnRpdHkvaW52aXRlcxJ7CgtMaXN0SW52aXRlcxIkLmFodG8uaWRlbnRpdHkudjEuTGlzdEludml0ZXNSZXF1ZXN0GiUuYWh0by5pZGVudGl0eS52MS5MaXN0SW52aXRlc1Jlc3BvbnNlIh+QAgGC0+STAhYSFC92MS9pZGVudGl0eS9pbnZpdGVzEoUBCgxBY2NlcHRJbnZpdGUSJS5haHRvLmlkZW50aXR5LnYxLkFjY2VwdEludml0ZVJlcXVlc3QaJi5haHRvLmlkZW50aXR5LnYxLkFjY2VwdEludml0ZVJlc3BvbnNlIiaC0+STAiA6ASoiGy92MS9pZGVudGl0eS9pbnZpdGVzL2FjY2VwdBJ5CglHcmFudFJvbGUSIi5haHRvLmlkZW50aXR5LnYxLkdyYW50Um9sZVJlcXVlc3QaIy5haHRvLmlkZW50aXR5LnYxLkdyYW50Um9sZVJlc3BvbnNlIiOC0+STAh06ASoiGC92MS9pZGVudGl0eS9yb2xlcy9ncmFudBJ9CgpSZXZva2VSb2xlEiMuYWh0by5pZGVudGl0eS52MS5SZXZva2VSb2xlUmVxdWVzdBokLmFodG8uaWRlbnRpdHkudjEuUmV2b2tlUm9sZVJlc3BvbnNlIiSC0+STAh46ASoiGS92MS9pZGVudGl0eS9yb2xlcy9yZXZva2USawoGUmV2b2tlEh8uYWh0by5pZGVudGl0eS52MS5SZXZva2VSZXF1ZXN0GiAuYWh0by5pZGVudGl0eS52MS5SZXZva2VSZXNwb25zZSIegtPkkwIYOgEqIhMvdjEvaWRlbnRpdHkvcmV2b2tlEokBChBHZXROZXR3b3JrUG9saWN5EikuYWh0by5pZGVudGl0eS52MS5HZXROZXR3b3JrUG9saWN5UmVxdWVzdBoqLmFodG8uaWRlbnRpdHkudjEuR2V0TmV0d29ya1BvbGljeVJlc3BvbnNlIh6QAgGC0+STAhUSEy92MS9pZGVudGl0eS9wb2xpY3kSiQEKEFNldE5ldHdvcmtQb2xpY3kSKS5haHRvLmlkZW50aXR5LnYxLlNldE5ldHdvcmtQb2xpY3lSZXF1ZXN0GiouYWh0by5pZGVudGl0eS52MS5TZXROZXR3b3JrUG9saWN5UmVzcG9uc2UiHoLT5JMCGDoBKiITL3YxL2lkZW50aXR5L3BvbGljeRKDAQoNTGlzdEd1YXJkaWFucxImLmFodG8uaWRlbnRpdHkudjEuTGlzdEd1YXJkaWFuc1JlcXVlc3QaJy5haHRvLmlkZW50aXR5LnYxLkxpc3RHdWFyZGlhbnNSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvaWRlbnRpdHkvZ3VhcmRpYW5zEoABCgxTZXRHdWFyZGlhbnMSJS5haHRvLmlkZW50aXR5LnYxLlNldEd1YXJkaWFuc1JlcXVlc3QaJi5haHRvLmlkZW50aXR5LnYxLlNldEd1YXJkaWFuc1Jlc3BvbnNlIiGC0+STAhs6ASoiFi92MS9pZGVudGl0eS9ndWFyZGlhbnMSqAEKFlN0YXJ0UmVjb3ZlcnlSZWhlYXJzYWwSLy5haHRvLmlkZW50aXR5LnYxLlN0YXJ0UmVjb3ZlcnlSZWhlYXJzYWxSZXF1ZXN0GjAuYWh0by5pZGVudGl0eS52MS5TdGFydFJlY292ZXJ5UmVoZWFyc2FsUmVzcG9uc2UiK4LT5JMCJToBKiIgL3YxL2lkZW50aXR5L2d1YXJkaWFucy9yZWhlYXJzYWwSlgEKEVNpZ25RdW9ydW1SZXF1ZXN0EiouYWh0by5pZGVudGl0eS52MS5TaWduUXVvcnVtUmVxdWVzdFJlcXVlc3QaKy5haHRvLmlkZW50aXR5LnYxLlNpZ25RdW9ydW1SZXF1ZXN0UmVzcG9uc2UiKILT5JMCIjoBKiIdL3YxL2lkZW50aXR5L3F1b3J1bS97aWR9L3NpZ24SngEKE0NhbmNlbFF1b3J1bVJlcXVlc3QSLC5haHRvLmlkZW50aXR5LnYxLkNhbmNlbFF1b3J1bVJlcXVlc3RSZXF1ZXN0Gi0uYWh0by5pZGVudGl0eS52MS5DYW5jZWxRdW9ydW1SZXF1ZXN0UmVzcG9uc2UiKoLT5JMCJDoBKiIfL3YxL2lkZW50aXR5L3F1b3J1bS97aWR9L2NhbmNlbBKFAQoPTGlzdEF1ZGl0RXZlbnRzEiguYWh0by5pZGVudGl0eS52MS5MaXN0QXVkaXRFdmVudHNSZXF1ZXN0GikuYWh0by5pZGVudGl0eS52MS5MaXN0QXVkaXRFdmVudHNSZXNwb25zZSIdkAIBgtPkkwIUEhIvdjEvaWRlbnRpdHkvYXVkaXQSlAEKEUV4cG9ydEF1ZGl0RXZlbnRzEiouYWh0by5pZGVudGl0eS52MS5FeHBvcnRBdWRpdEV2ZW50c1JlcXVlc3QaKy5haHRvLmlkZW50aXR5LnYxLkV4cG9ydEF1ZGl0RXZlbnRzUmVzcG9uc2UiJJACAYLT5JMCGxIZL3YxL2lkZW50aXR5L2F1ZGl0L2V4cG9ydDABQj5aPGdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vaWRlbnRpdHkvdjE7aWRlbnRpdHl2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
+ * CreateSignInChallengeRequest is the input of CreateSignInChallenge. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.CreateSignInChallengeRequest
  */
 export type CreateSignInChallengeRequest = Message<"ahto.identity.v1.CreateSignInChallengeRequest"> & {
@@ -42,6 +44,8 @@ export const CreateSignInChallengeRequestSchema: GenMessage<CreateSignInChalleng
   messageDesc(file_ahto_identity_v1_identity, 0);
 
 /**
+ * CreateSignInChallengeResponse is the output of CreateSignInChallenge.
+ *
  * @generated from message ahto.identity.v1.CreateSignInChallengeResponse
  */
 export type CreateSignInChallengeResponse = Message<"ahto.identity.v1.CreateSignInChallengeResponse"> & {
@@ -54,6 +58,8 @@ export type CreateSignInChallengeResponse = Message<"ahto.identity.v1.CreateSign
   nonce: Uint8Array;
 
   /**
+   * When the nonce stops being valid, 5 minutes after it was made.
+   *
    * @generated from field: google.protobuf.Timestamp expires_at = 2;
    */
   expiresAt?: Timestamp | undefined;
@@ -89,6 +95,8 @@ export const CreateSignInChallengeResponseSchema: GenMessage<CreateSignInChallen
   messageDesc(file_ahto_identity_v1_identity, 1);
 
 /**
+ * VerifySignInRequest is the input of VerifySignIn.
+ *
  * @generated from message ahto.identity.v1.VerifySignInRequest
  */
 export type VerifySignInRequest = Message<"ahto.identity.v1.VerifySignInRequest"> & {
@@ -219,15 +227,21 @@ export const WebAuthnAssertionSchema: GenMessage<WebAuthnAssertion> = /*@__PURE_
   messageDesc(file_ahto_identity_v1_identity, 4);
 
 /**
+ * VerifySignInResponse is the output of VerifySignIn.
+ *
  * @generated from message ahto.identity.v1.VerifySignInResponse
  */
 export type VerifySignInResponse = Message<"ahto.identity.v1.VerifySignInResponse"> & {
   /**
+   * The session that was started or renewed.
+   *
    * @generated from field: ahto.identity.v1.Session session = 1;
    */
   session?: Session | undefined;
 
   /**
+   * The person it belongs to.
+   *
    * @generated from field: ahto.identity.v1.Person person = 2;
    */
   person?: Person | undefined;
@@ -241,6 +255,8 @@ export const VerifySignInResponseSchema: GenMessage<VerifySignInResponse> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 5);
 
 /**
+ * CreateOneTimeCodeRequest is the input of CreateOneTimeCode.
+ *
  * @generated from message ahto.identity.v1.CreateOneTimeCodeRequest
  */
 export type CreateOneTimeCodeRequest = Message<"ahto.identity.v1.CreateOneTimeCodeRequest"> & {
@@ -267,6 +283,8 @@ export const CreateOneTimeCodeRequestSchema: GenMessage<CreateOneTimeCodeRequest
   messageDesc(file_ahto_identity_v1_identity, 6);
 
 /**
+ * CreateOneTimeCodeResponse is the output of CreateOneTimeCode.
+ *
  * @generated from message ahto.identity.v1.CreateOneTimeCodeResponse
  */
 export type CreateOneTimeCodeResponse = Message<"ahto.identity.v1.CreateOneTimeCodeResponse"> & {
@@ -278,6 +296,8 @@ export type CreateOneTimeCodeResponse = Message<"ahto.identity.v1.CreateOneTimeC
   code: string;
 
   /**
+   * When the code stops working, 5 minutes after it was made.
+   *
    * @generated from field: google.protobuf.Timestamp expires_at = 2;
    */
   expiresAt?: Timestamp | undefined;
@@ -305,6 +325,8 @@ export type Session = Message<"ahto.identity.v1.Session"> & {
   id: string;
 
   /**
+   * The person who is signed in.
+   *
    * @generated from field: string person_id = 2;
    */
   personId: string;
@@ -317,11 +339,15 @@ export type Session = Message<"ahto.identity.v1.Session"> & {
   credentialId: string;
 
   /**
+   * When the session started.
+   *
    * @generated from field: google.protobuf.Timestamp created_at = 4;
    */
   createdAt?: Timestamp | undefined;
 
   /**
+   * When the session last made a call.
+   *
    * @generated from field: google.protobuf.Timestamp last_used_at = 5;
    */
   lastUsedAt?: Timestamp | undefined;
@@ -373,6 +399,8 @@ export const SessionSchema: GenMessage<Session> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 8);
 
 /**
+ * GetSessionRequest is the input of GetSession. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.GetSessionRequest
  */
 export type GetSessionRequest = Message<"ahto.identity.v1.GetSessionRequest"> & {
@@ -386,15 +414,21 @@ export const GetSessionRequestSchema: GenMessage<GetSessionRequest> = /*@__PURE_
   messageDesc(file_ahto_identity_v1_identity, 9);
 
 /**
+ * GetSessionResponse is the output of GetSession.
+ *
  * @generated from message ahto.identity.v1.GetSessionResponse
  */
 export type GetSessionResponse = Message<"ahto.identity.v1.GetSessionResponse"> & {
   /**
+   * The caller's session.
+   *
    * @generated from field: ahto.identity.v1.Session session = 1;
    */
   session?: Session | undefined;
 
   /**
+   * The person it belongs to.
+   *
    * @generated from field: ahto.identity.v1.Person person = 2;
    */
   person?: Person | undefined;
@@ -408,6 +442,8 @@ export const GetSessionResponseSchema: GenMessage<GetSessionResponse> = /*@__PUR
   messageDesc(file_ahto_identity_v1_identity, 10);
 
 /**
+ * ListSessionsRequest is the input of ListSessions.
+ *
  * @generated from message ahto.identity.v1.ListSessionsRequest
  */
 export type ListSessionsRequest = Message<"ahto.identity.v1.ListSessionsRequest"> & {
@@ -419,14 +455,14 @@ export type ListSessionsRequest = Message<"ahto.identity.v1.ListSessionsRequest"
   personId: string;
 
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 2;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 3;
    */
@@ -441,10 +477,14 @@ export const ListSessionsRequestSchema: GenMessage<ListSessionsRequest> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 11);
 
 /**
+ * ListSessionsResponse is the output of ListSessions.
+ *
  * @generated from message ahto.identity.v1.ListSessionsResponse
  */
 export type ListSessionsResponse = Message<"ahto.identity.v1.ListSessionsResponse"> & {
   /**
+   * One page of sessions, newest first.
+   *
    * @generated from field: repeated ahto.identity.v1.Session sessions = 1;
    */
   sessions: Session[];
@@ -457,6 +497,8 @@ export type ListSessionsResponse = Message<"ahto.identity.v1.ListSessionsRespons
   nextPageToken: string;
 
   /**
+   * How many sessions there are, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -470,6 +512,8 @@ export const ListSessionsResponseSchema: GenMessage<ListSessionsResponse> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 12);
 
 /**
+ * RevokeSessionRequest is the input of RevokeSession.
+ *
  * @generated from message ahto.identity.v1.RevokeSessionRequest
  */
 export type RevokeSessionRequest = Message<"ahto.identity.v1.RevokeSessionRequest"> & {
@@ -489,6 +533,8 @@ export const RevokeSessionRequestSchema: GenMessage<RevokeSessionRequest> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 13);
 
 /**
+ * RevokeSessionResponse is the output of RevokeSession. It has no fields.
+ *
  * @generated from message ahto.identity.v1.RevokeSessionResponse
  */
 export type RevokeSessionResponse = Message<"ahto.identity.v1.RevokeSessionResponse"> & {
@@ -502,6 +548,8 @@ export const RevokeSessionResponseSchema: GenMessage<RevokeSessionResponse> = /*
   messageDesc(file_ahto_identity_v1_identity, 14);
 
 /**
+ * SignOutRequest is the input of SignOut. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.SignOutRequest
  */
 export type SignOutRequest = Message<"ahto.identity.v1.SignOutRequest"> & {
@@ -515,6 +563,8 @@ export const SignOutRequestSchema: GenMessage<SignOutRequest> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 15);
 
 /**
+ * SignOutResponse is the output of SignOut. It has no fields.
+ *
  * @generated from message ahto.identity.v1.SignOutResponse
  */
 export type SignOutResponse = Message<"ahto.identity.v1.SignOutResponse"> & {
@@ -528,6 +578,8 @@ export const SignOutResponseSchema: GenMessage<SignOutResponse> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 16);
 
 /**
+ * GetAuthorityStatusRequest is the input of GetAuthorityStatus. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.GetAuthorityStatusRequest
  */
 export type GetAuthorityStatusRequest = Message<"ahto.identity.v1.GetAuthorityStatusRequest"> & {
@@ -541,15 +593,21 @@ export const GetAuthorityStatusRequestSchema: GenMessage<GetAuthorityStatusReque
   messageDesc(file_ahto_identity_v1_identity, 17);
 
 /**
+ * GetAuthorityStatusResponse is the output of GetAuthorityStatus.
+ *
  * @generated from message ahto.identity.v1.GetAuthorityStatusResponse
  */
 export type GetAuthorityStatusResponse = Message<"ahto.identity.v1.GetAuthorityStatusResponse"> & {
   /**
+   * Whether this node holds a lease from the authority.
+   *
    * @generated from field: ahto.identity.v1.GetAuthorityStatusResponse.LeaseState lease_state = 1;
    */
   leaseState: GetAuthorityStatusResponse_LeaseState;
 
   /**
+   * When the lease ends unless it is renewed.
+   *
    * @generated from field: google.protobuf.Timestamp lease_expires_at = 2;
    */
   leaseExpiresAt?: Timestamp | undefined;
@@ -562,11 +620,15 @@ export type GetAuthorityStatusResponse = Message<"ahto.identity.v1.GetAuthorityS
   lastVerifiedAt?: Timestamp | undefined;
 
   /**
+   * With LEASE_STATE_SERVING_LAST_VERIFIED, when remote calls stop. Otherwise unset.
+   *
    * @generated from field: google.protobuf.Timestamp serve_last_verified_until = 4;
    */
   serveLastVerifiedUntil?: Timestamp | undefined;
 
   /**
+   * The epoch of the authority's certificate in force; it counts up.
+   *
    * @generated from field: uint64 epoch = 5;
    */
   epoch: bigint;
@@ -586,16 +648,22 @@ export type GetAuthorityStatusResponse = Message<"ahto.identity.v1.GetAuthorityS
   headSeq: bigint;
 
   /**
+   * The hash of the newest entry this node has applied.
+   *
    * @generated from field: bytes head_hash = 8;
    */
   headHash: Uint8Array;
 
   /**
+   * The nodes of the authority group.
+   *
    * @generated from field: repeated ahto.identity.v1.AuthorityNode nodes = 9;
    */
   nodes: AuthorityNode[];
 
   /**
+   * What this node does while it holds no lease.
+   *
    * @generated from field: ahto.identity.v1.OutagePolicy outage = 10;
    */
   outage: OutagePolicy;
@@ -678,11 +746,15 @@ export const GetAuthorityStatusResponse_LeaseStateSchema: GenEnum<GetAuthoritySt
  */
 export type AuthorityNode = Message<"ahto.identity.v1.AuthorityNode"> & {
   /**
+   * The node's libp2p peer id.
+   *
    * @generated from field: string peer_id = 1;
    */
   peerId: string;
 
   /**
+   * Whether it is the leader of the group.
+   *
    * @generated from field: bool leader = 2;
    */
   leader: boolean;
@@ -709,6 +781,8 @@ export const AuthorityNodeSchema: GenMessage<AuthorityNode> = /*@__PURE__*/
  */
 export type Person = Message<"ahto.identity.v1.Person"> & {
   /**
+   * The person's id.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
@@ -728,16 +802,22 @@ export type Person = Message<"ahto.identity.v1.Person"> & {
   owner: boolean;
 
   /**
+   * The roles the person holds.
+   *
    * @generated from field: repeated ahto.identity.v1.Grant grants = 4;
    */
   grants: Grant[];
 
   /**
+   * Whether the person is in force or revoked.
+   *
    * @generated from field: ahto.identity.v1.State state = 5;
    */
   state: State;
 
   /**
+   * When the person was admitted.
+   *
    * @generated from field: google.protobuf.Timestamp created_at = 6;
    */
   createdAt?: Timestamp | undefined;
@@ -771,6 +851,8 @@ export type Grant = Message<"ahto.identity.v1.Grant"> & {
   principalId: string;
 
   /**
+   * The role granted.
+   *
    * @generated from field: ahto.identity.v1.Role role = 3;
    */
   role: Role;
@@ -791,18 +873,20 @@ export const GrantSchema: GenMessage<Grant> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 21);
 
 /**
+ * ListPersonsRequest is the input of ListPersons.
+ *
  * @generated from message ahto.identity.v1.ListPersonsRequest
  */
 export type ListPersonsRequest = Message<"ahto.identity.v1.ListPersonsRequest"> & {
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 2;
    */
@@ -824,10 +908,14 @@ export const ListPersonsRequestSchema: GenMessage<ListPersonsRequest> = /*@__PUR
   messageDesc(file_ahto_identity_v1_identity, 22);
 
 /**
+ * ListPersonsResponse is the output of ListPersons.
+ *
  * @generated from message ahto.identity.v1.ListPersonsResponse
  */
 export type ListPersonsResponse = Message<"ahto.identity.v1.ListPersonsResponse"> & {
   /**
+   * One page of people, in the order they were admitted.
+   *
    * @generated from field: repeated ahto.identity.v1.Person persons = 1;
    */
   persons: Person[];
@@ -840,6 +928,8 @@ export type ListPersonsResponse = Message<"ahto.identity.v1.ListPersonsResponse"
   nextPageToken: string;
 
   /**
+   * How many people there are, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -853,6 +943,8 @@ export const ListPersonsResponseSchema: GenMessage<ListPersonsResponse> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 23);
 
 /**
+ * GetPersonRequest is the input of GetPerson.
+ *
  * @generated from message ahto.identity.v1.GetPersonRequest
  */
 export type GetPersonRequest = Message<"ahto.identity.v1.GetPersonRequest"> & {
@@ -872,10 +964,14 @@ export const GetPersonRequestSchema: GenMessage<GetPersonRequest> = /*@__PURE__*
   messageDesc(file_ahto_identity_v1_identity, 24);
 
 /**
+ * GetPersonResponse is the output of GetPerson.
+ *
  * @generated from message ahto.identity.v1.GetPersonResponse
  */
 export type GetPersonResponse = Message<"ahto.identity.v1.GetPersonResponse"> & {
   /**
+   * The person, with their grants.
+   *
    * @generated from field: ahto.identity.v1.Person person = 1;
    */
   person?: Person | undefined;
@@ -895,26 +991,36 @@ export const GetPersonResponseSchema: GenMessage<GetPersonResponse> = /*@__PURE_
  */
 export type Credential = Message<"ahto.identity.v1.Credential"> & {
   /**
+   * The credential's id: a device key in hex, a passkey id in base64url.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * The person it belongs to.
+   *
    * @generated from field: string person_id = 2;
    */
   personId: string;
 
   /**
+   * Whether it is a device key or a passkey.
+   *
    * @generated from field: ahto.identity.v1.Credential.Kind kind = 3;
    */
   kind: Credential_Kind;
 
   /**
+   * The name given when it was added. Empty: the log keeps no label.
+   *
    * @generated from field: string label = 4;
    */
   label: string;
 
   /**
+   * The key's signature algorithm.
+   *
    * @generated from field: ahto.identity.v1.KeyType key_type = 5;
    */
   keyType: KeyType;
@@ -934,6 +1040,8 @@ export type Credential = Message<"ahto.identity.v1.Credential"> & {
   peerId: string;
 
   /**
+   * What the key may do on the transport. Device keys only.
+   *
    * @generated from field: ahto.identity.v1.TransportRole transport_role = 8;
    */
   transportRole: TransportRole;
@@ -946,16 +1054,22 @@ export type Credential = Message<"ahto.identity.v1.Credential"> & {
   aaguid: string;
 
   /**
+   * Whether the credential is in force or revoked.
+   *
    * @generated from field: ahto.identity.v1.State state = 10;
    */
   state: State;
 
   /**
+   * When it was added. Unset: the log keeps no time.
+   *
    * @generated from field: google.protobuf.Timestamp created_at = 11;
    */
   createdAt?: Timestamp | undefined;
 
   /**
+   * When it last signed in. Unset: the log keeps no time.
+   *
    * @generated from field: google.protobuf.Timestamp last_used_at = 12;
    */
   lastUsedAt?: Timestamp | undefined;
@@ -1006,6 +1120,8 @@ export const Credential_KindSchema: GenEnum<Credential_Kind> = /*@__PURE__*/
   enumDesc(file_ahto_identity_v1_identity, 26, 0);
 
 /**
+ * ListCredentialsRequest is the input of ListCredentials.
+ *
  * @generated from message ahto.identity.v1.ListCredentialsRequest
  */
 export type ListCredentialsRequest = Message<"ahto.identity.v1.ListCredentialsRequest"> & {
@@ -1018,14 +1134,14 @@ export type ListCredentialsRequest = Message<"ahto.identity.v1.ListCredentialsRe
   personId: string;
 
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 2;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 3;
    */
@@ -1040,10 +1156,14 @@ export const ListCredentialsRequestSchema: GenMessage<ListCredentialsRequest> = 
   messageDesc(file_ahto_identity_v1_identity, 27);
 
 /**
+ * ListCredentialsResponse is the output of ListCredentials.
+ *
  * @generated from message ahto.identity.v1.ListCredentialsResponse
  */
 export type ListCredentialsResponse = Message<"ahto.identity.v1.ListCredentialsResponse"> & {
   /**
+   * One page of credentials, ordered by key.
+   *
    * @generated from field: repeated ahto.identity.v1.Credential credentials = 1;
    */
   credentials: Credential[];
@@ -1056,6 +1176,8 @@ export type ListCredentialsResponse = Message<"ahto.identity.v1.ListCredentialsR
   nextPageToken: string;
 
   /**
+   * How many credentials there are, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -1183,6 +1305,8 @@ export const WebAuthnRegistrationSchema: GenMessage<WebAuthnRegistration> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 31);
 
 /**
+ * AddCredentialRequest is the input of AddCredential.
+ *
  * @generated from message ahto.identity.v1.AddCredentialRequest
  */
 export type AddCredentialRequest = Message<"ahto.identity.v1.AddCredentialRequest"> & {
@@ -1209,10 +1333,14 @@ export const AddCredentialRequestSchema: GenMessage<AddCredentialRequest> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 32);
 
 /**
+ * AddCredentialResponse is the output of AddCredential.
+ *
  * @generated from message ahto.identity.v1.AddCredentialResponse
  */
 export type AddCredentialResponse = Message<"ahto.identity.v1.AddCredentialResponse"> & {
   /**
+   * The credential that was added.
+   *
    * @generated from field: ahto.identity.v1.Credential credential = 1;
    */
   credential?: Credential | undefined;
@@ -1232,21 +1360,29 @@ export const AddCredentialResponseSchema: GenMessage<AddCredentialResponse> = /*
  */
 export type Workload = Message<"ahto.identity.v1.Workload"> & {
   /**
+   * The workload's id.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * The workload's libp2p peer id.
+   *
    * @generated from field: string peer_id = 2;
    */
   peerId: string;
 
   /**
+   * The name it was admitted under.
+   *
    * @generated from field: string name = 3;
    */
   name: string;
 
   /**
+   * What it may do on the transport.
+   *
    * @generated from field: ahto.identity.v1.TransportRole transport_role = 4;
    */
   transportRole: TransportRole;
@@ -1259,16 +1395,22 @@ export type Workload = Message<"ahto.identity.v1.Workload"> & {
   ownerPersonId: string;
 
   /**
+   * Whether the workload is in force or revoked.
+   *
    * @generated from field: ahto.identity.v1.State state = 6;
    */
   state: State;
 
   /**
+   * The roles it holds.
+   *
    * @generated from field: repeated ahto.identity.v1.Grant grants = 7;
    */
   grants: Grant[];
 
   /**
+   * When it was admitted.
+   *
    * @generated from field: google.protobuf.Timestamp created_at = 8;
    */
   createdAt?: Timestamp | undefined;
@@ -1282,18 +1424,20 @@ export const WorkloadSchema: GenMessage<Workload> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 34);
 
 /**
+ * ListWorkloadsRequest is the input of ListWorkloads.
+ *
  * @generated from message ahto.identity.v1.ListWorkloadsRequest
  */
 export type ListWorkloadsRequest = Message<"ahto.identity.v1.ListWorkloadsRequest"> & {
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 2;
    */
@@ -1308,10 +1452,14 @@ export const ListWorkloadsRequestSchema: GenMessage<ListWorkloadsRequest> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 35);
 
 /**
+ * ListWorkloadsResponse is the output of ListWorkloads.
+ *
  * @generated from message ahto.identity.v1.ListWorkloadsResponse
  */
 export type ListWorkloadsResponse = Message<"ahto.identity.v1.ListWorkloadsResponse"> & {
   /**
+   * One page of workloads.
+   *
    * @generated from field: repeated ahto.identity.v1.Workload workloads = 1;
    */
   workloads: Workload[];
@@ -1324,6 +1472,8 @@ export type ListWorkloadsResponse = Message<"ahto.identity.v1.ListWorkloadsRespo
   nextPageToken: string;
 
   /**
+   * How many workloads there are, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -1337,6 +1487,8 @@ export const ListWorkloadsResponseSchema: GenMessage<ListWorkloadsResponse> = /*
   messageDesc(file_ahto_identity_v1_identity, 36);
 
 /**
+ * AdmitWorkloadRequest is the input of AdmitWorkload.
+ *
  * @generated from message ahto.identity.v1.AdmitWorkloadRequest
  */
 export type AdmitWorkloadRequest = Message<"ahto.identity.v1.AdmitWorkloadRequest"> & {
@@ -1370,10 +1522,14 @@ export const AdmitWorkloadRequestSchema: GenMessage<AdmitWorkloadRequest> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 37);
 
 /**
+ * AdmitWorkloadResponse is the output of AdmitWorkload.
+ *
  * @generated from message ahto.identity.v1.AdmitWorkloadResponse
  */
 export type AdmitWorkloadResponse = Message<"ahto.identity.v1.AdmitWorkloadResponse"> & {
   /**
+   * The workload that was admitted.
+   *
    * @generated from field: ahto.identity.v1.Workload workload = 1;
    */
   workload?: Workload | undefined;
@@ -1387,10 +1543,14 @@ export const AdmitWorkloadResponseSchema: GenMessage<AdmitWorkloadResponse> = /*
   messageDesc(file_ahto_identity_v1_identity, 38);
 
 /**
+ * An invite to join the network, as the log holds it. The token is never here.
+ *
  * @generated from message ahto.identity.v1.Invite
  */
 export type Invite = Message<"ahto.identity.v1.Invite"> & {
   /**
+   * The invite's id: the hex SHA-256 of its token.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
@@ -1403,21 +1563,29 @@ export type Invite = Message<"ahto.identity.v1.Invite"> & {
   role: Role;
 
   /**
+   * The person who made it.
+   *
    * @generated from field: string created_by_person_id = 4;
    */
   createdByPersonId: string;
 
   /**
+   * When it was made.
+   *
    * @generated from field: google.protobuf.Timestamp created_at = 5;
    */
   createdAt?: Timestamp | undefined;
 
   /**
+   * When it stops being valid.
+   *
    * @generated from field: google.protobuf.Timestamp expires_at = 6;
    */
   expiresAt?: Timestamp | undefined;
 
   /**
+   * Whether it is still open, used, revoked or expired.
+   *
    * @generated from field: ahto.identity.v1.State state = 7;
    */
   state: State;
@@ -1438,6 +1606,8 @@ export const InviteSchema: GenMessage<Invite> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 39);
 
 /**
+ * CreateInviteRequest is the input of CreateInvite.
+ *
  * @generated from message ahto.identity.v1.CreateInviteRequest
  */
 export type CreateInviteRequest = Message<"ahto.identity.v1.CreateInviteRequest"> & {
@@ -1464,10 +1634,14 @@ export const CreateInviteRequestSchema: GenMessage<CreateInviteRequest> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 40);
 
 /**
+ * CreateInviteResponse is the output of CreateInvite.
+ *
  * @generated from message ahto.identity.v1.CreateInviteResponse
  */
 export type CreateInviteResponse = Message<"ahto.identity.v1.CreateInviteResponse"> & {
   /**
+   * The invite.
+   *
    * @generated from field: ahto.identity.v1.Invite invite = 1;
    */
   invite?: Invite | undefined;
@@ -1488,18 +1662,20 @@ export const CreateInviteResponseSchema: GenMessage<CreateInviteResponse> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 41);
 
 /**
+ * ListInvitesRequest is the input of ListInvites.
+ *
  * @generated from message ahto.identity.v1.ListInvitesRequest
  */
 export type ListInvitesRequest = Message<"ahto.identity.v1.ListInvitesRequest"> & {
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 1;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 2;
    */
@@ -1514,10 +1690,14 @@ export const ListInvitesRequestSchema: GenMessage<ListInvitesRequest> = /*@__PUR
   messageDesc(file_ahto_identity_v1_identity, 42);
 
 /**
+ * ListInvitesResponse is the output of ListInvites.
+ *
  * @generated from message ahto.identity.v1.ListInvitesResponse
  */
 export type ListInvitesResponse = Message<"ahto.identity.v1.ListInvitesResponse"> & {
   /**
+   * One page of invites, oldest first.
+   *
    * @generated from field: repeated ahto.identity.v1.Invite invites = 1;
    */
   invites: Invite[];
@@ -1530,6 +1710,8 @@ export type ListInvitesResponse = Message<"ahto.identity.v1.ListInvitesResponse"
   nextPageToken: string;
 
   /**
+   * How many invites there are, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -1543,6 +1725,8 @@ export const ListInvitesResponseSchema: GenMessage<ListInvitesResponse> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 43);
 
 /**
+ * AcceptInviteRequest is the input of AcceptInvite.
+ *
  * @generated from message ahto.identity.v1.AcceptInviteRequest
  */
 export type AcceptInviteRequest = Message<"ahto.identity.v1.AcceptInviteRequest"> & {
@@ -1583,15 +1767,21 @@ export const AcceptInviteRequestSchema: GenMessage<AcceptInviteRequest> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 44);
 
 /**
+ * AcceptInviteResponse is the output of AcceptInvite.
+ *
  * @generated from message ahto.identity.v1.AcceptInviteResponse
  */
 export type AcceptInviteResponse = Message<"ahto.identity.v1.AcceptInviteResponse"> & {
   /**
+   * The person that was created.
+   *
    * @generated from field: ahto.identity.v1.Person person = 1;
    */
   person?: Person | undefined;
 
   /**
+   * The session that was started for them.
+   *
    * @generated from field: ahto.identity.v1.Session session = 2;
    */
   session?: Session | undefined;
@@ -1605,6 +1795,8 @@ export const AcceptInviteResponseSchema: GenMessage<AcceptInviteResponse> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 45);
 
 /**
+ * GrantRoleRequest is the input of GrantRole.
+ *
  * @generated from message ahto.identity.v1.GrantRoleRequest
  */
 export type GrantRoleRequest = Message<"ahto.identity.v1.GrantRoleRequest"> & {
@@ -1638,10 +1830,14 @@ export const GrantRoleRequestSchema: GenMessage<GrantRoleRequest> = /*@__PURE__*
   messageDesc(file_ahto_identity_v1_identity, 46);
 
 /**
+ * GrantRoleResponse is the output of GrantRole.
+ *
  * @generated from message ahto.identity.v1.GrantRoleResponse
  */
 export type GrantRoleResponse = Message<"ahto.identity.v1.GrantRoleResponse"> & {
   /**
+   * The grant that was made.
+   *
    * @generated from field: ahto.identity.v1.Grant grant = 1;
    */
   grant?: Grant | undefined;
@@ -1655,6 +1851,8 @@ export const GrantRoleResponseSchema: GenMessage<GrantRoleResponse> = /*@__PURE_
   messageDesc(file_ahto_identity_v1_identity, 47);
 
 /**
+ * RevokeRoleRequest is the input of RevokeRole.
+ *
  * @generated from message ahto.identity.v1.RevokeRoleRequest
  */
 export type RevokeRoleRequest = Message<"ahto.identity.v1.RevokeRoleRequest"> & {
@@ -1674,6 +1872,8 @@ export const RevokeRoleRequestSchema: GenMessage<RevokeRoleRequest> = /*@__PURE_
   messageDesc(file_ahto_identity_v1_identity, 48);
 
 /**
+ * RevokeRoleResponse is the output of RevokeRole. It has no fields.
+ *
  * @generated from message ahto.identity.v1.RevokeRoleResponse
  */
 export type RevokeRoleResponse = Message<"ahto.identity.v1.RevokeRoleResponse"> & {
@@ -1687,6 +1887,8 @@ export const RevokeRoleResponseSchema: GenMessage<RevokeRoleResponse> = /*@__PUR
   messageDesc(file_ahto_identity_v1_identity, 49);
 
 /**
+ * RevokeRequest is the input of Revoke. Name one target.
+ *
  * @generated from message ahto.identity.v1.RevokeRequest
  */
 export type RevokeRequest = Message<"ahto.identity.v1.RevokeRequest"> & {
@@ -1744,6 +1946,8 @@ export const RevokeRequestSchema: GenMessage<RevokeRequest> = /*@__PURE__*/
   messageDesc(file_ahto_identity_v1_identity, 50);
 
 /**
+ * RevokeResponse is the output of Revoke.
+ *
  * @generated from message ahto.identity.v1.RevokeResponse
  */
 export type RevokeResponse = Message<"ahto.identity.v1.RevokeResponse"> & {
@@ -1804,15 +2008,16 @@ export type NetworkPolicy = Message<"ahto.identity.v1.NetworkPolicy"> & {
   outageMinutes: number;
 
   /**
-   * Who sees people's names.
+   * Who sees people's names. Not served yet: a value other than UNSPECIFIED is refused
+   * with UNIMPLEMENTED.
    *
    * @generated from field: ahto.identity.v1.NetworkPolicy.Names names = 6;
    */
   names: NetworkPolicy_Names;
 
   /**
-   * How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
-   * value is refused.
+   * How long an epoch certificate lasts. Not served yet: a non-zero value is refused with
+   * UNIMPLEMENTED.
    *
    * @generated from field: google.protobuf.Duration epoch_lifetime = 7;
    */
@@ -1954,6 +2159,8 @@ export const NetworkPolicy_NamesSchema: GenEnum<NetworkPolicy_Names> = /*@__PURE
   enumDesc(file_ahto_identity_v1_identity, 52, 1);
 
 /**
+ * GetNetworkPolicyRequest is the input of GetNetworkPolicy. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.GetNetworkPolicyRequest
  */
 export type GetNetworkPolicyRequest = Message<"ahto.identity.v1.GetNetworkPolicyRequest"> & {
@@ -1967,10 +2174,14 @@ export const GetNetworkPolicyRequestSchema: GenMessage<GetNetworkPolicyRequest> 
   messageDesc(file_ahto_identity_v1_identity, 53);
 
 /**
+ * GetNetworkPolicyResponse is the output of GetNetworkPolicy.
+ *
  * @generated from message ahto.identity.v1.GetNetworkPolicyResponse
  */
 export type GetNetworkPolicyResponse = Message<"ahto.identity.v1.GetNetworkPolicyResponse"> & {
   /**
+   * The policy in force.
+   *
    * @generated from field: ahto.identity.v1.NetworkPolicy policy = 1;
    */
   policy?: NetworkPolicy | undefined;
@@ -1984,6 +2195,8 @@ export const GetNetworkPolicyResponseSchema: GenMessage<GetNetworkPolicyResponse
   messageDesc(file_ahto_identity_v1_identity, 54);
 
 /**
+ * SetNetworkPolicyRequest is the input of SetNetworkPolicy.
+ *
  * @generated from message ahto.identity.v1.SetNetworkPolicyRequest
  */
 export type SetNetworkPolicyRequest = Message<"ahto.identity.v1.SetNetworkPolicyRequest"> & {
@@ -2003,10 +2216,14 @@ export const SetNetworkPolicyRequestSchema: GenMessage<SetNetworkPolicyRequest> 
   messageDesc(file_ahto_identity_v1_identity, 55);
 
 /**
+ * SetNetworkPolicyResponse is the output of SetNetworkPolicy.
+ *
  * @generated from message ahto.identity.v1.SetNetworkPolicyResponse
  */
 export type SetNetworkPolicyResponse = Message<"ahto.identity.v1.SetNetworkPolicyResponse"> & {
   /**
+   * The policy now in force.
+   *
    * @generated from field: ahto.identity.v1.NetworkPolicy policy = 1;
    */
   policy?: NetworkPolicy | undefined;
@@ -2075,11 +2292,15 @@ export const GuardianSchema: GenMessage<Guardian> = /*@__PURE__*/
  */
 export type QuorumRequest = Message<"ahto.identity.v1.QuorumRequest"> & {
   /**
+   * The request's id: 64 hex digits.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * Whether it changes the guardians or rehearses a recovery.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest.Kind kind = 2;
    */
   kind: QuorumRequest_Kind;
@@ -2093,6 +2314,8 @@ export type QuorumRequest = Message<"ahto.identity.v1.QuorumRequest"> & {
   payload: Uint8Array;
 
   /**
+   * How many guardians must sign it.
+   *
    * @generated from field: int32 threshold = 4;
    */
   threshold: number;
@@ -2105,11 +2328,15 @@ export type QuorumRequest = Message<"ahto.identity.v1.QuorumRequest"> & {
   signers: string[];
 
   /**
+   * Where the request is: open, done, failed, expired or cancelled.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest.State state = 6;
    */
   state: QuorumRequest_State;
 
   /**
+   * When an open request stops accepting signatures.
+   *
    * @generated from field: google.protobuf.Timestamp expires_at = 7;
    */
   expiresAt?: Timestamp | undefined;
@@ -2207,6 +2434,8 @@ export const QuorumRequest_StateSchema: GenEnum<QuorumRequest_State> = /*@__PURE
   enumDesc(file_ahto_identity_v1_identity, 58, 1);
 
 /**
+ * ListGuardiansRequest is the input of ListGuardians. It takes no fields.
+ *
  * @generated from message ahto.identity.v1.ListGuardiansRequest
  */
 export type ListGuardiansRequest = Message<"ahto.identity.v1.ListGuardiansRequest"> & {
@@ -2220,15 +2449,21 @@ export const ListGuardiansRequestSchema: GenMessage<ListGuardiansRequest> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 59);
 
 /**
+ * ListGuardiansResponse is the output of ListGuardians.
+ *
  * @generated from message ahto.identity.v1.ListGuardiansResponse
  */
 export type ListGuardiansResponse = Message<"ahto.identity.v1.ListGuardiansResponse"> & {
   /**
+   * The guardians in force.
+   *
    * @generated from field: repeated ahto.identity.v1.Guardian guardians = 1;
    */
   guardians: Guardian[];
 
   /**
+   * How many of them must sign a recovery or a guardian change.
+   *
    * @generated from field: int32 threshold = 2;
    */
   threshold: number;
@@ -2241,6 +2476,8 @@ export type ListGuardiansResponse = Message<"ahto.identity.v1.ListGuardiansRespo
   lastRehearsalAt?: Timestamp | undefined;
 
   /**
+   * The quorum requests that still take signatures.
+   *
    * @generated from field: repeated ahto.identity.v1.QuorumRequest open_requests = 4;
    */
   openRequests: QuorumRequest[];
@@ -2254,6 +2491,8 @@ export const ListGuardiansResponseSchema: GenMessage<ListGuardiansResponse> = /*
   messageDesc(file_ahto_identity_v1_identity, 60);
 
 /**
+ * SetGuardiansRequest is the input of SetGuardians.
+ *
  * @generated from message ahto.identity.v1.SetGuardiansRequest
  */
 export type SetGuardiansRequest = Message<"ahto.identity.v1.SetGuardiansRequest"> & {
@@ -2280,10 +2519,14 @@ export const SetGuardiansRequestSchema: GenMessage<SetGuardiansRequest> = /*@__P
   messageDesc(file_ahto_identity_v1_identity, 61);
 
 /**
+ * SetGuardiansResponse is the output of SetGuardians.
+ *
  * @generated from message ahto.identity.v1.SetGuardiansResponse
  */
 export type SetGuardiansResponse = Message<"ahto.identity.v1.SetGuardiansResponse"> & {
   /**
+   * The quorum request that carries the change.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest request = 1;
    */
   request?: QuorumRequest | undefined;
@@ -2297,6 +2540,9 @@ export const SetGuardiansResponseSchema: GenMessage<SetGuardiansResponse> = /*@_
   messageDesc(file_ahto_identity_v1_identity, 62);
 
 /**
+ * StartRecoveryRehearsalRequest is the input of StartRecoveryRehearsal. It takes no
+ * fields.
+ *
  * @generated from message ahto.identity.v1.StartRecoveryRehearsalRequest
  */
 export type StartRecoveryRehearsalRequest = Message<"ahto.identity.v1.StartRecoveryRehearsalRequest"> & {
@@ -2310,10 +2556,14 @@ export const StartRecoveryRehearsalRequestSchema: GenMessage<StartRecoveryRehear
   messageDesc(file_ahto_identity_v1_identity, 63);
 
 /**
+ * StartRecoveryRehearsalResponse is the output of StartRecoveryRehearsal.
+ *
  * @generated from message ahto.identity.v1.StartRecoveryRehearsalResponse
  */
 export type StartRecoveryRehearsalResponse = Message<"ahto.identity.v1.StartRecoveryRehearsalResponse"> & {
   /**
+   * The quorum request for the rehearsal.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest request = 1;
    */
   request?: QuorumRequest | undefined;
@@ -2327,6 +2577,8 @@ export const StartRecoveryRehearsalResponseSchema: GenMessage<StartRecoveryRehea
   messageDesc(file_ahto_identity_v1_identity, 64);
 
 /**
+ * SignQuorumRequestRequest is the input of SignQuorumRequest.
+ *
  * @generated from message ahto.identity.v1.SignQuorumRequestRequest
  */
 export type SignQuorumRequestRequest = Message<"ahto.identity.v1.SignQuorumRequestRequest"> & {
@@ -2360,10 +2612,14 @@ export const SignQuorumRequestRequestSchema: GenMessage<SignQuorumRequestRequest
   messageDesc(file_ahto_identity_v1_identity, 65);
 
 /**
+ * SignQuorumRequestResponse is the output of SignQuorumRequest.
+ *
  * @generated from message ahto.identity.v1.SignQuorumRequestResponse
  */
 export type SignQuorumRequestResponse = Message<"ahto.identity.v1.SignQuorumRequestResponse"> & {
   /**
+   * The request with the signature added.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest request = 1;
    */
   request?: QuorumRequest | undefined;
@@ -2377,6 +2633,8 @@ export const SignQuorumRequestResponseSchema: GenMessage<SignQuorumRequestRespon
   messageDesc(file_ahto_identity_v1_identity, 66);
 
 /**
+ * CancelQuorumRequestRequest is the input of CancelQuorumRequest.
+ *
  * @generated from message ahto.identity.v1.CancelQuorumRequestRequest
  */
 export type CancelQuorumRequestRequest = Message<"ahto.identity.v1.CancelQuorumRequestRequest"> & {
@@ -2402,6 +2660,8 @@ export const CancelQuorumRequestRequestSchema: GenMessage<CancelQuorumRequestReq
  */
 export type CancelQuorumRequestResponse = Message<"ahto.identity.v1.CancelQuorumRequestResponse"> & {
   /**
+   * The request, in state CANCELLED.
+   *
    * @generated from field: ahto.identity.v1.QuorumRequest request = 1;
    */
   request?: QuorumRequest | undefined;
@@ -2428,6 +2688,8 @@ export type AuditEvent = Message<"ahto.identity.v1.AuditEvent"> & {
   seq: bigint;
 
   /**
+   * When it happened.
+   *
    * @generated from field: google.protobuf.Timestamp time = 2;
    */
   time?: Timestamp | undefined;
@@ -2440,11 +2702,15 @@ export type AuditEvent = Message<"ahto.identity.v1.AuditEvent"> & {
   action: string;
 
   /**
+   * The person who did it.
+   *
    * @generated from field: string actor_person_id = 4;
    */
   actorPersonId: string;
 
   /**
+   * The credential they used.
+   *
    * @generated from field: string actor_credential_id = 5;
    */
   actorCredentialId: string;
@@ -2457,11 +2723,15 @@ export type AuditEvent = Message<"ahto.identity.v1.AuditEvent"> & {
   target: string;
 
   /**
+   * Whether it worked, was denied or failed.
+   *
    * @generated from field: ahto.identity.v1.AuditEvent.Outcome outcome = 7;
    */
   outcome: AuditEvent_Outcome;
 
   /**
+   * Where the event is recorded: the network's log or this node only.
+   *
    * @generated from field: ahto.identity.v1.AuditEvent.Scope scope = 8;
    */
   scope: AuditEvent_Scope;
@@ -2565,6 +2835,8 @@ export const AuditEvent_ScopeSchema: GenEnum<AuditEvent_Scope> = /*@__PURE__*/
   enumDesc(file_ahto_identity_v1_identity, 69, 1);
 
 /**
+ * ListAuditEventsRequest is the input of ListAuditEvents. Every filter is optional.
+ *
  * @generated from message ahto.identity.v1.ListAuditEventsRequest
  */
 export type ListAuditEventsRequest = Message<"ahto.identity.v1.ListAuditEventsRequest"> & {
@@ -2597,14 +2869,14 @@ export type ListAuditEventsRequest = Message<"ahto.identity.v1.ListAuditEventsRe
   until?: Timestamp | undefined;
 
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 5;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 6;
    */
@@ -2619,6 +2891,8 @@ export const ListAuditEventsRequestSchema: GenMessage<ListAuditEventsRequest> = 
   messageDesc(file_ahto_identity_v1_identity, 70);
 
 /**
+ * ListAuditEventsResponse is the output of ListAuditEvents.
+ *
  * @generated from message ahto.identity.v1.ListAuditEventsResponse
  */
 export type ListAuditEventsResponse = Message<"ahto.identity.v1.ListAuditEventsResponse"> & {
@@ -2637,6 +2911,8 @@ export type ListAuditEventsResponse = Message<"ahto.identity.v1.ListAuditEventsR
   nextPageToken: string;
 
   /**
+   * How many events match, over all pages.
+   *
    * @generated from field: int64 total_size = 3;
    */
   totalSize: bigint;
@@ -2650,6 +2926,8 @@ export const ListAuditEventsResponseSchema: GenMessage<ListAuditEventsResponse> 
   messageDesc(file_ahto_identity_v1_identity, 71);
 
 /**
+ * ExportAuditEventsRequest is the input of ExportAuditEvents.
+ *
  * @generated from message ahto.identity.v1.ExportAuditEventsRequest
  */
 export type ExportAuditEventsRequest = Message<"ahto.identity.v1.ExportAuditEventsRequest"> & {
@@ -2676,11 +2954,13 @@ export const ExportAuditEventsRequestSchema: GenMessage<ExportAuditEventsRequest
   messageDesc(file_ahto_identity_v1_identity, 72);
 
 /**
+ * ExportAuditEventsResponse is one message of the ExportAuditEvents stream.
+ *
  * @generated from message ahto.identity.v1.ExportAuditEventsResponse
  */
 export type ExportAuditEventsResponse = Message<"ahto.identity.v1.ExportAuditEventsResponse"> & {
   /**
-   * Oldest first.
+   * One audit event; the stream sends the oldest first.
    *
    * @generated from field: ahto.identity.v1.AuditEvent event = 1;
    */
@@ -2906,8 +3186,10 @@ export const OutagePolicySchema: GenEnum<OutagePolicy> = /*@__PURE__*/
  */
 export const IdentityService: GenService<{
   /**
-   * Starts a sign-in: a one-time nonce, valid 5 minutes, bound to this network and the
-   * caller's origin. The device or passkey signs it and VerifySignIn checks it.
+   * Creates a sign-in challenge and returns its one-time nonce, the network fingerprint
+   * and the relying party id. The nonce is valid for 5 minutes and bound to this network
+   * and the caller's origin. The device key or passkey signs it, and VerifySignIn checks
+   * the signature. Needs no session and takes no input.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.CreateSignInChallenge
    */
@@ -2917,9 +3199,12 @@ export const IdentityService: GenService<{
     output: typeof CreateSignInChallengeResponseSchema;
   },
   /**
-   * Checks a signed challenge, a passkey assertion or the local one-time code and starts
-   * a session. With a session cookie present it renews that session instead: the one tap
-   * the enterprise profile asks for after an hour idle.
+   * Checks a signed challenge (a device key signature, a passkey assertion or the local
+   * one-time code) and starts a session, returning the session and the person. The
+   * session secret is set as a cookie, never in the answer. With a session cookie present
+   * it renews that session instead: the one tap the enterprise profile asks for after an
+   * hour idle. Needs no session. The one-time code is refused whenever allow_remote is
+   * true, and over a remote connection.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.VerifySignIn
    */
@@ -2929,10 +3214,11 @@ export const IdentityService: GenService<{
     output: typeof VerifySignInResponseSchema;
   },
   /**
-   * The one-time code `ahto ui` prints: the node's own key signs a challenge, over
-   * loopback only, and gets a code that signs one browser in as the node owner through
-   * VerifySignIn within 5 minutes. A new code replaces the last. Refused whenever
-   * allow_remote is true.
+   * Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge
+   * from CreateSignInChallenge and gets a code that signs one browser in as the node
+   * owner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no
+   * session, but works over loopback only: it is refused from any other address, and
+   * whenever allow_remote is true.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.CreateOneTimeCode
    */
@@ -2942,7 +3228,8 @@ export const IdentityService: GenService<{
     output: typeof CreateOneTimeCodeResponseSchema;
   },
   /**
-   * The caller's session and person. UNAUTHENTICATED when there is none.
+   * Returns the caller's session and person. UNAUTHENTICATED when there is none. Works
+   * for a session that needs reauthentication, so a client can read needs_reauth.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.GetSession
    */
@@ -2952,7 +3239,10 @@ export const IdentityService: GenService<{
     output: typeof GetSessionResponseSchema;
   },
   /**
-   * Sessions on this node: the caller's own, or a person's for an admin.
+   * Lists the sessions on this node, newest first: the caller's own, or, for an admin who
+   * names person_id, another person's. Sessions are kept on this node only, not in the
+   * network's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,
+   * and total_size counts them all.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListSessions
    */
@@ -2962,7 +3252,10 @@ export const IdentityService: GenService<{
     output: typeof ListSessionsResponseSchema;
   },
   /**
-   * Ends one session on this node. Needs no lease: sessions are local.
+   * Ends one session on this node by its id and returns nothing. A member may end only
+   * their own sessions; an admin may end any. Needs no lease, since sessions are local.
+   * Errors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is
+   * no such session.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.RevokeSession
    */
@@ -2972,7 +3265,8 @@ export const IdentityService: GenService<{
     output: typeof RevokeSessionResponseSchema;
   },
   /**
-   * Ends the caller's session and clears the cookie.
+   * Ends the caller's own session and clears the session cookie. Takes no input and
+   * returns nothing. Works for a session that needs reauthentication.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.SignOut
    */
@@ -2982,8 +3276,11 @@ export const IdentityService: GenService<{
     output: typeof SignOutResponseSchema;
   },
   /**
-   * The network's authority as this node sees it: lease, epoch, group, outage policy.
-   * "Reconnecting" in the UI is lease_state RECONNECTING; nobody is signed out.
+   * Returns the network's authority as this node sees it: the lease state and expiry, the
+   * epoch and its certificate, the group of nodes and which are reachable, the newest log
+   * entry applied, and the outage policy. "Reconnecting" in the UI is lease_state
+   * RECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log
+   * and identity is off. Takes no input.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.GetAuthorityStatus
    */
@@ -2993,7 +3290,10 @@ export const IdentityService: GenService<{
     output: typeof GetAuthorityStatusResponseSchema;
   },
   /**
-   * People in the network.
+   * Lists the people in the network in the order they were admitted: everyone for an
+   * admin, only the caller for anyone else. Revoked people are left out unless
+   * include_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token
+   * reads on, and total_size counts them all.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListPersons
    */
@@ -3003,7 +3303,9 @@ export const IdentityService: GenService<{
     output: typeof ListPersonsResponseSchema;
   },
   /**
-   * One person with their roles.
+   * Returns one person with their roles (grants), by id. Anyone may read themselves;
+   * another person is for an admin, and NOT_FOUND for anyone else, so ids cannot be
+   * probed.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.GetPerson
    */
@@ -3013,7 +3315,10 @@ export const IdentityService: GenService<{
     output: typeof GetPersonResponseSchema;
   },
   /**
-   * Device keys and passkeys of the network or of one person.
+   * Lists the live device keys and passkeys ordered by key: of person_id when set, else
+   * of the whole network for an admin and the caller's own for anyone else. Only an admin
+   * may name another person. The log keeps no label or times for a credential, so those
+   * stay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListCredentials
    */
@@ -3023,7 +3328,11 @@ export const IdentityService: GenService<{
     output: typeof ListCredentialsResponseSchema;
   },
   /**
-   * Adds a device key or a passkey to the signed-in person.
+   * Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce
+   * from CreateSignInChallenge and the new credential with its proof that its holder has
+   * the key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED
+   * otherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to
+   * the membership log.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.AddCredential
    */
@@ -3033,7 +3342,9 @@ export const IdentityService: GenService<{
     output: typeof AddCredentialResponseSchema;
   },
   /**
-   * Service principals, such as build nodes. A workload is never a person.
+   * Lists the workloads, that is the service principals such as build nodes. A workload
+   * is never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads
+   * on.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListWorkloads
    */
@@ -3043,7 +3354,8 @@ export const IdentityService: GenService<{
     output: typeof ListWorkloadsResponseSchema;
   },
   /**
-   * Admits a service principal. Admins only; default deny.
+   * Admits a service principal by its peer id and returns it. It gets no role until
+   * GrantRole gives it one (default deny). Admins only. Writes to the membership log.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.AdmitWorkload
    */
@@ -3053,7 +3365,10 @@ export const IdentityService: GenService<{
     output: typeof AdmitWorkloadResponseSchema;
   },
   /**
-   * Creates an invite. The token is in this answer only; the log keeps its hash.
+   * Creates an invite for a new person with a role and returns the invite and its token.
+   * The token is in this answer only; the log keeps its hash. The invite lives for ttl, 0
+   * meaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a
+   * role that is not admin or member or a ttl over the longest an invite may live.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.CreateInvite
    */
@@ -3063,7 +3378,9 @@ export const IdentityService: GenService<{
     output: typeof CreateInviteResponseSchema;
   },
   /**
-   * Invites of the network, open and used.
+   * Lists the invites of the network, open and used, oldest first. Admins only. Paged:
+   * page_size 0 means 50, at most 200; next_page_token reads on, and total_size counts
+   * them all.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListInvites
    */
@@ -3073,7 +3390,12 @@ export const IdentityService: GenService<{
     output: typeof ListInvitesResponseSchema;
   },
   /**
-   * Joins with an invite: creates the person and their first credential and signs in.
+   * Joins the network with an invite: creates the person and their first credential,
+   * starts a session and returns both. Pass the invite's token, a nonce from
+   * CreateSignInChallenge that the credential signed, a display_name and the credential.
+   * Needs no session. UNAUTHENTICATED when the invite is unknown, used, revoked or
+   * expired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential
+   * already.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.AcceptInvite
    */
@@ -3083,7 +3405,9 @@ export const IdentityService: GenService<{
     output: typeof AcceptInviteResponseSchema;
   },
   /**
-   * Grants a role to a person or a workload, optionally on resources that match a glob.
+   * Grants a role (admin or member) to a person or a workload and returns the grant.
+   * resource is a glob over a repository name, and empty means the whole network. Admins
+   * only. Writes to the membership log.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.GrantRole
    */
@@ -3093,7 +3417,8 @@ export const IdentityService: GenService<{
     output: typeof GrantRoleResponseSchema;
   },
   /**
-   * Takes back a grant.
+   * Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an
+   * unknown grant; FAILED_PRECONDITION when it would leave the network with no admin.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.RevokeRole
    */
@@ -3103,8 +3428,11 @@ export const IdentityService: GenService<{
     output: typeof RevokeRoleResponseSchema;
   },
   /**
-   * Revokes a person, a credential, a workload or an invite. Open sessions and streams
-   * of what is revoked end at once on every node the authority reaches.
+   * Revokes a person, a credential, a workload or an invite, whichever target names, and
+   * returns its position in the log. Open sessions and streams of what is revoked end at
+   * once on every node the authority reaches. Pass a short reason with no names or
+   * personal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when
+   * it would revoke the last admin or an invite that is used already.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.Revoke
    */
@@ -3114,7 +3442,8 @@ export const IdentityService: GenService<{
     output: typeof RevokeResponseSchema;
   },
   /**
-   * The network-wide rules: session profile, outage policy, names.
+   * Returns the network-wide rules: the session profile and its timeouts, the outage
+   * policy and the passkey authenticator rules. Takes no input.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.GetNetworkPolicy
    */
@@ -3124,7 +3453,10 @@ export const IdentityService: GenService<{
     output: typeof GetNetworkPolicyResponseSchema;
   },
   /**
-   * Changes the network-wide rules. A field left UNSPECIFIED or zero keeps its value.
+   * Changes the network-wide rules and returns the policy now in force. A field left
+   * UNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names
+   * and epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.
+   * FAILED_PRECONDITION when the change would refuse the caller's own passkey.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.SetNetworkPolicy
    */
@@ -3134,8 +3466,8 @@ export const IdentityService: GenService<{
     output: typeof SetNetworkPolicyResponseSchema;
   },
   /**
-   * The guardians who can recover the network, the threshold, the last rehearsal and the
-   * quorum requests still open.
+   * Lists the guardians who can recover the network, the threshold, when a rehearsal last
+   * passed and the quorum requests still open. Admins only. Takes no input.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListGuardians
    */
@@ -3145,7 +3477,9 @@ export const IdentityService: GenService<{
     output: typeof ListGuardiansResponseSchema;
   },
   /**
-   * Proposes a new guardian set. It applies once the current guardians sign the request.
+   * Proposes a new guardian set and threshold and returns the quorum request that carries
+   * it. The set replaces the one in force and applies once enough current guardians sign
+   * the request (SignQuorumRequest). Admins only.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.SetGuardians
    */
@@ -3155,8 +3489,9 @@ export const IdentityService: GenService<{
     output: typeof SetGuardiansResponseSchema;
   },
   /**
-   * Starts a recovery rehearsal: the guardians sign a throwaway successor, proving the
-   * network can be recovered. It passes once the threshold have signed.
+   * Starts a recovery rehearsal and returns its quorum request. The guardians sign a
+   * throwaway successor, which proves the network can be recovered; it passes once the
+   * threshold have signed (SignQuorumRequest). Admins only. Takes no input.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.StartRecoveryRehearsal
    */
@@ -3166,7 +3501,11 @@ export const IdentityService: GenService<{
     output: typeof StartRecoveryRehearsalResponseSchema;
   },
   /**
-   * Adds one guardian's signature to a quorum request (a guardian change or a rehearsal).
+   * Adds one guardian's signature to an open quorum request (a guardian change or a
+   * rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
+   * and its signature over the request's payload. The signature is the authority, so any
+   * signed-in caller may hand it in. FAILED_PRECONDITION when no open request has that
+   * id.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.SignQuorumRequest
    */
@@ -3176,7 +3515,9 @@ export const IdentityService: GenService<{
     output: typeof SignQuorumRequestResponseSchema;
   },
   /**
-   * Cancels an open quorum request, which frees its slot at once. Only an admin may.
+   * Cancels an open quorum request, which frees its slot at once, and returns the request
+   * in state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that
+   * id.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.CancelQuorumRequest
    */
@@ -3186,7 +3527,10 @@ export const IdentityService: GenService<{
     output: typeof CancelQuorumRequestResponseSchema;
   },
   /**
-   * Audit events: who did what, with which outcome; never request content.
+   * Lists audit events, newest first: who did what, with which outcome, never the
+   * request's content. Filter by action, person and time range (since, until). Admins
+   * only. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and
+   * total_size counts them all.
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ListAuditEvents
    */
@@ -3196,7 +3540,9 @@ export const IdentityService: GenService<{
     output: typeof ListAuditEventsResponseSchema;
   },
   /**
-   * Streams the audit events of a time range in order, for a SIEM or an archive.
+   * Streams the audit events of a time range, oldest first, one per message, for a SIEM
+   * or an archive. Admins only. Server stream: it ends after the last event up to until
+   * (or now).
    *
    * @generated from rpc ahto.identity.v1.IdentityService.ExportAuditEvents
    */

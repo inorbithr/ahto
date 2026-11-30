@@ -2,7 +2,7 @@
 // below has the shapes src/protocol/openapi.go writes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildUrl, dropEmpty, gqlQuery, missing, operations, opSlug, rpcParams, samples, shq, skeleton, snake, typeLabel, type Spec } from "../src/openapi.ts";
+import { buildUrl, firstLine, matches, summaryOf, dropEmpty, gqlQuery, missing, operations, opSlug, rpcParams, samples, shq, skeleton, snake, typeLabel, type Spec } from "../src/openapi.ts";
 
 const spec: Spec = {
   paths: {
@@ -157,4 +157,24 @@ test("samples add each surface the gateway serves, and gRPC only for a direct ga
 test("a GraphQL query reads its arguments from the request and its fields from the schema", () => {
   const ping = operations(spec)[0];
   assert.match(gqlQuery(ping, { message: "hi" }), /^query \{ base_ping\(message: "hi"\) \{ .+ \} \}$/);
+});
+
+test("a method the gateway documents but does not serve says why", () => {
+  const ops = operations({
+    paths: {
+      "/v1/identity/sign-in": { post: { operationId: "identity.IdentityService.VerifySignIn", tags: ["identity"], "x-served": false, "x-reason": "identity is off here" } },
+      "/v1/base/ping": { get: { operationId: "base.BaseService.Ping", tags: ["base"] } },
+    },
+  });
+  const by = Object.fromEntries(ops.map((o) => [o.name, o]));
+  assert.deepEqual([by.VerifySignIn!.served, by.VerifySignIn!.reason], [false, "identity is off here"]);
+  assert.deepEqual([by.Ping!.served, by.Ping!.reason], [true, ""]);
+});
+
+test("search matches the name, the route and the summary, every word", () => {
+  const [op] = operations({ paths: { "/v1/source/query": { post: { operationId: "source.SourceService.RunQuery", tags: ["source"], description: "Runs a **read-only** SQL query.\n\nMore." } } } });
+  assert.equal(firstLine(op!.description), "Runs a read-only SQL query.");
+  assert.equal(summaryOf(op!.description), "Runs a read-only SQL query.");
+  for (const q of ["", "runquery", "SQL read", "/v1/source", "source"]) assert.ok(matches(op!, q), q);
+  assert.ok(!matches(op!, "sql delete"));
 });

@@ -20,6 +20,11 @@ class SourceServiceStub:
                 request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesRequest.SerializeToString,
                 response_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesResponse.FromString,
                 _registered_method=True)
+        self.ListRefs = channel.unary_unary(
+                '/ahto.source.v1.SourceService/ListRefs',
+                request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRefsRequest.SerializeToString,
+                response_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRefsResponse.FromString,
+                _registered_method=True)
         self.Resolve = channel.unary_unary(
                 '/ahto.source.v1.SourceService/Resolve',
                 request_serializer=ahto_dot_source_dot_v1_dot_source__pb2.ResolveRequest.SerializeToString,
@@ -195,6 +200,17 @@ class SourceServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListRefs(self, request, context):
+        """Lists the branches and tags of a repository as the last snapshot has them, in name
+        order, each with the object it points at and the commit it leads to. Pass kind to keep
+        only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
+        NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
+        a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def Resolve(self, request, context):
         """Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
         the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -224,9 +240,10 @@ class SourceServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetSyntax(self, request, context):
-        """Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-        its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-        else parsed for this call. A path that is not a .go file is FailedPrecondition.
+        """Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+        tree-sitter languages), every node in preorder with its byte span: from the
+        syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+        A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -510,6 +527,11 @@ def add_SourceServiceServicer_to_server(servicer, server):
                     request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesRequest.FromString,
                     response_serializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesResponse.SerializeToString,
             ),
+            'ListRefs': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRefs,
+                    request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRefsRequest.FromString,
+                    response_serializer=ahto_dot_source_dot_v1_dot_source__pb2.ListRefsResponse.SerializeToString,
+            ),
             'Resolve': grpc.unary_unary_rpc_method_handler(
                     servicer.Resolve,
                     request_deserializer=ahto_dot_source_dot_v1_dot_source__pb2.ResolveRequest.FromString,
@@ -699,6 +721,33 @@ class SourceService:
             '/ahto.source.v1.SourceService/ListRepositories',
             ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesRequest.SerializeToString,
             ahto_dot_source_dot_v1_dot_source__pb2.ListRepositoriesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRefs(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.source.v1.SourceService/ListRefs',
+            ahto_dot_source_dot_v1_dot_source__pb2.ListRefsRequest.SerializeToString,
+            ahto_dot_source_dot_v1_dot_source__pb2.ListRefsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -121,7 +121,7 @@ class TaskServiceServicer:
     def ListTasks(self, request, context):
         """Lists tasks in tree order (a parent before its children, siblings by rank). With
         parent_id, the subtree under that task to depth levels; without it, every task.
-        The filters combine with AND. Paged (ADR 0004).
+        The filters combine with AND. Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -139,7 +139,7 @@ class TaskServiceServicer:
     def GetTree(self, request, context):
         """Gets a subtree as a flat list in tree order, each node with its depth and the
         rollup of everything under it. Without id, every project and what is under it.
-        Paged (ADR 0004).
+        Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -216,7 +216,7 @@ class TaskServiceServicer:
     def ListHistory(self, request, context):
         """Lists the ops of a task (or of its subtree, or of every task), newest first: who
         changed what and when, the comments, and the force_reason of each forced write.
-        Paged (ADR 0004).
+        Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -224,7 +224,7 @@ class TaskServiceServicer:
 
     def ListNext(self, request, context):
         """Lists what to work on next: ready tasks whose dependencies are all done, soonest
-        due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+        due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -238,7 +238,7 @@ class TaskServiceServicer:
         out) and, on the first page, what cannot fit: tasks the plan ends after their due
         day, tasks already overdue, tasks whose dependencies loop and tasks past the
         horizon. A task without hours takes none and is counted in unestimated. Every day
-        counts as a work day. Paged by day (ADR 0004).
+        counts as a work day. Paged by day with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -247,7 +247,7 @@ class TaskServiceServicer:
     def GetChain(self, request, context):
         """Gets the longest chain of open tasks under root_id by hours: each task in it waits
         for the one before (it depends on it, or it is its parent). The first task is the
-        one to start first. Paged (ADR 0004).
+        one to start first. Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -255,7 +255,7 @@ class TaskServiceServicer:
 
     def ListLate(self, request, context):
         """Lists what is late: open tasks past their due day, and tasks the plan (as
-        PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+        PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

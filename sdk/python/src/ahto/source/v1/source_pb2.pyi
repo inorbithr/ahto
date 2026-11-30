@@ -364,6 +364,48 @@ class Repository(_message.Message):
     stats: RepositoryStats
     def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., identity_key: _Optional[str] = ..., object_format: _Optional[str] = ..., default_branch: _Optional[str] = ..., last_snapshot: _Optional[str] = ..., sync_interval_seconds: _Optional[int] = ..., last_sync_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_sync_status: _Optional[str] = ..., next_sync_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., sync_job: _Optional[_Union[SyncJob, _Mapping]] = ..., stats: _Optional[_Union[RepositoryStats, _Mapping]] = ...) -> None: ...
 
+class ListRefsRequest(_message.Message):
+    __slots__ = ("repo", "kind", "page_size", "page_token")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    kind: str
+    page_size: int
+    page_token: str
+    def __init__(self, repo: _Optional[str] = ..., kind: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListRefsResponse(_message.Message):
+    __slots__ = ("repo", "refs", "next_page_token", "snapshot", "total_size")
+    REPO_FIELD_NUMBER: _ClassVar[int]
+    REFS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    repo: str
+    refs: _containers.RepeatedCompositeFieldContainer[Ref]
+    next_page_token: str
+    snapshot: str
+    total_size: int
+    def __init__(self, repo: _Optional[str] = ..., refs: _Optional[_Iterable[_Union[Ref, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., snapshot: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class Ref(_message.Message):
+    __slots__ = ("name", "short_name", "kind", "target", "commit", "selected")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SHORT_NAME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    SELECTED_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    short_name: str
+    kind: str
+    target: str
+    commit: str
+    selected: bool
+    def __init__(self, name: _Optional[str] = ..., short_name: _Optional[str] = ..., kind: _Optional[str] = ..., target: _Optional[str] = ..., commit: _Optional[str] = ..., selected: _Optional[bool] = ...) -> None: ...
+
 class ResolveRequest(_message.Message):
     __slots__ = ("repo", "rev", "path")
     REPO_FIELD_NUMBER: _ClassVar[int]

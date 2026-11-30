@@ -124,10 +124,12 @@ func TestDiscoveryAccess(t *testing.T) {
 
 func TestFirstSentence(t *testing.T) {
 	for in, want := range map[string]string{
-		"Ping answers. It is cheap.":       "Ping answers.",
-		"One line\nwrapped here.\n\nMore.": "One line wrapped here.",
-		"":                                 "",
-		"No stop":                          "No stop",
+		"Ping answers. It is cheap.":         "Ping answers.",
+		"One line\nwrapped here.\n\nMore.":   "One line wrapped here.",
+		"":                                   "",
+		"No stop":                            "No stop",
+		"Reads files, e.g. a Go file. Next.": "Reads files, e.g. a Go file.",
+		"Lists v1.2 tags, i.e. all. Next.":   "Lists v1.2 tags, i.e. all.",
 	} {
 		if got := firstSentence(in); got != want {
 			t.Errorf("firstSentence(%q) = %q, want %q", in, got, want)

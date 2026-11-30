@@ -72,23 +72,29 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   matchLanguages: string[];
 
   /**
+   * Path patterns a blob must match, for a blob trigger; see match_languages.
+   *
    * @generated from field: repeated string match_paths = 6;
    */
   matchPaths: string[];
 
   /**
+   * The largest blob, in bytes, that matches; 0 matches any size.
+   *
    * @generated from field: int64 match_max_bytes = 7;
    */
   matchMaxBytes: bigint;
 
   /**
-   * The table its output goes to, and the output columns.
+   * The table its output goes to.
    *
    * @generated from field: string output_table = 8;
    */
   outputTable: string;
 
   /**
+   * The output columns, in order.
+   *
    * @generated from field: repeated ahto.function.v1.OutputColumn output_columns = 9;
    */
   outputColumns: OutputColumn[];
@@ -109,11 +115,15 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   memoryBytes: bigint;
 
   /**
+   * The deadline of one batch, in milliseconds.
+   *
    * @generated from field: int64 deadline_ms = 12;
    */
   deadlineMs: bigint;
 
   /**
+   * How many rows go in one batch.
+   *
    * @generated from field: int32 batch_rows = 13;
    */
   batchRows: number;
@@ -165,13 +175,15 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
   tags: string[];
 
   /**
-   * A short title and a sentence or two on what it answers.
+   * A short title.
    *
    * @generated from field: string title = 20;
    */
   title: string;
 
   /**
+   * A sentence or two on what it answers.
+   *
    * @generated from field: string description = 21;
    */
   description: string;
@@ -198,6 +210,8 @@ export const FunctionInfoSchema: GenMessage<FunctionInfo> = /*@__PURE__*/
  */
 export type Param = Message<"ahto.function.v1.Param"> & {
   /**
+   * The argument's name, the key in CallRequest.args.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
@@ -210,6 +224,8 @@ export type Param = Message<"ahto.function.v1.Param"> & {
   type: string;
 
   /**
+   * What the argument means.
+   *
    * @generated from field: string description = 3;
    */
   description: string;
@@ -222,6 +238,8 @@ export type Param = Message<"ahto.function.v1.Param"> & {
   default: string;
 
   /**
+   * Whether a Call must give it.
+   *
    * @generated from field: bool required = 5;
    */
   required: boolean;
@@ -249,11 +267,15 @@ export const ParamSchema: GenMessage<Param> = /*@__PURE__*/
  */
 export type OutputColumn = Message<"ahto.function.v1.OutputColumn"> & {
   /**
+   * The column's name.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
+   * The column's type.
+   *
    * @generated from field: ahto.function.v1.ColumnType type = 2;
    */
   type: ColumnType;
@@ -323,6 +345,8 @@ export const ListRequestSchema: GenMessage<ListRequest> = /*@__PURE__*/
  */
 export type ListResponse = Message<"ahto.function.v1.ListResponse"> & {
   /**
+   * The functions that match, by name.
+   *
    * @generated from field: repeated ahto.function.v1.FunctionInfo functions = 1;
    */
   functions: FunctionInfo[];
@@ -357,11 +381,15 @@ export type Facet = Message<"ahto.function.v1.Facet"> & {
   field: string;
 
   /**
+   * The value of that field, for example "security".
+   *
    * @generated from field: string value = 2;
    */
   value: string;
 
   /**
+   * How many functions have it.
+   *
    * @generated from field: int32 count = 3;
    */
   count: number;
@@ -402,6 +430,8 @@ export const GetRequestSchema: GenMessage<GetRequest> = /*@__PURE__*/
  */
 export type GetResponse = Message<"ahto.function.v1.GetResponse"> & {
   /**
+   * The function.
+   *
    * @generated from field: ahto.function.v1.FunctionInfo function = 1;
    */
   function?: FunctionInfo | undefined;
@@ -486,6 +516,8 @@ export const FetchSchema: GenMessage<Fetch> = /*@__PURE__*/
  */
 export type AddRequest = Message<"ahto.function.v1.AddRequest"> & {
   /**
+   * Where the function comes from; exactly one.
+   *
    * @generated from oneof ahto.function.v1.AddRequest.source
    */
   source: {
@@ -538,6 +570,8 @@ export const AddRequestSchema: GenMessage<AddRequest> = /*@__PURE__*/
  */
 export type AddResponse = Message<"ahto.function.v1.AddResponse"> & {
   /**
+   * The function as it is now kept.
+   *
    * @generated from field: ahto.function.v1.FunctionInfo function = 1;
    */
   function?: FunctionInfo | undefined;
@@ -657,6 +691,8 @@ export const CallRequestSchema: GenMessage<CallRequest> = /*@__PURE__*/
  */
 export type TestRequest = Message<"ahto.function.v1.TestRequest"> & {
   /**
+   * Where the function comes from; exactly one.
+   *
    * @generated from oneof ahto.function.v1.TestRequest.source
    */
   source: {
@@ -830,24 +866,28 @@ export const TestResponseSchema: GenMessage<TestResponse> = /*@__PURE__*/
   messageDesc(file_ahto_function_v1_service, 17);
 
 /**
- * FunctionRun is one call of a function, kept in memory for the last runs.
+ * FunctionRun is one call of a function, one of the last 50 the server keeps per function.
  *
  * @generated from message ahto.function.v1.FunctionRun
  */
 export type FunctionRun = Message<"ahto.function.v1.FunctionRun"> & {
   /**
-   * The run id, unique while the server runs.
+   * The run id, a number that counts up per function.
    *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * The function's name.
+   *
    * @generated from field: string function = 2;
    */
   function: string;
 
   /**
+   * The function's version (FunctionInfo.version) at the time of the run.
+   *
    * @generated from field: string version = 3;
    */
   version: string;
@@ -867,36 +907,50 @@ export type FunctionRun = Message<"ahto.function.v1.FunctionRun"> & {
   error?: Error | undefined;
 
   /**
+   * The lines the function logged.
+   *
    * @generated from field: repeated string logs = 6;
    */
   logs: string[];
 
   /**
+   * How many input rows it read.
+   *
    * @generated from field: int64 rows_in = 7;
    */
   rowsIn: bigint;
 
   /**
+   * How many output rows it wrote.
+   *
    * @generated from field: int64 rows_out = 8;
    */
   rowsOut: bigint;
 
   /**
+   * Whether the answer came from the cache without running the module.
+   *
    * @generated from field: bool cached = 9;
    */
   cached: boolean;
 
   /**
+   * When the run started, on the server.
+   *
    * @generated from field: google.protobuf.Timestamp started_at = 10;
    */
   startedAt?: Timestamp | undefined;
 
   /**
+   * How long it took, in milliseconds.
+   *
    * @generated from field: int64 duration_ms = 11;
    */
   durationMs: bigint;
 
   /**
+   * The repository the call named, if any.
+   *
    * @generated from field: string repository = 12;
    */
   repository: string;
@@ -937,6 +991,8 @@ export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
  */
 export type ListRunsResponse = Message<"ahto.function.v1.ListRunsResponse"> & {
   /**
+   * The runs the server keeps, newest first.
+   *
    * @generated from field: repeated ahto.function.v1.FunctionRun runs = 1;
    */
   runs: FunctionRun[];
@@ -1034,6 +1090,8 @@ export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
  */
 export type GetRunResponse = Message<"ahto.function.v1.GetRunResponse"> & {
   /**
+   * The run.
+   *
    * @generated from field: ahto.function.v1.FunctionRun run = 1;
    */
   run?: FunctionRun | undefined;
@@ -1053,7 +1111,9 @@ export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
  */
 export const FunctionService: GenService<{
   /**
-   * Lists the functions, by name.
+   * Lists the functions the server keeps, built-in and added, by name, with facets that
+   * count them per category, kind and tag. Every filter (query, category, kind, tag) is
+   * optional and they combine. There is no paging: the answer holds them all.
    *
    * @generated from rpc ahto.function.v1.FunctionService.List
    */
@@ -1063,7 +1123,8 @@ export const FunctionService: GenService<{
     output: typeof ListResponseSchema;
   },
   /**
-   * Gets one function.
+   * Returns one function: its manifest, version, trigger, columns, params and limits.
+   * Pass its name as List gives it; NOT_FOUND when there is none.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Get
    */
@@ -1073,8 +1134,11 @@ export const FunctionService: GenService<{
     output: typeof GetResponseSchema;
   },
   /**
-   * Adds a function from a folder on the server's machine or from an upload. The module
-   * must compile; a name that is taken is refused unless replace is set.
+   * Adds a function from a folder on the server's machine, an upload or a module URL,
+   * and returns it. Writes the manifest and module under the lake folder. The module must
+   * compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+   * is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+   * taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Add
    */
@@ -1084,7 +1148,8 @@ export const FunctionService: GenService<{
     output: typeof AddResponseSchema;
   },
   /**
-   * Removes a function and its files. Its runs go with it.
+   * Removes a function, its files and its runs, and returns nothing. Pass its name;
+   * NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Remove
    */
@@ -1094,9 +1159,11 @@ export const FunctionService: GenService<{
     output: typeof RemoveResponseSchema;
   },
   /**
-   * Calls a function over rows and answers its output rows. A function that fails is an
-   * answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-   * built-ins only: any other kind is refused with PERMISSION_DENIED.
+   * Calls a function over input rows and returns its output rows, the lines it logged
+   * and the run it made. Pass name; add repository and commit_oid, args, and rows or
+   * input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
+   * function that fails is an answer with error set, not a failed call. A public gateway
+   * (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Call
    */
@@ -1106,7 +1173,9 @@ export const FunctionService: GenService<{
     output: typeof CallResponseSchema;
   },
   /**
-   * Lists the last runs of a function, newest first.
+   * Lists the last runs of a function, newest first. The server keeps the last 50 runs
+   * of each function in a file under the lake folder, so they survive a restart.
+   * NOT_FOUND for an unknown function.
    *
    * @generated from rpc ahto.function.v1.FunctionService.ListRuns
    */
@@ -1118,9 +1187,9 @@ export const FunctionService: GenService<{
   /**
    * Streams the runs of a function: first the runs ListRuns lists with reset set, then
    * each new run as it finishes. When the function is replaced its runs start again, and
-   * the next message has reset set. The stream ends with NOT_FOUND when the function is
-   * removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-   * that its route wins over runs/{id}.
+   * the next message has reset set. The stream never ends by itself; it ends with
+   * NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+   * It is declared before GetRun so that its route wins over runs/{id}.
    *
    * @generated from rpc ahto.function.v1.FunctionService.WatchRuns
    */
@@ -1130,7 +1199,9 @@ export const FunctionService: GenService<{
     output: typeof WatchRunsResponseSchema;
   },
   /**
-   * Gets one run of a function.
+   * Returns one run of a function: its status, error, logs, row counts and duration.
+   * Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+   * longer keeps it (it keeps the last 50).
    *
    * @generated from rpc ahto.function.v1.FunctionService.GetRun
    */
@@ -1141,10 +1212,11 @@ export const FunctionService: GenService<{
   },
   /**
    * Tries a function without adding it: compiles the module of the request, calls it
-   * once over the request's rows and answers as Call does. Nothing is kept: the server's
-   * functions, runs and cache stay as they were, so a module can be tried while others
-   * use the function of the same name. A public gateway refuses it, as it refuses Call
-   * of a wasm function.
+   * once over the request's rows and returns what Call returns. Pass a folder, an upload
+   * or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+   * kept: the server's functions, runs and cache stay as they were, so a module can be
+   * tried while others use the function of the same name. A public gateway refuses it
+   * (PERMISSION_DENIED), as it refuses Call of a wasm function.
    *
    * @generated from rpc ahto.function.v1.FunctionService.Test
    */

@@ -732,6 +732,7 @@ func (AuditEvent_Scope) EnumDescriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{69, 1}
 }
 
+// CreateSignInChallengeRequest is the input of CreateSignInChallenge. It takes no fields.
 type CreateSignInChallengeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -768,11 +769,13 @@ func (*CreateSignInChallengeRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{0}
 }
 
+// CreateSignInChallengeResponse is the output of CreateSignInChallenge.
 type CreateSignInChallengeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// What the device signs, with the network fingerprint and origin, under
 	// "ahto/signin/v1". For a passkey it is the WebAuthn challenge.
-	Nonce     []byte                 `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Nonce []byte `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	// When the nonce stops being valid, 5 minutes after it was made.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// The network's fingerprint, to show and to sign.
 	NetworkFingerprint string `protobuf:"bytes,3,opt,name=network_fingerprint,json=networkFingerprint,proto3" json:"network_fingerprint,omitempty"`
@@ -850,6 +853,7 @@ func (x *CreateSignInChallengeResponse) GetAttestationRequired() bool {
 	return false
 }
 
+// VerifySignInRequest is the input of VerifySignIn.
 type VerifySignInRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The nonce from CreateSignInChallenge.
@@ -1102,10 +1106,13 @@ func (x *WebAuthnAssertion) GetUserHandle() []byte {
 	return nil
 }
 
+// VerifySignInResponse is the output of VerifySignIn.
 type VerifySignInResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	Person        *Person                `protobuf:"bytes,2,opt,name=person,proto3" json:"person,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The session that was started or renewed.
+	Session *Session `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// The person it belongs to.
+	Person        *Person `protobuf:"bytes,2,opt,name=person,proto3" json:"person,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1154,6 +1161,7 @@ func (x *VerifySignInResponse) GetPerson() *Person {
 	return nil
 }
 
+// CreateOneTimeCodeRequest is the input of CreateOneTimeCode.
 type CreateOneTimeCodeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The nonce from CreateSignInChallenge.
@@ -1208,10 +1216,12 @@ func (x *CreateOneTimeCodeRequest) GetKey() *KeySignature {
 	return nil
 }
 
+// CreateOneTimeCodeResponse is the output of CreateOneTimeCode.
 type CreateOneTimeCodeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Shown once and never logged.
-	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Code string `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	// When the code stops working, 5 minutes after it was made.
 	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1266,12 +1276,15 @@ type Session struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A public handle: the hex SHA-256 of the session secret, never the secret itself.
 	// RevokeSession takes it.
-	Id       string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The person who is signed in.
 	PersonId string `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
 	// The credential it was signed in with.
-	CredentialId string                 `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
-	CreatedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	LastUsedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
+	CredentialId string `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	// When the session started.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// When the session last made a call.
+	LastUsedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	// When it ends without use (idle limit). Under the enterprise profile it does not end
 	// then: it needs a reauthentication (needs_reauth).
 	IdleExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=idle_expires_at,json=idleExpiresAt,proto3" json:"idle_expires_at,omitempty"`
@@ -1389,6 +1402,7 @@ func (x *Session) GetClient() string {
 	return ""
 }
 
+// GetSessionRequest is the input of GetSession. It takes no fields.
 type GetSessionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1425,10 +1439,13 @@ func (*GetSessionRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{9}
 }
 
+// GetSessionResponse is the output of GetSession.
 type GetSessionResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	Person        *Person                `protobuf:"bytes,2,opt,name=person,proto3" json:"person,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The caller's session.
+	Session *Session `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// The person it belongs to.
+	Person        *Person `protobuf:"bytes,2,opt,name=person,proto3" json:"person,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1477,13 +1494,14 @@ func (x *GetSessionResponse) GetPerson() *Person {
 	return nil
 }
 
+// ListSessionsRequest is the input of ListSessions.
 type ListSessionsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whose sessions; empty for the caller's own. Other people's need the admin role.
 	PersonId string `protobuf:"bytes,1,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1540,12 +1558,15 @@ func (x *ListSessionsRequest) GetPageToken() string {
 	return ""
 }
 
+// ListSessionsResponse is the output of ListSessions.
 type ListSessionsResponse struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Sessions []*Session             `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of sessions, newest first.
+	Sessions []*Session `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many sessions there are, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1601,6 +1622,7 @@ func (x *ListSessionsResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// RevokeSessionRequest is the input of RevokeSession.
 type RevokeSessionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The session's id (its public handle).
@@ -1646,6 +1668,7 @@ func (x *RevokeSessionRequest) GetId() string {
 	return ""
 }
 
+// RevokeSessionResponse is the output of RevokeSession. It has no fields.
 type RevokeSessionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1682,6 +1705,7 @@ func (*RevokeSessionResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{14}
 }
 
+// SignOutRequest is the input of SignOut. It takes no fields.
 type SignOutRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1718,6 +1742,7 @@ func (*SignOutRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{15}
 }
 
+// SignOutResponse is the output of SignOut. It has no fields.
 type SignOutResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1754,6 +1779,7 @@ func (*SignOutResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{16}
 }
 
+// GetAuthorityStatusRequest is the input of GetAuthorityStatus. It takes no fields.
 type GetAuthorityStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1790,21 +1816,29 @@ func (*GetAuthorityStatusRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{17}
 }
 
+// GetAuthorityStatusResponse is the output of GetAuthorityStatus.
 type GetAuthorityStatusResponse struct {
-	state          protoimpl.MessageState                `protogen:"open.v1"`
-	LeaseState     GetAuthorityStatusResponse_LeaseState `protobuf:"varint,1,opt,name=lease_state,json=leaseState,proto3,enum=ahto.identity.v1.GetAuthorityStatusResponse_LeaseState" json:"lease_state,omitempty"`
-	LeaseExpiresAt *timestamppb.Timestamp                `protobuf:"bytes,2,opt,name=lease_expires_at,json=leaseExpiresAt,proto3" json:"lease_expires_at,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether this node holds a lease from the authority.
+	LeaseState GetAuthorityStatusResponse_LeaseState `protobuf:"varint,1,opt,name=lease_state,json=leaseState,proto3,enum=ahto.identity.v1.GetAuthorityStatusResponse_LeaseState" json:"lease_state,omitempty"`
+	// When the lease ends unless it is renewed.
+	LeaseExpiresAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=lease_expires_at,json=leaseExpiresAt,proto3" json:"lease_expires_at,omitempty"`
 	// When the last lease answer was verified.
-	LastVerifiedAt         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_verified_at,json=lastVerifiedAt,proto3" json:"last_verified_at,omitempty"`
+	LastVerifiedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_verified_at,json=lastVerifiedAt,proto3" json:"last_verified_at,omitempty"`
+	// With LEASE_STATE_SERVING_LAST_VERIFIED, when remote calls stop. Otherwise unset.
 	ServeLastVerifiedUntil *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=serve_last_verified_until,json=serveLastVerifiedUntil,proto3" json:"serve_last_verified_until,omitempty"`
-	Epoch                  uint64                 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	// The epoch of the authority's certificate in force; it counts up.
+	Epoch uint64 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// When the epoch certificate ends; the guardians renew it.
 	CertificateNotAfter *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=certificate_not_after,json=certificateNotAfter,proto3" json:"certificate_not_after,omitempty"`
 	// The newest entry this node has applied.
-	HeadSeq  uint64           `protobuf:"varint,7,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
-	HeadHash []byte           `protobuf:"bytes,8,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
-	Nodes    []*AuthorityNode `protobuf:"bytes,9,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	Outage   OutagePolicy     `protobuf:"varint,10,opt,name=outage,proto3,enum=ahto.identity.v1.OutagePolicy" json:"outage,omitempty"`
+	HeadSeq uint64 `protobuf:"varint,7,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
+	// The hash of the newest entry this node has applied.
+	HeadHash []byte `protobuf:"bytes,8,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
+	// The nodes of the authority group.
+	Nodes []*AuthorityNode `protobuf:"bytes,9,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	// What this node does while it holds no lease.
+	Outage OutagePolicy `protobuf:"varint,10,opt,name=outage,proto3,enum=ahto.identity.v1.OutagePolicy" json:"outage,omitempty"`
 	// A guardian change came after the certificate was made: the new guardians
 	// re-certify at once, and until the epoch installs, the certificate in force
 	// was signed by guardians that no longer rule.
@@ -1922,9 +1956,11 @@ func (x *GetAuthorityStatusResponse) GetCertificateSuperseded() bool {
 
 // One node of the authority group.
 type AuthorityNode struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	PeerId string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
-	Leader bool                   `protobuf:"varint,2,opt,name=leader,proto3" json:"leader,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The node's libp2p peer id.
+	PeerId string `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// Whether it is the leader of the group.
+	Leader bool `protobuf:"varint,2,opt,name=leader,proto3" json:"leader,omitempty"`
 	// Whether this node reaches it now.
 	Reachable     bool `protobuf:"varint,3,opt,name=reachable,proto3" json:"reachable,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1985,13 +2021,17 @@ func (x *AuthorityNode) GetReachable() bool {
 // A human in the network.
 type Person struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The person's id.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The name shown, per the network's names policy. Empty where names are not shared.
 	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	// The CA holder.
-	Owner         bool                   `protobuf:"varint,3,opt,name=owner,proto3" json:"owner,omitempty"`
-	Grants        []*Grant               `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
-	State         State                  `protobuf:"varint,5,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
+	Owner bool `protobuf:"varint,3,opt,name=owner,proto3" json:"owner,omitempty"`
+	// The roles the person holds.
+	Grants []*Grant `protobuf:"bytes,4,rep,name=grants,proto3" json:"grants,omitempty"`
+	// Whether the person is in force or revoked.
+	State State `protobuf:"varint,5,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
+	// When the person was admitted.
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2076,7 +2116,8 @@ type Grant struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// A person or a workload id.
 	PrincipalId string `protobuf:"bytes,2,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
-	Role        Role   `protobuf:"varint,3,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
+	// The role granted.
+	Role Role `protobuf:"varint,3,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
 	// A glob over the request's resource (a repo name); empty for the whole network.
 	Resource      string `protobuf:"bytes,4,opt,name=resource,proto3" json:"resource,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2141,11 +2182,12 @@ func (x *Grant) GetResource() string {
 	return ""
 }
 
+// ListPersonsRequest is the input of ListPersons.
 type ListPersonsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Also revoked people.
 	IncludeRevoked bool `protobuf:"varint,3,opt,name=include_revoked,json=includeRevoked,proto3" json:"include_revoked,omitempty"`
@@ -2204,12 +2246,15 @@ func (x *ListPersonsRequest) GetIncludeRevoked() bool {
 	return false
 }
 
+// ListPersonsResponse is the output of ListPersons.
 type ListPersonsResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Persons []*Person              `protobuf:"bytes,1,rep,name=persons,proto3" json:"persons,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of people, in the order they were admitted.
+	Persons []*Person `protobuf:"bytes,1,rep,name=persons,proto3" json:"persons,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many people there are, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2265,6 +2310,7 @@ func (x *ListPersonsResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// GetPersonRequest is the input of GetPerson.
 type GetPersonRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The person's id.
@@ -2310,9 +2356,11 @@ func (x *GetPersonRequest) GetId() string {
 	return ""
 }
 
+// GetPersonResponse is the output of GetPerson.
 type GetPersonResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Person        *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The person, with their grants.
+	Person        *Person `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2356,21 +2404,30 @@ func (x *GetPersonResponse) GetPerson() *Person {
 
 // A key a person signs in with.
 type Credential struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	PersonId string                 `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
-	Kind     Credential_Kind        `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.identity.v1.Credential_Kind" json:"kind,omitempty"`
-	Label    string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
-	KeyType  KeyType                `protobuf:"varint,5,opt,name=key_type,json=keyType,proto3,enum=ahto.identity.v1.KeyType" json:"key_type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The credential's id: a device key in hex, a passkey id in base64url.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The person it belongs to.
+	PersonId string `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
+	// Whether it is a device key or a passkey.
+	Kind Credential_Kind `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.identity.v1.Credential_Kind" json:"kind,omitempty"`
+	// The name given when it was added. Empty: the log keeps no label.
+	Label string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	// The key's signature algorithm.
+	KeyType KeyType `protobuf:"varint,5,opt,name=key_type,json=keyType,proto3,enum=ahto.identity.v1.KeyType" json:"key_type,omitempty"`
 	// The key's fingerprint.
 	Fingerprint string `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// Device keys only: the libp2p peer ID and what it may do on the transport.
-	PeerId        string        `protobuf:"bytes,7,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	PeerId string `protobuf:"bytes,7,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// What the key may do on the transport. Device keys only.
 	TransportRole TransportRole `protobuf:"varint,8,opt,name=transport_role,json=transportRole,proto3,enum=ahto.identity.v1.TransportRole" json:"transport_role,omitempty"`
 	// Passkeys only: the authenticator model.
-	Aaguid        string                 `protobuf:"bytes,9,opt,name=aaguid,proto3" json:"aaguid,omitempty"`
-	State         State                  `protobuf:"varint,10,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Aaguid string `protobuf:"bytes,9,opt,name=aaguid,proto3" json:"aaguid,omitempty"`
+	// Whether the credential is in force or revoked.
+	State State `protobuf:"varint,10,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
+	// When it was added. Unset: the log keeps no time.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// When it last signed in. Unset: the log keeps no time.
 	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2490,14 +2547,15 @@ func (x *Credential) GetLastUsedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ListCredentialsRequest is the input of ListCredentials.
 type ListCredentialsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Whose credentials; empty for the whole network to an admin, the caller's own to
 	// anyone else.
 	PersonId string `protobuf:"bytes,1,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2554,12 +2612,15 @@ func (x *ListCredentialsRequest) GetPageToken() string {
 	return ""
 }
 
+// ListCredentialsResponse is the output of ListCredentials.
 type ListCredentialsResponse struct {
-	state       protoimpl.MessageState `protogen:"open.v1"`
-	Credentials []*Credential          `protobuf:"bytes,1,rep,name=credentials,proto3" json:"credentials,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of credentials, ordered by key.
+	Credentials []*Credential `protobuf:"bytes,1,rep,name=credentials,proto3" json:"credentials,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many credentials there are, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2839,6 +2900,7 @@ func (x *WebAuthnRegistration) GetAttestationObject() []byte {
 	return nil
 }
 
+// AddCredentialRequest is the input of AddCredential.
 type AddCredentialRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The nonce from CreateSignInChallenge that the new key signed.
@@ -2893,9 +2955,11 @@ func (x *AddCredentialRequest) GetCredential() *NewCredential {
 	return nil
 }
 
+// AddCredentialResponse is the output of AddCredential.
 type AddCredentialResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Credential    *Credential            `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The credential that was added.
+	Credential    *Credential `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2939,15 +3003,22 @@ func (x *AddCredentialResponse) GetCredential() *Credential {
 
 // A service principal admitted to the network.
 type Workload struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	TransportRole TransportRole          `protobuf:"varint,4,opt,name=transport_role,json=transportRole,proto3,enum=ahto.identity.v1.TransportRole" json:"transport_role,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workload's id.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The workload's libp2p peer id.
+	PeerId string `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	// The name it was admitted under.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// What it may do on the transport.
+	TransportRole TransportRole `protobuf:"varint,4,opt,name=transport_role,json=transportRole,proto3,enum=ahto.identity.v1.TransportRole" json:"transport_role,omitempty"`
 	// The person who admitted it.
-	OwnerPersonId string                 `protobuf:"bytes,5,opt,name=owner_person_id,json=ownerPersonId,proto3" json:"owner_person_id,omitempty"`
-	State         State                  `protobuf:"varint,6,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
-	Grants        []*Grant               `protobuf:"bytes,7,rep,name=grants,proto3" json:"grants,omitempty"`
+	OwnerPersonId string `protobuf:"bytes,5,opt,name=owner_person_id,json=ownerPersonId,proto3" json:"owner_person_id,omitempty"`
+	// Whether the workload is in force or revoked.
+	State State `protobuf:"varint,6,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
+	// The roles it holds.
+	Grants []*Grant `protobuf:"bytes,7,rep,name=grants,proto3" json:"grants,omitempty"`
+	// When it was admitted.
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3039,11 +3110,12 @@ func (x *Workload) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ListWorkloadsRequest is the input of ListWorkloads.
 type ListWorkloadsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3093,12 +3165,15 @@ func (x *ListWorkloadsRequest) GetPageToken() string {
 	return ""
 }
 
+// ListWorkloadsResponse is the output of ListWorkloads.
 type ListWorkloadsResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Workloads []*Workload            `protobuf:"bytes,1,rep,name=workloads,proto3" json:"workloads,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of workloads.
+	Workloads []*Workload `protobuf:"bytes,1,rep,name=workloads,proto3" json:"workloads,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many workloads there are, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3154,6 +3229,7 @@ func (x *ListWorkloadsResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// AdmitWorkloadRequest is the input of AdmitWorkload.
 type AdmitWorkloadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The workload's libp2p peer id.
@@ -3217,9 +3293,11 @@ func (x *AdmitWorkloadRequest) GetTransportRole() TransportRole {
 	return TransportRole_TRANSPORT_ROLE_UNSPECIFIED
 }
 
+// AdmitWorkloadResponse is the output of AdmitWorkload.
 type AdmitWorkloadResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workload      *Workload              `protobuf:"bytes,1,opt,name=workload,proto3" json:"workload,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The workload that was admitted.
+	Workload      *Workload `protobuf:"bytes,1,opt,name=workload,proto3" json:"workload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3261,15 +3339,21 @@ func (x *AdmitWorkloadResponse) GetWorkload() *Workload {
 	return nil
 }
 
+// An invite to join the network, as the log holds it. The token is never here.
 type Invite struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The invite's id: the hex SHA-256 of its token.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The role the new person gets.
-	Role              Role                   `protobuf:"varint,2,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
-	CreatedByPersonId string                 `protobuf:"bytes,4,opt,name=created_by_person_id,json=createdByPersonId,proto3" json:"created_by_person_id,omitempty"`
-	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	ExpiresAt         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	State             State                  `protobuf:"varint,7,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
+	Role Role `protobuf:"varint,2,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
+	// The person who made it.
+	CreatedByPersonId string `protobuf:"bytes,4,opt,name=created_by_person_id,json=createdByPersonId,proto3" json:"created_by_person_id,omitempty"`
+	// When it was made.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// When it stops being valid.
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Whether it is still open, used, revoked or expired.
+	State State `protobuf:"varint,7,opt,name=state,proto3,enum=ahto.identity.v1.State" json:"state,omitempty"`
 	// Who joined with it, once used.
 	UsedByPersonId string `protobuf:"bytes,8,opt,name=used_by_person_id,json=usedByPersonId,proto3" json:"used_by_person_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -3355,6 +3439,7 @@ func (x *Invite) GetUsedByPersonId() string {
 	return ""
 }
 
+// CreateInviteRequest is the input of CreateInvite.
 type CreateInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The role the person who accepts it gets.
@@ -3409,9 +3494,11 @@ func (x *CreateInviteRequest) GetTtl() *durationpb.Duration {
 	return nil
 }
 
+// CreateInviteResponse is the output of CreateInvite.
 type CreateInviteResponse struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Invite *Invite                `protobuf:"bytes,1,opt,name=invite,proto3" json:"invite,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The invite.
+	Invite *Invite `protobuf:"bytes,1,opt,name=invite,proto3" json:"invite,omitempty"`
 	// Shown once. Only its hash is kept.
 	Token         string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3462,11 +3549,12 @@ func (x *CreateInviteResponse) GetToken() string {
 	return ""
 }
 
+// ListInvitesRequest is the input of ListInvites.
 type ListInvitesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3516,12 +3604,15 @@ func (x *ListInvitesRequest) GetPageToken() string {
 	return ""
 }
 
+// ListInvitesResponse is the output of ListInvites.
 type ListInvitesResponse struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Invites []*Invite              `protobuf:"bytes,1,rep,name=invites,proto3" json:"invites,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of invites, oldest first.
+	Invites []*Invite `protobuf:"bytes,1,rep,name=invites,proto3" json:"invites,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many invites there are, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3577,6 +3668,7 @@ func (x *ListInvitesResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// AcceptInviteRequest is the input of AcceptInvite.
 type AcceptInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 256 random bits from crypto/rand, base64url; the log keeps only its hash.
@@ -3649,10 +3741,13 @@ func (x *AcceptInviteRequest) GetCredential() *NewCredential {
 	return nil
 }
 
+// AcceptInviteResponse is the output of AcceptInvite.
 type AcceptInviteResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Person        *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
-	Session       *Session               `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The person that was created.
+	Person *Person `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
+	// The session that was started for them.
+	Session       *Session `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3701,6 +3796,7 @@ func (x *AcceptInviteResponse) GetSession() *Session {
 	return nil
 }
 
+// GrantRoleRequest is the input of GrantRole.
 type GrantRoleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A person or a workload id.
@@ -3764,9 +3860,11 @@ func (x *GrantRoleRequest) GetResource() string {
 	return ""
 }
 
+// GrantRoleResponse is the output of GrantRole.
 type GrantRoleResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Grant         *Grant                 `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grant that was made.
+	Grant         *Grant `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3808,6 +3906,7 @@ func (x *GrantRoleResponse) GetGrant() *Grant {
 	return nil
 }
 
+// RevokeRoleRequest is the input of RevokeRole.
 type RevokeRoleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The grant's id.
@@ -3853,6 +3952,7 @@ func (x *RevokeRoleRequest) GetGrantId() string {
 	return ""
 }
 
+// RevokeRoleResponse is the output of RevokeRole. It has no fields.
 type RevokeRoleResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3889,6 +3989,7 @@ func (*RevokeRoleResponse) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{49}
 }
 
+// RevokeRequest is the input of Revoke. Name one target.
 type RevokeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Target:
@@ -4017,6 +4118,7 @@ func (*RevokeRequest_WorkloadId) isRevokeRequest_Target() {}
 
 func (*RevokeRequest_InviteId) isRevokeRequest_Target() {}
 
+// RevokeResponse is the output of Revoke.
 type RevokeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The log position of the revoke entry.
@@ -4075,10 +4177,11 @@ type NetworkPolicy struct {
 	Outage OutagePolicy `protobuf:"varint,4,opt,name=outage,proto3,enum=ahto.identity.v1.OutagePolicy" json:"outage,omitempty"`
 	// For OUTAGE_POLICY_SERVE_LAST_VERIFIED: 1 to 60; 0 means 15.
 	OutageMinutes int32 `protobuf:"varint,5,opt,name=outage_minutes,json=outageMinutes,proto3" json:"outage_minutes,omitempty"`
-	// Who sees people's names.
+	// Who sees people's names. Not served yet: a value other than UNSPECIFIED is refused
+	// with UNIMPLEMENTED.
 	Names NetworkPolicy_Names `protobuf:"varint,6,opt,name=names,proto3,enum=ahto.identity.v1.NetworkPolicy_Names" json:"names,omitempty"`
-	// How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
-	// value is refused.
+	// How long an epoch certificate lasts. Not served yet: a non-zero value is refused with
+	// UNIMPLEMENTED.
 	EpochLifetime *durationpb.Duration `protobuf:"bytes,7,opt,name=epoch_lifetime,json=epochLifetime,proto3" json:"epoch_lifetime,omitempty"`
 	// Which authenticators a passkey may come from.
 	Authenticators *NetworkPolicy_Authenticators `protobuf:"bytes,8,opt,name=authenticators,proto3" json:"authenticators,omitempty"`
@@ -4172,6 +4275,7 @@ func (x *NetworkPolicy) GetAuthenticators() *NetworkPolicy_Authenticators {
 	return nil
 }
 
+// GetNetworkPolicyRequest is the input of GetNetworkPolicy. It takes no fields.
 type GetNetworkPolicyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4208,9 +4312,11 @@ func (*GetNetworkPolicyRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{53}
 }
 
+// GetNetworkPolicyResponse is the output of GetNetworkPolicy.
 type GetNetworkPolicyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Policy        *NetworkPolicy         `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The policy in force.
+	Policy        *NetworkPolicy `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4252,6 +4358,7 @@ func (x *GetNetworkPolicyResponse) GetPolicy() *NetworkPolicy {
 	return nil
 }
 
+// SetNetworkPolicyRequest is the input of SetNetworkPolicy.
 type SetNetworkPolicyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The policy to sign into the log.
@@ -4297,9 +4404,11 @@ func (x *SetNetworkPolicyRequest) GetPolicy() *NetworkPolicy {
 	return nil
 }
 
+// SetNetworkPolicyResponse is the output of SetNetworkPolicy.
 type SetNetworkPolicyResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Policy        *NetworkPolicy         `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The policy now in force.
+	Policy        *NetworkPolicy `protobuf:"bytes,1,opt,name=policy,proto3" json:"policy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4426,15 +4535,20 @@ func (x *Guardian) GetLastSignedAt() *timestamppb.Timestamp {
 // A change that needs the guardians' signatures: a new guardian set or a rehearsal.
 type QuorumRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind  QuorumRequest_Kind     `protobuf:"varint,2,opt,name=kind,proto3,enum=ahto.identity.v1.QuorumRequest_Kind" json:"kind,omitempty"`
+	// The request's id: 64 hex digits.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Whether it changes the guardians or rehearses a recovery.
+	Kind QuorumRequest_Kind `protobuf:"varint,2,opt,name=kind,proto3,enum=ahto.identity.v1.QuorumRequest_Kind" json:"kind,omitempty"`
 	// The exact tagged bytes each guardian signs. A guardian checks them and builds the
 	// digest itself; it never signs a digest it was handed.
-	Payload   []byte `protobuf:"bytes,9,opt,name=payload,proto3" json:"payload,omitempty"`
-	Threshold int32  `protobuf:"varint,4,opt,name=threshold,proto3" json:"threshold,omitempty"`
+	Payload []byte `protobuf:"bytes,9,opt,name=payload,proto3" json:"payload,omitempty"`
+	// How many guardians must sign it.
+	Threshold int32 `protobuf:"varint,4,opt,name=threshold,proto3" json:"threshold,omitempty"`
 	// Fingerprints of the guardians who have signed.
-	Signers   []string               `protobuf:"bytes,5,rep,name=signers,proto3" json:"signers,omitempty"`
-	State     QuorumRequest_State    `protobuf:"varint,6,opt,name=state,proto3,enum=ahto.identity.v1.QuorumRequest_State" json:"state,omitempty"`
+	Signers []string `protobuf:"bytes,5,rep,name=signers,proto3" json:"signers,omitempty"`
+	// Where the request is: open, done, failed, expired or cancelled.
+	State QuorumRequest_State `protobuf:"varint,6,opt,name=state,proto3,enum=ahto.identity.v1.QuorumRequest_State" json:"state,omitempty"`
+	// When an open request stops accepting signatures.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// Why it failed.
 	Error         string `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
@@ -4528,6 +4642,7 @@ func (x *QuorumRequest) GetError() string {
 	return ""
 }
 
+// ListGuardiansRequest is the input of ListGuardians. It takes no fields.
 type ListGuardiansRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4564,15 +4679,19 @@ func (*ListGuardiansRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{59}
 }
 
+// ListGuardiansResponse is the output of ListGuardians.
 type ListGuardiansResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Guardians []*Guardian            `protobuf:"bytes,1,rep,name=guardians,proto3" json:"guardians,omitempty"`
-	Threshold int32                  `protobuf:"varint,2,opt,name=threshold,proto3" json:"threshold,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The guardians in force.
+	Guardians []*Guardian `protobuf:"bytes,1,rep,name=guardians,proto3" json:"guardians,omitempty"`
+	// How many of them must sign a recovery or a guardian change.
+	Threshold int32 `protobuf:"varint,2,opt,name=threshold,proto3" json:"threshold,omitempty"`
 	// When a rehearsal last passed. Empty: never.
 	LastRehearsalAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_rehearsal_at,json=lastRehearsalAt,proto3" json:"last_rehearsal_at,omitempty"`
-	OpenRequests    []*QuorumRequest       `protobuf:"bytes,4,rep,name=open_requests,json=openRequests,proto3" json:"open_requests,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The quorum requests that still take signatures.
+	OpenRequests  []*QuorumRequest `protobuf:"bytes,4,rep,name=open_requests,json=openRequests,proto3" json:"open_requests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListGuardiansResponse) Reset() {
@@ -4633,6 +4752,7 @@ func (x *ListGuardiansResponse) GetOpenRequests() []*QuorumRequest {
 	return nil
 }
 
+// SetGuardiansRequest is the input of SetGuardians.
 type SetGuardiansRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The whole new set: it replaces the one in force.
@@ -4687,9 +4807,11 @@ func (x *SetGuardiansRequest) GetThreshold() int32 {
 	return 0
 }
 
+// SetGuardiansResponse is the output of SetGuardians.
 type SetGuardiansResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *QuorumRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The quorum request that carries the change.
+	Request       *QuorumRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4731,6 +4853,8 @@ func (x *SetGuardiansResponse) GetRequest() *QuorumRequest {
 	return nil
 }
 
+// StartRecoveryRehearsalRequest is the input of StartRecoveryRehearsal. It takes no
+// fields.
 type StartRecoveryRehearsalRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -4767,9 +4891,11 @@ func (*StartRecoveryRehearsalRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{63}
 }
 
+// StartRecoveryRehearsalResponse is the output of StartRecoveryRehearsal.
 type StartRecoveryRehearsalResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *QuorumRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The quorum request for the rehearsal.
+	Request       *QuorumRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4811,6 +4937,7 @@ func (x *StartRecoveryRehearsalResponse) GetRequest() *QuorumRequest {
 	return nil
 }
 
+// SignQuorumRequestRequest is the input of SignQuorumRequest.
 type SignQuorumRequestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The quorum request's id.
@@ -4874,9 +5001,11 @@ func (x *SignQuorumRequestRequest) GetSignature() []byte {
 	return nil
 }
 
+// SignQuorumRequestResponse is the output of SignQuorumRequest.
 type SignQuorumRequestResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *QuorumRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request with the signature added.
+	Request       *QuorumRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4918,6 +5047,7 @@ func (x *SignQuorumRequestResponse) GetRequest() *QuorumRequest {
 	return nil
 }
 
+// CancelQuorumRequestRequest is the input of CancelQuorumRequest.
 type CancelQuorumRequestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The quorum request's id.
@@ -4965,8 +5095,9 @@ func (x *CancelQuorumRequestRequest) GetId() string {
 
 // The request as it was when it was cancelled, in state CANCELLED.
 type CancelQuorumRequestResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *QuorumRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The request, in state CANCELLED.
+	Request       *QuorumRequest `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5012,16 +5143,21 @@ func (x *CancelQuorumRequestResponse) GetRequest() *QuorumRequest {
 type AuditEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The log position for network events; the node's own counter for node events.
-	Seq  uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Seq uint64 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	// When it happened.
 	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
 	// What happened, such as "signin", "invite.accept", "grant", "revoke".
-	Action            string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	ActorPersonId     string `protobuf:"bytes,4,opt,name=actor_person_id,json=actorPersonId,proto3" json:"actor_person_id,omitempty"`
+	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// The person who did it.
+	ActorPersonId string `protobuf:"bytes,4,opt,name=actor_person_id,json=actorPersonId,proto3" json:"actor_person_id,omitempty"`
+	// The credential they used.
 	ActorCredentialId string `protobuf:"bytes,5,opt,name=actor_credential_id,json=actorCredentialId,proto3" json:"actor_credential_id,omitempty"`
 	// The id the action was about.
-	Target  string             `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`
+	Target string `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`
+	// Whether it worked, was denied or failed.
 	Outcome AuditEvent_Outcome `protobuf:"varint,7,opt,name=outcome,proto3,enum=ahto.identity.v1.AuditEvent_Outcome" json:"outcome,omitempty"`
-	Scope   AuditEvent_Scope   `protobuf:"varint,8,opt,name=scope,proto3,enum=ahto.identity.v1.AuditEvent_Scope" json:"scope,omitempty"`
+	// Where the event is recorded: the network's log or this node only.
+	Scope AuditEvent_Scope `protobuf:"varint,8,opt,name=scope,proto3,enum=ahto.identity.v1.AuditEvent_Scope" json:"scope,omitempty"`
 	// The hash of the log entry, for network events.
 	EntryHash []byte `protobuf:"bytes,9,opt,name=entry_hash,json=entryHash,proto3" json:"entry_hash,omitempty"`
 	// The reason the actor gave, as typed: at most 200 bytes of UTF-8 with no control
@@ -5131,6 +5267,7 @@ func (x *AuditEvent) GetReason() string {
 	return ""
 }
 
+// ListAuditEventsRequest is the input of ListAuditEvents. Every filter is optional.
 type ListAuditEventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only this action.
@@ -5141,9 +5278,9 @@ type ListAuditEventsRequest struct {
 	Since *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
 	// Only events before this time.
 	Until *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=until,proto3" json:"until,omitempty"`
-	// At most this many, 1 to 200; 0 means 50.
+	// How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	// The next_page_token of the answer before.
+	// The next_page_token of the previous page. Empty for the first page.
 	PageToken     string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5221,13 +5358,15 @@ func (x *ListAuditEventsRequest) GetPageToken() string {
 	return ""
 }
 
+// ListAuditEventsResponse is the output of ListAuditEvents.
 type ListAuditEventsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Newest first.
 	Events []*AuditEvent `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
 	// Pass it as page_token for the next page; empty on the last.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
-	TotalSize     int64  `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many events match, over all pages.
+	TotalSize     int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5283,6 +5422,7 @@ func (x *ListAuditEventsResponse) GetTotalSize() int64 {
 	return 0
 }
 
+// ExportAuditEventsRequest is the input of ExportAuditEvents.
 type ExportAuditEventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Events at or after this time; empty from the first.
@@ -5337,9 +5477,10 @@ func (x *ExportAuditEventsRequest) GetUntil() *timestamppb.Timestamp {
 	return nil
 }
 
+// ExportAuditEventsResponse is one message of the ExportAuditEvents stream.
 type ExportAuditEventsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Oldest first.
+	// One audit event; the stream sends the oldest first.
 	Event         *AuditEvent `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

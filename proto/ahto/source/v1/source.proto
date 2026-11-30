@@ -33,6 +33,15 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
 
+  // Lists the branches and tags of a repository as the last snapshot has them, in name
+  // order, each with the object it points at and the commit it leads to. Pass kind to keep
+  // only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
+  // NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
+  // a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
+  rpc ListRefs(ListRefsRequest) returns (ListRefsResponse) {
+    option (google.api.http) = {get: "/v1/source/refs"};
+  }
+
   // Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
   // the commit id, the id of what the path names, its kind and the snapshot. Call it once
   // per page, then call the other rpcs with the commit id.
@@ -55,9 +64,10 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/file"};
   }
 
-  // Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-  // its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-  // else parsed for this call. A path that is not a .go file is FailedPrecondition.
+  // Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+  // tree-sitter languages), every node in preorder with its byte span: from the
+  // syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+  // A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
   rpc GetSyntax(GetSyntaxRequest) returns (GetSyntaxResponse) {
     option (google.api.http) = {get: "/v1/source/syntax"};
   }
@@ -455,14 +465,18 @@ message SyncJob {
   string input = 4;
   // The repository id and name; empty for an add until its crawl starts.
   string repo = 5;
+  // The repository's display name.
   string repo_name = 6;
   // "queued", "running", "done" or "failed".
   string state = 7;
   // While running: "waiting" (for the lake's write lock), "crawling", "deriving" or
   // "parsing".
   string stage = 8;
+  // When the job was queued.
   google.protobuf.Timestamp queue_time = 9;
+  // When it started running; unset while queued.
   google.protobuf.Timestamp start_time = 10;
+  // When it ended; unset while it runs.
   google.protobuf.Timestamp finish_time = 11;
   // Why the job failed.
   string error = 12;
@@ -479,24 +493,35 @@ message SyncStep {
   string name = 1;
   // done of total; total is 0 when not known (git's fetch, the listing).
   int64 done = 2;
+  // How many there are in all; 0 when not known.
   int64 total = 3;
   // What is happening in words: the refs selected, git's progress line, the counts.
   string detail = 4;
+  // When the step started.
   google.protobuf.Timestamp start_time = 5;
 }
 
 // SyncResult is what the crawl of a done job wrote.
 message SyncResult {
+  // The id of the sync run.
   string run_id = 1;
+  // The id of the snapshot the run wrote.
   string snapshot_id = 2;
   // "published", or "unchanged" when the remote had nothing new.
   string status = 3;
+  // How many refs (branches and tags) the run read.
   int32 refs_selected = 4;
+  // Commits this run added to the lake.
   int64 new_commits = 5;
+  // Trees this run added.
   int64 new_trees = 6;
+  // Blobs this run added.
   int64 new_blobs = 7;
+  // Tags this run added.
   int64 new_tags = 8;
+  // File changes this run added.
   int64 new_changes = 9;
+  // File versions this run added.
   int64 new_file_versions = 10;
   // A note the crawl logged, such as a selection that matched no ref.
   string warning = 11;
@@ -507,7 +532,7 @@ message SyncResult {
 message ListRepositoriesRequest {
   // Words that must all appear in the name, ignoring case.
   string query = 1;
-  // At most this many, 0 to 1000; 0 means up to 1000 (ADR 0004).
+  // How many to return: 0 means 1000, at most 1000 (more is INVALID_ARGUMENT).
   int32 page_size = 2;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 3;
@@ -535,6 +560,7 @@ message ListRepositoriesResponse {
   int64 total_size = 3;
   // How many repositories match query in each state, whatever state asks.
   int64 ok_count = 4;
+  // Repositories with no snapshot yet or whose last sync failed, over the whole match.
   int64 needs_attention_count = 5;
   // The sums over every repository that matches query and state, when totals is asked.
   LakeTotals totals = 6;
@@ -550,9 +576,11 @@ message LakeTotals {
   int64 people = 2;
   // The files and their bytes at each head, added up.
   int64 files = 3;
+  // The size of all files at their repositories' heads, in bytes.
   int64 bytes = 4;
   // The author time of the earliest and of the latest change in any of them.
   google.protobuf.Timestamp first_change_time = 5;
+  // The author time of the newest change.
   google.protobuf.Timestamp last_change_time = 6;
   // How many repositories the sums cover.
   int64 repositories = 7;
@@ -572,12 +600,15 @@ message RepositoryStats {
   // How many people authored them, one per name, and the names of the three with the
   // most commits. Never an email.
   int64 people = 5;
+  // The people with the most commits, most first.
   repeated string top_people = 6;
   // The files at the head and the sum of their sizes.
   int64 files = 7;
+  // The size of the files at the head, in bytes.
   int64 bytes = 8;
   // The author time and author name of the head commit.
   google.protobuf.Timestamp last_change_time = 9;
+  // The author of the newest change.
   string last_change_author = 10;
   // The error of the last sync job when it failed; empty otherwise.
   string last_error = 11;
@@ -603,6 +634,7 @@ message Repository {
   // When the last crawl of the repository finished, and its status ("published" or
   // "unchanged").
   google.protobuf.Timestamp last_sync_time = 8;
+  // How the last sync ended, such as ok or failed.
   string last_sync_status = 9;
   // When the schedule syncs it next; unset without a schedule. A time in the past means
   // the sync is due and starts within the next half minute.
@@ -612,6 +644,49 @@ message Repository {
   // The stats, when ListRepositories was asked for them (stats: true); null otherwise,
   // which is not "no stats".
   RepositoryStats stats = 12;
+}
+
+// ListRefsRequest is the input of ListRefs.
+message ListRefsRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // branch or tag keeps only that kind of ref. Empty keeps both.
+  string kind = 2;
+  // The most refs to return; 0 is 200, at most 1000.
+  int32 page_size = 3;
+  // The next_page_token of the previous answer, to read the next page.
+  string page_token = 4;
+}
+
+// ListRefsResponse is the output of ListRefs.
+message ListRefsResponse {
+  // The repository id.
+  string repo = 1;
+  // The refs of one page, in name order.
+  repeated Ref refs = 2;
+  // The page_token of the next page; empty on the last page.
+  string next_page_token = 3;
+  // The snapshot the answer comes from.
+  string snapshot = 4;
+  // How many refs match kind, over every page.
+  int64 total_size = 5;
+}
+
+// Ref is a branch or a tag of a repository.
+message Ref {
+  // The full ref name, such as "refs/heads/main" or "refs/tags/v1".
+  string name = 1;
+  // The name without its refs/heads/ or refs/tags/ prefix.
+  string short_name = 2;
+  // branch or tag.
+  string kind = 3;
+  // The id of the object the ref points at: a commit, or the tag object of an annotated tag.
+  string target = 4;
+  // The commit the ref leads to, after peeling an annotated tag. Equal to target for a
+  // branch and a lightweight tag.
+  string commit = 5;
+  // Whether the crawl selected the ref, so that its history is in the lake.
+  bool selected = 6;
 }
 
 // ResolveRequest is the input of Resolve.
@@ -658,6 +733,7 @@ message GetTreeRequest {
 message GetTreeResponse {
   // The commit and the directory listed.
   string commit = 1;
+  // The directory read, from the repository root; empty for the root.
   string path = 2;
   // The id of the directory's tree.
   string tree = 3;
@@ -669,6 +745,7 @@ message GetTreeResponse {
 message TreeEntry {
   // The name in the directory and the full path.
   string name = 1;
+  // The full path from the repository root.
   string path = 2;
   // tree, file, exec, symlink or gitlink.
   string kind = 3;
@@ -686,8 +763,11 @@ message TreeEntry {
   string language = 9;
   // Whether the path is vendored, generated, a test or documentation.
   bool vendored = 10;
+  // Whether the file is generated.
   bool generated = 11;
+  // Whether the file is a test.
   bool test = 12;
+  // Whether the file is documentation.
   bool documentation = 13;
   // Where a symlink points.
   string symlink_target = 14;
@@ -696,6 +776,7 @@ message TreeEntry {
   // How many first-parent commits up to the request's commit changed the entry, and
   // how many distinct authors made them.
   int64 commits = 16;
+  // How many distinct authors made those commits.
   int64 authors = 17;
   // The part the file plays in the repository: code, test, docs, config, build, ci,
   // deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
@@ -763,6 +844,7 @@ message GetFileRequest {
 message GetFileResponse {
   // The commit and the file's tree entry with its history.
   string commit = 1;
+  // The file's entry, as GetTree lists it.
   TreeEntry entry = 2;
   // The authors who changed the file most along the first-parent history, at most 10.
   repeated Owner owners = 3;
@@ -789,11 +871,13 @@ message Owner {
   // The author's name and email. The email is empty in public mode, where no address
   // leaves the server.
   string name = 1;
+  // The author's email; empty in public mode.
   string email = 2;
   // The number of first-parent commits by the author that changed the file.
   int64 commits = 3;
   // The author times of the first and the last of those commits.
   google.protobuf.Timestamp first_time = 4;
+  // The author time of the author's latest commit that changed the file.
   google.protobuf.Timestamp last_time = 5;
   // The author's account on the forge, when known.
   Profile profile = 6;
@@ -833,7 +917,7 @@ message GetSyntaxRequest {
   string repo = 1;
   // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
-  // The path of a Go file.
+  // The path of a file in a language ahto parses.
   string path = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -841,15 +925,19 @@ message GetSyntaxRequest {
 message GetSyntaxResponse {
   // The commit, the path and the blob it names.
   string commit = 1;
+  // The file, from the repository root.
   string path = 2;
+  // The blob id the path names at the commit.
   string blob = 3;
   // The language, Go, and the parser with ahto's extraction version, such as
   // go/parser go1.27.4 v1.
   string language = 4;
+  // The parser and the version of ahto's extraction, such as go/parser go1.27.4 v1.
   string parser = 5;
   // ok, or syntax_error with the first error in error: the tree is then what go/parser
   // recovered.
   string status = 6;
+  // The first syntax error; empty when status is ok.
   string error = 7;
   // Whether the tree came from the syntax_nodes table; false when it was parsed for this
   // call. Only stored and parser can differ between two answers to the same request,
@@ -870,6 +958,7 @@ message SyntaxNode {
   int32 depth = 3;
   // The node's bytes in the blob: start inclusive, end exclusive.
   int32 start = 4;
+  // The end of the node's bytes in the blob, exclusive.
   int32 end = 5;
   // Ident: the name; BasicLit: the literal as written; the operator or keyword of a
   // BinaryExpr, UnaryExpr, AssignStmt, IncDecStmt, BranchStmt or GenDecl; else empty.
@@ -931,15 +1020,19 @@ message StreamHistoryRequest {
 
 // HistoryCommit is a commit of StreamHistory with how much it changed.
 message HistoryCommit {
+  // The commit.
   CommitSummary commit = 1;
   // The files the commit changed against its first parent, and how many of them it
   // added and deleted. A root commit counts against the empty tree.
   int64 changed = 2;
+  // Files the commit added.
   int64 added = 3;
+  // Files the commit deleted.
   int64 deleted = 4;
   // With paths in the request: the paths the commit changed against its first parent
   // under the request's path, sorted, at most 1000. paths_cut says there were more.
   repeated string paths = 5;
+  // Whether the commit changed more paths than paths lists.
   bool paths_cut = 6;
 }
 
@@ -976,6 +1069,7 @@ message StreamTimeLapseRequest {
 
 // TimeLapseChange is one path a bucket changed, with its net status over the bucket.
 message TimeLapseChange {
+  // The full path from the repository root.
   string path = 1;
   // A when the path is new in the bucket, D when the bucket ends with it deleted, else the
   // last change: M or T (a change of kind, such as a file to a symlink). A path added and
@@ -984,10 +1078,12 @@ message TimeLapseChange {
   // The size in bytes and the lines at the end of the bucket; unset when deleted, for a
   // gitlink, or when the lake does not describe the blob.
   optional int64 size = 3;
+  // The number of lines of a text blob.
   optional int64 lines = 4;
   // The language and the role at the end of the bucket, as in ListFileStats. A deleted
   // path has no language; its role comes from its path.
   string language = 5;
+  // The part the file plays, as in FileStat.
   string role = 6;
 }
 
@@ -1001,6 +1097,7 @@ message StreamTimeLapseResponse {
   // How many commits changed the path in the bucket, and how many distinct authors (by
   // email) made them.
   int64 commits = 3;
+  // How many distinct authors made them.
   int64 authors = 4;
   // The changes of this part, by path.
   repeated TimeLapseChange changes = 5;
@@ -1008,6 +1105,7 @@ message StreamTimeLapseResponse {
   bool frame_end = 6;
   // The frame's place, from 1 to frames, and how many frames there are.
   int64 frame = 7;
+  // How many frames there are in all.
   int64 frames = 8;
   // Set on the last message.
   bool done = 9;
@@ -1033,11 +1131,13 @@ message StreamActivityRequest {
 
 // StreamActivityResponse is the activity of one path of StreamActivity.
 message StreamActivityResponse {
+  // The path this message is about.
   string path = 1;
   // The buckets with at least one commit, oldest first, as GetActivity answers.
   repeated ActivityBucket buckets = 2;
   // The paths sent so far, this one included, and how many were asked.
   int64 sent = 3;
+  // How many paths were asked.
   int64 total = 4;
   // Set on the last message.
   bool done = 5;
@@ -1058,11 +1158,13 @@ message StreamUpkeepRequest {
 
 // StreamUpkeepResponse is the upkeep of one path of StreamUpkeep.
 message StreamUpkeepResponse {
+  // The path this message is about.
   string path = 1;
   // What GetUpkeep answers for the path.
   GetUpkeepResponse upkeep = 2;
   // The paths sent so far, this one included, and how many were asked.
   int64 sent = 3;
+  // How many paths were asked.
   int64 total = 4;
   // Set on the last message.
   bool done = 5;
@@ -1080,11 +1182,13 @@ message GetCommitRequest {
 message GetCommitResponse {
   // The commit id and its tree id.
   string commit = 1;
+  // The id of the commit's tree.
   string tree = 2;
   // The parent ids, first parent first.
   repeated string parents = 3;
   // Who wrote the change and who committed it.
   Signature author = 4;
+  // Who committed it; the same as the author unless the commit says otherwise.
   Signature committer = 5;
   // The whole message.
   string message = 6;
@@ -1097,6 +1201,7 @@ message Signature {
   // The name and email. The email is empty in public mode, where no address leaves the
   // server.
   string name = 1;
+  // The email; empty in public mode, where no address leaves the server.
   string email = 2;
   // When.
   google.protobuf.Timestamp time = 3;
@@ -1112,13 +1217,17 @@ message FileChange {
   string path = 2;
   // The mode and blob id before and after. Empty for the side that does not exist.
   string old_mode = 3;
+  // The Git mode after the change.
   string new_mode = 4;
+  // The blob id before the change; empty for an added file.
   string old_oid = 5;
+  // The blob id after the change; empty for a deleted file.
   string new_oid = 6;
   // The lines the change adds and deletes, as `git diff-tree --numstat` counts them on the
   // repository's mirror against the first parent. Unset when they were not counted (no
   // mirror, or git failed) and for a binary file.
   optional int32 additions = 7;
+  // Lines deleted; unset for a binary file or when the line counts are not known.
   optional int32 deletions = 8;
   // Whether git counts the file as binary: no line counts then.
   bool binary = 9;
@@ -1142,14 +1251,17 @@ message GetReviewResponse {
 message Review {
   // "github_pr" or "gerrit_change".
   string kind = 1;
+  // The pull request or change number on the forge.
   int64 number = 2;
   // The review's page on its forge.
   string url = 3;
+  // The review's title.
   string title = 4;
   // "open", "merged", "closed" or "abandoned".
   string state = 5;
   // The author's name or login.
   string author = 6;
+  // Who reviewed it, with their verdicts.
   repeated Reviewer reviewers = 7;
   // The conversation, oldest first: the description, comments and review summaries.
   repeated ReviewMessage messages = 8;
@@ -1161,6 +1273,7 @@ message Review {
 
 // Reviewer is one verdict on a review.
 message Reviewer {
+  // The reviewer's name or login.
   string name = 1;
   // GitHub: "approved", "changes_requested" or "commented", the latest of the person.
   // Gerrit: one label vote, such as "Code-Review+2".
@@ -1169,20 +1282,27 @@ message Reviewer {
 
 // ReviewMessage is one entry of a review's conversation.
 message ReviewMessage {
+  // The author's name or login.
   string author = 1;
+  // When it was written.
   google.protobuf.Timestamp time = 2;
+  // The text.
   string body = 3;
 }
 
 // ReviewComment is an inline comment on a line of a file.
 message ReviewComment {
+  // The author's name or login.
   string author = 1;
+  // When it was written.
   google.protobuf.Timestamp time = 2;
+  // The file the comment is on.
   string path = 3;
   // The line, 0 for a comment on the whole file.
   int32 line = 4;
   // "old" (the parent's side) or "new".
   string side = 5;
+  // The text.
   string body = 6;
 }
 
@@ -1268,6 +1388,7 @@ message ActivityBucket {
   // How many commits changed the path in the bucket, and how many distinct authors
   // (by email) made them.
   int64 commits = 2;
+  // How many distinct authors made them.
   int64 authors = 3;
   // The newest commit of the bucket: the first ListHistory gives for the bucket's window,
   // so a client opens the bucket without reading its history.
@@ -1316,6 +1437,7 @@ message GetFileSummaryResponse {
   int64 files = 1;
   // The sum of their sizes and of their lines, where the lake knows them.
   int64 bytes = 2;
+  // The number of lines of the file.
   int64 lines = 3;
   // How many folders hold them under the path, the path itself left out.
   int64 folders = 4;
@@ -1332,15 +1454,18 @@ message FileStat {
   // The blob's size in bytes and its lines when it is text; unset when the lake does not
   // describe the blob, and for a gitlink.
   optional int64 size = 3;
+  // The number of lines of a text blob.
   optional int64 lines = 4;
   // The go-enry language; empty when none.
   string language = 5;
   // The first-parent commits up to the commit that changed the path, and their distinct
   // authors; 0 when its changes are out of the lake.
   int64 commits = 6;
+  // How many distinct authors made those commits.
   int64 authors = 7;
   // The last of those commits and its author time; unset when commits is 0.
   string last_commit = 8;
+  // The author time of last_commit.
   google.protobuf.Timestamp last_time = 9;
   // The part the file plays in the repository: code, test, docs, config, build, ci,
   // deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
@@ -1471,6 +1596,7 @@ message SearchResponse {
 
 // SearchGroup is the hits of one kind.
 message SearchGroup {
+  // What the hits are: files, symbols, commits, people or code.
   SearchKind kind = 1;
   // How many hits there are in all. When more is true it is a lower bound: the search
   // stopped counting.
@@ -1497,10 +1623,15 @@ message SearchHit {
   // The commit searched: the head of the default branch, a full id.
   string commit = 2;
   oneof hit {
+    // Set when the hit is a file.
     FileHit file = 3;
+    // Set when the hit is a symbol.
     SymbolHit symbol = 4;
+    // Set when the hit is a commit.
     CommitHit commit_hit = 5;
+    // Set when the hit is a person.
     PersonHit person = 6;
+    // Set when the hit is a line of code.
     CodeHit code = 7;
   }
 }
@@ -1524,6 +1655,7 @@ message SymbolHit {
   string container = 3;
   // The file it is declared in, and the line of its declaration, from 1.
   string path = 4;
+  // The line where the symbol starts, from 1.
   int32 start_line = 5;
   // The parameters and results of a function or method, as written.
   string signature = 6;
@@ -1535,12 +1667,15 @@ message CommitHit {
   string oid = 1;
   // The first line of the message.
   string subject = 2;
+  // The author's name.
   string author_name = 3;
+  // When the author made the commit.
   google.protobuf.Timestamp author_time = 4;
 }
 
 // PersonHit is an author Search found, by name. It never carries an email.
 message PersonHit {
+  // The person's name.
   string name = 1;
   // How many first-parent commits of the default branch they authored.
   int64 commits = 2;
@@ -1554,10 +1689,12 @@ message PersonHit {
 message CodeHit {
   // The file, and the line, from 1.
   string path = 1;
+  // The line, from 1.
   int32 line = 2;
   // The line, without its line ending. A line longer than 400 characters is cut to the
   // 400 around the first match, and cut says so.
   string text = 3;
+  // Whether text was cut to 400 characters.
   bool cut = 4;
   // Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
   // in order.
@@ -1566,7 +1703,9 @@ message CodeHit {
 
 // TextRange is a span of a text: from start, end excluded.
 message TextRange {
+  // The first code point of the match.
   int32 start = 1;
+  // The code point after the last one of the match.
   int32 end = 2;
 }
 
@@ -1616,7 +1755,9 @@ message SchemaTable {
 message SchemaColumn {
   // The name, the SQL type (VARCHAR, BIGINT, TIMESTAMP and so on) and what it holds.
   string name = 1;
+  // The SQL type, such as VARCHAR, BIGINT or TIMESTAMP.
   string type = 2;
+  // What the column holds.
   string description = 3;
 }
 
@@ -1710,6 +1851,7 @@ message BlameCommit {
   // The author's name and email. The email is empty in public mode, where no address
   // leaves the server.
   string author = 2;
+  // The author's email; empty in public mode.
   string email = 3;
   // When the author made it.
   google.protobuf.Timestamp author_time = 4;
@@ -1721,6 +1863,7 @@ message BlameCommit {
   // The parent the lines came from and their path there; empty for a commit that added
   // the lines.
   string previous = 7;
+  // The path in the previous commit.
   string previous_path = 8;
   // The author's account on the forge, when known.
   Profile profile = 9;

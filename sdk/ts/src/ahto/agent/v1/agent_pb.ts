@@ -104,6 +104,8 @@ export const AgentSchema: GenMessage<Agent> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 0);
 
 /**
+ * ListAgentsRequest is the input of ListAgents. It takes no fields.
+ *
  * @generated from message ahto.agent.v1.ListAgentsRequest
  */
 export type ListAgentsRequest = Message<"ahto.agent.v1.ListAgentsRequest"> & {
@@ -117,10 +119,14 @@ export const ListAgentsRequestSchema: GenMessage<ListAgentsRequest> = /*@__PURE_
   messageDesc(file_ahto_agent_v1_agent, 1);
 
 /**
+ * ListAgentsResponse is the output of ListAgents.
+ *
  * @generated from message ahto.agent.v1.ListAgentsResponse
  */
 export type ListAgentsResponse = Message<"ahto.agent.v1.ListAgentsResponse"> & {
   /**
+   * Every agent the server knows, enabled or not.
+   *
    * @generated from field: repeated ahto.agent.v1.Agent agents = 1;
    */
   agents: Agent[];
@@ -141,6 +147,8 @@ export const ListAgentsResponseSchema: GenMessage<ListAgentsResponse> = /*@__PUR
   messageDesc(file_ahto_agent_v1_agent, 2);
 
 /**
+ * RunRequest is the input of Run.
+ *
  * @generated from message ahto.agent.v1.RunRequest
  */
 export type RunRequest = Message<"ahto.agent.v1.RunRequest"> & {
@@ -196,10 +204,14 @@ export const RunRequestSchema: GenMessage<RunRequest> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 3);
 
 /**
+ * RunResponse is one message of the Run stream.
+ *
  * @generated from message ahto.agent.v1.RunResponse
  */
 export type RunResponse = Message<"ahto.agent.v1.RunResponse"> & {
   /**
+   * The thing the agent just did.
+   *
    * @generated from field: ahto.agent.v1.Event event = 1;
    */
   event?: Event | undefined;
@@ -213,6 +225,8 @@ export const RunResponseSchema: GenMessage<RunResponse> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 4);
 
 /**
+ * AskRequest is the input of Ask, the same as RunRequest.
+ *
  * @generated from message ahto.agent.v1.AskRequest
  */
 export type AskRequest = Message<"ahto.agent.v1.AskRequest"> & {
@@ -268,6 +282,8 @@ export const AskRequestSchema: GenMessage<AskRequest> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 5);
 
 /**
+ * AskResponse is the output of Ask.
+ *
  * @generated from message ahto.agent.v1.AskResponse
  */
 export type AskResponse = Message<"ahto.agent.v1.AskResponse"> & {
@@ -279,6 +295,8 @@ export type AskResponse = Message<"ahto.agent.v1.AskResponse"> & {
   text: string;
 
   /**
+   * What the whole run used.
+   *
    * @generated from field: ahto.agent.v1.Usage usage = 2;
    */
   usage?: Usage | undefined;
@@ -319,16 +337,22 @@ export type Event = Message<"ahto.agent.v1.Event"> & {
   text: string;
 
   /**
+   * The call or the result, for a tool_call or tool_result event.
+   *
    * @generated from field: ahto.agent.v1.ToolCall tool = 3;
    */
   tool?: ToolCall | undefined;
 
   /**
+   * The usage so far, for a usage event.
+   *
    * @generated from field: ahto.agent.v1.Usage usage = 4;
    */
   usage?: Usage | undefined;
 
   /**
+   * When the event happened, on the server.
+   *
    * @generated from field: google.protobuf.Timestamp time = 5;
    */
   time?: Timestamp | undefined;
@@ -348,11 +372,15 @@ export const EventSchema: GenMessage<Event> = /*@__PURE__*/
  */
 export type ToolCall = Message<"ahto.agent.v1.ToolCall"> & {
   /**
+   * The call's id, which ties a result to its call.
+   *
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * The tool's name.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
@@ -365,11 +393,15 @@ export type ToolCall = Message<"ahto.agent.v1.ToolCall"> & {
   inputJson: string;
 
   /**
+   * What the tool answered, in a result.
+   *
    * @generated from field: string output = 4;
    */
   output: string;
 
   /**
+   * Whether the tool failed, in a result.
+   *
    * @generated from field: bool is_error = 5;
    */
   isError: boolean;
@@ -389,28 +421,36 @@ export const ToolCallSchema: GenMessage<ToolCall> = /*@__PURE__*/
  */
 export type Usage = Message<"ahto.agent.v1.Usage"> & {
   /**
+   * Tokens sent to the model.
+   *
    * @generated from field: int64 input_tokens = 1;
    */
   inputTokens: bigint;
 
   /**
+   * Tokens the model wrote.
+   *
    * @generated from field: int64 output_tokens = 2;
    */
   outputTokens: bigint;
 
   /**
+   * Input tokens the model served from its cache.
+   *
    * @generated from field: int64 cached_tokens = 3;
    */
   cachedTokens: bigint;
 
   /**
-   * What the CLI says the run cost, when it says.
+   * What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
    *
    * @generated from field: double cost_usd = 4;
    */
   costUsd: number;
 
   /**
+   * How many rounds the agent took.
+   *
    * @generated from field: int32 turns = 5;
    */
   turns: number;
@@ -442,6 +482,12 @@ export const AgentService: GenService<{
   /**
    * Runs an agent and streams what it does: text as it comes, tool calls and their
    * results, usage, and one done event at the end (after an error event when it failed).
+   * Pass name and prompt; dir, model, system and max_turns are optional. The agent may
+   * change files in dir, as its sandbox allows. Server stream: the first message may
+   * take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
+   * empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
+   * unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
+   * PERMISSION_DENIED on a public gateway or one that accepts remote clients.
    *
    * @generated from rpc ahto.agent.v1.AgentService.Run
    */
@@ -451,8 +497,9 @@ export const AgentService: GenService<{
     output: typeof RunResponseSchema;
   },
   /**
-   * Runs an agent to its end and answers with the whole run. For a client that cannot
-   * read a stream; Run is better for anything a person watches.
+   * Runs an agent to its end and returns its final answer, its usage and every event of
+   * the run. Takes the same input and gives the same errors as Run; use it from a client
+   * that cannot read a stream, and Run for anything a person watches.
    *
    * @generated from rpc ahto.agent.v1.AgentService.Ask
    */
