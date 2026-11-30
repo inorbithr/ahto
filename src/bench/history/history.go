@@ -1,0 +1,63 @@
+// Package history is the History bench (atlas/rfc/0030): questions about a repository's
+// past (who owns a file, what changes with it, which commit added a line, which commit
+// fixed a CVE, what was hot in a month) asked of an agent with plain git, with plain git
+// and ahto, and with ahto only. The answers are graded by plain git against the lake's
+// mirror, never by ahto's own code, so a bug in ahto cannot grade itself.
+package history
+
+import (
+	"context"
+	"fmt"
+	"io"
+)
+
+// Usage is the command's help.
+const Usage = `bench history: the History bench (atlas/rfc/0030)
+
+  bench history make   [-lake DIR] [-seed N] [-out FILE]     pick the tasks from the mirrors
+  bench history check  [-lake DIR] [-tasks FILE]             compute every task's truth; fail on any without one
+  bench history run    [flags]                               run the arms and append one JSON line per run
+  bench history report [-in FILE] [-tasks FILE]              pass@1, pass^k, tokens, time, dollars, paired CIs
+  bench history grade  [-lake DIR] -task ID -answer TEXT     grade one answer, for checking the checker
+
+run flags:
+  -lake DIR       the lake (default: ahto's)
+  -mcp URL        ahto's MCP over streamable HTTP (default http://127.0.0.1:9090/mcp)
+  -arms LIST      files_git,files_git_ahto,ahto_only
+  -seeds N        runs per task and arm (default 5)
+  -only LIST      task ids or families to run (default all)
+  -model NAME     the claude model (default sonnet)
+  -max-turns N    tool rounds per run (default 25)
+  -timeout D      per run (default 10m)
+  -work DIR       where the plain git clones go (default a temporary folder)
+  -out FILE       the JSON lines (default history-runs.jsonl); runs already in it are skipped
+`
+
+// Main runs a subcommand and returns the exit status.
+func Main(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "help" || args[0] == "--help" {
+		_, _ = fmt.Fprint(stdout, Usage)
+		return 0
+	}
+	var err error
+	switch args[0] {
+	case "make":
+		err = cmdMake(ctx, args[1:], stdout)
+	case "check":
+		err = cmdCheck(ctx, args[1:], stdout)
+	case "run":
+		err = cmdRun(ctx, args[1:], stdout, stderr)
+	case "report":
+		err = cmdReport(args[1:], stdout)
+	case "grade":
+		err = cmdGrade(ctx, args[1:], stdout)
+	default:
+		_, _ = fmt.Fprintf(stderr, "bench history: unknown command %q\n\n%s", args[0], Usage)
+		return 2
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "bench history %s: %v\n", args[0], err)
+		return 1
+	}
+	return 0
+}
