@@ -1,0 +1,7 @@
+# Findings gitleaks reports that are not secrets. One line per finding, as
+# commit:file:rule:line, each with the reason above it.
+
+# The public sample Sec-WebSocket-Key of RFC 6455, section 1.3, in two earlier commits
+# of a test. The test now builds the value at run time.
+285616c8bc997b3f010282c8941e8ca29d302037:src/egress/egress_test.go:generic-api-key:169
+493dc3e41048797fc923a4fcb941eb06ef01455c:src/egress/egress_test.go:generic-api-key:163
