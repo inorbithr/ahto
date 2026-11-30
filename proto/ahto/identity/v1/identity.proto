@@ -319,8 +319,8 @@ message CreateSignInChallengeRequest {}
 
 // CreateSignInChallengeResponse is the output of CreateSignInChallenge.
 message CreateSignInChallengeResponse {
-  // What the device signs, with the network fingerprint and origin, under
-  // "ahto/signin/v1". For a passkey it is the WebAuthn challenge.
+  // What the device signs, with the network fingerprint, the origin and the audience,
+  // under "ahto/signin/v2". For a passkey it is the WebAuthn challenge.
   bytes nonce = 1;
   // When the nonce stops being valid, 5 minutes after it was made.
   google.protobuf.Timestamp expires_at = 2;
@@ -331,6 +331,10 @@ message CreateSignInChallengeResponse {
   // The network requires an attested passkey: create one with attestation "direct", as an
   // attestation of "none" is refused.
   bool attestation_required = 5;
+  // The peer id of the node that made the challenge. A device key signs it, so its
+  // signature signs in at this node only: a client checks it names the node it meant to
+  // reach before it signs, and a node refuses a signature over any other id.
+  string audience = 6;
 }
 
 // VerifySignInRequest is the input of VerifySignIn.

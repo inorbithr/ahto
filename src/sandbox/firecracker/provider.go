@@ -22,38 +22,36 @@ const (
 	MaxWorkMiB     = 16384
 )
 
-// GuestUser is the uid and gid of the image's unprivileged user. The work disk's root
-// belongs to it.
-const GuestUser = 1000
-
 // Config says where the provider finds its programs and images, and where it keeps its
 // jails. Every path must resolve to a file or directory that only root can change: the
 // provider runs as root and runs these programs and boots these images.
 type Config struct {
 	// Jailer and Firecracker are the two binaries of one Firecracker release, at least
 	// MinVersion. The jailer copies Firecracker into each jail.
-	Jailer, Firecracker string
+	Jailer      string `yaml:"jailer"`
+	Firecracker string `yaml:"firecracker"`
 	// Kernel is the guest's uncompressed kernel (vmlinux). Rootfs is the guest's ext4
 	// root image, with the guest agent at GuestInit. The sandbox:image task builds both.
-	Kernel, Rootfs string
+	Kernel string `yaml:"kernel"`
+	Rootfs string `yaml:"rootfs"`
 	// BaseDir holds the jails: <BaseDir>/<firecracker file name>/<id>/root. It is made
 	// with mode 0700 when missing. One provider at a time may use it.
-	BaseDir string
+	BaseDir string `yaml:"base_dir"`
 	// Mkfs is mkfs.ext4, which formats each work disk. Empty means /usr/sbin/mkfs.ext4,
 	// then /sbin/mkfs.ext4.
-	Mkfs string
+	Mkfs string `yaml:"mkfs"`
 	// ParentCgroup is the cgroup v2 group, below the cgroup root, that holds one group
 	// per sandbox. Empty means "ahto-sandbox".
-	ParentCgroup string
+	ParentCgroup string `yaml:"parent_cgroup"`
 	// UIDBase is the first uid (and gid) the jails run as; sandbox slot n runs as
 	// UIDBase+n. The range must belong to no user or group of the host. Zero means
 	// 900000.
-	UIDBase int
+	UIDBase int `yaml:"uid_base"`
 	// MaxSandboxes caps the sandboxes alive at once, and so the uid range. Zero means 64.
-	MaxSandboxes int
+	MaxSandboxes int `yaml:"max_sandboxes"`
 	// BootTimeout bounds Create from the jailer's start to the agent's hello. Zero means
 	// 30 seconds.
-	BootTimeout time.Duration
+	BootTimeout time.Duration `yaml:"boot_timeout"`
 }
 
 var _ sandbox.Provider = (*Provider)(nil)

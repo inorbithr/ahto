@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -61,6 +62,30 @@ type Server struct {
 // Start listens on a random port of 127.0.0.1 and serves r until ctx ends or Close. The
 // returned Server's Token is the key a client must send.
 func Start(ctx context.Context, r Route) (*Server, error) {
+	h, err := NewHandler(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	return serve(ctx, "127.0.0.1:0", h.token, h, h.Close)
+}
+
+// Handler is a Route served by a listener that is not its own, such as a Gate's
+// (Gate.Route): a client in a sandbox reaches it at the gate's address, so the real
+// credential stays on the host. Like a started Route it checks the client's token first.
+type Handler struct {
+	header string // the header that carries the token and the credential
+	want   string // the token as the client sends it
+	token  string // never logged
+	prefix string
+	proxy  *httputil.ReverseProxy
+	log    zerolog.Logger
+	stop   func()
+	sent   atomic.Int64
+}
+
+// NewHandler checks r and builds its handler. Its Token is the key a client must send.
+// Close it when no request is left.
+func NewHandler(ctx context.Context, r Route) (*Handler, error) {
 	up, err := url.Parse(r.Upstream)
 	if err != nil || up.Scheme != "https" || up.Host == "" {
 		return nil, fmt.Errorf("egress: upstream %q is not an https URL", r.Upstream)
@@ -73,17 +98,17 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		own := http.DefaultTransport.(*http.Transport).Clone()
 		rt, stop = own, own.CloseIdleConnections
 	}
-	token := newToken()
-	want := token
+	h := &Handler{header: r.Header, token: newToken(), prefix: r.Prefix, stop: stop,
+		log: zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()}
+	h.want = h.token
 	if http.CanonicalHeaderKey(r.Header) == "Authorization" {
-		want = "Bearer " + token
+		h.want = "Bearer " + h.token
 	}
-	log := zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()
-	proxy := &httputil.ReverseProxy{
+	h.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(up)
-			for _, h := range dropped {
-				pr.Out.Header.Del(h)
+			for _, k := range dropped {
+				pr.Out.Header.Del(k)
 			}
 			pr.Out.Header.Del(r.Header)
 			pr.Out.Header.Set(r.Header, r.Value)
@@ -91,26 +116,39 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		Transport:     rt,
 		FlushInterval: -1, // server-sent events flow as they come
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Err(err).Msg("egress: upstream request failed")
+			h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Err(err).Msg("egress: upstream request failed")
 			w.WriteHeader(http.StatusBadGateway)
 		},
 	}
-	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		// First: a client without the token is never forwarded and learns nothing else.
-		if !tokenOK(req.Header.Get(r.Header), want) {
-			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: no valid client token")
-			http.Error(w, "egress: missing or wrong client token", http.StatusUnauthorized)
-			return
-		}
-		if !allowed(req.URL.Path, r.Prefix) {
-			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: path refused")
-			http.Error(w, "egress: path not allowed", http.StatusForbidden)
-			return
-		}
-		proxy.ServeHTTP(w, req)
-	})
-	return serve(ctx, "127.0.0.1:0", token, handler, stop)
+	return h, nil
 }
+
+// ServeHTTP checks the client token and the path, then forwards with the real credential.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// First: a client without the token is never forwarded and learns nothing else.
+	if !tokenOK(req.Header.Get(h.header), h.want) {
+		h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: no valid client token")
+		http.Error(w, "egress: missing or wrong client token", http.StatusUnauthorized)
+		return
+	}
+	if !allowed(req.URL.Path, h.prefix) {
+		h.log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: path refused")
+		http.Error(w, "egress: path not allowed", http.StatusForbidden)
+		return
+	}
+	h.sent.Add(1)
+	h.proxy.ServeHTTP(w, req)
+}
+
+// Token is the secret a client must send in the route's header: a fresh random value
+// per handler, good for nothing else. Never log it.
+func (h *Handler) Token() string { return h.token }
+
+// Sent is how many requests passed the checks and went upstream.
+func (h *Handler) Sent() int64 { return h.sent.Load() }
+
+// Close drops the handler's idle upstream connections. It is safe to call more than once.
+func (h *Handler) Close() { h.stop() }
 
 // serve listens on addr, which must be a loopback address, and serves h until ctx ends
 // or Close. token is the server's client secret, which h checks. stop runs in Close once

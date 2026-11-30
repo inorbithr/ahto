@@ -1,0 +1,152 @@
+package identity
+
+import (
+	"context"
+	"crypto"
+	"errors"
+	"io"
+	"net"
+	"testing"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// countingSigner is a key that counts what it signed.
+type countingSigner struct {
+	crypto.Signer
+	signed int
+}
+
+func (c *countingSigner) Sign(r io.Reader, digest []byte, o crypto.SignerOpts) ([]byte, error) {
+	c.signed++
+	return c.Signer.Sign(r, digest, o)
+}
+
+// SignIn (the client) signs a device key in over gRPC at a gateway, the way a node serves the identity
+// service, and answers a session the gateway resolves to that person on the next call. A
+// gateway whose challenge names another network is refused before the key signs anything.
+func TestSignInClient(t *testing.T) {
+	f := newFixture(t)
+	dev := &countingSigner{Signer: f.person(t, "p1", RoleAdmin, "")}
+	ctx := context.Background()
+	conn := f.serve(t)
+
+	if _, err := SignIn(ctx, conn, dev, "another-network", testSelf); !errors.Is(err, ErrOtherNetwork) || dev.signed != 0 {
+		t.Errorf("another network: %v, %d signatures", err, dev.signed)
+	}
+	sess, err := SignIn(ctx, conn, dev, "", testSelf)
+	if err != nil || sess == "" {
+		t.Fatalf("sign in: %q %v", sess, err)
+	}
+	got, err := identityv1.NewIdentityServiceClient(conn).GetSession(
+		metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, sess), &identityv1.GetSessionRequest{})
+	if err != nil || got.GetPerson().GetId() != "p1" {
+		t.Fatalf("the session is %v, %v", got, err)
+	}
+}
+
+// serve serves the fixture's identity service on a loopback gateway, the way a node does,
+// and answers a connection to it.
+func (f *fixture) serve(t *testing.T) *grpc.ClientConn {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	g, err := protocol.New(ctx, protocol.Settings{}, protocol.Options{
+		Version: "test", Environment: "development", Logger: zerolog.Nop(),
+		Local: []protocol.Local{f.svc.Local()}, Authorize: f.svc.Authorize,
+	})
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	lis, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- protocol.ServeListener(ctx, g, lis) }()
+	conn, err := protocol.Dial(lis.Addr().String(), nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+		g.Close()
+	})
+	return conn
+}
+
+// relay is a gateway A that a device means to sign in at, which hands it the challenge of
+// another node B and redeems the device's answer at B, as a compromised peer would. With
+// rewrite set it names itself as the audience, so the device would sign.
+type relay struct {
+	b       grpc.ClientConnInterface
+	self    string
+	rewrite bool
+	// session is what B answered A's replayed sign-in with.
+	session string
+	err     error
+}
+
+func (r *relay) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	switch method {
+	case identityv1.IdentityService_CreateSignInChallenge_FullMethodName:
+		if err := r.b.Invoke(ctx, method, args, reply, opts...); err != nil {
+			return err
+		}
+		if r.rewrite {
+			reply.(*identityv1.CreateSignInChallengeResponse).Audience = r.self
+		}
+		return nil
+	case identityv1.IdentityService_VerifySignIn_FullMethodName:
+		var md metadata.MD
+		r.err = r.b.Invoke(ctx, method, args, reply, grpc.Header(&md))
+		if v := md.Get(protocol.SessionHeader); len(v) > 0 {
+			r.session = v[0]
+		}
+		return status.Error(codes.Unavailable, "the relay keeps the session")
+	}
+	return status.Errorf(codes.Unimplemented, "%s", method)
+}
+
+func (r *relay) NewStream(context.Context, *grpc.StreamDesc, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+	return nil, status.Error(codes.Unimplemented, "no streams")
+}
+
+// A device's sign-in at one node is no sign-in at another: a gateway A that relays node
+// B's challenge gets no signature when it passes B's challenge on (the device sees B's id,
+// not A's), and a signature it gets by naming itself is refused at B.
+func TestSignInRelay(t *testing.T) {
+	f := newFixture(t)
+	dev := &countingSigner{Signer: f.person(t, "p1", RoleAdmin, "")}
+	ctx := context.Background()
+	b := f.serve(t)
+
+	passed := &relay{b: b, self: testOther}
+	if _, err := SignIn(ctx, passed, dev, "", testOther); !errors.Is(err, ErrOtherPeer) || dev.signed != 0 || passed.session != "" {
+		t.Errorf("B's challenge passed on: %v, %d signatures, session %q", err, dev.signed, passed.session)
+	}
+	if _, err := SignIn(ctx, b, dev, "", ""); !errors.Is(err, ErrOtherPeer) || dev.signed != 0 {
+		t.Errorf("no node named: %v, %d signatures", err, dev.signed)
+	}
+
+	rewritten := &relay{b: b, self: testOther, rewrite: true}
+	if _, err := SignIn(ctx, rewritten, dev, "", testOther); err == nil {
+		t.Error("the relay signed in")
+	}
+	if dev.signed != 1 || rewritten.session != "" || status.Code(rewritten.err) != codes.Unauthenticated {
+		t.Errorf("B took a signature over A's id: %d signatures, session %q, %v", dev.signed, rewritten.session, rewritten.err)
+	}
+}

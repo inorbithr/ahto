@@ -18,6 +18,7 @@ func Fake() map[string]string {
 		"github-fine-grained-pat": "github" + "_pat_" + "11ABCDEFG0" + strings.Repeat("aZ9bY8cX7dW6", 6) + "eV5fU4gT3h",
 		"private-key":             "-----BEGIN " + "RSA PRIVATE KEY-----\n" + body + "\n" + body + "\n-----END RSA PRIVATE KEY-----",
 		"slack-bot-token":         "xo" + "xb-" + "1234567890123-9876543210987-AbCdEfGhIjKlMnOpQrStUvWx",
+		"anthropic-key":           "sk-" + "ant-" + "api03-" + strings.Repeat("Qw3rTy7uIo9pAs2dFg", 5) + "Hj4kLz8xCv5" + "AA",
 		"google-api-key":          "AI" + "za" + "SyD4f7Gh2Jk9Lm3Np6Qr8St1Uv5Wx0Yz7Ab",
 		"generic-secret":          "Zt7" + "qP2mX9vL4kR8wN3c",
 	}

@@ -95,6 +95,9 @@ func configArgs(s Settings, t Target) []string {
 		"submodule.recurse=false",
 		"credential.helper=",
 	)
+	if s.NoRedirects {
+		pairs = append(pairs, "http.followRedirects=false")
+	}
 	args := make([]string, 0, 2*len(pairs))
 	for _, p := range pairs {
 		args = append(args, "-c", p)

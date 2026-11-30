@@ -27,18 +27,29 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, a.args(t), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
+	return a.start(ctx, t, a.args(t, false), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
 }
 
 // sandboxSettings turn on the CLI's sandbox for Task.Sandboxed.
 const sandboxSettings = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}`
 
-func (a *claudeAgent) args(t Task) []string {
+// args are the CLI's arguments. vm is a run inside a sandbox (RFC 0030): the microVM is
+// the boundary, so every tool is allowed there, the CLI's own sandbox (Task.Sandboxed) is
+// not used, and the host's MCP servers, which the guest cannot reach, are left out. The
+// repository is a stranger's there, so its project and local settings
+// (.claude/settings.json and settings.local.json) are not read: their hooks, env and
+// apiKeyHelper would run or point the credential somewhere before the agent has done
+// anything. Only the guest's own, empty, user settings load.
+func (a *claudeAgent) args(t Task, vm bool) []string {
 	mode := "dontAsk"
-	if a.cfg.Sandbox == SandboxWorkspaceWrite {
+	switch {
+	case vm:
+		mode = "bypassPermissions"
+	case a.cfg.Sandbox == SandboxWorkspaceWrite:
 		mode = "acceptEdits"
 	}
-	if t.Sandboxed {
+	sandboxed := t.Sandboxed && !vm
+	if sandboxed {
 		mode = "default" // dontAsk refuses sandboxed Bash; default lets the sandbox allow it
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
@@ -49,7 +60,10 @@ func (a *claudeAgent) args(t Task) []string {
 	if a.cfg.Auth == AuthAPIKey {
 		args = append(args, "--bare")
 	}
-	if len(a.mcp) > 0 {
+	if vm && !t.Isolated {
+		args = append(args, "--setting-sources", "user")
+	}
+	if len(a.mcp) > 0 && !vm {
 		args = append(args, "--mcp-config", claudeMCP(a.mcp))
 	}
 	if t.System != "" {
@@ -70,7 +84,7 @@ func (a *claudeAgent) args(t Task) []string {
 	if t.Isolated {
 		args = append(args, "--setting-sources", "")
 	}
-	if t.Sandboxed {
+	if sandboxed {
 		args = append(args, "--settings", sandboxSettings)
 	}
 	return args

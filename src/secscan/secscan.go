@@ -136,6 +136,11 @@ var secretRules = []secretRule{
 	{id: "slack-webhook-url", title: "Slack incoming webhook URL", cwe: cweHardCoded, severity: "medium",
 		keywords: []string{"hooks.slack.com"},
 		re:       regexp.MustCompile(`(?:https?://)?hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}`)},
+	// gitleaks anthropic-api-key and anthropic-admin-api-key, widened to the OAuth access
+	// and refresh tokens of a Claude subscription (sk-ant-oat01-, sk-ant-ort01-): an agent
+	// run holds one of them in its environment.
+	{id: "anthropic-key", title: "Anthropic API key or OAuth token", cwe: cweHardCoded, severity: "critical",
+		keywords: []string{"sk-ant-"}, entropy: 3, re: regexp.MustCompile(`\bsk-ant-(?:api|admin|oat|ort)\d{2}-[\w-]{80,120}`)},
 	// gitleaks gcp-api-key: Google API keys (Maps, Firebase, Cloud).
 	{id: "google-api-key", title: "Google API key", cwe: cweHardCoded, severity: "high",
 		keywords: []string{"aiza"}, entropy: 4, re: regexp.MustCompile("\\b(AIza[\\w-]{35})(?:[`'\"\\s;]|\\\\[nr]|$)")},

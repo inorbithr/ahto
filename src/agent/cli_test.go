@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func feed(p parser, lines ...string) []Event {
+func parseLines(p parser, lines ...string) []Event {
 	var out []Event
 	for _, l := range lines {
 		out = append(out, p.line([]byte(l))...)
@@ -35,7 +35,7 @@ func kinds(evs []Event) string {
 
 func TestClaudeParser(t *testing.T) {
 	p := &claudeParser{names: map[string]string{}}
-	evs := feed(p,
+	evs := parseLines(p,
 		`{"type":"system","subtype":"init","model":"m"}`,
 		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a.go"},{"type":"text","text":"b.go"}]}]}}`,
@@ -63,7 +63,7 @@ func TestClaudeParser(t *testing.T) {
 	}
 
 	p = &claudeParser{names: map[string]string{}}
-	feed(p, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}`)
+	parseLines(p, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}`)
 	if _, err := p.result(); err == nil || !strings.Contains(err.Error(), "Reached max turns") {
 		t.Errorf("is_error result: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestClaudeParser(t *testing.T) {
 
 func TestCodexParser(t *testing.T) {
 	p := &codexParser{}
-	evs := feed(p,
+	evs := parseLines(p,
 		`{"type":"thread.started","thread_id":"x"}`,
 		`{"type":"turn.started"}`,
 		`{"type":"item.completed","item":{"id":"i0","type":"error","message":"a warning"}}`,
@@ -112,7 +112,7 @@ func TestCodexParser(t *testing.T) {
 	}
 
 	p = &codexParser{}
-	feed(p, `{"type":"turn.started"}`, `{"type":"turn.failed","error":{"message":"usage limit"}}`)
+	parseLines(p, `{"type":"turn.started"}`, `{"type":"turn.failed","error":{"message":"usage limit"}}`)
 	if _, err := p.result(); err == nil || err.Error() != "codex: usage limit" {
 		t.Errorf("turn.failed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	t.Setenv(RunEnv, "0")
 	mcp := map[string]MCPServer{"ahto": {Command: []string{"ahto", "mcp"}, Env: map[string]string{"A": "1"}}, "web": {URL: "https://example.test/mcp"}}
 	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: "m1"}, mcp, true)
-	args := a.args(Task{Model: "m2", System: "be brief"})
+	args := a.args(Task{Model: "m2", System: "be brief"}, false)
 	for _, want := range [][]string{{"--permission-mode", "dontAsk"}, {"--model", "m2"}, {"--append-system-prompt", "be brief"}} {
 		if i := slices.Index(args, want[0]); i < 0 || args[i+1] != want[1] {
 			t.Errorf("args %v: want %v", args, want)
@@ -150,7 +150,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 		}
 	}
 	shaped := a.args(Task{MaxTurns: 25, Tools: []string{}, Allow: []string{"Bash(git log:*)", "Read"},
-		Deny: []string{"mcp__ahto__task_add_task"}, Isolated: true, Sandboxed: true})
+		Deny: []string{"mcp__ahto__task_add_task"}, Isolated: true, Sandboxed: true}, false)
 	for _, want := range [][]string{{"--max-turns", "25"}, {"--tools", ""}, {"--allowedTools", "Bash(git log:*),Read"},
 		{"--disallowedTools", "mcp__ahto__task_add_task"}, {"--setting-sources", ""},
 		{"--permission-mode", "default"}, {"--settings", sandboxSettings}} {
@@ -179,9 +179,43 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	}
 
 	a = newClaude(Config{Auth: AuthAPIKey, APIKey: "k", Sandbox: SandboxWorkspaceWrite}, nil, true)
-	args = a.args(Task{})
+	args = a.args(Task{}, false)
 	if !slices.Contains(args, "--bare") || args[slices.Index(args, "--permission-mode")+1] != "acceptEdits" || slices.Contains(args, "--mcp-config") {
 		t.Errorf("api key args %v", args)
+	}
+	// In a sandbox the VM is the boundary: every tool, and no MCP servers of the host.
+	a = newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, mcp, true)
+	args = a.args(Task{}, true)
+	if !slices.Contains(args, "--bare") || slices.Contains(args, "--mcp-config") || args[slices.Index(args, "--permission-mode")+1] != "bypassPermissions" {
+		t.Errorf("sandbox args %v", args)
+	}
+	// The repository's own settings, with their hooks, are not read in a sandbox; here
+	// the user's folder is theirs, so every source loads.
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "user" {
+		t.Errorf("sandbox args read the repository's settings: %v", args)
+	}
+	if slices.Contains(a.args(Task{}, false), "--setting-sources") {
+		t.Error("a run here limits the setting sources")
+	}
+	// In a sandbox the turn limit holds, the CLI's own sandbox stays off (the VM is the
+	// boundary) and Isolated loads no settings at all, with one --setting-sources.
+	args = a.args(Task{MaxTurns: 3, Isolated: true, Sandboxed: true}, true)
+	if i := slices.Index(args, "--max-turns"); i < 0 || args[i+1] != "3" {
+		t.Errorf("sandbox args lack the turn limit: %v", args)
+	}
+	if args[slices.Index(args, "--permission-mode")+1] != "bypassPermissions" || slices.Contains(args, "--settings") {
+		t.Errorf("sandbox args turn on the CLI's sandbox: %v", args)
+	}
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "" || slices.Contains(args[i+1:], "--setting-sources") {
+		t.Errorf("isolated sandbox args %v", args)
+	}
+	// Nor are the repository's MCP servers (.mcp.json) started: --strict-mcp-config with
+	// no --mcp-config means none, in either auth mode (RFC 0030).
+	for _, auth := range []string{AuthAPIKey, AuthSubscription} {
+		args := newClaude(Config{Auth: auth, APIKey: "k"}, mcp, true).args(Task{}, true)
+		if !slices.Contains(args, "--strict-mcp-config") || slices.Contains(args, "--mcp-config") {
+			t.Errorf("%s sandbox args may start the repository's MCP servers: %v", auth, args)
+		}
 	}
 	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
 	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != "run-token" {

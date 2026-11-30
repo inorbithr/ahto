@@ -153,7 +153,7 @@ u8    key_type    1 ed25519, 2 P-256
 
 - **Domain separation.** Every signed object starts with its own 8-byte tag: `ahto-lg2`
   (entry), `ahto-lse` (lease answer), `ahto-ckp` (checkpoint), `ahto-epc` (epoch
-  certificate), `ahto-reh` (rehearsal). The sign-in text starts with `ahto/signin/v1\n`.
+  certificate), `ahto-reh` (rehearsal). The sign-in text starts with `ahto/signin/v2\n` (v1 until 2026-11-30, before it named the audience; RFC 0030).
   No two prefixes match, so no signature is valid in two places. Ed25519 is plain
   (allowed under FIPS); P-256 is ECDSA over SHA-256, with r and s as 32 bytes each.
 - **Zero-copy parse.** `Parse(b) (Entry, error)` returns subslices of `b`. Verify hashes or
@@ -251,8 +251,8 @@ u8    key_type    1 ed25519, 2 P-256
   an HMAC-SHA-256 with a node secret over the fingerprint, the origin, the random bytes and
   the expiry, cut to 16 bytes. Only a sign-in that succeeds records its nonce, until it
   expires, so each nonce counts once. The secret is made at each start and kept only in
-  memory, with the spent nonces, so a restart voids every challenge. A device key signs `ahto/signin/v1\n
-  <fingerprint>\n<nonce>\n<origin>`; a passkey answers with a full WebAuthn assertion with
+  memory, with the spent nonces, so a restart voids every challenge. A device key signs `ahto/signin/v2\n
+  <fingerprint>\n<nonce>\n<origin>\n<audience>`, the audience being the peer id of the node that made the challenge, which it refuses any other id for; a passkey answers with a full WebAuthn assertion with
   user verification required (UV flag checked); the local UI uses the one-time code `ahto
   ui` puts after `#`. The code only attaches the owner identity to a caller already seen
   on loopback; it never decides whether a caller is on loopback, it cannot
@@ -995,7 +995,7 @@ Ten commits:
   over the network fingerprint, the caller's origin, the random part and the expiry, keyed
   by a node secret. Nothing is stored until it is used.
   `VerifySignIn` checks the HMAC, five minutes, the origin, a signature by a live
-  credential over `ahto/signin/v1`, the fingerprint, the nonce and the origin, then spends
+  credential over `ahto/signin/v2`, the fingerprint, the nonce, the origin and its own peer id as the audience, then spends
   the nonce once and opens the session. The gateway alone puts the secret in the response.
   With a session present, only that session's person may sign in again. Passkeys and the
   one-time code answer `Unimplemented`.

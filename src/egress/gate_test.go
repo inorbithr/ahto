@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -240,6 +241,37 @@ func TestGateRefusesUnlistedHostsBeforeLookup(t *testing.T) {
 	}
 	if !strings.Contains(r.logs.String(), `"reason":"host not allowed"`) {
 		t.Errorf("no reason in the log: %s", r.logs)
+	}
+}
+
+// Decided hears every CONNECT the gate decided, allowed or not: a run's summary lists the
+// hosts it reached from it.
+func TestGateReportsDecisions(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		got []string
+	)
+	// A slow listener: the allow must still be in the report once the client sees 200.
+	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}, Decided: func(host string, port uint16, allowed bool) {
+		if allowed {
+			time.Sleep(50 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, fmt.Sprintf("%s:%d %v", host, port, allowed))
+	}}, map[string][]netip.Addr{"api.example.com": public, "other.example.com": public})
+	c, _, code := connect(t, r.gate, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443")
+	defer func() { _ = c.Close() }()
+	if code != http.StatusOK {
+		t.Fatalf("allowed host: status %d", code)
+	}
+	if code := status(t, r.gate, "other.example.com:443"); code != http.StatusForbidden {
+		t.Fatalf("other host: status %d", code)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"api.example.com:443 true", "other.example.com:443 false"}; !slices.Equal(got, want) {
+		t.Errorf("decided %v, want %v", got, want)
 	}
 }
 
@@ -661,5 +693,58 @@ func TestControlChecksTheSocketAddress(t *testing.T) {
 	if c, err := d.DialContext(t.Context(), "tcp", lis.Addr().String()); err == nil {
 		_ = c.Close()
 		t.Error("the dialer reached a loopback listener")
+	}
+}
+
+// A gate with a Route serves plain requests through it, so a sandboxed client reaches the
+// model API at the gate's own address with the route's token, never the real key. The
+// Route forwards only to its upstream, whatever the request names, and CONNECT still
+// needs the gate's token.
+func TestGateRoutesPlainRequests(t *testing.T) {
+	up := upstream(t, nil)
+	h, err := NewHandler(t.Context(), Route{Upstream: up.URL + "/base", Header: "x-api-key", Value: "real-key", Prefix: "/v1/", Transport: up.Client().Transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(h.Close)
+	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}, Route: h},
+		map[string][]netip.Addr{"api.example.com": public})
+	post := func(key string) (int, http.Header) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, r.gate.URL()+"/v1/messages", strings.NewReader("{}"))
+		if key != "" {
+			req.Header.Set("X-Api-Key", key)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header
+	}
+	if code, hdr := post(h.Token()); code != 200 || hdr.Get("Got-Key") != "real-key" || hdr.Get("Got-Path") != "/base/v1/messages" {
+		t.Errorf("with token: status %d, key %q, path %q", code, hdr.Get("Got-Key"), hdr.Get("Got-Path"))
+	}
+	for _, key := range []string{"", r.gate.Token(), "real-key"} {
+		if code, _ := post(key); code != http.StatusUnauthorized {
+			t.Errorf("key %q: status %d", key, code)
+		}
+	}
+	// An absolute URL does not pick the upstream.
+	c, br, code, hdr := send(t, r.gate, "GET http://evil.example/v1/x HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\nX-Api-Key: "+h.Token())
+	_, _ = io.Copy(io.Discard, br)
+	_ = c.Close()
+	if code != 200 || hdr.Get("Got-Host") != strings.TrimPrefix(up.URL, "https://") {
+		t.Errorf("absolute URL: status %d, host %q", code, hdr.Get("Got-Host"))
+	}
+	if n := h.Sent(); n != 2 {
+		t.Errorf("sent %d, want 2", n)
+	}
+	c, _, code, _ = send(t, r.gate, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443")
+	_ = c.Close()
+	if code != http.StatusProxyAuthRequired {
+		t.Errorf("CONNECT without the gate token: status %d", code)
+	}
+	if code := status(t, r.gate, "api.example.com:443"); code != http.StatusOK {
+		t.Errorf("CONNECT with the gate token: status %d", code)
 	}
 }

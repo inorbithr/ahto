@@ -66,6 +66,7 @@ func (f *fixture) boot(t testing.TB) {
 	}
 	svc.now = func() time.Time { return f.clock }
 	svc.Origins = []string{origin}
+	svc.Self = testSelf
 	t.Cleanup(func() { _ = svc.Close() })
 	f.svc = svc
 
@@ -125,7 +126,7 @@ func (f *fixture) signIn(c context.Context, dev crypto.Signer, origin string) (*
 
 func (f *fixture) answer(c context.Context, dev crypto.Signer, nonce []byte, fp, origin string) (*identityv1.VerifySignInResponse, string, error) {
 	key, _ := p2p.KeyV2(dev)
-	digest := sha256.Sum256(SignText(fp, nonce, origin))
+	digest := sha256.Sum256(SignText(fp, nonce, origin, f.svc.Self))
 	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
 	if err != nil {
 		return nil, "", err

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -87,6 +89,18 @@ func TestCallerOrigin(t *testing.T) {
 		r.Header.Set("Origin", tc.origin)
 		if got := callerOf(httptest.NewRecorder(), r, tc.loopback).Origin; got != tc.want {
 			t.Errorf("%s, loopback %v: origin %q; want %q", tc.origin, tc.loopback, got, tc.want)
+		}
+	}
+}
+
+// A backend learns a caller is on this machine from MDLoopback, which the gateway writes
+// for a loopback caller only.
+func TestCallerLoopbackMetadata(t *testing.T) {
+	for _, loop := range []bool{true, false} {
+		ctx := (&Caller{Loopback: loop}).outgoing(context.Background(), "p1")
+		md, _ := metadata.FromOutgoingContext(ctx)
+		if got := md.Get(MDLoopback); (len(got) == 1 && got[0] == "1") != loop || len(got) > 1 {
+			t.Errorf("loopback %t: %q", loop, got)
 		}
 	}
 }

@@ -265,6 +265,10 @@ func (s Settings) Validate() error {
 	return errors.Join(errs...)
 }
 
+// LoopbackAddr reports whether a host:port names this machine: for code outside src that
+// cannot import the loopback check itself.
+func LoopbackAddr(addr string) bool { return loopback.Addr(addr) }
+
 // LoopbackOrigin reports whether an Origin header names this machine.
 func LoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)

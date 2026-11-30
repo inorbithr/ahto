@@ -70,18 +70,20 @@ class CreateSignInChallengeRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class CreateSignInChallengeResponse(_message.Message):
-    __slots__ = ("nonce", "expires_at", "network_fingerprint", "rp_id", "attestation_required")
+    __slots__ = ("nonce", "expires_at", "network_fingerprint", "rp_id", "attestation_required", "audience")
     NONCE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     NETWORK_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     RP_ID_FIELD_NUMBER: _ClassVar[int]
     ATTESTATION_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    AUDIENCE_FIELD_NUMBER: _ClassVar[int]
     nonce: bytes
     expires_at: _timestamp_pb2.Timestamp
     network_fingerprint: str
     rp_id: str
     attestation_required: bool
-    def __init__(self, nonce: _Optional[bytes] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., network_fingerprint: _Optional[str] = ..., rp_id: _Optional[str] = ..., attestation_required: _Optional[bool] = ...) -> None: ...
+    audience: str
+    def __init__(self, nonce: _Optional[bytes] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., network_fingerprint: _Optional[str] = ..., rp_id: _Optional[str] = ..., attestation_required: _Optional[bool] = ..., audience: _Optional[str] = ...) -> None: ...
 
 class VerifySignInRequest(_message.Message):
     __slots__ = ("nonce", "key", "passkey", "one_time_code")

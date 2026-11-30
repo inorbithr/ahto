@@ -3,11 +3,18 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // Names of the built-in agents, in the order they are listed.
@@ -40,6 +47,64 @@ type Settings struct {
 	Ollama Config `yaml:"ollama"`
 	// MCP are the MCP servers every agent gets as tools.
 	MCP MCP `yaml:"mcp"`
+	// Dispatch runs agents on other peers of the network, and takes runs from them, in a
+	// sandbox (RFC 0030).
+	Dispatch Dispatch `yaml:"dispatch"`
+}
+
+// Dispatch is where runs go (Peers, on the caller) and what this peer takes (Accept,
+// Repos and the sandbox, on the peer).
+type Dispatch struct {
+	// Peers are the peers a run may name in on, by name. A request names a peer, never an
+	// address.
+	Peers map[string]DispatchPeer `yaml:"peers"`
+	// Accept takes runs that other peers dispatch here. Off by default.
+	Accept bool `yaml:"accept"`
+	// Repos are the repositories this peer may fetch for a dispatched run: globs (path.Match)
+	// over the normalized URL, host/path such as github.com/acme/*. Empty allows none.
+	Repos []string `yaml:"repos"`
+	// EgressHosts are the hosts a dispatched run may ask to reach from its sandbox, besides
+	// the model API, which it always reaches. A run that names another host is refused
+	// before any sandbox starts. Empty allows the model API only.
+	EgressHosts []string `yaml:"egress_hosts"`
+	// MaxRuns is how many dispatched runs this peer runs at once; one more is refused with
+	// RESOURCE_EXHAUSTED before it fetches anything. 0 is DefaultMaxRuns.
+	MaxRuns int `yaml:"max_runs"`
+	// Firecracker is the sandbox provider dispatched runs use. It is opened only when
+	// Accept is on and its paths are set, and only on Linux.
+	Firecracker firecracker.Config `yaml:"firecracker"`
+}
+
+// DefaultMaxRuns is how many dispatched runs a peer runs at once when max_runs is 0.
+const DefaultMaxRuns = 2
+
+// maxRuns is MaxRuns, or DefaultMaxRuns for 0.
+func (d Dispatch) maxRuns() int {
+	if d.MaxRuns > 0 {
+		return d.MaxRuns
+	}
+	return DefaultMaxRuns
+}
+
+// egressAllowed says whether this peer lets a dispatched run reach host: the model API,
+// or a host of EgressHosts. Host names compare without case.
+func (d Dispatch) egressAllowed(host string) bool {
+	if strings.EqualFold(host, ModelAPIHost) {
+		return true
+	}
+	return slices.ContainsFunc(d.EgressHosts, func(h string) bool { return strings.EqualFold(h, host) })
+}
+
+// DispatchPeer is how this peer reaches another one: its gateway's address and its id.
+type DispatchPeer struct {
+	// URL is the peer gateway's https URL; plain http is allowed for a loopback host only.
+	URL string `yaml:"url"`
+	// PeerID is the peer's node id, as `ahto p2p id` prints it there. This node signs in only to a challenge that
+	// names it, so a gateway at URL that is not this peer cannot use the signature.
+	PeerID string `yaml:"peer_id"`
+	// CAFile is a PEM file of the CA that signed the peer's certificate; empty uses the
+	// system roots.
+	CAFile string `yaml:"ca_file"`
 }
 
 // Config is one agent's settings. Every agent has the same keys; Validate refuses the
@@ -190,6 +255,7 @@ func (s *Settings) Validate() error {
 			bad("%s.model: a chat agent needs a model", n)
 		}
 	}
+	errs = append(errs, s.Dispatch.validate()...)
 	for name, m := range s.MCP.Servers {
 		if (len(m.Command) == 0) == (m.URL == "") {
 			bad("mcp.servers.%s: set either command or url", name)
@@ -252,4 +318,54 @@ func LiveKeys() []string {
 		}
 	}
 	return keys
+}
+
+// validate checks the dispatch settings: every peer URL is https, or http on loopback,
+// and every repo glob is a valid pattern.
+func (d *Dispatch) validate() []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(d.Peers)) {
+		if !sandbox.ValidID(name) {
+			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s: a name is 1 to 60 letters, digits and dashes", name))
+		}
+		if _, err := peerURL(d.Peers[name].URL); err != nil {
+			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s.url: %w", name, err))
+		}
+		if _, err := peer.Decode(d.Peers[name].PeerID); err != nil {
+			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s.peer_id: %q is not a node id", name, d.Peers[name].PeerID))
+		}
+	}
+	for i, g := range d.Repos {
+		if _, err := path.Match(g, ""); err != nil || g == "" || strings.Contains(g, "://") {
+			errs = append(errs, fmt.Errorf("agents.dispatch.repos[%d]: %q is not a host/path glob", i, g))
+		}
+	}
+	for i, h := range d.EgressHosts {
+		if err := egressName(h); err != nil {
+			errs = append(errs, fmt.Errorf("agents.dispatch.egress_hosts[%d]: %w", i, err))
+		}
+	}
+	if d.MaxRuns < 0 {
+		errs = append(errs, errors.New("agents.dispatch.max_runs: 0 or more"))
+	}
+	return errs
+}
+
+// peerURL parses a peer gateway's URL: https, or http to a loopback host, with no path,
+// user or query.
+func peerURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Host == "" || u.Opaque != "":
+		return nil, fmt.Errorf("%q is not a URL", raw)
+	case u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
+		return nil, fmt.Errorf("%q: give the scheme, host and port only", raw)
+	case u.Scheme == "https":
+		return u, nil
+	case u.Scheme == "http" && loopback.Host(u.Hostname()):
+		return u, nil
+	case u.Scheme == "http":
+		return nil, fmt.Errorf("%q: plain http is for a loopback host only; use https", raw)
+	}
+	return nil, fmt.Errorf("%q: the scheme is https", raw)
 }

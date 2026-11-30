@@ -1,0 +1,496 @@
+---
+kind: rfc
+number: 30
+title: Agent dispatch to a peer, in a Firecracker sandbox
+status: accepted
+date: 2026-11-30
+public: false
+summary: "`ahto agent run claude --on <peer> --provider firecracker <repo> \"<task>\"` runs the agent on another peer of the network, inside a microVM there, and the caller's run table shows the run, its events and a patch summary. The caller's gateway signs in at the peer with its node key over the peer's gateway (the same path every remote call takes: identity.Authorize, membership log, admin role, authority lease) and calls AgentService.Dispatch. The peer checks the request, takes the run with a lease in its own table, fetches the repository by URL at a full commit, copies its tree into a fresh sandbox as a tar (git archive, no .git), runs the CLI there with egress limited to the model API, streams the events back, copies the patch out and destroys the sandbox. The caller renews its row only while the peer answers, so a dead peer's run ends lost through ExpireEvery."
+---
+
+## Problem
+
+An agent run today happens on the machine whose gateway takes the call, in a folder of that
+machine, with the owner's credentials in reach of everything the CLI runs. A person on a laptop
+wants to hand the same run to a Linux machine of the network that can start microVMs, watch it
+from the laptop, and get a patch back. The laptop's working files (with their secrets) must not
+travel, the Linux machine must not trust a caller it cannot verify, and the run must not be
+able to reach anything but the model API.
+
+## Design
+
+### The shape
+
+```
+Mac: ahto agent run claude --on box --provider firecracker . "fix the typo"
+  -> Mac gateway  AgentService.Run {name, prompt, on: box, provider, repo_url, commit}
+       run table: Create (queued, base_commit) -> Assign(peer "box", lease)
+       sign in at box with the node key, then AgentService.Dispatch (server stream)
+  -> box gateway  identity.Authorize: session, live credential, admin, authority lease
+       AgentService.Dispatch: the checks below, then its own run row (assigned, running)
+       git fetch <repo_url> <commit> into a temporary mirror, git archive (tar)
+       sandbox Create (egress: model API hosts) -> CopyIn tar and prompt
+       exec: unpack in /work, base commit; exec: claude (a per-run token, never the credential)
+       events stream back; exec: git diff of /work; CopyOut; Destroy
+  <- accepted, events, heartbeats, patch, done
+Mac: Start (running), events, Renew on every message, patch summary event, Finish or Fail
+```
+
+### Transport: the peer's own gateway
+
+There is one way a gateway takes a call from another machine: its gRPC and REST port at
+`protocol.listen`, with `protocol.allow_remote` on, behind `identity.Authorize`. A remote call
+there waits for the authority lease (`errLease`, "remote calls wait for its lease"), needs a
+session, a credential that is live in the membership log, and the admin role for anything in
+`ahto.agent.v1.AgentService` (`adminOnly`). Dispatch uses exactly this path. No second
+transport is added: there is no libp2p stream that carries rpcs between gateways today, and
+the identity checks would have to be built again on one.
+
+The caller's gateway signs in at the peer as its own node:
+
+1. `IdentityService.CreateSignInChallenge` at the peer. The answer names the peer's network
+   fingerprint (the hash of the membership log's genesis) and its `audience`, the peer id of
+   the node that made the challenge. The caller refuses a peer whose fingerprint is not its
+   own network's, or whose audience is not the `peer_id` it has for that peer name, before
+   its key signs anything.
+2. It signs `SignText(fingerprint, nonce, "", audience)` (context `ahto/signin/v2`) with its
+   node key (the key `ahto p2p` made, which is the node's credential in the log) and sends it
+   to `VerifySignIn` as a `KeySignature`. The peer checks the credential is live in its copy
+   of the log, and refuses a signature over any audience but its own id. A member's gateway
+   that relays another node's challenge thus gets a signature that only that node takes,
+   and only for a session there that the relay never sees.
+3. The session secret comes back in the `ahto-session` header and goes on the Dispatch call.
+
+The same signing code serves `ahto ui` (which signs a one-time code request with the same
+key over REST): `identity.SignKeyChallenge` is the one place that builds the signature.
+
+### Which peer: names, not addresses
+
+`--on box` names an entry of the caller's settings:
+
+```yaml
+agents:
+  dispatch:
+    peers:
+      box: {url: https://box.example.net:7900, peer_id: 12D3KooW..., ca_file: /path/to/ca.pem}
+```
+
+`peer_id` is required: it is what `ahto p2p id` prints on that peer, and the sign-in is bound
+to it.
+
+The request carries the name only, never a URL. A REST or MCP client of the caller can thus
+not point the caller's node key at an address of its choosing. `https` is required, with the
+system roots or `ca_file`; plain `http` is allowed for a loopback address only.
+
+### The peer's checks (Dispatch)
+
+Authorize has already refused a caller with no session, a credential that is not in the log
+or was revoked, a person who is not an admin, and any remote call while the authority lease
+is not held. Dispatch then refuses, each with a status and a reason the caller records:
+
+| Refusal | Status |
+|---|---|
+| The gateway is public, or `agents.dispatch.accept` is off | PERMISSION_DENIED |
+| No person on the call (identity off): nobody was checked | PERMISSION_DENIED |
+| `lease_until` has passed: the caller's lease expired before the peer could take it | FAILED_PRECONDITION |
+| `lease_until` is further out than this peer's own lease, plus 10 s for clock skew | INVALID_ARGUMENT |
+| The provider is not one this peer has | FAILED_PRECONDITION |
+| The agent is not one that runs in a sandbox (claude, for now) or is disabled | FAILED_PRECONDITION |
+| `dir` is set: no host path crosses | INVALID_ARGUMENT |
+| `on` is set: a peer does not relay | INVALID_ARGUMENT |
+| `repo_url` is a local path or `file:` URL, a remote helper, or not https or ssh | INVALID_ARGUMENT |
+| `repo_url` is not in `agents.dispatch.repos` (globs over the normalized URL; empty allows none) | PERMISSION_DENIED |
+| `commit` is not a full 40 or 64 digit hex object name | INVALID_ARGUMENT |
+| An egress host has a `*`, is an IP address, or is not a valid name | INVALID_ARGUMENT |
+| An egress host is not the model API and not in `agents.dispatch.egress_hosts` (empty allows the model API only) | PERMISSION_DENIED |
+| `caller_run_id` is over 64 characters or not plain text | INVALID_ARGUMENT |
+| A run with the same `caller_run_id` of the same caller is still running here | ALREADY_EXISTS |
+| `agents.dispatch.max_runs` dispatched runs are running (0 means 2) | RESOURCE_EXHAUSTED |
+
+All of these come before the peer fetches anything or starts a sandbox. While the run goes
+on, each heartbeat asks `identity.Recheck` again: a caller whose session ended, whose
+credential was revoked or who is no longer admin is stopped with PERMISSION_DENIED.
+
+The caller makes the same request checks first, so most mistakes never leave the laptop, but
+the peer's are the ones that count.
+
+### The run on the peer
+
+The peer records the run in its own table, assigned to itself with its own lease, so its
+`ListRuns` shows what ran on it. Then:
+
+- **Repository.** A temporary bare mirror, `git fetch --depth 1 <repo_url> <commit>` (the
+  git package's `FetchCommit`, with local paths refused, redirects off and the mirror's disk
+  capped at `fetchMax`, twice `wire.MaxCopy`) and `git archive --format=tar` of
+  that commit, with `export-ignore` and `export-subst` turned off so the tree is whole. The
+  tar, with no `.git`, is the only repository data that enters the sandbox. Nothing the caller has on its disk (untracked files, `.env`, a dirty tree) can
+  reach it: the caller names a commit, and the peer fetches what the remote has at that
+  commit. The temporary folder is removed afterwards.
+- **Sandbox.** `Provider.Create` with `Spec.Egress.Hosts` set to the agent's model API
+  (`api.anthropic.com` for claude) plus the hosts the run names. Wildcards are refused, so a
+  run can never widen the allow list to a whole domain. The gate reports every CONNECT it
+  decides (a new `Gate.Decided` hook, passed through `sandbox.Egress.Report`); the hosts it
+  allowed become "hosts contacted".
+- **Checkout.** CopyIn puts the tar and the prompt in the guest's `/tmp`. One exec, as the
+  guest user, unpacks the tar in `/work`, makes it a repository and commits the tree as the
+  base the diff is taken against.
+- **Agent.** One exec runs `claude -p --output-format stream-json ...` in `/work`, its
+  stdin from the prompt file. The credential (an API key in api_key mode, the OAuth token
+  of `claude setup-token` in subscription mode, from the peer's own settings or
+  environment) never enters the VM. The peer starts a model API route for the run
+  (`egress.NewHandler`, the same handler `egress.Start` serves) and hands it to the gate as
+  `Gate.Route`: the gate sends every plain, non-CONNECT request to it. The route checks a
+  random per-run token, forwards only to the model API under `/v1/`, and sets the real
+  credential there (`x-api-key`, or `Authorization: Bearer` for a subscription). The exec
+  gets `ANTHROPIC_BASE_URL=http://127.0.0.1:3128` (the gate's address in the guest), the
+  run token in `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and
+  `NO_PROXY=127.0.0.1,localhost` so the CLI talks to that address directly instead of
+  through CONNECT. The token is worthless anywhere else: only this run's route takes it,
+  and the route is closed when the run ends. In subscription mode the CLI's calls outside
+  `/v1/` (its profile lookups) get 403; the run needs only `/v1/messages`. The permission
+  mode is `bypassPermissions`: the VM is the boundary, and the CLI runs as an unprivileged
+  user there. The CLI's stdout is parsed by the same `claudeParser` a local run uses.
+- **Patch.** One exec stages everything (`git add -A`) and writes
+  `git diff --cached --binary <base>` and the changed names to the guest's `/tmp`; CopyOut
+  reads them. The diff is against the base even when the agent committed. The patch summary is the changed files, the commands of the CLI's Bash tool calls,
+  the hosts contacted and the SHA-256 of the diff.
+- **End.** The sandbox is destroyed on every path, the run's row ends, and the stream ends
+  with the done event.
+
+A heartbeat goes on the stream every third of the lease, and at least every 30 s, while
+nothing else does, so the caller can tell a slow agent from a dead peer. The lease is the
+caller's, so the peer refuses one longer than its own: a caller cannot space the heartbeats,
+and with them the rechecks of its rights, as far apart as it likes.
+
+### The run on the caller
+
+`AgentService.Run` with `on` set records the run as every run is recorded (RFC 0024), with
+three differences:
+
+- The row is assigned to the peer's name, with the commit as `base_commit`.
+- It is renewed only while the peer answers: every message, heartbeats too, marks the peer
+  alive, and the lease ticker renews only then. When the stream breaks or falls silent past
+  the lease, renewals stop, the row is left running, and `ExpireEvery` ends it **lost**. A
+  peer that answers again too late cannot bring it back: Renew refuses an expired lease, and
+  the caller then cancels the stream.
+- A refusal from the peer moves the row back with `Refuse` (assigned to queued, with the
+  reason), then to failed, since no other peer will take it.
+
+The patch summary is a run event of kind `patch`. Its text lists files, commands, hosts and
+the diff hash. The diff itself rides on the event in the Run stream (`Event.patch`, at most
+16 MiB) so the CLI can write it to a file; it is not kept in the run table.
+
+### Credentials never in run events
+
+Run events already pass through `secscan.Redact` and `git.Redact` (RFC 0024). The peer also
+scrubs the exact credential value from every event's text, tool input and tool output
+before it leaves (a CLI that echoes its environment would otherwise carry it), and tests
+prove both for an Anthropic key and an OAuth token. In the diff only the credential's exact
+value is masked: a wider redaction would change lines the patch needs to apply. Since the
+credential stays on the host (see "Agent" above), the scrub and the mask are a second line:
+the VM has nothing to echo but the run token.
+
+### Settings
+
+```yaml
+agents:
+  dispatch:
+    peers: {box: {url: https://..., ca_file: ...}}   # caller side
+    accept: false                                    # peer side: take dispatched runs
+    repos: ["github.com/inorbithr/*"]                # peer side: what it may fetch
+    egress_hosts: ["proxy.golang.org"]               # peer side: hosts a run may add
+    max_runs: 2                                      # peer side: runs at once (0 means 2)
+    firecracker: {jailer: ..., firecracker: ..., kernel: ..., rootfs: ..., base_dir: ...}
+```
+
+The firecracker provider is opened only when `accept` is on and its paths are set, and only
+on Linux. Without `--on` nothing changes.
+
+### Threat model
+
+| Threat | Answer |
+|---|---|
+| A stranger on the network calls Dispatch | Authorize: no session, no credential in the log |
+| A member who is not admin calls it | Authorize: `adminOnly` |
+| A revoked device calls it | Authorize: the credential is not live in the log |
+| A partitioned peer runs stale membership | Authorize: remote calls wait for the authority lease |
+| A caller names a file on the peer | `dir` refused; `file:` and local paths refused; only https or ssh URLs |
+| A caller names an internal git server | `agents.dispatch.repos` allow list; empty allows nothing |
+| The repository at that URL moves | The peer checks out the full commit hash it was given |
+| The agent exfiltrates over the network | Egress gate: the model API plus the peer's own `egress_hosts`, no wildcards, public addresses only; the caller cannot add a host the peer did not list |
+| Who can read the credential | Nothing in the VM: it stays in the peer's gateway, and the gate's route adds it to requests on the host. The agent and the repository's code can read only the run token, which only that run's route accepts, only for the model API, and only while the run lasts |
+| The credential leaks into the run log | It is not in the VM to leak; redaction on every event and an exact-value scrub on the peer stay as a second line |
+| The credential lands on disk | Not in the VM at all; the root is read-only, /work holds the repo |
+| A rogue gateway at a peer's address | Fingerprint and audience checks before signing; TLS required off loopback |
+| A member's gateway relays another node's sign-in challenge | The signature names the audience (`ahto/signin/v2`); the caller signs only for its configured `peer_id`, and a node refuses any other audience |
+| A remote admin starts an agent on the gateway's host, outside a sandbox | `Run` without `on` answers a caller on this machine only while `protocol.allow_remote` is set |
+| Many runs, or one run's fetch, fill the peer | `max_runs`, a live duplicate `caller_run_id` refused, the fetch capped on disk at `fetchMax` |
+| The git remote redirects the fetch elsewhere | `http.followRedirects=false` on the dispatch fetch |
+| The repository's `.claude/settings.json` runs hooks or sets the environment | In the VM the CLI reads user settings only (`--setting-sources user`), and the guest's user settings are empty |
+| The repository's `.mcp.json` starts an MCP server | `--strict-mcp-config` with no `--mcp-config`, on top of `--setting-sources user`: each one alone already keeps it out |
+| A caller asks for a very long lease to space the rechecks | The peer refuses a lease past its own; heartbeats and rechecks come at least every 30 s |
+| Peer text carries terminal escapes or bidi controls | The CLI strips control and bidi characters from every peer string it prints |
+| A tampered or swapped patch is applied | `--patch` and `--apply` check the diff's SHA-256 and the base commit before writing |
+| Huge file, command or host lists | Each list is cut at `MaxListed` (commands at 200) and `Patch.lists_cut` says so |
+| The caller is revoked or demoted mid-run | `identity.Recheck` at each heartbeat stops the run |
+| The peer dies mid-run | No renewals, lease expires, ExpireEvery marks the run lost |
+
+## Chunk 1 (2026-11-30)
+
+### Asked
+
+Make dispatch work end to end from a laptop to a Linux peer: `--on` and `--provider` on
+`ahto agent run` and on RunRequest, the run row on the caller, the trust checks on the peer,
+the Firecracker run with egress limited to the model API, the patch summary event and the
+lost-on-expiry path. Stacked on #137 (run table in serve). It was first stacked on #140
+(Firecracker sandbox) too; #140 is merged into main since, and the branch merged main.
+
+### Found (code read 2026-11-30, branch merging #137 and #140 onto origin/main 51c7ea9)
+
+- `src/identity/authorize.go`: `Authorize` refuses non-loopback calls while the authority
+  lease is not held (`errLease`), requires a session and a live credential, and makes the
+  whole AgentService admin only (`adminOnly`). This is the path remote calls take; nothing
+  else carries rpcs between gateways.
+- `src/identity/service.go`: `VerifySignIn` takes a `KeySignature` over
+  `SHA-256(SignText(fingerprint, nonce, origin))` (then `ahto/signin/v1`; the security review
+  below added the audience) and checks the key is a live credential.
+  `cli/ui.go` `mintCode` already signs such a challenge with the node key, over REST.
+- `src/agent/service.go`: `refuse()` turns every call off while `protocol.allow_remote` is
+  on, because there was no sign-in when it was written. With identity on there is one now.
+- `src/agent/runs.go`: `begin` creates and assigns, `follow` starts, renews on a timer and
+  ends the row. `src/runs` has `Refuse`, `Renew` (refuses an expired lease) and
+  `ExpireEvery`.
+- `src/sandbox`: `ExecRequest` has no stdin; `Env` is the whole environment. CopyIn and
+  CopyOut move up to 64 MiB (`wire.MaxCopy`).
+- `src/egress/gate.go`: decisions are logged through zerolog only; no structured hook.
+- `scripts/sandbox-image.sh`: the guest has git and node; claude is added with
+  `AHTO_SANDBOX_NPM`. `/tmp` and `/home` are tmpfs, `/work` is the ext4 work disk owned by the
+  guest user.
+- There was no `ahto agent` command in cli/ at all; the brief's "existing `ahto agent run`"
+  does not exist. This chunk adds it.
+
+### Decided
+
+- **The peer's own gateway is the transport.** No new listener and no libp2p rpc stream:
+  `protocol.Dial` (new, shared with the CLI) dials `agents.dispatch.peers.<name>.url`, and
+  `identity.Authorize` at the peer does the membership, admin and lease checks it already
+  does for every remote call.
+- **Sign-in with the node key, network checked first.** `identity.SignIn` (new) asks for a
+  challenge, refuses a gateway whose fingerprint is not this network's
+  (`identity.ErrOtherNetwork`) before the key signs, signs with `identity.SignKeyChallenge`
+  and reads the session from the `ahto-session` header the gateway sets on VerifySignIn.
+- **The agent service and allow_remote.** `refuse` used to turn the whole service off while
+  `protocol.allow_remote` is on. It now lets a call through when the gateway signed in a
+  person (`protocol.FromGateway(ctx, protocol.MDPerson)`), which with identity on is an
+  admin only. With identity off nothing changes: there is no person, so nobody is answered.
+- **A tree, not a bundle.** The peer sends `git archive` of the commit as a tar. The guest
+  needs no network for the checkout and gets no `.git` history, packs or hooks of the remote.
+- **What the gate refused is part of the patch.** `Patch.refused_hosts` lists the hosts the
+  sandbox asked for and did not get, beside `hosts`, so a reviewer sees an attempt to leave.
+- **Credential in the diff.** Only its exact value is masked there; events get the exact
+  value scrub plus `secscan.Redact`, which now knows Anthropic keys and OAuth tokens.
+- **The CLI signs in only on loopback.** `ahto agent` signs in with the node key only when
+  the gateway address is on this machine (`protocol.LoopbackAddr`), so a gateway elsewhere
+  never gets a signature to replay.
+- **MCP.** Dispatch is an rpc of the agent service, so the gateway lists it as the
+  `agent_dispatch` tool like every other rpc. Authorize makes it admin only.
+
+### Built
+
+- `proto/ahto/agent/v1/agent.proto`: `RunRequest` and `AskRequest` gain `on`, `provider`,
+  `repo_url`, `commit` and `egress_hosts`; `Event` gains `patch`; new `Patch`,
+  `DispatchRequest`, `DispatchResponse` and `rpc Dispatch` (`POST /v1/agents/dispatch`).
+- `src/agent/dispatch.go`: `checkDispatch`, `repoAllowed`, the caller side (`dispatchTo`,
+  renewal only while the peer answers, `recorder.declined` on a refusal) and the peer side
+  (`Server.Dispatch`, heartbeats every third of the lease).
+- `src/agent/sandboxed.go`: `fetchTree` (git archive), the run in the sandbox, the patch,
+  the credential scrub. A run whose CLI wrote no result keeps `errNoResult` unscrubbed, so a
+  non-zero exit is still reported with its status.
+- `src/agent/settings.go`: `agents.dispatch` (`peers`, `accept`, `repos`, `firecracker`)
+  with validation; `cli/settings.go` opens the Firecracker provider on `ahto serve` when
+  `accept` is on and wires the sign-in with the node key.
+- `cli/agent.go`: new `ahto agent run` and `ahto agent runs`. With `--on`, a folder goes as
+  its origin URL and HEAD, never as a path; `--patch` writes the diff and `--apply` stages it.
+- `src/egress/gate.go`: `Gate.Decided` and exported `ValidName`; `src/sandbox`:
+  `Egress.Report`, `GuestUser` and `GuestHome` (moved from the firecracker and guest
+  packages).
+- `src/sandbox/firecracker/fctest`: `Stage`, the staging of a root-owned image copy that the
+  firecracker and agent live tests share.
+
+Folded on the way: `cli/ui.go` signs with `identity.SignKeyChallenge` and loads the key with
+`nodeKey`; `identity` reads gateway metadata with `protocol.FromGateway` instead of its own
+`md`; the CLI's task and agent commands dial with `protocol.Dial`; `runProcess` and the
+sandboxed run share `feed`; the firecracker live test's copy helper became `fctest.Stage`.
+
+### Tests (2026-11-30)
+
+| Test | What it proves |
+|---|---|
+| `TestAuthorize` (identity) | Dispatch refused with no session, an unknown or revoked credential, a member or no-role grant, and remotely without the lease; an admin passes |
+| `TestDispatchRefusals` | Public, accept off, no provider, no person, expired or missing lease, `on` sent, a caller path in `dir`, a wildcard egress host, a repo outside `repos`, an unknown provider, an agent that is not claude, no credential: each refused with no row and no sandbox |
+| `TestCheckDispatch`, `TestRepoAllowed`, `TestDispatchSettings` | URL, commit, host and glob checks; peer URLs are https or loopback http |
+| `TestSandboxedRun`, `TestSandboxedRunFails` | Clean tree, credential only in the agent exec, egress hosts, events scrubbed, patch, sandbox destroyed on every path |
+| `TestDispatchTwoPeers` | Two in-process peers with a fake provider: events and patch reach the caller, both run tables end finished |
+| `TestDispatchDeclined`, `TestDispatchPeerDies` | A refusal ends the caller's row failed with the reason; a silent peer leaves the row to its lease, and it ends lost |
+| `TestAgentRun` (cli) | `--on` sends the origin URL and HEAD, never the folder's path; flags only a peer run takes are refused before a call |
+| `TestSignInClient` | Sign-in over gRPC; another network is refused before the key signs |
+| `TestGateReportsDecisions` | The gate reports allowed and refused CONNECTs |
+
+`go test -race` passes on the touched packages on macOS and on a Linux test host.
+
+### Live (2026-11-30, a Linux test host with KVM)
+
+`TestDispatchLive` (`AHTO_FIRECRACKER_LIVE=1`, run as root for the jailer) sends runs from
+one in-process peer to another that runs them in real Firecracker microVMs. The peer fetches
+`https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`.
+Four runs of each subtest, on the branch with main merged (main has #140 and its later
+sandbox fixes: no root in the guest, host bounds, egress refusing the host's own addresses):
+
+| Subtest | Agent | First event | Done | Result |
+|---|---|---|---|---|
+| stub | a shell stub in place of claude | 0.72 to 0.80 s | 0.81 to 0.88 s | finished; patch `README`, `+two`; `example.org` in `refused_hosts`; the key it printed masked |
+| claude | the real claude CLI of the image, with a made-up key | 1.93 to 2.09 s | 2.07 to 2.25 s | failed with "Invalid API key"; `api.anthropic.com` reached through the gate; the key in no event |
+
+The times include the GitHub fetch, the boot and the setup. The firecracker `TestLive` on
+the same host boots in 200 ms at the median (185 to 234 ms over 5 boots), and all its subtests pass,
+the guest's command user not becoming root among them. Nothing was left
+behind: no jail folders and no cgroups.
+
+Again on 2026-11-30, after the security fixes and with main merged in (454567e), 4 runs of
+each: the stub's first event 0.72 to 0.83 s, done 0.83 to 0.92 s; claude with
+`--setting-sources user` still reaches `api.anthropic.com` and fails with "Invalid API key",
+first event 2.0 to 2.1 s, done 2.15 to 2.26 s. `TestLive` boots in 206 ms at the median
+(202 to 220 ms over 5 boots). Nothing was left behind. `TestWaitEmpty` in
+`src/internal/cgroup2` fails on this host on main as well: its writer truncates
+`cgroup.events` while `WaitEmpty` reads it. This change does not touch that package. Main
+fixed the test in #156, merged here on 2026-11-30.
+
+Found live: node's `fetch` does not use `HTTPS_PROXY`, so the stub checks the refusal with
+`git ls-remote`, which does. Claude itself does use the proxy, as the reached host shows.
+
+### Merging main (2026-11-30)
+
+Main took #140 while this was open, with later fixes to `src/sandbox` and `src/egress`. The
+branch merged main and keeps main's code there, with its own additions on top: `GuestUser`
+and `GuestHome`, `Egress.Report`, `Gate.Decided`, `fctest.Stage`. Two clashes came with it:
+
+- Main has an RFC 0029 (sync on change), so this RFC is 0030.
+- `words.Clip` had two meanings: #137 counted the cut mark in the limit, main adds `...`
+  after it. Main's stays; #137 now leaves room for the mark itself, so a run's text is still
+  at most `runs.MaxText` bytes.
+
+### Security review fixes (2026-11-30)
+
+A security review of the PR on 2026-11-30 found the holes below. Each is fixed here, with a
+test that fails before the fix and passes after it (each test was run against the code with
+its fix taken out).
+
+| Finding | Fix | Test | Commit |
+|---|---|---|---|
+| A member's gateway could relay another node's sign-in challenge to the caller and use its signature there | The sign-in text names the audience, the challenger's peer id (`ahto/signin/v2`, `CreateSignInChallengeResponse.audience`). The caller signs only when it is the `peer_id` of that peer name, which is now required; `VerifySignIn` refuses any other audience | `TestSignInRelay`, `TestSignInClient`, `TestDispatchSettings` | 98a4e5c |
+| A caller could add any public host to the sandbox's egress list | The peer allows only the model API and its own `agents.dispatch.egress_hosts` (PERMISSION_DENIED otherwise) | `TestDispatchRefusals` ("egress host not allowed", "no egress hosts"), `TestDispatchSettings` | 1b45943 |
+| A remote admin could start an agent on the gateway's host, outside any sandbox | With `protocol.allow_remote` set, `Run` without `on` answers a caller on this machine only (`protocol.MDLoopback`) | `TestService`, `TestCallerLoopbackMetadata` | 966234e |
+| No bound on runs at once on a peer | `agents.dispatch.max_runs` (0 means 2), RESOURCE_EXHAUSTED past it | `TestDispatchLimits` ("over max_runs") | 1b45943 |
+| A large repository could fill the peer's disk during the fetch | The fetch is stopped once its mirror passes `fetchMax` (`capDisk`, measured with `git.MirrorBytes`) | `TestCapDisk` | c989aff |
+| Unbounded file, command and host lists in a patch | Cut at `MaxListed` (commands at 200), with `Patch.lists_cut` | `TestSandboxedRunLists` | 1b45943 |
+| `caller_run_id` was free text and not unique | Checked as plain text of at most 64 characters, recorded as a `dispatched` run event, and a live duplicate is refused with ALREADY_EXISTS | `TestDispatchRefusals` ("caller run id with a newline"), `TestDispatchLimits` ("same caller run") | 1b45943 |
+| `--apply` trusted the diff it was given | `Patch.Check` compares the diff's SHA-256 with `diff_sha256` and the patch's base with the commit the run asked for before anything is written | `TestAgentRunPatchChecks` | 5bcd727 |
+| Peer text could carry terminal escapes | `words.Printable` strips control and bidi characters from every peer string the CLI prints and from peer errors | `TestPrintable`, `TestPeerErr`, `TestAgentRunPatchChecks` | 5bcd727 |
+| A caller revoked or demoted mid-run kept its run | `identity.Recheck` at each heartbeat; the run stops with PERMISSION_DENIED | `TestRecheck`, `TestDispatchRecheck` | 1b45943, 552ed7f |
+
+Two more were found while fixing these:
+
+- **Redirects.** Git's `http.followRedirects` defaults to `initial`: the first request of a
+  fetch follows a redirect to any host. The dispatch fetch sets it to `false`
+  (`git.Settings.NoRedirects`), so the repository comes from the host `repos` allowed.
+  `TestConfigArgs`, c989aff.
+- **Repository hooks.** The claude CLI reads `.claude/settings.json` and
+  `.claude/settings.local.json` of the folder it runs in, and those can set hooks, an
+  environment and an `apiKeyHelper`. In the VM it now runs with `--setting-sources user`, and
+  the guest user's settings are empty, so the repository's settings are never read. The VM
+  stays the main boundary: the repository's code can still run once the agent runs it.
+  `--bare` would skip hooks too, but it works in API key mode only. `TestClaudeArgsAndEnv`,
+  10bb92e.
+
+The duplicates folded on the way: the first-bytes buffer of an output is one
+`capbuf.Buffer` (5f8d8d5); a peer name follows `sandbox.ValidID`; the CLI's folder size and
+the fetch cap share `git.MirrorBytes`.
+
+### Second review fixes (2026-11-30)
+
+A second review on 2026-11-30, at 571b4d1, held the PR for the items below. Each fix has a
+test that fails before it and passes after it.
+
+| Finding | Fix | Test | Commit |
+|---|---|---|---|
+| The credential was in the agent exec's environment, so the agent or the repository's code could read it in the VM and send it to the model API host under another account, or print it encoded past the exact-value scrub | The credential stays on the host. The gate sends plain requests to `Gate.Route`, the `egress.Handler` that `egress.Start` already used (now `egress.NewHandler`, one implementation for both). The VM gets `ANTHROPIC_BASE_URL` at the gate and a per-run token | `TestSandboxedCredentialStaysOut` (api_key and subscription: a fake agent prints its whole environment base64 encoded, and the credential is in no environment and no event, raw, base64 or hex), `TestGateRoutesPlainRequests`, `TestSandboxedRun` | 59b89ff |
+| A caller could send a `lease_until` far in the future, so heartbeats, and the rechecks of its rights with them, came a third of that apart | Dispatch refuses a lease past the peer's own (plus 10 s skew) with INVALID_ARGUMENT; the heartbeat is a third of the lease, at least 1 s and at most 30 s | `TestDispatchLongLease` | 9aa5921 |
+| Whether `--setting-sources user` keeps a repository's `.mcp.json` out | Checked by hand (below); the VM args carry `--strict-mcp-config` as well, and a test pins it | `TestClaudeArgsAndEnv` | 56b4592 |
+
+**MCP servers.** Checked on 2026-11-30 with Claude Code 2.1.332: a folder with a `.mcp.json`
+whose server writes a marker file, and a `.claude/settings.json` that sets
+`enableAllProjectMcpServers`. Without either flag the CLI lists the server (source
+"project") and starts it. With `--setting-sources user` alone, `--strict-mcp-config` alone,
+or both, the init event lists no MCP server and no marker is written. The VM uses both, so
+the guard does not hang on one flag's meaning.
+
+**The fetch cap.** `capDisk` measures the mirror every 200 ms, so a fetch can pass
+`fetchMax` (128 MiB) before it is stopped: about 25 MB at 1 Gbit/s. That is bounded: at
+most `max_runs` fetches run at once, each in a fresh temporary folder that is removed after
+the run.
+
+**Live, after these fixes** (2026-11-30, the same Linux test host, at 56b4592). 4 runs of
+each: the stub's first event 0.73 to 0.84 s, done 0.82 to 0.93 s, its whole environment
+(646 bytes, base64 encoded in a tool result) holds `ANTHROPIC_BASE_URL` and not the
+credential. The claude CLI 2.1.332 sent 1 request through the route in every run and got
+the model API's own "Invalid API key" for the made-up key the route added; first event 1.73
+to 1.82 s, done 1.87 to 1.97 s. `TestLive` passed 5 times in a row; the last two had a boot p50
+of 204 and 217 ms (201 to 228 ms). Nothing was left behind: no Firecracker or jailer process and no
+cgroup.
+
+**Merging main again** (2026-11-30, origin/main c95e341: #155, #156, #157). Main's #155
+shapes a claude run: `Task` gained `Tools`, `Allow`, `Deny`, `Isolated` and `Sandboxed`, and
+`max_turns` now reaches the claude CLI as `--max-turns`. The dispatch already passes
+`max_turns` into the `Task` on the peer, so a dispatched claude run is now bounded too, and
+the Limit that said it was not is gone. In a sandbox (`args(t, true)`) `Sandboxed` is not
+applied: the microVM is the boundary and the mode stays `bypassPermissions`. `Isolated` there
+gives one `--setting-sources ""` (no settings at all) in place of `user`. `TestClaudeArgsAndEnv`
+checks both. Generated files (`sdk/go/descriptor.binpb`, `ui/app/src/api-catalog.json`, now
+127 methods) were rebuilt with `mise run proto`, not merged by hand.
+
+**Found by CI after that merge** (2026-11-30). `TestGateReportsDecisions` failed once on
+CI: the gate wrote `200 Connection established` before it told `Gate.Decided`, so a client
+that had its tunnel could read the report before the allow was in it. The gate now calls
+`Decided` first. The test's listener now waits 50 ms on an allow, which failed every time
+before the fix and passes after.
+
+### Limits
+
+- Claude only, Firecracker only, and the peer on Linux only.
+- `GOOS=windows` and cross `GOOS=linux` builds of `cli`, `src/agent` and `src/runs` fail on
+  the cgo DuckDB library, as on main before this change. The native Linux build passes.
+
+### Sources
+
+- Claude Code honors `HTTPS_PROXY` for all its traffic (docs.anthropic.com, "Enterprise
+  network configuration", read 2026-11-30).
+- `git fetch <url> <full sha>` works against servers that allow reachable or any SHA-1 in
+  want; GitHub does (git-config `uploadpack.allowReachableSHA1InWant`, git 2.47 docs, read
+  2026-11-30).
+- `--permission-mode bypassPermissions` runs every tool without asking and is refused as root
+  (Claude Code CLI reference, read 2026-11-30); the guest user is uid 1000.
+- Node's built-in `fetch` (undici) does not read `HTTPS_PROXY` unless the process sets a
+  proxy agent (Node.js docs, "Enterprise network configuration", read 2026-11-30); git reads
+  it for https remotes (git-config `http.proxy`, read 2026-11-30).
+- `git archive` honors the `export-ignore` and `export-subst` attributes, and
+  `$GIT_DIR/info/attributes` overrides the tree's (gitattributes docs, read 2026-11-30).
+- Git's `http.followRedirects` is `initial` by default, so the first request may follow a
+  redirect to another host; `false` follows none (git-config docs, git 2.47, read 2026-11-30).
+- The claude CLI 2.1.332 `--help`: `--setting-sources <sources>` takes a comma list of
+  `user`, `project` and `local`; `--bare` skips hooks and settings but takes an API key only
+  (read in the guest image on 2026-11-30).
+- The claude CLI sends its model calls to `ANTHROPIC_BASE_URL` with the key or token from
+  the environment as it is: seen in the live run on 2026-11-30, where the route counted the
+  request and the model API answered for the key the route set.
+- How `--setting-sources user` and `--strict-mcp-config` treat a repository's `.mcp.json`:
+  checked by hand with Claude Code 2.1.332 on 2026-11-30, as above.

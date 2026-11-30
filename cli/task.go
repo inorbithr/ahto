@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -701,20 +700,26 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 // viaGateway calls fn with the task service of the gateway at addr: plaintext gRPC
 // (h2c), or TLS trusting certFile when the gateway serves one.
 func viaGateway(addr, certFile string, fn func(taskv1.TaskServiceClient) error) error {
-	creds := insecure.NewCredentials()
-	if certFile != "" {
-		c, err := credentials.NewClientTLSFromFile(certFile, "")
-		if err != nil {
-			return err
-		}
-		creds = c
-	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(protocol.MaxLocalMsgBytes)))
+	conn, err := gatewayConn(addr, certFile)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 	return fn(taskv1.NewTaskServiceClient(conn))
+}
+
+// gatewayConn is a client of the gateway at addr: plaintext gRPC (h2c), or TLS trusting
+// certFile when the gateway serves one.
+func gatewayConn(addr, certFile string) (*grpc.ClientConn, error) {
+	var creds credentials.TransportCredentials
+	if certFile != "" {
+		c, err := credentials.NewClientTLSFromFile(certFile, "")
+		if err != nil {
+			return nil, err
+		}
+		creds = c
+	}
+	return protocol.Dial(addr, creds)
 }
 
 // gatewayAddr is the address to call a gateway listening on listen: an unspecified host

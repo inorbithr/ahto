@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/inorbithr/ahto/src/internal/words"
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
 // cgroupRoot is where cgroup v2 is mounted.
@@ -128,7 +129,7 @@ func placeImage(src, dst string) error {
 }
 
 // makeWork makes the jail's work disk at path: a file of mib MiB formatted ext4 with
-// its root owned by GuestUser, then given to the jail's uid and gid with mode 0600. The
+// its root owned by sandbox.GuestUser, then given to the jail's uid and gid with mode 0600. The
 // jail directory is root's while this runs, so the file the formatter writes is the
 // one made here.
 func makeWork(ctx context.Context, mkfs, path string, mib, uid int) error {
@@ -140,7 +141,7 @@ func makeWork(ctx context.Context, mkfs, path string, mib, uid int) error {
 	if err := f.Truncate(int64(mib) << 20); err != nil {
 		return fmt.Errorf("firecracker: work disk: %w", err)
 	}
-	owner := strconv.Itoa(GuestUser)
+	owner := strconv.Itoa(sandbox.GuestUser)
 	cmd := exec.CommandContext(ctx, mkfs, "-q", "-F", "-m", "0", "-E", "root_owner="+owner+":"+owner, path) //nolint:gosec // mkfs passed trustedPath; the arguments are ours
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -156,6 +156,7 @@ func TestSecretsAreRedacted(t *testing.T) {
 		"tool_call":   `http_get {"url":"https://bot:` + fake["generic-secret"] + `@git.example.com/x.git","api_key": "` + fake["generic-secret"] + `"}`,
 		"tool_result": "http_get: AWS_SECRET_ACCESS_KEY=" + fake["aws-secret-access-key"] + "\nid " + fake["aws-access-key"],
 		"answer":      fake["private-key"],
+		"usage":       "ANTHROPIC_API_KEY=" + fake["anthropic-key"] + " CLAUDE_CODE_OAUTH_TOKEN " + strings.Replace(fake["anthropic-key"], "api03", "oat01", 1),
 	} {
 		e := must[Event](t)(st.AddEvent(ctx, r.ID, kind, text))
 		if leak := secscantest.Leaks(e.Text); leak != "" {

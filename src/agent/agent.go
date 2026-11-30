@@ -90,6 +90,9 @@ const (
 	EventUsage      = "usage"       // tokens and cost so far
 	EventError      = "error"       // the run failed
 	EventDone       = "done"        // the run ended; Text holds the final answer
+	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
+	// EventDone, by a run dispatched to a peer (RFC 0030).
+	EventPatch = "patch"
 )
 
 // Event is one thing that happened in a run.
@@ -102,6 +105,26 @@ type Event struct {
 	// ExitCode is set on the done event of an agent that runs a program: the
 	// program's exit status. It is nil when no program ran or it did not exit.
 	ExitCode *int
+	// Patch is set on an EventPatch.
+	Patch *Patch
+}
+
+// Patch is what a run in a sandbox changed: the files, the commands the agent ran, the
+// hosts its sandbox reached, and the diff against the commit it started from.
+type Patch struct {
+	Files      []string
+	Commands   []string
+	Hosts      []string
+	BaseCommit string
+	// DiffSHA256 is the SHA-256 of the whole diff, in hex.
+	DiffSHA256 string
+	// Diff is the diff as git diff --binary writes it; nil when Truncated.
+	Diff      []byte
+	Truncated bool
+	// RefusedHosts are the hosts the sandbox asked its egress gate for and was refused.
+	RefusedHosts []string
+	// ListsCut is set when Files, Commands, Hosts or RefusedHosts was cut at its cap (MaxListed).
+	ListsCut bool
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.

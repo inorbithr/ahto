@@ -33,6 +33,10 @@ type Settings struct {
 	// user's git credential helpers, and the gh and glab command lines. Default true;
 	// a shared server turns it off and lists its logins in credentials.
 	LocalLogins bool `yaml:"local_logins"`
+	// NoRedirects stops git following an http redirect (http.followRedirects=false), so
+	// a fetch reaches only the host it names. Set in code, for fetches made on behalf of
+	// another peer; git's own default follows a redirect on the first request.
+	NoRedirects bool `yaml:"-"`
 }
 
 // Credential is a login for the https remotes of one host, or of one path on it.

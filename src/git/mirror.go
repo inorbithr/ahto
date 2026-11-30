@@ -125,6 +125,21 @@ func (r *Runner) FetchCommit(ctx context.Context, gitDir, url string, c OID, dst
 	return r.UpdateRefs(ctx, gitDir, []RefUpdate{{Name: dst, New: c}})
 }
 
+// MirrorBytes is the size of the regular files under dir, a mirror or any folder; it does
+// not follow symlinks.
+func MirrorBytes(dir string) int64 {
+	var n int64
+	_ = filepath.WalkDir(dir, func(_ string, e os.DirEntry, err error) error {
+		if err == nil && e.Type().IsRegular() {
+			if fi, err := e.Info(); err == nil {
+				n += fi.Size()
+			}
+		}
+		return nil
+	})
+	return n
+}
+
 // IsShallow reports a mirror that a --depth fetch left shallow.
 func IsShallow(gitDir string) bool {
 	_, err := os.Stat(filepath.Join(gitDir, "shallow"))

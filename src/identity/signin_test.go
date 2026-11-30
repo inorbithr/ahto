@@ -15,6 +15,12 @@ import (
 
 const origin = "https://app.example"
 
+// testSelf and testOther are node ids: the fixture node's own and another node's.
+const (
+	testSelf  = "12D3KooWPjceQrSwdWXPyLLeABRXmuqt69Rg3sBYbU1Nft9HyQ6X"
+	testOther = "12D3KooWH3uVF6wv47WnArKHk5p6cvgCJEb74UTmxztmQDc298L3"
+)
+
 func hexKey(b []byte) string { return hex.EncodeToString(b) }
 
 // sessionID is the id the gateway sends for a session secret: its SHA-256 in hex.

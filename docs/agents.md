@@ -2,9 +2,10 @@
 
 The agents service lets the gateway run a coding agent such as Claude or Codex on your machine, and streams what it does back.
 
-It is off by default and has no command of its own: you reach it through the gateway's REST API,
-its MCP tools and the web UI. This page says how to turn it on, which agents exist and where it
-stops.
+It is off by default. You reach it with `ahto agent`, the gateway's REST API, its MCP tools and
+the web UI. A run can also go to another peer of your network and run there in a Firecracker
+microVM. This page says how to turn it on, which agents exist, how to send a run to a peer and
+where it stops.
 
 ## Turn it on
 
@@ -36,6 +37,19 @@ servers, each a `command` (spoken to over stdio) or a `url`, with an `env` map.
 
 ## Use it
 
+From a terminal, with `ahto serve` running on this machine:
+
+```sh
+ahto agent run claude ~/src/app "explain the build"   # the agent works in that folder
+ahto agent runs                                        # the run table, newest first
+ahto agent runs 01JD...                                # one run and its events
+```
+
+`ahto agent run` prints the agent's tool calls as they happen and its answer at the end.
+`--model` and `--max-turns` pass through. `--gateway host:port` calls another gateway than the
+one at `protocol.listen`. On this machine the command signs in with the node's key, so it works
+with identity on.
+
 | Call | What it does |
 |---|---|
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
@@ -50,7 +64,8 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 `agents.mcp.servers`; `claude` and `codex` use their own tools.
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
-`agent_get_run` and `agent_list_run_events`.
+`agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
+below).
 
 ## Runs
 
@@ -69,11 +84,102 @@ not assign ends `failed`. When the table cannot open (another process holds the 
 runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
 no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
 
+## Run on another peer
+
+A laptop can hand a run to a Linux peer of the same network, which runs the agent in a
+Firecracker microVM and sends the events and a patch back:
+
+```sh
+ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky test" --patch fix.patch
+```
+
+- `<repo>` is a folder or a repository URL. For a folder, ahto sends its `origin` URL and its
+  `HEAD` commit, never its path or its files: push the commit first. Uncommitted changes stay on
+  the laptop, and the command says so. For a URL, give `--commit` with the full hash.
+- The peer fetches that commit by URL, unpacks it at `/work` in a fresh microVM and runs the
+  agent there. The microVM reaches the model API (`api.anthropic.com`) and nothing else; each
+  `--egress-host` adds one more host by name, and only a host the peer lists in its
+  `egress_hosts`. Wildcards and IP addresses are refused. The fetch follows no redirect and
+  stops once it passes 128 MiB on the peer's disk. The agent reads no `.claude` settings and no
+  `.mcp.json` of the repository, so the repository's hooks and MCP servers do not run.
+- The peer's API key or subscription token never enters the microVM. The agent gets a token
+  that is good for this run only, and the peer adds the real credential to its model API calls
+  on the way out.
+- The run ends with a `patch` event: the changed files, the commands the agent ran, the hosts
+  it reached or was refused, and the SHA-256 of the diff. Each list keeps its first 1000
+  entries (commands 200), and the event says when one was cut. `--patch file` writes the diff;
+  `--apply` stages it in the folder (`git diff --cached` shows it) when `HEAD` has not moved.
+  Both write nothing unless the diff matches its SHA-256 and starts from the commit that was
+  sent. Text from the peer is printed without control or bidi characters.
+- Both run tables record the run. On the laptop it is assigned to the peer's name. On the peer
+  a `dispatched` event names the person and the laptop's run id. When the peer stops answering,
+  the laptop stops renewing the lease and the run ends `lost`.
+
+Only `claude` runs on a peer for now, and only with the `firecracker` provider.
+
+On the laptop, name the peer:
+
+```yaml
+agents:
+  dispatch:
+    peers:
+      box:
+        url: https://box.example.net:7900
+        peer_id: 12D3KooW...           # `ahto p2p id` on the peer prints it
+        ca_file: /path/to/ca.pem
+```
+
+The request names the peer, never an address. A peer name is letters, digits and dashes. `url`
+is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer's certificate
+(the system roots when unset). The laptop's gateway signs in at the peer with its node key, and
+only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
+names that peer, so no other gateway can sign in with it.
+
+On the peer (Linux, `ahto serve` run as root, because the jailer needs it):
+
+```yaml
+protocol:
+  allow_remote: true
+agents:
+  enabled: true
+  claude: {auth: api_key, api_key: ...}
+  dispatch:
+    accept: true                         # off by default
+    repos: ["github.com/acme/*"]         # host/path globs it may fetch; empty allows none
+    egress_hosts: ["proxy.golang.org"]   # hosts a run may add; empty allows the model API only
+    max_runs: 2                          # dispatched runs at once; 0 means 2
+    firecracker:
+      jailer: /usr/local/bin/jailer
+      firecracker: /usr/local/bin/firecracker
+      kernel: /var/lib/ahto/vmlinux
+      rootfs: /var/lib/ahto/rootfs.ext4  # with claude in it (the sandbox:image task)
+      base_dir: /srv/jailer
+```
+
+The peer answers a laptop whose node is a live admin credential in the membership log, and only
+while it holds the authority lease. It refuses a run when `accept` is off, the repo is not in
+`repos`, the provider or agent is one it does not have, the lease the laptop gave has passed,
+`dir` is set, the URL is a local path, `file:` or plain `http`, the commit is not a full hash,
+an egress host is not in `egress_hosts`, `max_runs` runs are running, or the same laptop run
+is running there already. While a run goes on the peer checks the laptop again at each
+heartbeat, and stops the run once its session ends, its credential is revoked or it is no
+longer admin.
+The credential goes into the agent's process only (with `auth: subscription`, set
+`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the peer's environment instead). It is
+never written to the microVM's disks and is masked in every event and in the diff. The agent,
+and any code of the repository it runs, can still read it, so list in `egress_hosts` only hosts
+you would trust with it.
+
+The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
+
 ## Where it stops
 
-- Agents run on the owner's machine only. The gateway refuses a call when it is in public mode,
-  and when `protocol.allow_remote` is set, because there is no sign-in for the caller yet.
-- No `ahto agents` command exists.
+- The gateway refuses every agent call in public mode. With `protocol.allow_remote` set it
+  answers a signed-in admin of the network only, so identity must be on. An admin on another
+  machine may only send a run to a peer (`--on`); an agent outside a sandbox starts for a
+  caller on this machine only.
+- A run on a peer runs `claude` in Firecracker only, on Linux. The peer's `ahto serve` needs
+  root for the jailer.
 - The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
   no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).

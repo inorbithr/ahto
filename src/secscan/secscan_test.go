@@ -295,18 +295,19 @@ func TestRedact(t *testing.T) {
 		`password = "` + fake["generic-secret"] + `"` + "\n" +
 		"API_TOKEN=" + fake["generic-secret"] + "\n" +
 		fake["private-key"] + "\n" +
-		"slack " + fake["slack-bot-token"] + " and google " + fake["google-api-key"] + " end"
+		"slack " + fake["slack-bot-token"] + " and google " + fake["google-api-key"] + " end\n" +
+		"claude " + fake["anthropic-key"] + " and " + strings.Replace(fake["anthropic-key"], "api03", "oat01", 1) + " done"
 	got := Redact(text)
 	if leak := secscantest.Leaks(got); leak != "" {
 		t.Fatalf("Redact left %s in:\n%s", leak, got)
 	}
-	for _, keep := range []string{"the key is ", " ok\naws ", "\nsecret ", `password = "`, "API_TOKEN=", "slack ", " and google ", " end"} {
+	for _, keep := range []string{"the key is ", " ok\naws ", "\nsecret ", `password = "`, "API_TOKEN=", "slack ", " and google ", " end", "claude ", " done"} {
 		if !strings.Contains(got, keep) {
 			t.Errorf("Redact dropped %q:\n%s", keep, got)
 		}
 	}
-	if n := strings.Count(got, Mask); n != 8 {
-		t.Errorf("%d masks, want 8:\n%s", n, got)
+	if n := strings.Count(got, Mask); n != 10 {
+		t.Errorf("%d masks, want 10:\n%s", n, got)
 	}
 	if plain := "no secret here, token=short"; Redact(plain) != plain {
 		t.Errorf("Redact changed %q", plain)

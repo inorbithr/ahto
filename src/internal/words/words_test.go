@@ -27,3 +27,20 @@ func TestClip(t *testing.T) {
 		}
 	}
 }
+
+// TestPrintable proves escape sequences, other control characters, bidi overrides and
+// bad bytes are dropped, and newlines, tabs and ordinary text kept.
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain text, déjà vu":            "plain text, déjà vu",
+		"line one\n\tline two":           "line one\n\tline two",
+		"\x1b[2J\x1b]0;title\x07cleared": "[2J]0;titlecleared",
+		"a\rb\x00c\x7fd\u0085e":          "abcde",
+		"safe\u202etxt.exe\u2066x\u2069": "safetxt.exex",
+		"bad \xff byte":                  "bad  byte",
+	} {
+		if got := Printable(in); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

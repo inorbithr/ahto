@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/capbuf"
 )
 
 // Runner starts git processes with ahto's environment and config. It is safe for
@@ -249,7 +251,7 @@ func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, env []
 	cmd := r.Command(ctx, gitDir, args...)
 	cmd.Env = append(cmd.Env, env...)
 	var stdout bytes.Buffer
-	stderr := &limitedBuffer{max: stderrLimit}
+	stderr := &capbuf.Buffer{Max: stderrLimit}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, stderr
 	var pw *progressWriter
 	if fn := progressFrom(ctx); fn != nil {
@@ -288,18 +290,3 @@ func (r *Runner) wrap(ctx context.Context, err error, stderr string, args []stri
 	}
 	return &Error{Args: red, ExitCode: code, Stderr: Redact(stderr), Err: err}
 }
-
-// limitedBuffer keeps the first max bytes written to it and drops the rest.
-type limitedBuffer struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.buf.Len(); room > 0 {
-		b.buf.Write(p[:min(len(p), room)])
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) String() string { return b.buf.String() }

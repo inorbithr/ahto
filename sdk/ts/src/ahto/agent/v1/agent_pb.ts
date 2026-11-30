@@ -8,10 +8,15 @@
 // API key; Grok, Mistral and Ollama are chat APIs that ahto drives itself, with the MCP
 // servers of the agents settings as their tools.
 //
-// There is no sign-in, and an agent spends the owner's subscription or key and may read
-// the owner's disk, so the service answers loopback clients only: a public gateway
-// (public: true) and one that allows remote clients (protocol.allow_remote) refuse every
-// call. Keys are never sent back.
+// An agent spends the owner's subscription or key and may read the owner's disk, so a
+// public gateway (public: true) refuses every call. With identity on, the whole service
+// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// only a person it signed in, so with identity off it answers no one. Dispatch always
+// needs a signed-in admin. Keys are never sent back.
+//
+// Dispatch runs an agent for another peer of the network, in a sandbox
+// (atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md): Run with on set signs in at that
+// peer's gateway with this node's key and calls its Dispatch.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -24,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/agent/v1/agent.proto.
  */
 export const file_ahto_agent_v1_agent: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiEwoRTGlzdEFnZW50c1JlcXVlc3QiUQoSTGlzdEFnZW50c1Jlc3BvbnNlEiQKBmFnZW50cxgBIAMoCzIULmFodG8uYWdlbnQudjEuQWdlbnQSFQoNZGVmYXVsdF9hZ2VudBgCIAEoCSJpCgpSdW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGcHJvbXB0GAIgASgJEg0KBW1vZGVsGAMgASgJEg4KBnN5c3RlbRgEIAEoCRILCgNkaXIYBSABKAkSEQoJbWF4X3R1cm5zGAYgASgFIkIKC1J1blJlc3BvbnNlEiMKBWV2ZW50GAEgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudBIOCgZydW5faWQYAiABKAkiaQoKQXNrUmVxdWVzdBIMCgRuYW1lGAEgASgJEg4KBnByb21wdBgCIAEoCRINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBSJ2CgtBc2tSZXNwb25zZRIMCgR0ZXh0GAEgASgJEiMKBXVzYWdlGAIgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIkCgZldmVudHMYAyADKAsyFC5haHRvLmFnZW50LnYxLkV2ZW50Eg4KBnJ1bl9pZBgEIAEoCSK/AQoFRXZlbnQSDAoEa2luZBgBIAEoCRIMCgR0ZXh0GAIgASgJEiUKBHRvb2wYAyABKAsyFy5haHRvLmFnZW50LnYxLlRvb2xDYWxsEiMKBXVzYWdlGAQgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIoCgR0aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYBiABKAVIAIgBAUIMCgpfZXhpdF9jb2RlIloKCFRvb2xDYWxsEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKaW5wdXRfanNvbhgDIAEoCRIOCgZvdXRwdXQYBCABKAkSEAoIaXNfZXJyb3IYBSABKAgibAoFVXNhZ2USFAoMaW5wdXRfdG9rZW5zGAEgASgDEhUKDW91dHB1dF90b2tlbnMYAiABKAMSFQoNY2FjaGVkX3Rva2VucxgDIAEoAxIQCghjb3N0X3VzZBgEIAEoARINCgV0dXJucxgFIAEoBSLEAwoDUnVuEgoKAmlkGAEgASgJEg0KBWFnZW50GAIgASgJEgwKBHBlZXIYAyABKAkSDQoFc3RhdGUYBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJcXVldWVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgthc3NpZ25lZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2xlYXNlX3VudGlsGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYCyABKAVIAIgBARINCgVlcnJvchgMIAEoCRILCgNzZXEYDSABKAMSDwoHdGFza19pZBgOIAEoCRITCgtiYXNlX2NvbW1pdBgPIAEoCUIMCgpfZXhpdF9jb2RlIpUBCghSdW5FdmVudBIOCgZydW5faWQYASABKAkSCwoDc2VxGAIgASgDEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYBCABKAkSDAoEZnJvbRgFIAEoCRIKCgJ0bxgGIAEoCRIMCgRwZWVyGAcgASgJEgwKBHRleHQYCCABKAkiVwoPTGlzdFJ1bnNSZXF1ZXN0Eg0KBWFnZW50GAEgASgJEg4KBnN0YXRlcxgCIAMoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJNChBMaXN0UnVuc1Jlc3BvbnNlEiAKBHJ1bnMYASADKAsyEi5haHRvLmFnZW50LnYxLlJ1bhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiGwoNR2V0UnVuUmVxdWVzdBIKCgJpZBgBIAEoCSIxCg5HZXRSdW5SZXNwb25zZRIfCgNydW4YASABKAsyEi5haHRvLmFnZW50LnYxLlJ1biJEChRMaXN0UnVuRXZlbnRzUmVxdWVzdBIKCgJpZBgBIAEoCRIRCglhZnRlcl9zZXEYAiABKAMSDQoFbGltaXQYAyABKAUiQAoVTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlEicKBmV2ZW50cxgBIAMoCzIXLmFodG8uYWdlbnQudjEuUnVuRXZlbnQykQUKDEFnZW50U2VydmljZRJoCgpMaXN0QWdlbnRzEiAuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVxdWVzdBohLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1Jlc3BvbnNlIhWQAgGC0+STAgwSCi92MS9hZ2VudHMSYQoDUnVuEhkuYWh0by5hZ2VudC52MS5SdW5SZXF1ZXN0GhouYWh0by5hZ2VudC52MS5SdW5SZXNwb25zZSIhgtPkkwIbOgEqIhYvdjEvYWdlbnRzL3tuYW1lfS9ydW5zMAESXgoDQXNrEhkuYWh0by5hZ2VudC52MS5Bc2tSZXF1ZXN0GhouYWh0by5hZ2VudC52MS5Bc2tSZXNwb25zZSIggtPkkwIaOgEqIhUvdjEvYWdlbnRzL3tuYW1lfS9hc2sSZwoITGlzdFJ1bnMSHi5haHRvLmFnZW50LnYxLkxpc3RSdW5zUmVxdWVzdBofLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXNwb25zZSIakAIBgtPkkwIREg8vdjEvYWdlbnRzL3J1bnMSZgoGR2V0UnVuEhwuYWh0by5hZ2VudC52MS5HZXRSdW5SZXF1ZXN0Gh0uYWh0by5hZ2VudC52MS5HZXRSdW5SZXNwb25zZSIfkAIBgtPkkwIWEhQvdjEvYWdlbnRzL3J1bnMve2lkfRKCAQoNTGlzdFJ1bkV2ZW50cxIjLmFodG8uYWdlbnQudjEuTGlzdFJ1bkV2ZW50c1JlcXVlc3QaJC5haHRvLmFnZW50LnYxLkxpc3RSdW5FdmVudHNSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvYWdlbnRzL3J1bnMve2lkfS9ldmVudHNCOFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hZ2VudC92MTthZ2VudHYxYgZwcm90bzM", [file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiEwoRTGlzdEFnZW50c1JlcXVlc3QiUQoSTGlzdEFnZW50c1Jlc3BvbnNlEiQKBmFnZW50cxgBIAMoCzIULmFodG8uYWdlbnQudjEuQWdlbnQSFQoNZGVmYXVsdF9hZ2VudBgCIAEoCSK/AQoKUnVuUmVxdWVzdBIMCgRuYW1lGAEgASgJEg4KBnByb21wdBgCIAEoCRINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBRIKCgJvbhgHIAEoCRIQCghwcm92aWRlchgIIAEoCRIQCghyZXBvX3VybBgJIAEoCRIOCgZjb21taXQYCiABKAkSFAoMZWdyZXNzX2hvc3RzGAsgAygJIkIKC1J1blJlc3BvbnNlEiMKBWV2ZW50GAEgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudBIOCgZydW5faWQYAiABKAkivwEKCkFza1JlcXVlc3QSDAoEbmFtZRgBIAEoCRIOCgZwcm9tcHQYAiABKAkSDQoFbW9kZWwYAyABKAkSDgoGc3lzdGVtGAQgASgJEgsKA2RpchgFIAEoCRIRCgltYXhfdHVybnMYBiABKAUSCgoCb24YByABKAkSEAoIcHJvdmlkZXIYCCABKAkSEAoIcmVwb191cmwYCSABKAkSDgoGY29tbWl0GAogASgJEhQKDGVncmVzc19ob3N0cxgLIAMoCSJ2CgtBc2tSZXNwb25zZRIMCgR0ZXh0GAEgASgJEiMKBXVzYWdlGAIgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIkCgZldmVudHMYAyADKAsyFC5haHRvLmFnZW50LnYxLkV2ZW50Eg4KBnJ1bl9pZBgEIAEoCSLkAQoFRXZlbnQSDAoEa2luZBgBIAEoCRIMCgR0ZXh0GAIgASgJEiUKBHRvb2wYAyABKAsyFy5haHRvLmFnZW50LnYxLlRvb2xDYWxsEiMKBXVzYWdlGAQgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIoCgR0aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYBiABKAVIAIgBARIjCgVwYXRjaBgHIAEoCzIULmFodG8uYWdlbnQudjEuUGF0Y2hCDAoKX2V4aXRfY29kZSKsAQoFUGF0Y2gSDQoFZmlsZXMYASADKAkSEAoIY29tbWFuZHMYAiADKAkSDQoFaG9zdHMYAyADKAkSEwoLYmFzZV9jb21taXQYBCABKAkSEwoLZGlmZl9zaGEyNTYYBSABKAkSDAoEZGlmZhgGIAEoDBIRCgl0cnVuY2F0ZWQYByABKAgSFQoNcmVmdXNlZF9ob3N0cxgIIAMoCRIRCglsaXN0c19jdXQYCSABKAgigQEKD0Rpc3BhdGNoUmVxdWVzdBImCgNydW4YASABKAsyGS5haHRvLmFnZW50LnYxLlJ1blJlcXVlc3QSLwoLbGVhc2VfdW50aWwYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhUKDWNhbGxlcl9ydW5faWQYAyABKAkiZwoQRGlzcGF0Y2hSZXNwb25zZRIQCghhY2NlcHRlZBgBIAEoCBIOCgZydW5faWQYAiABKAkSDAoEcGVlchgDIAEoCRIjCgVldmVudBgEIAEoCzIULmFodG8uYWdlbnQudjEuRXZlbnQiWgoIVG9vbENhbGwSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRISCgppbnB1dF9qc29uGAMgASgJEg4KBm91dHB1dBgEIAEoCRIQCghpc19lcnJvchgFIAEoCCJsCgVVc2FnZRIUCgxpbnB1dF90b2tlbnMYASABKAMSFQoNb3V0cHV0X3Rva2VucxgCIAEoAxIVCg1jYWNoZWRfdG9rZW5zGAMgASgDEhAKCGNvc3RfdXNkGAQgASgBEg0KBXR1cm5zGAUgASgFIsQDCgNSdW4SCgoCaWQYASABKAkSDQoFYWdlbnQYAiABKAkSDAoEcGVlchgDIAEoCRINCgVzdGF0ZRgEIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglxdWV1ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2Fzc2lnbmVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpzdGFydGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRlZF9hdBgJIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLbGVhc2VfdW50aWwYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKCWV4aXRfY29kZRgLIAEoBUgAiAEBEg0KBWVycm9yGAwgASgJEgsKA3NlcRgNIAEoAxIPCgd0YXNrX2lkGA4gASgJEhMKC2Jhc2VfY29tbWl0GA8gASgJQgwKCl9leGl0X2NvZGUilQEKCFJ1bkV2ZW50Eg4KBnJ1bl9pZBgBIAEoCRILCgNzZXEYAiABKAMSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEa2luZBgEIAEoCRIMCgRmcm9tGAUgASgJEgoKAnRvGAYgASgJEgwKBHBlZXIYByABKAkSDAoEdGV4dBgIIAEoCSJXCg9MaXN0UnVuc1JlcXVlc3QSDQoFYWdlbnQYASABKAkSDgoGc3RhdGVzGAIgAygJEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIk0KEExpc3RSdW5zUmVzcG9uc2USIAoEcnVucxgBIAMoCzISLmFodG8uYWdlbnQudjEuUnVuEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIbCg1HZXRSdW5SZXF1ZXN0EgoKAmlkGAEgASgJIjEKDkdldFJ1blJlc3BvbnNlEh8KA3J1bhgBIAEoCzISLmFodG8uYWdlbnQudjEuUnVuIkQKFExpc3RSdW5FdmVudHNSZXF1ZXN0EgoKAmlkGAEgASgJEhEKCWFmdGVyX3NlcRgCIAEoAxINCgVsaW1pdBgDIAEoBSJAChVMaXN0UnVuRXZlbnRzUmVzcG9uc2USJwoGZXZlbnRzGAEgAygLMhcuYWh0by5hZ2VudC52MS5SdW5FdmVudDKABgoMQWdlbnRTZXJ2aWNlEmgKCkxpc3RBZ2VudHMSIC5haHRvLmFnZW50LnYxLkxpc3RBZ2VudHNSZXF1ZXN0GiEuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVzcG9uc2UiFZACAYLT5JMCDBIKL3YxL2FnZW50cxJhCgNSdW4SGS5haHRvLmFnZW50LnYxLlJ1blJlcXVlc3QaGi5haHRvLmFnZW50LnYxLlJ1blJlc3BvbnNlIiGC0+STAhs6ASoiFi92MS9hZ2VudHMve25hbWV9L3J1bnMwARJeCgNBc2sSGS5haHRvLmFnZW50LnYxLkFza1JlcXVlc3QaGi5haHRvLmFnZW50LnYxLkFza1Jlc3BvbnNlIiCC0+STAho6ASoiFS92MS9hZ2VudHMve25hbWV9L2FzaxJnCghMaXN0UnVucxIeLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXF1ZXN0Gh8uYWh0by5hZ2VudC52MS5MaXN0UnVuc1Jlc3BvbnNlIhqQAgGC0+STAhESDy92MS9hZ2VudHMvcnVucxJmCgZHZXRSdW4SHC5haHRvLmFnZW50LnYxLkdldFJ1blJlcXVlc3QaHS5haHRvLmFnZW50LnYxLkdldFJ1blJlc3BvbnNlIh+QAgGC0+STAhYSFC92MS9hZ2VudHMvcnVucy97aWR9EoIBCg1MaXN0UnVuRXZlbnRzEiMuYWh0by5hZ2VudC52MS5MaXN0UnVuRXZlbnRzUmVxdWVzdBokLmFodG8uYWdlbnQudjEuTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlIiaQAgGC0+STAh0SGy92MS9hZ2VudHMvcnVucy97aWR9L2V2ZW50cxJtCghEaXNwYXRjaBIeLmFodG8uYWdlbnQudjEuRGlzcGF0Y2hSZXF1ZXN0Gh8uYWh0by5hZ2VudC52MS5EaXNwYXRjaFJlc3BvbnNlIh6C0+STAhg6ASoiEy92MS9hZ2VudHMvZGlzcGF0Y2gwAUI4WjZnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2FnZW50L3YxO2FnZW50djFiBnByb3RvMw", [file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Agent is one agent and whether it can run.
@@ -194,6 +199,42 @@ export type RunRequest = Message<"ahto.agent.v1.RunRequest"> & {
    * @generated from field: int32 max_turns = 6;
    */
   maxTurns: number;
+
+  /**
+   * The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+   *
+   * @generated from field: string on = 7;
+   */
+  on: string;
+
+  /**
+   * The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+   * is set.
+   *
+   * @generated from field: string provider = 8;
+   */
+  provider: string;
+
+  /**
+   * With on set: the repository the peer fetches, an https or ssh URL.
+   *
+   * @generated from field: string repo_url = 9;
+   */
+  repoUrl: string;
+
+  /**
+   * With on set: the full commit hash the peer checks out.
+   *
+   * @generated from field: string commit = 10;
+   */
+  commit: string;
+
+  /**
+   * With on set: hosts the sandbox may reach beside the model API. No wildcards.
+   *
+   * @generated from field: repeated string egress_hosts = 11;
+   */
+  egressHosts: string[];
 };
 
 /**
@@ -279,6 +320,42 @@ export type AskRequest = Message<"ahto.agent.v1.AskRequest"> & {
    * @generated from field: int32 max_turns = 6;
    */
   maxTurns: number;
+
+  /**
+   * The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+   *
+   * @generated from field: string on = 7;
+   */
+  on: string;
+
+  /**
+   * The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+   * is set.
+   *
+   * @generated from field: string provider = 8;
+   */
+  provider: string;
+
+  /**
+   * With on set: the repository the peer fetches, an https or ssh URL.
+   *
+   * @generated from field: string repo_url = 9;
+   */
+  repoUrl: string;
+
+  /**
+   * With on set: the full commit hash the peer checks out.
+   *
+   * @generated from field: string commit = 10;
+   */
+  commit: string;
+
+  /**
+   * With on set: hosts the sandbox may reach beside the model API. No wildcards.
+   *
+   * @generated from field: repeated string egress_hosts = 11;
+   */
+  egressHosts: string[];
 };
 
 /**
@@ -378,6 +455,13 @@ export type Event = Message<"ahto.agent.v1.Event"> & {
    * @generated from field: optional int32 exit_code = 6;
    */
   exitCode?: number | undefined;
+
+  /**
+   * What a dispatched run changed, on its patch event.
+   *
+   * @generated from field: ahto.agent.v1.Patch patch = 7;
+   */
+  patch?: Patch | undefined;
 };
 
 /**
@@ -386,6 +470,160 @@ export type Event = Message<"ahto.agent.v1.Event"> & {
  */
 export const EventSchema: GenMessage<Event> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 7);
+
+/**
+ * Patch is what a run in a sandbox changed: the summary its patch event carries.
+ *
+ * @generated from message ahto.agent.v1.Patch
+ */
+export type Patch = Message<"ahto.agent.v1.Patch"> & {
+  /**
+   * The files the run changed, added or removed.
+   *
+   * @generated from field: repeated string files = 1;
+   */
+  files: string[];
+
+  /**
+   * The commands the agent ran.
+   *
+   * @generated from field: repeated string commands = 2;
+   */
+  commands: string[];
+
+  /**
+   * The hosts the sandbox reached through its egress gate.
+   *
+   * @generated from field: repeated string hosts = 3;
+   */
+  hosts: string[];
+
+  /**
+   * The commit the run started from.
+   *
+   * @generated from field: string base_commit = 4;
+   */
+  baseCommit: string;
+
+  /**
+   * The SHA-256 of the diff, in hex.
+   *
+   * @generated from field: string diff_sha256 = 5;
+   */
+  diffSha256: string;
+
+  /**
+   * The diff against base_commit, as git diff --binary writes it; empty when truncated.
+   *
+   * @generated from field: bytes diff = 6;
+   */
+  diff: Uint8Array;
+
+  /**
+   * Whether the diff was too large to send (over 16 MiB); diff_sha256 still names it.
+   *
+   * @generated from field: bool truncated = 7;
+   */
+  truncated: boolean;
+
+  /**
+   * The hosts the sandbox asked its egress gate for and was refused.
+   *
+   * @generated from field: repeated string refused_hosts = 8;
+   */
+  refusedHosts: string[];
+
+  /**
+   * Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
+   * the diff still holds every change.
+   *
+   * @generated from field: bool lists_cut = 9;
+   */
+  listsCut: boolean;
+};
+
+/**
+ * Describes the message ahto.agent.v1.Patch.
+ * Use `create(PatchSchema)` to create a new message.
+ */
+export const PatchSchema: GenMessage<Patch> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 8);
+
+/**
+ * DispatchRequest is the input of Dispatch.
+ *
+ * @generated from message ahto.agent.v1.DispatchRequest
+ */
+export type DispatchRequest = Message<"ahto.agent.v1.DispatchRequest"> & {
+  /**
+   * The run, as the caller's Run took it, with on cleared.
+   *
+   * @generated from field: ahto.agent.v1.RunRequest run = 1;
+   */
+  run?: RunRequest | undefined;
+
+  /**
+   * Until when the caller holds the run; the peer refuses one that has passed.
+   *
+   * @generated from field: google.protobuf.Timestamp lease_until = 2;
+   */
+  leaseUntil?: Timestamp | undefined;
+
+  /**
+   * The run's id in the caller's run table, for the peer's log.
+   *
+   * @generated from field: string caller_run_id = 3;
+   */
+  callerRunId: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.DispatchRequest.
+ * Use `create(DispatchRequestSchema)` to create a new message.
+ */
+export const DispatchRequestSchema: GenMessage<DispatchRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 9);
+
+/**
+ * DispatchResponse is one message of the Dispatch stream. A message with no field set is
+ * a heartbeat.
+ *
+ * @generated from message ahto.agent.v1.DispatchResponse
+ */
+export type DispatchResponse = Message<"ahto.agent.v1.DispatchResponse"> & {
+  /**
+   * On the first message: the peer took the run, with its id in the peer's run table.
+   *
+   * @generated from field: bool accepted = 1;
+   */
+  accepted: boolean;
+
+  /**
+   * @generated from field: string run_id = 2;
+   */
+  runId: string;
+
+  /**
+   * The peer's id.
+   *
+   * @generated from field: string peer = 3;
+   */
+  peer: string;
+
+  /**
+   * The thing the agent just did.
+   *
+   * @generated from field: ahto.agent.v1.Event event = 4;
+   */
+  event?: Event | undefined;
+};
+
+/**
+ * Describes the message ahto.agent.v1.DispatchResponse.
+ * Use `create(DispatchResponseSchema)` to create a new message.
+ */
+export const DispatchResponseSchema: GenMessage<DispatchResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 10);
 
 /**
  * ToolCall is a call an agent made, or its result.
@@ -434,7 +672,7 @@ export type ToolCall = Message<"ahto.agent.v1.ToolCall"> & {
  * Use `create(ToolCallSchema)` to create a new message.
  */
 export const ToolCallSchema: GenMessage<ToolCall> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 8);
+  messageDesc(file_ahto_agent_v1_agent, 11);
 
 /**
  * Usage is what a run has used so far.
@@ -483,7 +721,7 @@ export type Usage = Message<"ahto.agent.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 9);
+  messageDesc(file_ahto_agent_v1_agent, 12);
 
 /**
  * Run is one row of the run table: one agent run, from queued to its end.
@@ -506,7 +744,8 @@ export type Run = Message<"ahto.agent.v1.Run"> & {
   agent: string;
 
   /**
-   * The peer that holds or held it: this server's peer id.
+   * The peer that holds or held it: this server's peer id, or the name of the peer a
+   * dispatched run went to.
    *
    * @generated from field: string peer = 3;
    */
@@ -604,7 +843,7 @@ export type Run = Message<"ahto.agent.v1.Run"> & {
  * Use `create(RunSchema)` to create a new message.
  */
 export const RunSchema: GenMessage<Run> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 10);
+  messageDesc(file_ahto_agent_v1_agent, 13);
 
 /**
  * RunEvent is one entry of a run's log.
@@ -634,7 +873,7 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
   time?: Timestamp | undefined;
 
   /**
-   * state for a change of state; prompt, tool_call, tool_result, usage or answer for
+   * state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
    * what the agent did; late_finish for how a run ended after it was marked lost.
    *
    * @generated from field: string kind = 4;
@@ -675,7 +914,7 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
  * Use `create(RunEventSchema)` to create a new message.
  */
 export const RunEventSchema: GenMessage<RunEvent> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 11);
+  messageDesc(file_ahto_agent_v1_agent, 14);
 
 /**
  * ListRunsRequest is the input of ListRuns.
@@ -717,7 +956,7 @@ export type ListRunsRequest = Message<"ahto.agent.v1.ListRunsRequest"> & {
  * Use `create(ListRunsRequestSchema)` to create a new message.
  */
 export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 12);
+  messageDesc(file_ahto_agent_v1_agent, 15);
 
 /**
  * ListRunsResponse is the output of ListRuns.
@@ -745,7 +984,7 @@ export type ListRunsResponse = Message<"ahto.agent.v1.ListRunsResponse"> & {
  * Use `create(ListRunsResponseSchema)` to create a new message.
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 13);
+  messageDesc(file_ahto_agent_v1_agent, 16);
 
 /**
  * GetRunRequest is the input of GetRun.
@@ -766,7 +1005,7 @@ export type GetRunRequest = Message<"ahto.agent.v1.GetRunRequest"> & {
  * Use `create(GetRunRequestSchema)` to create a new message.
  */
 export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 14);
+  messageDesc(file_ahto_agent_v1_agent, 17);
 
 /**
  * GetRunResponse is the output of GetRun.
@@ -787,7 +1026,7 @@ export type GetRunResponse = Message<"ahto.agent.v1.GetRunResponse"> & {
  * Use `create(GetRunResponseSchema)` to create a new message.
  */
 export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 15);
+  messageDesc(file_ahto_agent_v1_agent, 18);
 
 /**
  * ListRunEventsRequest is the input of ListRunEvents.
@@ -822,7 +1061,7 @@ export type ListRunEventsRequest = Message<"ahto.agent.v1.ListRunEventsRequest">
  * Use `create(ListRunEventsRequestSchema)` to create a new message.
  */
 export const ListRunEventsRequestSchema: GenMessage<ListRunEventsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 16);
+  messageDesc(file_ahto_agent_v1_agent, 19);
 
 /**
  * ListRunEventsResponse is the output of ListRunEvents.
@@ -843,7 +1082,7 @@ export type ListRunEventsResponse = Message<"ahto.agent.v1.ListRunEventsResponse
  * Use `create(ListRunEventsResponseSchema)` to create a new message.
  */
 export const ListRunEventsResponseSchema: GenMessage<ListRunEventsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_agent_v1_agent, 17);
+  messageDesc(file_ahto_agent_v1_agent, 20);
 
 /**
  * AgentService lists the agents and runs them.
@@ -869,7 +1108,11 @@ export const AgentService: GenService<{
    * take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
    * empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
    * unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
-   * PERMISSION_DENIED on a public gateway or one that accepts remote clients.
+   * PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
+   * signed-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit
+   * instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
+   * here follows it, and ends lost when the peer stops answering. The peer's refusals
+   * come back with their status.
    *
    * @generated from rpc ahto.agent.v1.AgentService.Run
    */
@@ -925,6 +1168,25 @@ export const AgentService: GenService<{
     methodKind: "unary";
     input: typeof ListRunEventsRequestSchema;
     output: typeof ListRunEventsResponseSchema;
+  },
+  /**
+   * Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
+   * at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
+   * a new sandbox of the provider with egress to the model API and egress_hosts only,
+   * and streams accepted, the events, a patch event and done; an empty message is a
+   * heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
+   * this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
+   * is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
+   * provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+   * that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
+   * egress host.
+   *
+   * @generated from rpc ahto.agent.v1.AgentService.Dispatch
+   */
+  dispatch: {
+    methodKind: "server_streaming";
+    input: typeof DispatchRequestSchema;
+    output: typeof DispatchResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_agent_v1_agent, 0);

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,39 +16,19 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/cgroup2"
 	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker/fctest"
 )
 
 // TestLive boots real microVMs. It runs only with AHTO_FIRECRACKER_LIVE=1, as root, on a
 // Linux host with KVM, and AHTO_FIRECRACKER_IMAGE naming the directory that
-// `mise run sandbox:image` wrote. Files there that are not root's are copied into a
-// root-owned directory under /var/tmp first, and everything the test makes is removed again.
+// `mise run sandbox:image` wrote (fctest.Stage). Everything the test makes is removed again.
 // It needs the network for its egress checks.
 func TestLive(t *testing.T) {
-	if os.Getenv("AHTO_FIRECRACKER_LIVE") != "1" {
-		t.Skip("set AHTO_FIRECRACKER_LIVE=1 to boot real microVMs")
-	}
-	if os.Geteuid() != 0 {
-		t.Fatal("the live test runs as root")
-	}
-	img := os.Getenv("AHTO_FIRECRACKER_IMAGE")
-	if img == "" {
-		t.Fatal("AHTO_FIRECRACKER_IMAGE names the directory with vmlinux, rootfs.ext4, firecracker and jailer")
-	}
-	// Short, since socket paths live under it, and not under /tmp, which is often a nodev
-	// tmpfs.
-	stage, err := os.MkdirTemp("/var/tmp", "fc-live-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(stage) })
-	files := map[string]string{}
-	for name, mode := range map[string]os.FileMode{"vmlinux": 0o644, "rootfs.ext4": 0o644, "firecracker": 0o755, "jailer": 0o755} {
-		files[name] = trustedCopy(t, filepath.Join(img, name), filepath.Join(stage, name), mode)
-	}
+	img := fctest.Stage(t)
 	const parent = "ahto-sandbox-live"
 	cfg := Config{
-		Jailer: files["jailer"], Firecracker: files["firecracker"], Kernel: files["vmlinux"], Rootfs: files["rootfs.ext4"],
-		BaseDir: filepath.Join(stage, "jails"), ParentCgroup: parent,
+		Jailer: img.Jailer, Firecracker: img.Firecracker, Kernel: img.Kernel, Rootfs: img.Rootfs,
+		BaseDir: filepath.Join(img.Dir, "jails"), ParentCgroup: parent,
 	}
 	p, err := New(cfg)
 	if err != nil {
@@ -89,7 +68,7 @@ func TestLive(t *testing.T) {
 	run := func(argv ...string) (int, string, string) {
 		t.Helper()
 		var out, errb bytes.Buffer
-		code, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Env: env, Dir: "/work", UID: GuestUser, GID: GuestUser,
+		code, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Env: env, Dir: "/work", UID: sandbox.GuestUser, GID: sandbox.GuestUser,
 			Timeout: time.Minute}, func(e sandbox.Event) {
 			switch e.Type {
 			case sandbox.EventStdout:
@@ -119,7 +98,7 @@ func TestLive(t *testing.T) {
 		if out := want0("node", "--version"); !strings.HasPrefix(out, "v24.") {
 			t.Errorf("node: %q", out)
 		}
-		if out := want0("id", "-u"); out != strconv.Itoa(GuestUser) {
+		if out := want0("id", "-u"); out != strconv.Itoa(sandbox.GuestUser) {
 			t.Errorf("uid %q", out)
 		}
 	})
@@ -155,7 +134,7 @@ func TestLive(t *testing.T) {
 		got := strings.Split(want0("env", "-0"), "\x00")
 		got = slices.DeleteFunc(got, func(s string) bool { return s == "" })
 		want := sandbox.WithEnv(env, "HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy,
-			"http_proxy="+v.proxy, "NO_PROXY=", "no_proxy=")
+			"http_proxy="+v.proxy, "NO_PROXY="+noProxy, "no_proxy="+noProxy)
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
@@ -292,29 +271,4 @@ func TestLive(t *testing.T) {
 			}
 		}
 	})
-}
-
-// trustedCopy returns src when the provider would accept it, else a root-owned copy at
-// dst with mode.
-func trustedCopy(t *testing.T, src, dst string, mode os.FileMode) string {
-	t.Helper()
-	if real, err := trustedPath(src, false); err == nil {
-		return real
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		t.Fatal(err)
-	}
-	if err := out.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return dst
 }
