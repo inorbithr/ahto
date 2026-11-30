@@ -340,6 +340,14 @@ the same host boots in 200 ms at the median (185 to 234 ms over 5 boots), and al
 the guest's command user not becoming root among them. Nothing was left
 behind: no jail folders and no cgroups.
 
+Again on 2026-11-30, after the security fixes and with main merged in (454567e), 4 runs of
+each: the stub's first event 0.72 to 0.83 s, done 0.83 to 0.92 s; claude with
+`--setting-sources user` still reaches `api.anthropic.com` and fails with "Invalid API key",
+first event 2.0 to 2.1 s, done 2.15 to 2.26 s. `TestLive` boots in 206 ms at the median
+(202 to 220 ms over 5 boots). Nothing was left behind. `TestWaitEmpty` in
+`src/internal/cgroup2` fails on this host on main as well: its writer truncates
+`cgroup.events` while `WaitEmpty` reads it. This change does not touch that package.
+
 Found live: node's `fetch` does not use `HTTPS_PROXY`, so the stub checks the refusal with
 `git ls-remote`, which does. Claude itself does use the proxy, as the reached host shows.
 
