@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"os"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/words"
@@ -100,6 +101,11 @@ func (c *Client) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sa
 	for seq := uint64(1); ; seq++ {
 		ev, err := next(r, seq)
 		if err != nil {
+			// The connection's deadline is the context's, and either timer may fire first.
+			// A read that hit it waits for the context, so the error names the cause.
+			if _, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) {
+				<-ctx.Done()
+			}
 			if ctx.Err() != nil {
 				return 0, context.Cause(ctx)
 			}

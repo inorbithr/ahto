@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -171,6 +172,29 @@ func TestClientExecEndsAtTimeoutPlusGrace(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("exec waited on a silent agent past its timeout")
+	}
+}
+
+// timedOut is a connection whose deadline has fired: every read fails as a read past the
+// deadline does.
+type timedOut struct{ net.Conn }
+
+func (timedOut) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
+
+// The connection's deadline and the context's timer end at the same time, and on some
+// systems the connection wins. The exec error still names the timeout, not the read.
+func TestClientExecNamesTheTimeoutWhenTheConnectionEndsFirst(t *testing.T) {
+	c := fake(t, func(g net.Conn, _ Request) { _, _ = io.Copy(io.Discard, g) })
+	dial := c.Dial
+	c.Dial = func(ctx context.Context) (net.Conn, error) {
+		conn, err := dial(ctx)
+		return timedOut{conn}, err
+	}
+	c.Grace = 50 * time.Millisecond
+	_, err := c.Exec(context.Background(), sandbox.ExecRequest{Argv: []string{"x"}, Env: []string{}, Timeout: 50 * time.Millisecond},
+		func(sandbox.Event) {})
+	if err == nil || !strings.Contains(err.Error(), "no exit") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

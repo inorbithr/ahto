@@ -371,3 +371,34 @@ and `words.Clip`.
 pass. Boot from jailer start to the agent's hello p50 209.4 ms (min 207.3 ms, max
 220.7 ms, 5 boots), against 207.8 ms before the fixes; Stop 111 ms. With the locked npm
 set in the image: pass, boot p50 210.2 ms, `claude --version` answers.
+
+## Exec timeout on macOS (2026-11-30)
+
+### Asked
+
+After the security review fixes merged, `TestClientExecEndsAtTimeoutPlusGrace` failed on
+macOS with `read pipe: i/o timeout`, while it passed in CI on Linux. Find the cause and
+make the test pass on both systems without weakening what it proves.
+
+### Found
+
+The cause was in the client, not in the test. `open` gives the connection the context's
+deadline, so Exec has two timers that fire at the same instant. On Linux the context's
+timer usually wins, and Exec returns the cause, `no exit from the agent`. On macOS the
+connection's read often fails first; the context is not yet done at that moment, so Exec
+returned the raw read error. It failed about one run in three on macOS.
+
+### Decided and built
+
+When a read fails with `os.ErrDeadlineExceeded` and the context has a deadline, Exec waits
+for the context to end and then returns its cause. The wait is bounded: the connection's
+deadline is the context's, so the context is done at that instant. A read error without a
+deadline is returned as before. The other calls do not map the context's cause, so they are
+unchanged.
+
+### Proof
+
+`TestClientExecNamesTheTimeoutWhenTheConnectionEndsFirst` makes the connection fail first on
+every run: it failed before the fix (`err = i/o timeout`) and passes after. On macOS,
+`TestClientExecEndsAtTimeoutPlusGrace` passed 200 runs in a row and every `TestClientExec`
+test passed 300 runs; the sandbox packages pass with `-race`.
