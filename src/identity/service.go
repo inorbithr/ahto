@@ -280,7 +280,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		cur.proved.Store(now.Unix())
 	}
 	return &identityv1.VerifySignInResponse{
-		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+		Session: s.sessionPB(cur, true), Person: s.personPB(g.Person),
 	}, nil
 }
 
@@ -391,7 +391,7 @@ func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySi
 		return nil, err
 	}
 	return &identityv1.VerifySignInResponse{
-		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+		Session: s.sessionPB(cur, true), Person: s.personPB(g.Person),
 	}, nil
 }
 
