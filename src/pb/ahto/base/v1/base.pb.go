@@ -175,14 +175,17 @@ type GetInfoResponse struct {
 	GoVersion string `protobuf:"bytes,3,opt,name=go_version,json=goVersion,proto3" json:"go_version,omitempty"`
 	// The operating system and the architecture it runs on, as Go names them:
 	// "darwin" and "arm64".
-	Os   string `protobuf:"bytes,4,opt,name=os,proto3" json:"os,omitempty"`
+	Os string `protobuf:"bytes,4,opt,name=os,proto3" json:"os,omitempty"`
+	// The CPU architecture, as Go names it, such as arm64.
 	Arch string `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
 	// When the gateway process started, RFC 3339 in UTC.
 	StartedAt string `protobuf:"bytes,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// The commit and the commit time the binary was built from, when the build stamped
 	// them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
 	// leave them out, and the version then carries the commit.
-	Commit    string `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
+	Commit string `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
+	// The time of the commit the binary was built from, as RFC 3339; empty when the build
+	// did not stamp it.
 	BuildTime string `protobuf:"bytes,8,opt,name=build_time,json=buildTime,proto3" json:"build_time,omitempty"`
 	// The address the gateway listens on, host:port (protocol.listen). Empty in public
 	// mode, where it is an address inside the server, not one a visitor can use.

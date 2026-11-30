@@ -60,7 +60,7 @@ const (
 type TaskServiceClient interface {
 	// Lists tasks in tree order (a parent before its children, siblings by rank). With
 	// parent_id, the subtree under that task to depth levels; without it, every task.
-	// The filters combine with AND. Paged (ADR 0004).
+	// The filters combine with AND. Paged with page_size and page_token.
 	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
 	// Gets one task with the path from its root, its children counts, the rollup of its
 	// subtree (done of total, hours, latest due date) and its links both ways. Pass its
@@ -68,7 +68,7 @@ type TaskServiceClient interface {
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
 	// Gets a subtree as a flat list in tree order, each node with its depth and the
 	// rollup of everything under it. Without id, every project and what is under it.
-	// Paged (ADR 0004).
+	// Paged with page_size and page_token.
 	GetTree(ctx context.Context, in *GetTreeRequest, opts ...grpc.CallOption) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
@@ -100,10 +100,10 @@ type TaskServiceClient interface {
 	RemoveTask(ctx context.Context, in *RemoveTaskRequest, opts ...grpc.CallOption) (*RemoveTaskResponse, error)
 	// Lists the ops of a task (or of its subtree, or of every task), newest first: who
 	// changed what and when, the comments, and the force_reason of each forced write.
-	// Paged (ADR 0004).
+	// Paged with page_size and page_token.
 	ListHistory(ctx context.Context, in *ListHistoryRequest, opts ...grpc.CallOption) (*ListHistoryResponse, error)
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
-	// due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+	// due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
 	ListNext(ctx context.Context, in *ListNextRequest, opts ...grpc.CallOption) (*ListNextResponse, error)
 	// Plans the open tasks of root_id and its subtree into days from start_on, at
 	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the
@@ -112,14 +112,14 @@ type TaskServiceClient interface {
 	// out) and, on the first page, what cannot fit: tasks the plan ends after their due
 	// day, tasks already overdue, tasks whose dependencies loop and tasks past the
 	// horizon. A task without hours takes none and is counted in unestimated. Every day
-	// counts as a work day. Paged by day (ADR 0004).
+	// counts as a work day. Paged by day with page_size and page_token.
 	PlanTasks(ctx context.Context, in *PlanTasksRequest, opts ...grpc.CallOption) (*PlanTasksResponse, error)
 	// Gets the longest chain of open tasks under root_id by hours: each task in it waits
 	// for the one before (it depends on it, or it is its parent). The first task is the
-	// one to start first. Paged (ADR 0004).
+	// one to start first. Paged with page_size and page_token.
 	GetChain(ctx context.Context, in *GetChainRequest, opts ...grpc.CallOption) (*GetChainResponse, error)
 	// Lists what is late: open tasks past their due day, and tasks the plan (as
-	// PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+	// PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
 	ListLate(ctx context.Context, in *ListLateRequest, opts ...grpc.CallOption) (*ListLateResponse, error)
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.
@@ -349,7 +349,7 @@ func (c *taskServiceClient) Import(ctx context.Context, in *ImportRequest, opts 
 type TaskServiceServer interface {
 	// Lists tasks in tree order (a parent before its children, siblings by rank). With
 	// parent_id, the subtree under that task to depth levels; without it, every task.
-	// The filters combine with AND. Paged (ADR 0004).
+	// The filters combine with AND. Paged with page_size and page_token.
 	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
 	// Gets one task with the path from its root, its children counts, the rollup of its
 	// subtree (done of total, hours, latest due date) and its links both ways. Pass its
@@ -357,7 +357,7 @@ type TaskServiceServer interface {
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
 	// Gets a subtree as a flat list in tree order, each node with its depth and the
 	// rollup of everything under it. Without id, every project and what is under it.
-	// Paged (ADR 0004).
+	// Paged with page_size and page_token.
 	GetTree(context.Context, *GetTreeRequest) (*GetTreeResponse, error)
 	// Adds a task. Without parent_id it is a new project. It goes last among its
 	// siblings unless before_id or after_id names a sibling to stand next to. The state
@@ -389,10 +389,10 @@ type TaskServiceServer interface {
 	RemoveTask(context.Context, *RemoveTaskRequest) (*RemoveTaskResponse, error)
 	// Lists the ops of a task (or of its subtree, or of every task), newest first: who
 	// changed what and when, the comments, and the force_reason of each forced write.
-	// Paged (ADR 0004).
+	// Paged with page_size and page_token.
 	ListHistory(context.Context, *ListHistoryRequest) (*ListHistoryResponse, error)
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
-	// due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+	// due first (tasks without a due date last), then by rank. Paged with page_size and page_token.
 	ListNext(context.Context, *ListNextRequest) (*ListNextResponse, error)
 	// Plans the open tasks of root_id and its subtree into days from start_on, at
 	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the
@@ -401,14 +401,14 @@ type TaskServiceServer interface {
 	// out) and, on the first page, what cannot fit: tasks the plan ends after their due
 	// day, tasks already overdue, tasks whose dependencies loop and tasks past the
 	// horizon. A task without hours takes none and is counted in unestimated. Every day
-	// counts as a work day. Paged by day (ADR 0004).
+	// counts as a work day. Paged by day with page_size and page_token.
 	PlanTasks(context.Context, *PlanTasksRequest) (*PlanTasksResponse, error)
 	// Gets the longest chain of open tasks under root_id by hours: each task in it waits
 	// for the one before (it depends on it, or it is its parent). The first task is the
-	// one to start first. Paged (ADR 0004).
+	// one to start first. Paged with page_size and page_token.
 	GetChain(context.Context, *GetChainRequest) (*GetChainResponse, error)
 	// Lists what is late: open tasks past their due day, and tasks the plan (as
-	// PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+	// PlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token.
 	ListLate(context.Context, *ListLateRequest) (*ListLateResponse, error)
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.

@@ -1156,15 +1156,19 @@ type SyncJob struct {
 	// The URL or folder crawled, without credentials.
 	Input string `protobuf:"bytes,4,opt,name=input,proto3" json:"input,omitempty"`
 	// The repository id and name; empty for an add until its crawl starts.
-	Repo     string `protobuf:"bytes,5,opt,name=repo,proto3" json:"repo,omitempty"`
+	Repo string `protobuf:"bytes,5,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository's display name.
 	RepoName string `protobuf:"bytes,6,opt,name=repo_name,json=repoName,proto3" json:"repo_name,omitempty"`
 	// "queued", "running", "done" or "failed".
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
 	// While running: "waiting" (for the lake's write lock), "crawling", "deriving" or
 	// "parsing".
-	Stage      string                 `protobuf:"bytes,8,opt,name=stage,proto3" json:"stage,omitempty"`
-	QueueTime  *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=queue_time,json=queueTime,proto3" json:"queue_time,omitempty"`
-	StartTime  *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	Stage string `protobuf:"bytes,8,opt,name=stage,proto3" json:"stage,omitempty"`
+	// When the job was queued.
+	QueueTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=queue_time,json=queueTime,proto3" json:"queue_time,omitempty"`
+	// When it started running; unset while queued.
+	StartTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	// When it ended; unset while it runs.
 	FinishTime *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=finish_time,json=finishTime,proto3" json:"finish_time,omitempty"`
 	// Why the job failed.
 	Error string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
@@ -1311,10 +1315,12 @@ type SyncStep struct {
 	// derive or parse (after it).
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// done of total; total is 0 when not known (git's fetch, the listing).
-	Done  int64 `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	Done int64 `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
+	// How many there are in all; 0 when not known.
 	Total int64 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
 	// What is happening in words: the refs selected, git's progress line, the counts.
-	Detail        string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// When the step started.
 	StartTime     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1387,18 +1393,27 @@ func (x *SyncStep) GetStartTime() *timestamppb.Timestamp {
 
 // SyncResult is what the crawl of a done job wrote.
 type SyncResult struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	RunId      string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
-	SnapshotId string                 `protobuf:"bytes,2,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id of the sync run.
+	RunId string `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// The id of the snapshot the run wrote.
+	SnapshotId string `protobuf:"bytes,2,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
 	// "published", or "unchanged" when the remote had nothing new.
-	Status          string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	RefsSelected    int32  `protobuf:"varint,4,opt,name=refs_selected,json=refsSelected,proto3" json:"refs_selected,omitempty"`
-	NewCommits      int64  `protobuf:"varint,5,opt,name=new_commits,json=newCommits,proto3" json:"new_commits,omitempty"`
-	NewTrees        int64  `protobuf:"varint,6,opt,name=new_trees,json=newTrees,proto3" json:"new_trees,omitempty"`
-	NewBlobs        int64  `protobuf:"varint,7,opt,name=new_blobs,json=newBlobs,proto3" json:"new_blobs,omitempty"`
-	NewTags         int64  `protobuf:"varint,8,opt,name=new_tags,json=newTags,proto3" json:"new_tags,omitempty"`
-	NewChanges      int64  `protobuf:"varint,9,opt,name=new_changes,json=newChanges,proto3" json:"new_changes,omitempty"`
-	NewFileVersions int64  `protobuf:"varint,10,opt,name=new_file_versions,json=newFileVersions,proto3" json:"new_file_versions,omitempty"`
+	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// How many refs (branches and tags) the run read.
+	RefsSelected int32 `protobuf:"varint,4,opt,name=refs_selected,json=refsSelected,proto3" json:"refs_selected,omitempty"`
+	// Commits this run added to the lake.
+	NewCommits int64 `protobuf:"varint,5,opt,name=new_commits,json=newCommits,proto3" json:"new_commits,omitempty"`
+	// Trees this run added.
+	NewTrees int64 `protobuf:"varint,6,opt,name=new_trees,json=newTrees,proto3" json:"new_trees,omitempty"`
+	// Blobs this run added.
+	NewBlobs int64 `protobuf:"varint,7,opt,name=new_blobs,json=newBlobs,proto3" json:"new_blobs,omitempty"`
+	// Tags this run added.
+	NewTags int64 `protobuf:"varint,8,opt,name=new_tags,json=newTags,proto3" json:"new_tags,omitempty"`
+	// File changes this run added.
+	NewChanges int64 `protobuf:"varint,9,opt,name=new_changes,json=newChanges,proto3" json:"new_changes,omitempty"`
+	// File versions this run added.
+	NewFileVersions int64 `protobuf:"varint,10,opt,name=new_file_versions,json=newFileVersions,proto3" json:"new_file_versions,omitempty"`
 	// A note the crawl logged, such as a selection that matched no ref.
 	Warning       string `protobuf:"bytes,11,opt,name=warning,proto3" json:"warning,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1518,7 +1533,7 @@ type ListRepositoriesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Words that must all appear in the name, ignoring case.
 	Query string `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
-	// At most this many, 0 to 1000; 0 means up to 1000 (ADR 0004).
+	// How many to return: 0 means 1000, at most 1000 (more is INVALID_ARGUMENT).
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
@@ -1627,7 +1642,8 @@ type ListRepositoriesResponse struct {
 	// How many repositories match query and state, over every page.
 	TotalSize int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	// How many repositories match query in each state, whatever state asks.
-	OkCount             int64 `protobuf:"varint,4,opt,name=ok_count,json=okCount,proto3" json:"ok_count,omitempty"`
+	OkCount int64 `protobuf:"varint,4,opt,name=ok_count,json=okCount,proto3" json:"ok_count,omitempty"`
+	// Repositories with no snapshot yet or whose last sync failed, over the whole match.
 	NeedsAttentionCount int64 `protobuf:"varint,5,opt,name=needs_attention_count,json=needsAttentionCount,proto3" json:"needs_attention_count,omitempty"`
 	// The sums over every repository that matches query and state, when totals is asked.
 	Totals        *LakeTotals `protobuf:"bytes,6,opt,name=totals,proto3" json:"totals,omitempty"`
@@ -1718,10 +1734,12 @@ type LakeTotals struct {
 	People int64 `protobuf:"varint,2,opt,name=people,proto3" json:"people,omitempty"`
 	// The files and their bytes at each head, added up.
 	Files int64 `protobuf:"varint,3,opt,name=files,proto3" json:"files,omitempty"`
+	// The size of all files at their repositories' heads, in bytes.
 	Bytes int64 `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// The author time of the earliest and of the latest change in any of them.
 	FirstChangeTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first_change_time,json=firstChangeTime,proto3" json:"first_change_time,omitempty"`
-	LastChangeTime  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_change_time,json=lastChangeTime,proto3" json:"last_change_time,omitempty"`
+	// The author time of the newest change.
+	LastChangeTime *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_change_time,json=lastChangeTime,proto3" json:"last_change_time,omitempty"`
 	// How many repositories the sums cover.
 	Repositories  int64 `protobuf:"varint,7,opt,name=repositories,proto3" json:"repositories,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1821,14 +1839,17 @@ type RepositoryStats struct {
 	Changes int64 `protobuf:"varint,4,opt,name=changes,proto3" json:"changes,omitempty"`
 	// How many people authored them, one per name, and the names of the three with the
 	// most commits. Never an email.
-	People    int64    `protobuf:"varint,5,opt,name=people,proto3" json:"people,omitempty"`
+	People int64 `protobuf:"varint,5,opt,name=people,proto3" json:"people,omitempty"`
+	// The people with the most commits, most first.
 	TopPeople []string `protobuf:"bytes,6,rep,name=top_people,json=topPeople,proto3" json:"top_people,omitempty"`
 	// The files at the head and the sum of their sizes.
 	Files int64 `protobuf:"varint,7,opt,name=files,proto3" json:"files,omitempty"`
+	// The size of the files at the head, in bytes.
 	Bytes int64 `protobuf:"varint,8,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// The author time and author name of the head commit.
-	LastChangeTime   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_change_time,json=lastChangeTime,proto3" json:"last_change_time,omitempty"`
-	LastChangeAuthor string                 `protobuf:"bytes,10,opt,name=last_change_author,json=lastChangeAuthor,proto3" json:"last_change_author,omitempty"`
+	LastChangeTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_change_time,json=lastChangeTime,proto3" json:"last_change_time,omitempty"`
+	// The author of the newest change.
+	LastChangeAuthor string `protobuf:"bytes,10,opt,name=last_change_author,json=lastChangeAuthor,proto3" json:"last_change_author,omitempty"`
 	// The error of the last sync job when it failed; empty otherwise.
 	LastError     string `protobuf:"bytes,11,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1962,8 +1983,9 @@ type Repository struct {
 	SyncIntervalSeconds int64 `protobuf:"varint,7,opt,name=sync_interval_seconds,json=syncIntervalSeconds,proto3" json:"sync_interval_seconds,omitempty"`
 	// When the last crawl of the repository finished, and its status ("published" or
 	// "unchanged").
-	LastSyncTime   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_sync_time,json=lastSyncTime,proto3" json:"last_sync_time,omitempty"`
-	LastSyncStatus string                 `protobuf:"bytes,9,opt,name=last_sync_status,json=lastSyncStatus,proto3" json:"last_sync_status,omitempty"`
+	LastSyncTime *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=last_sync_time,json=lastSyncTime,proto3" json:"last_sync_time,omitempty"`
+	// How the last sync ended, such as ok or failed.
+	LastSyncStatus string `protobuf:"bytes,9,opt,name=last_sync_status,json=lastSyncStatus,proto3" json:"last_sync_status,omitempty"`
 	// When the schedule syncs it next; unset without a schedule. A time in the past means
 	// the sync is due and starts within the next half minute.
 	NextSyncTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next_sync_time,json=nextSyncTime,proto3" json:"next_sync_time,omitempty"`
@@ -2325,7 +2347,8 @@ type GetTreeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The commit and the directory listed.
 	Commit string `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
-	Path   string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// The directory read, from the repository root; empty for the root.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// The id of the directory's tree.
 	Tree string `protobuf:"bytes,3,opt,name=tree,proto3" json:"tree,omitempty"`
 	// The entries in Git's order.
@@ -2397,6 +2420,7 @@ type TreeEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name in the directory and the full path.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The full path from the repository root.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// tree, file, exec, symlink or gitlink.
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -2413,9 +2437,12 @@ type TreeEntry struct {
 	// The language of the file, such as "Go". Empty when unknown.
 	Language string `protobuf:"bytes,9,opt,name=language,proto3" json:"language,omitempty"`
 	// Whether the path is vendored, generated, a test or documentation.
-	Vendored      bool `protobuf:"varint,10,opt,name=vendored,proto3" json:"vendored,omitempty"`
-	Generated     bool `protobuf:"varint,11,opt,name=generated,proto3" json:"generated,omitempty"`
-	Test          bool `protobuf:"varint,12,opt,name=test,proto3" json:"test,omitempty"`
+	Vendored bool `protobuf:"varint,10,opt,name=vendored,proto3" json:"vendored,omitempty"`
+	// Whether the file is generated.
+	Generated bool `protobuf:"varint,11,opt,name=generated,proto3" json:"generated,omitempty"`
+	// Whether the file is a test.
+	Test bool `protobuf:"varint,12,opt,name=test,proto3" json:"test,omitempty"`
+	// Whether the file is documentation.
 	Documentation bool `protobuf:"varint,13,opt,name=documentation,proto3" json:"documentation,omitempty"`
 	// Where a symlink points.
 	SymlinkTarget string `protobuf:"bytes,14,opt,name=symlink_target,json=symlinkTarget,proto3" json:"symlink_target,omitempty"`
@@ -2424,6 +2451,7 @@ type TreeEntry struct {
 	// How many first-parent commits up to the request's commit changed the entry, and
 	// how many distinct authors made them.
 	Commits int64 `protobuf:"varint,16,opt,name=commits,proto3" json:"commits,omitempty"`
+	// How many distinct authors made those commits.
 	Authors int64 `protobuf:"varint,17,opt,name=authors,proto3" json:"authors,omitempty"`
 	// The part the file plays in the repository: code, test, docs, config, build, ci,
 	// deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
@@ -2867,8 +2895,9 @@ func (x *GetFileRequest) GetEndLine() int32 {
 type GetFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The commit and the file's tree entry with its history.
-	Commit string     `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
-	Entry  *TreeEntry `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	Commit string `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
+	// The file's entry, as GetTree lists it.
+	Entry *TreeEntry `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	// The authors who changed the file most along the first-parent history, at most 10.
 	Owners []*Owner `protobuf:"bytes,3,rep,name=owners,proto3" json:"owners,omitempty"`
 	// The files changed most often in the same commits, at most 10.
@@ -2996,13 +3025,15 @@ type Owner struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The author's name and email. The email is empty in public mode, where no address
 	// leaves the server.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The author's email; empty in public mode.
 	Email string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
 	// The number of first-parent commits by the author that changed the file.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
 	// The author times of the first and the last of those commits.
 	FirstTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=first_time,json=firstTime,proto3" json:"first_time,omitempty"`
-	LastTime  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	// The author time of the author's latest commit that changed the file.
+	LastTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
 	// The author's account on the forge, when known.
 	Profile *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Where name came from when it is not the name the commits carry. A client shows a
@@ -3215,16 +3246,20 @@ type GetSyntaxResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The commit, the path and the blob it names.
 	Commit string `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
-	Path   string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Blob   string `protobuf:"bytes,3,opt,name=blob,proto3" json:"blob,omitempty"`
+	// The file, from the repository root.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// The blob id the path names at the commit.
+	Blob string `protobuf:"bytes,3,opt,name=blob,proto3" json:"blob,omitempty"`
 	// The language, Go, and the parser with ahto's extraction version, such as
 	// go/parser go1.27.4 v1.
 	Language string `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`
-	Parser   string `protobuf:"bytes,5,opt,name=parser,proto3" json:"parser,omitempty"`
+	// The parser and the version of ahto's extraction, such as go/parser go1.27.4 v1.
+	Parser string `protobuf:"bytes,5,opt,name=parser,proto3" json:"parser,omitempty"`
 	// ok, or syntax_error with the first error in error: the tree is then what go/parser
 	// recovered.
 	Status string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
-	Error  string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	// The first syntax error; empty when status is ok.
+	Error string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	// Whether the tree came from the syntax_nodes table; false when it was parsed for this
 	// call. Only stored and parser can differ between two answers to the same request,
 	// after `ahto parse` stores the blob: the nodes are the same.
@@ -3340,7 +3375,8 @@ type SyntaxNode struct {
 	Depth int32 `protobuf:"varint,3,opt,name=depth,proto3" json:"depth,omitempty"`
 	// The node's bytes in the blob: start inclusive, end exclusive.
 	Start int32 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
-	End   int32 `protobuf:"varint,5,opt,name=end,proto3" json:"end,omitempty"`
+	// The end of the node's bytes in the blob, exclusive.
+	End int32 `protobuf:"varint,5,opt,name=end,proto3" json:"end,omitempty"`
 	// Ident: the name; BasicLit: the literal as written; the operator or keyword of a
 	// BinaryExpr, UnaryExpr, AssignStmt, IncDecStmt, BranchStmt or GenDecl; else empty.
 	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
@@ -3700,17 +3736,21 @@ func (x *StreamHistoryRequest) GetPaths() bool {
 
 // HistoryCommit is a commit of StreamHistory with how much it changed.
 type HistoryCommit struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Commit *CommitSummary         `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The commit.
+	Commit *CommitSummary `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
 	// The files the commit changed against its first parent, and how many of them it
 	// added and deleted. A root commit counts against the empty tree.
 	Changed int64 `protobuf:"varint,2,opt,name=changed,proto3" json:"changed,omitempty"`
-	Added   int64 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	// Files the commit added.
+	Added int64 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	// Files the commit deleted.
 	Deleted int64 `protobuf:"varint,4,opt,name=deleted,proto3" json:"deleted,omitempty"`
 	// With paths in the request: the paths the commit changed against its first parent
 	// under the request's path, sorted, at most 1000. paths_cut says there were more.
-	Paths         []string `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
-	PathsCut      bool     `protobuf:"varint,6,opt,name=paths_cut,json=pathsCut,proto3" json:"paths_cut,omitempty"`
+	Paths []string `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
+	// Whether the commit changed more paths than paths lists.
+	PathsCut      bool `protobuf:"varint,6,opt,name=paths_cut,json=pathsCut,proto3" json:"paths_cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3957,18 +3997,21 @@ func (x *StreamTimeLapseRequest) GetFromCommit() string {
 // TimeLapseChange is one path a bucket changed, with its net status over the bucket.
 type TimeLapseChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The full path from the repository root.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// A when the path is new in the bucket, D when the bucket ends with it deleted, else the
 	// last change: M or T (a change of kind, such as a file to a symlink). A path added and
 	// deleted in the same bucket is left out.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	// The size in bytes and the lines at the end of the bucket; unset when deleted, for a
 	// gitlink, or when the lake does not describe the blob.
-	Size  *int64 `protobuf:"varint,3,opt,name=size,proto3,oneof" json:"size,omitempty"`
+	Size *int64 `protobuf:"varint,3,opt,name=size,proto3,oneof" json:"size,omitempty"`
+	// The number of lines of a text blob.
 	Lines *int64 `protobuf:"varint,4,opt,name=lines,proto3,oneof" json:"lines,omitempty"`
 	// The language and the role at the end of the bucket, as in ListFileStats. A deleted
 	// path has no language; its role comes from its path.
-	Language      string `protobuf:"bytes,5,opt,name=language,proto3" json:"language,omitempty"`
+	Language string `protobuf:"bytes,5,opt,name=language,proto3" json:"language,omitempty"`
+	// The part the file plays, as in FileStat.
 	Role          string `protobuf:"bytes,6,opt,name=role,proto3" json:"role,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4057,13 +4100,15 @@ type StreamTimeLapseResponse struct {
 	// How many commits changed the path in the bucket, and how many distinct authors (by
 	// email) made them.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
+	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,4,opt,name=authors,proto3" json:"authors,omitempty"`
 	// The changes of this part, by path.
 	Changes []*TimeLapseChange `protobuf:"bytes,5,rep,name=changes,proto3" json:"changes,omitempty"`
 	// Set on the last part of a frame.
 	FrameEnd bool `protobuf:"varint,6,opt,name=frame_end,json=frameEnd,proto3" json:"frame_end,omitempty"`
 	// The frame's place, from 1 to frames, and how many frames there are.
-	Frame  int64 `protobuf:"varint,7,opt,name=frame,proto3" json:"frame,omitempty"`
+	Frame int64 `protobuf:"varint,7,opt,name=frame,proto3" json:"frame,omitempty"`
+	// How many frames there are in all.
 	Frames int64 `protobuf:"varint,8,opt,name=frames,proto3" json:"frames,omitempty"`
 	// Set on the last message.
 	Done          bool `protobuf:"varint,9,opt,name=done,proto3" json:"done,omitempty"`
@@ -4260,11 +4305,13 @@ func (x *StreamActivityRequest) GetUntil() *timestamppb.Timestamp {
 // StreamActivityResponse is the activity of one path of StreamActivity.
 type StreamActivityResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The path this message is about.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// The buckets with at least one commit, oldest first, as GetActivity answers.
 	Buckets []*ActivityBucket `protobuf:"bytes,2,rep,name=buckets,proto3" json:"buckets,omitempty"`
 	// The paths sent so far, this one included, and how many were asked.
-	Sent  int64 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	Sent int64 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	// How many paths were asked.
 	Total int64 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
 	// Set on the last message.
 	Done          bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
@@ -4414,11 +4461,13 @@ func (x *StreamUpkeepRequest) GetAsOf() *timestamppb.Timestamp {
 // StreamUpkeepResponse is the upkeep of one path of StreamUpkeep.
 type StreamUpkeepResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The path this message is about.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// What GetUpkeep answers for the path.
 	Upkeep *GetUpkeepResponse `protobuf:"bytes,2,opt,name=upkeep,proto3" json:"upkeep,omitempty"`
 	// The paths sent so far, this one included, and how many were asked.
-	Sent  int64 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	Sent int64 `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	// How many paths were asked.
 	Total int64 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
 	// Set on the last message.
 	Done          bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
@@ -4551,11 +4600,13 @@ type GetCommitResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The commit id and its tree id.
 	Commit string `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
-	Tree   string `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
+	// The id of the commit's tree.
+	Tree string `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
 	// The parent ids, first parent first.
 	Parents []string `protobuf:"bytes,3,rep,name=parents,proto3" json:"parents,omitempty"`
 	// Who wrote the change and who committed it.
-	Author    *Signature `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
+	Author *Signature `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
+	// Who committed it; the same as the author unless the commit says otherwise.
 	Committer *Signature `protobuf:"bytes,5,opt,name=committer,proto3" json:"committer,omitempty"`
 	// The whole message.
 	Message string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
@@ -4649,7 +4700,8 @@ type Signature struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name and email. The email is empty in public mode, where no address leaves the
 	// server.
-	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The email; empty in public mode, where no address leaves the server.
 	Email string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
 	// When.
 	Time *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
@@ -4726,13 +4778,17 @@ type FileChange struct {
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// The mode and blob id before and after. Empty for the side that does not exist.
 	OldMode string `protobuf:"bytes,3,opt,name=old_mode,json=oldMode,proto3" json:"old_mode,omitempty"`
+	// The Git mode after the change.
 	NewMode string `protobuf:"bytes,4,opt,name=new_mode,json=newMode,proto3" json:"new_mode,omitempty"`
-	OldOid  string `protobuf:"bytes,5,opt,name=old_oid,json=oldOid,proto3" json:"old_oid,omitempty"`
-	NewOid  string `protobuf:"bytes,6,opt,name=new_oid,json=newOid,proto3" json:"new_oid,omitempty"`
+	// The blob id before the change; empty for an added file.
+	OldOid string `protobuf:"bytes,5,opt,name=old_oid,json=oldOid,proto3" json:"old_oid,omitempty"`
+	// The blob id after the change; empty for a deleted file.
+	NewOid string `protobuf:"bytes,6,opt,name=new_oid,json=newOid,proto3" json:"new_oid,omitempty"`
 	// The lines the change adds and deletes, as `git diff-tree --numstat` counts them on the
 	// repository's mirror against the first parent. Unset when they were not counted (no
 	// mirror, or git failed) and for a binary file.
 	Additions *int32 `protobuf:"varint,7,opt,name=additions,proto3,oneof" json:"additions,omitempty"`
+	// Lines deleted; unset for a binary file or when the line counts are not known.
 	Deletions *int32 `protobuf:"varint,8,opt,name=deletions,proto3,oneof" json:"deletions,omitempty"`
 	// Whether git counts the file as binary: no line counts then.
 	Binary        bool `protobuf:"varint,9,opt,name=binary,proto3" json:"binary,omitempty"`
@@ -4938,15 +4994,18 @@ func (x *GetReviewResponse) GetReview() *Review {
 type Review struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "github_pr" or "gerrit_change".
-	Kind   string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Number int64  `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The pull request or change number on the forge.
+	Number int64 `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"`
 	// The review's page on its forge.
-	Url   string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	Url string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	// The review's title.
 	Title string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	// "open", "merged", "closed" or "abandoned".
 	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	// The author's name or login.
-	Author    string      `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	Author string `protobuf:"bytes,6,opt,name=author,proto3" json:"author,omitempty"`
+	// Who reviewed it, with their verdicts.
 	Reviewers []*Reviewer `protobuf:"bytes,7,rep,name=reviewers,proto3" json:"reviewers,omitempty"`
 	// The conversation, oldest first: the description, comments and review summaries.
 	Messages []*ReviewMessage `protobuf:"bytes,8,rep,name=messages,proto3" json:"messages,omitempty"`
@@ -5061,7 +5120,8 @@ func (x *Review) GetFetched() *timestamppb.Timestamp {
 // Reviewer is one verdict on a review.
 type Reviewer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The reviewer's name or login.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// GitHub: "approved", "changes_requested" or "commented", the latest of the person.
 	// Gerrit: one label vote, such as "Code-Review+2".
 	Verdict       string `protobuf:"bytes,2,opt,name=verdict,proto3" json:"verdict,omitempty"`
@@ -5115,10 +5175,13 @@ func (x *Reviewer) GetVerdict() string {
 
 // ReviewMessage is one entry of a review's conversation.
 type ReviewMessage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Author        string                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
-	Time          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
-	Body          string                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The author's name or login.
+	Author string `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
+	// When it was written.
+	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
+	// The text.
+	Body          string `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5176,14 +5239,18 @@ func (x *ReviewMessage) GetBody() string {
 
 // ReviewComment is an inline comment on a line of a file.
 type ReviewComment struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Author string                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
-	Time   *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
-	Path   string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The author's name or login.
+	Author string `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"`
+	// When it was written.
+	Time *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
+	// The file the comment is on.
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	// The line, 0 for a comment on the whole file.
 	Line int32 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
 	// "old" (the parent's side) or "new".
-	Side          string `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
+	Side string `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
+	// The text.
 	Body          string `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5756,6 +5823,7 @@ type ActivityBucket struct {
 	// How many commits changed the path in the bucket, and how many distinct authors
 	// (by email) made them.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
+	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,3,opt,name=authors,proto3" json:"authors,omitempty"`
 	// The newest commit of the bucket: the first ListHistory gives for the bucket's window,
 	// so a client opens the bucket without reading its history.
@@ -6048,6 +6116,7 @@ type GetFileSummaryResponse struct {
 	Files int64 `protobuf:"varint,1,opt,name=files,proto3" json:"files,omitempty"`
 	// The sum of their sizes and of their lines, where the lake knows them.
 	Bytes int64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// The number of lines of the file.
 	Lines int64 `protobuf:"varint,3,opt,name=lines,proto3" json:"lines,omitempty"`
 	// How many folders hold them under the path, the path itself left out.
 	Folders int64 `protobuf:"varint,4,opt,name=folders,proto3" json:"folders,omitempty"`
@@ -6131,17 +6200,20 @@ type FileStat struct {
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The blob's size in bytes and its lines when it is text; unset when the lake does not
 	// describe the blob, and for a gitlink.
-	Size  *int64 `protobuf:"varint,3,opt,name=size,proto3,oneof" json:"size,omitempty"`
+	Size *int64 `protobuf:"varint,3,opt,name=size,proto3,oneof" json:"size,omitempty"`
+	// The number of lines of a text blob.
 	Lines *int64 `protobuf:"varint,4,opt,name=lines,proto3,oneof" json:"lines,omitempty"`
 	// The go-enry language; empty when none.
 	Language string `protobuf:"bytes,5,opt,name=language,proto3" json:"language,omitempty"`
 	// The first-parent commits up to the commit that changed the path, and their distinct
 	// authors; 0 when its changes are out of the lake.
 	Commits int64 `protobuf:"varint,6,opt,name=commits,proto3" json:"commits,omitempty"`
+	// How many distinct authors made those commits.
 	Authors int64 `protobuf:"varint,7,opt,name=authors,proto3" json:"authors,omitempty"`
 	// The last of those commits and its author time; unset when commits is 0.
-	LastCommit string                 `protobuf:"bytes,8,opt,name=last_commit,json=lastCommit,proto3" json:"last_commit,omitempty"`
-	LastTime   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	LastCommit string `protobuf:"bytes,8,opt,name=last_commit,json=lastCommit,proto3" json:"last_commit,omitempty"`
+	// The author time of last_commit.
+	LastTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
 	// The part the file plays in the repository: code, test, docs, config, build, ci,
 	// deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
 	// the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
@@ -6839,7 +6911,8 @@ func (x *SearchResponse) GetGroups() []*SearchGroup {
 // SearchGroup is the hits of one kind.
 type SearchGroup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Kind  SearchKind             `protobuf:"varint,1,opt,name=kind,proto3,enum=ahto.source.v1.SearchKind" json:"kind,omitempty"`
+	// What the hits are: files, symbols, commits, people or code.
+	Kind SearchKind `protobuf:"varint,1,opt,name=kind,proto3,enum=ahto.source.v1.SearchKind" json:"kind,omitempty"`
 	// How many hits there are in all. When more is true it is a lower bound: the search
 	// stopped counting.
 	Total int64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
@@ -7052,22 +7125,27 @@ type isSearchHit_Hit interface {
 }
 
 type SearchHit_File struct {
+	// Set when the hit is a file.
 	File *FileHit `protobuf:"bytes,3,opt,name=file,proto3,oneof"`
 }
 
 type SearchHit_Symbol struct {
+	// Set when the hit is a symbol.
 	Symbol *SymbolHit `protobuf:"bytes,4,opt,name=symbol,proto3,oneof"`
 }
 
 type SearchHit_CommitHit struct {
+	// Set when the hit is a commit.
 	CommitHit *CommitHit `protobuf:"bytes,5,opt,name=commit_hit,json=commitHit,proto3,oneof"`
 }
 
 type SearchHit_Person struct {
+	// Set when the hit is a person.
 	Person *PersonHit `protobuf:"bytes,6,opt,name=person,proto3,oneof"`
 }
 
 type SearchHit_Code struct {
+	// Set when the hit is a line of code.
 	Code *CodeHit `protobuf:"bytes,7,opt,name=code,proto3,oneof"`
 }
 
@@ -7147,8 +7225,9 @@ type SymbolHit struct {
 	// The receiver type of a method, the type of a field; empty otherwise.
 	Container string `protobuf:"bytes,3,opt,name=container,proto3" json:"container,omitempty"`
 	// The file it is declared in, and the line of its declaration, from 1.
-	Path      string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	StartLine int32  `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
+	Path string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	// The line where the symbol starts, from 1.
+	StartLine int32 `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
 	// The parameters and results of a function or method, as written.
 	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -7233,8 +7312,10 @@ type CommitHit struct {
 	// The full commit id.
 	Oid string `protobuf:"bytes,1,opt,name=oid,proto3" json:"oid,omitempty"`
 	// The first line of the message.
-	Subject       string                 `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
-	AuthorName    string                 `protobuf:"bytes,3,opt,name=author_name,json=authorName,proto3" json:"author_name,omitempty"`
+	Subject string `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
+	// The author's name.
+	AuthorName string `protobuf:"bytes,3,opt,name=author_name,json=authorName,proto3" json:"author_name,omitempty"`
+	// When the author made the commit.
 	AuthorTime    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=author_time,json=authorTime,proto3" json:"author_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7301,7 +7382,8 @@ func (x *CommitHit) GetAuthorTime() *timestamppb.Timestamp {
 // PersonHit is an author Search found, by name. It never carries an email.
 type PersonHit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The person's name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// How many first-parent commits of the default branch they authored.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
 	// The author time of the last of them.
@@ -7375,11 +7457,13 @@ type CodeHit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The file, and the line, from 1.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Line int32  `protobuf:"varint,2,opt,name=line,proto3" json:"line,omitempty"`
+	// The line, from 1.
+	Line int32 `protobuf:"varint,2,opt,name=line,proto3" json:"line,omitempty"`
 	// The line, without its line ending. A line longer than 400 characters is cut to the
 	// 400 around the first match, and cut says so.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	Cut  bool   `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
+	// Whether text was cut to 400 characters.
+	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
 	// Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
 	// in order.
 	Ranges        []*TextRange `protobuf:"bytes,5,rep,name=ranges,proto3" json:"ranges,omitempty"`
@@ -7454,9 +7538,11 @@ func (x *CodeHit) GetRanges() []*TextRange {
 
 // TextRange is a span of a text: from start, end excluded.
 type TextRange struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Start         int32                  `protobuf:"varint,1,opt,name=start,proto3" json:"start,omitempty"`
-	End           int32                  `protobuf:"varint,2,opt,name=end,proto3" json:"end,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The first code point of the match.
+	Start int32 `protobuf:"varint,1,opt,name=start,proto3" json:"start,omitempty"`
+	// The code point after the last one of the match.
+	End           int32 `protobuf:"varint,2,opt,name=end,proto3" json:"end,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7786,8 +7872,10 @@ func (x *SchemaTable) GetColumns() []*SchemaColumn {
 type SchemaColumn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name, the SQL type (VARCHAR, BIGINT, TIMESTAMP and so on) and what it holds.
-	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Type          string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The SQL type, such as VARCHAR, BIGINT or TIMESTAMP.
+	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	// What the column holds.
 	Description   string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8329,7 +8417,8 @@ type BlameCommit struct {
 	// The author's name and email. The email is empty in public mode, where no address
 	// leaves the server.
 	Author string `protobuf:"bytes,2,opt,name=author,proto3" json:"author,omitempty"`
-	Email  string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
+	// The author's email; empty in public mode.
+	Email string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
 	// When the author made it.
 	AuthorTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=author_time,json=authorTime,proto3" json:"author_time,omitempty"`
 	// The first line of the message.
@@ -8339,7 +8428,8 @@ type BlameCommit struct {
 	Boundary bool `protobuf:"varint,6,opt,name=boundary,proto3" json:"boundary,omitempty"`
 	// The parent the lines came from and their path there; empty for a commit that added
 	// the lines.
-	Previous     string `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
+	Previous string `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
+	// The path in the previous commit.
 	PreviousPath string `protobuf:"bytes,8,opt,name=previous_path,json=previousPath,proto3" json:"previous_path,omitempty"`
 	// The author's account on the forge, when known.
 	Profile       *Profile `protobuf:"bytes,9,opt,name=profile,proto3" json:"profile,omitempty"`

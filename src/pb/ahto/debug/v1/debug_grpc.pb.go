@@ -49,23 +49,33 @@ const (
 // DebugService reads the traces, logs and crashes running services sent, mapped to the
 // code in the lake.
 type DebugServiceClient interface {
-	// The services that sent anything, with the builds they ran, their counts, and whether
-	// the OTLP listener is on.
+	// Lists the services that sent traces, logs or crashes, with the builds they ran, their
+	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+	// how many days the store keeps what it got.
 	ListTargets(ctx context.Context, in *ListTargetsRequest, opts ...grpc.CallOption) (*ListTargetsResponse, error)
-	// Traces, newest first: their root span, duration, span count and first error. Paged.
+	// Finds traces, newest first, each with its root span, duration, span count and first
+	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
 	FindTraces(ctx context.Context, in *FindTracesRequest, opts ...grpc.CallOption) (*FindTracesResponse, error)
-	// One trace: every span with its attributes, events and code, and the logs that carry
-	// its trace id.
+	// Returns one trace: every span with its attributes, events and code, and the logs that
+	// carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+	// NOT_FOUND when the store no longer has it.
 	GetTrace(ctx context.Context, in *GetTraceRequest, opts ...grpc.CallOption) (*GetTraceResponse, error)
-	// Log records, newest first. Paged.
+	// Lists log records, newest first, or in time order when trace_id is set. All filters
+	// are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+	// on. INVALID_ARGUMENT for a min_severity that is not a severity name.
 	ListLogs(ctx context.Context, in *ListLogsRequest, opts ...grpc.CallOption) (*ListLogsResponse, error)
-	// Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-	// answers the crash group it joined.
+	// Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+	// stderr, and returns the crash group it joined (a new group, or one with a higher
+	// count). Pass service, version and text. Writes to the debug store only; it runs
+	// nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
 	ReportCrash(ctx context.Context, in *ReportCrashRequest, opts ...grpc.CallOption) (*ReportCrashResponse, error)
-	// Crash groups (one per crashing stack and build), newest first. Paged.
+	// Lists crash groups (one per crashing stack and build), newest first. Filter by
+	// service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
 	ListCrashes(ctx context.Context, in *ListCrashesRequest, opts ...grpc.CallOption) (*ListCrashesResponse, error)
-	// One crash group: the panic, the crashing goroutine, and every goroutine of its last
-	// crash grouped by state and stack.
+	// Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+	// its last crash grouped by state and stack. Pass the id from ListCrashes or
+	// ReportCrash; NOT_FOUND when the store no longer has it.
 	GetCrash(ctx context.Context, in *GetCrashRequest, opts ...grpc.CallOption) (*GetCrashResponse, error)
 }
 
@@ -154,23 +164,33 @@ func (c *debugServiceClient) GetCrash(ctx context.Context, in *GetCrashRequest, 
 // DebugService reads the traces, logs and crashes running services sent, mapped to the
 // code in the lake.
 type DebugServiceServer interface {
-	// The services that sent anything, with the builds they ran, their counts, and whether
-	// the OTLP listener is on.
+	// Lists the services that sent traces, logs or crashes, with the builds they ran, their
+	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+	// how many days the store keeps what it got.
 	ListTargets(context.Context, *ListTargetsRequest) (*ListTargetsResponse, error)
-	// Traces, newest first: their root span, duration, span count and first error. Paged.
+	// Finds traces, newest first, each with its root span, duration, span count and first
+	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
 	FindTraces(context.Context, *FindTracesRequest) (*FindTracesResponse, error)
-	// One trace: every span with its attributes, events and code, and the logs that carry
-	// its trace id.
+	// Returns one trace: every span with its attributes, events and code, and the logs that
+	// carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+	// NOT_FOUND when the store no longer has it.
 	GetTrace(context.Context, *GetTraceRequest) (*GetTraceResponse, error)
-	// Log records, newest first. Paged.
+	// Lists log records, newest first, or in time order when trace_id is set. All filters
+	// are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+	// on. INVALID_ARGUMENT for a min_severity that is not a severity name.
 	ListLogs(context.Context, *ListLogsRequest) (*ListLogsResponse, error)
-	// Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-	// answers the crash group it joined.
+	// Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+	// stderr, and returns the crash group it joined (a new group, or one with a higher
+	// count). Pass service, version and text. Writes to the debug store only; it runs
+	// nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
 	ReportCrash(context.Context, *ReportCrashRequest) (*ReportCrashResponse, error)
-	// Crash groups (one per crashing stack and build), newest first. Paged.
+	// Lists crash groups (one per crashing stack and build), newest first. Filter by
+	// service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
 	ListCrashes(context.Context, *ListCrashesRequest) (*ListCrashesResponse, error)
-	// One crash group: the panic, the crashing goroutine, and every goroutine of its last
-	// crash grouped by state and stack.
+	// Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+	// its last crash grouped by state and stack. Pass the id from ListCrashes or
+	// ReportCrash; NOT_FOUND when the store no longer has it.
 	GetCrash(context.Context, *GetCrashRequest) (*GetCrashResponse, error)
 	mustEmbedUnimplementedDebugServiceServer()
 }
