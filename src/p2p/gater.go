@@ -18,7 +18,8 @@ type Policy struct {
 	enabled   map[peer.ID]string // peer list entries that are on, with their names
 	disabled  map[peer.ID]string // peer list entries that are off
 	bootstrap map[peer.ID]bool
-	log       *Log // the membership log of a members network, else nil
+	log       *Log   // the membership log of a members network, else nil
+	v2        *LogV2 // the v2 membership log the node follows, else nil
 }
 
 // NewPolicy builds the policy of network n for the node self, with the network's
@@ -64,17 +65,25 @@ func (p *Policy) member(id peer.ID) bool {
 	return ok && m.Live(time.Now())
 }
 
-// Allowed reports whether peer id may connect. The peer list disables it: no. On a
-// network with a membership log, the log alone decides (a peers entry only says where
-// to dial): a live member, yes; a revoked or expired one, no; a name the log does not
-// hold, yes only for a pinned bootstrap peer. Without a log the peer list is the allow
-// list: enabled, yes; a pinned bootstrap peer, yes; anyone else, no.
+// Allowed reports whether peer id may connect. The peer list disables it: no. A v2
+// membership log that names id decides next: a live admission, yes; a revoked or expired
+// one, no, even for a pinned bootstrap peer. On a network with a v1 membership log, that
+// log decides (a peers entry only says where to dial): a live member, yes; a revoked or
+// expired one, no; a name the log does not hold, yes only for a pinned bootstrap peer.
+// Without a log the peer list is the allow list: enabled, yes; a pinned bootstrap peer,
+// yes; anyone else, no. A v2 log this build cannot read decides nothing here, so the node
+// stays reachable for its upgrade; its Authorize still refuses every call.
 func (p *Policy) Allowed(id peer.ID) bool {
 	if id == p.self {
 		return true
 	}
 	if _, off := p.disabled[id]; off {
 		return false
+	}
+	if p.v2 != nil {
+		if live, named := p.v2.Snapshot().Admits(id); named {
+			return live
+		}
 	}
 	if p.log != nil {
 		if m, ok := p.log.Member(id); ok {

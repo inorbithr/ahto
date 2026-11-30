@@ -42,7 +42,8 @@ under PRD 0001: members networks have key-based identity only.
   `ahto/members/v1\n` plus a JSON re-marshal. Actions: genesis, admit, revoke, delegate,
   undelegate. Roles `member`, `bootstrap`, `relay`, `client` are transport labels.
 - `src/p2p/sync.go`: the log syncs over `/ahto/<id>/members/1.0.0`.
-- `src/p2p/gater.go`: `Policy.Allowed` checks only that a peer is live. On this base an
+- `src/p2p/gater.go`: `Policy.Allowed` checks only that a peer is live (superseded: the gater
+  now follows the v2 log, see "Built: the transport gater follows the v2 log"). On this base an
   enabled `peers:` entry still lets a peer in before the log is read; the unify branch
   (`p2p-unify`, not merged into this base) makes the log alone decide. Chunk b depends on
   it (c7000be).
@@ -2497,6 +2498,36 @@ to. Log keys can be ML-DSA-65. It is three commits on `raft-i`, each with its te
   FIDO Metadata Service status. An admin removes a root to stop its passkeys.
 - **One allocation per ML-DSA verify.** Removing it needs a parse into memory the caller
   owns, which `crypto/mldsa` does not offer.
+
+## Built: the transport gater follows the v2 log (2026-11-30)
+
+Before this, the connection gater read only the v1 log, the `peers:` list and the bootstrap
+pins. A peer the v2 log revoked could still open a libp2p connection until the v1 log said the
+same, and an open connection stayed up until the next enforce tick. The gater now follows the
+v2 log. One commit on `gater-v2`, with its tests.
+
+- **The v2 log decides the peers it names.** `Policy.Allowed` asks the current v2 snapshot
+  first, through `Snapshot.Admits(id) (live, named bool)`. A peer the log names is decided by
+  the log alone, even against a v1 admit or a bootstrap pin. A peer it does not name, and a
+  log blocked on a newer reader version, fall back to the v1 log, the enabled `peers:` entries
+  and the bootstrap pins, in that order. Self is always allowed and a disabled entry never.
+- **A revoke closes open connections at once.** `LogV2.OnChange` registers one hook, and
+  every snapshot publish (append, load, restore) calls it. `Node.Follow(log)` puts the log in
+  the node's policy and hooks a non-blocking kick into the enforce loop, so a revoke closes
+  the peer's connections without waiting for `EnforceEvery`.
+- **Wiring.** `cli/identity.go` calls `nd.Follow(log)` where an authority member opens its
+  v2 log. `SetPeers` keeps the v2 log in the policy it rebuilds.
+- **Tests.**
+  - `TestPolicyFollowsV2`: a v2 revoke beats a live v1 admit and a bootstrap pin; without the
+    v2 log the v1 admit decides; a peer the v2 log does not name falls back; a missing and a
+    blocked snapshot name nobody.
+  - `TestFollowRevokeCloses`: a server that follows the v2 log lets in a peer the log admits;
+    after the revoke the connection closes within a tenth of `EnforceEvery`, and the redial is
+    refused. With the publish hook removed the test fails ("a revoked peer stayed connected"),
+    so it proves the hook, not the tick.
+
+This supersedes the note under "What exists" that `Policy.Allowed` checks only that a peer is
+live in the v1 log.
 
 ## Risks
 

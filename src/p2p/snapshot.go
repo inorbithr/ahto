@@ -254,6 +254,17 @@ func (s *Snapshot) live(g Grant, ok bool) bool {
 	return ok && !s.blocked && g.Live && (g.Expires == 0 || time.Now().Unix() < g.Expires)
 }
 
+// Admits says whether the log lets peer id connect, and whether it decides at all: named is
+// false when there is no snapshot, the log needs a newer reader, or it does not name id,
+// and the older rules then decide. It takes no lock and allocates nothing.
+func (s *Snapshot) Admits(id peer.ID) (live, named bool) {
+	if s == nil || s.blocked {
+		return false, false
+	}
+	g, ok := s.peers.get(id)
+	return s.live(g, ok), ok
+}
+
 // allows is the one rule: a live, unexpired grant holding every role the method needs. A
 // method the table does not name needs nothing and is denied.
 func (s *Snapshot) allows(g Grant, ok bool, method string) bool {
@@ -942,6 +953,7 @@ type LogV2 struct {
 	head    [32]byte
 	st      state
 	snap    atomic.Pointer[Snapshot]
+	changed atomic.Pointer[func()]
 }
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
@@ -956,6 +968,24 @@ func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 
 // Snapshot is the current authorization snapshot, nil while the log is empty.
 func (l *LogV2) Snapshot() *Snapshot { return l.snap.Load() }
+
+// OnChange makes f run after every new snapshot is published, replacing the f before; nil
+// removes it. f runs with the log locked, so it must not block or call the log.
+func (l *LogV2) OnChange(f func()) {
+	if f == nil {
+		l.changed.Store(nil)
+		return
+	}
+	l.changed.Store(&f)
+}
+
+// publish makes s the current snapshot and tells the OnChange hook.
+func (l *LogV2) publish(s *Snapshot) {
+	l.snap.Store(s)
+	if f := l.changed.Load(); f != nil {
+		(*f)()
+	}
+}
 
 // Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
 func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
@@ -1037,7 +1067,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
-	l.snap.Store(l.st.snapshot(l.methods))
+	l.publish(l.st.snapshot(l.methods))
 	return true, nil
 }
 
@@ -1149,7 +1179,7 @@ func (l *LogV2) load(b []byte) error {
 		}
 	}
 	if len(raws) > 0 {
-		l.snap.Store(l.st.snapshot(l.methods))
+		l.publish(l.st.snapshot(l.methods))
 	}
 	return nil
 }
@@ -1182,6 +1212,6 @@ func (l *LogV2) Restore(b []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.raws, l.head, l.st = n.raws, n.head, n.st
-	l.snap.Store(n.snap.Load())
+	l.publish(n.snap.Load())
 	return nil
 }
