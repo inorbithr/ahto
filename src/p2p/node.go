@@ -67,8 +67,9 @@ type Node struct {
 	closed bool
 	ticks  bool // expire runs; under lifeMu
 
-	dialing atomic.Bool // a dialMembers run is going
-	redial  atomic.Bool // the log changed during that run, so it runs once more
+	dialing atomic.Bool         // a dialMembers run is going
+	redial  atomic.Bool         // the log changed during that run, so it runs once more
+	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
 }
 
 // Status is what a node knows about itself.
