@@ -63,8 +63,9 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 | `advisory_sources` | feed of the last sync: when, how many records, and ok, unchanged or failed |
 
 The functions `known_exploited_fixes` and `security_fix_commits` join them with the history:
-the commits that fix a KEV CVE, and the commits whose message says they fix a flaw
-(`ahto function call security_fix_commits`). The security service of the gateway serves the
+the commits that fix a KEV CVE, and the commits that fix a flaw
+(`ahto function call security_fix_commits`). A commit counts when an advisory names it as its fix,
+or when its message names a CVE or GHSA id; the `found_by` column says which. The security service of the gateway serves the
 same answers to the web app and to agents. The design is in
 [the security service design document](../atlas/rfc/0009-security-service-and-function-catalogue.md).
 
