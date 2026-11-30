@@ -29,7 +29,8 @@ var (
 	// ErrDoesNotApply is a patch git cannot apply to the base or to the working tree.
 	ErrDoesNotApply = errors.New("workspace: the patch does not apply")
 	// ErrUnsafe is a patch that would write outside the repository, into .git, a
-	// submodule, or a symbolic link that leads out.
+	// submodule, or a symbolic link that leads out, or would add, change, delete or
+	// rename a .gitattributes, .gitmodules or .lfsconfig file.
 	ErrUnsafe = errors.New("workspace: the patch is unsafe")
 )
 

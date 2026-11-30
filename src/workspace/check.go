@@ -28,8 +28,9 @@ type entry struct {
 }
 
 // check compares the tree the patch made with base and refuses, with ErrUnsafe, a
-// changed path that is absolute, has an empty, . or .. part, or a .git part in any
-// spelling a file system takes for it; a path that becomes anything but a file, an
+// changed path that is absolute, has an empty, . or .. part, a .git part, or a
+// .gitattributes, .gitmodules or .lfsconfig part, each in any spelling a file system
+// takes for it; a path that becomes anything but a file, an
 // executable or a symbolic link (a submodule); and a symbolic link that leads out of
 // the repository or into .git, followed through every other link in the tree. A link
 // base already had that led out is the user's own and is let be, unless the patch
@@ -126,7 +127,8 @@ func (w *Workspace) targets(ctx context.Context, r repo, tree map[string]entry) 
 	return out, err
 }
 
-// checkPath refuses a path that is not a plain relative path inside the repository.
+// checkPath refuses a path that is not a plain relative path inside the repository,
+// and a path that is or passes through a file git or Git LFS reads settings from.
 func checkPath(p string) error {
 	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
 		return fmt.Errorf("%w: path %q is not relative to the repository", ErrUnsafe, p)
@@ -138,14 +140,68 @@ func checkPath(p string) error {
 		if isDotGit(part) {
 			return fmt.Errorf("%w: path %q is in .git", ErrUnsafe, p)
 		}
+		if name, ok := settingsFile(part); ok {
+			return fmt.Errorf("%w: path %q is %s, which sets how git or Git LFS treat the working tree", ErrUnsafe, p, name)
+		}
 	}
 	return nil
 }
 
+// ntfsName is part as Windows reads it: up to a colon, which names a stream of the
+// file, and without trailing dots and spaces.
+func ntfsName(part string) string {
+	if i := strings.IndexByte(part, ':'); i >= 0 {
+		part = part[:i]
+	}
+	return strings.TrimRight(part, ". ")
+}
+
 // isDotGit reports whether a file system may take part for .git: any case, trailing
-// dots and spaces (Windows), and the short name git~1.
+// dots and spaces or a stream (Windows), and the short name git~1.
 func isDotGit(part string) bool {
-	return strings.EqualFold(strings.TrimRight(part, ". "), ".git") || strings.EqualFold(part, "git~1")
+	n := ntfsName(part)
+	return strings.EqualFold(n, ".git") || strings.EqualFold(n, "git~1")
+}
+
+// settingsFiles are the files in a working tree that change how git and Git LFS treat
+// it: .gitattributes routes files to the filter and diff drivers the user configured,
+// which run when the tree is checked out; .gitmodules says where submodules come from;
+// .lfsconfig says where LFS objects come from. hashed is the start of the hashed short
+// name Windows gives the file, as git's own checks spell it (is_ntfs_dotgitattributes
+// and is_ntfs_dotgitmodules in git's path.c).
+var settingsFiles = []struct{ name, hashed string }{
+	{".gitattributes", "gi7d29"},
+	{".gitmodules", "gi7eba"},
+	{".lfsconfig", ""},
+}
+
+// settingsFile reports which of settingsFiles a file system may take part for: any
+// case, trailing dots and spaces or a stream (Windows), the short name of the first six
+// letters with ~1 to ~4, and the hashed short name.
+func settingsFile(part string) (string, bool) {
+	n := strings.ToLower(ntfsName(part))
+	for _, f := range settingsFiles {
+		short := len(n) == 8 && n[:6] == f.name[1:7] && n[6] == '~' && n[7] >= '1' && n[7] <= '4'
+		if n == f.name || short || (f.hashed != "" && isHashedShort(n, f.hashed)) {
+			return f.name, true
+		}
+	}
+	return "", false
+}
+
+// isHashedShort reports whether n, in lower case, is a hashed short name that starts
+// like prefix: eight characters, a start of prefix, ~, a digit 1 to 9, then digits.
+func isHashedShort(n, prefix string) bool {
+	i := strings.IndexByte(n, '~')
+	if len(n) != 8 || i < 0 || i > 6 || n[:i] != prefix[:i] || n[i+1] < '1' || n[i+1] > '9' {
+		return false
+	}
+	for _, c := range n[i+2:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // links holds the symbolic links of a tree, target by path, as the tree spells the

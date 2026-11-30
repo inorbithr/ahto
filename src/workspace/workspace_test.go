@@ -393,6 +393,9 @@ func TestApplyRefuses(t *testing.T) {
 		{".GIT hook", func(*testing.T, *Workspace, string, string, git.OID) []byte {
 			return hostile(".GIT/hooks/post-checkout", "100755", "#!/bin/sh")
 		}, ErrDoesNotApply},
+		{".git/info/attributes", func(*testing.T, *Workspace, string, string, git.OID) []byte {
+			return hostile(".git/info/attributes", "100644", "* filter=x")
+		}, ErrDoesNotApply},
 		{"submodule", func(*testing.T, *Workspace, string, string, git.OID) []byte {
 			id := strings.Repeat("1", 40)
 			return []byte("diff --git a/mod b/mod\nnew file mode 160000\nindex 0000000000000000000000000000000000000000.." + id +
@@ -463,7 +466,13 @@ func TestCheckPath(t *testing.T) {
 		"a.txt": true, "dir/b.txt": true, ".github/x": true, ".gitignore": true, "a/.gitkeep": true,
 		"": false, "/abs": false, "a//b": false, "./a": false, "a/../b": false, "..": false,
 		".git": false, ".git/config": false, "a/.GIT/x": false, ".git./x": false, ".git /x": false,
-		"GIT~1/x": false, `a\b`: false, "a\x00b": false,
+		"GIT~1/x": false, `a\b`: false, "a\x00b": false, ".git:x/y": false, "git~1 /x": false,
+		".gitattributes": false, "a/b/.gitattributes": false, ".GitAttributes": false, ".gitattributes.": false,
+		".gitattributes /x": false, ".gitattributes::$DATA": false, "GITATT~1": false, "a/gitatt~4": false,
+		"gi7d29~1": false, "GI7D~123": false, ".gitmodules": false, "a/.gitmodules": false, ".GITMODULES.": false,
+		"gitmod~2": false, "gi7eba~9": false, ".lfsconfig": false, "a/.LfsConfig": false, "lfscon~1": false,
+		".gitattributes-old": true, "x.gitattributes": true, "gitatt~5": true, "gi7d29~0": true, "gi7d30~1": true,
+		"gitattributes": true, ".lfsconfig.d/x": true, ".gitmodules~": true,
 	} {
 		if err := checkPath(p); (err == nil) != ok {
 			t.Errorf("checkPath(%q) = %v; want ok %v", p, err, ok)
@@ -502,5 +511,96 @@ func TestResolve(t *testing.T) {
 		if err := mk(c.links).resolve(c.path); (err == nil) != c.ok {
 			t.Errorf("%s: resolve = %v; want ok %v", c.name, err, c.ok)
 		}
+	}
+}
+
+// TestApplyRefusesGitSettings proves that a patch cannot add, change, delete or rename
+// a file that tells git or Git LFS how to treat the working tree: .gitattributes at
+// any depth, .gitmodules and .lfsconfig. The repository configures a smudge filter x
+// that leaves a marker file when it runs, as an LFS or encryption filter in the user's
+// .git/config would run; a patch that routes files to x must not make it run.
+func TestApplyRefusesGitSettings(t *testing.T) {
+	const (
+		attrs   = "* filter=x\n"
+		modules = "[submodule \"m\"]\n\tpath = m\n\turl = https://example.com/m.git\n"
+		lfs     = "[lfs]\n\turl = https://example.com/lfs\n"
+	)
+	add := func(file, content string) func(*testing.T, string) {
+		return func(t *testing.T, work string) { write(t, work, file, content, 0o644) }
+	}
+	del := func(file string) func(*testing.T, string) {
+		return func(t *testing.T, work string) {
+			if err := os.Remove(filepath.Join(work, filepath.FromSlash(file))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mv := func(from, to string) func(*testing.T, string) {
+		return func(t *testing.T, work string) {
+			if err := os.Rename(filepath.Join(work, from), filepath.Join(work, to)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cases := []struct {
+		name string
+		// seed is committed in the repository before the run starts.
+		seed map[string]string
+		edit func(t *testing.T, work string)
+		// path is the path the error must name.
+		path string
+	}{
+		{"add .gitattributes", nil, add(".gitattributes", attrs), ".gitattributes"},
+		{"add nested .gitattributes", nil, add("sub/deep/.gitattributes", attrs), "sub/deep/.gitattributes"},
+		{"change .gitattributes", map[string]string{".gitattributes": "*.dat binary\n"}, add(".gitattributes", attrs), ".gitattributes"},
+		{"change nested .gitattributes", map[string]string{"sub/.gitattributes": "*.dat binary\n"}, add("sub/.gitattributes", attrs), "sub/.gitattributes"},
+		{"delete .gitattributes", map[string]string{".gitattributes": "*.dat binary\n"}, del(".gitattributes"), ".gitattributes"},
+		{"rename into .gitattributes", map[string]string{"attrs.txt": attrs}, mv("attrs.txt", ".gitattributes"), ".gitattributes"},
+		{"rename .gitattributes away", map[string]string{".gitattributes": attrs}, mv(".gitattributes", "attrs.txt"), ".gitattributes"},
+		{"add .gitmodules", nil, add(".gitmodules", modules), ".gitmodules"},
+		{"add nested .gitmodules", nil, add("sub/.gitmodules", modules), "sub/.gitmodules"},
+		{"change .gitmodules", map[string]string{".gitmodules": modules}, add(".gitmodules", modules+"\tbranch = x\n"), ".gitmodules"},
+		{"delete .gitmodules", map[string]string{".gitmodules": modules}, del(".gitmodules"), ".gitmodules"},
+		{"add .lfsconfig", nil, add(".lfsconfig", lfs), ".lfsconfig"},
+		{"change .lfsconfig", map[string]string{".lfsconfig": lfs}, add(".lfsconfig", "[lfs]\n\turl = https://example.net/lfs\n"), ".lfsconfig"},
+		{"delete .lfsconfig", map[string]string{".lfsconfig": lfs}, del(".lfsconfig"), ".lfsconfig"},
+		{"rename .lfsconfig away", map[string]string{".lfsconfig": lfs}, mv(".lfsconfig", "lfs.txt"), ".lfsconfig"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWS(t, 0)
+			repo, _ := fixture(t, "sha1")
+			for _, f := range slices.Sorted(maps.Keys(c.seed)) {
+				write(t, repo, f, c.seed[f], 0o644)
+				gittest.Git(t, repo, "add", f)
+			}
+			if len(c.seed) > 0 {
+				gittest.Git(t, repo, "commit", "-q", "-m", "seed")
+			}
+			base := git.OID(gittest.Git(t, repo, "rev-parse", "HEAD"))
+			marker := filepath.Join(t.TempDir(), "smudged")
+			gittest.Git(t, repo, "config", "filter.x.smudge", "touch '"+marker+"'; cat")
+			gittest.Git(t, repo, "config", "filter.x.clean", "cat")
+			work, _ := unpack(t, w, repo)
+			c.edit(t, work)
+			patch, err := w.Patch(t.Context(), work, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := state(t, repo)
+			err = w.Apply(t.Context(), repo, base, patch)
+			if _, statErr := os.Stat(marker); statErr == nil {
+				t.Errorf("Apply ran the repository's smudge filter on the patch's content")
+			}
+			if !errors.Is(err, ErrUnsafe) {
+				t.Fatalf("Apply = %v; want ErrUnsafe\n%s", err, patch)
+			}
+			if !strings.Contains(err.Error(), c.path) {
+				t.Errorf("Apply = %v; want the path %s in the error", err, c.path)
+			}
+			if after := state(t, repo); after != before {
+				t.Errorf("a refused Apply changed the repository:\n%s\n---\n%s", before, after)
+			}
+		})
 	}
 }

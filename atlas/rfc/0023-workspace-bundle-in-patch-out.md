@@ -5,7 +5,7 @@ title: Workspace in as a Git bundle, out as a checked patch
 status: accepted
 date: 2026-11-30
 public: false
-summary: "A run's files reach the peer that runs the agent as a Git bundle of one commit, never as the working folder, so untracked files, .env files and other local secrets stay on the user's machine. The run's changes come back as a binary-safe Git patch against that commit. The user's machine applies it only when HEAD is still that commit and the tracked files are clean, builds the result in a throwaway index first, refuses any path outside the repository, into .git, a submodule or a symbolic link that leads out, and stages the result without committing it. Package src/workspace; local and in process, no network."
+summary: "A run's files reach the peer that runs the agent as a Git bundle of one commit, never as the working folder, so untracked files, .env files and other local secrets stay on the user's machine. The run's changes come back as a binary-safe Git patch against that commit. The user's machine applies it only when HEAD is still that commit and the tracked files are clean, builds the result in a throwaway index first, refuses any path outside the repository, into .git, a submodule, a symbolic link that leads out, or a change to .gitattributes, .gitmodules or .lfsconfig, and stages the result without committing it. Package src/workspace; local and in process, no network."
 ---
 
 ## Design
@@ -102,7 +102,10 @@ refuse a bad path:
   - an empty path, a leading `/`, a backslash or a NUL;
   - an empty, `.` or `..` part;
   - a `.git` part in any spelling a file system takes for it: any case, trailing dots or
-    spaces, and the short name `git~1`;
+    spaces, a stream after a colon, and the short name `git~1`;
+  - a `.gitattributes`, `.gitmodules` or `.lfsconfig` part, at any depth, added, changed,
+    deleted or renamed, in the same spellings and the Windows short names (see "Fix:
+    settings files");
   - a mode other than a file (100644), an executable (100755) or a symbolic link (120000).
     A submodule (160000) is refused.
 
@@ -236,3 +239,116 @@ Every folder is an absolute path to the top of a working tree.
 - The package is local. Moving the bundle and the patch between machines, and the run itself,
   are not in this chunk.
 - The tests need symbolic links and POSIX modes and skip on Windows; the package builds there.
+
+## Fix: settings files (2026-11-30)
+
+### Asked (2026-11-30)
+
+`Apply` let a patch add or change `.gitattributes`. A `.gitattributes` file can route any
+file to a filter or diff driver the user configured (an LFS smudge, a decryption filter, any
+`filter.<name>.smudge` command), and `read-tree -m -u` runs that driver on the patch's
+content when it checks the result out. `.gitmodules` and `.lfsconfig` change how git and Git
+LFS behave in the same way. Refuse, with `ErrUnsafe` and the path in the error, any patch that
+adds, changes, deletes or renames `.gitattributes` at any depth, `.gitmodules`, `.lfsconfig`
+or anything under `.git/`, in the one path check `Apply` already has. Say what keeps
+`.git/info/attributes` out of reach, and decide whether the checkout should run with filters
+off.
+
+### Found (code, local git 2.56.1 and git docs read 2026-11-30)
+
+- **The hole is real.** With `filter.x.smudge` in the repository's `.git/config` set to a
+  command that writes a marker file, a patch that adds `* filter=x` as `.gitattributes`, as
+  `sub/deep/.gitattributes`, as a change to an existing one, or by renaming a file to
+  `.gitattributes`, made `Apply` return nil and the marker appear. Deletes and renames away
+  went through too. `TestApplyRefusesGitSettings` failed in all 15 cases before the fix.
+- **Why checkout runs it.** "During checkout process, `.gitattributes` in the index is used
+  and then the file in the working tree is used as a fall-back" (gitattributes(5), git-scm.com,
+  page for 2.56.0, read 2026-11-30). `read-tree -m -u` loads the result into the index first,
+  so the patch's own `.gitattributes` decides which driver each written file goes through.
+- **Which drivers ahto's git sees.** `git.Runner` sets `GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_CONFIG_SYSTEM=/dev/null` and `GIT_CONFIG_GLOBAL=/dev/null` (`src/git/env.go`), so a
+  driver in the user's `~/.gitconfig` (where `git lfs install` writes LFS) is not defined in
+  `Apply`. A driver in the repository's own `.git/config` is: `git lfs install --local`,
+  git-crypt and hand-made filters put theirs there. The hole needed nothing more.
+- **Where attributes come from.** `$GIT_DIR/info/attributes` (highest), the `.gitattributes`
+  files of the tree, then the per-user file (`core.attributesFile`, by default
+  `$XDG_CONFIG_HOME/git/attributes` or `$HOME/.config/git/attributes`) and the system file
+  `$(prefix)/etc/gitattributes` (gitattributes(5) and git-config(1), as above). The runner
+  keeps `HOME`, so the per-user default path is still read; `core.attributesFile` itself is
+  not, as the global config is dropped. `git var GIT_ATTR_SYSTEM` and `GIT_ATTR_GLOBAL`
+  (git-var(1)) print the two paths; with `GIT_ATTR_NOSYSTEM=1` the first prints nothing.
+- **`GIT_ATTR_NOSYSTEM`** is not in git(1) or gitattributes(5) on git-scm.com for 2.56.0
+  (read 2026-11-30) nor in the 2.56.1 man pages, but the 2.56.1 binary reads it and it drops
+  the system file only. `--attr-source=<tree-ish>` and `GIT_ATTR_SOURCE` read attributes from a
+  tree instead of the working tree (git(1)); `attr.tree` does the same from config
+  (git-config(1)). No variable or option turns off filter drivers as a whole: a driver is
+  configured by name (`filter.<driver>.smudge`, `.clean`, `.process`), and "a missing filter
+  driver definition in the config ... makes the filter a no-op passthru" unless
+  `filter.<driver>.required` is set (gitattributes(5)).
+- **`.git/` was already refused**, twice. `git apply` refuses a path with a `.git` part
+  ("error: invalid path '.git/info/attributes'"), which `Apply` returns as `ErrDoesNotApply`
+  before a tree exists; `checkPath` refuses a `.git` part with `ErrUnsafe` if one ever reaches
+  the tree. `.git/info/attributes` cannot be written by a patch: it is not a tree path git
+  takes, and `read-tree -u` only writes tree paths. A new case in `TestApplyRefuses` sends a
+  patch for `.git/info/attributes` and proves the repository unchanged.
+- **Windows spellings.** git refuses `.gitmodules` and `.gitattributes` in any case, with
+  trailing dots or spaces, with a stream after a colon, as the short name of their first six
+  letters with `~1` to `~4`, and as the hashed short names that start `gi7eba` and `gi7d29`
+  (`is_ntfs_dotgitmodules`, `is_ntfs_dotgitattributes` in git's `path.c`). git defines no
+  hashed name for `.lfsconfig`. Writing to a short name that an existing tracked file
+  already has is also caught by `read-tree -u`, which sees an untracked file in the way.
+- **Duplicates**, reported and not folded in this change: the tree mode strings (`"120000"`
+  and others) are constants in `src/workspace/check.go` and `src/crawl/changes.go` and a map
+  in `src/git/lstree.go`. The ones Chunk 1 lists (git run outside `git.Runner` in
+  `src/check`, atomic writes in `src/cas/cas.go` and `src/p2p/members.go`) are still there.
+
+### Decided
+
+1. **Refuse by name in `checkPath`.** The check already visits every part of every path the
+   patch added, changed or deleted (a rename is a delete and an add), so the three names join
+   `.git` there. No second walk over the tree.
+2. **Any depth for all three.** git reads `.gitattributes` at any depth; it reads
+   `.gitmodules` and Git LFS reads `.lfsconfig` at the top only, but git's own fsck checks
+   `.gitmodules` at any depth, and refusing a nested one costs a run nothing it needs. A
+   part, not only the last one, is checked, so a folder named `.gitattributes` is refused too.
+3. **The same spellings git refuses**, with one helper for the Windows name (`ntfsName`),
+   which `isDotGit` now uses too and so also refuses `.git:x`.
+4. **Filters stay on at checkout.** After the fix every attribute in effect when `Apply`
+   checks out is one the user or the machine set: the base's `.gitattributes` (the patch
+   cannot change it), `.git/info/attributes`, the per-user and the system file. That is what
+   `git checkout` or `git pull` would run on the same paths. Turning filters off is not
+   possible in general (they are per driver) and would be wrong: an LFS, encryption or line
+   ending filter the user relies on would be skipped, and the working tree would hold bytes
+   their own checkout never writes. `GIT_ATTR_NOSYSTEM=1` and `core.attributesFile=/dev/null`
+   are not set: they drop files only the user or the administrator can write, not anything a
+   patch reaches. `--attr-source=<base>` is not set either: once the patch cannot change a
+   `.gitattributes`, the base and the result read the same attributes, and the option would
+   also hide an untracked `.gitattributes` the user keeps in the working tree.
+
+### Built (2026-11-30)
+
+- `src/workspace/check.go`: `checkPath` refuses a `.gitattributes`, `.gitmodules` or
+  `.lfsconfig` part with `ErrUnsafe` and the path (`workspace: the patch is unsafe: path
+  "sub/.gitattributes" is .gitattributes, which sets how git or Git LFS treat the working
+  tree`). New helpers
+  `ntfsName`, `settingsFile` and `isHashedShort`, and the list `settingsFiles`. `isDotGit`
+  goes through `ntfsName`.
+- No API change. `Apply` refuses more patches with the error it already had.
+
+### Tests (2026-11-30)
+
+| Test | What it proves |
+|---|---|
+| `TestApplyRefusesGitSettings` | The repository configures `filter.x.smudge` to write a marker file. A real `Patch` that adds `* filter=x` as `.gitattributes` or `sub/deep/.gitattributes`, changes `.gitattributes` or `sub/.gitattributes`, deletes `.gitattributes`, renames a file to `.gitattributes` or `.gitattributes` away, adds `.gitmodules` or `sub/.gitmodules`, changes or deletes `.gitmodules`, adds, changes, deletes or renames away `.lfsconfig`: each is refused with `ErrUnsafe` naming the path, the marker never appears, and HEAD, index, status and files are unchanged. Before the fix all 15 failed, and the marker appeared in the five that route files to `x`. |
+| `TestApplyRefuses` `.git/info/attributes` | A patch for `.git/info/attributes` is refused (`ErrDoesNotApply`, by `git apply`) and changes nothing. |
+| `TestCheckPath` | The three names at the top and nested, in other case, with trailing dots and spaces, with a stream, as `GITATT~1`, `gitmod~2`, `lfscon~1`, `gi7d29~1`, `GI7D~123` and `gi7eba~9`, and `.git:x`, are refused; `.gitattributes-old`, `x.gitattributes`, `gitatt~5`, `gi7d29~0`, `gitattributes`, `.lfsconfig.d/x` and `.gitmodules~` are taken. |
+
+`go test -race ./src/workspace/` passes with the system git (2.56.1).
+
+### Limits
+
+- A patch can no longer carry a change to `.gitattributes`, `.gitmodules` or `.lfsconfig`,
+  even a harmless one. The user makes such a change by hand.
+- The hashed Windows short name of `.lfsconfig` is not known to git and is not listed; a
+  write through it to an existing tracked `.lfsconfig` is left to `read-tree -u`, as above.
+
