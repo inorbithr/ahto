@@ -123,6 +123,45 @@ func TestLive(t *testing.T) {
 		}
 	})
 
+	t.Run("env is exactly the request", func(t *testing.T) {
+		got := strings.Split(want0("env", "-0"), "\x00")
+		got = slices.DeleteFunc(got, func(s string) bool { return s == "" })
+		want := sandbox.WithEnv(env, "HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy,
+			"http_proxy="+v.proxy, "NO_PROXY=", "no_proxy=")
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("guest env %q, want %q", got, want)
+		}
+	})
+
+	t.Run("a second sandbox sees nothing of the first", func(t *testing.T) {
+		if err := sb.CopyIn(ctx, "/work/secret", []byte("one"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		other, err := p.Create(ctx, sandbox.Spec{ID: "live-2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := other.Destroy(ctx); err != nil {
+				t.Errorf("destroy live-2: %v", err)
+			}
+		}()
+		if _, err := other.CopyOut(ctx, "/work/secret"); err == nil {
+			t.Error("the second sandbox read the first one's work")
+		}
+		o := other.(*vm)
+		if o.j.uid == v.j.uid || o.j.cgroup == v.j.cgroup || o.j.dir == v.j.dir {
+			t.Errorf("the sandboxes share a uid, cgroup or jail: %d %s %s", o.j.uid, o.j.cgroup, o.j.dir)
+		}
+		if mine, _ := os.Readlink("/proc/" + strconv.Itoa(v.pid) + "/ns/mnt"); mine != "" {
+			if its, _ := os.Readlink("/proc/" + strconv.Itoa(o.pid) + "/ns/mnt"); its == mine {
+				t.Error("the sandboxes share a mount namespace")
+			}
+		}
+	})
+
 	t.Run("copy", func(t *testing.T) {
 		if err := sb.CopyIn(ctx, "/work/in.txt", []byte("hello sandbox\n"), 0o644); err != nil {
 			t.Fatal(err)
