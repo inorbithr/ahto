@@ -170,6 +170,44 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	}
 }
 
+// TestChildEnvIsAllowList checks that a run gets only the variables it needs: a secret in
+// ahto's own environment never reaches a CLI or an MCP server unless it is handed over.
+func TestChildEnvIsAllowList(t *testing.T) {
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws")
+	t.Setenv("GITHUB_TOKEN", "gh")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth")
+	t.Setenv("LC_CTYPE", "UTF-8")
+	sub := newClaude(Config{Auth: AuthSubscription}, nil, true).env()
+	key := newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, nil, true).env()
+	codex := newCodex(Config{Auth: AuthSubscription}, nil, true).env()
+	mcp := childEnv(nil, map[string]string{"GITHUB_TOKEN": "given"})
+	for name, env := range map[string][]string{"claude": sub, "claude api key": key, "codex": codex, "mcp": mcp} {
+		if _, ok := envOf(env, "AWS_SECRET_ACCESS_KEY"); ok {
+			t.Errorf("%s: a secret in ahto's environment reached the run", name)
+		}
+		for _, k := range []string{"PATH", "HOME", "LC_CTYPE"} {
+			if _, ok := envOf(env, k); !ok && os.Getenv(k) != "" {
+				t.Errorf("%s: %s is missing", name, k)
+			}
+		}
+		if v, _ := envOf(env, RunEnv); v != "1" {
+			t.Errorf("%s: %s=%q", name, RunEnv, v)
+		}
+	}
+	if v, _ := envOf(sub, "CLAUDE_CODE_OAUTH_TOKEN"); v != "oauth" {
+		t.Errorf("a subscription run lost its sign-in token: %q", v)
+	}
+	if _, ok := envOf(key, "CLAUDE_CODE_OAUTH_TOKEN"); ok {
+		t.Error("an API key run got the subscription token")
+	}
+	if _, ok := envOf(sub, "GITHUB_TOKEN"); ok {
+		t.Error("claude got GITHUB_TOKEN")
+	}
+	if v, _ := envOf(mcp, "GITHUB_TOKEN"); v != "given" {
+		t.Errorf("an MCP server lost the variable its config sets: %q", v)
+	}
+}
+
 func TestCodexArgsAndEnv(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "from-shell")
 	mcp := map[string]MCPServer{

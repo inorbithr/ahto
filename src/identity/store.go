@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 const (
@@ -211,5 +211,5 @@ func (st *store) saveLocked(all map[[32]byte]*session) error {
 	if err != nil {
 		return err
 	}
-	return adapters.WriteAtomic(st.root, sessionFile, b)
+	return atomicfile.WriteIn(st.root, sessionFile, b)
 }

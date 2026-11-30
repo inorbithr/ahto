@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // RunEnv is set in the environment of every agent ahto starts. A registry that finds it
@@ -122,27 +126,25 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	return em.ch, nil
 }
 
-// childEnv is the environment of a CLI run: ahto's own, without the variables in drop,
-// with the ones in set, and with RunEnv.
-func childEnv(drop []string, set map[string]string) []string {
-	skip := map[string]bool{RunEnv: true}
-	for _, k := range drop {
-		skip[k] = true
+// agentEnv are the variables of ahto's own environment that every program an agent run
+// starts gets: what it needs to start, find the user's files and reach the network.
+// Everything else, such as cloud keys or tokens in ahto's environment, is dropped.
+var agentEnv = slices.Concat([]string{
+	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "TZ", "LANG", "LC_*",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+	"SSH_AUTH_SOCK", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+	// Windows needs these to start a program and find the user's folders.
+	"SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+}, childenv.Proxy)
+
+// childEnv is the environment of a CLI run: the agentEnv variables of ahto's own, the
+// ones a CLI names in keep, the ones in set, and RunEnv.
+func childEnv(keep []string, set map[string]string) []string {
+	add := make([]string, 0, len(set)+1)
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		add = append(add, k+"="+set[k])
 	}
-	for k := range set {
-		skip[k] = true
-	}
-	var env []string
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		if !skip[k] {
-			env = append(env, kv)
-		}
-	}
-	for k, v := range set {
-		env = append(env, k+"="+v)
-	}
-	return append(env, RunEnv+"=1")
+	return childenv.Build(os.Environ(), slices.Concat(agentEnv, keep), append(add, RunEnv+"=1")...)
 }
 
 // version runs `<path> --version` and returns its first line.

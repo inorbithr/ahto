@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // tableName is what a table or seen key may be called: it becomes a directory name. It
@@ -218,7 +218,7 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 		next.Seen[key] = dst
 	}
 	for d := range dirs {
-		if err := adapters.SyncDir(root, d); err != nil {
+		if err := atomicfile.SyncDir(root, d); err != nil {
 			return fmt.Errorf("lake: %w", err)
 		}
 	}
@@ -242,14 +242,14 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
-	if err := adapters.WriteAtomic(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
+	if err := atomicfile.WriteIn(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 
 	if err := step(stepCurrent); err != nil {
 		return err
 	}
-	if err := adapters.WriteAtomic(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
+	if err := atomicfile.WriteIn(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 	next.Checksum, _ = next.sum()

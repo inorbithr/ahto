@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // cached is what feeds/<name>.json says about the copy in feeds/<name>.data.
@@ -110,25 +112,15 @@ func download(ctx context.Context, client *http.Client, dir string, f Feed, url,
 	case resp.StatusCode != http.StatusOK:
 		return copyOf{}, fmt.Errorf("%s: %s", url, resp.Status)
 	}
-	tmp, err := os.CreateTemp(dir, fileName(f)+".*.part")
+	var n int64
+	err = atomicfile.WriteFunc(base+".data", func(w io.Writer) error {
+		var err error
+		if n, err = io.Copy(w, resp.Body); err == nil && resp.ContentLength > 0 && n != resp.ContentLength {
+			err = fmt.Errorf("%s: got %d of %d bytes", url, n, resp.ContentLength)
+		}
+		return err
+	})
 	if err != nil {
-		return copyOf{}, err
-	}
-	n, err := io.Copy(tmp, resp.Body)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil && resp.ContentLength > 0 && n != resp.ContentLength {
-		err = fmt.Errorf("%s: got %d of %d bytes", url, n, resp.ContentLength)
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), base+".data")
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
 		return copyOf{}, err
 	}
 	m := cached{URL: url, ETag: resp.Header.Get("ETag"), Changed: now.UnixMicro(), Fetched: now.UnixMicro(), Bytes: n}
@@ -140,9 +132,5 @@ func writeMeta(base string, m cached) error {
 	if err != nil {
 		return err
 	}
-	tmp := base + ".json.part"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, base+".json")
+	return atomicfile.Write(base+".json", b)
 }

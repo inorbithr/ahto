@@ -12,7 +12,7 @@ import (
 
 	"github.com/hashicorp/raft"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -38,7 +38,7 @@ func OpenSnapshots(root *os.Root) (*Snapshots, error) {
 }
 
 type sink struct {
-	*adapters.AtomicFile
+	*atomicfile.File
 	meta   raft.SnapshotMeta
 	snaps  *Snapshots
 	closed bool
@@ -74,7 +74,7 @@ func (s *Snapshots) Create(version raft.SnapshotVersion, index, term uint64, cfg
 	if err != nil {
 		return nil, err
 	}
-	f, err := adapters.CreateAtomic(s.root, meta.ID)
+	f, err := atomicfile.Create(s.root, meta.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (s *Snapshots) Create(version raft.SnapshotVersion, index, term uint64, cfg
 		_ = f.Abort()
 		return nil, err
 	}
-	return &sink{AtomicFile: f, meta: meta, snaps: s}, nil
+	return &sink{File: f, meta: meta, snaps: s}, nil
 }
 
 // List is the snapshots, newest first. One that does not open is skipped, as Raft's

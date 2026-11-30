@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Target is the remote a runner talks to. Its scheme decides which protocols git may
@@ -27,39 +29,30 @@ type Target struct {
 var Schemes = []string{"https", "ssh", "git", "http", "file"}
 
 // keptEnv are the parent variables a git process gets; every other one is dropped.
-var keptEnv = []string{
+var keptEnv = slices.Concat([]string{
 	"PATH", "HOME", "SSH_AUTH_SOCK", "TMPDIR",
-	"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY",
-	"https_proxy", "http_proxy", "no_proxy", "all_proxy",
 	"SYSTEMROOT", // Windows needs it to start any program.
-}
+}, childenv.Proxy)
 
 // buildEnv returns the environment of a git process: the kept variables of the parent
 // and ahto's own settings. extra holds variables the caller adds.
 func buildEnv(parent []string, s Settings, t Target, extra ...string) []string {
-	var env []string
-	for _, kv := range parent {
-		k, _, ok := strings.Cut(kv, "=")
-		if ok && slices.Contains(keptEnv, k) {
-			env = append(env, kv)
-		}
-	}
 	ssh := s.SSHCommand
 	if ssh == "" {
 		ssh = "ssh -o BatchMode=yes"
 	}
-	env = append(env,
+	env := []string{
 		"LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_PROTOCOL_FROM_USER=0",
-		"GIT_ALLOW_PROTOCOL="+strings.Join(allowedProtocols(s, t), ":"),
+		"GIT_ALLOW_PROTOCOL=" + strings.Join(allowedProtocols(s, t), ":"),
 		"GIT_NO_LAZY_FETCH=1",
-		"GIT_SSH_COMMAND="+ssh,
-	)
-	return append(env, extra...)
+		"GIT_SSH_COMMAND=" + ssh,
+	}
+	return childenv.Build(parent, keptEnv, append(env, extra...)...)
 }
 
 // allowedProtocols is the protocol allowlist for a target.

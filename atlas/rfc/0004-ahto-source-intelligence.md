@@ -1487,6 +1487,8 @@ Built from scratch, not inherited. Every variable starting with `GIT_` is droppe
 Kept from the parent: `PATH`, `HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, and the proxy variables
 (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, in both cases), which are redacted in
 logs.
+The agent package builds its CLI environments with the same allow-list builder,
+`src/internal/childenv` (2026-11-30).
 
 Set:
 
@@ -2248,7 +2250,7 @@ Built:
   crawled-tip default and HEAD in `--at`. `src/lake/run.go` and
   `src/adapters/parquet/writer.go`: the file roll. `src/adapters/duckdb/duckdb.go`: the
   extension settings.
-- Duplicates folded: one atomic write (`src/adapters/atomic.go`) for the lake, the Parquet
+- Duplicates folded: one atomic write (`src/adapters/atomic.go`, since 2026-11-30 `src/internal/atomicfile`) for the lake, the Parquet
   writer and the seen index; one codec list (`src/adapters/codecs.go`) for the Parquet
   writer, DuckDB and `export`; the seen kinds and the file version id moved into `src/lake`,
   shared by the crawl and `storage gc`; `MergeSeen` split so that `WriteSeen` serves gc;
@@ -2957,7 +2959,7 @@ Planning, before the build:
   two codec lists it also skipped were folded into `src/adapters/codecs.go` in Phase 2,
   slice B.)
 - The atomic write that existed three times (the lake's `writeFileSync`, the Parquet
-  `Writer.Close` and `MergeSeen`) was folded into `src/adapters/atomic.go` in Phase 2,
+  `Writer.Close` and `MergeSeen`) was folded into `src/adapters/atomic.go` in Phase 2 (since 2026-11-30 `src/internal/atomicfile`, RFC 0014),
   slice B.
 - The lock and mmap fallbacks for systems without `flock` and `mmap` (`lock_other.go`, `seen_other.go`) are
   not verified.

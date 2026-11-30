@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
@@ -148,7 +148,7 @@ func (l *Lake) readMarker() error {
 		}
 		b, err = json.Marshal(marker{LakeID: id.String(), Format: Format})
 		if err == nil {
-			err = adapters.WriteAtomic(l.root, markerFile, append(b, '\n'))
+			err = atomicfile.WriteIn(l.root, markerFile, append(b, '\n'))
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
