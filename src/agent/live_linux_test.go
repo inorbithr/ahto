@@ -1,0 +1,181 @@
+//go:build linux
+
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker/fctest"
+)
+
+// A small public repository and one of its commits, which the live test fetches by URL.
+const (
+	liveRepo   = "https://github.com/octocat/Hello-World.git"
+	liveCommit = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"
+)
+
+// stubClaude stands in for the claude CLI in the microVM: it changes README, tries a
+// host the egress does not allow, prints the credential in a tool result (which the run
+// must mask) and answers in claude's stream-json.
+const stubClaude = `#!/bin/sh
+cat > /dev/null
+echo two > README
+node -e "fetch('https://example.org').catch(() => {})" 2>/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","model":"stub"}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo two > README"}}]}}'
+printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"key %s"}]}}\n' "$ANTHROPIC_API_KEY"
+printf '%s\n' '{"type":"result","subtype":"success","result":"Changed README.","is_error":false,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'
+`
+
+// stubProvider is a provider whose sandboxes run stubClaude in place of claude.
+type stubProvider struct{ sandbox.Provider }
+
+func (p stubProvider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+	sb, err := p.Provider.Create(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return stubBox{sb}, nil
+}
+
+type stubBox struct{ sandbox.Sandbox }
+
+func (b stubBox) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
+	if len(req.Argv) > 3 && req.Argv[3] == "claude" {
+		if err := b.CopyIn(ctx, "/tmp/claude-stub", []byte(stubClaude), 0o755); err != nil {
+			return -1, err
+		}
+		req.Argv = slices.Clone(req.Argv)
+		req.Argv[3] = "/tmp/claude-stub"
+	}
+	return b.Sandbox.Exec(ctx, req, emit)
+}
+
+// TestDispatchLive sends runs from one peer to another that runs them in real Firecracker
+// microVMs: the peer fetches a public repository by URL, boots a sandbox whose egress is
+// the model API, runs the agent and streams the events and the patch back. Once with
+// stubClaude, which checks the patch, the egress refusal and the masking end to end; once
+// with the claude CLI of the image (ANTHROPIC_API_KEY from the environment, else a made-up
+// key that the model API refuses). It runs with AHTO_FIRECRACKER_LIVE=1 (fctest.Stage) and
+// needs the network.
+func TestDispatchLive(t *testing.T) {
+	img := fctest.Stage(t)
+	const parent = "ahto-dispatch-live"
+	p, err := firecracker.New(firecracker.Config{
+		Jailer: img.Jailer, Firecracker: img.Firecracker, Kernel: img.Kernel, Rootfs: img.Rootfs,
+		BaseDir: filepath.Join(img.Dir, "jails"), ParentCgroup: parent,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+		_ = os.Remove(filepath.Join("/sys/fs/cgroup", parent))
+	})
+	key, realKey := os.Getenv("ANTHROPIC_API_KEY"), true
+	if key == "" {
+		key, realKey = "sk-ant-api03-ahto-live-"+strconv.FormatInt(time.Now().UnixNano(), 36), false
+	}
+
+	run := func(t *testing.T, prov sandbox.Provider, prompt string) ([]*agentv1.RunResponse, *agentv1.Patch, runs.Run) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		s := peerSettings()
+		s.Claude.APIKey = key
+		s.Dispatch.Repos = []string{"github.com/octocat/*"}
+		peer := NewServer(NewRegistry(s, Options{Version: "test"}))
+		peer.SetRuns(Runs{Store: openRuns(t), Peer: "peer-b"})
+		peer.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: prov}})
+		caller, callerSt := newCaller(t, peer, 0)
+		c := dial(t, caller)
+
+		start := time.Now()
+		stream, err := c.Run(ctx, &agentv1.RunRequest{
+			Name: Claude, Prompt: prompt, On: "linux", Provider: DefaultProvider, RepoUrl: liveRepo, Commit: liveCommit, MaxTurns: 2,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var msgs []*agentv1.RunResponse
+		var first time.Duration
+		var patch *agentv1.Patch
+		for {
+			m, err := stream.Recv()
+			if err != nil {
+				break
+			}
+			if first == 0 {
+				first = time.Since(start)
+			}
+			msgs = append(msgs, m)
+			if pp := m.GetEvent().GetPatch(); pp != nil {
+				patch = pp
+			}
+			if strings.Contains(m.String(), key) {
+				t.Errorf("the caller saw the credential: %v", m)
+			}
+		}
+		t.Logf("first event after %v, run done after %v, %d events", first, time.Since(start), len(msgs))
+		if len(msgs) == 0 {
+			t.Fatal("no events")
+		}
+		r, err := callerSt.Get(ctx, msgs[0].GetRunId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msgs, patch, r
+	}
+
+	t.Run("stub", func(t *testing.T) {
+		msgs, patch, r := run(t, stubProvider{p}, "change README")
+		if r.State != runs.Finished || r.Peer != "linux" || r.BaseCommit != liveCommit {
+			t.Errorf("caller row %+v", r)
+		}
+		if patch == nil {
+			t.Fatal("no patch")
+		}
+		t.Logf("patch: files %v, hosts %v, refused %v, %d bytes", patch.GetFiles(), patch.GetHosts(), patch.GetRefusedHosts(), len(patch.GetDiff()))
+		if !slices.Equal(patch.GetFiles(), []string{"README"}) || !strings.Contains(string(patch.GetDiff()), "+two") ||
+			patch.GetBaseCommit() != liveCommit {
+			t.Errorf("patch %v", patch)
+		}
+		if !slices.Contains(patch.GetRefusedHosts(), "example.org") || slices.Contains(patch.GetHosts(), "example.org") {
+			t.Errorf("example.org was not refused: hosts %v, refused %v", patch.GetHosts(), patch.GetRefusedHosts())
+		}
+		if last := msgs[len(msgs)-1].GetEvent(); last.GetKind() != EventDone || last.GetText() != "Changed README." {
+			t.Errorf("last event %v", last)
+		}
+	})
+
+	t.Run("claude", func(t *testing.T) {
+		msgs, patch, r := run(t, p, "Reply with the single word ok. Do not use any tool.")
+		last := msgs[len(msgs)-1].GetEvent()
+		t.Logf("real key %v, state %s, last %s: %.200s", realKey, r.State, last.GetKind(), last.GetText())
+		if patch == nil {
+			t.Fatal("no patch")
+		}
+		if !slices.Contains(patch.GetHosts(), ModelAPIHost) {
+			t.Errorf("claude did not reach %s: hosts %v, refused %v", ModelAPIHost, patch.GetHosts(), patch.GetRefusedHosts())
+		}
+		if realKey && r.State != runs.Finished {
+			t.Errorf("with a real key the run is %s", r.State)
+		}
+		if !realKey && r.State != runs.Failed {
+			t.Errorf("with a made-up key the run is %s", r.State)
+		}
+	})
+}
