@@ -1,11 +1,41 @@
 package crawl
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/lake"
 )
+
+// A local repository is shown by its folder, never its full path, and an old row that
+// carries the path is shown by the folder too.
+func TestLocalDisplayName(t *testing.T) {
+	for _, c := range []struct{ name, key, want string }{
+		{"file:/home/someone/src/ahto", "file:/home/someone/src/ahto", "ahto"},
+		{"file:/srv/mirror.git", "file:/srv/mirror.git", "mirror"},
+		{"file:C:/work/repo", "file:C:/work/repo", "repo"},
+		{"file:/", "file:/", "file:/"},
+		{"file:C:/", "file:C:/", "file:C:/"},
+		{"renamed", "file:/srv/ahto", "renamed"},
+		{"github.com/owner/name", "github.com/owner/name", "github.com/owner/name"},
+	} {
+		if got := lake.DisplayName(c.name, c.key); got != c.want {
+			t.Errorf("DisplayName(%q, %q) = %q, want %q", c.name, c.key, got, c.want)
+		}
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "my-folder")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Catalog{repos: map[string]lake.RepositoryRow{}}
+	id, err := c.resolve("file:"+filepath.ToSlash(src), lake.RemoteRow{URL: src}, "sha1", "", "run")
+	if err != nil || id.repo.DisplayName != "my-folder" || id.repo.IdentityKey != "file:"+filepath.ToSlash(src) {
+		t.Fatalf("resolve: %+v, %v", id.repo, err)
+	}
+}
 
 // Find takes the end of a display name, as owner/name or a URL is, when no whole name
 // matches (atlas/studies/0009).
@@ -16,7 +46,7 @@ func TestFindByNameTail(t *testing.T) {
 		{RepoID: "1", DisplayName: "github.com/Owner/Name"},
 		{RepoID: "2", DisplayName: "gitlab.com/other/name"},
 		{RepoID: "3", DisplayName: "github.com/owner/gone", RemovedRun: &removed},
-		{RepoID: "4", DisplayName: "file:/srv/ahto"},
+		{RepoID: "4", IdentityKey: "file:/srv/ahto", DisplayName: "ahto"},
 	} {
 		c.repos[r.RepoID] = r
 	}
@@ -28,6 +58,9 @@ func TestFindByNameTail(t *testing.T) {
 		"git@github.com:owner/name.git":     "1",
 		"other/name":                        "2",
 		"ahto":                              "4",
+		"/srv/ahto":                         "4", // found by its path, shown by its folder
+		"file:/srv/ahto":                    "4",
+		"srv/ahto":                          "4",
 		"2":                                 "2",
 	} {
 		if r, err := c.Find(name); err != nil || r.RepoID != want {
