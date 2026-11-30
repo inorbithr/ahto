@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/egress"
@@ -29,10 +30,16 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	return a.start(ctx, t, a.args(t), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
 }
 
+// sandboxSettings turn on the CLI's sandbox for Task.Sandboxed.
+const sandboxSettings = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}`
+
 func (a *claudeAgent) args(t Task) []string {
 	mode := "dontAsk"
 	if a.cfg.Sandbox == SandboxWorkspaceWrite {
 		mode = "acceptEdits"
+	}
+	if t.Sandboxed {
+		mode = "default" // dontAsk refuses sandboxed Bash; default lets the sandbox allow it
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		"--permission-mode", mode, "--strict-mcp-config"}
@@ -47,6 +54,24 @@ func (a *claudeAgent) args(t Task) []string {
 	}
 	if t.System != "" {
 		args = append(args, "--append-system-prompt", t.System)
+	}
+	if t.MaxTurns > 0 {
+		args = append(args, "--max-turns", strconv.Itoa(t.MaxTurns))
+	}
+	if t.Tools != nil {
+		args = append(args, "--tools", strings.Join(t.Tools, ","))
+	}
+	if len(t.Allow) > 0 {
+		args = append(args, "--allowedTools", strings.Join(t.Allow, ","))
+	}
+	if len(t.Deny) > 0 {
+		args = append(args, "--disallowedTools", strings.Join(t.Deny, ","))
+	}
+	if t.Isolated {
+		args = append(args, "--setting-sources", "")
+	}
+	if t.Sandboxed {
+		args = append(args, "--settings", sandboxSettings)
 	}
 	return args
 }
