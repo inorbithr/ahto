@@ -62,6 +62,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		voters[i] = raft.Server{ID: raft.ServerID(id.String()), Address: raft.ServerAddress(id.String())}
 	}
 	log := p2p.NewLogV2(n.ID, ca, nil)
+	nd.Follow(log) // the gater lets in whom this log admits, and drops whom it revokes
 	ly, err := authority.Listen(nd.Host(), n.ID, log, boot...)
 	if err != nil {
 		return nil, err

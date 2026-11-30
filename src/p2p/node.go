@@ -51,14 +51,17 @@ type Node struct {
 	reach network.Reachability
 	boot  map[peer.ID]bool // bootstrap peers and whether the last dial answered
 
-	log    *Log       // the membership log, nil unless the network admits members
-	saveMu sync.Mutex // one writer of the log file at a time
-	saved  uint64     // entries in the log file as this node last wrote or read it; under saveMu
+	log    *Log          // the membership log, nil unless the network admits members
+	v2     *LogV2        // the v2 membership log the gater follows, nil before Follow; under mu
+	kick   chan struct{} // a new v2 snapshot: enforce now, not at the next tick
+	saveMu sync.Mutex    // one writer of the log file at a time
+	saved  uint64        // entries in the log file as this node last wrote or read it; under saveMu
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup // syncs and the expiry ticker
 	lifeMu sync.Mutex     // closed and wg.Go, so no sync starts after Close waits
 	closed bool
+	ticks  bool // expire runs; under lifeMu
 }
 
 // Status is what a node knows about itself.
@@ -186,12 +189,12 @@ func New(s Settings, n Network) (*Node, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	nd := &Node{
 		s: s, n: n, h: h, g: g, sub: sub, done: make(chan struct{}), boot: map[peer.ID]bool{},
-		log: l, ctx: ctx, cancel: cancel, lg: log.Logger,
+		log: l, kick: make(chan struct{}, 1), ctx: ctx, cancel: cancel, lg: log.Logger,
 	}
 	if l != nil {
 		nd.saved = l.Len()
 		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
-		nd.wg.Go(nd.expire)
+		nd.goExpire()
 	}
 	go nd.watch()
 	return nd, nil
@@ -345,7 +348,44 @@ func (nd *Node) ReloadLog() (int, error) {
 // Log is the membership log, nil unless the network admits members.
 func (nd *Node) Log() *Log { return nd.log }
 
-// expire closes peers whose membership ran out while they were connected.
+// Follow makes the gater follow l, the network's v2 membership log: a peer l names is
+// let in while its admission is live, and every new snapshot of l closes, at once, the
+// connections of peers it no longer allows. A node follows one log; l tells only this node.
+func (nd *Node) Follow(l *LogV2) {
+	nd.mu.Lock()
+	nd.v2 = l
+	nd.g.policy.Store(nd.policy(nd.n))
+	nd.mu.Unlock()
+	l.OnChange(func() {
+		select {
+		case nd.kick <- struct{}{}:
+		default: // one enforce is already due, and it reads the newest snapshot
+		}
+	})
+	nd.goExpire()
+	nd.enforce()
+}
+
+// policy is the policy of network n with the logs the node holds. The caller holds mu.
+func (nd *Node) policy(n Network) *Policy {
+	p := NewPolicy(nd.h.ID(), n, nd.log)
+	p.v2 = nd.v2
+	return p
+}
+
+// goExpire starts expire once, unless the node is closed.
+func (nd *Node) goExpire() {
+	nd.lifeMu.Lock()
+	defer nd.lifeMu.Unlock()
+	if nd.closed || nd.ticks {
+		return
+	}
+	nd.ticks = true
+	nd.wg.Go(nd.expire)
+}
+
+// expire closes peers whose membership ran out while they were connected, every
+// EnforceEvery, and at once when the v2 log publishes a new snapshot.
 func (nd *Node) expire() {
 	t := time.NewTicker(EnforceEvery)
 	defer t.Stop()
@@ -354,6 +394,8 @@ func (nd *Node) expire() {
 		case <-nd.ctx.Done():
 			return
 		case <-t.C:
+			nd.enforce()
+		case <-nd.kick:
 			nd.enforce()
 		}
 	}
@@ -512,8 +554,8 @@ func (nd *Node) SetPeers(n Network) []peer.ID {
 		nd.lg.Warn().Str("network", nd.n.ID).Str("new", n.ID).Msg("p2p: the network id changed; restart to apply it")
 		return nil
 	}
-	nd.g.policy.Store(NewPolicy(nd.h.ID(), n, nd.log))
 	nd.mu.Lock()
+	nd.g.policy.Store(nd.policy(n))
 	nd.n.Peers, nd.n.Bootstrap = n.Peers, n.Bootstrap
 	nd.mu.Unlock()
 	return nd.enforce()
