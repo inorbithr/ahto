@@ -23,7 +23,7 @@ func (f *fixture) mint(t *testing.T, dev crypto.Signer) (string, error) {
 		t.Fatal(err)
 	}
 	key, _ := p2p.KeyV2(dev)
-	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), origin))
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), origin, ch.GetAudience()))
 	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
 	if err != nil {
 		t.Fatal(err)

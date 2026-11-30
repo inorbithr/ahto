@@ -113,13 +113,17 @@ On the laptop, name the peer:
 agents:
   dispatch:
     peers:
-      box: {url: https://box.example.net:7900, ca_file: /path/to/ca.pem}
+      box:
+        url: https://box.example.net:7900
+        peer_id: 12D3KooW...           # `ahto p2p id` on the peer prints it
+        ca_file: /path/to/ca.pem
 ```
 
-The request names the peer, never an address. `url` is `https`, or plain `http` to a loopback
-host; `ca_file` is the CA of the peer's certificate (the system roots when unset). The laptop's
-gateway signs in at the peer with its node key, and only after the peer's network fingerprint
-matches its own.
+The request names the peer, never an address. A peer name is letters, digits and dashes. `url`
+is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer's certificate
+(the system roots when unset). The laptop's gateway signs in at the peer with its node key, and
+only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
+names that peer, so no other gateway can sign in with it.
 
 On the peer (Linux, `ahto serve` run as root, because the jailer needs it):
 

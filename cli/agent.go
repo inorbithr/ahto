@@ -364,11 +364,11 @@ func signInLocal(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface,
 	if !protocol.LoopbackAddr(addr) {
 		return ctx, nil
 	}
-	k, err := nodeKey(cfg)
+	k, self, err := nodeKey(cfg)
 	if err != nil {
 		return ctx, nil //nolint:nilerr // no network key: nothing to sign in with
 	}
-	s, err := identity.SignIn(ctx, cc, k, "")
+	s, err := identity.SignIn(ctx, cc, k, "", self)
 	switch status.Code(err) {
 	case codes.OK:
 		return metadata.AppendToOutgoingContext(ctx, protocol.SessionHeader, s), nil

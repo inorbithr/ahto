@@ -440,7 +440,7 @@ func newCaller(t *testing.T, impl agentv1.AgentServiceServer, lease time.Duratio
 	p.Serve()
 	t.Cleanup(p.Close)
 	s := testSettings("http://127.0.0.1:1")
-	s.Dispatch.Peers = map[string]DispatchPeer{"linux": {URL: "http://127.0.0.1:1"}}
+	s.Dispatch.Peers = map[string]DispatchPeer{"linux": {URL: "http://127.0.0.1:1", PeerID: testPeerID}}
 	srv := NewServer(NewRegistry(s, Options{Version: "test"}))
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "peer-a", Lease: lease})
@@ -591,23 +591,30 @@ func TestDispatchPeerDies(t *testing.T) {
 	}
 }
 
+// testPeerID is the node id of the peer named "linux" in these tests.
+const testPeerID = "12D3KooWPjceQrSwdWXPyLLeABRXmuqt69Rg3sBYbU1Nft9HyQ6X"
+
 // TestDispatchSettings: a peer URL is https, or plain http to a loopback host only, with
-// no login or path; a peer name is a plain name; a repo glob is host/path, never a URL.
+// no login or path; a peer has a node id; a peer name is a plain name; a repo glob is
+// host/path, never a URL.
 func TestDispatchSettings(t *testing.T) {
 	good := Dispatch{
-		Peers: map[string]DispatchPeer{"linux": {URL: "https://peer.example.com:8443"}, "here": {URL: "http://127.0.0.1:9090"}},
+		Peers: map[string]DispatchPeer{"linux": {URL: "https://peer.example.com:8443", PeerID: testPeerID}, "here": {URL: "http://127.0.0.1:9090", PeerID: testPeerID}},
 		Repos: []string{"github.com/acme/*"},
 	}
 	if errs := good.validate(); len(errs) > 0 {
 		t.Fatalf("good settings: %v", errs)
 	}
 	for name, d := range map[string]Dispatch{
-		"plain http":    {Peers: map[string]DispatchPeer{"p": {URL: "http://peer.example.com:9090"}}},
-		"login":         {Peers: map[string]DispatchPeer{"p": {URL: "https://u:pw@peer.example.com"}}},
-		"path":          {Peers: map[string]DispatchPeer{"p": {URL: "https://peer.example.com/api"}}},
-		"other scheme":  {Peers: map[string]DispatchPeer{"p": {URL: "ftp://peer.example.com"}}},
-		"no URL":        {Peers: map[string]DispatchPeer{"p": {}}},
-		"bad peer name": {Peers: map[string]DispatchPeer{"a/b": {URL: "https://peer.example.com"}}},
+		"plain http":    {Peers: map[string]DispatchPeer{"p": {URL: "http://peer.example.com:9090", PeerID: testPeerID}}},
+		"login":         {Peers: map[string]DispatchPeer{"p": {URL: "https://u:pw@peer.example.com", PeerID: testPeerID}}},
+		"path":          {Peers: map[string]DispatchPeer{"p": {URL: "https://peer.example.com/api", PeerID: testPeerID}}},
+		"other scheme":  {Peers: map[string]DispatchPeer{"p": {URL: "ftp://peer.example.com", PeerID: testPeerID}}},
+		"no URL":        {Peers: map[string]DispatchPeer{"p": {PeerID: testPeerID}}},
+		"bad peer name": {Peers: map[string]DispatchPeer{"a/b": {URL: "https://peer.example.com", PeerID: testPeerID}}},
+		"no peer id":    {Peers: map[string]DispatchPeer{"p": {URL: "https://peer.example.com"}}},
+		"bad peer id":   {Peers: map[string]DispatchPeer{"p": {URL: "https://peer.example.com", PeerID: "peer.example.com"}}},
+		"dotted name":   {Peers: map[string]DispatchPeer{"a.b": {URL: "https://peer.example.com", PeerID: testPeerID}}},
 		"URL as repo":   {Repos: []string{"https://github.com/acme/*"}},
 		"bad glob":      {Repos: []string{"github.com/acme/["}},
 		"empty glob":    {Repos: []string{""}},

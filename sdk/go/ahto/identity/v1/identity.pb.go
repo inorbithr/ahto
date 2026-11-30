@@ -772,8 +772,8 @@ func (*CreateSignInChallengeRequest) Descriptor() ([]byte, []int) {
 // CreateSignInChallengeResponse is the output of CreateSignInChallenge.
 type CreateSignInChallengeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the device signs, with the network fingerprint and origin, under
-	// "ahto/signin/v1". For a passkey it is the WebAuthn challenge.
+	// What the device signs, with the network fingerprint, the origin and the audience,
+	// under "ahto/signin/v2". For a passkey it is the WebAuthn challenge.
 	Nonce []byte `protobuf:"bytes,1,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	// When the nonce stops being valid, 5 minutes after it was made.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
@@ -784,8 +784,12 @@ type CreateSignInChallengeResponse struct {
 	// The network requires an attested passkey: create one with attestation "direct", as an
 	// attestation of "none" is refused.
 	AttestationRequired bool `protobuf:"varint,5,opt,name=attestation_required,json=attestationRequired,proto3" json:"attestation_required,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The peer id of the node that made the challenge. A device key signs it, so its
+	// signature signs in at this node only: a client checks it names the node it meant to
+	// reach before it signs, and a node refuses a signature over any other id.
+	Audience      string `protobuf:"bytes,6,opt,name=audience,proto3" json:"audience,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateSignInChallengeResponse) Reset() {
@@ -851,6 +855,13 @@ func (x *CreateSignInChallengeResponse) GetAttestationRequired() bool {
 		return x.AttestationRequired
 	}
 	return false
+}
+
+func (x *CreateSignInChallengeResponse) GetAudience() string {
+	if x != nil {
+		return x.Audience
+	}
+	return ""
 }
 
 // VerifySignInRequest is the input of VerifySignIn.
@@ -5598,14 +5609,15 @@ var File_ahto_identity_v1_identity_proto protoreflect.FileDescriptor
 const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
-	"\x1cCreateSignInChallengeRequest\"\xe9\x01\n" +
+	"\x1cCreateSignInChallengeRequest\"\x85\x02\n" +
 	"\x1dCreateSignInChallengeResponse\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x129\n" +
 	"\n" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12/\n" +
 	"\x13network_fingerprint\x18\x03 \x01(\tR\x12networkFingerprint\x12\x13\n" +
 	"\x05rp_id\x18\x04 \x01(\tR\x04rpId\x121\n" +
-	"\x14attestation_required\x18\x05 \x01(\bR\x13attestationRequired\"\xcf\x01\n" +
+	"\x14attestation_required\x18\x05 \x01(\bR\x13attestationRequired\x12\x1a\n" +
+	"\baudience\x18\x06 \x01(\tR\baudience\"\xcf\x01\n" +
 	"\x13VerifySignInRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x122\n" +
 	"\x03key\x18\x02 \x01(\v2\x1e.ahto.identity.v1.KeySignatureH\x00R\x03key\x12?\n" +

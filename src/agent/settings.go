@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+	"github.com/libp2p/go-libp2p/core/peer"
 )
 
 // Names of the built-in agents, in the order they are listed.
@@ -66,10 +68,13 @@ type Dispatch struct {
 	Firecracker firecracker.Config `yaml:"firecracker"`
 }
 
-// DispatchPeer is how this peer reaches another one: its gateway's address.
+// DispatchPeer is how this peer reaches another one: its gateway's address and its id.
 type DispatchPeer struct {
 	// URL is the peer gateway's https URL; plain http is allowed for a loopback host only.
 	URL string `yaml:"url"`
+	// PeerID is the peer's node id, as `ahto p2p id` prints it there. This node signs in only to a challenge that
+	// names it, so a gateway at URL that is not this peer cannot use the signature.
+	PeerID string `yaml:"peer_id"`
 	// CAFile is a PEM file of the CA that signed the peer's certificate; empty uses the
 	// system roots.
 	CAFile string `yaml:"ca_file"`
@@ -293,11 +298,14 @@ func LiveKeys() []string {
 func (d *Dispatch) validate() []error {
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(d.Peers)) {
-		if !ValidPeerName(name) {
-			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s: a name is letters, digits, dots, dashes and underscores", name))
+		if !sandbox.ValidID(name) {
+			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s: a name is 1 to 60 letters, digits and dashes", name))
 		}
 		if _, err := peerURL(d.Peers[name].URL); err != nil {
 			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s.url: %w", name, err))
+		}
+		if _, err := peer.Decode(d.Peers[name].PeerID); err != nil {
+			errs = append(errs, fmt.Errorf("agents.dispatch.peers.%s.peer_id: %q is not a node id", name, d.Peers[name].PeerID))
 		}
 	}
 	for i, g := range d.Repos {
@@ -306,19 +314,6 @@ func (d *Dispatch) validate() []error {
 		}
 	}
 	return errs
-}
-
-// ValidPeerName reports whether name can name a peer in agents.dispatch.peers.
-func ValidPeerName(name string) bool {
-	if name == "" || len(name) > 64 {
-		return false
-	}
-	for _, c := range name {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
-			return false
-		}
-	}
-	return true
 }
 
 // peerURL parses a peer gateway's URL: https, or http to a loopback host, with no path,

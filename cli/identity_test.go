@@ -175,11 +175,11 @@ func TestServeSignIn(t *testing.T) {
 			t.Errorf("a remote call without a session: %d", code)
 		}
 		// challenge signs text over a fresh challenge with k, returning the nonce and signature.
-		challenge := func(k crypto.Signer, text func(fp string, nonce []byte) []byte) ([]byte, []byte) {
+		challenge := func(k crypto.Signer, text func(fp string, nonce []byte, audience string) []byte) ([]byte, []byte) {
 			t.Helper()
 			var ch identityv1.CreateSignInChallengeResponse
 			decode(t, remote(t, h, http.MethodPost, "/v1/identity/signin/challenge", "{}", ""), &ch)
-			digest := sha256.Sum256(text(ch.GetNetworkFingerprint(), ch.GetNonce()))
+			digest := sha256.Sum256(text(ch.GetNetworkFingerprint(), ch.GetNonce(), ch.GetAudience()))
 			sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
 			if err != nil {
 				t.Fatal(err)
@@ -188,7 +188,7 @@ func TestServeSignIn(t *testing.T) {
 		}
 		signIn := func(k crypto.Signer, key []byte) string {
 			t.Helper()
-			nonce, sig := challenge(k, func(fp string, n []byte) []byte { return identity.SignText(fp, n, remoteOrigin) })
+			nonce, sig := challenge(k, func(fp string, n []byte, aud string) []byte { return identity.SignText(fp, n, remoteOrigin, aud) })
 			body, _ := protojson.Marshal(&identityv1.VerifySignInRequest{
 				Nonce: nonce,
 				Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hex.EncodeToString(key), Signature: sig}},
@@ -203,7 +203,7 @@ func TestServeSignIn(t *testing.T) {
 		decode(t, remote(t, h, http.MethodPost, "/v1/identity/invites", `{"role":"ROLE_MEMBER"}`, owner), &inv)
 		_, dev, _ := ed25519.GenerateKey(rand.Reader)
 		key, _ := p2p.KeyV2(dev)
-		nonce, sig := challenge(dev, func(fp string, n []byte) []byte { return identity.PossessionText(fp, n, key) })
+		nonce, sig := challenge(dev, func(fp string, n []byte, _ string) []byte { return identity.PossessionText(fp, n, key) })
 		body, _ := protojson.Marshal(&identityv1.AcceptInviteRequest{Token: inv.GetToken(), Nonce: nonce,
 			Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
 				KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,

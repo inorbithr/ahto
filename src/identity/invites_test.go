@@ -100,7 +100,7 @@ func TestInvite(t *testing.T) {
 	c := ctx(origin, "")
 	dev := newDevice(t)
 	// A sign-in signature over the same challenge proves nothing here.
-	signin := func(fp string, nonce, _ []byte) []byte { return SignText(fp, nonce, origin) }
+	signin := func(fp string, nonce, _ []byte) []byte { return SignText(fp, nonce, origin, f.svc.Self) }
 	if _, _, err := f.accept(c, inv.GetToken(), dev, signin); err == nil {
 		t.Fatal("a sign-in signature stood as a proof of possession")
 	}

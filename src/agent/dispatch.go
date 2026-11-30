@@ -41,9 +41,10 @@ type DispatchOptions struct {
 	// Providers are the sandbox providers this peer runs dispatched runs in, by name.
 	// None means it takes no dispatched run, whatever agents.dispatch.accept says.
 	Providers map[string]sandbox.Provider
-	// SignIn signs in at the peer gateway behind cc and answers the session to send with
-	// Dispatch; nil sends none (a peer with identity off then refuses the call).
-	SignIn func(ctx context.Context, cc grpc.ClientConnInterface) (string, error)
+	// SignIn signs in at the peer gateway behind cc, whose node id is peerID, and answers
+	// the session to send with Dispatch; nil sends none (a peer with identity off then
+	// refuses the call).
+	SignIn func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error)
 	// Dial reaches a peer's gateway; nil dials p.URL.
 	Dial func(ctx context.Context, p DispatchPeer) (grpc.ClientConnInterface, func() error, error)
 	// Fetch answers the tree of repo at commit as a tar; nil fetches it with git.
@@ -184,7 +185,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 	sctx, cancel := context.WithCancel(ctx)
 	stop := func() { cancel(); _ = closeConn() }
 	if s.dispatch.SignIn != nil {
-		sess, err := s.dispatch.SignIn(sctx, cc)
+		sess, err := s.dispatch.SignIn(sctx, cc, peer.PeerID)
 		if err != nil {
 			stop()
 			err = peerErr(on, "signing in", err)

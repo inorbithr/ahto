@@ -280,7 +280,7 @@ func TestGatewaySession(t *testing.T) {
 	var ch identityv1.CreateSignInChallengeResponse
 	res.decode(t, &ch)
 	key, _ := p2p.KeyV2(dev)
-	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), url))
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), url, ch.GetAudience()))
 	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
 	if err != nil {
 		t.Fatal(err)

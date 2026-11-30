@@ -98,7 +98,7 @@ func loopbackURL(addr string) (string, error) {
 // key of the network the gateway serves.
 func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeResponse, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	nk, err := nodeKey(cfg)
+	nk, self, err := nodeKey(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +106,12 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 	if err := postProto(ctx, base+"/v1/identity/signin/challenge", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
 		return nil, err
 	}
-	// No Origin header goes out, so the challenge is bound to the empty origin.
-	proof, err := identity.SignKeyChallenge(nk, ch.GetNetworkFingerprint(), ch.GetNonce(), "")
+	// No Origin header goes out, so the challenge is bound to the empty origin; the key
+	// signs for this node's own gateway only.
+	if ch.GetAudience() != self {
+		return nil, identity.ErrOtherPeer
+	}
+	proof, err := identity.SignKeyChallenge(nk, ch.GetNetworkFingerprint(), ch.GetNonce(), "", self)
 	if err != nil {
 		return nil, err
 	}
@@ -119,17 +123,19 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 	return &res, nil
 }
 
-// nodeKey is this node's key on the network it serves: its credential in the log.
-func nodeKey(cfg Settings) (ed25519.PrivateKey, error) {
+// nodeKey is this node's key on the network it serves, its credential in the log, and its
+// peer id, the audience of its own gateway's sign-in challenges.
+func nodeKey(cfg Settings) (ed25519.PrivateKey, string, error) {
 	n, err := cfg.P2P.Network("")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	pk, _, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false)
+	pk, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return p2p.Ed25519(pk)
+	k, err := p2p.Ed25519(pk)
+	return k, id.String(), err
 }
 
 // postProto POSTs in to url as protobuf JSON and reads the answer into out, or the gateway's

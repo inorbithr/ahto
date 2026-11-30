@@ -31,7 +31,7 @@ import (
 
 const (
 	// SignContext opens the text a device key signs to sign in.
-	SignContext = "ahto/signin/v1\n"
+	SignContext = "ahto/signin/v2\n"
 	// nonceLife is how long a sign-in challenge holds.
 	nonceLife = 5 * time.Minute
 	// nonceLen is a challenge: 8 random bytes, the expiry, 16 bytes of HMAC.
@@ -66,6 +66,9 @@ type Service struct {
 	// authority group of a node that founded the network. Nil, invites are refused.
 	Writer Writer
 	Key    crypto.Signer
+	// Self is this node's peer id, the audience of its challenges: a device key signs it,
+	// so a signature made for one node never signs in at another (RFC 0030).
+	Self string
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string
@@ -164,15 +167,15 @@ func (s *Service) Fingerprint() (string, error) {
 }
 
 // SignKeyChallenge is the key proof of a sign-in challenge: k signs
-// SHA-256(SignText(fingerprint, nonce, origin)), and the credential id is k's log key in
-// hex. `ahto ui` proves the node key this way for a one-time code, and a gateway for a
-// session at a peer (RFC 0030).
-func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin string) (*identityv1.KeySignature, error) {
+// SHA-256(SignText(fingerprint, nonce, origin, audience)), and the credential id is k's log
+// key in hex. `ahto ui` proves the node key this way for a one-time code, and a gateway for
+// a session at a peer (RFC 0030).
+func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin, audience string) (*identityv1.KeySignature, error) {
 	key, err := p2p.KeyV2(k)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(SignText(fingerprint, nonce, origin))
+	digest := sha256.Sum256(SignText(fingerprint, nonce, origin, audience))
 	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
 	if err != nil {
 		return nil, err
@@ -181,9 +184,11 @@ func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin 
 }
 
 // SignText is what a device key signs to sign in, through SHA-256: ed25519 signs the
-// digest itself, a P-256 key (WebCrypto ECDSA with SHA-256) signs the text.
-func SignText(fingerprint string, nonce []byte, origin string) []byte {
-	return []byte(SignContext + fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin)
+// digest itself, a P-256 key (WebCrypto ECDSA with SHA-256) signs the text. The audience
+// is the peer id of the node that made the challenge, so a node that relays another's
+// challenge gets a signature that the other refuses.
+func SignText(fingerprint string, nonce []byte, origin, audience string) []byte {
+	return []byte(SignContext + fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin + "\n" + audience)
 }
 
 // challenge is the nonce for rnd and exp: it names the network and the origin without any
@@ -238,7 +243,7 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	pol, _ := s.log.Snapshot().PasskeyPolicy()
 	return &identityv1.CreateSignInChallengeResponse{
 		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp, RpId: rp,
-		AttestationRequired: len(pol.Roots) > 0,
+		AttestationRequired: len(pol.Roots) > 0, Audience: s.Self,
 	}, nil
 }
 
@@ -295,7 +300,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 }
 
 // verify checks a device key's signature over a challenge of this node for the caller's
-// origin: the grant and key it signs in, or why not. It spends nothing.
+// origin, naming this node as its audience: the grant and key it signs in, or why not. It spends nothing.
 func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.KeySignature, now time.Time) (p2p.Grant, []byte, error) {
 	fp, err := s.challenged(ctx, nonce, now)
 	if err != nil {
@@ -307,7 +312,7 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
 	}
 	g, ok := s.log.Snapshot().Credential(key)
-	digest := sha256.Sum256(SignText(fp, nonce, origin))
+	digest := sha256.Sum256(SignText(fp, nonce, origin, s.Self))
 	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
 		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
 	}

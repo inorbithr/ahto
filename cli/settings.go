@@ -263,12 +263,12 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	}
 	var o agent.DispatchOptions
 	if m != nil {
-		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface) (string, error) {
+		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
 			fp, err := m.svc.Fingerprint()
 			if err != nil {
 				return "", err
 			}
-			return identity.SignIn(ctx, cc, m.key, fp)
+			return identity.SignIn(ctx, cc, m.key, fp, peerID)
 		}
 	}
 	closeFC := func() {}
