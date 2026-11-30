@@ -867,6 +867,25 @@ every method.
 - **Not shipped yet:** #126 (the SDKs in `sdk/`, one folder per language) merged at 16:21 UTC,
   after this deploy. It changes no served page, so it goes out with the next deploy.
 
+## Engine and UI at 71d5f67: SDK layout, saved peer addresses, dependency watch (2026-11-30)
+
+Asked (owner, 2026-11-30): ship what merged since 975187e.
+
+- **71d5f67, deployed at 17:12:20 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit. This covers #126 (the SDKs in `sdk/`, one folder
+  per language), #133 (the record above), #135 (p2p keeps members' last-known addresses across
+  restarts, RFC 0008) and #134 (RFC 0027 chunk 1: `ahto deps outdated` and `ahto deps sync`,
+  and `DepsService`, read-only).
+  - Checks: `https://demo.ahto.dev/`, `/docs` and `/api/healthz` 200, and `https://ahto.dev/`
+    200. The served version is `v0.1.3-24-g71d5f67`, and the live entry script is the one this
+    build wrote.
+- **Public safety:** 37 files were fetched, including the 25 sitemap pages. No private
+  repository name and no secret. The hits are the same files as at 975187e: the known sample
+  paths and documentation addresses, the owner's name in a sample table, and the owner's email
+  address in the docs, which may be public.
+- **Not used on the demo yet:** the dependency watch runs by hand, and the demo has no unit
+  that syncs it. Its tables stay empty there until RFC 0027 chunk 2.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
