@@ -47,8 +47,11 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`empty for the default branch head: it is optional on purpose, so a call reads the head unless it names `+
 	`another commit. Resources: ahto://schema is the lake schema, and ahto://{repo}/{commit}/{+path} a file `+
 	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+
-	`tools take the repository id it answers. A count, a ranking or anything across many commits or files is `+
-	`source_run_query (DuckDB SQL, read only) after source_get_schema. One symbol's definition, callers, tests `+
+	`tools take the repository id it answers. The most changed files (in a window: since, until), the files `+
+	`that change with a path, and the commits that added or removed a text are the built-ins hot_files, `+
+	`co_changes and introduced_by, through function_call. Any other count, ranking or question across many `+
+	`commits or files is source_run_query (DuckDB SQL, read only) after source_get_schema with table set to `+
+	`each table it needs. One symbol's definition, callers, tests `+
 	`and history is function_call with name explain_symbol; function_list names the other built-ins. Reading `+
 	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
 	`prompts ahto_start, ahto_explain and ahto_review start these tasks.`,
