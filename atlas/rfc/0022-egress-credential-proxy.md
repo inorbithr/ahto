@@ -5,7 +5,7 @@ title: A credential proxy that keeps API keys out of agent processes
 status: accepted
 date: 2026-11-30
 public: false
-summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, drops every auth header the client sent and sets the real one on the way out. The claude driver in API key mode starts one per run, gives the CLI ANTHROPIC_BASE_URL and a placeholder key, and closes it when the run ends, so the real key never enters the CLI's environment. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM."
+summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, drops every auth header the client sent and sets the real one on the way out. The claude and codex drivers in API key mode start one per run, give the CLI the route's URL as its base URL and a placeholder key, and close it when the run ends, so the real key never enters the CLI's environment. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM."
 ---
 
 ## Problem
@@ -46,6 +46,8 @@ func (s *Server) Close()      // idempotent; also runs when ctx ends
   from the client's request, then sets the route's header to the real value. `Rewrite`
   (unlike `Director`) adds no `X-Forwarded-*` headers.
 - `FlushInterval: -1` writes every chunk as it comes, so server-sent events stream.
+- A WebSocket handshake passes through: `ReverseProxy` forwards the `Upgrade` request with
+  the route's header set, and after the upstream's 101 copies bytes both ways.
 - A path with a `.` or `..` segment, or one outside `Prefix`, is refused with 403 before
   anything goes upstream.
 - Logs name the method, the path and the error, never a header value. An upstream failure
@@ -71,6 +73,25 @@ In API key mode, with a key set and the agent switched on, `Run` starts a Route 
 The route's `Close` is handed to the process runner as the run's cleanup. It runs on every
 way a run ends: the process exits, the context ends, or the start fails early (agent
 switched off, no key, binary missing, temp dir not created). Subscription mode is unchanged.
+
+### The codex driver (`src/agent/codex.go`)
+
+The same, with a route to `https://api.openai.com`, header `Authorization`, value
+`Bearer <key>` and prefix `/v1/`. The CLI gets:
+
+- `-c openai_base_url="<route URL>/v1"` on its command line,
+- `CODEX_API_KEY` = `ahto-egress-placeholder`,
+- `NO_PROXY` and `no_proxy` with `127.0.0.1` in front, as for claude.
+
+### Shared by both drivers (`src/agent/cli.go`)
+
+- `cliAgentBase.api` is the provider's route without a value; each driver sets it in its
+  constructor, and tests point it at a fake upstream.
+- `cliAgentBase.keyProxy(ctx, value)` starts the run's route in API key mode (key set,
+  agent on) and returns its URL and its `Close`; it returns nothing in other modes.
+- `proxyEnv(keyVar)` returns the placeholder under the CLI's key variable and the
+  `NO_PROXY` pair.
+- `apiKeyPlaceholder` is the one placeholder string.
 
 ## Chunk 1 (2026-11-30)
 
@@ -158,6 +179,91 @@ allow list and DNS rebinding guards are out of scope for this chunk.
 - The claude upstream is fixed to `https://api.anthropic.com`; a configurable base URL
   (for a gateway in front of the API) is not offered yet.
 
+## Codex behind the Route (2026-11-30)
+
+### Asked (2026-11-30)
+
+Make the codex driver in API key mode work like the claude driver: a route per run, a base
+URL on 127.0.0.1 and the placeholder key for the CLI, and the route setting
+`Authorization: Bearer <key>` toward `https://api.openai.com` with prefix `/v1/`.
+Subscription mode (ChatGPT login) stays as it is. Fold what the two drivers share into one
+helper rather than copying it.
+
+### Found (2026-11-30)
+
+- Code read: `src/agent/codex.go` put the real key into `CODEX_API_KEY`. The claude driver
+  held the route start, the placeholder constant, the `NO_PROXY` loop and the `api` field
+  in its own file, ready to be shared.
+- codex-cli 0.167.0 (`codex --version`, the npm package `@openai/codex` with its native
+  binary), probed on 2026-11-30 against a logging server on 127.0.0.1:
+  - The environment variable `OPENAI_BASE_URL` is ignored. With it set, the CLI still went
+    to `wss://api.openai.com/v1/responses` and `https://api.openai.com/v1/responses`.
+  - The config key `openai_base_url`, given as `-c openai_base_url="http://127.0.0.1:<port>/v1"`,
+    is honoured. The logging server saw `GET /v1/responses` with `Upgrade: websocket` and
+    `POST /v1/responses`, each with `Authorization: Bearer <the CODEX_API_KEY value>`.
+  - The CLI tries a WebSocket first and falls back to HTTPS when it fails. Every path is
+    under `/v1/`.
+- Go's `httputil.ReverseProxy` forwards an `Upgrade` request and, after a 101, copies
+  bytes both ways, so the route needed no change for the WebSocket path.
+
+### Decided
+
+1. Pass the base URL as a `-c` config override, not an environment variable: it is the
+   setting the CLI honours, and it overrides the user's `config.toml` for this run only.
+2. The route's value is `Bearer <key>` in `Authorization`. The route already drops the
+   client's `Authorization`, so the placeholder never travels upstream.
+3. Move the route start, the placeholder, the `NO_PROXY` pair and the `api` field into
+   `cliAgentBase` and `cli.go`. Each driver keeps only its upstream, header, key variable and
+   the way it hands the URL to its CLI.
+4. Leave `src/egress/egress.go` unchanged; add a test that proves the WebSocket path.
+
+### Built (2026-11-30)
+
+- `src/agent/cli.go`: `apiKeyPlaceholder`, `cliAgentBase.api`, `keyProxy`, `proxyEnv`.
+- `src/agent/claude.go`: uses them; its own constant, field and route start are gone.
+- `src/agent/codex.go`: the route in API key mode, the `-c openai_base_url` argument and the
+  placeholder in `CODEX_API_KEY`.
+- `src/agent/cli_test.go`: `TestCodexArgsAndEnv` covers both modes,
+  `TestCodexAPIKeyThroughProxy`, `TestProxyClosesWhenStartFails`, and `waitClosed` shared
+  with `TestClaudeAPIKeyThroughProxy`.
+- `src/agent/live_test.go`: `TestLiveClaudeAPIKey` became `TestLiveAPIKey` with a claude
+  case (`ANTHROPIC_API_KEY`) and a codex case (`OPENAI_API_KEY`).
+- `src/egress/egress_test.go`: `TestRouteUpgradesWebSocket`.
+
+### Proof (2026-11-30)
+
+- `go test -race ./src/agent ./src/egress`: passes.
+  - `TestCodexArgsAndEnv`: in API key mode no variable holds the real key,
+    `CODEX_API_KEY` is the placeholder, the arguments carry
+    `-c openai_base_url="http://127.0.0.1:1/v1"`, and `NO_PROXY` and `no_proxy` start with
+    `127.0.0.1` and keep the inherited value. In subscription mode the arguments and
+    `NO_PROXY` are as before and neither `OPENAI_API_KEY` nor `CODEX_API_KEY` reaches the
+    CLI.
+  - `TestCodexAPIKeyThroughProxy`: a fake codex checks its environment and its
+    `openai_base_url` argument, then posts to `<base>/responses` with curl. The fake upstream
+    receives `POST /v1/responses` with `Bearer real-key`; after the run the route no longer
+    answers.
+  - `TestProxyClosesWhenStartFails`: both drivers with a missing binary and with a script
+    whose interpreter does not exist. Each start fails and the goroutine count returns to
+    where it was, so no route stays open.
+  - `TestRouteUpgradesWebSocket`: the upstream gets `Bearer real-key` (the client sent a
+    placeholder), answers 101, and a line sent after the upgrade comes back.
+- A manual run of the real codex-cli 0.167.0 through the driver, with the route pointed at
+  a fake TLS upstream: the upstream received `GET /v1/responses` with `Upgrade: websocket`
+  and `Authorization: Bearer <the real key>`.
+- `AHTO_AGENT_LIVE_CLI=codex go test -run TestLiveCLI ./src/agent` (subscription mode,
+  ChatGPT login): passes, the CLI answered "pong".
+- `TestLiveAPIKey` was not run for codex on 2026-11-30: no OpenAI API key was available on
+  the machine that built this.
+
+### Not done
+
+- A codex version older than the one checked may not know `openai_base_url`. It would send
+  the placeholder to `api.openai.com` and get 401; the real key still stays out.
+- A user `config.toml` that picks another `model_provider` does not use `openai_base_url`,
+  so such a run would not reach the route. The driver does not override the provider.
+- The live API key run for codex is still to be done with a real key.
+
 ## Next chunks
 
 1. A CONNECT proxy with a host allow list for the microVM, so an agent's other traffic
@@ -166,11 +272,14 @@ allow list and DNS rebinding guards are out of scope for this chunk.
    the allow list nor a DNS answer can point the proxy at the host or the local network.
 3. A vsock forwarder: the VM's guest connects to a vsock port, the host side hands the
    connection to a Route or the CONNECT proxy.
-4. Codex in API key mode through a Route, once its CLI's base URL setting is checked the
-   same way as claude's.
+4. Done on 2026-11-30: codex in API key mode through a Route (see "Codex behind the
+   Route").
 
 ## Status log
 
 - 2026-11-30: opened and built (chunk 1). Package and agent tests pass, the agent test
   fails on the old code, the real CLI was seen going through the route; the live test was
   not run for lack of a key.
+- 2026-11-30: codex behind the Route. Unit and package tests pass, the real codex CLI was
+  seen sending the real key through the route, subscription mode passed live; the live
+  API key test was not run for lack of an OpenAI key.

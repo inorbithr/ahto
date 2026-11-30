@@ -6,24 +6,35 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/egress"
 )
 
 // codexAgent runs `codex exec --json`.
 type codexAgent struct{ cliAgentBase }
 
 func newCodex(cfg Config, mcp map[string]MCPServer, on bool) *codexAgent {
-	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on}}
+	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on,
+		api: egress.Route{Upstream: "https://api.openai.com", Header: "Authorization", Prefix: "/v1/"}}}
 }
 
+// Run starts the CLI. In API key mode it first starts a credential proxy for the run, so
+// the CLI and everything it runs see only a placeholder key; the proxy closes with the run.
 func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	prompt := t.Prompt
 	if t.System != "" {
 		prompt = t.System + "\n\n" + prompt
 	}
-	return a.start(ctx, t, a.args(t), a.env(), prompt, &codexParser{}, nil)
+	proxy, done, err := a.keyProxy(ctx, "Bearer "+a.cfg.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	return a.start(ctx, t, a.args(t, proxy), a.env(), prompt, &codexParser{}, done)
 }
 
-func (a *codexAgent) args(t Task) []string {
+// args are the CLI's flags. In API key mode proxy is the run's credential proxy: the
+// built-in OpenAI provider is pointed at it through the openai_base_url setting.
+func (a *codexAgent) args(t Task, proxy string) []string {
 	sandbox := "read-only"
 	if a.cfg.Sandbox == SandboxWorkspaceWrite {
 		sandbox = "workspace-write"
@@ -31,6 +42,9 @@ func (a *codexAgent) args(t Task) []string {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", sandbox}
 	if m := a.model(t); m != "" {
 		args = append(args, "-m", m)
+	}
+	if proxy != "" {
+		args = append(args, "-c", "openai_base_url="+tomlString(proxy+"/v1"))
 	}
 	for _, n := range sortedKeys(a.mcp) {
 		s, key := a.mcp[n], "mcp_servers."+tomlKey(n)
@@ -46,10 +60,13 @@ func (a *codexAgent) args(t Task) []string {
 	return append(args, "-")
 }
 
+// env is the CLI's environment. In API key mode CODEX_API_KEY holds the placeholder,
+// never the real key: the run's credential proxy adds that.
 func (a *codexAgent) env() []string {
 	if a.cfg.Auth == AuthAPIKey {
-		return childEnv([]string{"CODEX_HOME"}, map[string]string{"CODEX_API_KEY": a.cfg.APIKey})
+		return childEnv([]string{"CODEX_HOME"}, proxyEnv("CODEX_API_KEY"))
 	}
+	// A subscription signs in through the CLI's own login in CODEX_HOME.
 	return childEnv([]string{"CODEX_HOME"}, nil)
 }
 

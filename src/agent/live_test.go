@@ -14,6 +14,7 @@ import (
 //	AHTO_AGENT_LIVE_OLLAMA=http://127.0.0.1:11434/v1   (AHTO_AGENT_LIVE_OLLAMA_MODEL, default qwen2.5:0.5b)
 //	AHTO_AGENT_LIVE_CLI=claude,codex                    (the signed-in CLIs on PATH)
 //	AHTO_AGENT_LIVE_CLI=claude and ANTHROPIC_API_KEY    (claude in API key mode, through the credential proxy)
+//	AHTO_AGENT_LIVE_CLI=codex and OPENAI_API_KEY        (codex in API key mode, through the credential proxy)
 //
 // They check the plumbing (a ready check, a streamed answer, usage, a tool call through
 // MCP), not how good a model is.
@@ -111,30 +112,48 @@ func TestLiveCLI(t *testing.T) {
 	}
 }
 
-// TestLiveClaudeAPIKey runs the real claude CLI in API key mode. The CLI holds only the
-// placeholder key, so an answer proves the run's credential proxy added the real one.
-func TestLiveClaudeAPIKey(t *testing.T) {
-	key := os.Getenv("ANTHROPIC_API_KEY")
-	if !slices.Contains(strings.Split(os.Getenv("AHTO_AGENT_LIVE_CLI"), ","), Claude) || key == "" {
-		t.Skip("set AHTO_AGENT_LIVE_CLI=claude and ANTHROPIC_API_KEY")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
+// TestLiveAPIKey runs the real claude and codex CLIs in API key mode. The CLI holds only
+// the placeholder key, so an answer proves the run's credential proxy added the real one.
+func TestLiveAPIKey(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
-	cfg := s.Claude
-	cfg.Enabled, cfg.Auth, cfg.APIKey = true, AuthAPIKey, key
-	a := newClaude(cfg, nil, true)
-	if v, _ := envOf(a.env("http://127.0.0.1:1"), "ANTHROPIC_API_KEY"); v == key {
-		t.Fatal("the CLI would get the real key")
+	for _, c := range []struct {
+		name, keyVar string
+		cfg          Config
+		start        func(Config) Agent
+		env          func(Agent) []string
+	}{
+		{Claude, "ANTHROPIC_API_KEY", s.Claude,
+			func(c Config) Agent { return newClaude(c, nil, true) },
+			func(a Agent) []string { return a.(*claudeAgent).env("http://127.0.0.1:1") }},
+		{Codex, "OPENAI_API_KEY", s.Codex,
+			func(c Config) Agent { return newCodex(c, nil, true) },
+			func(a Agent) []string { return a.(*codexAgent).env() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			key := os.Getenv(c.keyVar)
+			if !slices.Contains(strings.Split(os.Getenv("AHTO_AGENT_LIVE_CLI"), ","), c.name) || key == "" {
+				t.Skipf("set AHTO_AGENT_LIVE_CLI=%s and %s", c.name, c.keyVar)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			cfg := c.cfg
+			cfg.Enabled, cfg.Auth, cfg.APIKey = true, AuthAPIKey, key
+			a := c.start(cfg)
+			for _, kv := range c.env(a) {
+				if strings.Contains(kv, key) {
+					t.Fatal("the CLI would get the real key")
+				}
+			}
+			ch, err := a.Run(ctx, Task{Prompt: "Reply with the single word pong.", Dir: t.TempDir(), MaxTurns: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Collect(ctx, ch)
+			if err != nil || !strings.Contains(strings.ToLower(res.Text), "pong") {
+				t.Fatalf("run %q %v", res.Text, err)
+			}
+			t.Logf("%s api key: %q, usage %+v", c.name, res.Text, res.Usage)
+		})
 	}
-	ch, err := a.Run(ctx, Task{Prompt: "Reply with the single word pong.", Dir: t.TempDir(), MaxTurns: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := Collect(ctx, ch)
-	if err != nil || !strings.Contains(strings.ToLower(res.Text), "pong") {
-		t.Fatalf("run %q %v", res.Text, err)
-	}
-	t.Logf("claude api key: %q, usage %+v", res.Text, res.Usage)
 }

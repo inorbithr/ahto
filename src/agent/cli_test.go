@@ -170,7 +170,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 		t.Errorf("api key args %v", args)
 	}
 	env = a.env("http://127.0.0.1:1")
-	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != claudeAPIKeyPlaceholder {
+	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != apiKeyPlaceholder {
 		t.Errorf("api key env %q", v)
 	}
 	if v, _ := envOf(env, "ANTHROPIC_BASE_URL"); v != "http://127.0.0.1:1" {
@@ -218,27 +218,53 @@ func TestChildEnvIsAllowList(t *testing.T) {
 
 func TestCodexArgsAndEnv(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "from-shell")
+	t.Setenv("CODEX_API_KEY", "from-shell")
+	t.Setenv("NO_PROXY", "example.test")
+	t.Setenv("no_proxy", "")
 	mcp := map[string]MCPServer{
 		"my srv": {Command: []string{`/bin/a "b"`, "x\ty"}, Env: map[string]string{"K": `v\w`}},
 		"web":    {URL: "https://example.test/mcp"},
 	}
 	a := newCodex(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly}, mcp, true)
-	got := strings.Join(a.args(Task{}), " ")
+	got := strings.Join(a.args(Task{}, ""), " ")
 	want := `exec --json --skip-git-repo-check --ephemeral -s read-only` +
 		` -c mcp_servers."my srv".command="/bin/a \"b\"" -c mcp_servers."my srv".args=["x\u0009y"]` +
 		` -c mcp_servers."my srv".env.K="v\\w" -c mcp_servers.web.url="https://example.test/mcp" -`
 	if got != want {
 		t.Errorf("args\n got %s\nwant %s", got, want)
 	}
-	if _, ok := envOf(a.env(), "OPENAI_API_KEY"); ok {
-		t.Error("the shell's API key reaches a subscription run")
+	env := a.env()
+	for _, k := range []string{"OPENAI_API_KEY", "CODEX_API_KEY"} {
+		if _, ok := envOf(env, k); ok {
+			t.Errorf("%s reaches a subscription run", k)
+		}
 	}
-	a = newCodex(Config{Auth: AuthAPIKey, APIKey: "k", Sandbox: SandboxWorkspaceWrite, Model: "m"}, nil, true)
-	if got := strings.Join(a.args(Task{}), " "); got != "exec --json --skip-git-repo-check --ephemeral -s workspace-write -m m -" {
-		t.Errorf("args %s", got)
+	if v, _ := envOf(env, "NO_PROXY"); v != "example.test" {
+		t.Errorf("a subscription run's NO_PROXY changed: %q", v)
 	}
-	if v, _ := envOf(a.env(), "CODEX_API_KEY"); v != "k" {
+
+	a = newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxWorkspaceWrite, Model: "m"}, nil, true)
+	got = strings.Join(a.args(Task{}, "http://127.0.0.1:1"), " ")
+	want = `exec --json --skip-git-repo-check --ephemeral -s workspace-write -m m -c openai_base_url="http://127.0.0.1:1/v1" -`
+	if got != want {
+		t.Errorf("api key args\n got %s\nwant %s", got, want)
+	}
+	env = a.env()
+	for _, kv := range env {
+		if strings.Contains(kv, "real-key") {
+			t.Errorf("the real key is in the environment: %s", kv)
+		}
+	}
+	if v, _ := envOf(env, "CODEX_API_KEY"); v != apiKeyPlaceholder {
 		t.Errorf("api key env %q", v)
+	}
+	for _, k := range []string{"NO_PROXY", "no_proxy"} {
+		if v, _ := envOf(env, k); !strings.HasPrefix(v, "127.0.0.1,") && v != "127.0.0.1" {
+			t.Errorf("%s=%q does not start with 127.0.0.1", k, v)
+		}
+	}
+	if v, _ := envOf(env, "NO_PROXY"); v != "127.0.0.1,example.test" {
+		t.Errorf("NO_PROXY=%q lost the inherited value", v)
 	}
 }
 
@@ -399,7 +425,7 @@ func TestClaudeAPIKeyThroughProxy(t *testing.T) {
 	defer up.Close()
 	cli := fakeCLI(t, `env | grep -q real-key && exit 4
 case "$ANTHROPIC_BASE_URL" in http://127.0.0.1:*) ;; *) exit 5 ;; esac
-[ "$ANTHROPIC_API_KEY" = "`+claudeAPIKeyPlaceholder+`" ] || exit 6
+[ "$ANTHROPIC_API_KEY" = "`+apiKeyPlaceholder+`" ] || exit 6
 body=$(curl -sf -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/v1/messages") || exit 7
 printf '{"type":"result","result":"%s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body"`)
 	if _, err := exec.LookPath("curl"); err != nil {
@@ -419,12 +445,85 @@ printf '{"type":"result","result":"%s %s","is_error":false,"num_turns":1}\n' "$A
 	if k := <-gotKey; k != "real-key" {
 		t.Errorf("the upstream got key %q", k)
 	}
+	waitClosed(t, proxy)
+}
+
+// TestCodexAPIKeyThroughProxy runs a fake codex in API key mode: the CLI's environment
+// holds no real key, only a placeholder, its flags point the OpenAI provider at the run's
+// proxy, and the key still reaches the upstream as a bearer token because the proxy adds it.
+func TestCodexAPIKeyThroughProxy(t *testing.T) {
+	ctx := context.Background()
+	gotAuth := make(chan string, 1)
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth <- r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, "pong")
+	}))
+	defer up.Close()
+	cli := fakeCLI(t, `env | grep -q real-key && exit 4
+base=
+for a in "$@"; do case "$a" in openai_base_url=*) base=$(echo "${a#openai_base_url=}" | tr -d '"') ;; esac; done
+case "$base" in http://127.0.0.1:*/v1) ;; *) exit 5 ;; esac
+[ "$CODEX_API_KEY" = "`+apiKeyPlaceholder+`" ] || exit 6
+case "$NO_PROXY" in 127.0.0.1*) ;; *) exit 8 ;; esac
+body=$(curl -sf -X POST -H "Authorization: Bearer $CODEX_API_KEY" "$base/responses") || exit 7
+printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s"}}\n' "$base" "$body"
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl is not on PATH")
+	}
+
+	a := newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
+	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
+	r, err := Collect(ctx, mustRun(ctx, t, a))
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	base, body, _ := strings.Cut(r.Text, " ")
+	if body != "pong" {
+		t.Fatalf("result %q", r.Text)
+	}
+	if got := <-gotAuth; got != "POST /v1/responses Bearer real-key" {
+		t.Errorf("the upstream got %q", got)
+	}
+	waitClosed(t, strings.TrimSuffix(base, "/v1"))
+}
+
+// TestProxyClosesWhenStartFails starts both drivers in API key mode with a CLI that cannot
+// run: the run's credential proxy must not outlive the failed start.
+func TestProxyClosesWhenStartFails(t *testing.T) {
+	ctx := context.Background()
+	bad := fakeCLI(t, "")
+	if err := os.WriteFile(bad, []byte("#!/nonexistent/interpreter\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "none")
+	before := runtime.NumGoroutine()
+	for _, bin := range []string{missing, bad} {
+		cfg := Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: bin}
+		for _, a := range []Agent{newClaude(cfg, nil, true), newCodex(cfg, nil, true)} {
+			if _, err := a.Run(ctx, Task{}); err == nil {
+				t.Fatalf("%s with %s started", a.Info().Name, bin)
+			}
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && runtime.NumGoroutine() > before {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Errorf("%d goroutines before, %d after the failed starts: a proxy is still open", before, n)
+	}
+}
+
+// waitClosed fails the test unless the proxy at url stops answering soon.
+func waitClosed(t *testing.T, url string) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, proxy+"/v1/messages", nil)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/x", nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			break
+			return
 		}
 		_ = resp.Body.Close()
 		if time.Now().After(deadline) {

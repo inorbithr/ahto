@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -120,6 +121,61 @@ func TestRouteStreamsEvents(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("event %s did not arrive before the upstream finished: the route buffers", want)
 		}
+	}
+}
+
+// TestRouteUpgradesWebSocket sends a WebSocket handshake through a route that sets a
+// bearer token: the upstream gets the real token and not the client's, answers 101, and
+// bytes then flow both ways over the same connection.
+func TestRouteUpgradesWebSocket(t *testing.T) {
+	gotAuth := make(chan string, 1)
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth <- r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/responses" || r.Header.Get("Upgrade") != "websocket" {
+			http.Error(w, "no upgrade", http.StatusBadRequest)
+			return
+		}
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		line, _ := rw.ReadString('\n')
+		_, _ = rw.WriteString("echo " + line)
+		_ = rw.Flush()
+	}))
+	t.Cleanup(up.Close)
+	s, err := Start(t.Context(), Route{Upstream: up.URL, Header: "Authorization", Value: "Bearer real-key", Prefix: "/v1/", Transport: up.Client().Transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", strings.TrimPrefix(s.URL(), "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(conn, "GET /v1/responses HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+
+		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer placeholder\r\n\r\n")
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close() // a 101 has no body; the bytes after it stay in br
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if a := <-gotAuth; a != "Bearer real-key" {
+		t.Errorf("the upstream got authorization %q", a)
+	}
+	_, _ = io.WriteString(conn, "ping\n")
+	if line, _ := br.ReadString('\n'); line != "echo ping\n" {
+		t.Errorf("after the upgrade read %q", line)
 	}
 }
 
