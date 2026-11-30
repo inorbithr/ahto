@@ -148,7 +148,7 @@ The credential goes into the agent's process only (with `auth: subscription`, se
 `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the peer's environment instead). It is
 never written to the microVM's disks and is masked in every event and in the diff.
 
-The design is [RFC 0029](../atlas/rfc/0029-agent-dispatch-to-a-peer-sandbox.md).
+The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 
 ## Where it stops
 

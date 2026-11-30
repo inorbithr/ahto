@@ -146,23 +146,6 @@ func TestCgroupFiles(t *testing.T) {
 	if _, err := jailPID(d, os.Getuid()+1); err == nil {
 		t.Fatal("a process of another uid accepted")
 	}
-	for _, c := range []struct {
-		events string
-		want   bool
-	}{{"populated 1\nfrozen 0\n", true}, {"populated 0\nfrozen 0\n", false}} {
-		if err := os.WriteFile(filepath.Join(d, "cgroup.events"), []byte(c.events), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := populated(d); err != nil || got != c.want {
-			t.Fatalf("%q: %v %v", c.events, got, err)
-		}
-	}
-	if got, err := populated(filepath.Join(d, "gone")); err != nil || got {
-		t.Fatalf("a gone cgroup: %v %v", got, err)
-	}
-	if err := killCgroup(context.Background(), filepath.Join(d, "gone")); err != nil {
-		t.Fatalf("killing a gone cgroup: %v", err)
-	}
 }
 
 func TestPlaceImageCopies(t *testing.T) {

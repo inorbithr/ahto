@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { useLoad } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
-import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, Seg, SwitchField, useHashQuery } from "../parts.tsx";
+import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, ReadFailed, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
 import {
@@ -95,7 +95,7 @@ export function useSources() {
 
 function useAdvisory(id: string) {
   const r = useLoad((s) => abortable(cached(`advisory:${id}`, () => getAdvisory(id)), s).then((d) => ({ id, d })), `advisory:${id}`);
-  return { data: r.data?.id === id ? r.data.d : null, error: r.data?.id === id ? null : r.error };
+  return { data: r.data?.id === id ? r.data.d : null, error: r.data?.id === id ? null : r.error, reload: r.reload };
 }
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -452,7 +452,7 @@ const H = "text-[12px] font-semibold tracking-[0.04em] uppercase text-muted-fore
 
 function AdvisoryBody({ id, hash }: { id: string; hash: string }) {
   const r = useAdvisory(id);
-  if (r.error) return <Note>ahto could not read {id}: {r.error}</Note>;
+  if (r.error) return <ReadFailed title={`Could not read ${id}`} error={r.error} retry={r.reload} />;
   if (!r.data) return <Note>Reading {id}…</Note>;
   const d = r.data;
   const a = d.advisory;

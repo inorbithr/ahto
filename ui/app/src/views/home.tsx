@@ -9,7 +9,7 @@ import { Lock, Play, Plus } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { formatCode } from "../code-route.ts";
 import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
-import { Avatar, EYEBROW, Note, PersonName, Seg } from "../parts.tsx";
+import { Avatar, EYEBROW, PersonName, ReadFailed, Seg } from "../parts.tsx";
 import { RPC } from "../api.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { kindOf } from "../sync.ts";
@@ -24,7 +24,12 @@ const EXAMPLE = "https://github.com/golang/example.git";
 
 export function HomePage() {
   const lake = useLake();
-  if (lake.error) return <Note>The lake did not answer: {lake.error}</Note>;
+  if (lake.error)
+    return (
+      <div className="mx-auto w-full max-w-3xl px-6 py-10 max-sm:px-4">
+        <ReadFailed title="The lake did not answer" error={lake.error} retry={lake.reload} />
+      </div>
+    );
   if (!lake.data) return <LakeLoading />;
   return lake.data.length ? <Filled repos={lake.data} /> : <Welcome />;
 }

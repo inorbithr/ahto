@@ -1,6 +1,6 @@
 ---
 kind: rfc
-number: 29
+number: 30
 title: Agent dispatch to a peer, in a Firecracker sandbox
 status: accepted
 date: 2026-11-30

@@ -255,7 +255,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in
 // agents.dispatch.peers, signing in at each with the node key m holds, and takes runs from
-// them into Firecracker microVMs when agents.dispatch.accept is on (RFC 0029). The
+// them into Firecracker microVMs when agents.dispatch.accept is on (RFC 0030). The
 // provider is opened on Linux only, with its paths set, and needs root for the jailer.
 func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
 	if cmd.Name != "serve" {

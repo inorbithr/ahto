@@ -19,7 +19,7 @@ import (
 var ErrOtherNetwork = status.Error(codes.PermissionDenied, "the gateway serves another network")
 
 // SignIn signs in at the gateway behind cc with the device key k, the way `ahto ui` and
-// a gateway calling a peer do (RFC 0029), and answers the session secret to send in the
+// a gateway calling a peer do (RFC 0030), and answers the session secret to send in the
 // protocol.SessionHeader metadata of later calls. With network set, a gateway whose
 // challenge names another network fingerprint is refused before k signs anything. A
 // gateway with identity off answers FAILED_PRECONDITION, which SignIn returns as is.

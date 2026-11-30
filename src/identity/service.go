@@ -166,7 +166,7 @@ func (s *Service) Fingerprint() (string, error) {
 // SignKeyChallenge is the key proof of a sign-in challenge: k signs
 // SHA-256(SignText(fingerprint, nonce, origin)), and the credential id is k's log key in
 // hex. `ahto ui` proves the node key this way for a one-time code, and a gateway for a
-// session at a peer (RFC 0029).
+// session at a peer (RFC 0030).
 func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin string) (*identityv1.KeySignature, error) {
 	key, err := p2p.KeyV2(k)
 	if err != nil {

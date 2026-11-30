@@ -13,17 +13,17 @@ func TestCount(t *testing.T) {
 func TestClip(t *testing.T) {
 	for _, c := range []struct {
 		s    string
-		max  int
+		n    int
 		want string
 	}{
 		{"short", 10, "short"},
-		{"abcdefghij", 10, "abcdefghij"},
-		{"abcdefghijk", 10, "abcdefg…"},
-		{"ééééé", 7, "éé…"}, // the cut moves back to a character boundary
-		{"abc", 2, ""},
+		{"exactly10!", 10, "exactly10!"},
+		{"longer than ten", 10, "longer tha..."},
+		{"aé", 2, "a..."}, // é is two bytes; the cut does not split it
+		{"", 0, ""},
 	} {
-		if got := Clip(c.s, c.max); got != c.want {
-			t.Errorf("Clip(%q, %d) = %q, want %q", c.s, c.max, got, c.want)
+		if got := Clip(c.s, c.n); got != c.want {
+			t.Errorf("Clip(%q, %d) = %q, want %q", c.s, c.n, got, c.want)
 		}
 	}
 }

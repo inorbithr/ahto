@@ -43,6 +43,16 @@ type Settings struct {
 	// own (SetSyncSchedule sets one, 0 among them to turn it off). 0 turns the default off;
 	// else from MinSyncInterval to MaxSyncInterval. Default 5 minutes.
 	SyncInterval time.Duration `yaml:"sync_interval"`
+	// Webhook lets a git host tell the server a repository changed, so it syncs at once.
+	Webhook Webhook `yaml:"webhook"`
+}
+
+// Webhook is lake.webhook: the GitHub webhook route of `ahto serve`, /hooks/v1/github.
+type Webhook struct {
+	// SecretFile is a file that holds the webhook's secret, the same one set on GitHub.
+	// Every delivery must be signed with it (X-Hub-Signature-256). Empty turns the route
+	// off. The secret lives in a file so the config can be shared or committed.
+	SecretFile string `yaml:"secret_file"`
 }
 
 // Derive says what query.Derive writes (atlas/rfc/0005).

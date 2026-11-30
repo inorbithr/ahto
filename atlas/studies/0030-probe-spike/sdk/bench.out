@@ -1,0 +1,56 @@
+goos: darwin
+goarch: arm64
+pkg: sdk
+cpu: Apple M4 Pro
+BenchmarkPlain-14          	67432777	         9.519 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	58336436	        10.55 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	64336552	        10.08 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	60633872	         9.868 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	62087164	        10.06 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	62871932	         9.910 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	65550787	         9.614 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	63198640	         9.555 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	70541901	         9.740 ns/op	       0 B/op	       0 allocs/op
+BenchmarkPlain-14          	51628447	        10.30 ns/op	       0 B/op	       0 allocs/op
+BenchmarkProbesOff-14      	35998740	        19.73 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	31190299	        16.96 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	36140584	        16.78 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	38162071	        30.14 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	19403371	        33.02 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	16974885	        35.81 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	32426374	        34.75 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	29256469	        17.31 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	36541081	        18.73 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbesOff-14      	33543524	        16.03 ns/op	       5 B/op	       1 allocs/op
+BenchmarkProbeOnLine-14    	16002044	        36.56 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	16184757	        36.97 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	15830907	        72.46 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	14050428	        38.65 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	13902096	        37.41 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	15653960	        39.46 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	16886127	        37.56 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	16058935	        39.23 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	16526364	        42.17 ns/op	      40 B/op	       3 allocs/op
+BenchmarkProbeOnLine-14    	15656853	        38.08 ns/op	      40 B/op	       3 allocs/op
+BenchmarkTypedOff-14       	59955782	        10.77 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	52830466	        10.92 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	53663062	        11.12 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	54745983	        11.13 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	57154875	        12.04 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	54479830	        14.44 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	44191843	        14.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	49910232	        13.16 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	42170984	        13.43 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOff-14       	41566839	        14.68 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	36883450	        14.20 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	43370227	        13.88 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	43833745	        13.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	45432602	        13.96 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	38782134	        14.52 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	44296378	        13.29 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	42587925	        14.35 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	45334340	        14.69 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	41634841	        15.17 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTypedOnLine-14    	37403478	        14.10 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	sdk	36.297s

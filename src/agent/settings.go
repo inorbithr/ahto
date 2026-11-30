@@ -46,7 +46,7 @@ type Settings struct {
 	// MCP are the MCP servers every agent gets as tools.
 	MCP MCP `yaml:"mcp"`
 	// Dispatch runs agents on other peers of the network, and takes runs from them, in a
-	// sandbox (RFC 0029).
+	// sandbox (RFC 0030).
 	Dispatch Dispatch `yaml:"dispatch"`
 }
 

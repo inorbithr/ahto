@@ -16,6 +16,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // GuestUser is the uid and gid of the unprivileged user every sandbox image has, and
@@ -173,7 +175,7 @@ func (r ExecRequest) Validate() error {
 		k, _, ok := strings.Cut(kv, "=")
 		switch {
 		case !ok || k == "":
-			return fmt.Errorf("sandbox: env entry %q is not NAME=value", clip(kv))
+			return fmt.Errorf("sandbox: env entry %q is not NAME=value", words.Clip(kv, 40))
 		case strings.IndexByte(kv, 0) >= 0:
 			return fmt.Errorf("sandbox: env entry %s holds a NUL byte", k)
 		case seen[k]:
@@ -194,7 +196,7 @@ func (r ExecRequest) Validate() error {
 // the root. A provider checks every CopyIn and CopyOut path with it.
 func CleanPath(p string) (string, error) {
 	if !path.IsAbs(p) || strings.IndexByte(p, 0) >= 0 {
-		return "", fmt.Errorf("sandbox: path %q is not absolute", clip(p))
+		return "", fmt.Errorf("sandbox: path %q is not absolute", words.Clip(p, 40))
 	}
 	c := path.Clean(p)
 	if c == "/" {
@@ -216,11 +218,4 @@ func ValidID(id string) bool {
 		}
 	}
 	return true
-}
-
-func clip(s string) string {
-	if len(s) > 40 {
-		return s[:40] + "..."
-	}
-	return s
 }

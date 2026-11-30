@@ -48,7 +48,7 @@ const (
 	maxCommand  = 2 << 10
 )
 
-// sandboxRun is one run of the claude CLI in a sandbox, for another peer (RFC 0029).
+// sandboxRun is one run of the claude CLI in a sandbox, for another peer (RFC 0030).
 type sandboxRun struct {
 	prov         sandbox.Provider
 	fetch        func(ctx context.Context, repo, commit string) ([]byte, error)

@@ -81,7 +81,7 @@ const (
 	EventError      = "error"       // the run failed
 	EventDone       = "done"        // the run ended; Text holds the final answer
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
-	// EventDone, by a run dispatched to a peer (RFC 0029).
+	// EventDone, by a run dispatched to a peer (RFC 0030).
 	EventPatch = "patch"
 )
 

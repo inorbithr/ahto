@@ -459,7 +459,8 @@ message SyncJob {
   string id = 1;
   // "add" or "sync".
   string kind = 2;
-  // "manual" (a call) or "schedule" (the sync interval).
+  // "manual" (a call), "schedule" (the sync interval), "change" (a new commit, branch
+  // or tag in a folder the server watches) or "webhook" (a GitHub push or release).
   string trigger = 3;
   // The URL or folder crawled, without credentials.
   string input = 4;

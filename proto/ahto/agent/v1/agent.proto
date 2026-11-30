@@ -13,7 +13,7 @@ syntax = "proto3";
 // needs a signed-in admin. Keys are never sent back.
 //
 // Dispatch runs an agent for another peer of the network, in a sandbox
-// (atlas/rfc/0029-agent-dispatch-to-a-peer-sandbox.md): Run with on set signs in at that
+// (atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md): Run with on set signs in at that
 // peer's gateway with this node's key and calls its Dispatch.
 package ahto.agent.v1;
 

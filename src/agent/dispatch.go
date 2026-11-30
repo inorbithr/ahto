@@ -36,7 +36,7 @@ const DefaultProvider = "firecracker"
 // MaxEgressHosts is the most egress_hosts a dispatched run may name.
 const MaxEgressHosts = 16
 
-// DispatchOptions is what runs agents on other peers and for them (RFC 0029).
+// DispatchOptions is what runs agents on other peers and for them (RFC 0030).
 type DispatchOptions struct {
 	// Providers are the sandbox providers this peer runs dispatched runs in, by name.
 	// None means it takes no dispatched run, whatever agents.dispatch.accept says.
@@ -311,7 +311,7 @@ func peerErr(peer, doing string, err error) error {
 	return status.Errorf(st.Code(), "peer %s: %s: %s", peer, doing, st.Message())
 }
 
-// Dispatch runs an agent for another peer, in a sandbox (RFC 0029). The gateway has
+// Dispatch runs an agent for another peer, in a sandbox (RFC 0030). The gateway has
 // already checked the caller's session, that it is a member of the network in the
 // membership log and an admin, and that this peer holds its authority lease
 // (identity.Authorize); the metadata it read that from cannot be set by a client.

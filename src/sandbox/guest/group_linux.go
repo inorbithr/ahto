@@ -1,7 +1,7 @@
 package guest
 
 import (
-	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/inorbithr/ahto/src/internal/cgroup2"
 )
 
 var cgroupSeq atomic.Uint64
@@ -54,11 +56,8 @@ func (g *cgroup) kill() {
 // release waits up to five seconds for the killed processes to go, then removes the
 // cgroup. A cgroup that still holds a process stays; it is empty and gone with the VM.
 func (g *cgroup) release() {
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		b, err := os.ReadFile(filepath.Join(g.dir, "cgroup.events"))
-		if err != nil || bytes.Contains(b, []byte("populated 0")) {
-			break
-		}
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = cgroup2.WaitEmpty(ctx, g.dir)
 	_ = os.Remove(g.dir)
 }

@@ -176,7 +176,7 @@ func TestAuthorize(t *testing.T) {
 		{"admin list runs", a, "agent.ListRuns", nil, "p2", codes.OK},
 		{"admin run events", a, "agent.ListRunEvents", nil, "p2", codes.OK},
 		{"admin ask", a, "agent.Ask", nil, "p2", codes.OK},
-		// Dispatch runs an agent for another peer (RFC 0029): a signed-in admin only.
+		// Dispatch runs an agent for another peer (RFC 0030): a signed-in admin only.
 		{"anon dispatch", anon, "agent.Dispatch", nil, "", codes.Unauthenticated},
 		{"unknown dispatch", caller(t, strings.Repeat("00", 32)), "agent.Dispatch", nil, "", codes.Unauthenticated},
 		{"member dispatch", m, "agent.Dispatch", nil, "", codes.PermissionDenied},

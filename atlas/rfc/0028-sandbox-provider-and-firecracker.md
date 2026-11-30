@@ -5,7 +5,7 @@ title: A sandbox provider interface and a jailed Firecracker provider
 status: accepted
 date: 2026-11-30
 public: false
-summary: "Package src/sandbox defines Provider, Sandbox, Capabilities, Spec, ExecRequest and Event: one interface for running a command in an isolated machine, with a whole, explicit exec environment (nothing inherited). Package src/sandbox/firecracker implements it on Linux: a native REST client for the Firecracker API socket, a launcher that runs Firecracker only under the jailer (chroot ahto builds, per-sandbox uid and gid, new pid and mount namespaces, cgroup v2 memory, cpu and pids limits), a guest with no network device whose only way out is vsock to the host src/vsock forwarder and the src/egress gate, and a static guest binary (init as PID 1, the agent as its child) that runs commands with streamed output, copies files in and out and proxies egress. An image task builds the kernel, an ext4 root with git, node and npm, and the Firecracker and jailer binaries from pinned, hashed downloads. A live test boots real microVMs (boot p50 about 208 ms). Dispatch from another peer and the lake come later."
+summary: "Package src/sandbox defines Provider, Sandbox, Capabilities, Spec, ExecRequest and Event: one interface for running a command in an isolated machine, with a whole, explicit exec environment (nothing inherited). Package src/sandbox/firecracker implements it on Linux: a native REST client for the Firecracker API socket, a launcher that runs Firecracker only under the jailer (chroot ahto builds, per-sandbox uid and gid, new pid and mount namespaces, cgroup v2 memory, cpu and pids limits), a guest with no network device whose only way out is vsock to the host src/vsock forwarder and the src/egress gate, and a static guest binary (init as PID 1, the agent as its child) that runs commands with streamed output, copies files in and out and proxies egress. An image task builds the kernel, an ext4 root with git, node and npm, and the Firecracker and jailer binaries from pinned, hashed downloads. The image locks every account and has no set-id file, and the guest mounts everything nosuid; Claude Code comes from a locked npm set installed without scripts. A live test boots real microVMs (boot p50 about 209 ms). Dispatch from another peer and the lake come later."
 ---
 
 ## Problem
@@ -85,8 +85,15 @@ The provider runs as root (it needs `CAP_SYS_ADMIN`, `CAP_MKNOD`, `CAP_SETUID`,
   `/dev/kvm` inside the jail, and on a `nodev` mount (a common `/tmp`) that fails late, at
   `InstanceStart`. `New` refuses such a base up front. A lock file in the base keeps a second
   provider off it.
+- **What a provider claims.** Besides its base, a provider holds a lock on its parent
+  cgroup directory and a byte-range lock on its uid range in a shared file under `/run`.
+  A second provider that shares either is refused at `New`: two providers on one parent
+  cgroup would each sweep the other's live sandboxes, and two on one uid range would run
+  jails as each other's uids. `New` also refuses a range that reaches a user or group in
+  `/etc/passwd` or `/etc/group`, or a range in `/etc/subuid` or `/etc/subgid`.
 - **Per-sandbox ids.** Each sandbox gets a uid and gid from a configured range (default
-  from 900000), unique among the live sandboxes of the process. The id is `ValidID` checked.
+  from 900000), unique among the live sandboxes of the process and claimed host-wide as
+  above. The id is `ValidID` checked.
 - **Jail contents.** Before the jailer runs, ahto creates `<base>/firecracker/<id>/root`
   owned by root with group gid and mode 0750, links the kernel and the root image into it
   (a hard link when the image is root's, not writable by others and on the same file system,
@@ -111,15 +118,17 @@ The provider runs as root (it needs `CAP_SYS_ADMIN`, `CAP_MKNOD`, `CAP_SETUID`,
   touched.
 - **Stop.** The provider sends the agent a `poweroff` request. The agent answers and signals
   init, which kills every process, syncs, unmounts `/work` and reboots; with `reboot=k` the
-  VMM then exits. Stop waits until the cgroup is empty and kills it when its context ends
-  first. `SendCtrlAltDel` is only the fallback when the agent does not answer: with the
+  VMM then exits. Stop waits until the cgroup is empty, at most 10 s; past that it kills
+  the cgroup and returns an error that says so. It also kills when its context ends first. `SendCtrlAltDel` is only the fallback when the agent does not answer: with the
   pinned 6.18.62 kernel the i8042 keyboard controller never binds, so the guest never sees
   Ctrl+Alt+Del (see Found).
 - **Destroy.** Writes `1` to `cgroup.kill` of the sandbox's cgroup (this takes every process
   in it, including one that called `setsid`), waits until `cgroup.events` says it is empty,
   removes the cgroup, and removes `<base>/firecracker/<id>` without following symlinks.
   Destroy is idempotent. `Sweep` removes what a crashed ahto left: chroots and cgroups under
-  its base and parent cgroup that no live sandbox owns. `New` runs it once at start.
+  its base and parent cgroup that no live sandbox owns. `New` runs it once at start. It
+  checks each id against the live sandboxes right before it removes it and holds that id
+  from Create while it does, so a sandbox created while Sweep runs is never swept.
 
 ### Network: vsock only
 
@@ -132,7 +141,9 @@ The guest has no network device. Its only channel is vsock:
   agent listens on `127.0.0.1:3128` and forwards each connection to host port 1027. Every
   exec gets `HTTPS_PROXY` and `HTTP_PROXY` set to `http://ahto:<token>@127.0.0.1:3128` (and
   `NO_PROXY` empty), replacing any the caller passed. The gate checks the token, the host
-  and the port, resolves the name on the host and connects only to public addresses.
+  and the port, resolves the name on the host and connects only to public addresses that are
+  not the host's own: every address of the host's interfaces is refused, public ones too,
+  so the proxy never reaches a service on the host.
 
 A process in the guest that ignores the proxy has no route anywhere: there is no interface
 but loopback.
@@ -171,6 +182,10 @@ One vsock connection per operation. The host writes one `Request` JSON line (`pi
 `exit`, `data`, `done`, `error`), each with a sequence number and the guest's time. A `put`
 sends the file raw after the request; a `get` answers with a `data` event and the file raw.
 A line is at most 1 MiB, an output chunk 32 KiB, a file 64 MiB. Unknown fields are refused.
+The host does not trust the guest to end a call: an exec with a timeout ends on the host
+at the timeout plus 5 s even when no `exit` comes, and a `get` reads into a buffer that
+grows with the data, up to the size the guest announced, instead of allocating the limit
+first.
 
 ### Image build (mise run sandbox:image)
 
@@ -181,17 +196,24 @@ A line is at most 1 MiB, an output chunk 32 KiB, a file 64 MiB. Unknown fields a
   each checked against a pinned SHA-256 before use;
 - inside one `fakeroot` session: unpacks the base root, extracts the git packages, unpacks
   Node.js into `/usr/local`, installs the cross-compiled guest agent at `/sbin/ahto-guest`,
-  creates `/work`, and runs `mkfs.ext4 -d` to make the root image;
+  creates `/work`, locks every account (the base root leaves root's password empty),
+  strips every set-id bit, fails if either remains, and runs `mkfs.ext4 -d` to make the
+  root image;
 - extracts `firecracker` and `jailer` from the pinned v1.18.0 release, and writes
   `SHA256SUMS` for the kernel, the image and both binaries.
 
 The guest agent is built with Go when the build host has it; elsewhere it is cross-compiled
 and passed in with `AHTO_GUEST`, and the script refuses one that is not static.
 
-Claude Code is not in the default image: `npm install -g` resolves the dependency tree at
-build time, so the image would not follow from the pins alone. The documented step is
-`AHTO_SANDBOX_NPM="@anthropic-ai/claude-code@<version>"`, which takes only `name@x.y.z`
-and installs with the image's own npm into `/usr/local`.
+Claude Code is not in the default image. `AHTO_SANDBOX_NPM=scripts/sandbox-npm` adds it
+from a locked set: a `package.json`, a `package-lock.json` in which every package names its
+registry tarball and SHA-512 (the script refuses one that does not), and a `bin` file that
+lists the commands to link. The image's own npm runs `npm ci --ignore-scripts` into
+`/usr/local/lib/ahto-npm`, so every tarball is checked against the lock and no install
+script runs. Claude Code sets up its command in an install script; the `bin` file links
+`claude` to the native binary its platform package ships instead. npm skips an optional
+package whose hash does not match rather than failing; the `bin` check then fails the
+build, since the program is missing.
 
 ### Threat model
 
@@ -211,7 +233,12 @@ says beyond the protocol's bounds.
 | A process outlives its sandbox or command (I13) | `cgroup.kill` on the host for Destroy; a guest cgroup per exec, killed on timeout and exit | live test: a `setsid` sleeper is gone |
 | Events forged by the guest (I16) | Every event carries `Source` | unit test |
 | Symlink race on the jail base (GHSA-36j2-f825-qvgc) | ahto creates and checks the base and the binaries' parents | unit test with a writable parent |
-| A huge line or file from the guest exhausts host memory | Line, chunk and copy bounds on read | unit tests |
+| A huge line or file from the guest exhausts host memory | Line, chunk and copy bounds on read; a `get` buffer grows with the data | unit tests |
+| The command user becomes root in the guest | Every account locked, no set-id file in the image, every guest mount `nosuid` | live test: `su -c id` fails, `find / -perm /6000` is empty, mounts are `nosuid` |
+| A guest that never answers holds a host call or Stop | Exec deadline of timeout plus 5 s; Stop bounded at 10 s, then killed | unit tests |
+| A second provider kills or impersonates the first's sandboxes | Locks on the parent cgroup and the uid range; uid range checked against host users and subordinate ids | unit tests |
+| A guest reaches a host service through the gate | The host's own interface addresses are refused | unit test |
+| An image package runs or pulls unpinned code | `npm ci --ignore-scripts` from a lock with SHA-512 per package | build refuses a lock without hashes; live test runs `claude --version` |
 
 The model API key and the GitHub token (I4, I6, I17) never enter this PR's path: no
 credential is put in the guest. The egress gate's token is in the guest's proxy URL; it only
@@ -285,8 +312,10 @@ now exported as `vsock.Splice` for the guest's proxy), `src/egress` for the gate
 
 Duplicates found and not folded in this PR: process-group kill code in `src/agent`,
 `src/git` and the guest; atomic writes in `src/cas` and the adapters next to
-`src/internal/atomicfile`; a file lock in `src/lake` next to the provider's base lock. The
-stderr tail buffer was folded into `src/internal/tail`.
+`src/internal/atomicfile`; a file lock in `src/lake` next to the provider's locks; string
+clipping in `src/forge`, `cli/security.go` and `src/depwatch`. The stderr tail buffer was
+folded into `src/internal/tail`; this PR's three clip copies into `words.Clip`; the two
+`cgroup.events` polls (host and guest) into `src/internal/cgroup2`.
 
 ### Proof (2026-11-30)
 
@@ -307,3 +336,38 @@ gate and gitlab.com is refused; a `setsid` child dies with its command; Firecrac
 the jail uid with seccomp 2 and no-new-privs, in its own five namespaces, alone in its
 cgroup; a second sandbox cannot read the first's work; after Stop and Destroy no cgroup,
 jail, process or stage directory is left.
+
+## Security review fixes (2026-11-30)
+
+### Asked
+
+A security review of the PR on 2026-11-30 found six holes. Each is fixed here with a test
+that fails before the fix and passes after; none is left as a limit.
+
+### Found and fixed
+
+| Hole | Why it mattered | Fix | Fails before, passes after |
+|---|---|---|---|
+| The command user (uid 1000) could become root in the guest | The base root leaves root's password empty and ships setuid `su`, and `/` was mounted without `nosuid` | The image locks every account and strips every set-id bit, and the build fails if either remains; the guest remounts `/` read only with `nosuid` and `nodev` | `TestMountsRefuseSetID` (unit); live on the old image: `su -c id` printed `uid=0(root)`, 15 setuid files, `/` mounted `ro,relatime`; live on the new image: all three refused |
+| One provider could kill another's VMs | Only the base was locked, but the parent cgroup and the uid range are shared defaults, so a second provider's Sweep killed the first one's live cgroups | Locks on the parent cgroup and the uid range; the range is checked against host users, groups and subordinate ids | `TestClaimRefusesASharedCgroupOrUIDRange`, `TestIDsFree` |
+| `AHTO_SANDBOX_NPM` ran unpinned install scripts | `npm install` resolved the dependency tree at build time and ran every package's scripts as the build user | A locked set installed by `npm ci --ignore-scripts`; the script refuses a lock without a registry tarball and SHA-512 per package | build with a hash removed: refused; with a hash changed: npm skipped the package and the build failed; live: `claude --version` from the locked set |
+| The host trusted the guest to end calls | Exec had no host-side deadline, and Get allocated 64 MiB before any data came | Exec ends at its timeout plus 5 s; Get grows its buffer with the data, capped at the announced size | `TestClientExecEndsAtTimeoutPlusGrace` (hung before), `TestClientGetGrowsWithTheData` (67 MB allocated before) |
+| Unbounded or racy host code | Stop waited on the guest without its own bound; Sweep judged ids by a list of live sandboxes taken before it listed the directories | Stop waits 10 s, then kills and says so; Sweep checks each id right before removing it and holds it from Create | `TestStopIsBounded`, `TestSweepSparesASandboxCreatedMeanwhile` |
+| The egress gate let a guest reach the host | It refused loopback and private ranges, but not the host's own public addresses | The host's interface addresses are refused, read at each check; if they cannot be read, everything is refused | `TestGateRefusesHostAddresses` (the gate and its socket check), `TestHostRefusal`, `TestOwnAddr`; all with documentation addresses through a test hook for the host list |
+
+The unit tests for the claims, Sweep and Stop are Linux tests; they ran on the Linux test
+host as a normal user and run in CI. Their fail-before proof used a build of the old logic.
+
+### Interfaces
+
+`Provider` and `Sandbox` are unchanged. `wire.Client` gained a `Grace` field (zero means
+`wire.ExecGrace`, 5 s). `Stop` now returns an error when the guest did not power off within
+its bound, after it killed it. New: `src/internal/cgroup2` (`Populated`, `WaitEmpty`, `Kill`)
+and `words.Clip`.
+
+### Proof
+
+`TestLive` on Firecracker v1.18.0, kernel 6.18.62, with the rebuilt guest and image:
+pass. Boot from jailer start to the agent's hello p50 209.4 ms (min 207.3 ms, max
+220.7 ms, 5 boots), against 207.8 ms before the fixes; Stop 111 ms. With the locked npm
+set in the image: pass, boot p50 210.2 ms, `claude --version` answers.

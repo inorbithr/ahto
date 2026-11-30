@@ -63,6 +63,8 @@ type Server struct {
 
 	// sync runs the add, sync and remove jobs and the sync schedule (src/syncer).
 	sync *syncer.Syncer
+	// hookSecret is lake.webhook's secret; nil leaves the webhook route out (hook.go).
+	hookSecret []byte
 
 	// public is public mode (SetPublic): a failed query says only its kind.
 	public atomic.Bool
@@ -112,13 +114,17 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	secret, err := readHookSecret(s.Webhook.SecretFile)
+	if err != nil {
+		return nil, err
+	}
 	y, err := syncer.New(s, syncer.Options{Version: version, Logger: logger})
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, kept: newLRU(keptEntries)}, nil
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries)}, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
@@ -141,7 +147,11 @@ func (s *Server) Local() (protocol.Local, error) {
 
 // Surfaces are /raw/v1/ and the REST surface with the immutable cache headers.
 func (s *Server) Surfaces() []protocol.Surface {
-	return []protocol.Surface{s.rawSurface(), s.arrowSurface(), s.restSurface()}
+	out := []protocol.Surface{s.rawSurface(), s.arrowSurface(), s.restSurface()}
+	if s.hookSecret != nil {
+		out = append(out, s.hookSurface())
+	}
+	return out
 }
 
 // Start opens the engine and looks for a new manifest every PollInterval until Close.

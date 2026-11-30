@@ -29,7 +29,7 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	return a.start(ctx, t, a.args(t, false), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
 }
 
-// args are the CLI's arguments. vm is a run inside a sandbox (RFC 0029): the microVM is
+// args are the CLI's arguments. vm is a run inside a sandbox (RFC 0030): the microVM is
 // the boundary, so every tool is allowed there, and the host's MCP servers, which the
 // guest cannot reach, are left out.
 func (a *claudeAgent) args(t Task, vm bool) []string {

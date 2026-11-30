@@ -15,7 +15,7 @@ import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNow } from "../pages.tsx";
-import { Avatar, Card, EYEBROW, Note, outlineButton, PersonName, Pill } from "../parts.tsx";
+import { Avatar, Card, EYEBROW, Note, outlineButton, PersonName, Pill, ReadFailed } from "../parts.tsx";
 import {
   commitOf,
   followLake,
@@ -251,9 +251,7 @@ function FolderView({ repo, rev, path }: { repo: string; rev: string; path: stri
       <div className={d && readme ? "grid grid-cols-1 items-start gap-4 @min-[68rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "contents"}>
         <section className="bg-card text-card-foreground overflow-hidden rounded-xl border shadow-xs">
           {load.error ? (
-            <div className="p-4">
-              <Note>{load.error}</Note>
-            </div>
+            <ReadFailed title="Could not read this folder" error={load.error} retry={load.reload} className="rounded-none border-0" />
           ) : !d ? (
             <ListingSkeleton />
           ) : (
@@ -427,7 +425,7 @@ function Readme({ repo, commit, entry }: { repo: string; commit: string; entry: 
           .
         </Note>
       ) : load.error ? (
-        <Note>{load.error}</Note>
+        <ReadFailed title={`Could not read ${entry.name}`} error={load.error} retry={load.reload} className="border-0 bg-transparent p-0" />
       ) : load.data == null ? (
         <Note>Reading {entry.name}…</Note>
       ) : md ? (

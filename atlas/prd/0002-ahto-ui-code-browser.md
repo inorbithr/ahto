@@ -3770,6 +3770,113 @@ same tab style.
 **Duplicates found, not changed here:** `city.tsx` has its own `Seg` beside the one in `parts.tsx`, and the
 Lenses tabs are button state rather than an address.
 
+### Chunk 80: one card for a read that failed (2026-11-30)
+
+**Asked:** pages should look finished and be practical for the engineers and agents who read them. A failed
+read printed the gateway's raw error in a grey line, worded differently on each page, with no way to try again
+short of reloading.
+
+**Found:** 18 places in 11 views wrote their own "did not answer: {error}" line. `ErrorCard` in `parts.tsx`
+already drew a titled card with a Details fold and an action button, but only a few pages used it. `usePeople`
+(Lenses) and `useAdvisory` (Security) did not hand back the `reload` that `useLoad` gives, so their pages could
+not offer a retry.
+
+**Decided:**
+- One `ReadFailed` in `parts.tsx`, built on `ErrorCard`. The title says what did not answer ("Could not read
+  this file", "The lake did not answer"). The line under it says what to do next. The gateway's own words go
+  under Details, so they are there for an engineer or an agent but do not lead.
+- **Try again** re-runs that read only, never the whole page. A route the gateway does not serve (an older
+  gateway) gets "Update ahto" instead, because trying again cannot help.
+- Lines with wording of their own stay as they are: "Could not load more", the Security and query errors that
+  explain a specific refusal, and the Debugger's own failure states.
+
+**Built:**
+- `parts.tsx`: `ReadFailed({title, error, retry?, className?})`.
+- Home, Functions (list, one function, runs), Lenses (who committed, who works here), Code (folder, entry),
+  the API docs, the Debugger, the file view, History (list, commit, file at a commit), the lake pages (first
+  read, repositories), a Security advisory and the workbench's file read now use it.
+- `usePeople` and `useAdvisory` return `reload`; Functions' runs list takes a `retry`.
+
+**Proven** (2026-11-30, `vite` :8085 against a port with no gateway, headless Chrome):
+- **Checks.** `npx tsc` is clean, `node --test` passes 402 of 402, `vite build`
+  passes, and the build has no repository name, preview host or email.
+- **Pages.** Home, Functions, the Debugger and the API docs each show the card with Try again at 1440×900
+  light and dark and at 390 px. No horizontal scroll at 390 px and no exceptions.
+- **Try again.** One click at 1440 light sends 3 to 5 new `/api/` requests on each page, and the card stays
+  while the gateway is still down.
+- Not exercised: the "Update ahto" branch against a real older gateway; it uses the same `unserved` test that the
+  Debugger and the lake reads already rely on.
+
+**Duplicates found, not changed here:** `functions.tsx` has its own `useRepos` beside the one in `lake.tsx`.
+
+### Chunk 81: the task board, live from the task log (2026-11-30)
+
+**Asked:** the native task tree (RFC 0020) had a gateway, a CLI and an MCP surface but no page. The board's
+design went through three rounds as a mockup before it was approved. The feedback that shaped it:
+- the first build did not look like the mockup and its text did not help the people who read it, who are
+  agents and engineers;
+- each state (Backlog, Ready, Doing and on) is a column that scrolls inside itself when it grows, with no
+  page-wide scroll bar on the right;
+- the page is live: a move in the database or from the CLI shows without a reload.
+
+**Found:**
+- The gateway already serves everything a board needs: `GET /v1/tasks` (a subtree by `parent_id` and `depth`),
+  `GET /v1/tasks/{id}` (the task, its path, children, open-children count, rollup and links),
+  `/v1/tasks/next`, `/v1/tasks/history`, `POST /v1/tasks/{id}/state` with `expected_version`, and the
+  `/v1/tasks/watch` stream of the task log's ops.
+- A refused move is a 400 `failed_precondition` whose details carry the guard (`dependencies_done`,
+  `open_children`, `evidence`, `reason`), whether it can be forced and the tasks behind it. A lost race is a
+  409 whose details carry the current version. `ApiError` dropped the details, so the UI could not tell the
+  guards apart.
+- `watch.ts`'s `keepOpen` already reconnects a stream and reports a gateway that does not serve one; the
+  Debugger uses it. `parts.tsx` already has the pills, dots, facts list, inspector head and buttons the board
+  needs.
+
+**Decided:**
+- One page, `#/tasks/<id>`: the six states as six columns in one row, the breadcrumb of the scope, Children or
+  Whole subtree, and label filters. At phone width the columns stack and the page scrolls inside itself.
+- Every move goes through `SetState`, so the server's guards decide and the UI never moves a card on its own
+  say. A move that needs evidence, a pull request or a reason opens a dialog for it first. A refused move
+  opens the same dialog with the guard in plain words and the tasks that block it; a forceable guard takes a
+  force reason, which the task's history keeps. A lost race is tried once more on the version it is at.
+- Moves by drag, by Alt+← and Alt+→ on a focused card, and from the inspector. Enter opens a card, Esc closes.
+- Live: each op on the watch reloads the board (debounced 150 ms) and flashes the card it touched. After a
+  drop the board reloads once the watch is open again, so nothing written meanwhile is missed. A gateway that
+  does not serve the watch is read every 5 s, and the pill in the header says which of the three it is.
+- The task tree is this machine's, so the rail hides Tasks on a public server (`GetInfo.public`).
+- An assignee is shown by name only (the part before an `@`); no emails reach the page.
+
+**Built:**
+- `src/tasks.ts`: the client over the routes above, the watch's `Connect`, `refusalOf` and `conflictOf`,
+  `fieldGuards` (what a move needs before it is sent), `guardText`, rollups per parent, columns, due tones and
+  the history's op lines.
+- `src/views/tasks.tsx`: the board, the inspector (400 px; facts, links, subtasks, history and the moves) and
+  the move dialog.
+- `api.ts`: `ApiError.details` carries the `google.rpc.Status` details. `parts.tsx`: an `info` tone for `Dot`.
+  `styles.css`: `.scroll-thin` (the columns' and inspector's thin scroll bar), `.drop-on` and `.dragging`.
+- `app.tsx`: the Tasks page and its rail item after Debugger.
+- `test/tasks.test.ts`: 7 tests over the helpers.
+
+**Proven** (2026-11-30, headless Chrome on the dev server against an isolated gateway on :9191, then again on
+:8081 against the dev gateway on :9090, each with a seeded tree of five tasks under a root):
+- **Checks.** `npx tsc` is clean, `vite build` builds, `node --test` passes 409 of 409. The build's leak check
+  is clean (the one address it finds is the docs' `git@github.com` ssh example).
+- **Layout.** At 1440×900 light and dark and at 1280×800: six columns in one row, no page scroll. With 25
+  extra cards the Backlog column scrolls inside itself and the page does not. At 390×844 the columns stack
+  and the page's own scroller reaches the last column (469 px of scroll). No card overflows sideways.
+- **Inspector.** 400 px wide; Esc and a click outside close it.
+- **Guards.** Alt+→ on a Ready task that depends on one in Doing opens the dialog with "Dependencies: It
+  depends on tasks that are not done or dropped." and the blocking task's name; the card stays in Ready.
+  Alt+→ on a Backlog task with nothing open moves it to Ready.
+- **Live.** `ahto task state` from the CLI moves a card back and moves another; each shows on the open
+  page in about 0.2 s, with no reload (a marker set on the page before the moves is still there).
+- No console errors at any size.
+- Not exercised: a public gateway (none was running); the rail's filter reads `GetInfo.public` as every
+  other public-only rule does.
+
+**Duplicates found, not changed here:** none new; the board reuses `keepOpen`, the `parts.tsx` pieces and
+`ApiError` rather than adding its own.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4361,3 +4468,5 @@ move into Settings.
 - 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).
 - 2026-11-30, chunk 78: large files open and scroll a window of 2,000 lines at a time; opGen.go (4.5 MB, a download before) opens in 0.96 s and a jump to line 120,000 fills in 0.65 s, only the rows near the screen are drawn (Study 0027).
 - 2026-11-30, chunk 79: the commit page has two tabs, Overview and Files changed (`?tab=files`), so the diff is one click away; Security and the commit page share one tab bar.
+- 2026-11-30, chunk 80: one `ReadFailed` card for a failed read on 18 places in 11 views: a title that says what did not answer, Try again that re-reads only that part, and the gateway's words under Details.
+- 2026-11-30, chunk 81: the task board (`#/tasks/<id>`): six state columns that scroll inside themselves, guarded moves by drag, Alt+arrows or the inspector, a dialog that names the refusing guard, and the task log's watch so a CLI move shows in about 0.2 s with no reload (RFC 0020).

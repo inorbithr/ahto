@@ -28,7 +28,7 @@ import (
 )
 
 // AgentCommand returns the "agent" command: run a coding agent through the gateway, on
-// this machine or on a peer in a sandbox (atlas/rfc/0029), and read the run table.
+// this machine or on a peer in a sandbox (atlas/rfc/0030), and read the run table.
 func AgentCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "agent",

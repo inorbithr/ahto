@@ -56,7 +56,7 @@ func (r *Registry) Reload(s Settings) {
 	r.mu.Unlock()
 }
 
-// Dispatch is the dispatch settings in use (RFC 0029).
+// Dispatch is the dispatch settings in use (RFC 0030).
 func (r *Registry) Dispatch() Dispatch {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

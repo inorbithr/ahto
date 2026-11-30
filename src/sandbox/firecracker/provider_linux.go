@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/internal/cgroup2"
 	"github.com/inorbithr/ahto/src/internal/tail"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
@@ -34,16 +35,38 @@ type action struct {
 	ActionType string `json:"action_type"`
 }
 
-// host is the provider's state on Linux: the checked paths, the lock on the base
-// directory and the live sandboxes.
+// host is the provider's state on Linux: the checked paths, the locks on the base
+// directory, the parent cgroup and the uid range, and the live sandboxes.
 type host struct {
 	jailer, firecracker, kernel, rootfs, base, mkfs string // resolved and checked
 	jails                                           string // base/<firecracker file name>
-	lock                                            *os.File
+	cgroups                                         string // the parent cgroup's directory
+	locks                                           []*os.File
 
-	mu    sync.Mutex
-	slots []*vm // index is the uid slot; nil is free
+	mu       sync.Mutex
+	slots    []*vm           // index is the uid slot; nil is free
+	sweeping map[string]bool // ids Sweep is removing; Create refuses them meanwhile
 }
+
+// unlock lets another provider take what this one held.
+func (h *host) unlock() error {
+	var errs []error
+	for _, f := range h.locks {
+		errs = append(errs, f.Close())
+	}
+	h.locks = nil
+	return errors.Join(errs...)
+}
+
+// Bounds on waiting for a cgroup to empty. Tests shorten them.
+var (
+	// stopWait bounds how long Stop waits for the guest to power off before it kills it.
+	stopWait = 10 * time.Second
+	// killWait bounds how long a killed cgroup may take to empty.
+	killWait = 10 * time.Second
+	// sweepHook runs in Sweep between listing a directory and removing what it found.
+	sweepHook func()
+)
 
 // New checks cfg and takes the base directory for this provider. It needs root. Jails
 // and cgroups an earlier provider left in the base directory are removed.
@@ -55,7 +78,7 @@ func New(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &host{slots: make([]*vm, cfg.MaxSandboxes)}
+	h := &host{slots: make([]*vm, cfg.MaxSandboxes), sweeping: map[string]bool{}}
 	for _, f := range []struct {
 		dst *string
 		src string
@@ -90,54 +113,94 @@ func New(cfg Config) (*Provider, error) {
 	if _, err := trustedPath(h.jails, true); err != nil {
 		return nil, err
 	}
-	h.lock, err = os.OpenFile(filepath.Join(h.base, ".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("firecracker: %w", err)
-	}
-	if err := syscall.Flock(int(h.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor fits an int
-		_ = h.lock.Close()
-		return nil, fmt.Errorf("firecracker: another provider uses %s: %w", h.base, err)
+	if err := h.claim(cfg); err != nil {
+		_ = h.unlock()
+		return nil, err
 	}
 	p := &Provider{cfg: cfg, h: h}
 	if err := p.Sweep(context.Background()); err != nil {
-		_ = h.lock.Close()
+		_ = h.unlock()
 		return nil, err
 	}
 	return p, nil
 }
 
-// Sweep removes every jail and sandbox cgroup this provider does not run: what a
-// provider that died left behind. New calls it.
-func (p *Provider) Sweep(ctx context.Context) error {
-	p.h.mu.Lock()
-	live := map[string]bool{}
-	for _, v := range p.h.slots {
-		if v != nil {
-			live[v.j.id] = true
-		}
+// claim takes, for this provider alone, the base directory, the parent cgroup and the
+// uid range, after checking that no user or group of the host has an id in that range.
+// Two providers that share any of them would sweep or run as each other's sandboxes.
+func (h *host) claim(cfg Config) error {
+	if err := idsFree(cfg.UIDBase, cfg.MaxSandboxes); err != nil {
+		return err
 	}
-	p.h.mu.Unlock()
+	base, err := os.OpenFile(filepath.Join(h.base, ".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	h.locks = append(h.locks, base)
+	if err := syscall.Flock(int(base.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor fits an int
+		return fmt.Errorf("firecracker: another provider uses %s: %w", h.base, err)
+	}
+	h.cgroups = filepath.Join(cgroupRoot, cfg.ParentCgroup)
+	cg, err := lockCgroup(h.cgroups)
+	if err != nil {
+		return err
+	}
+	h.locks = append(h.locks, cg)
+	ids, err := lockIDs(idLockFile, cfg.UIDBase, cfg.MaxSandboxes)
+	if err != nil {
+		return err
+	}
+	h.locks = append(h.locks, ids)
+	return nil
+}
+
+// Sweep removes every jail and sandbox cgroup this provider does not run: what a
+// provider that died left behind. New calls it. Each id is checked against the live
+// sandboxes right before it is removed and held from Create while it is, so a sandbox
+// created while Sweep runs is never swept.
+func (p *Provider) Sweep(ctx context.Context) error {
 	var errs []error
-	parent := filepath.Join(cgroupRoot, p.cfg.ParentCgroup)
-	for _, dir := range []string{parent, p.h.jails} {
+	for _, dir := range []string{p.h.cgroups, p.h.jails} {
 		entries, err := os.ReadDir(dir)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
+		if sweepHook != nil {
+			sweepHook()
+		}
 		for _, e := range entries {
-			if !e.IsDir() || live[e.Name()] || !sandbox.ValidID(e.Name()) {
+			id := e.Name()
+			if !e.IsDir() || !sandbox.ValidID(id) || !p.h.startSweep(id) {
 				continue
 			}
-			if err := killCgroup(ctx, filepath.Join(parent, e.Name())); err != nil {
+			if err := cgroup2.Kill(ctx, filepath.Join(p.h.cgroups, id), killWait); err != nil {
 				errs = append(errs, err)
-				continue
-			}
-			if err := os.RemoveAll(filepath.Join(p.h.jails, e.Name())); err != nil {
+			} else if err := os.RemoveAll(filepath.Join(p.h.jails, id)); err != nil {
 				errs = append(errs, err)
 			}
+			p.h.endSweep(id)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// startSweep marks id as being swept, unless a sandbox with that id is live.
+func (h *host) startSweep(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, v := range h.slots {
+		if v != nil && v.j.id == id {
+			return false
+		}
+	}
+	h.sweeping[id] = true
+	return true
+}
+
+func (h *host) endSweep(id string) {
+	h.mu.Lock()
+	delete(h.sweeping, id)
+	h.mu.Unlock()
 }
 
 // Close destroys every sandbox still alive and lets another provider take the base
@@ -155,7 +218,7 @@ func (p *Provider) Close() error {
 	for _, v := range live {
 		errs = append(errs, v.Destroy(context.Background()))
 	}
-	errs = append(errs, p.h.lock.Close())
+	errs = append(errs, p.h.unlock())
 	return errors.Join(errs...)
 }
 
@@ -185,6 +248,9 @@ func (p *Provider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandb
 func (h *host) reserve(v *vm, s size) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.sweeping[s.id] {
+		return fmt.Errorf("firecracker: sandbox %s is being swept; try again", s.id)
+	}
 	free := -1
 	for i, o := range h.slots {
 		switch {
@@ -201,7 +267,7 @@ func (h *host) reserve(v *vm, s size) error {
 	v.j = jail{
 		id: s.id, uid: v.p.cfg.UIDBase + free,
 		dir:     filepath.Join(h.jails, s.id),
-		cgroup:  filepath.Join(cgroupRoot, v.p.cfg.ParentCgroup, s.id),
+		cgroup:  filepath.Join(h.cgroups, s.id),
 		workMiB: s.workMiB, machine: s.machine,
 	}
 	v.j.root = filepath.Join(v.j.dir, "root")
@@ -407,7 +473,9 @@ func (v *vm) CopyOut(ctx context.Context, path string) ([]byte, error) {
 }
 
 // Stop asks the guest agent to power off, which flushes the work disk and ends
-// Firecracker, and waits for that; when ctx ends first, the jail is killed. When the
+// Firecracker, and waits for that; when ctx ends first, the jail is killed. The wait is
+// bounded by stopWait even when ctx has no deadline: a guest that does not power off by
+// then is killed, and Stop says so in its error. When the
 // agent does not answer, Firecracker's Ctrl+Alt+Del is tried instead: the guest's init
 // takes it as a power off, though a guest kernel whose keyboard driver does not bind
 // never sees it (the pinned 6.18 kernel's i8042 probe fails), so it is only the fallback.
@@ -420,10 +488,16 @@ func (v *vm) Stop(ctx context.Context) error {
 		_ = v.api.put(short, "/actions", action{ActionType: "SendCtrlAltDel"})
 		cancel()
 	}
-	if err := waitEmpty(ctx, v.j.cgroup); err == nil {
+	wait, cancel := context.WithTimeout(ctx, stopWait)
+	defer cancel()
+	if err := cgroup2.WaitEmpty(wait, v.j.cgroup); err == nil {
 		return nil
 	}
-	return killCgroup(context.Background(), v.j.cgroup)
+	kerr := cgroup2.Kill(context.Background(), v.j.cgroup, killWait)
+	if ctx.Err() == nil { // the bound ran out, not the caller's ctx
+		return errors.Join(fmt.Errorf("firecracker: sandbox %s did not power off within %s; killed it", v.j.id, stopWait), kerr)
+	}
+	return kerr
 }
 
 // Destroy kills what is left of the sandbox and removes its cgroup and jail.
@@ -443,7 +517,7 @@ func (v *vm) Destroy(ctx context.Context) error {
 	if v.api != nil {
 		v.api.close()
 	}
-	if err := killCgroup(ctx, v.j.cgroup); err != nil {
+	if err := cgroup2.Kill(ctx, v.j.cgroup, killWait); err != nil {
 		return err // the slot stays taken: its uid may still run
 	}
 	if err := os.RemoveAll(v.j.dir); err != nil {
