@@ -231,8 +231,8 @@ description = "README.md and docs/ name the private repository only inside priva
 run = "scripts/docs-public.sh"
 
 [tasks.secrets]
-description = "Scan the history behind HEAD and the working tree for secrets (gitleaks; other branches are scanned by their own CI runs)"
-run = ["gitleaks git --redact --no-banner --log-opts=HEAD .", "gitleaks dir --redact --no-banner ."]
+description = "Scan the git history and the working tree for secrets (gitleaks)"
+run = ["gitleaks git --redact --no-banner .", "gitleaks dir --redact --no-banner ."]
 
 # ---- ui (ui/app, copied from eye's shell; atlas/studies/0003) ----
 
