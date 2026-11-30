@@ -1487,6 +1487,8 @@ Built from scratch, not inherited. Every variable starting with `GIT_` is droppe
 Kept from the parent: `PATH`, `HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, and the proxy variables
 (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, in both cases), which are redacted in
 logs.
+The agent package builds its CLI environments with the same allow-list builder,
+`src/internal/childenv` (2026-11-30).
 
 Set:
 

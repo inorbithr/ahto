@@ -47,11 +47,10 @@ func (a *codexAgent) args(t Task) []string {
 }
 
 func (a *codexAgent) env() []string {
-	drop := []string{"OPENAI_API_KEY", "CODEX_API_KEY"}
 	if a.cfg.Auth == AuthAPIKey {
-		return childEnv(drop, map[string]string{"CODEX_API_KEY": a.cfg.APIKey})
+		return childEnv([]string{"CODEX_HOME"}, map[string]string{"CODEX_API_KEY": a.cfg.APIKey})
 	}
-	return childEnv(drop, nil)
+	return childEnv([]string{"CODEX_HOME"}, nil)
 }
 
 // tomlString writes s as a TOML basic string.

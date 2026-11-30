@@ -84,10 +84,14 @@ The CLI drivers embed `cliAgentBase` (`cli.go`), which holds the agent's setting
 ready check. The chat agents are one type, `chatAgent` (`chat.go`), set up per provider. There
 are three transports:
 
-- **Process**: starts a CLI in `Task.Dir` with an explicit environment. It reads stdout as
-  JSON lines and hands each line to the driver's parser, which turns it into events. It keeps
-  the last 4 KiB of stderr for the error. Lines are capped at 8 MiB and the run at
-  `timeout`. Cancel kills the process group.
+- **Process**: starts a CLI in `Task.Dir` with an allow-listed environment: only the variables
+  a list names pass from ahto's own environment (the basics a program needs, locale, XDG
+  folders, certificates, proxies, the SSH agent and the Windows system variables), plus what
+  the driver sets. A secret in ahto's environment, such as a cloud key or a forge token, never
+  reaches the CLI. `src/internal/childenv` builds it, and the git package uses the same builder.
+  It reads stdout as JSON lines and hands each line to the driver's parser, which turns it
+  into events. It keeps the last 4 KiB of stderr for the error. Lines are capped at 8 MiB and
+  the run at `timeout`. Cancel kills the process group.
 - **Chat**: an OpenAI-style `/chat/completions` client with streaming (server-sent events) and
   tool calls. Grok (xAI), Mistral and Ollama all speak it. When the model asks for a tool, the
   base calls the MCP tool, sends the answer back and continues, up to `MaxTurns` rounds.
@@ -100,8 +104,8 @@ are three transports:
 
 | Name | Transport | Subscription | Key |
 |---|---|---|---|
-| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from its environment | `--bare` with `ANTHROPIC_API_KEY` set |
-| `codex` | Process: `codex exec --json --skip-git-repo-check --ephemeral` | the signed-in CLI; `OPENAI_API_KEY` and `CODEX_API_KEY` are removed | `CODEX_API_KEY` set |
+| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` | `--bare` with `ANTHROPIC_API_KEY` set |
+| `codex` | Process: `codex exec --json --skip-git-repo-check --ephemeral` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CODEX_HOME` | `CODEX_API_KEY` set |
 | `grok` | Chat at `https://api.x.ai/v1` | not offered: there is no Grok CLI here | `api_key` |
 | `mistral` | Chat at `https://api.mistral.ai/v1` | not offered | `api_key` |
 | `ollama` | Chat at `http://127.0.0.1:11434/v1` | not needed (`auth: none`) | optional, for a proxy in front |
@@ -243,3 +247,6 @@ service, live checks.
 - 2026-11-27: opened, design shown to the owner as a page, then built.
 - 2026-11-27: built and proved. The live Ollama, Claude and Codex runs passed. The Grok and
   Mistral keys are not set, so those two are proved against the fake chat server only.
+- 2026-11-30: the CLI environment changed from a deny list to an allow list ("Process" above).
+  A test sets a cloud secret and a forge token in ahto's environment and checks that neither
+  reaches a Claude, Codex or MCP server process, unless an MCP server's config names it.
