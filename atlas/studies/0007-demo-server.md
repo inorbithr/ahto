@@ -923,6 +923,22 @@ ready pull request, then deploy.
   release units and the Caddy site file were unchanged, and the release job wrote v0.1.3
   again at 20:41:39 UTC. Both sites returned 200, and the scan was clean.
 
+## Engine at ed69732: query bounds, rate limits and idempotency keys (2026-11-30)
+
+- **ed69732, deployed at 22:44:56 UTC.** `scripts/deploy.sh`, source only, run from a clean
+  `git archive` export of `main`. The UI was not rebuilt. This covers #158 (a restored
+  membership log keeps less heap), #159 (RFC 0032: in public mode a client query runs at
+  most 10s and four at once, token-bucket rate limits on every surface, and
+  `Idempotency-Key` on unary writes) and #160 (the blame benchmark accepts a renamed file's
+  author).
+- **Checks.** `https://demo.ahto.dev/`, `/api/v1/base/info` and `https://ahto.dev/` answered
+  200. A burst of 260 parallel requests from one address got 234 answers of 200 and 26 of
+  429, and the same address got 200 again 12 seconds later. So the client is read from the
+  proxy headers, not from loopback: had every request counted as the machine's own, none
+  would have been refused.
+- **Public safety.** Clean on both sites: no home path, owner name, address, private
+  marker, secret or unmasked email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
