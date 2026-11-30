@@ -391,6 +391,7 @@ p2p:
     autonat: true                # AutoNAT v2
     hole_punching: true
     relay_service: false         # relay for other members; set on bootstrap nodes
+  dht: true                      # the network's private Kademlia DHT; false starts none
   mdns: false
   limits:
     max_peers: 200
@@ -561,6 +562,9 @@ and every validation error. The binary from `scripts/build.sh` ran `ahto p2p ini
 Not built yet: the membership log and CA commands (chunk 2), the DHT, AutoNAT reporting,
 relay use, `ahto p2p status` and the gateway service (chunk 3), the user docs (chunk 4).
 
+Superseded for the DHT (2026-11-30): the private DHT is built, see
+"Built: chunk 3, the private DHT" below.
+
 ## Built: chunk 2 (2026-11-24)
 
 Asked: the owner, 2026-11-24, "ok now lets continue with P2P locally you build, scp files on
@@ -654,6 +658,75 @@ Proof: `go test -race ./src/p2p/ ./cli/` on 2026-11-24, and `go test -race -coun
 
 Not built yet: the DHT, AutoNAT reporting, relay use, `ahto p2p status` and the gateway
 service (chunk 3), the user docs (chunk 4).
+
+Superseded for the DHT (2026-11-30): see "Built: chunk 3, the private DHT" below.
+
+## Built: chunk 3, the private DHT (2026-11-30)
+
+Source read first: go-libp2p-kad-dht v0.43.1 (`dht_options.go`, `dht.go`, `rt_persistence.go`)
+against go-libp2p v0.52.0; the module builds with it and did not move libp2p.
+
+What was built, in `src/p2p/dht.go` and `node.go`:
+
+- `Settings.DHT` (`dht:`, default on, `*bool` like the NAT keys). Off starts no DHT: no
+  DHT protocol is served and `FindPeer` returns an error. `Status.Routing` is the routing
+  table size; there is no `ahto p2p status` command yet, so the node-up log line carries
+  `dht` and nothing shows the table size on the CLI.
+- The DHT is private by construction: protocol prefix `/ahto/<network id>` (never `/ipfs`,
+  so Amino is never contacted and its validators are never installed), no default
+  bootstrap peers, and `BootstrapPeersFunc` reads the network's own Bootstrap list. Mode
+  follows the settings: server node, DHT server; client node, DHT client.
+- `RoutingTableFilter` and `QueryFilter` both call the gater's policy
+  (`Policy.Allowed`), so no second peer list exists. The table filter only runs when a
+  peer joins and kad-dht does not drop peers on disconnect, so `enforce()` (run by
+  `SetPeers` and `ReloadLog`) also removes every disallowed peer from the table. This is
+  the revocation hook; it was chosen over filtering on refresh because it acts at once.
+- `libp2p.Routing` wires the DHT as the host's peer routing, and `Node.FindPeer(ctx, id)`
+  is the explicit lookup. `connect` fills an address-less peer from the DHT first, and
+  `Start` looks up (at most 16) live log members it is not connected to, in the
+  background.
+
+Not built: persisting the routing table. kad-dht only persists to a `Datastore`
+(`ds.Batching`), and the repo has no file-backed one; `internal/atomicfile` writes whole
+files, so persisting would need a datastore adapter, more than a few lines. The table
+refills from the bootstrap peers on every start.
+
+Found, not changed: the node's policy reads the v1 `Log`; `LogV2` is used only by the
+identity code. The revoke test therefore uses v1.
+
+Tests (`src/p2p/dht_test.go`, loopback): `TestDHTFindsMembers` (C knows only A, finds B
+through the DHT and connects to it), `TestDHTAdmission` (a stranger is never in A's
+table; a node of another network id with valid keys gets no DHT answer and enters no
+table; a revoked B leaves A's table), `TestDHTOff`. Mutation: with the removal in
+`pruneRouting` disabled, `TestDHTAdmission` fails with "b leaves a's routing table"; it
+passes again with the line restored.
+
+Later the same day, member dialing and the live run:
+
+- The DHT routes peers only: `DisableProviders` and `DisableValues`, so no member can
+  fill another's provider or value store. FindPeer needs neither.
+- Member dialing runs from `goDialMembers`: after `Start`, each time the log gains
+  entries (a node that joins with no log learns its members only from the fetched log),
+  and on every `expire` tick (30 s), so a member not reached is tried again. Runs never
+  overlap, and a change during a run makes it run once more. Members already connected
+  are skipped.
+- Live run on one machine, three processes on loopback, each with its own home and data
+  directory: A the bootstrap node and CA, B a server knowing only A, C a client knowing
+  only A. The first run failed: C logged "member not reached ... routing=0". `Start`
+  dials the bootstrap peers and looks members up at once, but kad-dht adds a peer to its
+  routing table only after identify, so the lookup had nobody to ask, and nothing
+  retried until the log changed. Fix: `awaitRouting` waits (up to `DialTimeout`) for the
+  table to hold a peer before the first lookup, and the expire tick retries. A second
+  bug: `dialMembers` treated "the peerstore knows this peer" as "no address"; it now
+  hands the member to `connect`, which fills the address itself. After both fixes C
+  logs "member found through the DHT name=server-b routing=2" within a second of
+  starting, and A and B log "member not reached ... routing: not found" for C, which is
+  right: C is a client with no listen address.
+- Tests: `TestDHTFindsMembers` also checks that `awaitRouting` refuses an empty table
+  and passes once B is in A's table, and that C, cut off from B and then given a new
+  log entry, dials B again (it fails without the rerun in `goDialMembers`).
+- Next: the same run across two machines (a laptop and a separate test node on the
+  demo host, on its own port and never the public demo service).
 
 ## Risks
 

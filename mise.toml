@@ -223,8 +223,8 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 # ---- security ----
 
 [tasks.vuln]
-description = "Known vulnerabilities in the code paths ahto calls (govulncheck)"
-run = "govulncheck ./..."
+description = "Known vulnerabilities in the code paths ahto calls (govulncheck; ADR-accepted IDs in scripts/vuln.sh)"
+run = "scripts/vuln.sh"
 
 [tasks."docs:public"]
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"

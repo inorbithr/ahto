@@ -9,14 +9,17 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
+	dht "github.com/libp2p/go-libp2p-kad-dht"
 	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/pnet"
+	"github.com/libp2p/go-libp2p/core/routing"
 	rcmgr "github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
@@ -44,6 +47,7 @@ type Node struct {
 	lg    zerolog.Logger
 	n     Network
 	h     host.Host
+	dht   *dht.IpfsDHT // the private DHT, nil when settings turn it off
 	g     *gater
 	sub   event.Subscription
 	done  chan struct{}
@@ -62,6 +66,9 @@ type Node struct {
 	lifeMu sync.Mutex     // closed and wg.Go, so no sync starts after Close waits
 	closed bool
 	ticks  bool // expire runs; under lifeMu
+
+	dialing atomic.Bool // a dialMembers run is going
+	redial  atomic.Bool // the log changed during that run, so it runs once more
 }
 
 // Status is what a node knows about itself.
@@ -74,6 +81,7 @@ type Status struct {
 	Reachability string         // unknown, public or private, from AutoNAT
 	Bootstrap    map[peer.ID]bool
 	Peers        int
+	Routing      int    // peers in the DHT routing table, 0 with the DHT off
 	Fingerprint  string // the membership log's genesis hash, "" without a log
 	LogLen       uint64 // entries in the membership log
 }
@@ -173,8 +181,26 @@ func New(s Settings, n Network) (*Node, error) {
 	if s.NAT.RelayService {
 		opts = append(opts, libp2p.EnableRelayService())
 	}
+	// The DHT needs the host and the host takes its routing as an option, so the node is
+	// made first and the DHT is built when libp2p asks for it.
+	nd := &Node{
+		s: s, n: n, g: g, done: make(chan struct{}), boot: map[peer.ID]bool{},
+		log: l, kick: make(chan struct{}, 1), lg: log.Logger,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if *s.DHT {
+		opts = append(opts, libp2p.Routing(func(h host.Host) (routing.PeerRouting, error) {
+			d, err := newDHT(h, s, n, g, func() []peer.AddrInfo { return nd.bootstrapInfos(h.ID()) })
+			nd.dht = d
+			return d, err
+		}))
+	}
 	h, err := libp2p.New(opts...)
 	if err != nil {
+		cancel()
+		if nd.dht != nil {
+			_ = nd.dht.Close()
+		}
 		_ = rm.Close()
 		return nil, fmt.Errorf("p2p: %w", err)
 	}
@@ -183,14 +209,14 @@ func New(s Settings, n Network) (*Node, error) {
 		new(event.EvtPeerConnectednessChanged),
 	})
 	if err != nil {
+		cancel()
+		if nd.dht != nil {
+			_ = nd.dht.Close()
+		}
 		_ = h.Close()
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	nd := &Node{
-		s: s, n: n, h: h, g: g, sub: sub, done: make(chan struct{}), boot: map[peer.ID]bool{},
-		log: l, kick: make(chan struct{}, 1), ctx: ctx, cancel: cancel, lg: log.Logger,
-	}
+	nd.h, nd.sub, nd.ctx, nd.cancel = h, sub, ctx, cancel
 	if l != nil {
 		nd.saved = l.Len()
 		h.SetStreamHandler(Proto(n.ID, "members"), nd.handleSync)
@@ -300,6 +326,7 @@ func (nd *Node) changed(from peer.ID) {
 	n, head := nd.log.Head()
 	nd.lg.Info().Str("network", nd.n.ID).Uint64("entries", n).Str("head", short(head)).Msg("p2p: membership log updated")
 	nd.enforce()
+	nd.goDialMembers()
 	for _, id := range nd.h.Network().Peers() {
 		if id != from {
 			nd.goSync(id)
@@ -385,7 +412,8 @@ func (nd *Node) goExpire() {
 }
 
 // expire closes peers whose membership ran out while they were connected, every
-// EnforceEvery, and at once when the v2 log publishes a new snapshot.
+// EnforceEvery, and at once when the v2 log publishes a new snapshot. Every tick it also
+// dials again the members it has not reached, so a lookup that failed is retried.
 func (nd *Node) expire() {
 	t := time.NewTicker(EnforceEvery)
 	defer t.Stop()
@@ -395,6 +423,7 @@ func (nd *Node) expire() {
 			return
 		case <-t.C:
 			nd.enforce()
+			nd.goDialMembers()
 		case <-nd.kick:
 			nd.enforce()
 		}
@@ -406,6 +435,7 @@ func (nd *Node) expire() {
 func (nd *Node) enforce() []peer.ID {
 	p := nd.g.policy.Load()
 	var cut []peer.ID
+	nd.pruneRouting()
 	for _, id := range nd.h.Network().Peers() {
 		if !p.Allowed(id) {
 			_ = nd.h.Network().ClosePeer(id)
@@ -472,6 +502,7 @@ func (nd *Node) Start(ctx context.Context) error {
 	if tried > 0 && !answered {
 		return fmt.Errorf("p2p: no bootstrap peer answered: %w", errors.Join(errs...))
 	}
+	nd.goDialMembers()
 	return nil
 }
 
@@ -479,6 +510,7 @@ func (nd *Node) Start(ctx context.Context) error {
 // connection right after its handshake, which the dialer only sees here: libp2p's
 // Connect has already returned nil by then.
 func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
+	ai = nd.findAddrs(ctx, ai)
 	if err := nd.h.Connect(ctx, ai); err != nil {
 		return err
 	}
@@ -516,6 +548,7 @@ func (nd *Node) Self() Status {
 		Reachability: reachName(nd.reach),
 		Bootstrap:    maps.Clone(nd.boot),
 		Peers:        len(nd.h.Network().Peers()),
+		Routing:      nd.RoutingTableSize(),
 		Fingerprint:  nd.log.fingerprint(),
 		LogLen:       nd.log.length(),
 	}
@@ -568,6 +601,9 @@ func (nd *Node) Close() error {
 	nd.lifeMu.Unlock()
 	nd.cancel()
 	err := nd.sub.Close()
+	if nd.dht != nil {
+		err = errors.Join(err, nd.dht.Close())
+	}
 	err = errors.Join(err, nd.h.Close())
 	<-nd.done
 	nd.wg.Wait()

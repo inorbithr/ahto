@@ -54,6 +54,9 @@ type Settings struct {
 	Announce []string `yaml:"announce"`
 	// NAT says how the node gets through NAT.
 	NAT NAT `yaml:"nat"`
+	// DHT runs the network's private Kademlia DHT, so members find each other's addresses
+	// from the bootstrap peers alone. Default on.
+	DHT *bool `yaml:"dht"`
 	// Limits bound the connections the node keeps.
 	Limits Limits `yaml:"limits"`
 	// Networks are the closed networks the node is in. The first build takes one.
@@ -171,6 +174,7 @@ func (s *Settings) SetDefaults() {
 			*b = &t
 		}
 	}
+	on(&s.DHT)
 	on(&s.NAT.PortMap)
 	on(&s.NAT.AutoNAT)
 	on(&s.NAT.HolePunching)
