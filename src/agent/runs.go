@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -352,19 +353,12 @@ func runPB(r runs.Run) *agentv1.Run {
 	out := &agentv1.Run{
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
 		TaskId: r.TaskID, BaseCommit: r.BaseCommit,
-		CreatedAt: ts(r.CreatedAt), QueuedAt: ts(r.QueuedAt), AssignedAt: ts(r.AssignedAt),
-		StartedAt: ts(r.StartedAt), EndedAt: ts(r.EndedAt), LeaseUntil: ts(r.LeaseUntil),
+		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),
+		StartedAt: protocol.Stamp(r.StartedAt), EndedAt: protocol.Stamp(r.EndedAt), LeaseUntil: protocol.Stamp(r.LeaseUntil),
 	}
 	if r.ExitCode != nil {
 		c := int32(*r.ExitCode)
 		out.ExitCode = &c
 	}
 	return out
-}
-
-func ts(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t)
 }

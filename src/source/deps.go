@@ -209,8 +209,8 @@ func repoPlan(t depwatch.Target, res depwatch.Result, skipped []string, pending 
 			continue
 		}
 		p.Updates = append(p.Updates, &depsv1.Update{Ecosystem: u.Ecosystem, Name: u.Name, From: u.From, To: u.To,
-			Latest: u.Latest, Kind: u.Kind, Paths: u.Paths, PublishedAt: stamp(u.Published),
-			FirstSeenAt: stamp(u.Seen), EligibleAt: stamp(u.Eligible), CooldownDays: int32(u.CooldownDays), //nolint:gosec // days fit
+			Latest: u.Latest, Kind: u.Kind, Paths: u.Paths, PublishedAt: protocol.Stamp(u.Published),
+			FirstSeenAt: protocol.Stamp(u.Seen), EligibleAt: protocol.Stamp(u.Eligible), CooldownDays: int32(u.CooldownDays), //nolint:gosec // days fit
 			Pending: u.Pending, Security: u.Security, Advisories: u.Advisories})
 	}
 	for _, w := range res.Unknown {
