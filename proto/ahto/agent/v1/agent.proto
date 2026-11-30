@@ -47,6 +47,27 @@ service AgentService {
       body: "*"
     };
   }
+  // Lists the runs of the run table, newest first: every run Run and Ask started on this
+  // server, with its state. Filter by agent and state; paged with page_size (default 50,
+  // at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
+  // when the server keeps no run table (only ahto serve opens it).
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents/runs"};
+  }
+  // Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
+  // NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents/runs/{id}"};
+  }
+  // Lists the events of one run in order: its state changes, its tool calls and their
+  // results, its usage and its end. Pass after_seq to read on from the last event you
+  // have; limit defaults to 100, at most 1000. The errors of GetRun.
+  rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents/runs/{id}/events"};
+  }
 }
 
 // Agent is one agent and whether it can run.
@@ -103,6 +124,8 @@ message RunRequest {
 message RunResponse {
   // The thing the agent just did.
   Event event = 1;
+  // The run's id in the run table, on every message; GetRun and ListRunEvents take it.
+  string run_id = 2;
 }
 
 // AskRequest is the input of Ask, the same as RunRequest.
@@ -130,6 +153,8 @@ message AskResponse {
   Usage usage = 2;
   // Every event of the run, in order, without the deltas.
   repeated Event events = 3;
+  // The run's id in the run table; GetRun and ListRunEvents take it.
+  string run_id = 4;
 }
 
 // Event is one thing an agent did.
@@ -144,6 +169,9 @@ message Event {
   Usage usage = 4;
   // When the event happened, on the server.
   google.protobuf.Timestamp time = 5;
+  // The exit status of the agent's program, on the done event of a CLI agent whose
+  // program exited. Unset for a chat agent or a program a signal ended.
+  optional int32 exit_code = 6;
 }
 
 // ToolCall is a call an agent made, or its result.
@@ -172,4 +200,109 @@ message Usage {
   double cost_usd = 4;
   // How many rounds the agent took.
   int32 turns = 5;
+}
+
+// Run is one row of the run table: one agent run, from queued to its end.
+message Run {
+  // The run's id, a ULID: runs sort by it in the order they were made.
+  string id = 1;
+  // The agent that ran it: claude, codex, grok, mistral or ollama.
+  string agent = 2;
+  // The peer that holds or held it: this server's peer id.
+  string peer = 3;
+  // queued, assigned, running, finished, failed or lost. Lost means the server stopped
+  // or restarted while it ran, or its lease ran out.
+  string state = 4;
+  // When it was made.
+  google.protobuf.Timestamp created_at = 5;
+  // The last time it entered queued.
+  google.protobuf.Timestamp queued_at = 6;
+  // When a peer took it; unset until then.
+  google.protobuf.Timestamp assigned_at = 7;
+  // When it started running; unset until then.
+  google.protobuf.Timestamp started_at = 8;
+  // When it finished, failed or was lost; unset until then.
+  google.protobuf.Timestamp ended_at = 9;
+  // Until when the peer holds it; unset unless assigned or running.
+  google.protobuf.Timestamp lease_until = 10;
+  // The exit code it ended with: the program's exit status, 0 for a chat agent that
+  // ended well, -1 when there was none. Unset until it ends, and for a lost run.
+  optional int32 exit_code = 11;
+  // Why it failed or was lost.
+  string error = 12;
+  // The seq of its newest event.
+  int64 seq = 13;
+  // The task it serves; empty for a run started by Run or Ask.
+  string task_id = 14;
+  // The commit it started from; empty when it did not start from one.
+  string base_commit = 15;
+}
+
+// RunEvent is one entry of a run's log.
+message RunEvent {
+  // The run's id.
+  string run_id = 1;
+  // 1 for the run's first event, then one more for each.
+  int64 seq = 2;
+  // When it happened, on the server.
+  google.protobuf.Timestamp time = 3;
+  // state for a change of state; prompt, tool_call, tool_result, usage or answer for
+  // what the agent did.
+  string kind = 4;
+  // The states of a state event: from is empty for the first.
+  string from = 5;
+  // The state the run moved to, in a state event.
+  string to = 6;
+  // The peer that held the run.
+  string peer = 7;
+  // What happened, cut to 8 KiB.
+  string text = 8;
+}
+
+// ListRunsRequest is the input of ListRuns.
+message ListRunsRequest {
+  // Only the runs of this agent; empty for all.
+  string agent = 1;
+  // Only the runs in these states; empty for all.
+  repeated string states = 2;
+  // At most this many runs; 0 means 50, and more than 200 means 200.
+  int32 page_size = 3;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 4;
+}
+
+// ListRunsResponse is the output of ListRuns.
+message ListRunsResponse {
+  // The runs, newest first.
+  repeated Run runs = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+}
+
+// GetRunRequest is the input of GetRun.
+message GetRunRequest {
+  // The run's id.
+  string id = 1;
+}
+
+// GetRunResponse is the output of GetRun.
+message GetRunResponse {
+  // The run.
+  Run run = 1;
+}
+
+// ListRunEventsRequest is the input of ListRunEvents.
+message ListRunEventsRequest {
+  // The run's id.
+  string id = 1;
+  // Only the events with a seq above this one; 0 reads from the first.
+  int64 after_seq = 2;
+  // At most this many events; 0 means 100, and more than 1000 means 1000.
+  int32 limit = 3;
+}
+
+// ListRunEventsResponse is the output of ListRunEvents.
+message ListRunEventsResponse {
+  // The events, in seq order.
+  repeated RunEvent events = 1;
 }

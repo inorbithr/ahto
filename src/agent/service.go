@@ -28,6 +28,8 @@ type Server struct {
 	// Either refuses every call: an agent spends the owner's subscription or key and
 	// reads the owner's disk, and there is no sign-in.
 	public, remote atomic.Bool
+	// runs is the run table every run is recorded in (SetRuns); nil records nothing.
+	runs *Runs
 }
 
 // NewServer serves the agents of reg.
@@ -82,47 +84,59 @@ type task interface {
 	GetMaxTurns() int32
 }
 
-func (s *Server) start(ctx context.Context, req task) (<-chan Event, error) {
+// start checks the request, makes the run's row and starts the agent. The channel ends
+// after the row does; the string is the run's id, "" when the server keeps no table.
+func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, error) {
 	if err := s.refuse(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if req.GetPrompt() == "" {
-		return nil, status.Error(codes.InvalidArgument, "give a prompt")
+		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}
 	if d := req.GetDir(); d != "" && !filepath.IsAbs(d) {
-		return nil, status.Errorf(codes.InvalidArgument, "dir %q is not an absolute path", d)
+		return nil, "", status.Errorf(codes.InvalidArgument, "dir %q is not an absolute path", d)
 	}
 	if req.GetMaxTurns() < 0 {
-		return nil, status.Error(codes.InvalidArgument, "max_turns is negative")
+		return nil, "", status.Error(codes.InvalidArgument, "max_turns is negative")
 	}
 	a, err := s.reg.Get(req.GetName())
 	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "no agent %q", req.GetName())
+		return nil, "", status.Errorf(codes.NotFound, "no agent %q", req.GetName())
 	}
-	ch, err := a.Run(ctx, Task{
+	name := a.Info().Name
+	rec, err := s.begin(ctx, name, req)
+	if err != nil {
+		return nil, "", err
+	}
+	t := Task{
 		Prompt: req.GetPrompt(), Model: req.GetModel(), System: req.GetSystem(),
 		Dir: req.GetDir(), MaxTurns: int(req.GetMaxTurns()),
-	})
+	}
+	ch, err := a.Run(ctx, t)
 	switch {
 	case errors.Is(err, ErrDisabled):
-		return nil, status.Errorf(codes.FailedPrecondition, "agent %s is disabled in the settings", a.Info().Name)
+		err = status.Errorf(codes.FailedPrecondition, "agent %s is disabled in the settings", name)
 	case errors.Is(err, ErrNotReady):
-		return nil, status.Errorf(codes.FailedPrecondition, "agent %s is not ready: %s", a.Info().Name, a.Check(ctx).Reason)
+		err = status.Errorf(codes.FailedPrecondition, "agent %s is not ready: %s", name, a.Check(ctx).Reason)
 	case err != nil:
-		return nil, status.Error(codes.Internal, err.Error())
+		err = status.Error(codes.Internal, err.Error())
 	}
-	return ch, nil
+	if err != nil {
+		rec.refused(err)
+		return nil, "", err
+	}
+	return rec.follow(ctx, t, name, ch), rec.ID(), nil
 }
 
 func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	ch, err := s.start(ctx, req)
+	ch, id, err := s.start(ctx, req)
 	if err != nil {
 		return err
 	}
 	for e := range ch {
-		if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e)}); err != nil {
+		if err := stream.Send(&agentv1.RunResponse{Event: eventPB(e), RunId: id}); err != nil {
 			cancel()
 			for range ch { // let the run stop and close its channel
 			}
@@ -133,7 +147,7 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 }
 
 func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.AskResponse, error) {
-	ch, err := s.start(ctx, req)
+	ch, id, err := s.start(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -142,9 +156,12 @@ func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.Ask
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
 		}
+		if id != "" {
+			return nil, status.Errorf(codes.Aborted, "run %s: %v", id, err)
+		}
 		return nil, status.Error(codes.Aborted, err.Error())
 	}
-	resp := &agentv1.AskResponse{Text: res.Text, Usage: usagePB(&res.Usage)}
+	resp := &agentv1.AskResponse{Text: res.Text, Usage: usagePB(&res.Usage), RunId: id}
 	for _, e := range res.Events {
 		if e.Kind != EventDelta {
 			resp.Events = append(resp.Events, eventPB(e))
@@ -157,6 +174,10 @@ func eventPB(e Event) *agentv1.Event {
 	out := &agentv1.Event{Kind: e.Kind, Text: e.Text, Usage: usagePB(e.Usage)}
 	if !e.Time.IsZero() {
 		out.Time = timestamppb.New(e.Time)
+	}
+	if e.ExitCode != nil {
+		c := int32(*e.ExitCode)
+		out.ExitCode = &c
 	}
 	if t := e.Tool; t != nil {
 		out.Tool = &agentv1.ToolCall{Id: t.ID, Name: t.Name, InputJson: string(t.Input), Output: t.Output, IsError: t.IsError}

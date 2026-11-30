@@ -74,6 +74,9 @@ pub struct RunResponse {
     /// The thing the agent just did.
     #[prost(message, optional, tag="1")]
     pub event: ::core::option::Option<Event>,
+    /// The run's id in the run table, on every message; GetRun and ListRunEvents take it.
+    #[prost(string, tag="2")]
+    pub run_id: ::prost::alloc::string::String,
 }
 /// AskRequest is the input of Ask, the same as RunRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -110,6 +113,9 @@ pub struct AskResponse {
     /// Every event of the run, in order, without the deltas.
     #[prost(message, repeated, tag="3")]
     pub events: ::prost::alloc::vec::Vec<Event>,
+    /// The run's id in the run table; GetRun and ListRunEvents take it.
+    #[prost(string, tag="4")]
+    pub run_id: ::prost::alloc::string::String,
 }
 /// Event is one thing an agent did.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -129,6 +135,10 @@ pub struct Event {
     /// When the event happened, on the server.
     #[prost(message, optional, tag="5")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// The exit status of the agent's program, on the done event of a CLI agent whose
+    /// program exited. Unset for a chat agent or a program a signal ended.
+    #[prost(int32, optional, tag="6")]
+    pub exit_code: ::core::option::Option<i32>,
 }
 /// ToolCall is a call an agent made, or its result.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -167,6 +177,146 @@ pub struct Usage {
     /// How many rounds the agent took.
     #[prost(int32, tag="5")]
     pub turns: i32,
+}
+/// Run is one row of the run table: one agent run, from queued to its end.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Run {
+    /// The run's id, a ULID: runs sort by it in the order they were made.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// The agent that ran it: claude, codex, grok, mistral or ollama.
+    #[prost(string, tag="2")]
+    pub agent: ::prost::alloc::string::String,
+    /// The peer that holds or held it: this server's peer id.
+    #[prost(string, tag="3")]
+    pub peer: ::prost::alloc::string::String,
+    /// queued, assigned, running, finished, failed or lost. Lost means the server stopped
+    /// or restarted while it ran, or its lease ran out.
+    #[prost(string, tag="4")]
+    pub state: ::prost::alloc::string::String,
+    /// When it was made.
+    #[prost(message, optional, tag="5")]
+    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// The last time it entered queued.
+    #[prost(message, optional, tag="6")]
+    pub queued_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// When a peer took it; unset until then.
+    #[prost(message, optional, tag="7")]
+    pub assigned_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it started running; unset until then.
+    #[prost(message, optional, tag="8")]
+    pub started_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// When it finished, failed or was lost; unset until then.
+    #[prost(message, optional, tag="9")]
+    pub ended_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// Until when the peer holds it; unset unless assigned or running.
+    #[prost(message, optional, tag="10")]
+    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    /// The exit code it ended with: the program's exit status, 0 for a chat agent that
+    /// ended well, -1 when there was none. Unset until it ends, and for a lost run.
+    #[prost(int32, optional, tag="11")]
+    pub exit_code: ::core::option::Option<i32>,
+    /// Why it failed or was lost.
+    #[prost(string, tag="12")]
+    pub error: ::prost::alloc::string::String,
+    /// The seq of its newest event.
+    #[prost(int64, tag="13")]
+    pub seq: i64,
+    /// The task it serves; empty for a run started by Run or Ask.
+    #[prost(string, tag="14")]
+    pub task_id: ::prost::alloc::string::String,
+    /// The commit it started from; empty when it did not start from one.
+    #[prost(string, tag="15")]
+    pub base_commit: ::prost::alloc::string::String,
+}
+/// RunEvent is one entry of a run's log.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RunEvent {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub run_id: ::prost::alloc::string::String,
+    /// 1 for the run's first event, then one more for each.
+    #[prost(int64, tag="2")]
+    pub seq: i64,
+    /// When it happened, on the server.
+    #[prost(message, optional, tag="3")]
+    pub time: ::core::option::Option<::prost_types::Timestamp>,
+    /// state for a change of state; prompt, tool_call, tool_result, usage or answer for
+    /// what the agent did.
+    #[prost(string, tag="4")]
+    pub kind: ::prost::alloc::string::String,
+    /// The states of a state event: from is empty for the first.
+    #[prost(string, tag="5")]
+    pub from: ::prost::alloc::string::String,
+    /// The state the run moved to, in a state event.
+    #[prost(string, tag="6")]
+    pub to: ::prost::alloc::string::String,
+    /// The peer that held the run.
+    #[prost(string, tag="7")]
+    pub peer: ::prost::alloc::string::String,
+    /// What happened, cut to 8 KiB.
+    #[prost(string, tag="8")]
+    pub text: ::prost::alloc::string::String,
+}
+/// ListRunsRequest is the input of ListRuns.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRunsRequest {
+    /// Only the runs of this agent; empty for all.
+    #[prost(string, tag="1")]
+    pub agent: ::prost::alloc::string::String,
+    /// Only the runs in these states; empty for all.
+    #[prost(string, repeated, tag="2")]
+    pub states: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// At most this many runs; 0 means 50, and more than 200 means 200.
+    #[prost(int32, tag="3")]
+    pub page_size: i32,
+    /// The next_page_token of the previous page. Empty for the first page.
+    #[prost(string, tag="4")]
+    pub page_token: ::prost::alloc::string::String,
+}
+/// ListRunsResponse is the output of ListRuns.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListRunsResponse {
+    /// The runs, newest first.
+    #[prost(message, repeated, tag="1")]
+    pub runs: ::prost::alloc::vec::Vec<Run>,
+    /// Pass it as page_token for the next page; empty on the last.
+    #[prost(string, tag="2")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+/// GetRunRequest is the input of GetRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRunRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+}
+/// GetRunResponse is the output of GetRun.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRunResponse {
+    /// The run.
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<Run>,
+}
+/// ListRunEventsRequest is the input of ListRunEvents.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRunEventsRequest {
+    /// The run's id.
+    #[prost(string, tag="1")]
+    pub id: ::prost::alloc::string::String,
+    /// Only the events with a seq above this one; 0 reads from the first.
+    #[prost(int64, tag="2")]
+    pub after_seq: i64,
+    /// At most this many events; 0 means 100, and more than 1000 means 1000.
+    #[prost(int32, tag="3")]
+    pub limit: i32,
+}
+/// ListRunEventsResponse is the output of ListRunEvents.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListRunEventsResponse {
+    /// The events, in seq order.
+    #[prost(message, repeated, tag="1")]
+    pub events: ::prost::alloc::vec::Vec<RunEvent>,
 }
 include!("ahto.agent.v1.tonic.rs");
 // @@protoc_insertion_point(module)

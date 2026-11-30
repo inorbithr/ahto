@@ -224,7 +224,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 		if err != nil {
 			text = ""
 		}
-		em.finish(text, err)
+		em.finish(text, err, nil)
 	}()
 	return em.ch, nil
 }

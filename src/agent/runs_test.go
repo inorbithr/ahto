@@ -1,0 +1,290 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"google.golang.org/grpc/codes"
+
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/runs"
+)
+
+func openRuns(t *testing.T) *runs.Store {
+	t.Helper()
+	st, err := runs.Open(context.Background(), runs.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}, runs.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// eventKinds is the run's log as kind or kind:to for a state change.
+func eventKinds(t *testing.T, c agentv1.AgentServiceClient, id string) (string, []*agentv1.RunEvent) {
+	t.Helper()
+	resp, err := c.ListRunEvents(context.Background(), &agentv1.ListRunEventsRequest{Id: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k []string
+	for _, e := range resp.GetEvents() {
+		if e.GetKind() == runs.KindState {
+			k = append(k, "state:"+e.GetTo())
+		} else {
+			k = append(k, e.GetKind())
+		}
+	}
+	return strings.Join(k, ","), resp.GetEvents()
+}
+
+// TestRunsAreRecorded: every Run and Ask is a row of the run table with its events, and
+// ListRuns, GetRun and ListRunEvents read them back.
+func TestRunsAreRecorded(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeChat{models: []string{"m1"}, answer: func(turn int, _ map[string]any) []string {
+		if turn%2 == 1 {
+			return []string{
+				`{"choices":[{"delta":{"tool_calls":[{"id":"c1","function":{"name":"ls","arguments":"{\"dir\":\".\"}"}}]}}]}`,
+				`{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}`,
+			}
+		}
+		return []string{
+			`{"choices":[{"delta":{"content":"Done."}}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}`,
+		}
+	}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	var logged []error
+	srv.SetRuns(Runs{Store: openRuns(t), Peer: "peer-a", Log: func(_ string, err error) { logged = append(logged, err) }})
+	c := dial(t, srv)
+
+	stream, err := c.Run(ctx, &agentv1.RunRequest{Name: "default", Prompt: "list the files", Model: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for {
+		m, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.GetRunId() == "" || id != "" && m.GetRunId() != id {
+			t.Fatalf("run id %q, then %q", id, m.GetRunId())
+		}
+		id = m.GetRunId()
+	}
+
+	// The stream ended after the row did: it is final at once.
+	got, err := c.GetRun(ctx, &agentv1.GetRunRequest{Id: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got.GetRun()
+	if r.GetState() != string(runs.Finished) || r.GetAgent() != Ollama || r.GetPeer() != "peer-a" ||
+		r.ExitCode == nil || r.GetExitCode() != 0 || r.GetEndedAt() == nil || r.GetStartedAt() == nil {
+		t.Fatalf("run %v", r)
+	}
+	kinds, evs := eventKinds(t, c, id)
+	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,usage,answer,state:finished"
+	if kinds != want {
+		t.Fatalf("events %s\nwant   %s", kinds, want)
+	}
+	for _, e := range evs {
+		switch e.GetKind() {
+		case EventToolCall:
+			if e.GetText() != `ls {"dir":"."}` {
+				t.Errorf("tool call %q", e.GetText())
+			}
+		case EventToolResult:
+			if !strings.HasPrefix(e.GetText(), "ls failed: ") {
+				t.Errorf("tool result %q", e.GetText())
+			}
+		case RunEventAnswer:
+			if e.GetText() != "Done." {
+				t.Errorf("answer %q", e.GetText())
+			}
+		case RunEventPrompt:
+			if e.GetText() != "list the files" {
+				t.Errorf("prompt %q", e.GetText())
+			}
+		case runs.KindState:
+			if e.GetTo() == string(runs.Running) && e.GetText() != "agent ollama, model m1" {
+				t.Errorf("running %q", e.GetText())
+			}
+		}
+	}
+	page, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: id, AfterSeq: 3, Limit: 2})
+	if err != nil || len(page.GetEvents()) != 2 || page.GetEvents()[0].GetSeq() != 4 {
+		t.Errorf("events after 3: %v %v", page, err)
+	}
+
+	// Ask gives the run id too.
+	ask, err := c.Ask(ctx, &agentv1.AskRequest{Name: Ollama, Prompt: "again"})
+	if err != nil || ask.GetRunId() == "" || ask.GetRunId() == id {
+		t.Fatalf("ask %v %v", ask, err)
+	}
+
+	// A run that fails is failed, with the error and no exit code of a program.
+	f.status, f.body = 500, `{"error":{"message":"model crashed"}}`
+	_, err = c.Ask(ctx, &agentv1.AskRequest{Prompt: "x"})
+	if code(err) != codes.Aborted || !strings.Contains(err.Error(), "model crashed") || !strings.Contains(err.Error(), "run ") {
+		t.Fatalf("failed ask %v", err)
+	}
+	f.status = 0
+	failed, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{States: []string{string(runs.Failed)}})
+	if err != nil || len(failed.GetRuns()) != 1 {
+		t.Fatalf("failed runs %v %v", failed, err)
+	}
+	if fr := failed.GetRuns()[0]; !strings.Contains(fr.GetError(), "model crashed") || fr.GetExitCode() != runs.NoExitCode {
+		t.Errorf("failed run %v", fr)
+	}
+
+	// An agent that does not start is a failed row too: Mistral is disabled.
+	if _, err := c.Ask(ctx, &agentv1.AskRequest{Name: Mistral, Prompt: "x"}); code(err) != codes.FailedPrecondition {
+		t.Fatalf("disabled ask %v", err)
+	}
+	all, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{})
+	if err != nil || len(all.GetRuns()) != 4 || all.GetNextPageToken() != "" {
+		t.Fatalf("all runs %v %v", all, err)
+	}
+	if m := all.GetRuns()[0]; m.GetAgent() != Mistral || m.GetState() != string(runs.Failed) || !strings.Contains(m.GetError(), "disabled") {
+		t.Errorf("newest run %v", m)
+	}
+
+	// Pages, newest first, and the agent filter.
+	p1, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: 3})
+	if err != nil || len(p1.GetRuns()) != 3 || p1.GetNextPageToken() == "" {
+		t.Fatalf("page 1 %v %v", p1, err)
+	}
+	p2, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{PageSize: 3, PageToken: p1.GetNextPageToken()})
+	if err != nil || len(p2.GetRuns()) != 1 || p2.GetNextPageToken() != "" || p2.GetRuns()[0].GetId() != id {
+		t.Fatalf("page 2 %v %v", p2, err)
+	}
+	ol, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Agent: Ollama})
+	if err != nil || len(ol.GetRuns()) != 3 {
+		t.Errorf("ollama runs %v %v", ol, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		code codes.Code
+	}{
+		{"bad state", func() error {
+			_, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{States: []string{"done"}})
+			return err
+		}(), codes.InvalidArgument},
+		{"unknown run", func() error { _, err := c.GetRun(ctx, &agentv1.GetRunRequest{Id: "nope"}); return err }(), codes.NotFound},
+		{"unknown run events", func() error {
+			_, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: "nope"})
+			return err
+		}(), codes.NotFound},
+		{"negative after", func() error {
+			_, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: id, AfterSeq: -1})
+			return err
+		}(), codes.InvalidArgument},
+	} {
+		if code(tc.err) != tc.code {
+			t.Errorf("%s: %v, want %s", tc.name, tc.err, tc.code)
+		}
+	}
+	if len(logged) > 0 {
+		t.Errorf("table writes failed: %v", logged)
+	}
+}
+
+// TestRunsPermissions: the run table answers only where Run does.
+func TestRunsPermissions(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeChat{models: []string{"m1"}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	srv.SetRuns(Runs{Store: openRuns(t), Peer: "p"})
+	c := dial(t, srv)
+	calls := map[string]func() error{
+		"ListRuns": func() error { _, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{}); return err },
+		"GetRun":   func() error { _, err := c.GetRun(ctx, &agentv1.GetRunRequest{Id: "x"}); return err },
+		"ListRunEvents": func() error {
+			_, err := c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: "x"})
+			return err
+		},
+	}
+	for _, mode := range []struct {
+		name string
+		set  func(bool)
+	}{{"public", srv.SetPublic}, {"remote", srv.AllowRemote}} {
+		mode.set(true)
+		for name, call := range calls {
+			if err := call(); code(err) != codes.PermissionDenied {
+				t.Errorf("%s %s: %v, want PermissionDenied", mode.name, name, err)
+			}
+		}
+		mode.set(false)
+	}
+}
+
+// TestRunsTableDown: a server whose table did not open runs no agent, so no run goes
+// unrecorded; a server with no table at all (a library user) runs them unrecorded.
+func TestRunsTableDown(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeChat{models: []string{"m1"}, answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"content":"ok"}}]}`}
+	}}
+	base := f.start(t)
+
+	down := NewServer(NewRegistry(testSettings(base), Options{Version: "test"}))
+	down.SetRuns(Runs{Down: errors.New("the file is locked")})
+	c := dial(t, down)
+	if _, err := c.Ask(ctx, &agentv1.AskRequest{Prompt: "x"}); code(err) != codes.Unavailable || !strings.Contains(err.Error(), "locked") {
+		t.Errorf("ask with the table down: %v", err)
+	}
+	if _, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{}); code(err) != codes.Unavailable {
+		t.Errorf("list with the table down: %v", err)
+	}
+	if len(f.requests) != 0 {
+		t.Errorf("the agent ran %d times with the table down", len(f.requests))
+	}
+
+	none := dial(t, NewServer(NewRegistry(testSettings(base), Options{Version: "test"})))
+	ask, err := none.Ask(ctx, &agentv1.AskRequest{Prompt: "x"})
+	if err != nil || ask.GetText() != "ok" || ask.GetRunId() != "" {
+		t.Errorf("ask with no table: %v %v", ask, err)
+	}
+	if _, err := none.GetRun(ctx, &agentv1.GetRunRequest{Id: "x"}); code(err) != codes.Unavailable {
+		t.Errorf("get with no table: %v", err)
+	}
+}
+
+// TestRunsReaderLeaves: a caller that stops reading does not leave the run running.
+func TestRunsReaderLeaves(t *testing.T) {
+	f := &fakeChat{models: []string{"m1"}, answer: func(int, map[string]any) []string {
+		out := make([]string, 200)
+		for i := range out {
+			out[i] = `{"choices":[{"delta":{"content":"word "}}]}`
+		}
+		return out
+	}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	st := openRuns(t)
+	srv.SetRuns(Runs{Store: st, Peer: "p"})
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ch
+	cancel()
+	for range ch { // the channel still ends, after the row
+	}
+	r, err := st.Get(context.Background(), id)
+	if err != nil || !r.State.Final() {
+		t.Fatalf("run after the reader left: %+v %v", r, err)
+	}
+}
