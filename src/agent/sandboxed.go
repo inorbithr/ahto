@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/internal/tail"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
@@ -390,29 +391,14 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 		return nil, err
 	}
 	cmd := r.Command(ctx, gitDir, "archive", "--format=tar", string(oid))
-	out := &capped{max: wire.MaxCopy}
+	out := &capbuf.Buffer{Max: wire.MaxCopy, Fail: true}
 	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stdout, cmd.Stderr = out, errTail
 	if err := cmd.Run(); err != nil {
-		if out.over {
+		if out.Over() {
 			return nil, fmt.Errorf("the tree of %s is over %d bytes", commit, wire.MaxCopy)
 		}
 		return nil, fmt.Errorf("git archive: %w%s", err, errTail.Suffix())
 	}
-	return out.b.Bytes(), nil
-}
-
-// capped keeps up to max bytes and fails the write past them.
-type capped struct {
-	b    bytes.Buffer
-	max  int64
-	over bool
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	if int64(c.b.Len()+len(p)) > c.max {
-		c.over = true
-		return 0, errors.New("output too large")
-	}
-	return c.b.Write(p)
+	return out.Bytes(), nil
 }

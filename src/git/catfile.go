@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/capbuf"
 )
 
 // flushEvery is how many cat-file commands are sent before a flush (atlas/rfc/0004,
@@ -32,7 +34,7 @@ type Stream struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	out    *bufio.Reader
-	stderr *limitedBuffer
+	stderr *capbuf.Buffer
 	cancel context.CancelFunc
 	runner *Runner
 	buf    []byte
@@ -60,7 +62,7 @@ func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error)
 		cancel()
 		return nil, err
 	}
-	s := &Stream{cmd: cmd, stdin: stdin, out: bufio.NewReaderSize(stdout, 1<<16), stderr: &limitedBuffer{max: stderrLimit}, cancel: cancel, runner: r}
+	s := &Stream{cmd: cmd, stdin: stdin, out: bufio.NewReaderSize(stdout, 1<<16), stderr: &capbuf.Buffer{Max: stderrLimit}, cancel: cancel, runner: r}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -289,7 +291,7 @@ func (r *Runner) records(ctx context.Context, gitDir string, stdin io.Reader, se
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	cmd := r.Command(ctx, gitDir, args...)
-	stderr := &limitedBuffer{max: stderrLimit}
+	stderr := &capbuf.Buffer{Max: stderrLimit}
 	cmd.Stdin, cmd.Stderr = stdin, stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

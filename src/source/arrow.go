@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -153,8 +154,9 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Release()
 	arrowHeaders(w)
-	kw := &keepWriter{w: cw, max: arrowKept}
-	if _, err := arrow.WriteIPC(kw, rows); err != nil {
+	// The stream goes out as it is written; a copy is kept for the cache while it fits.
+	kept := &capbuf.Buffer{Max: arrowKept}
+	if _, err := arrow.WriteIPC(io.MultiWriter(cw, kept), rows); err != nil {
 		if !cw.wrote {
 			protocol.FromError(grpcError(err)).Write(w)
 			return
@@ -163,8 +165,8 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn().Err(err).Str("path", r.URL.Path).Msg("source: an Arrow stream failed after it started")
 		return
 	}
-	if kw.buf != nil {
-		st.arrows.add(key, kw.buf)
+	if !kept.Over() {
+		st.arrows.add(key, kept.Bytes())
 	}
 }
 
@@ -182,29 +184,6 @@ const (
 	arrowEntries = 16
 	arrowKept    = 32 << 20
 )
-
-// keepWriter writes to w and keeps a copy of what it wrote while that is at most max
-// bytes; past it buf is nil. The stream still goes out as it is written.
-type keepWriter struct {
-	w    io.Writer
-	max  int
-	buf  []byte
-	over bool
-}
-
-func (k *keepWriter) Write(b []byte) (int, error) {
-	if !k.over {
-		if len(k.buf)+len(b) > k.max {
-			k.over, k.buf = true, nil
-		} else {
-			if k.buf == nil {
-				k.buf = []byte{}
-			}
-			k.buf = append(k.buf, b...)
-		}
-	}
-	return k.w.Write(b)
-}
 
 // arrowQuery serves RunQuery as Arrow: GET /arrow/v1/<repo>/query?sql=<sql>, or POST with
 // the SQL as the body, and limit (rows) and timeout (such as 5s) as query parameters. The
