@@ -4,13 +4,24 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// writeEvents replaces dir/cgroup.events whole, as the kernel presents it: a read sees the
+// old content or the new, never a truncated file.
+func writeEvents(dir, s string) error {
+	tmp := filepath.Join(dir, ".cgroup.events.new")
+	if err := os.WriteFile(tmp, []byte(s), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "cgroup.events"))
+}
+
 func events(t *testing.T, dir, s string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte(s), 0o600); err != nil {
+	if err := writeEvents(dir, s); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -23,24 +34,43 @@ func TestPopulated(t *testing.T) {
 			t.Fatalf("%q: %v %v", s, got, err)
 		}
 	}
-	events(t, d, "frozen 0\n")
-	if _, err := Populated(d); err == nil {
-		t.Fatal("no populated line accepted")
+	for _, s := range []string{"frozen 0\n", ""} {
+		events(t, d, s)
+		if _, err := Populated(d); err == nil {
+			t.Fatalf("%q: no populated line accepted", s)
+		}
 	}
 	if got, err := Populated(filepath.Join(d, "gone")); err != nil || got {
 		t.Fatalf("a gone group: %v %v", got, err)
 	}
 }
 
+// The group stays busy while its events file is rewritten many times, and WaitEmpty
+// returns only once it says populated 0.
 func TestWaitEmpty(t *testing.T) {
 	d := t.TempDir()
 	events(t, d, "populated 1\n")
+	var emptied atomic.Bool
+	done := make(chan struct{})
+	defer func() { <-done }()
 	go func() {
-		time.Sleep(30 * time.Millisecond)
-		events(t, d, "populated 0\n")
+		defer close(done)
+		for range 200 {
+			if err := writeEvents(d, "populated 1\n"); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(100 * time.Microsecond)
+		}
+		emptied.Store(true)
+		if err := writeEvents(d, "populated 0\n"); err != nil {
+			t.Error(err)
+		}
 	}()
 	if err := WaitEmpty(context.Background(), d); err != nil {
 		t.Fatal(err)
+	}
+	if !emptied.Load() {
+		t.Fatal("WaitEmpty returned while the group was busy")
 	}
 	events(t, d, "populated 1\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
