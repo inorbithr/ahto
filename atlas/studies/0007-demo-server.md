@@ -848,6 +848,25 @@ ahto-seo also asked for the docs fixes of #123.
   - sample paths and documentation addresses in the docs pages and the bundle;
   - the owner's name in a sample table in the how-to docs, which may be public.
 
+## Engine and UI at 975187e: the API explorer (2026-11-30)
+
+Asked (ahto-seo, 2026-11-30): ship #129, the API explorer, with the UI, so `/docs/api` lists
+every method.
+
+- **975187e, deployed at 15:58:57 UTC.** `UI=1 UI_DIST=<export> scripts/deploy.sh`, with the UI
+  built from a clean `git archive` of the merged commit. This covers #129 (the API explorer) and
+  #130 (descriptions for every rpc, and `ListRefs`).
+  - Checks: `https://demo.ahto.dev/`, `/docs` and `/api/healthz` 200, and `https://ahto.dev/`
+    200. The served version is `v0.1.3-20-g975187e`, and the live entry script is the one this
+    build wrote.
+- **Public safety:** 37 files were fetched, including the 25 sitemap pages (one more than at
+  5c7ce52: the explorer's page). No private repository name and no secret. The hits were the
+  known ones from the section above: sample paths and documentation addresses in the docs
+  pages and the bundle, the owner's name in a sample table, and the owner's email address in
+  the docs, which may be public.
+- **Not shipped yet:** #126 (the SDKs in `sdk/`, one folder per language) merged at 16:21 UTC,
+  after this deploy. It changes no served page, so it goes out with the next deploy.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
