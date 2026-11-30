@@ -362,7 +362,8 @@ each: the stub's first event 0.72 to 0.83 s, done 0.83 to 0.92 s; claude with
 first event 2.0 to 2.1 s, done 2.15 to 2.26 s. `TestLive` boots in 206 ms at the median
 (202 to 220 ms over 5 boots). Nothing was left behind. `TestWaitEmpty` in
 `src/internal/cgroup2` fails on this host on main as well: its writer truncates
-`cgroup.events` while `WaitEmpty` reads it. This change does not touch that package.
+`cgroup.events` while `WaitEmpty` reads it. This change does not touch that package. Main
+fixed the test in #156, merged here on 2026-11-30.
 
 Found live: node's `fetch` does not use `HTTPS_PROXY`, so the stub checks the refusal with
 `git ls-remote`, which does. Claude itself does use the proxy, as the reached host shows.
@@ -447,13 +448,21 @@ to 1.82 s, done 1.87 to 1.97 s. `TestLive` passed 5 times in a row; the last two
 of 204 and 217 ms (201 to 228 ms). Nothing was left behind: no Firecracker or jailer process and no
 cgroup.
 
+**Merging main again** (2026-11-30, origin/main c95e341: #155, #156, #157). Main's #155
+shapes a claude run: `Task` gained `Tools`, `Allow`, `Deny`, `Isolated` and `Sandboxed`, and
+`max_turns` now reaches the claude CLI as `--max-turns`. The dispatch already passes
+`max_turns` into the `Task` on the peer, so a dispatched claude run is now bounded too, and
+the Limit that said it was not is gone. In a sandbox (`args(t, true)`) `Sandboxed` is not
+applied: the microVM is the boundary and the mode stays `bypassPermissions`. `Isolated` there
+gives one `--setting-sources ""` (no settings at all) in place of `user`. `TestClaudeArgsAndEnv`
+checks both. Generated files (`sdk/go/descriptor.binpb`, `ui/app/src/api-catalog.json`, now
+127 methods) were rebuilt with `mise run proto`, not merged by hand.
+
 ### Limits
 
 - Claude only, Firecracker only, and the peer on Linux only.
 - `GOOS=windows` and cross `GOOS=linux` builds of `cli`, `src/agent` and `src/runs` fail on
   the cgo DuckDB library, as on main before this change. The native Linux build passes.
-- `max_turns` bounds the chat agents only. The claude CLI gets no turn limit, here or on a
-  peer, as before this change.
 
 ### Sources
 
