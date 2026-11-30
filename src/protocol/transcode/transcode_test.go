@@ -197,3 +197,41 @@ func TestSchemaOfEveryInput(t *testing.T) {
 		t.Errorf("Search required: %v", s["required"])
 	}
 }
+
+// TestEnumNames checks that an enum is read by the name a caller says, in JSON and in a
+// query string, and that a name no value fits is refused with the names it may take.
+func TestEnumNames(t *testing.T) {
+	md := (&sourcev1.SearchRequest{}).ProtoReflect().Descriptor()
+	for _, in := range []string{
+		`{"kinds":["commits"]}`, `{"kinds":["Commit"]}`, `{"kinds":["search_kind_commit"]}`,
+		`{"kinds":["SEARCH_KIND_COMMIT"]}`, `{"kinds":[3]}`,
+	} {
+		msg, err := FromJSON(md, []byte(in))
+		if err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		if out, _ := ToJSON(msg); !strings.Contains(string(out), `"kinds":["SEARCH_KIND_COMMIT"]`) {
+			t.Errorf("%s: %s", in, out)
+		}
+	}
+	msg, err := FromJSON(md, []byte(`{"kinds":["files","symbols","code"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := ToJSON(msg); !strings.Contains(string(out), `"kinds":["SEARCH_KIND_FILE","SEARCH_KIND_SYMBOL","SEARCH_KIND_CODE"]`) {
+		t.Errorf("several kinds: %s", out)
+	}
+	for _, bad := range []string{`{"kinds":["tags"]}`, `{"kinds":[""]}`} {
+		if _, err := FromJSON(md, []byte(bad)); err == nil || !strings.Contains(err.Error(), "SEARCH_KIND_COMMIT") {
+			t.Errorf("%s: %v, want an error that lists the names", bad, err)
+		}
+	}
+	kind := md.Fields().ByName("kinds")
+	if v, err := parseScalar(kind, "person"); err != nil || v.Enum() != 4 {
+		t.Errorf("query person: %v %v", v, err)
+	}
+	if _, err := parseScalar(kind, "tags"); err == nil || !strings.Contains(err.Error(), "SEARCH_KIND_PERSON") {
+		t.Errorf("query tags: %v", err)
+	}
+}
