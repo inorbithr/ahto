@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Nine gaps (G1 to G9) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window) and G9 (enum names as callers say them) are fixed; the rest are planned here."
+summary: "Ten gaps (G1 to G10) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window) and G9 (enum names as callers say them) and G10 (size arguments given as strings) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -31,6 +31,7 @@ unless a line says otherwise.
 | G7 | `explain_symbol` at HEAD | 0.7 to 1.5 s with no commit, about 70 ms at a commit id | a call with no commit skipped the built-in cache |
 | G8 | History questions cost more than git | History bench (RFC 0031), first full run: the most changed files cost $0.074 a run with ahto alone, $0.020 with git; files that change together $0.078 against $0.033; the commit that added a text $0.082 against $0.022 | no built-in answers them, so agents read the whole lake schema (about 36 KB) and wrote SQL, over more turns |
 | G9 | Enum names | an agent's `source_search` with kinds `["commits"]` was refused and retried | an enum was read only by its full name (`SEARCH_KIND_COMMIT`) or its number |
+| G10 | Size arguments as strings | on the History bench (ownership, 12 tasks, 2026-12-01) ahto alone sent `max_bytes` as `"400000"`; 6 calls were refused and retried | `max_bytes` and `skip` were read only as JSON numbers, while models often quote them, and protojson itself reads quoted integers in the request |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -84,6 +85,8 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G9: an enum is read by the name a caller says: without its shared prefix, in any case, singular or plural
   (`commits` is `SEARCH_KIND_COMMIT`), in JSON and in a query string. A name that fits no value, or two, is
   refused with the list of names, so the next call can be right.
+- G10: `max_bytes` and `skip` are read as a JSON number or as a string that holds a whole number (spaces
+  around it allowed). The range checks stay: a string under 1024, a fraction or a word is refused as before.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -99,6 +102,8 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   branch, a branch never merged and a text added, moved, respaced and removed, with the read models derived
   and not.
 - G9: src/protocol/transcode/enum.go, used by `FromJSON`, `Bind` and the query string. `TestEnumNames`.
+- G10: `intArg` in src/protocol/mcpsize.go; `TestSizeOptions` takes `"400000"` and `" 20"` and refuses `"10"`,
+  `"big"`, `"4096.5"`, `"-1"` and `true`.
 
 ## Proof
 
@@ -115,5 +120,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   11 of 12) at $0.031 a run in 1.4 calls (was $0.079 and 2.3 calls). Git alone is $0.023 in 1.1 calls and git
   with ahto $0.024, so ahto alone is still about a third dearer on these tasks. `TestMCPPrompts` checks the
   instructions name the three built-ins.
+- G10 on the History bench, ownership tasks, 12 tasks, one seed, 2026-12-01: ahto alone passes 12 of 12 at
+  $0.029 a run in 2.0 turns with no refused call, against $0.031, 2.5 turns and 6 refused calls before.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.

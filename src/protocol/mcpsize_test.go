@@ -117,7 +117,13 @@ func TestSizeOptions(t *testing.T) {
 	if err != nil || string(rest) != `{"path":"a"}` || maxBytes != DefaultMaxBytes || skip != 0 {
 		t.Errorf("unset: %s %d %d %v", rest, maxBytes, skip, err)
 	}
-	for _, bad := range []string{`{"max_bytes":10}`, `{"max_bytes":"big"}`, `{"skip":-1}`, `{"max_bytes":99999999}`} {
+	// Models often send a number as a string; it is read like the number.
+	rest, maxBytes, skip, err = sizeOptions([]byte(`{"path":"a","max_bytes":"400000","skip":" 20"}`), false)
+	if err != nil || string(rest) != `{"path":"a"}` || maxBytes != 400000 || skip != 20 {
+		t.Errorf("strings: %s %d %d %v", rest, maxBytes, skip, err)
+	}
+	for _, bad := range []string{`{"max_bytes":10}`, `{"max_bytes":"big"}`, `{"max_bytes":"10"}`, `{"max_bytes":"4096.5"}`,
+		`{"skip":-1}`, `{"skip":"-1"}`, `{"max_bytes":99999999}`, `{"max_bytes":true}`} {
 		if _, _, _, err := sizeOptions([]byte(bad), false); err == nil {
 			t.Errorf("%s was taken", bad)
 		}
