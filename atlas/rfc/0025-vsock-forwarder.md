@@ -336,6 +336,158 @@ this branch. This branch and its merge with `main` scan clean.
 6. `Chroot` needs `/proc/self/fd`, so it is refused off Linux. Firecracker runs only on
    Linux, so this costs nothing real; outside a jail the path check of decision 5 suffices,
    because only this user can change a directory it owns that its parent protects.
+7. The `secrets` failure came from another branch's history, not this one. `main` now has
+   an allow rule for the RFC 6455 sample key (#115), and this branch has it through a
+   merge of `main`. Scoping the scan to the history behind `HEAD` is its own pull request
+   (#118, RFC 0015), so this branch does not change `mise.toml`.
+
+### Built (2026-11-30)
+
+- `src/vsock/doc.go`: the package comment.
+- `src/vsock/forward.go`: `Config`, `Start`, `Forwarder.Paths`, `Forwarder.Close`,
+  `PortPath`, the checks, the listener and the per-connection forward.
+- `src/vsock/splice.go`: `splice`, the one copy loop.
+- `src/vsock/dial.go`: `Dial` and the handshake.
+- `src/vsock/forward_test.go`: the tests below.
+
+### Proof (2026-11-30)
+
+`go test -race -count=3 ./src/vsock` passes on macOS (arm64). The same tests, built with
+`GOOS=linux GOARCH=amd64 go test -c`, pass three times on a Linux x86_64 host. Every test
+uses a short directory under `/tmp`, because `t.TempDir` on macOS is too long for a socket
+path.
+
+- `TestForwardReachesAnHTTPServer`: an HTTP client that dials `<uds>_52` posts 300 KB to an
+  `httptest` server on 127.0.0.1 and reads it back. The socket is a socket with mode 0600.
+  The log has the port, the target, `decision`, `bytes_up` and `bytes_down`, and no byte of
+  the payload.
+- `TestHalfCloseLetsTheReplyFinish`: a client writes 100 KB, half-closes, and still reads
+  all 100 KB back from an echo server.
+- `TestUnmappedPortHasNoSocket`: no file for port 53, and none at `uds_path` itself.
+- `TestStartRefuses`: no path, no ports, `192.0.2.1:80`, `example.com:443`, `:80`, a bare
+  `127.0.0.1`, port 0, a reserved port, `0xFFFFFFFF`, a 120 byte name, a missing directory,
+  a 0777 directory. Nothing is left in the directory.
+- `TestStaleSocketIsReplaced`: a socket file with no listener is replaced and forwards.
+- `TestOtherFilesAreRefused`: a regular file at a port's path is refused and kept, and the
+  port bound before it is removed; a socket a running forwarder holds is refused as in use
+  and keeps working.
+- `TestConnectionCap`: with `MaxConns: 2`, two connections forward, a third is closed at
+  once, and a new one forwards after one of the first closes.
+- `TestIdleTimeout`: with 300 ms, a connection that moves a byte every 100 ms stays open
+  for 800 ms, and a quiet one is closed in that time.
+- `TestCloseCleansUp`: for `Close` (called twice) and for the end of the context, an open
+  connection is closed, both socket files are gone and the goroutine count returns to where
+  it was before `Start`.
+- `TestDialHandshake`: against a fake listener, `OK 1073741824\n` followed at once by guest
+  bytes gives a conn that starts at the guest bytes; a close with no reply, a reply that is
+  not `OK <port>` and a missing socket are errors.
+- The half-close and idle tests were checked to fail on purpose: with `splice` closing both
+  ends at the first end of file, `TestHalfCloseLetsTheReplyFinish` fails; with the idle
+  timer never closing, `TestIdleTimeout` fails.
+- `GOOS=windows go build ./src/vsock` and `GOOS=linux go build ./src/vsock` build.
+  `mise run lint` reports no issue and `mise run test` passes.
+
+### Not done
+
+- The guest side: an agent in the VM that dials host CID 2 on the mapped ports (for
+  example a small proxy behind `HTTPS_PROXY`, or the CLI's base URL pointed at a local
+  relay).
+- Launching Firecracker: the VM config with `uds_path`, the kernel and root file system,
+  the jailer.
+- Wiring into an agent run: one forwarder per run, with the Route and the gate as its
+  targets, closed when the run ends.
+- One splice for both packages. `vsock.splice` (`src/vsock/splice.go`) and the gate's
+  `gate.splice`/`gate.pipe` (`src/egress/gate.go`, PR #112) do the same job. Once #112 is
+  merged they should become one helper (for example in `src/internal`), with the idle
+  timeout as a parameter.
+
+Ownership under the jailer, listed here at first, is built in chunk 2.
+
+## Chunk 2 (2026-11-30)
+
+### Asked (2026-11-30)
+
+Review of the draft PR found three holes:
+
+1. Under the Firecracker jailer, Firecracker runs as another uid and gid and cannot connect to
+   a 0600 socket owned by the forwarder's user. Add a group option (a numeric gid, 0 meaning
+   owner only) that gives the sockets 0660 to that group and nothing broader, and decide how
+   the jail reaches `<uds_path>_PORT` inside its chroot.
+2. Between bind and chmod a socket has the mode the umask gives it. Close that window without
+   touching the umask: the directory gives others no access; with a group it is this user's,
+   has that group and no group write; without a group it gives the group no access.
+3. CI's `secrets` job fails on the pull request.
+
+### Found
+
+Firecracker's jailer (`docs/jailer.md`, last changed 2026-11-09 in commit `f7d5d33c`, read
+2026-11-30):
+
+- "`--uid` and `--gid` specify the uid and gid the jailer switches to as it execs" Firecracker.
+- It creates `<chroot_base>/<exec_file_name>/<id>/root`, called `<chroot_dir>`. "Nothing is
+  done if the path already exists".
+- It changes the ownership of `<chroot_dir>` (not recursively) to `<uid>:<gid>` "so that
+  Firecracker can create its API socket there", then drops privileges to that uid and gid.
+- Paths in the Firecracker config "must be valid relative to a jailed Firecracker".
+- Inputs, "including ... any resources placed inside the jail root directory", are trusted;
+  "It is the operator's responsibility to ensure that these paths and their parent
+  directories have appropriate ownership and permissions".
+
+Firecracker's vsock document (`docs/vsock.md`, last changed 2026-11-24 in commit `454a9e84`,
+read 2026-11-30): "Once the microvm is started, Firecracker will create and start listening on
+the AF_UNIX socket at `uds_path`", and a guest connection to port 52 "will get forwarded to
+`./v.sock_52`", next to `uds_path`.
+
+So the jailed Firecracker, as the jail's uid and gid, needs to create `uds_path` in the same
+directory where the forwarder's `<uds_path>_PORT` sockets live, and to connect to them. The
+jail's uid owns `<chroot_dir>`, so it can rename or replace anything directly in it,
+including a directory the forwarder checked.
+
+The window: chunk 1 accepted a directory that others may enter (for example 0755). Between
+`bind` and `chmod` the socket has mode 0777 minus the umask, so another user could connect in
+that moment. Chunk 1's own test used a 0755 directory without noticing.
+
+The `secrets` job: `mise run secrets` ran `gitleaks git .`, which scans every ref the checkout
+has. CI checks out with `fetch-depth: 0`, which fetches every branch, so the job scanned other
+open branches too. The finding was the sample `Sec-WebSocket-Key` from RFC 6455 in a test on
+another branch (a false positive), in a commit that is reachable neither from `main` nor from
+this branch. This branch and its merge with `main` scan clean.
+
+### Decided
+
+1. `Config.Group` is a gid. 0 keeps chunk 1's 0600. A gid makes each socket 0660 with that
+   group, and nothing broader. Under the jailer it is the `--gid` given to the jailer, and it
+   should be a group only the jail uses, because every member can reach the mapped ports.
+   This user must be a member of it, or root, to give sockets to it.
+2. The directory rules, checked on an open descriptor of the directory: it belongs to this
+   user and gives others no access. Without `Group` it gives its group no access either. With
+   `Group` it has that group and lets the group enter it. Together these close the window:
+   until the chmod, only this user, and the group when one is set, can reach the socket.
+3. With `Group`, group write is allowed only with the sticky bit (01770). This is a
+   deliberate step past the request's "no group write": Firecracker must create `uds_path` in
+   the same directory as the forwarder's sockets, so a jailed Firecracker needs write access
+   there. With the sticky bit set, only a file's owner, the directory's owner or root may
+   remove or rename an entry, so the jail can add `uds_path` but cannot touch the
+   forwarder's sockets. A group-writable directory without the sticky bit is refused.
+4. The jail layout (`Config.Chroot`): the operator, as root, creates the socket directory
+   directly in `<chroot_dir>`, for example `<chroot_dir>/vsock`, owned by the forwarder's
+   user, with group `Group` and mode 01770. Firecracker's `uds_path` is then
+   `/vsock/v.sock` inside the jail (the jail sees `<chroot_dir>` as `/`), and the forwarder's
+   `UDSPath` is `<chroot_dir>/vsock/v.sock` on the host. With `Chroot` set, `Start` checks
+   that the directory's parent is `Chroot` itself (by device and inode), that `Chroot` has
+   group `Group` as the jailer leaves it, and that the directory has mode 01770.
+5. Everything after the check goes through the directory's descriptor, because the jail's
+   uid owns `<chroot_dir>` and can swap the directory for a link between the check and any
+   later use of its path. Stale sockets are examined with `fstatat` and removed with
+   `unlinkat`; sockets are chowned with `fchownat` and chmodded with `fchmodat`; `Close`
+   removes its sockets with `unlinkat` instead of letting the listener remove them by path.
+   The bind itself has no descriptor-relative call in Go, so on Linux it goes through
+   `/proc/self/fd/N/<name>`, which reaches the checked directory whatever its path names now.
+   On systems without that, the bind goes by path and `Start` fails if the path stops naming
+   the checked directory just before or just after the bind.
+6. `Chroot` needs `/proc/self/fd`, so it is refused off Linux. Firecracker runs only on
+   Linux, so this costs nothing real; outside a jail the path check of decision 5 suffices,
+   because only this user can change a directory it owns that its parent protects.
 7. The `secrets` task scans the history behind `HEAD` (`--log-opts=HEAD`) and the working
    tree. Other branches are scanned by their own pull requests' runs. No allow rule and no
    fixture change were needed on this branch. On the same day `main` added an allow rule
@@ -353,7 +505,6 @@ this branch. This branch and its merge with `main` scan clean.
   module.
 - `src/vsock/dir_test.go`: the directory rules, the jail layout, the swap tests, and a test
   that runs a child as another uid.
-- `mise.toml`: the `secrets` task scans `HEAD` and the working tree.
 
 ### Proof (2026-11-30)
 
