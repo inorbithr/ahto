@@ -79,8 +79,8 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   commits whose diff changes how many times a text appears, as `git log -S`) and a `since`/`until` window on
   `hot_files` (as `git log --since --until`, over commit times). Each answers in one call and a few rows.
   `GetSchema`'s description says to set `table`, since the whole listing runs to tens of kilobytes. The MCP
-  server instructions should name the three built-ins before SQL; that sentence is in this PR's description
-  for the instructions' owner and is not yet in the code.
+  server instructions name the three built-ins before SQL, and send SQL questions to `source_get_schema` with
+  `table` set to each table the query needs (src/protocol/mcpsize.go, added after the built-ins merged).
 - G9: an enum is read by the name a caller says: without its shared prefix, in any case, singular or plural
   (`commits` is `SEARCH_KIND_COMMIT`), in JSON and in a query string. A name that fits no value, or two, is
   refused with the list of names, so the next call can be right.
@@ -111,5 +111,9 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G8 on the History bench, hot spot tasks, one seed, 2026-12-01, with the built-ins but not the instruction
   sentence: ahto alone still reads the whole schema first and costs about $0.077 a run, git with ahto about
   $0.022. The built-ins are not reached until the server instructions name them.
+- G8 again, same 12 tasks and seed, 2026-12-01, with the instruction sentence: ahto alone passes 12 of 12 (was
+  11 of 12) at $0.031 a run in 1.4 calls (was $0.079 and 2.3 calls). Git alone is $0.023 in 1.1 calls and git
+  with ahto $0.024, so ahto alone is still about a third dearer on these tasks. `TestMCPPrompts` checks the
+  instructions name the three built-ins.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
