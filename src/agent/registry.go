@@ -23,6 +23,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	agents   map[string]Agent
 	fallback string
+	dispatch Dispatch
 }
 
 // NewRegistry builds the agents of s.
@@ -51,8 +52,15 @@ func (r *Registry) Reload(s Settings) {
 		}
 	}
 	r.mu.Lock()
-	r.agents, r.fallback = agents, s.Default
+	r.agents, r.fallback, r.dispatch = agents, s.Default, s.Dispatch
 	r.mu.Unlock()
+}
+
+// Dispatch is the dispatch settings in use (RFC 0029).
+func (r *Registry) Dispatch() Dispatch {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.dispatch
 }
 
 // Default is the name of the agent "default" means.

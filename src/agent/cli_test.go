@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func feed(p parser, lines ...string) []Event {
+func parseLines(p parser, lines ...string) []Event {
 	var out []Event
 	for _, l := range lines {
 		out = append(out, p.line([]byte(l))...)
@@ -35,7 +35,7 @@ func kinds(evs []Event) string {
 
 func TestClaudeParser(t *testing.T) {
 	p := &claudeParser{names: map[string]string{}}
-	evs := feed(p,
+	evs := parseLines(p,
 		`{"type":"system","subtype":"init","model":"m"}`,
 		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a.go"},{"type":"text","text":"b.go"}]}]}}`,
@@ -63,7 +63,7 @@ func TestClaudeParser(t *testing.T) {
 	}
 
 	p = &claudeParser{names: map[string]string{}}
-	feed(p, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}`)
+	parseLines(p, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}`)
 	if _, err := p.result(); err == nil || !strings.Contains(err.Error(), "Reached max turns") {
 		t.Errorf("is_error result: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestClaudeParser(t *testing.T) {
 
 func TestCodexParser(t *testing.T) {
 	p := &codexParser{}
-	evs := feed(p,
+	evs := parseLines(p,
 		`{"type":"thread.started","thread_id":"x"}`,
 		`{"type":"turn.started"}`,
 		`{"type":"item.completed","item":{"id":"i0","type":"error","message":"a warning"}}`,
@@ -112,7 +112,7 @@ func TestCodexParser(t *testing.T) {
 	}
 
 	p = &codexParser{}
-	feed(p, `{"type":"turn.started"}`, `{"type":"turn.failed","error":{"message":"usage limit"}}`)
+	parseLines(p, `{"type":"turn.started"}`, `{"type":"turn.failed","error":{"message":"usage limit"}}`)
 	if _, err := p.result(); err == nil || err.Error() != "codex: usage limit" {
 		t.Errorf("turn.failed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	t.Setenv(RunEnv, "0")
 	mcp := map[string]MCPServer{"ahto": {Command: []string{"ahto", "mcp"}, Env: map[string]string{"A": "1"}}, "web": {URL: "https://example.test/mcp"}}
 	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: "m1"}, mcp, true)
-	args := a.args(Task{Model: "m2", System: "be brief"})
+	args := a.args(Task{Model: "m2", System: "be brief"}, false)
 	for _, want := range [][]string{{"--permission-mode", "dontAsk"}, {"--model", "m2"}, {"--append-system-prompt", "be brief"}} {
 		if i := slices.Index(args, want[0]); i < 0 || args[i+1] != want[1] {
 			t.Errorf("args %v: want %v", args, want)
@@ -165,9 +165,15 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	}
 
 	a = newClaude(Config{Auth: AuthAPIKey, APIKey: "k", Sandbox: SandboxWorkspaceWrite}, nil, true)
-	args = a.args(Task{})
+	args = a.args(Task{}, false)
 	if !slices.Contains(args, "--bare") || args[slices.Index(args, "--permission-mode")+1] != "acceptEdits" || slices.Contains(args, "--mcp-config") {
 		t.Errorf("api key args %v", args)
+	}
+	// In a sandbox the VM is the boundary: every tool, and no MCP servers of the host.
+	a = newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, mcp, true)
+	args = a.args(Task{}, true)
+	if !slices.Contains(args, "--bare") || slices.Contains(args, "--mcp-config") || args[slices.Index(args, "--permission-mode")+1] != "bypassPermissions" {
+		t.Errorf("sandbox args %v", args)
 	}
 	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
 	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != "run-token" {

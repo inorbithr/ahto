@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/inorbithr/ahto/sdk/go"
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // Name is the backend name of the agent service in the gateway.
@@ -24,12 +26,14 @@ type Server struct {
 	agentv1.UnimplementedAgentServiceServer
 
 	reg *Registry
-	// public is public mode (SetPublic); remote is protocol.allow_remote (AllowRemote).
-	// Either refuses every call: an agent spends the owner's subscription or key and
-	// reads the owner's disk, and there is no sign-in.
+	// public is public mode (SetPublic): it refuses every call, as an agent spends the
+	// owner's subscription or key and reads the owner's disk. remote is
+	// protocol.allow_remote (AllowRemote): it refuses a call with no signed-in person.
 	public, remote atomic.Bool
 	// runs is the run table every run is recorded in (SetRuns); nil records nothing.
 	runs *Runs
+	// dispatch is what runs agents on other peers and for them (SetDispatch).
+	dispatch DispatchOptions
 }
 
 // NewServer serves the agents of reg.
@@ -50,18 +54,24 @@ func (s *Server) Local() (protocol.Local, error) {
 	return protocol.Local{Name: Name, Desc: &agentv1.AgentService_ServiceDesc, Impl: s, Files: files}, nil
 }
 
-func (s *Server) refuse() error {
+// refuse says whether the service answers the call of ctx. A public gateway answers
+// none. One that accepts remote clients answers a person the gateway signed in only:
+// with identity on, the gateway lets an admin of the network alone call this service
+// (identity.Authorize), and with identity off there is no person, so it answers no one.
+// The gateway builds the metadata a backend reads after it authorized the call; a client
+// cannot set it.
+func (s *Server) refuse(ctx context.Context) error {
 	switch {
 	case s.public.Load():
 		return status.Error(codes.PermissionDenied, "agents run on the owner's machine only; this gateway is public")
-	case s.remote.Load():
-		return status.Error(codes.PermissionDenied, "agents are off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in")
+	case s.remote.Load() && protocol.FromGateway(ctx, protocol.MDPerson) == "":
+		return status.Error(codes.PermissionDenied, "agents need a signed-in admin while the gateway accepts remote clients (protocol.allow_remote); turn identity on")
 	}
 	return nil
 }
 
 func (s *Server) ListAgents(ctx context.Context, _ *agentv1.ListAgentsRequest) (*agentv1.ListAgentsResponse, error) {
-	if err := s.refuse(); err != nil {
+	if err := s.refuse(ctx); err != nil {
 		return nil, err
 	}
 	resp := &agentv1.ListAgentsResponse{DefaultAgent: s.reg.Default()}
@@ -82,16 +92,28 @@ type task interface {
 	GetSystem() string
 	GetDir() string
 	GetMaxTurns() int32
+	GetOn() string
+	GetProvider() string
+	GetRepoUrl() string
+	GetCommit() string
+	GetEgressHosts() []string
 }
 
-// start checks the request, makes the run's row and starts the agent. The channel ends
-// after the row does; the string is the run's id, "" when the server keeps no table.
+// start checks the request, makes the run's row and starts the agent, here or, with on
+// set, on that peer. The channel ends after the row does; the string is the run's id, ""
+// when the server keeps no table.
 func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, error) {
-	if err := s.refuse(); err != nil {
+	if err := s.refuse(ctx); err != nil {
 		return nil, "", err
 	}
 	if req.GetPrompt() == "" {
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
+	}
+	if req.GetOn() != "" {
+		return s.dispatchTo(ctx, req)
+	}
+	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 {
+		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit and egress_hosts are for a run on another peer: set on")
 	}
 	if d := req.GetDir(); d != "" && !filepath.IsAbs(d) {
 		return nil, "", status.Errorf(codes.InvalidArgument, "dir %q is not an absolute path", d)
@@ -104,7 +126,7 @@ func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, err
 		return nil, "", status.Errorf(codes.NotFound, "no agent %q", req.GetName())
 	}
 	name := a.Info().Name
-	rec, err := s.begin(ctx, name, req)
+	rec, err := s.begin(ctx, runs.New{Agent: name}, s.peer(), req.GetModel())
 	if err != nil {
 		return nil, "", err
 	}
@@ -181,6 +203,44 @@ func eventPB(e Event) *agentv1.Event {
 	}
 	if t := e.Tool; t != nil {
 		out.Tool = &agentv1.ToolCall{Id: t.ID, Name: t.Name, InputJson: string(t.Input), Output: t.Output, IsError: t.IsError}
+	}
+	if p := e.Patch; p != nil {
+		out.Patch = &agentv1.Patch{
+			Files: p.Files, Commands: p.Commands, Hosts: p.Hosts, BaseCommit: p.BaseCommit,
+			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts,
+		}
+	}
+	return out
+}
+
+// EventFromPB is an event of the agent service as an Event: one a peer sent, read as
+// this server's own, or one a client prints.
+func EventFromPB(e *agentv1.Event) Event {
+	out := Event{Kind: e.GetKind(), Text: e.GetText()}
+	if e.GetTime() != nil {
+		out.Time = e.GetTime().AsTime()
+	}
+	if e.ExitCode != nil {
+		c := int(e.GetExitCode())
+		out.ExitCode = &c
+	}
+	if u := e.GetUsage(); u != nil {
+		out.Usage = &Usage{
+			InputTokens: u.GetInputTokens(), OutputTokens: u.GetOutputTokens(), CachedTokens: u.GetCachedTokens(),
+			CostUSD: u.GetCostUsd(), Turns: int(u.GetTurns()),
+		}
+	}
+	if t := e.GetTool(); t != nil {
+		out.Tool = &ToolCall{ID: t.GetId(), Name: t.GetName(), Output: t.GetOutput(), IsError: t.GetIsError()}
+		if t.GetInputJson() != "" {
+			out.Tool.Input = json.RawMessage(t.GetInputJson())
+		}
+	}
+	if p := e.GetPatch(); p != nil {
+		out.Patch = &Patch{
+			Files: p.GetFiles(), Commands: p.GetCommands(), Hosts: p.GetHosts(), BaseCommit: p.GetBaseCommit(),
+			DiffSHA256: p.GetDiffSha256(), Diff: p.GetDiff(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(),
+		}
 	}
 	return out
 }

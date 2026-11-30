@@ -12,17 +12,21 @@ import (
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc"
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
+	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/inorbithr/ahto/src/task"
@@ -128,7 +132,8 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeRuns := runTable(ctx, cmd, cfg, ags, peer)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
 		closeRuns()
@@ -246,6 +251,42 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		},
 	})
 	return func() { cancel(); wg.Wait(); _ = st.Close() }
+}
+
+// dispatch sets how the agent service of `ahto serve` sends runs to the peers in
+// agents.dispatch.peers, signing in at each with the node key m holds, and takes runs from
+// them into Firecracker microVMs when agents.dispatch.accept is on (RFC 0029). The
+// provider is opened on Linux only, with its paths set, and needs root for the jailer.
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
+	if cmd.Name != "serve" {
+		return func() {}
+	}
+	var o agent.DispatchOptions
+	if m != nil {
+		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface) (string, error) {
+			fp, err := m.svc.Fingerprint()
+			if err != nil {
+				return "", err
+			}
+			return identity.SignIn(ctx, cc, m.key, fp)
+		}
+	}
+	closeFC := func() {}
+	if fc := cfg.Agents.Dispatch.Firecracker; cfg.Agents.Dispatch.Accept && fc.Kernel != "" && fc.Rootfs != "" {
+		p, err := firecracker.New(fc)
+		switch {
+		case err != nil:
+			log.Warn().Err(err).Msg("the firecracker provider is not open; this peer takes no dispatched run")
+		default:
+			if err := p.Sweep(ctx); err != nil {
+				log.Warn().Err(err).Msg("firecracker: left sandboxes were not all removed")
+			}
+			o.Providers = map[string]sandbox.Provider{agent.DefaultProvider: p}
+			closeFC = func() { _ = p.Close() }
+		}
+	}
+	ags.SetDispatch(o)
+	return closeFC
 }
 
 // logLost logs the runs the run table marked lost.

@@ -91,21 +91,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	go func() {
 		defer cleanup()
 		defer cancel()
-		sc := bufio.NewScanner(out)
-		sc.Buffer(make([]byte, 64<<10), maxLine)
-		listening := true
-		for listening && sc.Scan() {
-			b := bytes.TrimSpace(sc.Bytes())
-			if len(b) == 0 || b[0] != '{' {
-				continue
-			}
-			for _, ev := range ps.line(b) {
-				if listening = em.send(ev); !listening {
-					break
-				}
-			}
-		}
-		scanErr := sc.Err()
+		listening, scanErr := feed(out, ps, em)
 		if !listening || scanErr != nil {
 			cancel()
 			_, _ = io.Copy(io.Discard, out)
@@ -130,6 +116,27 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		em.finish(text, runErr, exitCode(cmd.ProcessState))
 	}()
 	return em.ch, nil
+}
+
+// feed reads a CLI's output line by line, passes its JSON lines to ps and sends the
+// events they make. It stops at the end of r, at a read error, or once nobody listens
+// (listening is then false).
+func feed(r io.Reader, ps parser, em *emitter) (listening bool, err error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), maxLine)
+	listening = true
+	for listening && sc.Scan() {
+		b := bytes.TrimSpace(sc.Bytes())
+		if len(b) == 0 || b[0] != '{' {
+			continue
+		}
+		for _, ev := range ps.line(b) {
+			if listening = em.send(ev); !listening {
+				break
+			}
+		}
+	}
+	return listening, sc.Err()
 }
 
 // agentEnv are the variables of ahto's own environment that every program an agent run

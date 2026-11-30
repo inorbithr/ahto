@@ -6,10 +6,15 @@ syntax = "proto3";
 // API key; Grok, Mistral and Ollama are chat APIs that ahto drives itself, with the MCP
 // servers of the agents settings as their tools.
 //
-// There is no sign-in, and an agent spends the owner's subscription or key and may read
-// the owner's disk, so the service answers loopback clients only: a public gateway
-// (public: true) and one that allows remote clients (protocol.allow_remote) refuse every
-// call. Keys are never sent back.
+// An agent spends the owner's subscription or key and may read the owner's disk, so a
+// public gateway (public: true) refuses every call. With identity on, the whole service
+// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// only a person it signed in, so with identity off it answers no one. Dispatch always
+// needs a signed-in admin. Keys are never sent back.
+//
+// Dispatch runs an agent for another peer of the network, in a sandbox
+// (atlas/rfc/0029-agent-dispatch-to-a-peer-sandbox.md): Run with on set signs in at that
+// peer's gateway with this node's key and calls its Dispatch.
 package ahto.agent.v1;
 
 import "google/api/annotations.proto";
@@ -31,7 +36,11 @@ service AgentService {
   // take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
   // empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
   // unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
-  // PERMISSION_DENIED on a public gateway or one that accepts remote clients.
+  // PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
+  // signed-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit
+  // instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
+  // here follows it, and ends lost when the peer stops answering. The peer's refusals
+  // come back with their status.
   rpc Run(RunRequest) returns (stream RunResponse) {
     option (google.api.http) = {
       post: "/v1/agents/{name}/runs"
@@ -67,6 +76,22 @@ service AgentService {
   rpc ListRunEvents(ListRunEventsRequest) returns (ListRunEventsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/agents/runs/{id}/events"};
+  }
+  // Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
+  // at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
+  // a new sandbox of the provider with egress to the model API and egress_hosts only,
+  // and streams accepted, the events, a patch event and done; an empty message is a
+  // heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
+  // this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
+  // is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
+  // provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+  // that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
+  // egress host.
+  rpc Dispatch(DispatchRequest) returns (stream DispatchResponse) {
+    option (google.api.http) = {
+      post: "/v1/agents/dispatch"
+      body: "*"
+    };
   }
 }
 
@@ -118,6 +143,17 @@ message RunRequest {
   string dir = 5;
   // For a chat agent, how many rounds of tool calls it may make; 0 means 8.
   int32 max_turns = 6;
+  // The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+  string on = 7;
+  // The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+  // is set.
+  string provider = 8;
+  // With on set: the repository the peer fetches, an https or ssh URL.
+  string repo_url = 9;
+  // With on set: the full commit hash the peer checks out.
+  string commit = 10;
+  // With on set: hosts the sandbox may reach beside the model API. No wildcards.
+  repeated string egress_hosts = 11;
 }
 
 // RunResponse is one message of the Run stream.
@@ -143,6 +179,17 @@ message AskRequest {
   string dir = 5;
   // For a chat agent, how many rounds of tool calls it may make; 0 means 8.
   int32 max_turns = 6;
+  // The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+  string on = 7;
+  // The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+  // is set.
+  string provider = 8;
+  // With on set: the repository the peer fetches, an https or ssh URL.
+  string repo_url = 9;
+  // With on set: the full commit hash the peer checks out.
+  string commit = 10;
+  // With on set: hosts the sandbox may reach beside the model API. No wildcards.
+  repeated string egress_hosts = 11;
 }
 
 // AskResponse is the output of Ask.
@@ -172,6 +219,50 @@ message Event {
   // The exit status of the agent's program, on the done event of a CLI agent whose
   // program exited. Unset for a chat agent or a program a signal ended.
   optional int32 exit_code = 6;
+  // What a dispatched run changed, on its patch event.
+  Patch patch = 7;
+}
+
+// Patch is what a run in a sandbox changed: the summary its patch event carries.
+message Patch {
+  // The files the run changed, added or removed.
+  repeated string files = 1;
+  // The commands the agent ran.
+  repeated string commands = 2;
+  // The hosts the sandbox reached through its egress gate.
+  repeated string hosts = 3;
+  // The commit the run started from.
+  string base_commit = 4;
+  // The SHA-256 of the diff, in hex.
+  string diff_sha256 = 5;
+  // The diff against base_commit, as git diff --binary writes it; empty when truncated.
+  bytes diff = 6;
+  // Whether the diff was too large to send (over 16 MiB); diff_sha256 still names it.
+  bool truncated = 7;
+  // The hosts the sandbox asked its egress gate for and was refused.
+  repeated string refused_hosts = 8;
+}
+
+// DispatchRequest is the input of Dispatch.
+message DispatchRequest {
+  // The run, as the caller's Run took it, with on cleared.
+  RunRequest run = 1;
+  // Until when the caller holds the run; the peer refuses one that has passed.
+  google.protobuf.Timestamp lease_until = 2;
+  // The run's id in the caller's run table, for the peer's log.
+  string caller_run_id = 3;
+}
+
+// DispatchResponse is one message of the Dispatch stream. A message with no field set is
+// a heartbeat.
+message DispatchResponse {
+  // On the first message: the peer took the run, with its id in the peer's run table.
+  bool accepted = 1;
+  string run_id = 2;
+  // The peer's id.
+  string peer = 3;
+  // The thing the agent just did.
+  Event event = 4;
 }
 
 // ToolCall is a call an agent made, or its result.
@@ -208,7 +299,8 @@ message Run {
   string id = 1;
   // The agent that ran it: claude, codex, grok, mistral or ollama.
   string agent = 2;
-  // The peer that holds or held it: this server's peer id.
+  // The peer that holds or held it: this server's peer id, or the name of the peer a
+  // dispatched run went to.
   string peer = 3;
   // queued, assigned, running, finished, failed or lost. Lost means the server stopped
   // or restarted while it ran, or its lease ran out.
@@ -246,7 +338,7 @@ message RunEvent {
   int64 seq = 2;
   // When it happened, on the server.
   google.protobuf.Timestamp time = 3;
-  // state for a change of state; prompt, tool_call, tool_result, usage or answer for
+  // state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
   // what the agent did; late_finish for how a run ended after it was marked lost.
   string kind = 4;
   // The states of a state event: from is empty for the first.

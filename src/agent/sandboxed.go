@@ -1,0 +1,418 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/tail"
+	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/wire"
+	"github.com/inorbithr/ahto/src/secscan"
+)
+
+// ModelAPIHost is the host the claude CLI reaches the model at: the one host a sandboxed
+// run's egress gate lets through unless the run names more.
+const ModelAPIHost = "api.anthropic.com"
+
+// MaxDiff is the largest diff a dispatched run sends back; a larger one is named by its
+// hash only.
+const MaxDiff = 16 << 20
+
+const (
+	// The files a sandboxed run passes through the guest's /tmp.
+	guestTree   = "/tmp/ahto-tree.tar"
+	guestPrompt = "/tmp/ahto-prompt"
+	guestPatch  = "/tmp/ahto-patch"
+	guestFiles  = "/tmp/ahto-files"
+	// guestPath finds git, node and the CLIs npm installed in the image.
+	guestPath = "PATH=/usr/local/bin:/usr/bin:/bin"
+	// setupTimeout bounds unpacking the tree and collecting the diff.
+	setupTimeout = 5 * time.Minute
+	// maxCommands is how many of the agent's shell commands the patch lists.
+	maxCommands = 200
+	maxCommand  = 2 << 10
+)
+
+// sandboxRun is one run of the claude CLI in a sandbox, for another peer (RFC 0029).
+type sandboxRun struct {
+	prov         sandbox.Provider
+	fetch        func(ctx context.Context, repo, commit string) ([]byte, error)
+	agent        *claudeAgent
+	cred         secret
+	repo, commit string
+	// hosts are the hosts the run named beside ModelAPIHost.
+	hosts []string
+	task  Task
+}
+
+// sandboxed runs r and streams its events: the agent's own, then an EventPatch with what
+// it changed, then the end. The sandbox is destroyed before the channel closes.
+func sandboxed(ctx context.Context, r sandboxRun) <-chan Event {
+	em := newEmitter(ctx)
+	go func() {
+		text, code, err := r.run(ctx, em)
+		if err != nil {
+			text = ""
+			err = errors.New(r.scrub(err.Error()))
+		}
+		em.finish(text, err, code)
+	}()
+	return em.ch
+}
+
+func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) {
+	maxCopy := r.prov.Capabilities().MaxCopy
+	if maxCopy <= 0 {
+		maxCopy = wire.MaxCopy
+	}
+	tree, err := r.fetch(ctx, r.repo, r.commit)
+	if err != nil {
+		return "", nil, fmt.Errorf("fetching %s at %s: %w", git.Redact(r.repo), r.commit, err)
+	}
+	if int64(len(tree)) > maxCopy {
+		return "", nil, fmt.Errorf("the tree of %s is %d bytes, over the sandbox's %d", r.commit, len(tree), maxCopy)
+	}
+
+	var mu sync.Mutex
+	reached, refused := map[string]bool{}, map[string]bool{}
+	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
+		Hosts: slices.Concat([]string{ModelAPIHost}, r.hosts),
+		Report: func(host string, _ uint16, allowed bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if allowed {
+				reached[host] = true
+			} else {
+				refused[host] = true
+			}
+		},
+	}})
+	if err != nil {
+		return "", nil, fmt.Errorf("sandbox: %w", err)
+	}
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = sb.Destroy(dctx)
+	}()
+	if err := sb.CopyIn(ctx, guestTree, tree, 0o644); err != nil {
+		return "", nil, fmt.Errorf("copying the tree in: %w", err)
+	}
+	if err := sb.CopyIn(ctx, guestPrompt, []byte(r.task.Prompt), 0o644); err != nil {
+		return "", nil, fmt.Errorf("copying the prompt in: %w", err)
+	}
+
+	// A clean checkout of the commit at /work, committed so the diff has a base.
+	gitEnv := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8",
+		"GIT_AUTHOR_NAME=ahto", "GIT_AUTHOR_EMAIL=", "GIT_COMMITTER_NAME=ahto", "GIT_COMMITTER_EMAIL="}
+	var out bytes.Buffer
+	setup := `set -e
+tar -xf ` + guestTree + ` -C /work
+git init -q
+printf 'lost+found\n' >> .git/info/exclude
+git add -A
+git commit -q --no-verify --allow-empty -m base
+git rev-parse HEAD`
+	if err := r.exec(ctx, sb, []string{"/bin/sh", "-c", setup}, gitEnv, setupTimeout, &out); err != nil {
+		return "", nil, fmt.Errorf("unpacking the tree: %w", err)
+	}
+	base := strings.TrimSpace(out.String())
+	if _, _, err := git.ParseOID(base); err != nil {
+		return "", nil, fmt.Errorf("unpacking the tree: no base commit: %w", err)
+	}
+
+	text, code, commands, runErr := r.agentRun(ctx, sb, em)
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+
+	// What the agent changed, against the base even when it committed.
+	out.Reset()
+	collect := `set -e
+git add -A
+git diff --cached --binary --no-ext-diff --no-textconv ` + base + ` > ` + guestPatch + `
+git diff --cached --name-only -z --no-ext-diff ` + base + ` > ` + guestFiles + `
+wc -c < ` + guestPatch + `
+sha256sum ` + guestPatch
+	if err := r.exec(ctx, sb, []string{"/bin/sh", "-c", collect}, gitEnv, setupTimeout, &out); err != nil {
+		return text, code, errors.Join(runErr, fmt.Errorf("collecting the diff: %w", err))
+	}
+	size, sum, err := sizeAndSum(out.String())
+	if err != nil {
+		return text, code, errors.Join(runErr, fmt.Errorf("collecting the diff: %w", err))
+	}
+	files, err := sb.CopyOut(ctx, guestFiles)
+	if err != nil {
+		return text, code, errors.Join(runErr, fmt.Errorf("copying the file list out: %w", err))
+	}
+	p := &Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}
+	for f := range strings.SplitSeq(string(files), "\x00") {
+		if f != "" {
+			p.Files = append(p.Files, f)
+		}
+	}
+	if size > MaxDiff {
+		p.Truncated = true
+	} else {
+		diff, err := sb.CopyOut(ctx, guestPatch)
+		if err != nil {
+			return text, code, errors.Join(runErr, fmt.Errorf("copying the diff out: %w", err))
+		}
+		if v := r.cred.value; v != "" && bytes.Contains(diff, []byte(v)) {
+			// The agent wrote the credential into the tree. Only it is masked: a wider
+			// redaction would change lines the patch needs to apply.
+			diff = bytes.ReplaceAll(diff, []byte(v), []byte(secscan.Mask))
+		}
+		h := sha256.Sum256(diff)
+		p.Diff, p.DiffSHA256 = diff, hex.EncodeToString(h[:])
+	}
+	mu.Lock()
+	p.Hosts, p.RefusedHosts = slices.Sorted(maps.Keys(reached)), slices.Sorted(maps.Keys(refused))
+	mu.Unlock()
+	em.send(Event{Kind: EventPatch, Patch: p})
+	return text, code, runErr
+}
+
+// agentRun runs the claude CLI at /work. The credential is in this exec's environment
+// only: it is never written to the sandbox's disks, and every event is scrubbed of it.
+func (r sandboxRun) agentRun(ctx context.Context, sb sandbox.Sandbox, em *emitter) (string, *int, []string, error) {
+	argv := append([]string{"/bin/sh", "-c", `exec "$0" "$@" < ` + guestPrompt, "claude"}, r.agent.args(r.task, true)...)
+	env := []string{"HOME=" + sandbox.GuestHome, guestPath, "LANG=C.UTF-8", RunEnv + "=1",
+		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", r.cred.env()}
+	ps := &sandboxParser{claudeParser: claudeParser{names: map[string]string{}}, scrub: r.scrub}
+	pr, pw := io.Pipe()
+	fed := make(chan error, 1)
+	go func() {
+		listening, err := feed(pr, ps, em)
+		if !listening || err != nil {
+			_, _ = io.Copy(io.Discard, pr)
+		}
+		fed <- err
+	}()
+	errTail := &tail.Buffer{Max: stderrTail}
+	code, execErr := sb.Exec(ctx, sandbox.ExecRequest{
+		Argv: argv, Env: env, UID: sandbox.GuestUser, GID: sandbox.GuestUser, Timeout: r.agent.cfg.Timeout,
+	}, func(e sandbox.Event) {
+		switch e.Type {
+		case sandbox.EventStdout:
+			_, _ = pw.Write(e.Data)
+		case sandbox.EventStderr:
+			_, _ = errTail.Write(e.Data)
+		}
+	})
+	_ = pw.Close()
+	scanErr := <-fed
+	text, runErr := ps.result()
+	switch {
+	case ctx.Err() != nil:
+		return "", nil, nil, ctx.Err()
+	case execErr != nil:
+		return "", nil, nil, fmt.Errorf("agent: starting claude: %w", execErr)
+	case scanErr != nil:
+		runErr = fmt.Errorf("agent: reading output: %w", scanErr)
+	case runErr != nil && !errors.Is(runErr, errNoResult):
+		// The CLI reported its own error.
+	case code != 0:
+		runErr = fmt.Errorf("agent: claude exited with %d%s", code, errTail.Suffix())
+	}
+	if runErr != nil {
+		text = ""
+	}
+	return text, &code, ps.commands, runErr
+}
+
+// exec runs a setup command at /work as the guest user and keeps its stdout; it fails
+// on a non-zero exit, with the end of stderr.
+func (r sandboxRun) exec(ctx context.Context, sb sandbox.Sandbox, argv, env []string, timeout time.Duration, stdout *bytes.Buffer) error {
+	errTail := &tail.Buffer{Max: stderrTail}
+	code, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Env: env, UID: sandbox.GuestUser, GID: sandbox.GuestUser, Timeout: timeout},
+		func(e sandbox.Event) {
+			switch e.Type {
+			case sandbox.EventStdout:
+				if stdout.Len() < 1<<20 {
+					stdout.Write(e.Data)
+				}
+			case sandbox.EventStderr:
+				_, _ = errTail.Write(e.Data)
+			}
+		})
+	switch {
+	case err != nil:
+		return err
+	case code != 0:
+		return fmt.Errorf("exit %d%s", code, errTail.Suffix())
+	}
+	return nil
+}
+
+// scrub takes the credential, and any secret secscan knows, out of text.
+func (r sandboxRun) scrub(text string) string {
+	if v := r.cred.value; v != "" {
+		text = strings.ReplaceAll(text, v, secscan.Mask)
+	}
+	return secscan.Redact(text)
+}
+
+// sizeAndSum reads the last two lines of the collect script: the diff's size, then
+// sha256sum's line.
+func sizeAndSum(out string) (int64, string, error) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 {
+		return 0, "", fmt.Errorf("unexpected output %q", out)
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(lines[len(lines)-2]), 10, 64)
+	if err != nil {
+		return 0, "", fmt.Errorf("diff size: %w", err)
+	}
+	sum, _, _ := strings.Cut(strings.TrimSpace(lines[len(lines)-1]), " ")
+	if len(sum) != sha256.Size*2 {
+		return 0, "", fmt.Errorf("diff hash %q", sum)
+	}
+	return size, sum, nil
+}
+
+// sandboxParser is the claude parser for a sandboxed run: it scrubs every event of the
+// credential and keeps the shell commands the agent ran.
+type sandboxParser struct {
+	claudeParser
+	scrub    func(string) string
+	mu       sync.Mutex
+	commands []string
+}
+
+func (p *sandboxParser) line(b []byte) []Event {
+	evs := p.claudeParser.line(b)
+	for i := range evs {
+		e := &evs[i]
+		e.Text = p.scrub(e.Text)
+		t := e.Tool
+		if t == nil {
+			continue
+		}
+		t.Output = p.scrub(t.Output)
+		if len(t.Input) > 0 {
+			if s := p.scrub(string(t.Input)); s != string(t.Input) {
+				t.Input = scrubbedJSON(s)
+			}
+		}
+		if e.Kind == EventToolCall && t.Name == "Bash" {
+			var in struct {
+				Command string `json:"command"`
+			}
+			if json.Unmarshal(t.Input, &in) == nil && in.Command != "" {
+				p.mu.Lock()
+				if len(p.commands) < maxCommands {
+					c := in.Command
+					if len(c) > maxCommand {
+						c = c[:maxCommand] + "..."
+					}
+					p.commands = append(p.commands, c)
+				}
+				p.mu.Unlock()
+			}
+		}
+	}
+	return evs
+}
+
+func (p *sandboxParser) result() (string, error) {
+	text, err := p.claudeParser.result()
+	switch {
+	case errors.Is(err, errNoResult):
+		return "", err // keep it, so a non-zero exit is reported with its status
+	case err != nil:
+		return "", errors.New(p.scrub(err.Error()))
+	}
+	return p.scrub(text), nil
+}
+
+// scrubbedJSON is a tool input after scrubbing, kept as JSON: the mask is plain text,
+// so the input stays valid, but a redaction that broke it is sent as a JSON string.
+func scrubbedJSON(s string) json.RawMessage {
+	if json.Valid([]byte(s)) {
+		return json.RawMessage(s)
+	}
+	b, _ := json.Marshal(s)
+	return b
+}
+
+// fetchTree fetches commit from repo into a throwaway mirror and answers its tree as a
+// tar, with no .git. Nothing of the caller's disk is used: the peer fetches by URL with
+// its own logins, and local paths are refused.
+func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
+	n, err := git.NormalizeURL(repo)
+	if err != nil {
+		return nil, err
+	}
+	oid, format, err := git.ParseOID(commit)
+	if err != nil {
+		return nil, err
+	}
+	var s git.Settings
+	s.SetDefaults()
+	s.AllowLocal = false
+	r, err := git.NewRunner(s, git.Target{Scheme: n.Scheme, Host: n.Host, Path: n.Path})
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "ahto-dispatch-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	gitDir := filepath.Join(dir, "repo.git")
+	if err := r.InitMirror(ctx, gitDir, format); err != nil {
+		return nil, err
+	}
+	if err := r.FetchCommit(ctx, gitDir, n.FetchURL, oid, "refs/ahto/dispatch", nil, 1); err != nil {
+		return nil, err
+	}
+	// The whole tree: no export-ignore or export-subst from the repository's attributes.
+	if err := os.MkdirAll(filepath.Join(gitDir, "info"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "info", "attributes"), []byte("* -export-ignore -export-subst\n"), 0o600); err != nil {
+		return nil, err
+	}
+	cmd := r.Command(ctx, gitDir, "archive", "--format=tar", string(oid))
+	out := &capped{max: wire.MaxCopy}
+	errTail := &tail.Buffer{Max: stderrTail}
+	cmd.Stdout, cmd.Stderr = out, errTail
+	if err := cmd.Run(); err != nil {
+		if out.over {
+			return nil, fmt.Errorf("the tree of %s is over %d bytes", commit, wire.MaxCopy)
+		}
+		return nil, fmt.Errorf("git archive: %w%s", err, errTail.Suffix())
+	}
+	return out.b.Bytes(), nil
+}
+
+// capped keeps up to max bytes and fails the write past them.
+type capped struct {
+	b    bytes.Buffer
+	max  int64
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if int64(c.b.Len()+len(p)) > c.max {
+		c.over = true
+		return 0, errors.New("output too large")
+	}
+	return c.b.Write(p)
+}

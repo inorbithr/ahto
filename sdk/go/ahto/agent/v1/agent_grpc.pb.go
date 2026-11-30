@@ -10,10 +10,15 @@
 // API key; Grok, Mistral and Ollama are chat APIs that ahto drives itself, with the MCP
 // servers of the agents settings as their tools.
 //
-// There is no sign-in, and an agent spends the owner's subscription or key and may read
-// the owner's disk, so the service answers loopback clients only: a public gateway
-// (public: true) and one that allows remote clients (protocol.allow_remote) refuse every
-// call. Keys are never sent back.
+// An agent spends the owner's subscription or key and may read the owner's disk, so a
+// public gateway (public: true) refuses every call. With identity on, the whole service
+// is for admins. A gateway that allows remote clients (protocol.allow_remote) answers
+// only a person it signed in, so with identity off it answers no one. Dispatch always
+// needs a signed-in admin. Keys are never sent back.
+//
+// Dispatch runs an agent for another peer of the network, in a sandbox
+// (atlas/rfc/0029-agent-dispatch-to-a-peer-sandbox.md): Run with on set signs in at that
+// peer's gateway with this node's key and calls its Dispatch.
 
 package agentv1
 
@@ -36,6 +41,7 @@ const (
 	AgentService_ListRuns_FullMethodName      = "/ahto.agent.v1.AgentService/ListRuns"
 	AgentService_GetRun_FullMethodName        = "/ahto.agent.v1.AgentService/GetRun"
 	AgentService_ListRunEvents_FullMethodName = "/ahto.agent.v1.AgentService/ListRunEvents"
+	AgentService_Dispatch_FullMethodName      = "/ahto.agent.v1.AgentService/Dispatch"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -53,7 +59,11 @@ type AgentServiceClient interface {
 	// take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
 	// empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
 	// unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
-	// PERMISSION_DENIED on a public gateway or one that accepts remote clients.
+	// PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
+	// signed-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit
+	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
+	// here follows it, and ends lost when the peer stops answering. The peer's refusals
+	// come back with their status.
 	Run(ctx context.Context, in *RunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RunResponse], error)
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
@@ -71,6 +81,17 @@ type AgentServiceClient interface {
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
 	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
+	// Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
+	// at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
+	// a new sandbox of the provider with egress to the model API and egress_hosts only,
+	// and streams accepted, the events, a patch event and done; an empty message is a
+	// heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
+	// this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
+	// is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
+	// provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
+	// egress host.
+	Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error)
 }
 
 type agentServiceClient struct {
@@ -150,6 +171,25 @@ func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEvent
 	return out, nil
 }
 
+func (c *agentServiceClient) Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DispatchResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[1], AgentService_Dispatch_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[DispatchRequest, DispatchResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_DispatchClient = grpc.ServerStreamingClient[DispatchResponse]
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -165,7 +205,11 @@ type AgentServiceServer interface {
 	// take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
 	// empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
 	// unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
-	// PERMISSION_DENIED on a public gateway or one that accepts remote clients.
+	// PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
+	// signed-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit
+	// instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
+	// here follows it, and ends lost when the peer stops answering. The peer's refusals
+	// come back with their status.
 	Run(*RunRequest, grpc.ServerStreamingServer[RunResponse]) error
 	// Runs an agent to its end and returns its final answer, its usage and every event of
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
@@ -183,6 +227,17 @@ type AgentServiceServer interface {
 	// results, its usage and its end. Pass after_seq to read on from the last event you
 	// have; limit defaults to 100, at most 1000. The errors of GetRun.
 	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
+	// Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
+	// at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
+	// a new sandbox of the provider with egress to the model API and egress_hosts only,
+	// and streams accepted, the events, a patch event and done; an empty message is a
+	// heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
+	// this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
+	// is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
+	// provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+	// that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
+	// egress host.
+	Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -210,6 +265,9 @@ func (UnimplementedAgentServiceServer) GetRun(context.Context, *GetRunRequest) (
 }
 func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRunEvents not implemented")
+}
+func (UnimplementedAgentServiceServer) Dispatch(*DispatchRequest, grpc.ServerStreamingServer[DispatchResponse]) error {
+	return status.Error(codes.Unimplemented, "method Dispatch not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -333,6 +391,17 @@ func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_Dispatch_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(DispatchRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServiceServer).Dispatch(m, &grpc.GenericServerStream[DispatchRequest, DispatchResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_DispatchServer = grpc.ServerStreamingServer[DispatchResponse]
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -365,6 +434,11 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Run",
 			Handler:       _AgentService_Run_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "Dispatch",
+			Handler:       _AgentService_Dispatch_Handler,
 			ServerStreams: true,
 		},
 	},

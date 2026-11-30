@@ -316,7 +316,7 @@ func (v *vm) fail(err error) error { return fmt.Errorf("%w%s", err, v.log.Suffix
 // startEgress starts the sandbox's gate and the forwarder from the guest's EgressPort to
 // it.
 func (v *vm) startEgress(eg *sandbox.Egress) error {
-	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports})
+	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports, Decided: eg.Report})
 	if err != nil {
 		return fmt.Errorf("firecracker: egress gate: %w", err)
 	}

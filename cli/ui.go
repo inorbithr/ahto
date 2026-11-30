@@ -3,10 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -91,33 +88,17 @@ func loopbackURL(addr string) (string, error) {
 	if addr == "" {
 		addr = protocol.DefaultListen
 	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return "", fmt.Errorf("ui: listen %q: %w", addr, err)
 	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(host, port), nil
+	return "http://" + gatewayAddr(addr), nil
 }
 
 // mintCode asks the gateway at base for a one-time code, signing its challenge with the
 // key of the network the gateway serves.
 func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeResponse, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
-	n, err := cfg.P2P.Network("")
-	if err != nil {
-		return nil, err
-	}
-	pk, _, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false)
-	if err != nil {
-		return nil, err
-	}
-	nk, err := p2p.Ed25519(pk)
-	if err != nil {
-		return nil, err
-	}
-	key, err := p2p.KeyV2(nk)
+	nk, err := nodeKey(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -126,19 +107,29 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 		return nil, err
 	}
 	// No Origin header goes out, so the challenge is bound to the empty origin.
-	digest := sha256.Sum256(identity.SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), ""))
-	sig, err := nk.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	proof, err := identity.SignKeyChallenge(nk, ch.GetNetworkFingerprint(), ch.GetNonce(), "")
 	if err != nil {
 		return nil, err
 	}
 	var res identityv1.CreateOneTimeCodeResponse
-	req := &identityv1.CreateOneTimeCodeRequest{
-		Nonce: ch.GetNonce(), Key: &identityv1.KeySignature{CredentialId: hex.EncodeToString(key), Signature: sig},
-	}
+	req := &identityv1.CreateOneTimeCodeRequest{Nonce: ch.GetNonce(), Key: proof}
 	if err := postProto(ctx, base+"/v1/identity/signin/code", req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
+}
+
+// nodeKey is this node's key on the network it serves: its credential in the log.
+func nodeKey(cfg Settings) (ed25519.PrivateKey, error) {
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return nil, err
+	}
+	pk, _, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false)
+	if err != nil {
+		return nil, err
+	}
+	return p2p.Ed25519(pk)
 }
 
 // postProto POSTs in to url as protobuf JSON and reads the answer into out, or the gateway's

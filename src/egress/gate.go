@@ -47,6 +47,10 @@ type Gate struct {
 	// Dial connects to an address that passed the check, always "ip:port". Nil means a
 	// net.Dialer whose Control checks the address again at the socket.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// Decided, when set, hears every CONNECT the gate decided on a valid target: the host
+	// and port asked for and whether a tunnel opened. It runs on the request's goroutine
+	// and must not block. A run's summary lists the hosts it reached from it (RFC 0029).
+	Decided func(host string, port uint16, allowed bool)
 
 	// refuse replaces refusal in tests, which may not name a real public address.
 	refuse func(netip.Addr) string
@@ -84,7 +88,7 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 			continue
 		}
 		name, wild := strings.CutPrefix(h, "*.")
-		if !validName(name) {
+		if !ValidName(name) {
 			return nil, fmt.Errorf("egress: gate host %q is not a name, a *.name pattern or an IP address", raw)
 		}
 		if wild {
@@ -128,8 +132,8 @@ func StartGate(ctx context.Context, g Gate) (*Server, error) {
 	}), gt.stop)
 }
 
-// validName reports whether h is a DNS name of letters, digits, hyphens and dots.
-func validName(h string) bool {
+// ValidName reports whether h is a DNS name of letters, digits, hyphens and dots.
+func ValidName(h string) bool {
 	if h == "" || len(h) > 253 {
 		return false
 	}
@@ -182,6 +186,7 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 			no = &refused{status: http.StatusBadGateway, reason: err.Error()}
 		}
 		ev.Warn().Str("decision", "refuse").Str("reason", no.reason).Msg("egress: gate refused")
+		gt.decided(host, port, false)
 		http.Error(w, "egress: "+http.StatusText(no.status), no.status)
 		return
 	}
@@ -207,6 +212,7 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 		return
 	}
 	ev.Info().Str("decision", "allow").Msg("egress: gate tunnel open")
+	gt.decided(host, port, true)
 	// Bytes the client sent after the CONNECT line, already read into rw, go first.
 	var early []byte
 	if n := rw.Reader.Buffered(); n > 0 {
@@ -449,5 +455,12 @@ func (gt *gate) pipe(dst, src net.Conn, early []byte, last *atomic.Int64) int64 
 			}
 			return n
 		}
+	}
+}
+
+// decided tells Decided, when set, what the gate did with a CONNECT.
+func (gt *gate) decided(host string, port uint16, allowed bool) {
+	if gt.Decided != nil {
+		gt.Decided(host, port, allowed)
 	}
 }

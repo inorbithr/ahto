@@ -176,6 +176,12 @@ func TestAuthorize(t *testing.T) {
 		{"admin list runs", a, "agent.ListRuns", nil, "p2", codes.OK},
 		{"admin run events", a, "agent.ListRunEvents", nil, "p2", codes.OK},
 		{"admin ask", a, "agent.Ask", nil, "p2", codes.OK},
+		// Dispatch runs an agent for another peer (RFC 0029): a signed-in admin only.
+		{"anon dispatch", anon, "agent.Dispatch", nil, "", codes.Unauthenticated},
+		{"unknown dispatch", caller(t, strings.Repeat("00", 32)), "agent.Dispatch", nil, "", codes.Unauthenticated},
+		{"member dispatch", m, "agent.Dispatch", nil, "", codes.PermissionDenied},
+		{"no role dispatch", n, "agent.Dispatch", nil, "", codes.PermissionDenied},
+		{"admin dispatch", a, "agent.Dispatch", nil, "p2", codes.OK},
 		// An admin calls everything; a grant with no role, only its own session.
 		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
 		{"admin grant role", a, "identity.GrantRole", &identityv1.GrantRoleRequest{}, "p2", codes.OK},
@@ -218,6 +224,7 @@ func TestAuthorize(t *testing.T) {
 	f.svc.lease.(*testLease).serving = false
 	check([]row{
 		{"remote, no lease", remote, "base.Ping", nil, "", codes.Unavailable},
+		{"remote dispatch, no lease", remote, "agent.Dispatch", nil, "", codes.Unavailable},
 		{"remote sign-in, no lease", &protocol.Caller{}, "identity.VerifySignIn", nil, "", codes.Unavailable},
 		{"no caller, no lease", nil, "base.Ping", nil, "", codes.Unavailable},
 		{"loopback, no lease", m, "base.Ping", nil, "p1", codes.OK},
@@ -239,7 +246,7 @@ func TestAuthorize(t *testing.T) {
 	check([]row{{"before revoke", r, "base.Ping", nil, "p1", codes.OK}})
 	h := sha256.Sum256(cred)
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, h[:]}})
-	check([]row{{"revoked", r, "base.Ping", nil, "", codes.Unauthenticated}})
+	check([]row{{"revoked", r, "base.Ping", nil, "", codes.Unauthenticated}, {"revoked dispatch", r, "agent.Dispatch", nil, "", codes.Unauthenticated}})
 	if (*f.svc.sessions.all.Load())[r.Session] != nil {
 		t.Error("the session of a revoked credential is kept")
 	}

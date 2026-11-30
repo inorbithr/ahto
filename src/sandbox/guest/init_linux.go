@@ -8,14 +8,12 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/inorbithr/ahto/src/sandbox"
 )
 
-// The home of the user commands run as by default, and the guest's host name.
-const (
-	homeDir  = "/home/ahto"
-	homeUID  = 1000
-	hostname = "sandbox"
-)
+// hostname is the guest's host name.
+const hostname = "sandbox"
 
 func logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(os.Stderr, "ahto-guest: "+format+"\n", args...)
@@ -92,10 +90,10 @@ func setup() error {
 			return fmt.Errorf("mount %s: %w", m.target, err)
 		}
 	}
-	if err := os.Mkdir(homeDir, 0o755); err != nil { //nolint:gosec // the user's home, chowned to the user below
+	if err := os.Mkdir(sandbox.GuestHome, 0o755); err != nil { //nolint:gosec // the user's home, chowned to the user below
 		return err
 	}
-	if err := os.Chown(homeDir, homeUID, homeUID); err != nil {
+	if err := os.Chown(sandbox.GuestHome, sandbox.GuestUser, sandbox.GuestUser); err != nil {
 		return err
 	}
 	if err := unix.Sethostname([]byte(hostname)); err != nil {

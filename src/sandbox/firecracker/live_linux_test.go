@@ -88,7 +88,7 @@ func TestLive(t *testing.T) {
 	run := func(argv ...string) (int, string, string) {
 		t.Helper()
 		var out, errb bytes.Buffer
-		code, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Env: env, Dir: "/work", UID: GuestUser, GID: GuestUser,
+		code, err := sb.Exec(ctx, sandbox.ExecRequest{Argv: argv, Env: env, Dir: "/work", UID: sandbox.GuestUser, GID: sandbox.GuestUser,
 			Timeout: time.Minute}, func(e sandbox.Event) {
 			switch e.Type {
 			case sandbox.EventStdout:
@@ -118,7 +118,7 @@ func TestLive(t *testing.T) {
 		if out := want0("node", "--version"); !strings.HasPrefix(out, "v24.") {
 			t.Errorf("node: %q", out)
 		}
-		if out := want0("id", "-u"); out != strconv.Itoa(GuestUser) {
+		if out := want0("id", "-u"); out != strconv.Itoa(sandbox.GuestUser) {
 			t.Errorf("uid %q", out)
 		}
 	})

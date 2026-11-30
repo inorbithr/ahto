@@ -223,7 +223,7 @@ func clientData(b []byte, typ string, nonce []byte, origin string) error {
 // passkey is for one host name and never its parent domain (§5.1.3 step 7, §7.1 step 9).
 // The origin must be loopback or one of Origins: the node chooses its relying party.
 func (s *Service) relyingParty(ctx context.Context) (string, string, error) {
-	origin := md(ctx, protocol.MDOrigin)
+	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
 	u, err := url.Parse(origin)
 	switch {
 	case err != nil || u.Hostname() == "":

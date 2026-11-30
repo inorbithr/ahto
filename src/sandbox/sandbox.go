@@ -18,6 +18,13 @@ import (
 	"time"
 )
 
+// GuestUser is the uid and gid of the unprivileged user every sandbox image has, and
+// GuestHome is its home (scripts/sandbox-image.sh). The work disk's root belongs to it.
+const (
+	GuestUser = 1000
+	GuestHome = "/home/ahto"
+)
+
 // Provider creates sandboxes of one kind.
 type Provider interface {
 	// Name is the provider's short name, such as "firecracker".
@@ -85,6 +92,9 @@ type Egress struct {
 	Hosts []string
 	// Ports are the ports a tunnel may go to. Empty means 443 only.
 	Ports []uint16
+	// Report, when set, hears every CONNECT the gate decided: the host and port asked
+	// for, and whether it was let through. It must not block.
+	Report func(host string, port uint16, allowed bool)
 }
 
 // ExecRequest is one command to run.

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -239,6 +241,33 @@ func TestGateRefusesUnlistedHostsBeforeLookup(t *testing.T) {
 	}
 	if !strings.Contains(r.logs.String(), `"reason":"host not allowed"`) {
 		t.Errorf("no reason in the log: %s", r.logs)
+	}
+}
+
+// Decided hears every CONNECT the gate decided, allowed or not: a run's summary lists the
+// hosts it reached from it.
+func TestGateReportsDecisions(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		got []string
+	)
+	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}, Decided: func(host string, port uint16, allowed bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, fmt.Sprintf("%s:%d %v", host, port, allowed))
+	}}, map[string][]netip.Addr{"api.example.com": public, "other.example.com": public})
+	c, _, code := connect(t, r.gate, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443")
+	defer func() { _ = c.Close() }()
+	if code != http.StatusOK {
+		t.Fatalf("allowed host: status %d", code)
+	}
+	if code := status(t, r.gate, "other.example.com:443"); code != http.StatusForbidden {
+		t.Fatalf("other host: status %d", code)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"api.example.com:443 true", "other.example.com:443 false"}; !slices.Equal(got, want) {
+		t.Errorf("decided %v, want %v", got, want)
 	}
 }
 

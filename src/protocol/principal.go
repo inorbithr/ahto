@@ -85,6 +85,15 @@ func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 	return c
 }
 
+// FromGateway is the first value of one of the MD keys the gateway sent a backend, ""
+// when it sent none.
+func FromGateway(ctx context.Context, key string) string {
+	if v := metadata.ValueFromIncomingContext(ctx, key); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
 // outgoing is ctx with the metadata a backend reads about c and the person.
 func (c *Caller) outgoing(ctx context.Context, person string) context.Context {
 	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person}

@@ -26,12 +26,18 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, a.args(t), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
+	return a.start(ctx, t, a.args(t, false), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
 }
 
-func (a *claudeAgent) args(t Task) []string {
+// args are the CLI's arguments. vm is a run inside a sandbox (RFC 0029): the microVM is
+// the boundary, so every tool is allowed there, and the host's MCP servers, which the
+// guest cannot reach, are left out.
+func (a *claudeAgent) args(t Task, vm bool) []string {
 	mode := "dontAsk"
-	if a.cfg.Sandbox == SandboxWorkspaceWrite {
+	switch {
+	case vm:
+		mode = "bypassPermissions"
+	case a.cfg.Sandbox == SandboxWorkspaceWrite:
 		mode = "acceptEdits"
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
@@ -42,7 +48,7 @@ func (a *claudeAgent) args(t Task) []string {
 	if a.cfg.Auth == AuthAPIKey {
 		args = append(args, "--bare")
 	}
-	if len(a.mcp) > 0 {
+	if len(a.mcp) > 0 && !vm {
 		args = append(args, "--mcp-config", claudeMCP(a.mcp))
 	}
 	if t.System != "" {

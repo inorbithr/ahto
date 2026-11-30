@@ -153,13 +153,31 @@ func (s *Service) limits() (idle, life time.Duration) {
 	return idle, life
 }
 
-// fingerprint is the network's: the hash of its genesis entry, in hex.
-func (s *Service) fingerprint() (string, error) {
+// Fingerprint is the network's: the hash of its genesis entry, in hex, as its sign-in
+// challenges name it.
+func (s *Service) Fingerprint() (string, error) {
 	h, ok := s.log.HeadAt(1)
 	if !ok {
 		return "", status.Error(codes.FailedPrecondition, "the network has no genesis yet")
 	}
 	return hex.EncodeToString(h[:]), nil
+}
+
+// SignKeyChallenge is the key proof of a sign-in challenge: k signs
+// SHA-256(SignText(fingerprint, nonce, origin)), and the credential id is k's log key in
+// hex. `ahto ui` proves the node key this way for a one-time code, and a gateway for a
+// session at a peer (RFC 0029).
+func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin string) (*identityv1.KeySignature, error) {
+	key, err := p2p.KeyV2(k)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(SignText(fingerprint, nonce, origin))
+	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		return nil, err
+	}
+	return &identityv1.KeySignature{CredentialId: hex.EncodeToString(key), Signature: sig}, nil
 }
 
 // SignText is what a device key signs to sign in, through SHA-256: ed25519 signs the
@@ -183,17 +201,9 @@ func (s *Service) challenge(fp, origin string, rnd []byte, exp int64) [nonceLen]
 	return n
 }
 
-// md is the first value of key in the gateway's metadata.
-func md(ctx context.Context, key string) string {
-	if v := metadata.ValueFromIncomingContext(ctx, key); len(v) > 0 {
-		return v[0]
-	}
-	return ""
-}
-
 // current is the caller's session, nil for none, and whether it is stale (needs a reauth).
 func (s *Service) current(ctx context.Context) (*session, bool) {
-	id, ok := parseID(md(ctx, protocol.MDSession))
+	id, ok := parseID(protocol.FromGateway(ctx, protocol.MDSession))
 	if !ok {
 		return nil, false
 	}
@@ -215,14 +225,14 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	if !s.on() {
 		return nil, errOff
 	}
-	fp, err := s.fingerprint()
+	fp, err := s.Fingerprint()
 	if err != nil {
 		return nil, err
 	}
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
 	exp := s.now().Add(nonceLife).Unix()
-	origin := md(ctx, protocol.MDOrigin)
+	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
 	n := s.challenge(fp, origin, rnd[:], exp)
 	_, rp, _ := s.relyingParty(ctx) // empty where passkeys are not used from this origin
 	pol, _ := s.log.Snapshot().PasskeyPolicy()
@@ -291,7 +301,7 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 	if err != nil {
 		return p2p.Grant{}, nil, err
 	}
-	origin := md(ctx, protocol.MDOrigin)
+	origin := protocol.FromGateway(ctx, protocol.MDOrigin)
 	key, err := hex.DecodeString(proof.GetCredentialId())
 	if err != nil {
 		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
@@ -307,7 +317,7 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 // challenged checks that nonce is a live challenge of this node for the caller's origin and
 // answers the network fingerprint it names. It spends nothing.
 func (s *Service) challenged(ctx context.Context, nonce []byte, now time.Time) (string, error) {
-	fp, err := s.fingerprint()
+	fp, err := s.Fingerprint()
 	if err != nil {
 		return "", err
 	}
@@ -315,7 +325,7 @@ func (s *Service) challenged(ctx context.Context, nonce []byte, now time.Time) (
 		return "", status.Error(codes.InvalidArgument, "the nonce is not a challenge")
 	}
 	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
-	want := s.challenge(fp, md(ctx, protocol.MDOrigin), nonce[:8], exp)
+	want := s.challenge(fp, protocol.FromGateway(ctx, protocol.MDOrigin), nonce[:8], exp)
 	if !hmac.Equal(want[16:], nonce[16:]) {
 		return "", status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
 	}
@@ -417,7 +427,7 @@ func (s *Service) spend(nonce []byte, now time.Time) error {
 func (s *Service) open(ctx context.Context, person string, cred []byte, now time.Time) (*session, error) {
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
-	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: md(ctx, protocol.MDClient), created: now.Unix()}
+	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: protocol.FromGateway(ctx, protocol.MDClient), created: now.Unix()}
 	n.used.Store(now.Unix())
 	n.proved.Store(now.Unix())
 	if err := s.sessions.add(n); err != nil {

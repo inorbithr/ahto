@@ -42,7 +42,8 @@ func (s *Server) SetRuns(r Runs) {
 }
 
 // The kinds of event the service adds to a run's log, beside the state changes and the
-// agent's own EventToolCall, EventToolResult and EventUsage (the last one, at the end).
+// agent's own EventToolCall, EventToolResult, EventUsage (the last one, at the end) and
+// EventPatch (after the answer).
 const (
 	RunEventPrompt = "prompt" // what the agent was asked
 	RunEventAnswer = "answer" // the final answer
@@ -51,6 +52,14 @@ const (
 	// row stays lost, and this event keeps the outcome.
 	RunEventLateFinish = "late_finish"
 )
+
+// peer is the peer id this server's runs are assigned to; "" with no run table.
+func (s *Server) peer() string {
+	if s.runs == nil {
+		return ""
+	}
+	return s.runs.Peer
+}
 
 // table is the open run table, or UNAVAILABLE.
 func (s *Server) table() (*runs.Store, error) {
@@ -70,10 +79,16 @@ type recorder struct {
 	cfg   *Runs
 	id    string
 	model string
+	// peer holds the run: this server, or the peer a dispatched run went to.
+	peer string
+	// held, when set, says whether peer still holds the run: the lease is renewed only
+	// while it does, and a run it stopped holding is not ended here, so the table marks
+	// it lost once its lease runs out (runs.Store.ExpireEvery).
+	held func() bool
 }
 
-// begin makes the run's row and assigns it to this peer. With no table it returns nil.
-func (s *Server) begin(ctx context.Context, agent string, req task) (*recorder, error) {
+// begin makes the run's row and assigns it to peer. With no table it returns nil.
+func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*recorder, error) {
 	if s.runs == nil {
 		return nil, nil
 	}
@@ -82,12 +97,12 @@ func (s *Server) begin(ctx context.Context, agent string, req task) (*recorder, 
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	r, err := st.Create(ctx, runs.New{Agent: agent})
+	r, err := st.Create(ctx, n)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)
 	}
-	rec := &recorder{st: st, cfg: s.runs, id: r.ID, model: req.GetModel()}
-	if _, err := st.Assign(ctx, r.ID, s.runs.Peer, s.runs.Lease); err != nil {
+	rec := &recorder{st: st, cfg: s.runs, id: r.ID, model: model, peer: peer}
+	if _, err := st.Assign(ctx, r.ID, peer, s.runs.Lease); err != nil {
 		// No peer will take it later: end the row rather than leave it queued for ever.
 		_, ferr := st.Transition(ctx, r.ID, runs.Change{
 			From: runs.Queued, To: runs.Failed, ExitCode: runs.NoExitCode, Error: "not assigned: " + err.Error(),
@@ -117,9 +132,24 @@ func (r *recorder) refused(err error) {
 		return
 	}
 	_, err = r.st.Transition(context.Background(), r.id, runs.Change{
-		From: runs.Assigned, To: runs.Failed, Peer: r.cfg.Peer, ExitCode: runs.NoExitCode, Error: err.Error(),
+		From: runs.Assigned, To: runs.Failed, Peer: r.peer, ExitCode: runs.NoExitCode, Error: err.Error(),
 	})
 	r.log(err)
+}
+
+// declined ends a run the peer it was assigned to refused: the refusal puts it back in
+// the queue with the peer's reason, and as no other peer takes it, it fails there.
+func (r *recorder) declined(err error) {
+	if r == nil {
+		return
+	}
+	bg := context.Background()
+	_, rerr := r.st.Refuse(bg, r.id, r.peer, err.Error())
+	r.log(rerr)
+	_, ferr := r.st.Transition(bg, r.id, runs.Change{
+		From: runs.Queued, To: runs.Failed, ExitCode: runs.NoExitCode, Error: err.Error(),
+	})
+	r.log(ferr)
 }
 
 // follow marks the run running, then passes the agent's events on while it writes the
@@ -131,7 +161,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		return ch
 	}
 	bg := context.WithoutCancel(ctx)
-	peer := r.cfg.Peer
+	peer := r.peer
 	_, err := r.st.Transition(bg, r.id, runs.Change{
 		From: runs.Assigned, To: runs.Running, Peer: peer, Lease: r.cfg.Lease, Reason: started(agent, t),
 	})
@@ -148,6 +178,9 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			case <-stop:
 				return
 			case <-tick.C:
+				if r.held != nil && !r.held() {
+					continue
+				}
 				_, err := r.st.Renew(bg, r.id, peer, r.cfg.Lease)
 				r.log(err)
 			}
@@ -162,6 +195,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			errText string
 			answer  string
 			code    *int
+			patch   *Patch
 		)
 		for e := range ch {
 			switch e.Kind {
@@ -179,6 +213,8 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 				}
 			case EventUsage:
 				usage = e.Usage
+			case EventPatch:
+				patch = e.Patch
 			case EventError:
 				errText = e.Text
 			case EventDone:
@@ -196,6 +232,17 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		if answer != "" {
 			r.add(bg, RunEventAnswer, answer)
+		}
+		if patch != nil {
+			r.add(bg, EventPatch, PatchText(patch))
+		}
+		if r.held != nil && !r.held() {
+			// The peer stopped answering: it may still run the agent, so the run is not
+			// over here. Its lease runs out and the table marks it lost.
+			if errText != "" {
+				r.add(bg, EventError, errText)
+			}
+			return
 		}
 		c := runs.Change{From: runs.Running, To: runs.Finished, Peer: peer}
 		switch {
@@ -228,6 +275,29 @@ func lateFinish(c runs.Change) string {
 		s += ": " + c.Error
 	}
 	return s
+}
+
+// PatchText is the text of a patch event: what the run changed, without the diff.
+func PatchText(p *Patch) string {
+	var b strings.Builder
+	list := func(name string, items []string, sep string) {
+		if len(items) == 0 {
+			fmt.Fprintf(&b, "%s: none\n", name)
+			return
+		}
+		fmt.Fprintf(&b, "%s: %s\n", name, strings.Join(items, sep))
+	}
+	list("files", p.Files, ", ")
+	list("commands", p.Commands, "; ")
+	list("hosts", p.Hosts, ", ")
+	if len(p.RefusedHosts) > 0 {
+		list("refused hosts", p.RefusedHosts, ", ")
+	}
+	fmt.Fprintf(&b, "base: %s\ndiff sha256: %s", p.BaseCommit, p.DiffSHA256)
+	if p.Truncated {
+		b.WriteString(" (too large to send)")
+	}
+	return b.String()
 }
 
 func (r *recorder) add(ctx context.Context, kind, text string) {
@@ -266,7 +336,7 @@ const (
 )
 
 func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*agentv1.ListRunsResponse, error) {
-	if err := s.refuse(); err != nil {
+	if err := s.refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -303,7 +373,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 }
 
 func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agentv1.GetRunResponse, error) {
-	if err := s.refuse(); err != nil {
+	if err := s.refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -318,7 +388,7 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 }
 
 func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRequest) (*agentv1.ListRunEventsResponse, error) {
-	if err := s.refuse(); err != nil {
+	if err := s.refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()
