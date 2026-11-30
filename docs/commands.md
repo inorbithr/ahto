@@ -35,11 +35,12 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out |
+| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off |
 | `mcp-tools` | print the MCP tools the gateway would offer |
-| `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([security](security.md)) |
+| `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
-| `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member |
+| `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
+| `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
 
 ## Setup
 
@@ -54,8 +55,8 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed |
-| `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache |
+| `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
+| `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
 
 ## Global flags
 
