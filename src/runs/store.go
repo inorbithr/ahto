@@ -451,16 +451,19 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 }
 
 // MaxText is the most bytes of text an event or a run's error keeps: a longer text is
-// cut at a character boundary and ends with "…". An event is a line of a log, not the
+// cut at a character boundary and ends with "...". An event is a line of a log, not the
 // output itself.
 const MaxText = 8 << 10
+
+// clipped is what words.Clip adds to a text it cut; clean leaves room for it.
+const clipped = "..."
 
 // clean is text as the store keeps it: its secrets masked (secscan.Redact), the
 // passwords and query strings of its URLs dropped (git.Redact), and cut to MaxText. A
 // prompt or a tool's output holds what the agent read, keys and tokens too. The text is
 // cut to twice MaxText before the scan, so a long output costs no more than that.
 func clean(text string) string {
-	return words.Clip(git.Redact(secscan.Redact(words.Clip(text, 2*MaxText))), MaxText)
+	return words.Clip(git.Redact(secscan.Redact(words.Clip(text, 2*MaxText))), MaxText-len(clipped))
 }
 
 // insertEvent adds e with its text cleaned, which it writes back into e.
