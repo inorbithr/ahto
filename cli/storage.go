@@ -11,6 +11,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/records"
@@ -254,7 +255,7 @@ func storageStatus(ctx context.Context, cmd *ucli.Command) error {
 		}
 		d.Repositories++
 		if dir, err := l.MirrorDir(id); err == nil {
-			d.MirrorBytes += dirBytes(dir)
+			d.MirrorBytes += git.MirrorBytes(dir)
 		}
 	}
 	for _, t := range d.Tables {
@@ -288,18 +289,4 @@ func storageStatus(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, _ = io.WriteString(w, "\n")
 	return writeTable(w, t)
-}
-
-// dirBytes is the size of the regular files under dir; it does not follow symlinks.
-func dirBytes(dir string) int64 {
-	var n int64
-	_ = filepath.WalkDir(dir, func(_ string, e os.DirEntry, err error) error {
-		if err == nil && e.Type().IsRegular() {
-			if fi, err := e.Info(); err == nil {
-				n += fi.Size()
-			}
-		}
-		return nil
-	})
-	return n
 }

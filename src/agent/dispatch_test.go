@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -813,5 +815,36 @@ func TestSandboxedRunLists(t *testing.T) {
 	}
 	if !strings.Contains(all, "leak-[secret].txt") {
 		t.Errorf("the leaking file name is not masked: %q", patch.Files[0])
+	}
+}
+
+// TestCapDisk proves a fetch that writes past the cap is cancelled and reported, and one
+// that stays under it is left alone.
+func TestCapDisk(t *testing.T) {
+	dir := t.TempDir()
+	over, err := capDisk(context.Background(), dir, 1<<20, 10*time.Millisecond, func(ctx context.Context) error {
+		chunk := make([]byte, 64<<10)
+		for i := 0; ; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if i > 1000 {
+				return errors.New("never cancelled")
+			}
+			if err := os.WriteFile(filepath.Join(dir, "pack-"+strconv.Itoa(i)), chunk, 0o600); err != nil {
+				return err
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if !over || !errors.Is(err, context.Canceled) {
+		t.Fatalf("past the cap: over %v, err %v; want over and cancelled", over, err)
+	}
+	small := t.TempDir()
+	over, err = capDisk(context.Background(), small, 1<<20, 10*time.Millisecond, func(context.Context) error {
+		return os.WriteFile(filepath.Join(small, "pack"), make([]byte, 4<<10), 0o600)
+	})
+	if over || err != nil {
+		t.Fatalf("under the cap: over %v, err %v", over, err)
 	}
 }

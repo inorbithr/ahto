@@ -94,6 +94,14 @@ func TestConfigArgs(t *testing.T) {
 			t.Errorf("https config lacks %s", want)
 		}
 	}
+	if slices.Contains(https, "http.followRedirects=false") {
+		t.Error("redirects are off by default")
+	}
+	s.NoRedirects = true
+	if !slices.Contains(pairs(configArgs(s, Target{Scheme: "https"})), "http.followRedirects=false") {
+		t.Error("NoRedirects does not turn redirects off")
+	}
+	s.NoRedirects = false
 	if slices.Contains(https, "protocol.file.allow=always") || slices.Contains(https, "protocol.http.allow=always") {
 		t.Errorf("https config allows file or http: %v", https)
 	}

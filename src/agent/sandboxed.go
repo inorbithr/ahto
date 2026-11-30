@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -382,6 +383,39 @@ func scrubbedJSON(s string) json.RawMessage {
 	return b
 }
 
+// fetchMax caps the disk a dispatch fetch may use: twice the tree a run may copy, room
+// for the pack, its index and git's temporary files.
+const fetchMax = 2 * wire.MaxCopy
+
+// capDisk runs fn with a context that is cancelled once the files under dir pass limit
+// bytes (limit), checked every tick; over says whether that happened. A fetch from a stranger's
+// URL must not fill the peer's disk, and git has no byte limit of its own.
+func capDisk(ctx context.Context, dir string, limit int64, tick time.Duration, fn func(context.Context) error) (over bool, err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var hit atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		t := time.NewTicker(tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				if git.MirrorBytes(dir) > limit {
+					hit.Store(true)
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err = fn(ctx)
+	close(done)
+	return hit.Load() || git.MirrorBytes(dir) > limit, err
+}
+
 // fetchTree fetches commit from repo into a throwaway mirror and answers its tree as a
 // tar, with no .git. Nothing of the caller's disk is used: the peer fetches by URL with
 // its own logins, and local paths are refused.
@@ -396,7 +430,7 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 	}
 	var s git.Settings
 	s.SetDefaults()
-	s.AllowLocal = false
+	s.AllowLocal, s.NoRedirects = false, true
 	r, err := git.NewRunner(s, git.Target{Scheme: n.Scheme, Host: n.Host, Path: n.Path})
 	if err != nil {
 		return nil, err
@@ -410,7 +444,13 @@ func fetchTree(ctx context.Context, repo, commit string) ([]byte, error) {
 	if err := r.InitMirror(ctx, gitDir, format); err != nil {
 		return nil, err
 	}
-	if err := r.FetchCommit(ctx, gitDir, n.FetchURL, oid, "refs/ahto/dispatch", nil, 1); err != nil {
+	over, err := capDisk(ctx, dir, fetchMax, time.Second/5, func(ctx context.Context) error {
+		return r.FetchCommit(ctx, gitDir, n.FetchURL, oid, "refs/ahto/dispatch", nil, 1)
+	})
+	if over {
+		return nil, fmt.Errorf("the fetch of %s is over %d bytes on disk", commit, fetchMax)
+	}
+	if err != nil {
 		return nil, err
 	}
 	// The whole tree: no export-ignore or export-subst from the repository's attributes.
