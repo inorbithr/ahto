@@ -996,7 +996,7 @@ type RunEvent struct {
 	// When it happened, on the server.
 	Time *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
 	// state for a change of state; prompt, tool_call, tool_result, usage or answer for
-	// what the agent did.
+	// what the agent did; late_finish for how a run ended after it was marked lost.
 	Kind string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The states of a state event: from is empty for the first.
 	From string `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`

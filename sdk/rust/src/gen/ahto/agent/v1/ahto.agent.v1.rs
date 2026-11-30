@@ -242,7 +242,7 @@ pub struct RunEvent {
     #[prost(message, optional, tag="3")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
     /// state for a change of state; prompt, tool_call, tool_result, usage or answer for
-    /// what the agent did.
+    /// what the agent did; late_finish for how a run ended after it was marked lost.
     #[prost(string, tag="4")]
     pub kind: ::prost::alloc::string::String,
     /// The states of a state event: from is empty for the first.

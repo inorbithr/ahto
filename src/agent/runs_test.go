@@ -288,3 +288,68 @@ func TestRunsReaderLeaves(t *testing.T) {
 		t.Fatalf("run after the reader left: %+v %v", r, err)
 	}
 }
+
+// TestRunsAssignFails: a run the table could not assign ends failed, not queued for ever.
+func TestRunsAssignFails(t *testing.T) {
+	f := &fakeChat{models: []string{"m1"}, answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"content":"ok"}}]}`}
+	}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	st := openRuns(t)
+	srv.SetRuns(Runs{Store: st}) // no peer: Assign refuses
+	if _, err := dial(t, srv).Ask(context.Background(), &agentv1.AskRequest{Prompt: "x"}); code(err) != codes.Unavailable {
+		t.Fatalf("ask with no peer: %v", err)
+	}
+	all, err := st.List(context.Background(), runs.Filter{})
+	if err != nil || len(all) != 1 {
+		t.Fatalf("runs %+v %v", all, err)
+	}
+	if r := all[0]; r.State != runs.Failed || !strings.Contains(r.Error, "not assigned") || r.EndedAt.IsZero() {
+		t.Fatalf("the unassigned run: %+v", r)
+	}
+	if len(f.requests) != 0 {
+		t.Errorf("the agent ran %d times", len(f.requests))
+	}
+}
+
+// TestRunsLateFinish: a run marked lost while it still ran (the machine slept past its
+// lease) stays lost, and its log keeps how it ended.
+func TestRunsLateFinish(t *testing.T) {
+	f := &fakeChat{models: []string{"m1"}, answer: func(int, map[string]any) []string {
+		out := make([]string, 200)
+		for i := range out {
+			out[i] = `{"choices":[{"delta":{"content":"word "}}]}`
+		}
+		return out
+	}}
+	srv := NewServer(NewRegistry(testSettings(f.start(t)), Options{Version: "test"}))
+	st := openRuns(t)
+	var logged []error
+	srv.SetRuns(Runs{Store: st, Peer: "p", Log: func(_ string, err error) { logged = append(logged, err) }})
+	ctx := context.Background()
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ch // running, and held: the recorder waits on this reader
+	if _, err := st.Transition(ctx, id, runs.Change{From: runs.Running, To: runs.Lost, Error: "the lease ran out"}); err != nil {
+		t.Fatal(err)
+	}
+	for range ch {
+	}
+	r, err := st.Get(ctx, id)
+	if err != nil || r.State != runs.Lost {
+		t.Fatalf("run %+v %v", r, err)
+	}
+	evs, err := st.Events(ctx, id, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := evs[len(evs)-1]
+	if last.Kind != RunEventLateFinish || last.Text != "finished after it was marked lost, exit 0" {
+		t.Fatalf("last event %+v", last)
+	}
+	if len(logged) != 0 {
+		t.Errorf("logged %v", logged)
+	}
+}

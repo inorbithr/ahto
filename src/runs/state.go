@@ -25,6 +25,7 @@ var States = []State{Queued, Assigned, Running, Finished, Failed, Lost}
 // refused, and nothing leaves a final state.
 var transitions = []struct{ From, To State }{
 	{Queued, Assigned},  // a peer takes it
+	{Queued, Failed},    // it could not be assigned
 	{Assigned, Queued},  // the peer refuses it
 	{Assigned, Running}, // the peer starts it
 	{Assigned, Lost},    // the lease ran out before it started

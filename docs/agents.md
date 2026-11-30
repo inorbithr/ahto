@@ -61,8 +61,11 @@ events are the state changes, the prompt, each tool call and tool result the age
 the tokens it used, and the answer.
 
 The node renews the lease of a run while it lives. A run whose lease lapses is marked `lost`.
-At start, `ahto serve` marks `lost` every run of its own it left assigned or running, since a
-restart or a crash ended it. When the table cannot open (another process holds the file),
+When such a run still ends (the machine slept past the lease, or the clock jumped), it stays
+`lost`, and a `late_finish` event records how it ended. At start, `ahto serve` marks `lost`
+every run left assigned or running, whatever node id it was assigned to: `ahto serve` is the
+only process that writes the table, so a restart or a crash ended them. A run the table could
+not assign ends `failed`. When the table cannot open (another process holds the file),
 runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
 no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
 

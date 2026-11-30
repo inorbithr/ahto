@@ -45,6 +45,10 @@ func (s *Server) SetRuns(r Runs) {
 const (
 	RunEventPrompt = "prompt" // what the agent was asked
 	RunEventAnswer = "answer" // the final answer
+	// RunEventLateFinish is how a run ended after it was marked lost: its lease ran out
+	// while it still ran (the machine slept, or the clock jumped). Lost is final, so the
+	// row stays lost, and this event keeps the outcome.
+	RunEventLateFinish = "late_finish"
 )
 
 // table is the open run table, or UNAVAILABLE.
@@ -83,6 +87,11 @@ func (s *Server) begin(ctx context.Context, agent string, req task) (*recorder, 
 	}
 	rec := &recorder{st: st, cfg: s.runs, id: r.ID, model: req.GetModel()}
 	if _, err := st.Assign(ctx, r.ID, s.runs.Peer, s.runs.Lease); err != nil {
+		// No peer will take it later: end the row rather than leave it queued for ever.
+		_, ferr := st.Transition(ctx, r.ID, runs.Change{
+			From: runs.Queued, To: runs.Failed, ExitCode: runs.NoExitCode, Error: "not assigned: " + err.Error(),
+		})
+		rec.log(ferr)
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)
 	}
 	return rec, nil
@@ -198,9 +207,26 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			c.ExitCode = *code
 		}
 		_, err := r.st.Transition(bg, r.id, c)
+		var refused *runs.TransitionError
+		if errors.As(err, &refused) && refused.From == runs.Lost {
+			r.add(bg, RunEventLateFinish, lateFinish(c))
+			return
+		}
 		r.log(err)
 	}()
 	return out
+}
+
+// lateFinish is the text of a RunEventLateFinish: the end the run would have moved to.
+func lateFinish(c runs.Change) string {
+	s := fmt.Sprintf("%s after it was marked lost", c.To)
+	if c.ExitCode != runs.NoExitCode {
+		s += fmt.Sprintf(", exit %d", c.ExitCode)
+	}
+	if c.Error != "" {
+		s += ": " + c.Error
+	}
+	return s
 }
 
 func (r *recorder) add(ctx context.Context, kind, text string) {

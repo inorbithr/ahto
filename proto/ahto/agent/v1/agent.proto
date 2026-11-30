@@ -247,7 +247,7 @@ message RunEvent {
   // When it happened, on the server.
   google.protobuf.Timestamp time = 3;
   // state for a change of state; prompt, tool_call, tool_result, usage or answer for
-  // what the agent did.
+  // what the agent did; late_finish for how a run ended after it was marked lost.
   string kind = 4;
   // The states of a state event: from is empty for the first.
   string from = 5;

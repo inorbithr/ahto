@@ -99,8 +99,11 @@ The events hold prompts and tool results, so the table is kept private:
 
 - Secrets in event text and run errors are masked as `[secret]` before they are
   written. The rules are the secret scan's, plus passwords in URLs.
-- The file and its write-ahead log are created 0600. ahto refuses a folder that
-  others can write to, or one that others can read and that ahto does not own.
+- The file is created 0600 in a folder of its own user's alone. ahto makes a
+  missing folder 0700 and refuses one that another user owns or that group or
+  others can open (any of the mode bits 077). The folder is what keeps the
+  write-ahead log private: DuckDB deletes it at each checkpoint and makes it
+  again with the umask's mode.
 - `runs.path` must not be inside `lake.dir`, where the query engine reads.
 - A run that ended more than `keep` ago is deleted with its events, at start
   and every hour. Queued and live runs stay.

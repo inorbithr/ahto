@@ -635,7 +635,7 @@ export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
 
   /**
    * state for a change of state; prompt, tool_call, tool_result, usage or answer for
-   * what the agent did.
+   * what the agent did; late_finish for how a run ended after it was marked lost.
    *
    * @generated from field: string kind = 4;
    */
