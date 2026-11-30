@@ -138,3 +138,15 @@ func (s *Server) WatchTasks(req *taskv1.WatchTasksRequest, stream grpc.ServerStr
 		return stream.Send(&taskv1.WatchTasksResponse{Op: o})
 	})
 }
+
+func (s *Server) PlanTasks(ctx context.Context, req *taskv1.PlanTasksRequest) (*taskv1.PlanTasksResponse, error) {
+	return call(s, ctx, req, (*Store).PlanTasks)
+}
+
+func (s *Server) GetChain(ctx context.Context, req *taskv1.GetChainRequest) (*taskv1.GetChainResponse, error) {
+	return call(s, ctx, req, (*Store).GetChain)
+}
+
+func (s *Server) ListLate(ctx context.Context, req *taskv1.ListLateRequest) (*taskv1.ListLateResponse, error) {
+	return call(s, ctx, req, (*Store).ListLate)
+}

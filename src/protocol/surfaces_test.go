@@ -417,15 +417,20 @@ func mqttClient(t *testing.T, url, id string) (write func(packets.Packet), read 
 	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{
 		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: id,
 	}})
-	if ack := read(packets.Connack); ack.ReasonCode != 0 {
+	ack := read(packets.Connack)
+	if ack.ReasonCode != 0 {
 		t.Fatalf("connack: %+v", ack)
+	}
+	// No client ID: the broker names the client with xid (third_party/xid, ADR 0015).
+	if id == "" && len(ack.Properties.AssignedClientID) != 20 {
+		t.Fatalf("assigned client id: %+v", ack)
 	}
 	return write, read
 }
 
 func TestMQTT(t *testing.T) {
 	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
-	write, read := mqttClient(t, url, "test")
+	write, read := mqttClient(t, url, "")
 	state := func(pk packets.Packet) string {
 		for _, u := range pk.Properties.User {
 			if u.Key == "status" {

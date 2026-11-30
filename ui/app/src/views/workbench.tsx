@@ -48,9 +48,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { readsSettled, RPC, useLoad } from "../api.ts";
-import { blameLines, blameRange, blameTime } from "../blame.ts";
-import { useAllowed } from "../notifications.tsx";
+import { readsSettled, useLoad } from "../api.ts";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
@@ -68,7 +66,7 @@ import {
   type CodeRoute,
   type Lines,
 } from "../code-route.ts";
-import { bytesText } from "../format.ts";
+import { bytesText, dayText } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
@@ -77,7 +75,6 @@ import {
   commitOf,
   findFiles,
   getActivity,
-  getBlame,
   getCommit,
   getFile,
   getTree,
@@ -137,6 +134,7 @@ import {
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
 import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
+import { LineBlame } from "./selection-bar.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
@@ -1142,44 +1140,6 @@ export function NotYet({ what, by }: { what: string; by: string }) {
   );
 }
 
-/** A date as the design writes it: Jul 28, 2023. */
-export const dayText = (ms: number) =>
-  new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-
-/** Who last changed the selected lines, newest first: one row per commit, with how many of the lines it wrote.
- *  Names only, never an email. */
-function LineBlame({ here, path, lines }: { here: At; path: string; lines: Lines }) {
-  const allowed = useAllowed(RPC.getBlame);
-  const b = useLoad(
-    () => (allowed ? getBlame(here.repo, here.commit, path) : Promise.resolve(null)),
-    `${here.repo}\u0000${here.commit}\u0000${path}\u0000blame\u0000${allowed}`,
-  );
-  const who = useMemo(() => (b.data ? blameRange(blameLines(b.data), lines.from, lines.to) : []), [b.data, lines.from, lines.to]);
-  if (!allowed) return <p className="text-muted-foreground text-[12px]">This gateway does not allow GetBlame.</p>;
-  if (b.error)
-    return <p className="text-muted-foreground text-[12px]">{unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`}</p>;
-  if (!b.data) return <p className="text-muted-foreground text-[12px]">Reading the blame…</p>;
-  if (!who.length) return <p className="text-muted-foreground text-[12px]">No blame for these lines.</p>;
-  const span = lines.to - lines.from + 1;
-  return (
-    <ol className="flex flex-col gap-3">
-      {who.map(({ c, lines: n }, i) => (
-        <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
-          <span className="mt-[5px] size-2 rounded-full" style={{ background: i ? "var(--muted-foreground)" : "var(--brand-amber)" }} />
-          <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="min-w-0 hover:underline" title={c.subject}>
-            <span className="block truncate text-[13px] font-medium">{c.subject || c.commit.slice(0, 12)}</span>
-            <span className="text-muted-foreground block truncate text-[11.5px]">
-              {c.author || "unknown"}
-              {blameTime(c) ? ` · ${dayText(blameTime(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
-              {span > 1 ? ` · ${n} of ${span} lines` : ""}
-            </span>
-          </a>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /** The design's File inspector: the selected line's change (blame), the file's life (its commits), what
  *  changes with it, and its facts. Owners are on the file page's path row. */
 function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
@@ -1216,7 +1176,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
     <>
       {lines ? (
         <Sec title={lines.to > lines.from ? `Lines ${lines.from}–${lines.to}` : `Line ${lines.from}`}>
-          <LineBlame here={here} path={path} lines={lines} />
+          <LineBlame repo={here.repo} commit={here.commit} path={path} lines={lines} />
         </Sec>
       ) : null}
       <Sec

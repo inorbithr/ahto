@@ -1,12 +1,16 @@
 package lake
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
@@ -100,8 +104,12 @@ func TestLockExclusive(t *testing.T) {
 	}
 	s.LockTimeout = 300 * time.Millisecond
 	start := time.Now()
-	if _, err := Open(t.Context(), s, Write); !errors.Is(err, ErrLocked) || time.Since(start) < 250*time.Millisecond {
+	_, err := Open(t.Context(), s, Write)
+	if !errors.Is(err, ErrLocked) || time.Since(start) < 250*time.Millisecond {
 		t.Fatalf("second writer with a timeout: %v after %s", err, time.Since(start))
+	}
+	if pid := strconv.Itoa(os.Getpid()); !strings.Contains(err.Error(), "pid "+pid) {
+		t.Errorf("second writer with a timeout: %q does not name the holder, pid %s", err, pid)
 	}
 	r, err := Open(t.Context(), s, Read)
 	if err != nil {
@@ -114,11 +122,18 @@ func TestLockExclusive(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		_ = l.Close()
 	}()
-	l2, err := Open(t.Context(), s, Write)
+	var logs bytes.Buffer
+	ctx := zerolog.New(&logs).WithContext(t.Context())
+	l2, err := Open(ctx, s, Write)
 	if err != nil {
 		t.Fatalf("waiting writer: %v", err)
 	}
 	_ = l2.Close()
+	for _, want := range []string{"waiting for another ahto process", `"holder_pid":"` + strconv.Itoa(os.Getpid()), "took the write lock"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("waiting writer's log lacks %q:\n%s", want, logs.String())
+		}
+	}
 
 	if _, err := Open(t.Context(), Settings{Dir: filepath.Join(t.TempDir(), "none")}, Read); err == nil {
 		t.Error("reading a missing lake did not fail")

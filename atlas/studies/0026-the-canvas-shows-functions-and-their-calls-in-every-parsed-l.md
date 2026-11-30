@@ -107,3 +107,86 @@ symbols and offers no "Functions" button.
   The fix is for `GetInfo` to serve the parsed languages so that the UI reads them. The
   request went to the ahto session; until it ships, a language added to the parser must
   be added to `CODE_EXT` too.
+
+## 2026-11-29: no functions for torvalds/linux on the demo
+
+### What was asked
+
+The owner, on `https://demo.ahto.dev/#/code/github.com%2Ftorvalds%2Flinux/canvas/HEAD`:
+
+> when I am here for example I do not see functions in submenu... Please fix this as
+> background agent, should be quick fix
+
+### What was found
+
+All read from the public demo's API on 2026-11-29, between 19:30Z and 20:15Z:
+
+- **C was never missing from the UI's list.** `c` and `h` were already in `CODE_EXT`, so
+  linux's `.c` files did count as code. The card said "not parsed" because the lake had
+  nothing for them.
+- **The demo lake had no C parse for linux at HEAD.** HEAD was `4f069ab1ec24`. Source:
+  `POST /api/v1/source/query` over `tree_files` and `parse_status`.
+  - `.c`: 37,788 files, 0 parsed.
+  - `.h`: 27,279 files, 28 parsed.
+  - `.rs`: 0 parsed.
+- **The parse status rows were Go only**, written by parser `go/parser go1.27.4 v1`.
+- **The running build could parse C, but had not reached linux yet.**
+  - `GET /api/v1/base/info` showed build `v0.1.1-12-ge4e6bf1`, started at 19:23:33Z. Its
+    `parsed_languages` listed 17 languages, C (`.c`, `.h`) and Rust among them.
+  - Linux was last crawled at 08:38:51Z, under the older build `v0.1.1-3-g455207c`.
+  - `GET /api/v1/source/sync-jobs` showed linux's reparse queued since 19:23:33Z, behind
+    rust-lang/rust's parse at 504,061 of 4,703,240. That step's detail read "Go files",
+    although it was parsing Rust.
+- **The UI's fault was the wording.** The card, the Inspector and the board banner all said
+  "Not parsed on this server". That was wrong while the server lists C as a parsed
+  language: the parse was waiting, not missing.
+
+### What was decided
+
+- No workaround in the UI for the missing parse. The parse belongs to the gateway, so the
+  queued linux reparse, and the rust step's "Go files" detail, went to the ahto session.
+- The UI now reads GetInfo's `parsed_languages`. This folds in the `CODE_EXT` duplicate
+  named under "What it means" above:
+  - `isCode` follows the gateway's own list.
+  - `CODE_EXT` remains only as the fallback for a gateway too old to send that list.
+- The card, Inspector and banner text comes from one function, `noParseText`. When the
+  file's language is in the server's list, the text says the parse has not reached the
+  file yet.
+
+### What was built
+
+UI only. Files:
+
+- `ui/app/src/code-graph.ts`: `ParsedLanguage`, `isCode(path, langs?)` and `noParseText`.
+- `ui/app/src/api.ts`: `Info.parsed_languages`.
+- `ui/app/src/views/canvas.tsx`: the board loads `getInfo` once and keeps the languages in
+  its cache. The card, Inspector and banner use `noParseText`.
+- `ui/app/test/code-graph.test.ts`: the new tests.
+
+The new text:
+
+- card: "This server parses C but has not parsed this file yet. Its functions show once it
+  does."
+- board: "This server parses C but has not parsed these files yet. Functions and calls show
+  once it does."
+
+How it was tested:
+
+- **Unit tests.** Against origin/main's `code-graph.ts`, the new tests fail: `noParseText`
+  is not exported. After the change, all 338 tests pass and `tsc --noEmit` is clean.
+- **Headless Chromium, demo data.** Playwright 1.49.1 in Docker, against vite with the
+  demo's API, on linux `kernel/fork.c` and `init/main.c`.
+  - Light at 1440 px, dark at 1440 px and light at 390 px all show the new card, Inspector
+    and banner text.
+  - Each run had 0 console errors and 0 email addresses on the page, with no horizontal
+    scroll.
+- **Headless Chromium, local lake with C parsed.** golang/go on an older local gateway that
+  does not send `parsed_languages`, so the fallback list is used. The cards for
+  `src/runtime/cgo/gcc_libinit_unix.c` and `src/crypto/internal/boring/goboringcrypto.h`
+  offer "Functions" as before.
+
+Still open:
+
+- `C_EXT` in `code-graph.ts` keeps `.m` and `.mm`, which no parser lists.
+- `CODE_EXT` keeps `.nr`, which the demo's list leaves out. The demo build has no Noir
+  parser (ADR 0006).

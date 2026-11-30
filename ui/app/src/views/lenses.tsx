@@ -23,7 +23,7 @@ import { filesUnder, usePlay } from "../playback.ts";
 import { Kpi, Trend } from "./security-charts.tsx";
 import City from "./city.tsx";
 import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
-import { bytesText, num } from "../format.ts";
+import { bytesText, dayText, num } from "../format.ts";
 import {
   Avatar,
   GRID,
@@ -70,7 +70,6 @@ import {
   type Month,
 } from "../workbench-data.ts";
 import {
-  dayText,
   Sec,
   NotYet,
   UpkeepPill,

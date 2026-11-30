@@ -43,6 +43,9 @@ const (
 	TaskService_RemoveTask_FullMethodName  = "/ahto.task.v1.TaskService/RemoveTask"
 	TaskService_ListHistory_FullMethodName = "/ahto.task.v1.TaskService/ListHistory"
 	TaskService_ListNext_FullMethodName    = "/ahto.task.v1.TaskService/ListNext"
+	TaskService_PlanTasks_FullMethodName   = "/ahto.task.v1.TaskService/PlanTasks"
+	TaskService_GetChain_FullMethodName    = "/ahto.task.v1.TaskService/GetChain"
+	TaskService_ListLate_FullMethodName    = "/ahto.task.v1.TaskService/ListLate"
 	TaskService_WatchTasks_FullMethodName  = "/ahto.task.v1.TaskService/WatchTasks"
 	TaskService_Export_FullMethodName      = "/ahto.task.v1.TaskService/Export"
 	TaskService_Import_FullMethodName      = "/ahto.task.v1.TaskService/Import"
@@ -102,6 +105,22 @@ type TaskServiceClient interface {
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
 	// due first (tasks without a due date last), then by rank. Paged (ADR 0004).
 	ListNext(ctx context.Context, in *ListNextRequest, opts ...grpc.CallOption) (*ListNextResponse, error)
+	// Plans the open tasks of root_id and its subtree into days from start_on, at
+	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the
+	// most urgent task waiting on it), a parent after its open children, no task before
+	// its own start_on. Answers what each day holds (days with nothing planned are left
+	// out) and, on the first page, what cannot fit: tasks the plan ends after their due
+	// day, tasks already overdue, tasks whose dependencies loop and tasks past the
+	// horizon. A task without hours takes none and is counted in unestimated. Every day
+	// counts as a work day. Paged by day (ADR 0004).
+	PlanTasks(ctx context.Context, in *PlanTasksRequest, opts ...grpc.CallOption) (*PlanTasksResponse, error)
+	// Gets the longest chain of open tasks under root_id by hours: each task in it waits
+	// for the one before (it depends on it, or it is its parent). The first task is the
+	// one to start first. Paged (ADR 0004).
+	GetChain(ctx context.Context, in *GetChainRequest, opts ...grpc.CallOption) (*GetChainResponse, error)
+	// Lists what is late: open tasks past their due day, and tasks the plan (as
+	// PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+	ListLate(ctx context.Context, in *ListLateRequest, opts ...grpc.CallOption) (*ListLateResponse, error)
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.
 	WatchTasks(ctx context.Context, in *WatchTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchTasksResponse], error)
@@ -252,6 +271,36 @@ func (c *taskServiceClient) ListNext(ctx context.Context, in *ListNextRequest, o
 	return out, nil
 }
 
+func (c *taskServiceClient) PlanTasks(ctx context.Context, in *PlanTasksRequest, opts ...grpc.CallOption) (*PlanTasksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlanTasksResponse)
+	err := c.cc.Invoke(ctx, TaskService_PlanTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) GetChain(ctx context.Context, in *GetChainRequest, opts ...grpc.CallOption) (*GetChainResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetChainResponse)
+	err := c.cc.Invoke(ctx, TaskService_GetChain_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskServiceClient) ListLate(ctx context.Context, in *ListLateRequest, opts ...grpc.CallOption) (*ListLateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListLateResponse)
+	err := c.cc.Invoke(ctx, TaskService_ListLate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskServiceClient) WatchTasks(ctx context.Context, in *WatchTasksRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchTasksResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &TaskService_ServiceDesc.Streams[0], TaskService_WatchTasks_FullMethodName, cOpts...)
@@ -345,6 +394,22 @@ type TaskServiceServer interface {
 	// Lists what to work on next: ready tasks whose dependencies are all done, soonest
 	// due first (tasks without a due date last), then by rank. Paged (ADR 0004).
 	ListNext(context.Context, *ListNextRequest) (*ListNextResponse, error)
+	// Plans the open tasks of root_id and its subtree into days from start_on, at
+	// hours_per_day: dependencies first, then soonest due (a task is as urgent as the
+	// most urgent task waiting on it), a parent after its open children, no task before
+	// its own start_on. Answers what each day holds (days with nothing planned are left
+	// out) and, on the first page, what cannot fit: tasks the plan ends after their due
+	// day, tasks already overdue, tasks whose dependencies loop and tasks past the
+	// horizon. A task without hours takes none and is counted in unestimated. Every day
+	// counts as a work day. Paged by day (ADR 0004).
+	PlanTasks(context.Context, *PlanTasksRequest) (*PlanTasksResponse, error)
+	// Gets the longest chain of open tasks under root_id by hours: each task in it waits
+	// for the one before (it depends on it, or it is its parent). The first task is the
+	// one to start first. Paged (ADR 0004).
+	GetChain(context.Context, *GetChainRequest) (*GetChainResponse, error)
+	// Lists what is late: open tasks past their due day, and tasks the plan (as
+	// PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+	ListLate(context.Context, *ListLateRequest) (*ListLateResponse, error)
 	// Streams each op as it is written, from now on, or from after after_hlc first. With
 	// task_id, only the ops of that task and its subtree.
 	WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[WatchTasksResponse]) error
@@ -403,6 +468,15 @@ func (UnimplementedTaskServiceServer) ListHistory(context.Context, *ListHistoryR
 }
 func (UnimplementedTaskServiceServer) ListNext(context.Context, *ListNextRequest) (*ListNextResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListNext not implemented")
+}
+func (UnimplementedTaskServiceServer) PlanTasks(context.Context, *PlanTasksRequest) (*PlanTasksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PlanTasks not implemented")
+}
+func (UnimplementedTaskServiceServer) GetChain(context.Context, *GetChainRequest) (*GetChainResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetChain not implemented")
+}
+func (UnimplementedTaskServiceServer) ListLate(context.Context, *ListLateRequest) (*ListLateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListLate not implemented")
 }
 func (UnimplementedTaskServiceServer) WatchTasks(*WatchTasksRequest, grpc.ServerStreamingServer[WatchTasksResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchTasks not implemented")
@@ -668,6 +742,60 @@ func _TaskService_ListNext_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TaskService_PlanTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlanTasksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).PlanTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_PlanTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).PlanTasks(ctx, req.(*PlanTasksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_GetChain_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetChainRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).GetChain(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_GetChain_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).GetChain(ctx, req.(*GetChainRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TaskService_ListLate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListLateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServiceServer).ListLate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TaskService_ListLate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServiceServer).ListLate(ctx, req.(*ListLateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TaskService_WatchTasks_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchTasksRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -773,6 +901,18 @@ var TaskService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListNext",
 			Handler:    _TaskService_ListNext_Handler,
+		},
+		{
+			MethodName: "PlanTasks",
+			Handler:    _TaskService_PlanTasks_Handler,
+		},
+		{
+			MethodName: "GetChain",
+			Handler:    _TaskService_GetChain_Handler,
+		},
+		{
+			MethodName: "ListLate",
+			Handler:    _TaskService_ListLate_Handler,
 		},
 		{
 			MethodName: "Export",

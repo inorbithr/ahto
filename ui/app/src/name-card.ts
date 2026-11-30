@@ -24,7 +24,7 @@ export type Target = {
   resolution: string;
 };
 
-const HEX = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+export const HEX = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 /** The SQL for a blob's names: definitions by their name, references and calls by their whole span. */
 export function targetsSql(blob: string): string {

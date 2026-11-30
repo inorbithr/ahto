@@ -183,3 +183,5 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261118221215-c8830f628b3f // indirect
 	lukechampine.com/blake3 v1.4.1 // indirect
 )
+
+replace github.com/rs/xid => ./third_party/xid

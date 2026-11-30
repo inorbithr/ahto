@@ -15,6 +15,7 @@ import {
   edgesSql,
   familyOf,
   isCode,
+  noParseText,
   parsedFrom,
   parsedSql,
   fileId,
@@ -373,6 +374,35 @@ test("every language ahto parses has a family, and only code files are code", ()
   assert.equal(familyOf("main.go"), "go");
   for (const f of ["src/lib.rs", "a.c", "a.h", "b.ts", "c.tsx", "d.py", "e.go", "F.Java", "g.sol"]) assert.ok(isCode(f), f);
   for (const f of ["MAINTAINERS", "README.md", "Makefile", "a/b.json", ".gitignore"]) assert.ok(!isCode(f), f);
+});
+
+// The demo's GetInfo on 2026-11-29: it parses C, yet its lake had no parse of torvalds/linux's C files (the
+// reparse was queued behind another repository), and the canvas said "Not parsed on this server".
+const DEMO_LANGS = [
+  { name: "Go", parser: "go/parser", extensions: [".go"] },
+  { name: "C", parser: "tree-sitter-c", extensions: [".c", ".h"] },
+  { name: "Rust", parser: "tree-sitter-rust", extensions: [".rs"] },
+];
+
+test("a code file follows the gateway's own parsed languages, and the copy only without them", () => {
+  assert.ok(isCode("kernel/fork.c", DEMO_LANGS));
+  assert.ok(isCode("include/linux/SCHED.H", DEMO_LANGS));
+  // A gateway that parses only Go (a build without cgo) has no functions to offer in C, so it is not code there.
+  assert.ok(!isCode("kernel/fork.c", [DEMO_LANGS[0]]));
+  assert.ok(!isCode("a.php", DEMO_LANGS));
+  assert.ok(isCode("a.php", []));
+});
+
+test("an unparsed file in a language the server parses says the parse has not reached it, not that it cannot", () => {
+  const one = noParseText(["kernel/fork.c"], DEMO_LANGS);
+  assert.match(one, /^This server parses C but has not parsed this file/);
+  assert.doesNotMatch(one, /Not parsed on this server/);
+  const board = noParseText(["kernel/fork.c", "include/linux/sched.h", "rust/kernel/lib.rs"], DEMO_LANGS, true);
+  assert.match(board, /^This server parses C and Rust but has not parsed these files/);
+  assert.match(board, /Functions and calls show once it does/);
+  // An older gateway lists no languages: the plain lines stay.
+  assert.equal(noParseText(["kernel/fork.c"]), "Not parsed on this server, so no functions yet.");
+  assert.equal(noParseText(["kernel/fork.c"], [], true), "No file on the board is parsed on this server yet, so there are no functions or calls to show.");
 });
 
 test("edges read against every folder on the board, counted only where one end is new", () => {

@@ -127,6 +127,31 @@ service TaskService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/tasks/next"};
   }
+  // Plans the open tasks of root_id and its subtree into days from start_on, at
+  // hours_per_day: dependencies first, then soonest due (a task is as urgent as the
+  // most urgent task waiting on it), a parent after its open children, no task before
+  // its own start_on. Answers what each day holds (days with nothing planned are left
+  // out) and, on the first page, what cannot fit: tasks the plan ends after their due
+  // day, tasks already overdue, tasks whose dependencies loop and tasks past the
+  // horizon. A task without hours takes none and is counted in unestimated. Every day
+  // counts as a work day. Paged by day (ADR 0004).
+  rpc PlanTasks(PlanTasksRequest) returns (PlanTasksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/plan"};
+  }
+  // Gets the longest chain of open tasks under root_id by hours: each task in it waits
+  // for the one before (it depends on it, or it is its parent). The first task is the
+  // one to start first. Paged (ADR 0004).
+  rpc GetChain(GetChainRequest) returns (GetChainResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/chain"};
+  }
+  // Lists what is late: open tasks past their due day, and tasks the plan (as
+  // PlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004).
+  rpc ListLate(ListLateRequest) returns (ListLateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/late"};
+  }
   // Streams each op as it is written, from now on, or from after after_hlc first. With
   // task_id, only the ops of that task and its subtree.
   rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse) {
@@ -574,6 +599,111 @@ message ListNextRequest {
 
 message ListNextResponse {
   repeated Task tasks = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message PlanTasksRequest {
+  // The task to plan: it and its open subtree. Empty is every open task.
+  string root_id = 1;
+  // The hours of work a day holds, above 0 and at most 24; 0 means 8.
+  double hours_per_day = 2;
+  // The first day of the plan, as 2026-12-01. Empty is today (UTC).
+  string start_on = 3;
+  // At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+  int32 page_size = 4;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 5;
+}
+
+message PlanTasksResponse {
+  // The days with work planned, in order.
+  repeated PlanDay days = 1;
+  // What cannot fit, soonest due first. On the first page only.
+  repeated Miss misses = 2;
+  // How many tasks are planned.
+  int32 planned = 3;
+  // How many of planned have no hours, and so take none.
+  int32 unestimated = 4;
+  // The last day with work planned. Empty when nothing is.
+  string ends_on = 5;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 6;
+}
+
+// PlanDay is one day of a plan.
+message PlanDay {
+  // The day, as 2026-12-01.
+  string day = 1;
+  // The hours planned on it.
+  double hours = 2;
+  // The work of the day, in the order it is done.
+  repeated PlanItem items = 3;
+}
+
+// PlanItem is a task's share of one day. A task longer than what is left of a day goes
+// on into the days after it.
+message PlanItem {
+  string task_id = 1;
+  string title = 2;
+  // The hours of the task planned on this day.
+  double hours = 3;
+  // Whether the task ends on this day.
+  bool ends = 4;
+  // The task's due day. Empty is none.
+  string due_on = 5;
+}
+
+// Miss is a task that is late or cannot fit.
+message Miss {
+  Task task = 1;
+  // overdue (its due day is before the plan starts), after_due (the plan ends it after
+  // its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
+  // beyond_horizon (it would end more than 3660 days after the plan starts).
+  string reason = 2;
+  // The day the plan ends it. Empty when it is not planned.
+  string ends_on = 3;
+  // For dependency_cycle: the tasks it waits on that cannot be ordered either.
+  repeated string task_ids = 4;
+}
+
+message GetChainRequest {
+  // The task whose chain to find: it and its open subtree. Empty is every open task.
+  string root_id = 1;
+  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  int32 page_size = 2;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 3;
+}
+
+message GetChainResponse {
+  // The chain, the task to start first first.
+  repeated Task tasks = 1;
+  // The hours of the whole chain, summed.
+  double hours = 2;
+  // Tasks left out because their dependencies loop.
+  repeated string cycle_ids = 3;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 4;
+}
+
+message ListLateRequest {
+  // Only root_id and its subtree. Empty is every open task.
+  string root_id = 1;
+  // As in PlanTasks: the hours a day holds; 0 means 8.
+  double hours_per_day = 2;
+  // As in PlanTasks: the day the plan starts, which is also the day a due day before it
+  // is overdue. Empty is today (UTC).
+  string start_on = 3;
+  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  int32 page_size = 4;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 5;
+}
+
+message ListLateResponse {
+  // Each with the reason overdue or after_due, soonest due first.
+  repeated Miss tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
 }

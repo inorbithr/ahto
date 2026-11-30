@@ -27,6 +27,9 @@ ldflags="-s -w -X main.version=${version}"
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
 
 build() { # build <output> : uses GOOS and GOARCH from the environment
+	# go build prints nothing until it is done, and a build with an empty cache compiles the
+	# C of DuckDB's driver and the tree-sitter grammars: say so, or it looks stuck.
+	echo "building $1 (${version}); with an empty Go build cache this takes a minute or more"
 	CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	echo "built $1 (${version})"
 }

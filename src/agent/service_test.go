@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strings"
 	"testing"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/inorbithr/ahto/src/inproc"
 	agentv1 "github.com/inorbithr/ahto/src/pb/ahto/agent/v1"
 )
 
@@ -32,19 +29,14 @@ func testSettings(base string) Settings {
 
 func dial(t *testing.T, srv *Server) agentv1.AgentServiceClient {
 	t.Helper()
-	l := bufconn.Listen(1 << 20)
-	g := grpc.NewServer()
-	agentv1.RegisterAgentServiceServer(g, srv)
-	go func() { _ = g.Serve(l) }()
-	t.Cleanup(g.Stop)
-	cc, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return l.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	p, err := inproc.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cc.Close() })
-	return agentv1.NewAgentServiceClient(cc)
+	agentv1.RegisterAgentServiceServer(p.Server, srv)
+	p.Serve()
+	t.Cleanup(p.Close)
+	return agentv1.NewAgentServiceClient(p.Conn)
 }
 
 func code(err error) codes.Code { return status.Code(err) }

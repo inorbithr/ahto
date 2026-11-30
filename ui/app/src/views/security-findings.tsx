@@ -37,7 +37,8 @@ import { blobHref, num } from "./lenses.tsx";
 import { Ids, KevMark, SEV_OPTIONS, advisoryHref, ms, useHashQuery, useRead, useSearchText } from "./security-advisories.tsx";
 import { useMore } from "../paging.ts";
 import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, TipRow, type HBar } from "./security-charts.tsx";
-import { dayText, type At } from "./workbench.tsx";
+import { dayText } from "../format.ts";
+import { type At } from "./workbench.tsx";
 
 const PAGE = 50;
 

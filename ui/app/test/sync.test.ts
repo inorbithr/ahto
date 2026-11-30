@@ -80,6 +80,7 @@ test("jobActive, stageText and stageIndex follow a job from queued to how it end
   assert.equal(stageText(crawl), "Reading its history");
   assert.equal(stageText(fetch), "Fetching new commits");
   assert.equal(stageText(derive), "Building the read models");
+  assert.equal(stageText(job({ state: "running", stage: "parsing" })), "Parsing the source files");
   assert.equal(stageText(job({ state: "running", stage: "" })), "Running");
   assert.equal(stageText(done), "Done");
   assert.equal(stageText(same), "Nothing new");

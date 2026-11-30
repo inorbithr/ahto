@@ -1,7 +1,7 @@
 # 0008 Speed check and the perf kit
 
 - Date: 2026-11-25
-- Status: done for this pass
+- Status: done for this pass; package init 2026-11-29 (ADR 0015)
 - Code: `src/perf`, `cli/cli.go` (`--profile`, `--pprof-listen`), `src/git/lstree.go`
   (`EachListed`), `src/query/find.go` (`listed_files`), `src/query/browse.go` and
   `src/query/arrowtext.go` (Arrow read of `Files`), `cli/output.go` (tables)
@@ -382,10 +382,194 @@ measuring again. Every number and row count is unchanged.
   Both are in the JSON (`git` and `git_follow`), and the like-for-like pair is first-parent.
 - **The gateway was not measured.** Every number is a fresh CLI process.
 
+## Package init at start-up (2026-11-29)
+
+### Asked
+
+Owner, 2026-11-29, on the site's server row (cached `ahto files` 80 ms next to `git
+ls-tree` 17 ms): "we need to severely speed it up", look at CPU, garbage collection,
+memory and goroutines and what Go 1.27.4 added, start-up first, "as zero allocation as
+possible", and whether Redis or another cache would help.
+
+### Found
+
+- **The 80 ms row is real.** ADR 0008 folded the two-binary build back into one cgo binary
+  of 143 MB and accepted about 40 ms for a cached listing on the Mac. The front of the
+  two-binary build answered in 10.8 ms (Mac) and 17.8 ms (server); the one binary pays
+  every package init before `main`, also on the fast path in `entrypoint/main.go`.
+- **Where start-up goes.** `GODEBUG=inittrace=1 ahto --version` on the Mac, 2026-11-29:
+  456 package inits, 71,412 allocations and 20.7 MB before `main`. On a quiet run they took
+  30.5 ms of clock and the last ended at 35 ms. Two packages were 80% of it:
+  - `github.com/rs/xid` 14 ms (24 ms on a busy run): it runs `ioreg` in a child process to
+    read the machine ID (ADR 0015).
+  - `github.com/go-enry/go-enry/v2/data` 10 ms (23 ms busy), 16.2 MB and 43,399
+    allocations: `frequencies.go` (11.7 MB of source) builds
+    `LanguagesLogProbabilities` and `TokensLogProbabilities`, the classifier's tables, as
+    maps at init. The enry root package sets `defaultClassifier` from them in a package
+    variable, so any import of enry keeps and builds them. Go 1.27's compiler wraps a big
+    global map init so the linker can drop it (`cmd/compile/internal/staticinit/sched.go`,
+    `wrapGlobalMapInit`), but only when nothing refers to the map. ahto's only classifier
+    user is `src/crawl/changes.go` (`enry.GetLanguage`); `src/filerole` and
+    `src/function/derive` use the cheap path, extension and type functions.
+  - The rest are small: `encoding/gob` 1.1 ms, parquet-go `hashprobe` 0.41 ms, `go/types`
+    0.38 ms, `src/secscan` 0.29 ms and 580 KB.
+- **The demo server** (8 cores, read on 2026-11-29 at 20:29 UTC, build e4e6bf1). The last
+  package init ends at 67 ms. go-enry's data is 28 ms of that and 16.3 MB; rs/xid is not in
+  the top 12, because on linux it only reads `/etc/machine-id`. Seven runs: cached
+  `files --at` median 79.0 ms, `--version` 64.7 ms.
+- **Why the server's 2026-11-29 run was slower than 2026-11-26's.** Two causes. First, the
+  2026-11-29 run measured the one binary (`v0.1.1-2-gde04626`), so every start pays the
+  package inits above; that alone turns the files row from ahto 1.3 times faster into git
+  4.6 times faster. Second, the server was busy: the run logged a load average of 8.65 at
+  the start and 14.67 at the end on 8 cores (2026-11-28: 9.08 and 14.52), while the
+  gateway's demo syncs were parsing. `ahto-speed.timer` starts at 03:30 UTC whatever the
+  load, so a busy run is published as it is. At the time of the check the load was
+  still 8.4 with a full `ahto parse` running, so a quiet re-run was not possible then.
+- **Seen on the way:** the server's journal shows password logins for root and other
+  accounts being tried every few seconds (2026-11-26 and 2026-11-29). That is sshd
+  accepting password attempts, which is for the owner to close.
+- **Go 1.27.4** (read in `GOROOT`, 2026-11-29). On by default: the Green Tea garbage
+  collector, size-specialized malloc, `encoding/json/v2` under `encoding/json`, and a
+  randomized heap base. New checks: the `goroutineleak` profile in `runtime/pprof`, which
+  reports goroutines blocked on something no other goroutine can reach. New APIs that cut
+  allocations: `database/sql/driver.RowsColumnScanner`, `encoding/json/jsontext` streaming,
+  `strings.CutLast` and `bytes.CutLast`, `hash/maphash.Hasher`. `GODEBUG=tracebacklabels`
+  now defaults to 1.
+- **Redis or another cache: no.** ahto is one local-first process. The listing cache is
+  already in the lake, and a cached `files` is spent in process start-up, not in reading
+  the cache. Redis would add a network hop, a daemon and a dependency, and save none of
+  the init time.
+
+### Built
+
+- rs/xid is replaced by `third_party/xid`, a module of the same import path that does no
+  work at init (ADR 0015). Same commit built twice on the Mac (load average 30, 31
+  interleaved runs): `ahto --version` median 56.0 ms before, 40.8 ms after; all package
+  inits 35.2 ms before, 16.9 ms after.
+
+## Parse profile (2026-11-29)
+
+### Asked
+
+Owner, 2026-11-29: use what Go 1.27.4 added, profile with pprof "even more extreme", find
+what does the most damage to memory, CPU and processing time, and say when the cause is
+an external library.
+
+### Found
+
+Measured on tokio (16,777 blobs) on the 14-core Mac with `ahto parse --profile DIR`, a
+copy of one crawled lake per run, the same rows in every table after each run. The
+machine's load average was about 45 throughout, so the wall times are high; the CPU,
+instruction and allocation counts are the comparison.
+
+| build | wall | user CPU | instructions | max RSS | GCs | objects allocated |
+|---|---|---|---|---|---|---|
+| main (2f59c5e) | 20.84 s | 59.00 s | 686.5 G | 558 MB | 194 | about 78M |
+| C library allocator | 12.16 s | 49.80 s | 576.7 G | 537 MB | 209 | about 78M |
+| allocator and one-call tree copy | 10.21 s | 29.96 s | 303.1 G | 520 MB | 157 | 34M |
+
+Bytes allocated went from 21.5 GB to 16.9 GB. The goroutineleak profile found no leaked
+goroutine in any run.
+
+Where the time and memory went on main, by owner:
+
+- **External: go-tree-sitter v0.25.0.** Its init points tree-sitter's allocator at Go
+  callbacks that only call the C library again, so every malloc and free of a parse crossed
+  cgo twice. Its `Node` wraps a C `TSNode`, and every accessor (kind, range, field,
+  children) is its own cgo call; the old cursor walk in `copyTree` made tens of millions of
+  them, and `newNode` alone allocated 42M objects per tokio parse.
+- **External: tree-sitter's C parser** (`ts_parser_parse_with_options`): 8.29 s, 79% of
+  the time spent in cgo after the fix. That is the parse itself.
+- **External: klauspost/compress zstd, through parquet-go.** `ensureHist` allocated
+  3.17 GB and encoder set-up 1.0 GB: the encoders are rebuilt, probably after a GC empties
+  the pool that holds them. parquet-go's dictionary inserts and `AppendByteArray` follow.
+- **Ours: the syntax_nodes writer.** `src/parse/run.go` shares one `locked[T]` writer per
+  table between all workers and holds its mutex across `WriteGroup`. The mutex profile
+  shows 68 s of waiting in a 10.7 s run: about 6 of 14 workers wait at any time. This is
+  why wall time fell less than CPU.
+- **Ours: rows.** `lake.Text` 16.9M objects, `copyTree` 3.6 GB (now one slice per tree),
+  `NodeRows` 1.86 GB, `tsNodes` 1.27 GB, the tsx docs 0.68 GB.
+- Other external modules in the profile with small shares: arrow-go v18.9.0 and
+  duckdb-go v2.20001.0.
+
+Go 1.27.4 tools used: the `goroutineleak` profile (on by default since Go 1.27; one extra
+GC that lists goroutines no one can wake), the mutex profile at fraction 1 and the block
+profile at 10 µs, `GODEBUG=inittrace=1`, and the execution trace. The trace records every
+cgo call with its stack: on tokio it took a quarter of the CPU and wrote 3 to 4.6 GB, so it
+is now opt-in.
+
+### Decided
+
+- Keep go-tree-sitter and fix both costs from ahto's side, without a fork:
+  - set tree-sitter's allocator back to the C library's own (`ts_set_allocator(NULL...)`),
+    which is what tree-sitter does without go-tree-sitter; memory taken one way is freed
+    the other way safely, because both are the same malloc and free;
+  - copy each tree with one C call that walks it with a cursor and writes 24-byte records
+    in preorder, instead of one cgo call per node and field. Go builds the node slice from
+    the records.
+- Check at init that go-tree-sitter's `Node` and ahto's record still have the C layout, so
+  a future go-tree-sitter fails at start and cannot corrupt memory.
+- The writer lock and the zstd churn are not changed here; see Next.
+
+### Built
+
+- `src/parse/treesitter_c.go`: the allocator switch, the layout check, `ahto_ts_flatten`
+  and a pool of record buffers (kept up to 65,536 records, 1.5 MB, so a big file's buffer
+  goes back to the GC).
+- `src/parse/treesitter.go`: `copyTree` reads the records.
+- `src/parse/treesitter_c_test.go`: the allocator is the C library's after init; for 16
+  grammars the new copy equals the old cursor walk node for node, also on the retry path
+  when the count is short and on broken sources.
+- `src/perf`: `--profile DIR,trace` turns the execution trace on; `goroutineleak.pprof`
+  is written with the other profiles.
+
+### Linux and the demo server
+
+Each line says whether it was measured, extrapolated or read from the code.
+
+- **Linux benefit of the allocator switch: not proven (measured, inconclusive).** cargo in
+  Docker with 2 CPUs on a host with load average 41, this change against its base, three
+  runs each, 2026-11-29: medians of 172 s with the change and 182 s without. The base alone
+  ranged from 172 s to 255 s, so the difference is inside the noise. The one-call tree copy
+  removes cgo crossings on any OS (extrapolated from the macOS instruction counts); the
+  allocator part may matter less with glibc's `malloc`. To re-measure: an idle 8-core Linux
+  machine.
+- **The demo server's memory during a long parse (measured, 2026-11-29 22:01 UTC, 15 GB
+  RAM, 8 cores).**
+  - The gateway's resident set is 6.18 GB, all anonymous memory: Go heap, C (tree-sitter)
+    and DuckDB together.
+  - Its `git cat-file` child shows 2.93 GB resident, but 2.79 GB of it is file-backed: the
+    pack files mapped with mmap. That is page cache the kernel takes back under pressure,
+    not memory the process holds. Adding the two resident sets overstates use by that much.
+  - Memory did not grow with the history parsed so far.
+- **Several DuckDB engines, each with its own cap (read from the code).** Every
+  `query.Open` (`src/query/query.go`) opens its own DuckDB with `memory_limit` set to
+  `lake.limits.query_memory`, 50% of RAM by default (about 7.5 GB on the demo server). The
+  gateway keeps one open (`src/source/source.go`); a parse opens another to list its
+  candidates (`candidates` in `src/parse/run.go`, closed once they are read, and loaded as
+  rows in Go first); a derive opens another. So two engines in one process may together
+  reach the whole machine. One engine per process with a single cap, or caps that add up
+  to the setting, would close that.
+- **Not measured yet.** DuckDB's own split (`SELECT tag, memory_usage_bytes FROM
+  duckdb_memory()`) inside the gateway, and a heap and CPU profile of the gateway. `ahto
+  query sql` opens the lake itself, so it would report a new engine, not the gateway's.
+  Both wait for the next natural restart of the gateway with `--pprof-listen`, after the
+  current parse, since restarting mid-parse loses it.
+
 ## Next
 
-- **Package init.** Load go-enry's tables on first use, and find out why rs/xid takes
-  14 ms at init. Together they are 25 ms of every engine command.
+- **The syntax_nodes writer lock.** 68 s of waiting in a 10.7 s parse. Batching rows per
+  worker before taking the lock, or one writer per worker for that table, would remove most
+  of it; the second costs more files and about 20 MB per worker (one writer per table and
+  worker held 300 MB at 14 workers, 2026-11-29). The owner decides.
+- **zstd encoder churn** in klauspost/compress through parquet-go: 4.2 GB allocated per
+  tokio parse. Keeping the encoders across row groups needs a parquet-go option or an
+  upstream change.
+
+- **go-enry's tables.** 10 to 23 ms and 16.2 MB of every start. Building them on first
+  use needs a fork of go-enry (its tables are generated Go source); dropping the
+  classifier changes crawl's language for files whose extension is ambiguous. The owner
+  decides which.
 - **A cache miss.** The rest of a cold `files --at` is `git ls-tree` (19 ms), resolving
   `--at` (12 ms) and the SQL that joins languages (20 ms).
 - **`EachListed` in crawl and derive.** `crawl/treefiles.go` and `query/derive.go` still

@@ -7,7 +7,6 @@ import (
 	"github.com/graphql-go/graphql"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"slices"
 	"strings"
@@ -21,7 +20,6 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 	rpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
-	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -29,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/pb"
 	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
@@ -171,15 +170,13 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		},
 		Files: files,
 	}}, opts.Local...)
-	lis := bufconn.Listen(1 << 20)
-	g.inproc = grpc.NewServer(grpc.MaxRecvMsgSize(MaxLocalMsgBytes))
-	conn, err := grpc.NewClient("passthrough:///in-process",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	pipe, err := inproc.New(grpc.MaxRecvMsgSize(MaxLocalMsgBytes))
 	if err != nil {
 		g.Close()
 		return nil, fmt.Errorf("protocol: local services: %w", err)
 	}
+	g.inproc = pipe.Server
+	conn := pipe.Conn
 	for i, l := range locals {
 		b, err := l.backend(conn)
 		_, configured := settings.Services[l.Name]
@@ -202,7 +199,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		g.inproc.RegisterService(l.Desc, l.Impl)
 		g.backends = append(g.backends, b)
 	}
-	go func() { _ = g.inproc.Serve(lis) }()
+	pipe.Serve()
 
 	for _, name := range slices.Sorted(maps.Keys(settings.Services)) {
 		svc := settings.Services[name]

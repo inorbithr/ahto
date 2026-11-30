@@ -91,6 +91,8 @@ import {
   dirOf,
   dirOfId,
   isCode,
+  noParseText,
+  type ParsedLanguage,
   edgesSql,
   firstLine,
   splitSignature,
@@ -136,7 +138,7 @@ import {
   type Sym,
   type View,
 } from "../code-graph.ts";
-import { useLoad } from "../api.ts";
+import { getInfo, useLoad } from "../api.ts";
 import { boardKeys } from "../format.ts";
 import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
@@ -164,7 +166,7 @@ type Look = { label: string; sub: string; tone: Tone; kind: string };
 
 // ── Looks ───────────────────────────────────────────────────────────────────
 
-function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string, parsed: ReadonlyMap<string, string | null> = new Map()): Look {
+function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string, read: Read = { parsed: new Map(), langs: [] }): Look {
   const r = refOf(item.id);
   switch (r.kind) {
     case "package":
@@ -173,7 +175,7 @@ function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string, 
       const s = syms.get(r.path);
       const n = s ? pickSymbols(s, Infinity).length : null;
       const sub =
-        n === null || !isCode(r.path) ? dirOf(r.path) || "the root folder" : n === 0 && unparsed(parsed, r.path) ? "not parsed" : `${n} ${n === 1 ? "function or type" : "functions and types"}`;
+        n === null || !isCode(r.path, read.langs) ? dirOf(r.path) || "the root folder" : n === 0 && unparsed(read, r.path) ? "not parsed" : `${n} ${n === 1 ? "function or type" : "functions and types"}`;
       return { label: baseOf(r.path), sub, tone: toneOf("file", r.path), kind: "file" };
     }
     case "symbol": {
@@ -323,6 +325,8 @@ const TYPES = { code: CodeCard, frame: FrameCard, note: NoteCard };
 type Calls = { callers: Caller[]; callees: Callee[] };
 type Cache = {
   commit: string;
+  /** The languages the gateway parses (GetInfo parsed_languages); empty until it answers, or from an older one. */
+  langs: readonly ParsedLanguage[];
   syms: Map<string, Sym[]>;
   /** Whether the lake parsed each file read: its parse status, or null when no parser has seen it. */
   parsed: Map<string, string | null>;
@@ -331,17 +335,18 @@ type Cache = {
   edgeWait: Map<string, Promise<void>>;
   calls: Map<string, Promise<Calls | null>>;
 };
-const newCache = (commit: string): Cache => ({ commit, syms: new Map(), parsed: new Map(), symWait: new Map(), edges: new Map(), edgeWait: new Map(), calls: new Map() });
+/** What a file's look needs to tell an unparsed file from one with no functions. */
+type Read = Pick<Cache, "parsed" | "langs">;
+const newCache = (commit: string): Cache => ({ commit, langs: [], syms: new Map(), parsed: new Map(), symWait: new Map(), edges: new Map(), edgeWait: new Map(), calls: new Map() });
 
-/** A file the lake has read but no parser has seen: it can have no functions on this server yet. */
-/** Whether the board has code files, every one read and none parsed: then it can show no functions at all. */
-function noneParsed(items: readonly BoardItem[], parsed: ReadonlyMap<string, string | null>): boolean {
-  const paths = items.map((i) => refOf(i.id)).flatMap((r) => (r.kind === "file" && isCode(r.path) ? [r.path] : []));
-  return paths.length > 0 && paths.every((path) => unparsed(parsed, path));
+/** The board's code files when every one is read and none parsed (then it can show no functions at all), else null. */
+function noneParsed(items: readonly BoardItem[], cache: Cache): string[] | null {
+  const paths = items.map((i) => refOf(i.id)).flatMap((r) => (r.kind === "file" && isCode(r.path, cache.langs) ? [r.path] : []));
+  return paths.length > 0 && paths.every((path) => unparsed(cache, path)) ? paths : null;
 }
 
-/** A code file the lake has no parse of: the server has not parsed it, so it shows no functions yet. */
-const unparsed = (parsed: ReadonlyMap<string, string | null>, path: string) => isCode(path) && parsed.has(path) && parsed.get(path) === null;
+/** A code file the lake has read but no parser has seen: the server has not parsed it, so it shows no functions yet. */
+const unparsed = (cache: Read, path: string) => isCode(path, cache.langs) && cache.parsed.has(path) && cache.parsed.get(path) === null;
 
 function loadBoard(repo: string): Board {
   try {
@@ -400,6 +405,9 @@ function CodeBoard({ here }: { here: At }) {
   const [ver, setVer] = useState(0);
   const cache = useRef<Cache>(newCache(commit));
   if (cache.current.commit !== commit) cache.current = newCache(commit);
+  // The languages this gateway parses: a code file in one of them with no parse is waiting for its turn.
+  const info = useLoad(getInfo, "info");
+  cache.current.langs = info.data?.parsed_languages ?? [];
   /** What the next settled render shows: these cards, everything, or a saved view. */
   const fitNext = useRef<string[] | true | View | null>(st0?.view ?? true);
   const [fitTick, setFitTick] = useState(0);
@@ -851,7 +859,7 @@ function CodeBoard({ here }: { here: At }) {
     const all: GraphEdge[] = [];
     for (const es of c.edges.values()) all.push(...es);
     const links = rollUp(all, drawn);
-    const looks = new Map(vis.items.map((i) => [i.id, lookOf(i, c.syms, mod ?? "", c.parsed)]));
+    const looks = new Map(vis.items.map((i) => [i.id, lookOf(i, c.syms, mod ?? "", c)]));
     const placed = layoutBoard(vis.items, vis.frameOf, links, (id) => sizeOf(looks.get(id)!), board.direction);
     const inside = new Map<string, number>();
     for (const i of board.items) for (let p = parentId(i.id); p; p = parentId(p)) inside.set(p, (inside.get(p) ?? 0) + 1);
@@ -1049,6 +1057,7 @@ function CodeBoard({ here }: { here: At }) {
 
   const selItem = sel ? board.items.find((i) => i.id === sel) : undefined;
   const onBoard = useMemo(() => new Set(board.items.map((i) => i.id)), [board.items]);
+  const none = noneParsed(board.items, cache.current);
 
   return (
     <ActsContext.Provider value={acts}>
@@ -1207,9 +1216,9 @@ function CodeBoard({ here }: { here: At }) {
           <Legend />
         </div>
 
-        {busy === 0 && noneParsed(board.items, cache.current.parsed) ? (
+        {busy === 0 && none ? (
           <div className={cn(GLASS, "text-muted-foreground pointer-events-none absolute top-3 right-3 max-w-xs rounded-lg border px-2.5 py-1.5 text-[11.5px]")} data-noparse-board>
-            No file on the board is parsed on this server yet, so there are no functions or calls to show.
+            {noParseText(none, cache.current.langs, true)}
           </div>
         ) : null}
         {busy > 0 ? (
@@ -1869,7 +1878,7 @@ const KEY_HINT = "text-muted-foreground font-mono text-[10.5px]";
 
 function HelperCard(p: HelperProps) {
   const { item, here, cache, mod } = p;
-  const look = lookOf(item, cache.syms, mod ?? "", cache.parsed);
+  const look = lookOf(item, cache.syms, mod ?? "", cache);
   const r = refOf(item.id);
   const sym = r.kind === "symbol" ? cache.syms.get(r.path)?.find((s) => s.qual === r.qual) : undefined;
   const calls = useCalls(item.id, p.loadCalls, mod);
@@ -1890,7 +1899,7 @@ function HelperCard(p: HelperProps) {
   // A file's dig puts its functions and types on the board: none read means nothing to open to.
   const fileSyms = r.kind === "file" ? cache.syms.get(r.path) : undefined;
   const fileN = fileSyms ? pickSymbols(fileSyms, Infinity).length : null;
-  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache.parsed, r.path);
+  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache, r.path);
   const icon = cn(TOOL, "size-6");
   return (
     <div role="dialog" aria-label={`${look.label}: what to do with it`} className={cn(GLASS, "rounded-xl border text-[12.5px] shadow-lg", `cv-${look.tone}`)}>
@@ -1950,7 +1959,7 @@ function HelperCard(p: HelperProps) {
       ) : null}
       {noParse ? (
         <p className="text-muted-foreground px-2.5 pb-1.5 text-[11.5px]" data-noparse>
-          Not parsed on this server, so no functions yet.
+          {noParseText([r.path], cache.langs)}
         </p>
       ) : null}
 
@@ -2070,12 +2079,12 @@ type InspectorProps = {
 
 function Inspector(p: InspectorProps) {
   const { item, cache, mod, onBoard } = p;
-  const look = lookOf(item, cache.syms, mod ?? "", cache.parsed);
+  const look = lookOf(item, cache.syms, mod ?? "", cache);
   const r = refOf(item.id);
   const holds = [...onBoard].some((id) => isUnder(id, item.id));
   const fileSyms = r.kind === "file" ? cache.syms.get(r.path) : undefined;
   const fileN = fileSyms ? pickSymbols(fileSyms, Infinity).length : null;
-  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache.parsed, r.path);
+  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache, r.path);
   const digLabel =
     r.kind === "package" ? "Open to its folders and files" : r.kind === "file" ? (fileN === 0 ? null : "Open to its functions") : r.kind === "symbol" ? "Show callers and calls" : null;
   return (
@@ -2101,7 +2110,7 @@ function Inspector(p: InspectorProps) {
       </div>
       {noParse ? (
         <p className="text-muted-foreground border-b px-4 py-2.5" data-noparse>
-          Not parsed on this server, so no functions yet.
+          {noParseText([r.path], cache.langs)}
         </p>
       ) : null}
       {digLabel || holds || item.folded ? (

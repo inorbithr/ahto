@@ -26,7 +26,7 @@ import {
 } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { Columns, Epss, HBars, LEVEL_COLOR, Meter, SevBadge, SeverityBar, SeverityLegend, pctText, type HBar } from "./security-charts.tsx";
-import { dayText } from "./workbench.tsx";
+import { dayText } from "../format.ts";
 
 // ── The address ─────────────────────────────────────────────────────────────────────────────────────────
 
