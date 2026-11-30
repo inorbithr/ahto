@@ -135,3 +135,30 @@ Chunk 1 is done when all of these hold:
     - Against a gateway with identity on (127.0.0.1:8090), in headless Chrome with a virtual authenticator, 17 of 17 checks pass, among them: the code signs in once and leaves the address, a passkey is added and signs in, revoke, sign out, and a 401 brings sign-in back.
     - Against a gateway with identity off, in the production build: one session request (404) and nothing else from identity; no sign-in page and no menu. In `vite` dev the request runs twice, because of React's StrictMode.
   - **Not on the page:** sign-in with a signed challenge (a device key). The CLI does that.
+- 2026-11-30: the top bar's right end is one menu.
+  - **Found:** at the right of the top bar sat, one by one: Reload with its word, a lake "updated" chip, an "UP" chip, the bell, the account or "Sign-in is off" chip, Docs and Help. Seven controls of different shapes, too many to read at a glance.
+  - **Built:**
+    - `ui/app/src/top-menu.tsx`: one button at the right end, in both modes. It shows the person's avatar when signed in, else a menu icon. It carries a dot for the gateway (green up, red down), an amber count of what waits on the person, and a short amber ring when the lake moves, so nothing is lost by folding the rest in. A screen reader hears the same in the button's label and in a live region.
+    - The panel holds, in order: the gateway's state (and when the lake was last updated), what waits on you, the account (or "Sign-in is off", which opens how to turn it on), then Docs and Help. The account and sign-in views open inside the panel with a Back row. Escape, a press outside, or following a link closes it; Escape gives the focus back to the button.
+    - Only a gateway that is down shows outside the menu: a small "down" chip beside the button.
+    - Reload is the icon alone. The old pieces were folded in, not kept beside: `LakeLive` became `useLakeMoved` (`views/code.tsx`), the bell's list is `NeedsList` (`notifications.tsx`), and the account menu's panels are `AccountPanel` and `SignInOffPanel` (`views/signin.tsx`). `GatewayStatus`, `NotifyBell` and `SessionChip` are gone. The rows use `MENU_ITEM` from `parts.tsx`, shared with the repository menu.
+  - **Verified (2026-11-30):** headless Chrome, no console errors in any case.
+    - Identity off, private gateway, light and dark, 1440 and 390 px: one button and none of the old chips; the panel shows the gateway up, "Nothing waits on you", "Sign-in is off", Docs and Help; it sits inside the window, with no sideways scroll. "Sign-in is off" opens how to turn it on, and Back returns. Escape closes and gives focus back; a press outside closes; Docs goes to `/docs` and Help to About, each closing the menu and marked as the current page.
+    - A public gateway (`GetInfo.public` patched to true): no "Sign-in is off" row.
+    - A gateway that does not answer (health patched to 502): the "down" chip shows, the button's label says "gateway down", and the panel says "Gateway down" and lists it under what waits on you. No sideways scroll at 390 px.
+    - Identity on (127.0.0.1:8090), signed in with a one-time code: the button reads "Menu for" the person; the person's row opens the account view with sessions, add a passkey and sign out, in light and dark and at 390 px.
+    - `npx tsc` clean; `npm test` 379 of 379.
+  - **Changed the same day:** Reload is gone, the bell is back beside the menu, and the menu is shorter.
+    - **Asked:** remove Reload everywhere, put the notifications bell in its place, take "Waiting on you" out of the menu, and stop the gateway row from taking room with "It answers on /api.".
+    - **Found:** Reload had little left to do. The lake reads itself again when it moves (`useLakeMoved` calls `refreshSource`), and the Debugger's targets, traces, logs and crashes are read again every 15 seconds (`EVERY` in `views/debugger.tsx`). It was wired through `useReload`, `useCodeReload` and an `ActionsSlot` context into eleven calls on seven pages.
+    - **Built:**
+      - Reload is removed: the button and `useReload` (`pages.tsx`), `useCodeReload` (`views/code.tsx`), the `ActionsSlot` context and its providers (`app.tsx`), each page's call (home, lake, code, file, history, functions, the Debugger) and the unused `headerButton` style (`parts.tsx`).
+      - `NotifyBell` (`notifications.tsx`) is back at the top right, left of the menu: a bell with an amber count, and a "Waiting on you" panel that lists `NeedsList`. Escape closes it and gives the focus back; a press outside or a page change closes it. A gateway that does not answer is one of the needs, so the bell counts it.
+      - The menu holds no "Waiting on you" and no count. Its gateway section is one row: the dot, "Gateway up" (or down, or checking), and at the right "Lake updated HH:MM" when the lake has moved. Only a gateway that is down adds its error underneath. The "down" chip beside the button is gone: the menu's red dot, its label and the bell's count say it.
+    - **Verified (2026-11-30):** headless Chrome against the running gateways, no console errors.
+      - Identity off, private gateway, light and dark, 1440 and 390 px: no Reload in the header; the bell opens "Waiting on you", stays inside the window, and Escape closes it and focuses the bell; the menu reads "Gateway up · Sign-in is off · Docs · Help" with no "Waiting" and no "/api". The menu's earlier checks (sign-in view and Back, Escape, a press outside, Docs, Help) still pass.
+      - No Reload on the lake, code, functions and the Debugger pages; each has the bell and the menu.
+      - A public gateway: the menu reads "Gateway up · Docs · Help".
+      - The gateway not answering: the menu's label says "gateway down" and its panel "Gateway down" with the error; the bell reads "1 waiting on you" and lists "The gateway is not answering"; no chip; no sideways scroll at 390 px.
+      - Identity on, signed in with a one-time code: "Menu for" the person, and the account view, in light and dark and at 390 px.
+      - `npx tsc` clean; `npm test` 379 of 379; `vite build` with no repository, `pages.dev` or personal address in `dist`.

@@ -1,41 +1,12 @@
 package task
 
 import (
-	"crypto/rand"
 	"fmt"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
-
-// crockford is the alphabet of a ULID.
-const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-
-// newID is a ULID: 48 bits of milliseconds and 80 random bits, 26 characters that
-// sort by the time they were made.
-func newID(now time.Time) string {
-	var b [16]byte
-	ms := uint64(now.UnixMilli())
-	for i := 5; i >= 0; i-- {
-		b[i] = byte(ms)
-		ms >>= 8
-	}
-	_, _ = rand.Read(b[6:])
-	// 128 bits as 26 base-32 digits, the first carrying 3 bits.
-	var out [26]byte
-	var hi, lo uint64
-	for i := range 8 {
-		hi = hi<<8 | uint64(b[i])
-		lo = lo<<8 | uint64(b[8+i])
-	}
-	for i := 25; i >= 0; i-- {
-		out[i] = crockford[lo&31]
-		lo = lo>>5 | hi<<59
-		hi >>= 5
-	}
-	return string(out[:])
-}
 
 // clock is a hybrid logical clock: wall milliseconds and a counter for the writes in
 // one millisecond, written so that the text sorts as the clock does. It never runs

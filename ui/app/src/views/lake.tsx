@@ -124,7 +124,7 @@ import {
   subscribeSource,
 } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
-import { useCodeReload, useSourceLoad } from "./code.tsx";
+import { useSourceLoad } from "./code.tsx";
 import {
   Kv,
   LakeDot,
@@ -1225,7 +1225,6 @@ export const REPO_PAGE = 50;
  *  inspector for the one picked. */
 export function LakeRepos() {
   const canAdd = useAllowed(RPC.addRepository);
-  useCodeReload();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("last");
   const [picked, setPicked] = useState<string | null>(null);

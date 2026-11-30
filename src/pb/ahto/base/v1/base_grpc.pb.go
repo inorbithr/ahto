@@ -44,8 +44,9 @@ type BaseServiceClient interface {
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(ctx context.Context, in *ListServicesRequest, opts ...grpc.CallOption) (*ListServicesResponse, error)
-	// Says whether a newer ahto is published: the latest commit of the default branch on
-	// GitHub against the commit the running build was made from. It asks GitHub at most once
+	// Says whether a newer ahto is published. A release build (v0.1.2) is compared with the
+	// newest GitHub release, a build from source with the latest commit of the default branch
+	// on GitHub against the commit it was made from. It asks GitHub at most once
 	// an hour and answers from that until then. Without network, or while the repository is
 	// not public, it answers the error, not a failure. A gateway in public mode refuses it
 	// (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.
@@ -160,8 +161,9 @@ type BaseServiceServer interface {
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(context.Context, *ListServicesRequest) (*ListServicesResponse, error)
-	// Says whether a newer ahto is published: the latest commit of the default branch on
-	// GitHub against the commit the running build was made from. It asks GitHub at most once
+	// Says whether a newer ahto is published. A release build (v0.1.2) is compared with the
+	// newest GitHub release, a build from source with the latest commit of the default branch
+	// on GitHub against the commit it was made from. It asks GitHub at most once
 	// an hour and answers from that until then. Without network, or while the repository is
 	// not public, it answers the error, not a failure. A gateway in public mode refuses it
 	// (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.

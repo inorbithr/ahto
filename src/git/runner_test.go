@@ -50,6 +50,26 @@ func TestEnvDropsGit(t *testing.T) {
 	}
 }
 
+func TestRunEnvAddsForOneCall(t *testing.T) {
+	r, err := NewRunner(Settings{Binary: gittest.FakeGit(t, "env")}, Target{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.RunEnv(t.Context(), "", nil, []string{"GIT_INDEX_FILE=/scratch/index"}, "version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "GIT_INDEX_FILE=/scratch/index\n") {
+		t.Errorf("RunEnv did not pass GIT_INDEX_FILE:\n%s", out)
+	}
+	if out, err = r.Run(t.Context(), "", nil, "version"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "GIT_INDEX_FILE") {
+		t.Errorf("GIT_INDEX_FILE leaked into a later Run:\n%s", out)
+	}
+}
+
 func TestConfigArgs(t *testing.T) {
 	var s Settings
 	s.SetDefaults()

@@ -7,17 +7,15 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { BookOpen, Bug, Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
+import { Bug, Building2, Database, FolderGit2, History, House, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
-import { GatewayStatus, NotifyBell, useNotifications } from "./notifications.tsx";
-import { SessionChip } from "./views/signin.tsx";
-import { ActionsSlot, ShellEnd } from "./pages.tsx";
+import { NotifyBell, useNotifications } from "./notifications.tsx";
+import { ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
-import { go } from "./nav.ts";
-import { LakeLive } from "./views/code.tsx";
+import { TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake, useRepos } from "./views/lake.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { DebuggerPage } from "./views/debugger.tsx";
@@ -98,7 +96,6 @@ const MOVED: Record<string, string> = {
   wide: "#/home",
   full: "#/home",
 };
-const ABOUT = "#/settings?pane=about";
 
 /** Developer mode's switch, top right where Simple mode's pill sits, so the way back is always in the same place. */
 const DevSwitch = ({ on }: { on: boolean }) => (
@@ -132,7 +129,6 @@ const DevPill = () => (
 export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   const route = useRoute();
   const dev = useDevMode();
-  const [actions, setActions] = useState<ReactNode>(null);
   const inDocs = docsPage != null;
   const page = PAGES[route.page] ? route.page : "home";
   useEffect(() => {
@@ -181,57 +177,21 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
   const bodyKey = inDocs ? "docs" : page;
 
-  // Help is Settings › About and system (2026-11-24). The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
-  // had lost them; eye's Frame actions carried only the page's actions and the switch).
+  // The top right, in both modes: the bell (what waits on you), then one menu with the gateway's state, the
+  // lake's "updated", the account, Docs and Help (2026-11-30: one by one they were too many to read). Help is
+  // Settings › About and system. There is no Reload: the lake reads itself again when it moves.
   const helpHere = page === "settings" && params.get("pane") === "about";
-  const help = (
-    <a
-      href={ABOUT}
-      aria-label="Help"
-      title="Help"
-      aria-current={helpHere ? "page" : undefined}
-      className={cn(
-        "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-        helpHere ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      <LifeBuoy />
-    </a>
+  const menu = (
+    <>
+      <NotifyBell />
+      <TopMenu inDocs={inDocs} helpHere={helpHere} />
+    </>
   );
-  // The docs (atlas/prd/0003) live at /docs, outside the hash routes; a plain click opens them without a reload.
-  const docs = (
-    <a
-      href="/docs"
-      aria-label="Docs"
-      title="Docs: guides, reference and the API explorer"
-      aria-current={inDocs ? "page" : undefined}
-      onClick={(e) => {
-        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        go("/docs");
-      }}
-      className={cn(
-        "focus-visible:ring-ring/50 relative grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-        inDocs
-          ? "bg-muted text-foreground [&>svg]:text-[var(--brand-amber)]"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      <BookOpen />
-    </a>
-  );
-  const status = <GatewayStatus />;
 
   // The controls at the end of the top bar, the same at a repository and at the lake.
   const end = (
     <>
-      {actions}
-      <LakeLive />
-      {status}
-      <NotifyBell />
-      <SessionChip />
-      {docs}
-      {help}
+      {menu}
       {SIMPLE_MODE ? <DevSwitch on /> : null}
     </>
   );
@@ -240,126 +200,114 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   // own top bar carries these controls, its own icon rail of lenses (owner, 2026-11-23).
   if (codeRoute && codeRoute.view !== "repos")
     return (
-      <ActionsSlot.Provider value={setActions}>
-        <ShellEnd.Provider value={end}>
-          <div key={bodyKey} className="bg-background text-foreground h-dvh">
-            {content}
-          </div>
-        </ShellEnd.Provider>
-      </ActionsSlot.Provider>
+      <ShellEnd.Provider value={end}>
+        <div key={bodyKey} className="bg-background text-foreground h-dvh">
+          {content}
+        </div>
+      </ShellEnd.Provider>
     );
 
   // Developer mode off: Simple, a top bar over the same pages. On: the full app below.
   if (!dev)
     return (
-      <ActionsSlot.Provider value={setActions}>
-        <div className="bg-background text-foreground flex h-dvh flex-col">
-          {/* The Simple top bar: the logo, the pages as one segmented control in the middle, status and help
-              at the right, an amber hairline under. */}
-          <header className="bg-background/75 sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pt-3 pb-2.5 backdrop-blur-xl lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-x-6 lg:px-6 lg:py-2.5">
-            <a
-              href="#/home"
-              aria-label="ahto, home"
-              title="ahto gateway"
-              className="focus-visible:ring-ring/50 -m-1 justify-self-start rounded-lg p-1 outline-none focus-visible:ring-[3px]"
+      <div className="bg-background text-foreground flex h-dvh flex-col">
+        {/* The Simple top bar: the logo, the pages as one segmented control in the middle, status and help
+            at the right, an amber hairline under. */}
+        <header className="bg-background/75 sticky top-0 z-20 flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pt-3 pb-2.5 backdrop-blur-xl lg:grid lg:grid-cols-[1fr_auto_1fr] lg:gap-x-6 lg:px-6 lg:py-2.5">
+          <a
+            href="#/home"
+            aria-label="ahto, home"
+            title="ahto gateway"
+            className="focus-visible:ring-ring/50 -m-1 justify-self-start rounded-lg p-1 outline-none focus-visible:ring-[3px]"
+          >
+            <AhtoLogo />
+          </a>
+          {/* Its own centred row below lg (full width on a phone); the grid's middle column from lg. */}
+          <div className="order-last flex w-full min-w-0 justify-center lg:contents">
+            <nav
+              aria-label="Simple pages"
+              className="bg-muted/50 border-border/70 flex w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl border p-1 shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)] [scrollbar-width:none] sm:w-auto lg:overflow-visible"
             >
-              <AhtoLogo />
-            </a>
-            {/* Its own centred row below lg (full width on a phone); the grid's middle column from lg. */}
-            <div className="order-last flex w-full min-w-0 justify-center lg:contents">
-              <nav
-                aria-label="Simple pages"
-                className="bg-muted/50 border-border/70 flex w-full min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl border p-1 shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)] [scrollbar-width:none] sm:w-auto lg:overflow-visible"
-              >
-                {SIMPLE.map((id) => (
-                  <a
-                    key={id}
-                    href={`#/${id}`}
-                    aria-current={!inDocs && page === id ? "page" : undefined}
+              {SIMPLE.map((id) => (
+                <a
+                  key={id}
+                  href={`#/${id}`}
+                  aria-current={!inDocs && page === id ? "page" : undefined}
+                  className={cn(
+                    "focus-visible:ring-ring/50 relative flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-medium sm:px-3 sm:text-[13.5px] whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-[3px] sm:flex-none",
+                    !inDocs && page === id
+                      ? "bg-background text-foreground ring-border/60 shadow-xs ring-1"
+                      : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
+                  )}
+                >
+                  <span
+                    aria-hidden
                     className={cn(
-                      "focus-visible:ring-ring/50 relative flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-medium sm:px-3 sm:text-[13.5px] whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-[3px] sm:flex-none",
-                      !inDocs && page === id
-                        ? "bg-background text-foreground ring-border/60 shadow-xs ring-1"
-                        : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
+                      "contents max-lg:[&>svg]:hidden [&>svg]:size-[15px]",
+                      !inDocs && page === id ? "[&>svg]:text-[var(--brand-amber)]" : "[&>svg]:opacity-70",
                     )}
                   >
+                    {PAGES[id].icon}
+                  </span>
+                  {PAGES[id].title}
+                  {navMark[id]?.badge ? (
+                    <span
+                      title={navMark[id].title}
+                      className="min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black"
+                    >
+                      {navMark[id].badge}
+                    </span>
+                  ) : null}
+                  {!inDocs && page === id ? (
                     <span
                       aria-hidden
-                      className={cn(
-                        "contents max-lg:[&>svg]:hidden [&>svg]:size-[15px]",
-                        !inDocs && page === id ? "[&>svg]:text-[var(--brand-amber)]" : "[&>svg]:opacity-70",
-                      )}
-                    >
-                      {PAGES[id].icon}
-                    </span>
-                    {PAGES[id].title}
-                    {navMark[id]?.badge ? (
-                      <span
-                        title={navMark[id].title}
-                        className="min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black"
-                      >
-                        {navMark[id].badge}
-                      </span>
-                    ) : null}
-                    {!inDocs && page === id ? (
-                      <span
-                        aria-hidden
-                        className="absolute inset-x-4 -bottom-px h-px rounded-full bg-[var(--brand-amber)] shadow-[0_0_6px_var(--brand-amber)]"
-                      />
-                    ) : null}
-                  </a>
-                ))}
-              </nav>
-            </div>
-            <div className="ml-auto flex items-center gap-1.5 justify-self-end sm:gap-2">
-              {actions}
-              <LakeLive />
-              {status}
-              <NotifyBell />
-              <SessionChip />
-              {docs}
-              {help}
-              <DevPill />
-            </div>
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-px"
-              style={{
-                background:
-                  "linear-gradient(90deg, transparent, var(--border) 18%, color-mix(in oklab, var(--brand-amber) 60%, transparent) 50%, var(--border) 82%, transparent)",
-              }}
-            />
-          </header>
-          {inDocs || SIMPLE.includes(page) ? null : (
-            <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px] sm:px-6">
-              {PAGES[page].title} is a Developer page.{" "}
-              <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
-                Turn on Developer mode
-              </button>{" "}
-              for every page, with the repositories beside them.
-            </p>
-          )}
-          <main key={bodyKey} className={cn("min-h-0 flex-1", inDocs ? "overflow-hidden" : "overflow-y-auto")}>
-            {body}
-          </main>
-        </div>
-      </ActionsSlot.Provider>
+                      className="absolute inset-x-4 -bottom-px h-px rounded-full bg-[var(--brand-amber)] shadow-[0_0_6px_var(--brand-amber)]"
+                    />
+                  ) : null}
+                </a>
+              ))}
+            </nav>
+          </div>
+          <div className="ml-auto flex items-center gap-1.5 justify-self-end sm:gap-2">
+            {menu}
+            <DevPill />
+          </div>
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-px"
+            style={{
+              background:
+                "linear-gradient(90deg, transparent, var(--border) 18%, color-mix(in oklab, var(--brand-amber) 60%, transparent) 50%, var(--border) 82%, transparent)",
+            }}
+          />
+        </header>
+        {inDocs || SIMPLE.includes(page) ? null : (
+          <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px] sm:px-6">
+            {PAGES[page].title} is a Developer page.{" "}
+            <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
+              Turn on Developer mode
+            </button>{" "}
+            for every page, with the repositories beside them.
+          </p>
+        )}
+        <main key={bodyKey} className={cn("min-h-0 flex-1", inDocs ? "overflow-hidden" : "overflow-y-auto")}>
+          {body}
+        </main>
+      </div>
     );
 
   // Every other page in the workbench's window, at the lake level (views/lake.tsx; design d-Main).
   return (
-    <ActionsSlot.Provider value={setActions}>
-      <ShellEnd.Provider value={end}>
-        <LakeShell
-          rail={NAV.map(railItem)}
-          foot={FOOT.map(railItem)}
-          mainClass={fit === "full" ? "overflow-hidden" : "overflow-auto"}
-        >
-          <div key={bodyKey} className={cn(fit === "full" && "h-full")}>
-            {body}
-          </div>
-        </LakeShell>
-      </ShellEnd.Provider>
-    </ActionsSlot.Provider>
+    <ShellEnd.Provider value={end}>
+      <LakeShell
+        rail={NAV.map(railItem)}
+        foot={FOOT.map(railItem)}
+        mainClass={fit === "full" ? "overflow-hidden" : "overflow-auto"}
+      >
+        <div key={bodyKey} className={cn(fit === "full" && "h-full")}>
+          {body}
+        </div>
+      </LakeShell>
+    </ShellEnd.Provider>
   );
 }

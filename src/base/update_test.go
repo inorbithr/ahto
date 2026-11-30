@@ -117,3 +117,25 @@ func TestCheckUpdateCache(t *testing.T) {
 		t.Fatalf("an error is kept 5 minutes: GitHub asked %d times, want 2", downHits.Load())
 	}
 }
+
+// A release build is compared with the newest release and is told to run ahto upgrade.
+func TestCheckUpdateRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/releases/latest" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"v0.1.2","published_at":"2026-11-30T12:00:00Z","assets":[]}`))
+	}))
+	defer srv.Close()
+	for version, available := range map[string]bool{"v0.1.1": true, "v0.1.2": false, "v0.2.0": false} {
+		s := &Service{Version: version, UpdateAPI: srv.URL}
+		out, err := s.CheckUpdate(t.Context(), &basev1.CheckUpdateRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.GetLatest() != "v0.1.2" || out.GetLatestTime() != "2026-11-30T12:00:00Z" || out.GetInstall() != "ahto upgrade" ||
+			!out.GetKnown() || out.GetUpdateAvailable() != available || out.GetError() != "" {
+			t.Errorf("%s: %v", version, out)
+		}
+	}
+}

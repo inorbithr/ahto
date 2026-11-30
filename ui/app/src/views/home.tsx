@@ -12,8 +12,6 @@ import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake
 import { Avatar, EYEBROW, Note, PersonName, Seg } from "../parts.tsx";
 import { RPC } from "../api.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { refreshSource } from "../source.ts";
-import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
 import { homeRepos, usePins } from "../pins.ts";
 import { BTN, BTN_PRI, CARD, CHIP, LakeLoading, LENS_TILES, RepoCard, openAdd, plural, useLake } from "./lake.tsx";
@@ -26,7 +24,6 @@ const EXAMPLE = "https://github.com/golang/example.git";
 
 export function HomePage() {
   const lake = useLake();
-  useReload(refreshSource, "Read the lake again");
   if (lake.error) return <Note>The lake did not answer: {lake.error}</Note>;
   if (!lake.data) return <LakeLoading />;
   return lake.data.length ? <Filled repos={lake.data} /> : <Welcome />;

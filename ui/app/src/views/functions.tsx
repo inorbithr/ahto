@@ -44,7 +44,7 @@ import {
   type FunctionRun,
   type Param as FnParam,
 } from "../functions.ts";
-import { useNow, useReload } from "../pages.tsx";
+import { useNow } from "../pages.tsx";
 import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
@@ -117,7 +117,6 @@ let lastAdded: { name: string; replaced: boolean; at: number } | null = null;
 
 function FunctionList() {
   const fns = useLoad(listFunctions, "functions");
-  useReload(fns.reload);
   const [picked, setPicked] = useState<string | null>(null);
   const [cat, setCat] = useState("");
   const all = useMemo(() => [...(fns.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [fns.data]);
@@ -547,10 +546,6 @@ function FunctionDetail({ name }: { name: string }) {
   );
   // WatchRuns: a run shows as it ends; a gateway without the watch is read every 5 s instead.
   const runs = useWatch(() => connectRuns(name), foldRuns, (s) => listRuns(name, s), `runs\u0000${name}`, 5000);
-  useReload(() => {
-    fn.reload();
-    runs.reload();
-  });
   const [open, setOpen] = useState<string | null>(null);
   const f = fn.data?.f;
   const back = (

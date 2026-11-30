@@ -1,19 +1,10 @@
-// The frame's actions slot and a ticking clock. Copied from eye (ui/app/src/pages.tsx, 2026-11-23);
-// the rest of that file is eye's own pages and was left out. `useReload` is ahto's: the one Reload
-// button for every page (Home, Services and the code pages had their own until 2026-11-23).
-import { RefreshCw } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
-import { headerButton } from "./parts.tsx";
+// The top bar's right end for a page that draws its own top bar, and a ticking clock. Copied from eye
+// (ui/app/src/pages.tsx, 2026-11-23); the rest of that file is eye's own pages and was left out. The
+// Reload button that lived here was removed on 2026-11-30: the lake reads itself again when it moves,
+// and the Debugger's lists are read again every 15 seconds.
+import { createContext, type ReactNode, useEffect, useState } from "react";
 
-/** Pages put their header buttons in the frame through this. */
-export const ActionsSlot = createContext<(n: ReactNode) => void>(() => {});
-export function useActions(node: ReactNode, deps: unknown[]) {
-  const set = useContext(ActionsSlot);
-  useEffect(() => set(node), deps);
-  useEffect(() => () => set(null), [set]);
-}
-
-/** The app's top-right controls (actions, Live, the gateway, the bell, Help), for a page that draws its own
+/** The app's top-right controls (the bell and the menu), for a page that draws its own
  *  top bar instead of the Frame's: the workbench at a repository (design artifact, project/*.dc.html). */
 export const ShellEnd = createContext<ReactNode>(null);
 
@@ -27,19 +18,4 @@ export function useNow(everyMs = 30_000) {
     return () => clearInterval(t);
   }, [everyMs]);
   return now;
-}
-
-/** Reload in the frame's actions: `reload` runs on a click. It is kept in a ref, so a new function each
- *  render (useLoad's reload is one) does not put the button in again. */
-export function useReload(reload: () => void, title = "Read again") {
-  const again = useRef(reload);
-  again.current = reload;
-  useActions(
-    <button type="button" className={headerButton} onClick={() => again.current()} title={title}>
-      <RefreshCw />
-      {/* On a phone the icon alone, so the top bar fits 390 px; a screen reader still hears the word. */}
-      <span className="max-sm:sr-only">Reload</span>
-    </button>,
-    [title],
-  );
 }

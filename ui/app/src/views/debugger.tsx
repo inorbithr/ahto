@@ -37,7 +37,7 @@ import {
 } from "../debug.ts";
 import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
-import { useNow, useReload } from "../pages.tsx";
+import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { CopyButton, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, useDebounced, useHashQuery } from "../parts.tsx";
 import { CARD, FIELD_LG, plural } from "./lake.tsx";
@@ -155,7 +155,6 @@ function Lists() {
   const { params, set } = useHashQuery();
   const tab = (TABS as string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "overview";
   const t = useLoad((s) => listTargets(s), "debug:targets", EVERY);
-  useReload(t.reload);
   const ts = t.data?.targets ?? [];
   const keep = (k: string) => (params.get(k) ? { [k]: params.get(k) as string } : {});
   const tabs = TABS.map((k) => ({
@@ -587,7 +586,6 @@ function TraceView({ id }: { id: string }) {
   const now = useNow();
   const { params, set } = useHashQuery();
   const r = useLoad((s) => getTrace(id, s), `debug:trace:${id}`);
-  useReload(r.reload);
   const bars = useMemo(() => waterfall(r.data?.spans ?? []), [r.data]);
   const pick = params.get("span") ?? "";
   const picked = bars.find((b) => b.span.span_id === pick)?.span;
@@ -750,7 +748,6 @@ function SpanPanel({ span, t0, logs, onClose }: { span: Span; t0: number; logs: 
 function CrashView({ id }: { id: string }) {
   const now = useNow();
   const r = useLoad((s) => getCrash(id, s), `debug:crash:${id}`);
-  useReload(r.reload);
   const c = r.data;
   const s = c?.summary;
   return (

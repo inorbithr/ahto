@@ -193,7 +193,9 @@ func TestMembers(t *testing.T) {
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "b fetches the log", func() bool { return nb.Log().Len() == l.Len() })
+	if n := nb.Log().Len(); n != l.Len() { // Start returns once the log is traded
+		t.Fatalf("b holds %d entries when Start returns, want %d", n, l.Len())
+	}
 	if nb.Log().Fingerprint() != l.Fingerprint() {
 		t.Errorf("fingerprint %s, want %s", nb.Log().Fingerprint(), l.Fingerprint())
 	}
@@ -211,7 +213,9 @@ func TestMembers(t *testing.T) {
 	if err := nc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "c fetches the log", func() bool { return nc.Log().Len() == l.Len() })
+	if n := nc.Log().Len(); n != l.Len() { // Start returns once the log is traded
+		t.Fatalf("c holds %d entries when Start returns, want %d", n, l.Len())
+	}
 
 	// D is no member, E's membership ran out: A refuses both.
 	for _, s := range []Settings{sd, se} {
