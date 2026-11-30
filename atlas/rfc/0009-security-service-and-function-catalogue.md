@@ -643,3 +643,34 @@ failed before the change (the wasm Call answered).
 
 Deploy: the demo's config file still holds `function.Call` until
 `scripts/demo-server.sh` runs again or the line is removed there, and the new binary is in.
+
+## The `releases` built-in (2026-11-30)
+
+Asked (ahto.dev, 2026-11-30): the site's release panel asks the demo for the newest release
+of ahto with 9 lines of SQL over `repositories`, `crawl_runs`, `refs` and `commits`, and
+shows that SQL as its "how we know". A function would be one call that any client can
+make and the page can show.
+
+Found: no built-in answers tags or releases. The tag SQL in the lake is `tagRootsQuery`
+(`src/query/derive.go`), which reads every tag of the last snapshot for its root tree, and
+`Repo.Ref` (`src/query/browse.go`), which resolves one name. Neither sorts versions.
+
+Decided and built:
+- `releases` (History) answers the tags of the repository's last snapshot named `prefix`
+  (default `v`) then `MAJOR.MINOR.PATCH`, newest version first. Versions are compared as
+  numbers, so `v0.10.0` is newer than `v0.9.9`. Pre-release tags (`v1.0.0-rc.1`) and
+  shorter versions (`v1.0`) are left out. Its columns are `release`, `commit` (peeled for an
+  annotated tag) and `committer_ts` (Unix seconds, as the other built-ins give times).
+  `limit` defaults to 20. `prefix=go` reads Go's `go1.21.0` tags, and an empty prefix reads
+  bare `1.2.3` tags.
+- It is not `Pure`: a new tag on the same head changes the answer, and the cache keys on
+  the commit. It reads the last snapshot whatever commit the call names, as
+  `security_fix_commits` reads the whole repository.
+- The newest release is `ahto function call releases limit=1`, or `FunctionService.Call`
+  with `{"name": "releases", "repository": "<id>", "args": {"limit": "1"}}`. A public
+  gateway runs it, as every built-in.
+
+Proof: `TestReleases` (`src/source/releases_test.go`) tags a repository with `v0.9.9`,
+an annotated `v0.10.0`, `v1.0`, `v0.10.0-rc.1`, `go1.2.3` and `1.0.0`, and checks the
+answer against `git rev-parse` and `git log --format=%ct`: `v0.10.0` then `v0.9.9`, the
+annotated tag peeled, `limit=1`, `prefix=go` and an empty prefix.
