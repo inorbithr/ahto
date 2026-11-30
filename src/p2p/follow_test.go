@@ -68,6 +68,11 @@ func TestFollowRevokeCloses(t *testing.T) {
 	if connected(a, b) {
 		t.Fatal("a revoked peer stayed connected")
 	}
+	// The revoked side sees the close a moment later. Until it does, its Connect reuses the
+	// dying connection and returns nil, so wait for it before the redial.
+	for connected(nb, a.ID()) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err := nb.Start(t.Context()); err == nil {
 		t.Error("a revoked peer got back in")
 	}
