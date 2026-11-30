@@ -3,8 +3,11 @@ package atomicfile
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -40,4 +43,97 @@ func TestWrite(t *testing.T) {
 	if err := Write(filepath.Join(dir, "no", "f"), nil); err == nil {
 		t.Error("a write into a missing folder did not fail")
 	}
+}
+
+// WriteOnce writes a new name, refuses one already there and leaves no temporary file.
+func TestWriteOnce(t *testing.T) {
+	root := openRoot(t)
+	if err := WriteOnce(root, "lock", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteOnce(root, "lock", []byte("b")); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second: %v", err)
+	}
+	if b, err := root.ReadFile("lock"); err != nil || string(b) != "a" {
+		t.Fatalf("lock %q: %v", b, err)
+	}
+	if names, _ := fs.Glob(root.FS(), "*"); len(names) != 1 {
+		t.Fatalf("files %v", names)
+	}
+}
+
+// A File in a subfolder is hidden while it is written, appears only at Commit, and
+// Abort leaves nothing behind; a second finish is refused.
+func TestFile(t *testing.T) {
+	root := openRoot(t)
+	if err := root.Mkdir("d", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Create(root, "d/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("one"); err != nil {
+		t.Fatal(err)
+	}
+	names, _ := fs.Glob(root.FS(), "d/*")
+	if len(names) != 1 || !strings.HasPrefix(names[0], "d/.x.") || !strings.HasSuffix(names[0], ".tmp") {
+		t.Fatalf("while writing: %v", names)
+	}
+	if _, err := root.Stat("d/x"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("name before Commit: %v", err)
+	}
+	if err := f.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Commit(); err == nil {
+		t.Error("a second Commit did not fail")
+	}
+	if err := f.Abort(); err != nil {
+		t.Errorf("Abort after Commit: %v", err)
+	}
+	if b, _ := root.ReadFile("d/x"); string(b) != "one" {
+		t.Errorf("d/x = %q", b)
+	}
+
+	g, err := Create(root, "d/y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Abort(); err != nil {
+		t.Fatal(err)
+	}
+	if names, _ := fs.Glob(root.FS(), "d/*"); len(names) != 1 || names[0] != "d/x" {
+		t.Errorf("after Abort: %v", names)
+	}
+}
+
+// Two writers of one name never share a temporary file: both commit and one wins whole.
+func TestWriteInConcurrent(t *testing.T) {
+	root := openRoot(t)
+	var wg sync.WaitGroup
+	for _, s := range []string{"aaaa", "bbbb"} {
+		wg.Go(func() {
+			if err := WriteIn(root, "f", []byte(s)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if b, _ := root.ReadFile("f"); string(b) != "aaaa" && string(b) != "bbbb" {
+		t.Errorf("f = %q", b)
+	}
+	if names, _ := fs.Glob(root.FS(), "*"); len(names) != 1 {
+		t.Errorf("files %v", names)
+	}
+}
+
+func openRoot(t *testing.T) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }

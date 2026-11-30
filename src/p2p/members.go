@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -462,17 +462,11 @@ func (l *Log) Save(path string) error {
 	return writeFile(path, buf.Bytes())
 }
 
-// writeFile writes b to path through adapters.AtomicFile, so a reader never sees half of
+// writeFile writes b to path through atomicfile, so a reader never sees half of
 // it and the file and its rename survive a power loss.
 func writeFile(path string, b []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	return adapters.WriteAtomic(root, filepath.Base(path), b)
+	return atomicfile.Write(path, b)
 }

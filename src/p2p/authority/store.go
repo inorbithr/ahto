@@ -1,6 +1,6 @@
 // Package authority runs a network's membership log as a Raft group: the FSM appends
 // committed v2 entries to a p2p.LogV2, and the group's log, keys and snapshots live in
-// small files written through adapters.AtomicFile (RFC 0014, chunk c).
+// small files written through atomicfile.File (RFC 0014, chunk c).
 package authority
 
 import (
@@ -16,7 +16,7 @@ import (
 
 	"github.com/hashicorp/raft"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -92,7 +92,7 @@ func (s *Store) loadLog() error {
 	case len(rest) > 0:
 		err = errors.Join(s.f.Truncate(good), s.f.Sync())
 	case missing:
-		err = adapters.SyncDir(s.root, ".")
+		err = atomicfile.SyncDir(s.root, ".")
 	}
 	if err != nil {
 		_ = s.f.Close()
@@ -250,7 +250,7 @@ func (s *Store) DeleteRange(lo, hi uint64) error {
 		s.rec = appendRecord(s.rec[:0], &s.logs[i])
 		s.buf = p2p.AppendFrame(s.buf, s.rec)
 	}
-	if err := adapters.WriteAtomic(s.root, logFile, s.buf); err != nil {
+	if err := atomicfile.WriteIn(s.root, logFile, s.buf); err != nil {
 		s.err = err
 		return err
 	}
@@ -274,7 +274,7 @@ func (s *Store) Set(key, val []byte) error {
 	for _, k := range slices.Sorted(maps.Keys(next)) {
 		b = p2p.AppendFrame(p2p.AppendFrame(b, []byte(k)), next[k])
 	}
-	if err := adapters.WriteAtomic(s.root, stableFile, b); err != nil {
+	if err := atomicfile.WriteIn(s.root, stableFile, b); err != nil {
 		return err
 	}
 	s.stable = next

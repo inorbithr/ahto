@@ -12,7 +12,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 const (
@@ -137,7 +137,7 @@ func (c *counters) compact() error {
 		b = binary.BigEndian.AppendUint32(b, n)
 		binary.BigEndian.PutUint32(b[at:], crc32.Checksum(b[at+4:], countsCRC))
 	}
-	if err := adapters.WriteAtomic(c.root, countsFile, b); err != nil {
+	if err := atomicfile.WriteIn(c.root, countsFile, b); err != nil {
 		return err
 	}
 	if c.f != nil {
