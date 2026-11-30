@@ -92,13 +92,25 @@ tasks:
 ## Runs
 
 The run table keeps every agent run `ahto serve` starts, with its events
-([agents](agents.md#runs)). Only `ahto serve` opens its file.
+([agents](agents.md#runs)). Only `ahto serve` opens its file. Only an admin can
+read it.
+
+The events hold prompts and tool results, so the table is kept private:
+
+- Secrets in event text and run errors are masked as `[secret]` before they are
+  written. The rules are the secret scan's, plus passwords in URLs.
+- The file and its write-ahead log are created 0600. ahto refuses a folder that
+  others can write to, or one that others can read and that ahto does not own.
+- `runs.path` must not be inside `lake.dir`, where the query engine reads.
+- A run that ended more than `keep` ago is deleted with its events, at start
+  and every hour. Queued and live runs stay.
 
 ```yaml
 runs:
   path: ~/.local/share/ahto/runs/runs.duckdb   # the default is runs/runs.duckdb in ahto's data folder
   lease: 2m                                    # a run is lost when it goes this long unrenewed; at least 3s
   expire_every: 30s                            # how often lapsed leases are marked lost; at least 100ms
+  keep: 720h                                   # how long ended runs stay; at least 1h
 ```
 
 ## Agents and the debugger

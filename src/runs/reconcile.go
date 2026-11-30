@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // Expire marks lost every assigned or running run whose lease ran out at or before
@@ -112,19 +114,47 @@ func (st *Store) ReconcilePeer(ctx context.Context, peer string, alive []string,
 // hands each run it marks lost to lost (nil drops them). It is the reconciler's ticker:
 // the node starts one per open store.
 func (st *Store) ExpireEvery(ctx context.Context, every time.Duration, lost func([]Run, error)) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			runs, err := st.Expire(ctx, st.now())
-			if lost != nil && (len(runs) > 0 || err != nil) && ctx.Err() == nil {
-				lost(runs, err)
-			}
+	tick.Every(ctx, every, func(ctx context.Context) {
+		runs, err := st.Expire(ctx, st.now())
+		if lost != nil && (len(runs) > 0 || err != nil) && ctx.Err() == nil {
+			lost(runs, err)
+		}
+	})
+}
+
+// Prune deletes every finished, failed or lost run that ended before before, with its
+// events, in one transaction, and returns how many runs it deleted. A live or queued
+// run is never pruned, however old.
+func (st *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
+	before = stamp(func() time.Time { return before })
+	const old = `state IN ('finished', 'failed', 'lost') AND ended_at < ?`
+	var n int64
+	err := st.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE `+old+`)`, before); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE `+old, before)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
+}
+
+// PruneEvery runs Prune for the runs that ended more than keep ago, once now and then
+// every interval until ctx ends, and hands each result that deleted something or
+// failed to pruned (nil drops them). It shares the ticker of ExpireEvery.
+func (st *Store) PruneEvery(ctx context.Context, every, keep time.Duration, pruned func(int64, error)) {
+	prune := func(ctx context.Context) {
+		n, err := st.Prune(ctx, st.now().Add(-keep))
+		if pruned != nil && (n > 0 || err != nil) && ctx.Err() == nil {
+			pruned(n, err)
 		}
 	}
+	prune(ctx)
+	tick.Every(ctx, every, prune)
 }
 
 // LoseMissing marks lost, for reason, every assigned or running run of peer that is not

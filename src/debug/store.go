@@ -18,6 +18,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // Store is the debug store of one node. It is safe for concurrent use.
@@ -93,16 +94,7 @@ func (st *Store) Prune(ctx context.Context) (int64, error) {
 
 // PruneEvery prunes the store every interval until ctx ends.
 func (st *Store) PruneEvery(ctx context.Context, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			_, _ = st.Prune(ctx)
-		}
-	}
+	tick.Every(ctx, every, func(ctx context.Context) { _, _ = st.Prune(ctx) })
 }
 
 // build is what a resource says about the build that sent it.

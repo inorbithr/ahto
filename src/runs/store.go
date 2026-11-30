@@ -19,10 +19,10 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/ulid"
-	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/secscan"
 )
@@ -38,18 +38,25 @@ type Settings struct {
 	// ExpireEvery is how often the node marks lost the runs whose lease ran out.
 	// Default DefaultExpireEvery.
 	ExpireEvery time.Duration `yaml:"expire_every"`
+	// Keep is how long a finished, failed or lost run and its events stay in the table
+	// after it ended. The node prunes older ones at start and every hour. Default
+	// DefaultKeep; at least an hour.
+	Keep time.Duration `yaml:"keep"`
 }
 
 // The defaults of Settings.
 const (
 	DefaultLease       = 2 * time.Minute
 	DefaultExpireEvery = 30 * time.Second
+	DefaultKeep        = 30 * 24 * time.Hour
+	// PruneEvery is how often the node prunes runs older than Keep.
+	PruneEvery = time.Hour
 )
 
-// SetDefaults fills the default path, lease and expire interval.
+// SetDefaults fills the default path, lease, expire interval and keep.
 func (s *Settings) SetDefaults() {
 	s.Path = datadir.Join("runs", "runs.duckdb")
-	s.Lease, s.ExpireEvery = DefaultLease, DefaultExpireEvery
+	s.Lease, s.ExpireEvery, s.Keep = DefaultLease, DefaultExpireEvery, DefaultKeep
 }
 
 // Validate reports every problem of the settings.
@@ -63,6 +70,9 @@ func (s Settings) Validate() error {
 	}
 	if s.ExpireEvery < 100*time.Millisecond {
 		errs = append(errs, fmt.Errorf("runs.expire_every %s is under 100ms", s.ExpireEvery))
+	}
+	if s.Keep < time.Hour {
+		errs = append(errs, fmt.Errorf("runs.keep %s is under 1h", s.Keep))
 	}
 	return errors.Join(errs...)
 }

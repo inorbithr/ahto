@@ -207,7 +207,8 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 // `ahto serve` opens it; any other command records no runs, and the run rpcs answer
 // UNAVAILABLE. At start every run of peer that was still assigned or running is marked
 // lost: this process holds none yet, so they died with the last one. A ticker then marks
-// lost every run whose lease ran out, every runs.expire_every. A table that does not open
+// lost every run whose lease ran out, every runs.expire_every, and another deletes the
+// runs that ended more than runs.keep ago, at start and every hour. A table that does not open
 // (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
 // reason, rather than run agents nothing records.
 func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, peer string) func() {
@@ -223,18 +224,24 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	lost, err := st.LoseMissing(ctx, peer, nil, time.Now(), "ahto restarted: the run was not running any more")
 	logLost(lost, err)
 	ictx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost)
-	}()
+	var wg sync.WaitGroup
+	wg.Go(func() { st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost) })
+	wg.Go(func() {
+		st.PruneEvery(ictx, runs.PruneEvery, cfg.Runs.Keep, func(n int64, err error) {
+			if err != nil {
+				log.Warn().Err(err).Msg("the run table did not prune its old runs")
+				return
+			}
+			log.Info().Int64("runs", n).Dur("keep", cfg.Runs.Keep).Msg("pruned old runs")
+		})
+	})
 	ags.SetRuns(agent.Runs{
 		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
 		Log: func(id string, err error) {
 			log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
 		},
 	})
-	return func() { cancel(); <-done; _ = st.Close() }
+	return func() { cancel(); wg.Wait(); _ = st.Close() }
 }
 
 // logLost logs the runs the run table marked lost.
