@@ -75,11 +75,20 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return
 		}
-		g.refreshSoon()
-		if g.opts.Authorize != nil {
-			r = r.WithContext(WithCaller(r.Context(), callerOf(w, r, local)))
+		v := &visit{client: clientOf(r), header: w.Header(), key: r.Header.Get(HeaderIdempotencyKey)}
+		if !g.admitRequest(w, v) {
+			return
 		}
-		next.ServeHTTP(w, r)
+		if _, set := r.Header[HeaderIdempotencyKey]; set && !validKey(v.key) {
+			writeProblem(w, FromError(status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", HeaderIdempotencyKey, MaxIdempotencyKey)))
+			return
+		}
+		g.refreshSoon()
+		ctx := withVisit(r.Context(), v)
+		if g.opts.Authorize != nil {
+			ctx = WithCaller(ctx, callerOf(w, r, local))
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

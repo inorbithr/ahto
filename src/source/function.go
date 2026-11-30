@@ -64,7 +64,8 @@ func (b functionBlobs) ReadBlob(ctx context.Context, oid string) ([]byte, error)
 }
 
 // FunctionSQL serves a function's query import over the lake, read only and with at most
-// query.MaxSelectRows rows, like the SQL workbench.
+// query.MaxSelectRows rows, like the SQL workbench; in public mode it is bounded like a
+// workbench query (admitQuery) until the reader is released.
 func (s *Server) FunctionSQL() ahtoarrow.Querier { return functionSQL{s} }
 
 type functionSQL struct{ s *Server }
@@ -73,16 +74,22 @@ func (q functionSQL) QueryArrow(ctx context.Context, sql string, args ...any) (a
 	if len(args) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "a function's query takes no arguments")
 	}
+	ctx, done, err := q.s.admitQuery(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
 	st, release, err := q.s.acquire(ctx)
 	if err != nil {
+		done()
 		return nil, err
 	}
 	r, err := st.engine.SelectArrow(ctx, sql, query.MaxSelectRows)
 	if err != nil {
 		release()
+		done()
 		return nil, err
 	}
-	return &heldReader{RecordReader: r, done: release}, nil
+	return &heldReader{RecordReader: r, done: func() { release(); done() }}, nil
 }
 
 // heldReader keeps the lake state until the reader is released.

@@ -72,6 +72,9 @@ type Settings struct {
 	Surfaces map[string]SurfaceSettings `yaml:"surfaces"`
 	// MCP configures the MCP surface.
 	MCP MCP `yaml:"mcp"`
+	// Limits bound what each client on the network sends: requests, calls and the
+	// answers kept for Idempotency-Key (atlas/rfc/0032).
+	Limits Limits `yaml:"limits"`
 }
 
 // Policy is an allow list and a deny list of globs over rpc names. A glob is tried on
@@ -187,6 +190,7 @@ func (s *Settings) SetDefaults() {
 	if s.Streams.Timeout == 0 {
 		s.Streams.Timeout = DefaultStreamTimeout
 	}
+	s.Limits.setDefaults()
 }
 
 // streams returns the stream limits of a surface.
@@ -257,6 +261,7 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("protocol.surfaces.%s.path %q must start with /", name, sf.Path))
 		}
 	}
+	errs = append(errs, s.Limits.validate()...)
 	return errors.Join(errs...)
 }
 

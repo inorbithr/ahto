@@ -515,9 +515,50 @@ protocol:
     max_stream_items: 20        # overrides protocol.streams for MCP
     tools:
       orders_get_order: {title: Get an order, read_only: true}
+
+  limits:                       # per client; the defaults are on
+    requests: {per_second: 20, burst: 200}      # HTTP requests, any surface
+    calls: {per_second: 20, burst: 200}         # rpc calls, so a batch or a socket counts each one
+    global: {per_second: 1000, burst: 2000}     # rpc calls of all clients together
+    idempotency: {ttl: 24h, max_bytes: 67108864}
 ```
 
 Keep the TLS key outside the repository; the config holds only its path.
+
+### Rate limits
+
+Each limit is a token bucket. A client may make `burst` requests or calls at once, and
+then `per_second` more each second. `off: true` turns a limit off. A client over its limit
+gets:
+
+- 429 with `Retry-After` and `too many requests` (or `too many calls`) over HTTP,
+- a `resource_exhausted` error over JSON-RPC, GraphQL, WebSocket, MQTT and MCP.
+
+A client is the address that connects. When that address is loopback, as behind a reverse
+proxy on the same host, the client is the first of `CF-Connecting-IP`, `X-Real-IP` and the
+last `X-Forwarded-For` hop. An IPv6 client is its /64. A call from this machine with none
+of those headers is never limited, so the web app and `ahto` commands on your own machine
+are not slowed.
+
+### Idempotency keys
+
+A write sent over REST, JSON-RPC, GraphQL, gRPC or MCP with an `Idempotency-Key` header
+(1 to 255 printable ASCII characters) runs once:
+
+```sh
+curl 127.0.0.1:8080/v1/tasks -H 'Idempotency-Key: 7f6c2e' -d '{"title":"Ship it"}'
+```
+
+- The same key and the same request again within `ttl` return the first answer. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
+- The same key with another request answers 400.
+- The same key while the first call still runs answers 409 (`aborted`). Retry it later.
+- A call that fails keeps nothing, so a retry runs it again.
+- A key belongs to the client and the signed-in person that sent it, so two clients never share one.
+- A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
+
+Reads, streams, WebSocket and MQTT calls ignore the key. A read changes nothing, and a
+socket carries many calls under one header. The answers kept use at most `max_bytes`. An
+answer larger than a sixteenth of it is not kept, and the oldest go first.
 
 ## Extend the gateway from Go
 

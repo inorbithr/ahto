@@ -98,6 +98,9 @@ type Gateway struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 
+	requests, calls, global *limiter // nil when off (atlas/rfc/0032)
+	idem                    *idempotency
+
 	mu      sync.Mutex // guards the mutable fields of the backends, lastTry and mcp
 	lastTry time.Time
 	mcp     *mcp.Server // the one MCP server; set by the first load, read through the table
@@ -149,7 +152,8 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts}
+	g := &Gateway{settings: settings, opts: opts, idem: newIdempotency(settings.Limits.Idempotency),
+		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()
 

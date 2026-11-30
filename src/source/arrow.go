@@ -242,8 +242,12 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 		protocol.FromError(grpcError(err)).Write(w)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
+	ctx, done, err := s.admitQuery(r.Context(), timeout)
+	if err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	defer done()
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		protocol.FromError(err).Write(w)

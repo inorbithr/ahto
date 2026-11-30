@@ -1,0 +1,458 @@
+package protocol
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mochi-mqtt/server/v2/packets"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
+)
+
+// The rate limits and idempotency keys of the protocol surfaces (atlas/rfc/0032).
+
+// send is do that also returns the response headers.
+func send(t *testing.T, method, url, body string, header ...string) (int, http.Header, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, res.Header, string(out)
+}
+
+// headerTransport adds headers to every request of an MCP client.
+type headerTransport struct{ header http.Header }
+
+func (h headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	for k, v := range h.header {
+		r.Header[k] = v
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+const proxied = "CF-Connecting-IP"
+
+func TestLimitSettings(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	l := s.Limits
+	if l.Requests != (Rate{PerSecond: DefaultClientRate, Burst: DefaultClientBurst}) || l.Calls != l.Requests ||
+		l.Global != (Rate{PerSecond: DefaultGlobalRate, Burst: DefaultGlobalBurst}) ||
+		l.Idempotency != (Idempotency{TTL: DefaultIdempotencyTTL, MaxBytes: DefaultIdempotencyMax}) {
+		t.Errorf("defaults = %+v", l)
+	}
+	// A field set is kept; only the zero ones are filled.
+	s = Settings{Limits: Limits{Calls: Rate{PerSecond: 0.5}, Global: Rate{Off: true}}}
+	s.SetDefaults()
+	if s.Limits.Calls != (Rate{PerSecond: 0.5, Burst: DefaultClientBurst}) || !s.Limits.Global.Off {
+		t.Errorf("partial = %+v", s.Limits)
+	}
+	if errs := s.Limits.validate(); len(errs) != 0 {
+		t.Errorf("valid limits: %v", errs)
+	}
+	bad := Limits{Requests: Rate{PerSecond: -1, Burst: 1}, Calls: Rate{PerSecond: 1}, Global: Rate{Off: true, PerSecond: -1},
+		Idempotency: Idempotency{TTL: -time.Second}}
+	var all []string
+	for _, err := range bad.validate() {
+		all = append(all, err.Error())
+	}
+	got := strings.Join(all, "\n")
+	for _, want := range []string{"protocol.limits.requests.per_second", "protocol.limits.calls.burst", "protocol.limits.idempotency.ttl", "protocol.limits.idempotency.max_bytes"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("validate lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "global") {
+		t.Errorf("a rate that is off was checked:\n%s", got)
+	}
+}
+
+func TestClientOf(t *testing.T) {
+	for addr, want := range map[string]string{
+		"203.0.113.7":          "203.0.113.7",
+		"::ffff:203.0.113.7":   "203.0.113.7",
+		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64",
+		"2001:db8:1:2::9":      "2001:db8:1:2::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"not an address":       "?not an address",
+	} {
+		if got := clientKey(addr); got != want {
+			t.Errorf("clientKey(%q) = %q, want %q", addr, got, want)
+		}
+	}
+	req := func(remote string, header ...string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = remote
+		for i := 0; i+1 < len(header); i += 2 {
+			r.Header.Add(header[i], header[i+1])
+		}
+		return r
+	}
+	for name, c := range map[string]struct {
+		r    *http.Request
+		want string
+	}{
+		"network peer":           {req("198.51.100.1:4000", proxied, "203.0.113.7"), "198.51.100.1"},
+		"loopback, Cloudflare":   {req("127.0.0.1:4000", proxied, "203.0.113.7", "X-Real-IP", "203.0.113.8"), "203.0.113.7"},
+		"loopback, X-Real-IP":    {req("[::1]:4000", "X-Real-IP", "203.0.113.8"), "203.0.113.8"},
+		"loopback, last forward": {req("127.0.0.1:4000", "X-Forwarded-For", "192.0.2.1", "X-Forwarded-For", "10.0.0.1, 203.0.113.9"), "203.0.113.9"},
+		"loopback, no proxy":     {req("127.0.0.1:4000"), ""},
+	} {
+		if got := clientOf(c.r); got != c.want {
+			t.Errorf("%s: clientOf = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestLimiter(t *testing.T) {
+	l := newLimiter(Rate{PerSecond: 2, Burst: 2})
+	now := time.Now()
+	if l.take("a", now) != 0 || l.take("a", now) != 0 {
+		t.Fatal("the burst was refused")
+	}
+	if wait := l.take("a", now); wait != 500*time.Millisecond {
+		t.Errorf("over the burst: wait %s, want 500ms", wait)
+	}
+	if l.take("b", now) != 0 {
+		t.Error("another key shares the bucket")
+	}
+	if l.take("a", now.Add(500*time.Millisecond)) != 0 {
+		t.Error("a token did not come back after 1/rate")
+	}
+	if l.take("a", now.Add(time.Hour)) != 0 || l.take("a", now.Add(time.Hour)) != 0 || l.take("a", now.Add(time.Hour)) == 0 {
+		t.Error("a bucket refilled past its burst")
+	}
+	if off := newLimiter(Rate{Off: true}); off != nil || off.take("a", now) != 0 {
+		t.Error("a rate that is off limits")
+	}
+	if retryAfter(time.Millisecond) != 1 || retryAfter(1500*time.Millisecond) != 2 {
+		t.Error("retryAfter does not round up to whole seconds")
+	}
+}
+
+// A proxied client over its burst of requests gets 429 with Retry-After; the person at
+// this machine and other clients do not.
+func TestRequestLimit(t *testing.T) {
+	_, url := serveWith(t, Settings{Limits: Limits{Requests: Rate{PerSecond: 0.001, Burst: 3}}}, Options{})
+	ping := url + "/v1/base/ping?message=hi"
+	for i := range 3 {
+		if code, _, body := send(t, "GET", ping, "", proxied, "203.0.113.7"); code != 200 {
+			t.Fatalf("request %d: %d %s", i, code, body)
+		}
+	}
+	code, h, body := send(t, "GET", ping, "", proxied, "203.0.113.7")
+	if code != http.StatusTooManyRequests || h.Get("Retry-After") == "" || !strings.Contains(body, "too many requests") || !strings.Contains(body, `"code":"resource_exhausted"`) {
+		t.Errorf("over the burst: %d %q %s", code, h.Get("Retry-After"), body)
+	}
+	if code, _, _ := send(t, "GET", ping, "", proxied, "203.0.113.8"); code != 200 {
+		t.Errorf("another client: %d", code)
+	}
+	for range 5 {
+		if code, _, _ := send(t, "GET", ping, ""); code != 200 {
+			t.Fatalf("a request from this machine: %d", code)
+		}
+	}
+	// An IPv6 client is its /64.
+	for range 3 {
+		send(t, "GET", ping, "", proxied, "2001:db8::1")
+	}
+	if code, _, _ := send(t, "GET", ping, "", proxied, "2001:db8::2"); code != http.StatusTooManyRequests {
+		t.Errorf("the same /64: %d", code)
+	}
+}
+
+// Over its burst of calls a client is refused on every surface, in that surface's way.
+func TestCallLimit(t *testing.T) {
+	s := Settings{Limits: Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2}}}
+	client := []string{proxied, "203.0.113.7"}
+	gateway := func(t *testing.T) string {
+		t.Helper()
+		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		return url
+	}
+
+	t.Run("rest", func(t *testing.T) {
+		url := gateway(t)
+		for range 2 {
+			if code, _, body := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, client...); code != 200 {
+				t.Fatalf("%d %s", code, body)
+			}
+		}
+		code, h, body := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, client...)
+		if code != http.StatusTooManyRequests || h.Get("Retry-After") == "" || !strings.Contains(body, "too many calls") {
+			t.Errorf("over the burst: %d %q %s", code, h.Get("Retry-After"), body)
+		}
+	})
+
+	t.Run("jsonrpc", func(t *testing.T) {
+		url := gateway(t)
+		call := `{"jsonrpc":"2.0","id":1,"method":"echo.Say","params":{"text":"x"}}`
+		for range 2 {
+			if _, _, body := send(t, "POST", url+"/rpc", call, client...); !strings.Contains(body, "echo: x") {
+				t.Fatal(body)
+			}
+		}
+		if _, _, body := send(t, "POST", url+"/rpc", call, client...); !strings.Contains(body, "too many calls") {
+			t.Errorf("over the burst: %s", body)
+		}
+	})
+
+	t.Run("ws", func(t *testing.T) {
+		url := gateway(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		c := dial(ctx, t, url+"/ws", "", client...)
+		var last Frame
+		for i := range 3 {
+			raw, _ := json.Marshal(Frame{Type: FrameCall, ID: "c", Rpc: "echo.Say", Body: json.RawMessage(`{"text":"x"}`)})
+			if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				_, raw, err := c.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var f Frame
+				_ = json.Unmarshal(raw, &f)
+				if f.Type == FrameEnd || f.Type == FrameError {
+					last = f
+					break
+				}
+			}
+			if i < 2 && last.Type != FrameEnd {
+				t.Fatalf("call %d: %+v", i, last)
+			}
+		}
+		if last.Type != FrameError || last.Error == nil || last.Error.Code != "resource_exhausted" || !strings.Contains(last.Error.Message, "too many calls") {
+			t.Errorf("over the burst: %+v", last)
+		}
+	})
+
+	t.Run("mqtt", func(t *testing.T) {
+		url := gateway(t)
+		write, read := mqttClient(t, url, "", client...)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "rpc/#"}}})
+		read(packets.Suback)
+		var pk packets.Packet
+		for range 3 {
+			write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: "rpc/echo.Say", Payload: []byte(`{"text":"x"}`)})
+			pk = read(packets.Publish)
+		}
+		if pk.TopicName != "rpc/echo.Say/error" || !strings.Contains(string(pk.Payload), `"code":"resource_exhausted"`) {
+			t.Errorf("over the burst: %s %s", pk.TopicName, pk.Payload)
+		}
+	})
+
+	t.Run("mcp", func(t *testing.T) {
+		url := gateway(t)
+		mc := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		tr := &mcp.StreamableClientTransport{Endpoint: url + "/mcp", DisableStandaloneSSE: true,
+			HTTPClient: &http.Client{Transport: headerTransport{http.Header{proxied: {"203.0.113.7"}}}}}
+		session, err := mc.Connect(t.Context(), tr, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = session.Close() }()
+		call := func() (string, bool) {
+			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "x"}})
+			if err != nil {
+				return err.Error(), true
+			}
+			return text(t, res), res.IsError
+		}
+		for range 2 {
+			if out, failed := call(); failed {
+				t.Fatal(out)
+			}
+		}
+		if out, failed := call(); !failed || !strings.Contains(out, "too many calls") {
+			t.Errorf("over the burst: %v %s", failed, out)
+		}
+	})
+
+	t.Run("global", func(t *testing.T) {
+		s := Settings{Limits: Limits{Global: Rate{PerSecond: 0.001, Burst: 3}}}
+		_, url := serveWith(t, s, Options{Local: []Local{echo(t, "echo")}})
+		for i := range 3 {
+			ip := []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"}[i]
+			if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, proxied, ip); code != 200 {
+				t.Fatalf("client %d: %d", i, code)
+			}
+		}
+		if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`, proxied, "203.0.113.4"); code != http.StatusTooManyRequests {
+			t.Errorf("a fourth client over the global burst: %d", code)
+		}
+		if code, _, _ := send(t, "POST", url+"/v1/echo/say", `{"text":"x"}`); code != 200 {
+			t.Errorf("this machine over the global burst: %d", code)
+		}
+	})
+}
+
+// A keyed REST write runs once: a repeat gets the kept answer, another request under the
+// key is refused, a failed call keeps nothing, and a read is not keyed.
+func TestIdempotencyREST(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	say := func(key, text, ip string) (int, http.Header, string) {
+		t.Helper()
+		h := []string{HeaderIdempotencyKey, key}
+		if ip != "" {
+			h = append(h, proxied, ip)
+		}
+		return send(t, "POST", url+"/v1/echo/say", `{"text":"`+text+`"}`, h...)
+	}
+	replayed := func(h http.Header) bool { return h.Get(HeaderIdempotencyReplayed) == "true" }
+
+	code, h, first := say("k1", "a", "203.0.113.7")
+	if code != 200 || replayed(h) || !strings.Contains(first, "echo: a") {
+		t.Fatalf("first: %d %v %s", code, h, first)
+	}
+	if code, h, body := say("k1", "a", "203.0.113.7"); code != 200 || !replayed(h) || body != first {
+		t.Errorf("repeat: %d %v %s", code, replayed(h), body)
+	}
+	if code, _, body := say("k1", "b", "203.0.113.7"); code != 400 || !strings.Contains(body, "used for another request") {
+		t.Errorf("another request under the key: %d %s", code, body)
+	}
+	if code, h, body := say("k1", "b", "203.0.113.8"); code != 200 || replayed(h) || !strings.Contains(body, "echo: b") {
+		t.Errorf("the key of another client: %d %v %s", code, replayed(h), body)
+	}
+	if code, h, _ := say("k1", "a", ""); code != 200 || replayed(h) {
+		t.Errorf("the key from this machine: %d %v", code, replayed(h))
+	}
+
+	// A failed call keeps nothing: it runs again, and the key is free for another body.
+	for range 2 {
+		if code, _, body := say("k2", "fail", "203.0.113.7"); code != 400 || !strings.Contains(body, "asked to fail") {
+			t.Errorf("failed call: %d %s", code, body)
+		}
+	}
+	if code, h, _ := say("k2", "c", "203.0.113.7"); code != 200 || replayed(h) {
+		t.Errorf("the key of a failed call: %d %v", code, replayed(h))
+	}
+
+	ping := url + "/v1/base/ping?message=hi"
+	for range 2 {
+		if code, h, _ := send(t, "GET", ping, "", HeaderIdempotencyKey, "k3"); code != 200 || replayed(h) {
+			t.Errorf("a read with a key: %d %v", code, replayed(h))
+		}
+	}
+
+	for name, key := range map[string]string{"empty": "", "not ASCII": "kä", "control": "k\tk", "too long": strings.Repeat("k", MaxIdempotencyKey+1)} {
+		if code, _, body := say(key, "a", ""); code != 400 || !strings.Contains(body, HeaderIdempotencyKey) {
+			t.Errorf("%s key: %d %s", name, code, body)
+		}
+	}
+	if code, _, body := say(strings.Repeat("k", MaxIdempotencyKey), "a", ""); code != 200 {
+		t.Errorf("a key of the longest length: %d %s", code, body)
+	}
+}
+
+// A key covers one call; a JSON-RPC batch of two writes under it is refused for the second.
+func TestIdempotencyBatch(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	batch := `[{"jsonrpc":"2.0","id":1,"method":"echo.Say","params":{"text":"a"}},{"jsonrpc":"2.0","id":2,"method":"echo.Say","params":{"text":"b"}}]`
+	_, _, body := send(t, "POST", url+"/rpc", batch, HeaderIdempotencyKey, "k")
+	if !strings.Contains(body, "covers one call") || strings.Count(body, "echo: ") != 1 {
+		t.Errorf("batch under one key: %s", body)
+	}
+}
+
+// The store: a key whose call still runs is refused with Aborted, a finished one replays,
+// an answer too large or expired is not kept, and forgotten keys do not pile up.
+func TestIdempotencyClaim(t *testing.T) {
+	g, _ := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	rpc, ok := g.Lookup("echo.Say")
+	if !ok {
+		t.Fatal("echo.Say not found")
+	}
+	msg := func(d protoreflect.MessageDescriptor, text string) *dynamicpb.Message {
+		m := dynamicpb.NewMessage(d)
+		m.Set(d.Fields().ByName("text"), protoreflect.ValueOfString(text))
+		return m
+	}
+	req := msg(rpc.Method.Input(), "a")
+	claim := func(key string) (*idemClaim, *dynamicpb.Message, error) {
+		t.Helper()
+		c, replay, err := g.claim(&visit{client: "c", key: key}, SurfaceREST, "", rpc, req)
+		out, _ := replay.(*dynamicpb.Message)
+		return c, out, err
+	}
+
+	c, _, err := claim("k")
+	if c == nil || err != nil {
+		t.Fatalf("first claim: %v %v", c, err)
+	}
+	if _, _, err := claim("k"); status.Code(err) != codes.Aborted {
+		t.Errorf("a claim while the call runs: %v", err)
+	}
+	c.finish(msg(rpc.Method.Output(), "echo: a"))
+	if c2, out, err := claim("k"); c2 != nil || err != nil || out.Get(out.Descriptor().Fields().ByName("text")).String() != "echo: a" {
+		t.Errorf("a claim after the call: %v %v %v", c2, out, err)
+	}
+
+	v := &visit{client: "c", key: "one"}
+	if c, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); c == nil || err != nil {
+		t.Fatalf("first call of a request: %v", err)
+	}
+	if _, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("second call of a request: %v", err)
+	}
+	if c, out, err := g.claim(&visit{client: "c", key: "ws"}, SurfaceWS, "", rpc, req); c != nil || out != nil || err != nil {
+		t.Errorf("a key on a WebSocket call: %v %v %v", c, out, err)
+	}
+
+	// Too large: an answer over max_bytes/16 is not kept.
+	g.idem.maxBytes = idempotencyAnswerShare
+	c, _, _ = claim("big")
+	c.finish(msg(rpc.Method.Output(), "echo: more than one byte"))
+	if c, _, err := claim("big"); c == nil || err != nil {
+		t.Errorf("the key of an answer too large: %v %v", c, err)
+	}
+	g.idem.maxBytes = DefaultIdempotencyMax
+
+	// Expired: the key is free again.
+	g.idem.ttl = int64(time.Millisecond)
+	c, _, _ = claim("old")
+	c.finish(msg(rpc.Method.Output(), "echo: a"))
+	time.Sleep(5 * time.Millisecond)
+	if c, _, err := claim("old"); c == nil || err != nil {
+		t.Errorf("an expired key: %v %v", c, err)
+	}
+	g.idem.ttl = int64(DefaultIdempotencyTTL)
+
+	// Keys forgotten behind a live one do not pile up in the order.
+	c, _, _ = claim("live")
+	c.finish(msg(rpc.Method.Output(), "echo: a"))
+	for i := range 5000 {
+		c, _, _ := claim("gone" + string(rune('a'+i%26)) + time.Duration(i).String())
+		c.drop()
+	}
+	g.idem.mu.Lock()
+	n, live := len(g.idem.order), len(g.idem.entries)
+	g.idem.mu.Unlock()
+	if n > 2*live+1025 {
+		t.Errorf("%d entries in the order for %d live keys", n, live)
+	}
+}

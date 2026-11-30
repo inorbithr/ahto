@@ -1,6 +1,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -291,13 +292,16 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	ctx, done, err := s.admitQuery(ctx, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	res, truncated, err := st.engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
 		return nil, s.queryError(ctx, err)
@@ -320,14 +324,16 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	if err != nil {
 		return err
 	}
-	ctx := stream.Context()
+	ctx, done, err := s.admitQuery(stream.Context(), timeout)
+	if err != nil {
+		return err
+	}
+	defer done()
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	msg := &sourcev1.StreamQueryResponse{}
 	var sendErr error
 	truncated, err := st.engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
@@ -353,6 +359,59 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	}
 	msg.Truncated, msg.Done = truncated, true
 	return stream.Send(msg)
+}
+
+// errBusy refuses a client's query in public mode while lake.limits.query_running others
+// run and none ends within lake.limits.query_wait.
+var errBusy = status.Error(codes.ResourceExhausted, "too many queries are running; try again in a moment")
+
+// admitQuery starts a query a client sends: its context ends after timeout (none when 0),
+// and done ends it. In public mode the timeout is at most lake.limits.query_time, and the
+// query first takes one of lake.limits.query_running places, waiting at most
+// lake.limits.query_wait for one, else errBusy; done gives it back. DuckDB bounds memory
+// for the engine only (lake.limits.query_memory), not per query, so the places are what
+// keep a few heavy queries from taking all of it (atlas/rfc/0032).
+func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context.Context, func(), error) {
+	if !s.public.Load() {
+		if timeout <= 0 {
+			ctx, cancel := context.WithCancel(ctx)
+			return ctx, cancel, nil
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		return ctx, cancel, nil
+	}
+	l := s.settings.Limits
+	if err := s.takePlace(ctx, l.QueryWait); err != nil {
+		return nil, nil, err
+	}
+	most := cmp.Or(l.QueryTime, lake.DefaultQueryTime)
+	if timeout <= 0 || timeout > most {
+		timeout = most
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	return ctx, func() { cancel(); <-s.queries }, nil
+}
+
+// takePlace takes one of the public-mode query places, waiting at most wait.
+func (s *Server) takePlace(ctx context.Context, wait time.Duration) error {
+	select {
+	case s.queries <- struct{}{}:
+		return nil
+	default:
+	}
+	if wait <= 0 {
+		return errBusy
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case s.queries <- struct{}{}:
+		return nil
+	case <-t.C:
+		return errBusy
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
 }
 
 // selectArgs are the row limit and the timeout of a query a client sends, checked as

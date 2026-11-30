@@ -61,6 +61,9 @@ lake:
     max_path_bytes: 4096         # a longer path is flagged
     max_tree_entries: 1000000    # a larger tree fails the crawl
     query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
+    query_time: 10s              # public mode: the longest a client's SQL query runs
+    query_running: 4             # public mode: client SQL queries that run at once
+    query_wait: 2s               # public mode: how long one more waits for a place before 429
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
     row_group_rows: 122880       # the most rows in one row group
@@ -79,6 +82,13 @@ lake:
 
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
+
+In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
+at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
+At most `query_running` such queries run at once. One more waits up to `query_wait` for a
+place, then answers 429 `too many queries are running`. On your own machine neither bound
+holds: a query keeps the timeout it asks for, and as many run as you start
+([RFC 0032](../atlas/rfc/0032-query-time-rate-limits-and-idempotency-keys.md)).
 
 ## Tasks
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -104,8 +105,23 @@ func (g *Gateway) mqttHandler() http.Handler {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(g.ctx, cancel)()
-		_ = srv.EstablishConnection("ws", websocket.NetConn(ctx, c, websocket.MessageBinary))
+		conn := visitConn{Conn: websocket.NetConn(ctx, c, websocket.MessageBinary), client: clientKeyOf(r.Context())}
+		_ = srv.EstablishConnection("ws", conn)
 	})
+}
+
+// visitConn is an MQTT client's connection with the client the guard saw, so its calls
+// are limited as that client's.
+type visitConn struct {
+	net.Conn
+	client string
+}
+
+func clientKeyOf(ctx context.Context) string {
+	if v := visitOf(ctx); v != nil {
+		return v.client
+	}
+	return ""
 }
 
 // mqttHook turns a publish to "rpc/<name>" into a call.
@@ -140,8 +156,13 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 		return pk, nil
 	}
 	b := &h.g.broker
+	ctx := h.g.ctx
+	if vc, ok := cl.Net.Conn.(visitConn); ok {
+		ctx = withVisit(ctx, &visit{client: vc.client})
+	}
 	call := mqttCall{
 		g:           h.g,
+		ctx:         ctx,
 		name:        strings.TrimPrefix(pk.TopicName, MQTTTopic),
 		body:        append([]byte(nil), pk.Payload...),
 		reply:       pk.Properties.ResponseTopic,
@@ -162,6 +183,7 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 // mqttCall is one request.
 type mqttCall struct {
 	g           *Gateway
+	ctx         context.Context // the gateway's, with the client's visit
 	name        string
 	body        []byte
 	reply       string
@@ -206,7 +228,7 @@ func (c mqttCall) run() {
 		return
 	}
 	if !rpc.Streaming() {
-		out, err := g.Call(g.ctx, SurfaceMQTT, rpc, req)
+		out, err := g.Call(c.ctx, SurfaceMQTT, rpc, req)
 		if err != nil {
 			c.fail(err)
 			return
@@ -222,7 +244,7 @@ func (c mqttCall) run() {
 func (c mqttCall) stream(rpc *transcode.Rpc, req proto.Message) {
 	g := c.g
 	limits := g.settings.streams(SurfaceMQTT)
-	ctx, cancel := context.WithTimeout(g.ctx, limits.Timeout)
+	ctx, cancel := context.WithTimeout(c.ctx, limits.Timeout)
 	defer cancel()
 	end := struct {
 		Truncated bool   `json:"truncated"`
