@@ -207,8 +207,10 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 
 // runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only
 // `ahto serve` opens it; any other command records no runs, and the run rpcs answer
-// UNAVAILABLE. At start every run of peer that was still assigned or running is marked
-// lost: this process holds none yet, so they died with the last one. A ticker then marks
+// UNAVAILABLE. At start every run still assigned or running is marked lost, whatever
+// its peer: serve holds the file lock, so it is the table's only writer, and this
+// process holds no run yet, so they died with the last one. (The peer id can change
+// between starts: it falls back to "local" while the task store is held.) A ticker then marks
 // lost every run whose lease ran out, every runs.expire_every, and another deletes the
 // runs that ended more than runs.keep ago, at start and every hour. A table that does not open
 // (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
@@ -223,7 +225,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		ags.SetRuns(agent.Runs{Down: err})
 		return func() {}
 	}
-	lost, err := st.LoseMissing(ctx, peer, nil, time.Now(), "ahto restarted: the run was not running any more")
+	lost, err := st.LoseMissing(ctx, "", nil, time.Now(), "ahto restarted: the run was not running any more")
 	logLost(lost, err)
 	ictx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup

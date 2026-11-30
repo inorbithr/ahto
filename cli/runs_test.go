@@ -77,7 +77,7 @@ func TestServeRecordsRuns(t *testing.T) {
 	}
 	other, err := st.Create(t.Context(), runs.New{Agent: "ollama"})
 	if err == nil {
-		_, err = st.Assign(t.Context(), other.ID, "another-peer", time.Hour)
+		_, err = st.Assign(t.Context(), other.ID, "local", time.Hour)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +118,11 @@ agents:
 			if r := got.GetRun(); r.GetState() != string(runs.Lost) || !strings.Contains(r.GetError(), "restarted") {
 				t.Errorf("the run left running at start: %v %q", r.GetState(), r.GetError())
 			}
+			// A run under another peer id (say "local", from a start whose task store
+			// was held) is lost too: serve holds the file, so no one else runs it.
 			decode(t, loopback(t, h, http.MethodGet, "/v1/agents/runs/"+other.ID, ""), &got)
-			if s := got.GetRun().GetState(); s != string(runs.Assigned) {
-				t.Errorf("another peer's run: %v", s)
+			if s := got.GetRun().GetState(); s != string(runs.Lost) {
+				t.Errorf("another peer's run left live at start: %v", s)
 			}
 
 			var ask agentv1.AskResponse
@@ -150,7 +152,7 @@ agents:
 
 			var list agentv1.ListRunsResponse
 			decode(t, loopback(t, h, http.MethodGet, "/v1/agents/runs?states=finished&states=lost", ""), &list)
-			if n := len(list.GetRuns()); n != 2 || list.GetRuns()[0].GetId() != ask.GetRunId() {
+			if n := len(list.GetRuns()); n != 3 || list.GetRuns()[0].GetId() != ask.GetRunId() {
 				t.Errorf("finished and lost runs, newest first: %v", list.GetRuns())
 			}
 			if c := loopback(t, h, http.MethodGet, "/v1/agents/runs/nope", "").code; c != http.StatusNotFound {

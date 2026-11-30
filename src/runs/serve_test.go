@@ -67,6 +67,18 @@ func TestLoseMissing(t *testing.T) {
 			t.Fatalf("run %s moved to %s", r.ID, cur.State)
 		}
 	}
+
+	// With no peer, every live run not in alive goes, whoever holds it.
+	lost, err = st.LoseMissing(ctx, "", []string{alive.ID}, c.Now(), "ahto restarted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lost) != 1 || lost[0].ID != other.ID || lost[0].State != Lost || lost[0].Peer != "p2" {
+		t.Fatalf("lost %+v, want only p2's run", lost)
+	}
+	if cur := must[Run](t)(st.Get(ctx, alive.ID)); cur.State != Running {
+		t.Fatalf("the alive run moved to %s", cur.State)
+	}
 }
 
 func TestListPages(t *testing.T) {

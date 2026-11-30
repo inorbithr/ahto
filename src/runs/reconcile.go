@@ -157,10 +157,10 @@ func (st *Store) PruneEvery(ctx context.Context, every, keep time.Duration, prun
 	tick.Every(ctx, every, prune)
 }
 
-// LoseMissing marks lost, for reason, every assigned or running run of peer that is not
-// in alive and was assigned at or before asOf, and returns them. A node calls it at
-// start with no runs alive: a run it held before a crash or a restart is not running
-// any more, whatever its lease says.
+// LoseMissing marks lost, for reason, every assigned or running run of peer ("" for
+// every peer) that is not in alive and was assigned at or before asOf, and returns
+// them. A node calls it at start with no runs alive: a run held before a crash or a
+// restart is not running any more, whatever its lease says.
 func (st *Store) LoseMissing(ctx context.Context, peer string, alive []string, asOf time.Time, reason string) ([]Run, error) {
 	rep, err := st.ReconcilePeer(ctx, peer, alive, asOf)
 	if err != nil {
