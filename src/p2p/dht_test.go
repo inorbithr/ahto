@@ -3,13 +3,16 @@ package p2p
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/routing"
+	ma "github.com/multiformats/go-multiaddr"
 )
 
 func inTable(nd *Node, id peer.ID) bool {
@@ -91,6 +94,24 @@ func TestDHTFindsMembers(t *testing.T) {
 	}
 	eventually(t, "c fetches the new entry", func() bool { return nc.Log().Len() == l.Len() })
 	eventually(t, "c dials b again", func() bool { return connected(nc, b) })
+
+	// A member that moved before its peerstore address expired: the dial to the stale
+	// address fails, and the routed host's one DHT lookup finds where B is now. B forgets
+	// C's address so it does not redial; if anything reconnects the two first, the case
+	// starts over.
+	stale := ma.StringCast("/ip4/127.0.0.1/tcp/1")
+	eventually(t, "c reaches b through the dht after a stale address", func() bool {
+		_ = nc.h.Network().ClosePeer(b)
+		nb.h.Peerstore().ClearAddrs(nc.h.ID())
+		nc.h.Peerstore().ClearAddrs(b)
+		nc.h.Peerstore().AddAddr(b, stale, peerstore.TempAddrTTL)
+		if connected(nc, b) {
+			return false
+		}
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return nc.connect(dctx, peer.AddrInfo{ID: b}) == nil
+	})
 
 	// The DHT routes peers only: it stores no values and no provider records.
 	if err := nc.dht.PutValue(ctx, "/ahto/x", []byte("v")); !errors.Is(err, routing.ErrNotSupported) {
@@ -202,7 +223,8 @@ func TestPickMembers(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	runs := (n + maxMemberDials - 1) / maxMemberDials
 	for range runs {
-		picked := pickMembers(cands, tried, now, maxMemberDials)
+		picked := pickMembers(cands, tried, now)
+		picked = picked[:min(len(picked), maxMemberDials)] // the dials a run makes when all fail
 		if len(picked) != maxMemberDials {
 			t.Fatalf("a run picked %d members, want %d", len(picked), maxMemberDials)
 		}
@@ -227,16 +249,16 @@ func TestPickMembers(t *testing.T) {
 	// A member inside its wait is not picked; once the wait has passed it is.
 	one := []Member{cands[0]}
 	tried = map[peer.ID]dialTry{cands[0].ID: d}
-	if got := pickMembers(one, tried, now.Add(d.wait-time.Second), maxMemberDials); len(got) != 0 {
+	if got := pickMembers(one, tried, now.Add(d.wait-time.Second)); len(got) != 0 {
 		t.Fatalf("picked a member inside its wait: %v", got)
 	}
-	if got := pickMembers(one, tried, now.Add(d.wait), maxMemberDials); len(got) != 1 {
+	if got := pickMembers(one, tried, now.Add(d.wait)); len(got) != 1 {
 		t.Fatalf("a member past its wait was not picked")
 	}
 
 	// A member no longer a candidate (reached, revoked, expired) leaves the record.
 	tried[cands[1].ID] = d
-	pickMembers(one, tried, now, maxMemberDials)
+	pickMembers(one, tried, now)
 	if _, ok := tried[cands[1].ID]; ok || len(tried) != 1 {
 		t.Fatalf("tried kept %d entries, want only the candidate's", len(tried))
 	}
@@ -252,4 +274,33 @@ func TestReachedMsg(t *testing.T) {
 	if got := reachedMsg(false); got != "p2p: member found through the DHT" {
 		t.Errorf("no known address: %q", got)
 	}
+}
+
+// A run spends its dial budget on dials only. A member skipped because there is no peer to
+// ask for its address uses none, so a reachable member listed after more than
+// maxMemberDials such members is still dialed in the same run, without waiting for a
+// routing table that cannot fill.
+func TestDialBudgetSkipsUnroutable(t *testing.T) {
+	key, ca, l := testCA(t)
+	sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	b, c := keyFor(t, sb), keyFor(t, sc)
+	for i := range maxMemberDials + 4 {
+		admit(t, l, key, randomID(t), fmt.Sprintf("a-offline-%02d", i))
+	}
+	admit(t, l, key, b, "z-server-b")
+	admit(t, l, key, c, "server-c")
+	net := Network{ID: "acme", CA: ca}
+	for _, s := range []Settings{sb, sc} {
+		if err := l.Save(s.LogPath(net)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nb, nc := start(t, sb, net), start(t, sc, net)
+	ai, err := peer.AddrInfoFromString(addr(t, nb, "tcp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nc.h.Peerstore().AddAddrs(b, ai.Addrs, peerstore.TempAddrTTL)
+	nc.goDialMembers()
+	eventually(t, "c reaches b behind members it has nobody to ask about", func() bool { return connected(nc, b) })
 }
