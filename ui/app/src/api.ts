@@ -75,12 +75,15 @@ export class ApiError extends Error {
   readonly code: string;
   /** Where and why a query failed, when the server said (proto ahto.source.v1.QueryError; never in public mode). */
   readonly query?: QueryFault;
-  constructor(message: string, status: number, code = "", query?: QueryFault) {
+  /** The body's `details` as sent (google.rpc.Status: objects with an `@type`), [] when none. */
+  readonly details: unknown[];
+  constructor(message: string, status: number, code = "", query?: QueryFault, details: unknown[] = []) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.query = query;
+    this.details = details;
   }
 }
 
@@ -129,19 +132,21 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
     let line = `${res.status} ${res.statusText}`.trim();
     let code = "";
     let query: QueryFault | undefined;
+    let details: unknown[] = [];
     try {
       const body = (await res.json()) as { error?: unknown; message?: unknown; code?: unknown; details?: unknown };
       const said = typeof body.error === "string" ? body.error : typeof body.message === "string" ? body.message : "";
       if (said) line = said;
       if (typeof body.code === "string") code = body.code;
       query = queryFault(body.details);
+      if (Array.isArray(body.details)) details = body.details;
     } catch {
       /* not JSON: the status says it */
     }
     // The session ended (signed out elsewhere, revoked, expired): the sign-in gate (views/signin.tsx) shows
     // the sign-in page again. Identity's own routes answer 401 as part of signing in, so they do not count.
     if (res.status === 401 && !path.startsWith("/v1/identity/") && typeof window !== "undefined") window.dispatchEvent(new Event(SIGNIN_EVENT));
-    throw new ApiError(line, res.status, code, query);
+    throw new ApiError(line, res.status, code, query, details);
   }
   return res;
 }
@@ -299,7 +304,7 @@ export type Transport = "ws" | "sse";
 export function problemError(p: unknown): ApiError {
   const o = (p && typeof p === "object" ? p : {}) as { code?: unknown; message?: unknown; details?: unknown };
   const code = typeof o.code === "string" ? o.code : "";
-  return new ApiError(typeof o.message === "string" && o.message ? o.message : code || "the stream failed", 0, code, queryFault(o.details));
+  return new ApiError(typeof o.message === "string" && o.message ? o.message : code || "the stream failed", 0, code, queryFault(o.details), Array.isArray(o.details) ? o.details : []);
 }
 
 /** A stream that ended without its last frame: the connection went away. */

@@ -57,6 +57,15 @@ html.dark,
 }
 .step-in { animation: step-in 300ms ease-out both; }
 
+/* A scroller inside a panel (the task board's columns, its inspector): a thin thumb that darkens while the
+   pointer is over the panel, no track, and a gutter kept so cards do not shift when the thumb appears. */
+.scroll-thin { scrollbar-gutter: stable; scrollbar-color: color-mix(in oklab, var(--muted-foreground) 25%, transparent) transparent; }
+.scroll-thin:hover { scrollbar-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent) transparent; }
+
+/* The task board while a card is dragged: the column under it, and the card itself. */
+.drop-on { border-color: color-mix(in oklab, var(--tone-blue) 55%, transparent); background-color: color-mix(in oklab, var(--tone-blue) 7%, transparent); }
+.dragging { opacity: 0.45; }
+
 /* The docs (views/docs.tsx): a page rising in, cards in turn (their delay set inline), the phone menu sliding in,
    and the overview's picture of commits flowing into the lake and out to SQL, agents and the API. */
 @keyframes docs-rise {
