@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import { useLoad } from "../api.ts";
 import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
-import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, Seg, SwitchField } from "../parts.tsx";
+import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, Seg, SwitchField, useHashQuery } from "../parts.tsx";
 import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
 import {
@@ -29,36 +29,6 @@ import { Columns, Epss, HBars, LEVEL_COLOR, Meter, SevBadge, SeverityBar, Severi
 import { dayText } from "../format.ts";
 
 // ── The address ─────────────────────────────────────────────────────────────────────────────────────────
-
-/** Fired after a filter rewrites the address in place (replaceState fires no hashchange). */
-const QUERY_EVENT = "ahto:query";
-
-/** The lens's query (`?tab=…&q=…&id=…`) and a way to change it. `push` adds a history entry (a tab, an opened
- *  advisory); without it a filter rewrites the address in place, so Back leaves the page rather than undoing
- *  each keystroke. */
-export function useHashQuery() {
-  const [hash, setHash] = useState(() => location.hash);
-  useEffect(() => {
-    const on = () => setHash(location.hash);
-    addEventListener("hashchange", on);
-    addEventListener(QUERY_EVENT, on);
-    return () => {
-      removeEventListener("hashchange", on);
-      removeEventListener(QUERY_EVENT, on);
-    };
-  }, []);
-  const set = useCallback((patch: Record<string, string | null>, push = false) => {
-    const next = withQuery(location.hash, patch);
-    if (next === location.hash) return;
-    if (push) location.hash = next;
-    else {
-      history.replaceState(history.state, "", next);
-      dispatchEvent(new Event(QUERY_EVENT));
-    }
-  }, []);
-  const params = useMemo(() => new URLSearchParams(hash.split("?")[1] ?? ""), [hash]);
-  return { hash, params, set };
-}
 
 /** A search box's text, written to the address parameter `name` 300 ms after the last key. */
 export function useSearchText(name: string, params: URLSearchParams, set: (patch: Record<string, string | null>) => void) {

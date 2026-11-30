@@ -14,7 +14,7 @@ import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
 import { bytesText, dayText } from "../format.ts";
 import { usePlay } from "../playback.ts";
-import { Avatar, Dot, GRID, Note, Panel, PersonName } from "../parts.tsx";
+import { Avatar, Dot, GRID, Note, Panel, PersonName, TabNav, useHashQuery } from "../parts.tsx";
 import {
   busFactor,
   changeMap,
@@ -37,7 +37,7 @@ import { getUpkeep, streamActivity, type ActivityBucket, type GetSourcesResponse
 import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month, type UpkeepState } from "../workbench-data.ts";
 import { plural } from "./lake.tsx";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
-import { AdvisoriesTab, AdvisoryDrawer, ms, useHashQuery, useSources } from "./security-advisories.tsx";
+import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "./security-charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
@@ -192,24 +192,23 @@ export default function Security({ here }: { here: At }) {
     sources: sources.data ? sources.data.sources.length : undefined,
   };
   const tabs = (
-    <nav aria-label="Security" className="bg-background flex shrink-0 items-end gap-1 overflow-x-auto border-b px-4">
-      {TABS.map((k) => (
-        <a
-          key={k}
-          href={withQuery(hash, { tab: k === "overview" ? null : k, id: null })}
-          aria-current={k === tab ? "page" : undefined}
-          className={cn(
-            "-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap transition-colors",
-            k === tab ? "border-foreground text-foreground font-medium" : "text-muted-foreground hover:text-foreground border-transparent",
-          )}
-        >
-          {k === "overview" ? <LevelIcon className={cn("size-3.5", LEVEL_TEXT_CLASS[level])} aria-hidden /> : null}
-          {k === "maintenance" && state ? <span className={cn("size-1.5 rounded-full", TONE_BAR[state])} aria-hidden /> : null}
-          {TAB_TEXT[k]}
-          {counts[k] !== undefined ? <span className="text-muted-foreground font-mono text-[11.5px] font-normal tabular-nums">{num(counts[k])}</span> : null}
-        </a>
-      ))}
-    </nav>
+    <TabNav
+      label="Security"
+      className="bg-background px-4"
+      current={tab}
+      tabs={TABS.map((k) => ({
+        key: k,
+        href: withQuery(hash, { tab: k === "overview" ? null : k, id: null }),
+        text: TAB_TEXT[k],
+        count: counts[k],
+        icon:
+          k === "overview" ? (
+            <LevelIcon className={cn("size-3.5", LEVEL_TEXT_CLASS[level])} aria-hidden />
+          ) : k === "maintenance" && state ? (
+            <span className={cn("size-1.5 rounded-full", TONE_BAR[state])} aria-hidden />
+          ) : null,
+      }))}
+    />
   );
   const fallback = <DependenciesPanel here={here} eco={eco} cutText={cut ? cutText : ""} where={where} />;
 
