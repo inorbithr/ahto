@@ -7,10 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // upstream is a TLS server that answers with the headers it got, and streams three
@@ -57,8 +61,8 @@ func TestRouteSetsTheRealHeader(t *testing.T) {
 		t.Errorf("url %s", s.URL())
 	}
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL()+"/v1/messages", strings.NewReader("{}"))
-	req.Header.Set("X-Api-Key", "placeholder")
-	req.Header.Set("Authorization", "Bearer placeholder")
+	req.Header.Set("X-Api-Key", s.Token())
+	req.Header.Set("Authorization", "Bearer client-sent")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +83,7 @@ func TestRouteRefusesOtherPaths(t *testing.T) {
 	for _, p := range []string{"/admin", "/v1/../admin", "/v1/./x", "/v2/messages"} {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL(), nil)
 		req.URL.Path = p // kept as is, not cleaned by the client
+		req.Header.Set("X-Api-Key", s.Token())
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -97,6 +102,7 @@ func TestRouteStreamsEvents(t *testing.T) {
 	up := upstream(t, next)
 	s := start(t, context.Background(), up, "")
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL()+"/v1/stream?type=text/event-stream", nil)
+	req.Header.Set("X-Api-Key", s.Token())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +166,7 @@ func TestRouteUpgradesWebSocket(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	_, _ = io.WriteString(conn, "GET /v1/responses HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"+
-		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer placeholder\r\n\r\n")
+		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer "+s.Token()+"\r\n\r\n")
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -176,6 +182,84 @@ func TestRouteUpgradesWebSocket(t *testing.T) {
 	_, _ = io.WriteString(conn, "ping\n")
 	if line, _ := br.ReadString('\n'); line != "echo ping\n" {
 		t.Errorf("after the upgrade read %q", line)
+	}
+}
+
+// TestRouteRequiresToken sends requests without the route's token, from Go and from a
+// separate curl process: each gets 401 and none reaches the upstream, for a route with an
+// x-api-key header and one with Authorization. The right token in the right form passes.
+func TestRouteRequiresToken(t *testing.T) {
+	var hits atomic.Int32
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(up.Close)
+	logs := &lockedBuf{}
+	ctx := zerolog.New(logs).WithContext(t.Context())
+	other := newToken()
+	for _, header := range []string{"x-api-key", "Authorization"} {
+		s, err := Start(ctx, Route{Upstream: up.URL, Header: header, Value: "real-key", Prefix: "/v1/", Transport: up.Client().Transport})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		tok := s.Token()
+		if len(tok) < 43 || tok == other || strings.Trim(tok, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			t.Fatalf("token %d characters, not fresh or not URL-safe", len(tok))
+		}
+		good, bad := tok, "Bearer "+tok
+		if header == "Authorization" {
+			good, bad = "Bearer "+tok, tok
+		}
+		send := func(name, value string) int {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, s.URL()+"/v1/messages", strings.NewReader("{}"))
+			if name != "" {
+				req.Header.Set(name, value)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		for _, c := range []struct{ name, value string }{
+			{"", ""},
+			{header, ""},
+			{header, other},
+			{header, "Bearer " + other},
+			{header, good[:len(good)-1]},
+			{header, good + "x"},
+			{header, bad},
+			{header, "bearer " + tok},
+			{"Proxy-Authorization", good},
+			{map[string]string{"x-api-key": "Authorization", "Authorization": "x-api-key"}[header], good},
+		} {
+			if code := send(c.name, c.value); code != http.StatusUnauthorized {
+				t.Errorf("%s route, %s=%d characters: status %d", header, c.name, len(c.value), code)
+			}
+		}
+		if curl, err := exec.LookPath("curl"); err == nil {
+			out, _ := exec.CommandContext(t.Context(), curl, "-sS", "-o", "/dev/null", "--write-out", "%{http_code}",
+				"--max-time", "10", "-X", "POST", s.URL()+"/v1/messages").Output()
+			if string(out) != "401" {
+				t.Errorf("%s route: curl without the token got %q", header, out)
+			}
+		}
+		if n := hits.Load(); n != 0 {
+			t.Fatalf("%s route: %d requests without the token reached the upstream", header, n)
+		}
+		if code := send(header, good); code != http.StatusOK || hits.Load() != 1 {
+			t.Errorf("%s route with the token: status %d, %d upstream hits", header, code, hits.Load())
+		}
+		hits.Store(0)
+		if strings.Contains(logs.String(), tok) {
+			t.Errorf("%s route: the token is in the log", header)
+		}
+	}
+	if !strings.Contains(logs.String(), "no valid client token") {
+		t.Errorf("no refusal in the log: %s", logs.String())
 	}
 }
 

@@ -156,7 +156,7 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if s := cfg.MCPServers["web"]; s["type"] != "http" || s["url"] != "https://example.test/mcp" {
 		t.Errorf("http server %v", s)
 	}
-	env := a.env("")
+	env := a.env(keyRoute{})
 	if _, ok := envOf(env, "ANTHROPIC_API_KEY"); ok {
 		t.Error("the shell's API key reaches a subscription run")
 	}
@@ -169,8 +169,8 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if !slices.Contains(args, "--bare") || args[slices.Index(args, "--permission-mode")+1] != "acceptEdits" || slices.Contains(args, "--mcp-config") {
 		t.Errorf("api key args %v", args)
 	}
-	env = a.env("http://127.0.0.1:1")
-	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != apiKeyPlaceholder {
+	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
+	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != "run-token" {
 		t.Errorf("api key env %q", v)
 	}
 	if v, _ := envOf(env, "ANTHROPIC_BASE_URL"); v != "http://127.0.0.1:1" {
@@ -185,9 +185,9 @@ func TestChildEnvIsAllowList(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "gh")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth")
 	t.Setenv("LC_CTYPE", "UTF-8")
-	sub := newClaude(Config{Auth: AuthSubscription}, nil, true).env("")
-	key := newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, nil, true).env("http://127.0.0.1:1")
-	codex := newCodex(Config{Auth: AuthSubscription}, nil, true).env()
+	sub := newClaude(Config{Auth: AuthSubscription}, nil, true).env(keyRoute{})
+	key := newClaude(Config{Auth: AuthAPIKey, APIKey: "k"}, nil, true).env(keyRoute{url: "http://127.0.0.1:1", token: "t"})
+	codex := newCodex(Config{Auth: AuthSubscription}, nil, true).env(keyRoute{})
 	mcp := childEnv(nil, map[string]string{"GITHUB_TOKEN": "given"})
 	for name, env := range map[string][]string{"claude": sub, "claude api key": key, "codex": codex, "mcp": mcp} {
 		if _, ok := envOf(env, "AWS_SECRET_ACCESS_KEY"); ok {
@@ -233,7 +233,7 @@ func TestCodexArgsAndEnv(t *testing.T) {
 	if got != want {
 		t.Errorf("args\n got %s\nwant %s", got, want)
 	}
-	env := a.env()
+	env := a.env(keyRoute{})
 	for _, k := range []string{"OPENAI_API_KEY", "CODEX_API_KEY"} {
 		if _, ok := envOf(env, k); ok {
 			t.Errorf("%s reaches a subscription run", k)
@@ -245,17 +245,17 @@ func TestCodexArgsAndEnv(t *testing.T) {
 
 	a = newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxWorkspaceWrite, Model: "m"}, nil, true)
 	got = strings.Join(a.args(Task{}, "http://127.0.0.1:1"), " ")
-	want = `exec --json --skip-git-repo-check --ephemeral -s workspace-write -m m -c openai_base_url="http://127.0.0.1:1/v1" -`
+	want = `exec --json --skip-git-repo-check --ephemeral -s workspace-write -m m -c model_provider="openai" -c openai_base_url="http://127.0.0.1:1/v1" -`
 	if got != want {
 		t.Errorf("api key args\n got %s\nwant %s", got, want)
 	}
-	env = a.env()
+	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
 	for _, kv := range env {
 		if strings.Contains(kv, "real-key") {
 			t.Errorf("the real key is in the environment: %s", kv)
 		}
 	}
-	if v, _ := envOf(env, "CODEX_API_KEY"); v != apiKeyPlaceholder {
+	if v, _ := envOf(env, "CODEX_API_KEY"); v != "run-token" {
 		t.Errorf("api key env %q", v)
 	}
 	for _, k := range []string{"NO_PROXY", "no_proxy"} {
@@ -412,9 +412,9 @@ func TestSetLive(t *testing.T) {
 	}
 }
 
-// TestClaudeAPIKeyThroughProxy runs a fake claude in API key mode: the CLI's environment
-// holds no real key, only a placeholder and the run's proxy URL, and the key still
-// reaches the upstream because the proxy adds it.
+// TestClaudeAPIKeyThroughProxy runs a fake claude in API key mode twice: the CLI's
+// environment holds no real key, only the run's token and proxy URL, and the key still
+// reaches the upstream because the proxy adds it. Each run gets a new token.
 func TestClaudeAPIKeyThroughProxy(t *testing.T) {
 	ctx := context.Background()
 	gotKey := make(chan string, 1)
@@ -425,32 +425,41 @@ func TestClaudeAPIKeyThroughProxy(t *testing.T) {
 	defer up.Close()
 	cli := fakeCLI(t, `env | grep -q real-key && exit 4
 case "$ANTHROPIC_BASE_URL" in http://127.0.0.1:*) ;; *) exit 5 ;; esac
-[ "$ANTHROPIC_API_KEY" = "`+apiKeyPlaceholder+`" ] || exit 6
+[ ${#ANTHROPIC_API_KEY} -eq 43 ] || exit 6
+curl -sf "$ANTHROPIC_BASE_URL/v1/messages" && exit 9
 body=$(curl -sf -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/v1/messages") || exit 7
-printf '{"type":"result","result":"%s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body"`)
+printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' "$ANTHROPIC_BASE_URL" "$body" "$ANTHROPIC_API_KEY"`)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")
 	}
 
 	a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
 	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
-	r, err := Collect(ctx, mustRun(ctx, t, a))
-	if err != nil {
-		t.Fatalf("run: %v", err)
+	var tokens []string
+	for range 2 {
+		r, err := Collect(ctx, mustRun(ctx, t, a))
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		f := strings.Fields(r.Text)
+		if len(f) != 3 || f[1] != "pong" {
+			t.Fatalf("result %q", r.Text)
+		}
+		if k := <-gotKey; k != "real-key" {
+			t.Errorf("the upstream got key %q", k)
+		}
+		waitClosed(t, f[0])
+		tokens = append(tokens, f[2])
 	}
-	proxy, body, _ := strings.Cut(r.Text, " ")
-	if body != "pong" {
-		t.Fatalf("result %q", r.Text)
+	if tokens[0] == tokens[1] {
+		t.Error("two runs got the same token")
 	}
-	if k := <-gotKey; k != "real-key" {
-		t.Errorf("the upstream got key %q", k)
-	}
-	waitClosed(t, proxy)
 }
 
-// TestCodexAPIKeyThroughProxy runs a fake codex in API key mode: the CLI's environment
-// holds no real key, only a placeholder, its flags point the OpenAI provider at the run's
-// proxy, and the key still reaches the upstream as a bearer token because the proxy adds it.
+// TestCodexAPIKeyThroughProxy runs a fake codex in API key mode twice: the CLI's
+// environment holds no real key, only the run's token, its flags choose the OpenAI
+// provider and point it at the run's proxy, and the key still reaches the upstream as a
+// bearer token because the proxy adds it. Each run gets a new token.
 func TestCodexAPIKeyThroughProxy(t *testing.T) {
 	ctx := context.Background()
 	gotAuth := make(chan string, 1)
@@ -459,14 +468,20 @@ func TestCodexAPIKeyThroughProxy(t *testing.T) {
 		_, _ = io.WriteString(w, "pong")
 	}))
 	defer up.Close()
-	cli := fakeCLI(t, `env | grep -q real-key && exit 4
-base=
-for a in "$@"; do case "$a" in openai_base_url=*) base=$(echo "${a#openai_base_url=}" | tr -d '"') ;; esac; done
+	cli := fakeCLI(t, `if [ "$1" = --version ]; then echo "codex-cli `+codexMinKey+`"; exit 0; fi
+env | grep -q real-key && exit 4
+base= provider=
+for a in "$@"; do case "$a" in
+openai_base_url=*) base=$(echo "${a#openai_base_url=}" | tr -d '"') ;;
+'model_provider="openai"') provider=1 ;;
+esac; done
 case "$base" in http://127.0.0.1:*/v1) ;; *) exit 5 ;; esac
-[ "$CODEX_API_KEY" = "`+apiKeyPlaceholder+`" ] || exit 6
+[ -n "$provider" ] || exit 10
+[ ${#CODEX_API_KEY} -eq 43 ] || exit 6
 case "$NO_PROXY" in 127.0.0.1*) ;; *) exit 8 ;; esac
+curl -sf -X POST -H "Authorization: Bearer wrong" "$base/responses" && exit 9
 body=$(curl -sf -X POST -H "Authorization: Bearer $CODEX_API_KEY" "$base/responses") || exit 7
-printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s"}}\n' "$base" "$body"
+printf '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"%s %s %s"}}\n' "$base" "$body" "$CODEX_API_KEY"
 echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not on PATH")
@@ -474,18 +489,82 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 
 	a := newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
 	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
-	r, err := Collect(ctx, mustRun(ctx, t, a))
-	if err != nil {
-		t.Fatalf("run: %v", err)
+	var tokens []string
+	for range 2 {
+		r, err := Collect(ctx, mustRun(ctx, t, a))
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		f := strings.Fields(r.Text)
+		if len(f) != 3 || f[1] != "pong" {
+			t.Fatalf("result %q", r.Text)
+		}
+		if got := <-gotAuth; got != "POST /v1/responses Bearer real-key" {
+			t.Errorf("the upstream got %q", got)
+		}
+		waitClosed(t, strings.TrimSuffix(f[0], "/v1"))
+		tokens = append(tokens, f[2])
 	}
-	base, body, _ := strings.Cut(r.Text, " ")
-	if body != "pong" {
-		t.Fatalf("result %q", r.Text)
+	if tokens[0] == tokens[1] {
+		t.Error("two runs got the same token")
 	}
-	if got := <-gotAuth; got != "POST /v1/responses Bearer real-key" {
-		t.Errorf("the upstream got %q", got)
+}
+
+// TestCodexAPIKeyNeedsVersion refuses API key mode with a codex older than codexMinKey,
+// or one whose version cannot be read, before the proxy starts or the CLI runs. The
+// version is read once per agent. A subscription run does not need the check.
+func TestCodexAPIKeyNeedsVersion(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		version string
+		ok      bool
+	}{
+		{"codex-cli 0.166.0", false},
+		{"codex-cli 0.9.99", false},
+		{"codex-cli dev", false},
+		{"", false},
+		{"codex-cli " + codexMinKey, true},
+		{"codex-cli 0.170.1", true},
+		{"codex-cli 1.0.0", true},
+	} {
+		dir := t.TempDir()
+		cli := fakeCLI(t, `if [ "$1" = --version ]; then echo x >> "`+dir+`/probes"; echo "`+c.version+`"; exit 0; fi
+touch "`+dir+`/ran"
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
+		cfg := Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}
+		a := newCodex(cfg, nil, true)
+		for range 2 {
+			ch, err := a.Run(ctx, Task{})
+			if c.ok {
+				if err != nil {
+					t.Fatalf("%q: %v", c.version, err)
+				}
+				if _, err := Collect(ctx, ch); err != nil {
+					t.Fatalf("%q: %v", c.version, err)
+				}
+				continue
+			}
+			if !errors.Is(err, ErrNotReady) || !strings.Contains(err.Error(), codexMinKey) {
+				t.Fatalf("%q: err %v", c.version, err)
+			}
+			if strings.Contains(err.Error(), "real-key") {
+				t.Fatalf("the error holds the key: %v", err)
+			}
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "probes")); string(b) != "x\n" {
+			t.Errorf("%q: --version ran %d times, want once", c.version, strings.Count(string(b), "x"))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ran")); (err == nil) != c.ok {
+			t.Errorf("%q: the CLI ran: %v", c.version, err == nil)
+		}
+		if s := a.Check(ctx); s.Ready != c.ok {
+			t.Errorf("%q: check %+v", c.version, s)
+		}
+		cfg.Auth = AuthSubscription
+		if s := newCodex(cfg, nil, true).Check(ctx); !s.Ready {
+			t.Errorf("%q: a subscription check %+v", c.version, s)
+		}
 	}
-	waitClosed(t, strings.TrimSuffix(base, "/v1"))
 }
 
 // TestProxyClosesWhenStartFails starts both drivers in API key mode with a CLI that cannot

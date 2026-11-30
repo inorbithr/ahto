@@ -19,7 +19,8 @@ func newClaude(cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
 }
 
 // Run starts the CLI. In API key mode it first starts a credential proxy for the run, so
-// the CLI and everything it runs see only a placeholder key; the proxy closes with the run.
+// the CLI and everything it runs see only the run's token, never the real key; the proxy
+// closes with the run.
 func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	proxy, done, err := a.keyProxy(ctx, a.cfg.APIKey)
 	if err != nil {
@@ -51,11 +52,11 @@ func (a *claudeAgent) args(t Task) []string {
 }
 
 // env is the CLI's environment. In API key mode proxy is the run's credential proxy: the
-// CLI gets its URL and a placeholder key, never the real one.
-func (a *claudeAgent) env(proxy string) []string {
+// CLI gets its URL and the run's token as its key, never the real one.
+func (a *claudeAgent) env(proxy keyRoute) []string {
 	if a.cfg.Auth == AuthAPIKey {
-		set := proxyEnv("ANTHROPIC_API_KEY")
-		set["ANTHROPIC_BASE_URL"] = proxy
+		set := proxyEnv("ANTHROPIC_API_KEY", proxy.token)
+		set["ANTHROPIC_BASE_URL"] = proxy.url
 		return childEnv([]string{"CLAUDE_CONFIG_DIR"}, set)
 	}
 	// A subscription signs in through the CLI's own config, or a token from

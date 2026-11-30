@@ -5,7 +5,7 @@ title: A credential proxy and a CONNECT gate for agent egress
 status: accepted
 date: 2026-11-30
 public: false
-summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, drops every auth header the client sent and sets the real one on the way out. The claude and codex drivers in API key mode start one per run, give the CLI the route's URL as its base URL and a placeholder key, and close it when the run ends, so the real key never enters the CLI's environment. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM. The same package runs a Gate: a CONNECT proxy on a loopback address that serves only a client holding its per-run token, opens a tunnel only to a listed host and port, resolves the name itself and dials only a checked public address, so neither the allow list nor a DNS answer can reach loopback, the local network or a cloud metadata address."
+summary: "Package src/egress runs a Route: a listener on 127.0.0.1 that forwards plain HTTP to one fixed https upstream, serves only a client that sends the route's per-run token, drops every auth header the client sent and sets the real one on the way out. The claude and codex drivers in API key mode start one per run, give the CLI the route's URL as its base URL and the run's token as its key, and close it when the run ends, so the real key never enters the CLI's environment. Codex in API key mode is pinned to its built-in OpenAI provider and needs codex-cli 0.167.0 or newer. The package knows nothing about agents; it is the first piece of the egress path for agents in a microVM. The same package runs a Gate: a CONNECT proxy on a loopback address that serves only a client holding its per-run token, opens a tunnel only to a listed host and port, resolves the name itself and dials only a checked public address, so neither the allow list nor a DNS answer can reach loopback, the local network or a cloud metadata address."
 ---
 
 ## Problem
@@ -284,9 +284,9 @@ allow list and DNS rebinding guards are out of scope for this chunk.
 
 ### Not done
 
-- Any local process can use the route while it is open, since it listens on 127.0.0.1
-  without a token of its own. A per-run token in the placeholder, checked by the route,
-  would close that.
+- Any local process could use the route while it was open, since it listened on 127.0.0.1
+  without a token of its own. Fixed in "The route's token, and codex pinned to its
+  provider" below.
 - `Close` ends streams in flight; a run that ends normally has none left.
 - The claude upstream is fixed to `https://api.anthropic.com`; a configurable base URL
   (for a gateway in front of the API) is not offered yet.
@@ -370,10 +370,9 @@ helper rather than copying it.
 
 ### Not done
 
-- A codex version older than the one checked may not know `openai_base_url`. It would send
-  the placeholder to `api.openai.com` and get 401; the real key still stays out.
-- A user `config.toml` that picks another `model_provider` does not use `openai_base_url`,
-  so such a run would not reach the route. The driver does not override the provider.
+- A codex version older than the one checked might not know `openai_base_url`, and a user
+  `config.toml` that picks another `model_provider` sent the run elsewhere. Both are fixed
+  in "The route's token, and codex pinned to its provider" below.
 - The live API key run for codex is still to be done with a real key.
 
 ## Chunk 2: the Gate (2026-11-30)
@@ -544,6 +543,86 @@ With `authorized` changed to accept anything, `TestGateRequiresToken` and
 `TestStartGateRefusesNonLoopbackListen` fails. `GOOS=windows` and `GOOS=linux` builds of
 `./src/egress` pass.
 
+## The route's token, and codex pinned to its provider (2026-11-30)
+
+### Asked (2026-11-30)
+
+Close the matching hole in the Route, and two gaps in the codex driver. Any local process
+could send requests through a run's route, which adds the real key, because the route
+took any client. Give each Route a per-run token from the same helper as the Gate, forward
+only a request whose route header carries it (`Bearer <token>` for an `Authorization`
+route, the token itself for `x-api-key`), answer anything else with 401, and pass the token
+to the CLI as its API key in place of the fixed placeholder. For codex, also pass
+`-c model_provider="openai"`, check it against codex-cli 0.167.0 with a `config.toml` that
+picks another provider, and refuse API key mode with a clear error on an older codex.
+
+### Found (2026-11-30)
+
+- codex-cli 0.167.0, probed on 2026-11-30 with two logging servers on 127.0.0.1 and a
+  temporary `CODEX_HOME` whose `config.toml` sets `model_provider = "other"` with a
+  `[model_providers.other]` `base_url` on the second server:
+  - With `-c openai_base_url="http://127.0.0.1:<port>/v1"` alone, the run went to the
+    other provider: `POST /v1/responses` with that provider's key. The route saw nothing.
+  - With `-c model_provider="openai"` added, the run went to the route: `GET` and
+    `POST /v1/responses`, each with `Authorization: Bearer <the CODEX_API_KEY value>`.
+    The other provider saw nothing.
+- Code read: `version` in `src/agent/process.go` already runs `<binary> --version` and
+  returns the first line (`codex-cli 0.167.0`); `Check` uses it. It is reused, and the
+  result is kept per agent. `golang.org/x/mod/semver` is already a dependency, used by
+  `src/upgrade` and `src/deps`, so the compare uses it.
+- The route header is the same header the CLI already sends its key in: `x-api-key` for
+  claude, `Authorization: Bearer` for codex. So the token needs no new header and no change
+  in either CLI.
+
+### Decided
+
+1. `Start` makes a token with `newToken` and checks it with `tokenOK` before anything else
+   in the handler. A request without it gets 401 and is never forwarded; the log line has
+   the method and path, never a header value.
+2. The route still drops every auth header the client sent, so the token never travels
+   upstream.
+3. `keyProxy` returns a `keyRoute` (URL and token). The drivers put the token in
+   `ANTHROPIC_API_KEY` or `CODEX_API_KEY`. `apiKeyPlaceholder` is gone.
+4. Codex in API key mode gets `-c model_provider="openai"` before `-c openai_base_url=...`,
+   so the user's `config.toml` cannot send the run to another provider.
+5. `cliAgentBase.minKey` names the oldest release API key mode was checked with
+   (`codexMinKey` = `0.167.0`; claude has none). `keyProxy` checks it before it starts the
+   route; an older release, or a version line it cannot read, returns `ErrNotReady` with a
+   message that names both versions. `Check` reports the same, so the settings page shows
+   it. The version is read once per agent; a CLI that is not found is left to `start`,
+   which already reports it.
+
+### Built (2026-11-30)
+
+- `src/egress/egress.go`: `Start` checks the token first and answers 401; package and
+  `Route.Header` docs describe the token.
+- `src/agent/cli.go`: `keyRoute`, `keyProxy` returns it, `proxyEnv(keyVar, token)`,
+  `minKey`, `keyVersion`, `keyVersionOK`, and `Check` uses `keyVersionOK`.
+- `src/agent/claude.go`, `src/agent/codex.go`: `env` takes the `keyRoute`; codex `args`
+  adds `model_provider`; `codexMinKey`.
+
+### Proof (2026-11-30)
+
+`go test -race -count=1 ./src/egress ./src/agent` passes; `golangci-lint` reports 0 issues.
+
+| Test | What it proves |
+|---|---|
+| `TestRouteRequiresToken` | For an `x-api-key` route and an `Authorization` route, ten wrong values (none, empty, another token, `Bearer` with another token, a prefix, one character more, the wrong form, lowercase `bearer`, the token in `Proxy-Authorization`, the token in the other header) each get 401, and a real curl without the token gets 401. The upstream sees none of them. The right token gets 200 with one upstream hit. The token is not in the log. |
+| `TestClaudeAPIKeyThroughProxy`, `TestCodexAPIKeyThroughProxy` | A fake CLI holds a 43-character key that is not the real one, a request from it without the key (or with another) is refused, and with it the upstream gets the real key. Two runs get two different tokens. The codex fake also requires `model_provider="openai"`. |
+| `TestCodexArgsAndEnv` | The API key arguments are `... -c model_provider="openai" -c openai_base_url="http://127.0.0.1:1/v1" -`, and `CODEX_API_KEY` is the run's token. |
+| `TestCodexAPIKeyNeedsVersion` | `0.166.0`, `0.9.99`, `dev` and an empty line are refused with `ErrNotReady` naming 0.167.0; the CLI never runs and `Check` is not ready. `0.167.0`, `0.170.1` and `1.0.0` run. `--version` runs once for two runs. Subscription mode is not checked. |
+
+With the token check removed from `Start`, `TestRouteRequiresToken` and both
+through-proxy tests fail. With the provider argument removed, `TestCodexArgsAndEnv` and
+`TestCodexAPIKeyThroughProxy` fail. With the version check removed from `keyProxy`,
+`TestCodexAPIKeyNeedsVersion` fails. With a fixed 43-character key in place of the token,
+both through-proxy tests fail. `GOOS=windows` and `GOOS=linux` builds of `./src/egress` and
+`./src/agent` pass.
+
+### Not done
+
+- The live API key runs for claude and codex are still to be done with real keys.
+
 ## Next chunks
 
 1. Done in chunk 2: a CONNECT proxy with a host allow list (the Gate).
@@ -563,8 +642,12 @@ With `authorized` changed to accept anything, `TestGateRequiresToken` and
 - 2026-11-30: codex behind the Route. Unit and package tests pass, the real codex CLI was
   seen sending the real key through the route, subscription mode passed live; the live
   API key test was not run for lack of an OpenAI key.
+- 2026-11-30: chunk 2, the Gate. Package tests pass with the race detector, a real curl
+  went through it with `HTTPS_PROXY`, and the guard tests fail with the guards removed.
 - 2026-11-30: the gate's token and a loopback listen. Package tests pass with the race
   detector, a real curl went through with the token in `HTTPS_PROXY` and got 407 without
   it, and the new tests fail with the checks removed.
-- 2026-11-30: chunk 2, the Gate. Package tests pass with the race detector, a real curl
-  went through it with `HTTPS_PROXY`, and the guard tests fail with the guards removed.
+- 2026-11-30: the route's token, codex pinned to its provider, and the codex version
+  check. Package tests pass with the race detector, codex-cli 0.167.0 was seen honouring
+  the provider override over a user `config.toml`, and each new test fails with its check
+  removed.

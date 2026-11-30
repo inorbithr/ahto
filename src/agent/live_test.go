@@ -113,7 +113,7 @@ func TestLiveCLI(t *testing.T) {
 }
 
 // TestLiveAPIKey runs the real claude and codex CLIs in API key mode. The CLI holds only
-// the placeholder key, so an answer proves the run's credential proxy added the real one.
+// the run's token, so an answer proves the run's credential proxy added the real key.
 func TestLiveAPIKey(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
@@ -125,10 +125,10 @@ func TestLiveAPIKey(t *testing.T) {
 	}{
 		{Claude, "ANTHROPIC_API_KEY", s.Claude,
 			func(c Config) Agent { return newClaude(c, nil, true) },
-			func(a Agent) []string { return a.(*claudeAgent).env("http://127.0.0.1:1") }},
+			func(a Agent) []string { return a.(*claudeAgent).env(keyRoute{url: "http://127.0.0.1:1", token: "t"}) }},
 		{Codex, "OPENAI_API_KEY", s.Codex,
 			func(c Config) Agent { return newCodex(c, nil, true) },
-			func(a Agent) []string { return a.(*codexAgent).env() }},
+			func(a Agent) []string { return a.(*codexAgent).env(keyRoute{url: "http://127.0.0.1:1", token: "t"}) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			key := os.Getenv(c.keyVar)

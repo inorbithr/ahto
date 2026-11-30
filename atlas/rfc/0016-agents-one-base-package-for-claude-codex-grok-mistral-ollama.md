@@ -104,8 +104,8 @@ are three transports:
 
 | Name | Transport | Subscription | Key |
 |---|---|---|---|
-| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` | `--bare`; the key stays in ahto: a credential proxy on 127.0.0.1 (`src/egress`, RFC 0022) adds it, and the CLI gets `ANTHROPIC_BASE_URL` and a placeholder key |
-| `codex` | Process: `codex exec --json --skip-git-repo-check --ephemeral` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CODEX_HOME` | the key stays in ahto: a credential proxy on 127.0.0.1 (RFC 0022) adds it as a bearer token, and the CLI gets `-c openai_base_url=...` and a placeholder in `CODEX_API_KEY` |
+| `claude` | Process: `claude -p --output-format stream-json --verbose` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_OAUTH_TOKEN` | `--bare`; the key stays in ahto: a credential proxy on 127.0.0.1 (`src/egress`, RFC 0022) adds it, and the CLI gets `ANTHROPIC_BASE_URL` and the run's token as its key; the proxy serves only that token |
+| `codex` | Process: `codex exec --json --skip-git-repo-check --ephemeral` | the signed-in CLI; its environment holds only the allow list in "Process" above, plus `CODEX_HOME` | the key stays in ahto: a credential proxy on 127.0.0.1 (RFC 0022) adds it as a bearer token; the CLI gets `-c model_provider="openai" -c openai_base_url=...` and the run's token in `CODEX_API_KEY`, and the proxy serves only that token; needs codex-cli 0.167.0 or newer, else the run is refused |
 | `grok` | Chat at `https://api.x.ai/v1` | not offered: there is no Grok CLI here | `api_key` |
 | `mistral` | Chat at `https://api.mistral.ai/v1` | not offered | `api_key` |
 | `ollama` | Chat at `http://127.0.0.1:11434/v1` | not needed (`auth: none`) | optional, for a proxy in front |
@@ -253,3 +253,6 @@ service, live checks.
 - 2026-11-30: in API key mode the Claude key no longer enters the CLI's environment. Each run
   starts a credential proxy on 127.0.0.1 that sets the real key on the way to the API; the CLI
   holds a placeholder (RFC 0022).
+- 2026-11-30: in API key mode the CLI holds the run's token in place of the placeholder, and
+  the credential proxy serves only that token. Codex also gets `-c model_provider="openai"`
+  and is refused in API key mode below codex-cli 0.167.0 (RFC 0022).
