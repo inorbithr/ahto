@@ -251,7 +251,11 @@ func TestGateReportsDecisions(t *testing.T) {
 		mu  sync.Mutex
 		got []string
 	)
+	// A slow listener: the allow must still be in the report once the client sees 200.
 	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}, Decided: func(host string, port uint16, allowed bool) {
+		if allowed {
+			time.Sleep(50 * time.Millisecond)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, fmt.Sprintf("%s:%d %v", host, port, allowed))

@@ -218,12 +218,14 @@ func (gt *gate) serveHTTP(log zerolog.Logger, w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer gt.untrack(client, upstream)
+	// Decided hears the allow before the client hears 200, so a client that saw the tunnel
+	// open never finds its host missing from the report.
+	gt.decided(host, port, true)
 	_ = client.SetWriteDeadline(time.Now().Add(gt.IdleTimeout))
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
 	ev.Info().Str("decision", "allow").Msg("egress: gate tunnel open")
-	gt.decided(host, port, true)
 	// Bytes the client sent after the CONNECT line, already read into rw, go first.
 	var early []byte
 	if n := rw.Reader.Buffered(); n > 0 {
