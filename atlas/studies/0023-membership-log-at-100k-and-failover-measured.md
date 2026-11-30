@@ -5,7 +5,7 @@ title: The membership log at 100,000 entries, and failover with Raft's defaults
 status: done
 date: 2026-11-27
 public: false
-summary: "Measured for RFC 0014 chunk e. An append at 100,000 entries went from a full snapshot rebuild to a layered copy-on-write update (6.7 ms to 31 µs). Load costs what it cost before, and is still 646 ms against the 100 ms target, mostly ed25519. With Raft's default timeouts a failover elected in 1.9–2.7 s, and no node lost its lease."
+summary: "Measured for RFC 0014 chunk e. An append at 100,000 entries went from a full snapshot rebuild to a layered copy-on-write update (6.7 ms to 31 µs). Load was still 646 ms against the 100 ms target, mostly ed25519; a pipelined load (2026-11-30) cut it by a third on a busy 14-core host, and the target still needs a checkpoint. With Raft's default timeouts a failover elected in 1.9–2.7 s, and no node lost its lease."
 ---
 
 ## What was asked
@@ -192,3 +192,49 @@ the model catches each.
 - this study and the RFC section.
 
 The raw benchmark files were kept unchanged: one file per binary, six runs each.
+
+## Pipelined load (2026-11-30)
+
+**What changed.** The old load verified every entry on every core up front, kept all
+the hashes, then applied the entries one by one, parsing each entry twice. The new load
+runs the two at once: workers parse, verify and hash blocks of 256 entries on every core,
+and the loading goroutine applies each finished block in log order while the workers
+check the next ones. Each entry is parsed once. At most two blocks a worker are in
+flight, so memory stays bounded however long the log is.
+
+**One semantic change.** The first bad entry in log order is now the error, whatever its
+kind. Before, a forged signature anywhere failed the load before any entry was applied,
+so a forged entry late in the log won over a gap early in it. Restore loads into a fresh
+log and keeps the old one on any error, so no caller can see a half-applied log either
+way.
+
+**Measured** with benchstat, `BenchmarkLoadV2`, darwin/arm64, Go 1.27.4. The host was
+busy (load average about 35 from other sessions' builds), so the spreads are wide; the
+4-core run is pinned with `-test.cpu 4` to cut the noise.
+
+| Run | Case | Time | Memory | Allocs |
+|---|---|---|---|---|
+| 14 cores, n=12 | 100k | 1316 → 861 ms, −34.6% (p=0.000) | −0.44% | +0.3% |
+| 14 cores, n=12 | 10k | ~ (p=0.219) | 8.4 → 10.8 MiB, +27.5% | +0.6% |
+| 4 cores, n=9 | 10k | 114.1 → 94.0 ms, −17.7% (p=0.000) | +5.25% | +0.4% |
+| 4 cores, n=9 | 100k | 1078.7 → 974.0 ms, ~ (p=0.161, spread 24–40%) | 86.71 → 84.45 MiB, −2.6% | +0.3% |
+
+The 10k memory rise on 14 cores is the prefilled block list (28 blocks of 256 entries),
+a fixed cost that does not grow with the log. Allocations are flat.
+
+**Test.** `TestLoadBlocks` loads a log of four blocks and a part, checks its length and
+head, forges a signature in the fourth block (the error names entry 775, and a failed
+Restore leaves the log as it was), then swaps two entries before the forged one in the
+same block (a gap wins, the log is unchanged). Four mutations were each caught: no
+verify, a worker error dropped, the wrong hash kept, the error returned before the
+block's good entries apply. `go test -race` passes for `p2p` and `authority`.
+
+**Decision.** This keeps the full check of every entry and buys a third at 100k on a
+busy host. It does not reach the 100 ms or 10 MB target: at 100k, ed25519 on every entry
+still costs more than that on any core count we have. The target needs a node to skip
+verifying entries a group-signed checkpoint already covers (RFC 0014, the `checkpoint`
+entry), which is its own change.
+
+To reproduce: build the test binary at the parent commit and at this one, run each with
+`-test.bench 'LoadV2' -test.benchmem -test.count 12` (and once more with `-test.cpu 4
+-test.count 9`), and compare the two outputs with benchstat.
