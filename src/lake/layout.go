@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,6 +75,12 @@ func Open(ctx context.Context, s Settings, mode Mode) (*Lake, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
+	// git runs in other folders and gets paths below the lake, so they are absolute.
+	dir, err := filepath.Abs(s.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("lake: %w", err)
+	}
+	s.Dir = dir
 	if mode == Read {
 		if _, err := os.Stat(s.Dir); errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNoLake
