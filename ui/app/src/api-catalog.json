@@ -4,7 +4,7 @@
     "name": "Ask",
     "method": "POST",
     "path": "/v1/agents/{name}/ask",
-    "description": "Runs an agent to its end and answers with the whole run. For a client that cannot\nread a stream; Run is better for anything a person watches."
+    "description": "Runs an agent to its end and returns its final answer, its usage and every event of\nthe run. Takes the same input and gives the same errors as Run; use it from a client\nthat cannot read a stream, and Run for anything a person watches."
   },
   {
     "tag": "agent",
@@ -18,7 +18,7 @@
     "name": "Run",
     "method": "POST",
     "path": "/v1/agents/{name}/runs",
-    "description": "Runs an agent and streams what it does: text as it comes, tool calls and their\nresults, usage, and one done event at the end (after an error event when it failed).",
+    "description": "Runs an agent and streams what it does: text as it comes, tool calls and their\nresults, usage, and one done event at the end (after an error event when it failed).\nPass name and prompt; dir, model, system and max_turns are optional. The agent may\nchange files in dir, as its sandbox allows. Server stream: the first message may\ntake a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an\nempty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an\nunknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;\nPERMISSION_DENIED on a public gateway or one that accepts remote clients.",
     "stream": true
   },
   {
@@ -70,112 +70,112 @@
     "name": "FindTraces",
     "method": "GET",
     "path": "/v1/debug/traces",
-    "description": "Traces, newest first: their root span, duration, span count and first error. Paged."
+    "description": "Finds traces, newest first, each with its root span, duration, span count and first\nerror. All filters are optional and combine; page_size 0 is 50, at most 500, and\nnext_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us."
   },
   {
     "tag": "debug",
     "name": "GetCrash",
     "method": "GET",
     "path": "/v1/debug/crashes/{id}",
-    "description": "One crash group: the panic, the crashing goroutine, and every goroutine of its last\ncrash grouped by state and stack."
+    "description": "Returns one crash group: the panic, the crashing goroutine, and every goroutine of\nits last crash grouped by state and stack. Pass the id from ListCrashes or\nReportCrash; NOT_FOUND when the store no longer has it."
   },
   {
     "tag": "debug",
     "name": "GetTrace",
     "method": "GET",
     "path": "/v1/debug/traces/{trace_id}",
-    "description": "One trace: every span with its attributes, events and code, and the logs that carry\nits trace id."
+    "description": "Returns one trace: every span with its attributes, events and code, and the logs that\ncarry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);\nNOT_FOUND when the store no longer has it."
   },
   {
     "tag": "debug",
     "name": "ListCrashes",
     "method": "GET",
     "path": "/v1/debug/crashes",
-    "description": "Crash groups (one per crashing stack and build), newest first. Paged."
+    "description": "Lists crash groups (one per crashing stack and build), newest first. Filter by\nservice and since; page_size 0 is 50, at most 500, and next_page_token reads on."
   },
   {
     "tag": "debug",
     "name": "ListLogs",
     "method": "GET",
     "path": "/v1/debug/logs",
-    "description": "Log records, newest first. Paged."
+    "description": "Lists log records, newest first, or in time order when trace_id is set. All filters\nare optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads\non. INVALID_ARGUMENT for a min_severity that is not a severity name."
   },
   {
     "tag": "debug",
     "name": "ListTargets",
     "method": "GET",
     "path": "/v1/debug/targets",
-    "description": "The services that sent anything, with the builds they ran, their counts, and whether\nthe OTLP listener is on."
+    "description": "Lists the services that sent traces, logs or crashes, with the builds they ran, their\ncounts, and whether the OTLP listener is on and where. Takes no input; it also tells\nhow many days the store keeps what it got."
   },
   {
     "tag": "debug",
     "name": "ReportCrash",
     "method": "POST",
     "path": "/v1/debug/crashes",
-    "description": "Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and\nanswers the crash group it joined."
+    "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
   },
   {
     "tag": "function",
     "name": "Add",
     "method": "POST",
     "path": "/v1/functions",
-    "description": "Adds a function from a folder on the server's machine or from an upload. The module\nmust compile; a name that is taken is refused unless replace is set."
+    "description": "Adds a function from a folder on the server's machine, an upload or a module URL,\nand returns it. Writes the manifest and module under the lake folder. The module must\ncompile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that\nis taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always\ntaken. A folder is PERMISSION_DENIED while the gateway accepts remote clients."
   },
   {
     "tag": "function",
     "name": "Call",
     "method": "POST",
     "path": "/v1/functions/{name}/call",
-    "description": "Calls a function over rows and answers its output rows. A function that fails is an\nanswer with error set, not a failed call. A public gateway (GetInfo.public) calls\nbuilt-ins only: any other kind is refused with PERMISSION_DENIED."
+    "description": "Calls a function over input rows and returns its output rows, the lines it logged\nand the run it made. Pass name; add repository and commit_oid, args, and rows or\ninput (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A\nfunction that fails is an answer with error set, not a failed call. A public gateway\n(GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED."
   },
   {
     "tag": "function",
     "name": "Get",
     "method": "GET",
     "path": "/v1/functions/{name}",
-    "description": "Gets one function."
+    "description": "Returns one function: its manifest, version, trigger, columns, params and limits.\nPass its name as List gives it; NOT_FOUND when there is none."
   },
   {
     "tag": "function",
     "name": "GetRun",
     "method": "GET",
     "path": "/v1/functions/{name}/runs/{id}",
-    "description": "Gets one run of a function."
+    "description": "Returns one run of a function: its status, error, logs, row counts and duration.\nPass the function's name and the run's id from ListRuns; NOT_FOUND when the server no\nlonger keeps it (it keeps the last 50)."
   },
   {
     "tag": "function",
     "name": "List",
     "method": "GET",
     "path": "/v1/functions",
-    "description": "Lists the functions, by name."
+    "description": "Lists the functions the server keeps, built-in and added, by name, with facets that\ncount them per category, kind and tag. Every filter (query, category, kind, tag) is\noptional and they combine. There is no paging: the answer holds them all."
   },
   {
     "tag": "function",
     "name": "ListRuns",
     "method": "GET",
     "path": "/v1/functions/{name}/runs",
-    "description": "Lists the last runs of a function, newest first."
+    "description": "Lists the last runs of a function, newest first. The server keeps the last 50 runs\nof each function in a file under the lake folder, so they survive a restart.\nNOT_FOUND for an unknown function."
   },
   {
     "tag": "function",
     "name": "Remove",
     "method": "DELETE",
     "path": "/v1/functions/{name}",
-    "description": "Removes a function and its files. Its runs go with it."
+    "description": "Removes a function, its files and its runs, and returns nothing. Pass its name;\nNOT_FOUND when there is none, FAILED_PRECONDITION for a built-in."
   },
   {
     "tag": "function",
     "name": "Test",
     "method": "POST",
     "path": "/v1/functions:test",
-    "description": "Tries a function without adding it: compiles the module of the request, calls it\nonce over the request's rows and answers as Call does. Nothing is kept: the server's\nfunctions, runs and cache stay as they were, so a module can be tried while others\nuse the function of the same name. A public gateway refuses it, as it refuses Call\nof a wasm function."
+    "description": "Tries a function without adding it: compiles the module of the request, calls it\nonce over the request's rows and returns what Call returns. Pass a folder, an upload\nor a fetch as Add takes it, and the call's fields as Call takes them. Nothing is\nkept: the server's functions, runs and cache stay as they were, so a module can be\ntried while others use the function of the same name. A public gateway refuses it\n(PERMISSION_DENIED), as it refuses Call of a wasm function."
   },
   {
     "tag": "function",
     "name": "WatchRuns",
     "method": "GET",
     "path": "/v1/functions/{name}/runs/watch",
-    "description": "Streams the runs of a function: first the runs ListRuns lists with reset set, then\neach new run as it finishes. When the function is replaced its runs start again, and\nthe next message has reset set. The stream ends with NOT_FOUND when the function is\nremoved. Over REST it is a server-sent event stream. It is declared before GetRun so\nthat its route wins over runs/{id}.",
+    "description": "Streams the runs of a function: first the runs ListRuns lists with reset set, then\neach new run as it finishes. When the function is replaced its runs start again, and\nthe next message has reset set. The stream never ends by itself; it ends with\nNOT_FOUND when the function is removed. Over REST it is a server-sent event stream.\nIt is declared before GetRun so that its route wins over runs/{id}.",
     "stream": true
   },
   {
@@ -183,56 +183,56 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins with an invite: creates the person and their first credential and signs in."
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready."
   },
   {
     "tag": "identity",
     "name": "AddCredential",
     "method": "POST",
     "path": "/v1/identity/credentials",
-    "description": "Adds a device key or a passkey to the signed-in person."
+    "description": "Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce\nfrom CreateSignInChallenge and the new credential with its proof that its holder has\nthe key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED\notherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to\nthe membership log."
   },
   {
     "tag": "identity",
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal. Admins only; default deny."
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log."
   },
   {
     "tag": "identity",
     "name": "CancelQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/cancel",
-    "description": "Cancels an open quorum request, which frees its slot at once. Only an admin may."
+    "description": "Cancels an open quorum request, which frees its slot at once, and returns the request\nin state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that\nid."
   },
   {
     "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",
-    "description": "Creates an invite. The token is in this answer only; the log keeps its hash."
+    "description": "Creates an invite for a new person with a role and returns the invite and its token.\nThe token is in this answer only; the log keeps its hash. The invite lives for ttl, 0\nmeaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a\nrole that is not admin or member or a ttl over the longest an invite may live."
   },
   {
     "tag": "identity",
     "name": "CreateOneTimeCode",
     "method": "POST",
     "path": "/v1/identity/signin/code",
-    "description": "The one-time code `ahto ui` prints: the node's own key signs a challenge, over\nloopback only, and gets a code that signs one browser in as the node owner through\nVerifySignIn within 5 minutes. A new code replaces the last. Refused whenever\nallow_remote is true."
+    "description": "Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge\nfrom CreateSignInChallenge and gets a code that signs one browser in as the node\nowner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no\nsession, but works over loopback only: it is refused from any other address, and\nwhenever allow_remote is true."
   },
   {
     "tag": "identity",
     "name": "CreateSignInChallenge",
     "method": "POST",
     "path": "/v1/identity/signin/challenge",
-    "description": "Starts a sign-in: a one-time nonce, valid 5 minutes, bound to this network and the\ncaller's origin. The device or passkey signs it and VerifySignIn checks it."
+    "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input."
   },
   {
     "tag": "identity",
     "name": "ExportAuditEvents",
     "method": "GET",
     "path": "/v1/identity/audit/export",
-    "description": "Streams the audit events of a time range in order, for a SIEM or an archive.",
+    "description": "Streams the audit events of a time range, oldest first, one per message, for a SIEM\nor an archive. Admins only. Server stream: it ends after the last event up to until\n(or now).",
     "stream": true
   },
   {
@@ -240,196 +240,196 @@
     "name": "GetAuthorityStatus",
     "method": "GET",
     "path": "/v1/identity/authority",
-    "description": "The network's authority as this node sees it: lease, epoch, group, outage policy.\n\"Reconnecting\" in the UI is lease_state RECONNECTING; nobody is signed out."
+    "description": "Returns the network's authority as this node sees it: the lease state and expiry, the\nepoch and its certificate, the group of nodes and which are reachable, the newest log\nentry applied, and the outage policy. \"Reconnecting\" in the UI is lease_state\nRECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log\nand identity is off. Takes no input."
   },
   {
     "tag": "identity",
     "name": "GetNetworkPolicy",
     "method": "GET",
     "path": "/v1/identity/policy",
-    "description": "The network-wide rules: session profile, outage policy, names."
+    "description": "Returns the network-wide rules: the session profile and its timeouts, the outage\npolicy and the passkey authenticator rules. Takes no input."
   },
   {
     "tag": "identity",
     "name": "GetPerson",
     "method": "GET",
     "path": "/v1/identity/persons/{id}",
-    "description": "One person with their roles."
+    "description": "Returns one person with their roles (grants), by id. Anyone may read themselves;\nanother person is for an admin, and NOT_FOUND for anyone else, so ids cannot be\nprobed."
   },
   {
     "tag": "identity",
     "name": "GetSession",
     "method": "GET",
     "path": "/v1/identity/session",
-    "description": "The caller's session and person. UNAUTHENTICATED when there is none."
+    "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth."
   },
   {
     "tag": "identity",
     "name": "GrantRole",
     "method": "POST",
     "path": "/v1/identity/roles/grant",
-    "description": "Grants a role to a person or a workload, optionally on resources that match a glob."
+    "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log."
   },
   {
     "tag": "identity",
     "name": "ListAuditEvents",
     "method": "GET",
     "path": "/v1/identity/audit",
-    "description": "Audit events: who did what, with which outcome; never request content."
+    "description": "Lists audit events, newest first: who did what, with which outcome, never the\nrequest's content. Filter by action, person and time range (since, until). Admins\nonly. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and\ntotal_size counts them all."
   },
   {
     "tag": "identity",
     "name": "ListCredentials",
     "method": "GET",
     "path": "/v1/identity/credentials",
-    "description": "Device keys and passkeys of the network or of one person."
+    "description": "Lists the live device keys and passkeys ordered by key: of person_id when set, else\nof the whole network for an admin and the caller's own for anyone else. Only an admin\nmay name another person. The log keeps no label or times for a credential, so those\nstay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on."
   },
   {
     "tag": "identity",
     "name": "ListGuardians",
     "method": "GET",
     "path": "/v1/identity/guardians",
-    "description": "The guardians who can recover the network, the threshold, the last rehearsal and the\nquorum requests still open."
+    "description": "Lists the guardians who can recover the network, the threshold, when a rehearsal last\npassed and the quorum requests still open. Admins only. Takes no input."
   },
   {
     "tag": "identity",
     "name": "ListInvites",
     "method": "GET",
     "path": "/v1/identity/invites",
-    "description": "Invites of the network, open and used."
+    "description": "Lists the invites of the network, open and used, oldest first. Admins only. Paged:\npage_size 0 means 50, at most 200; next_page_token reads on, and total_size counts\nthem all."
   },
   {
     "tag": "identity",
     "name": "ListPersons",
     "method": "GET",
     "path": "/v1/identity/persons",
-    "description": "People in the network."
+    "description": "Lists the people in the network in the order they were admitted: everyone for an\nadmin, only the caller for anyone else. Revoked people are left out unless\ninclude_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token\nreads on, and total_size counts them all."
   },
   {
     "tag": "identity",
     "name": "ListSessions",
     "method": "GET",
     "path": "/v1/identity/sessions",
-    "description": "Sessions on this node: the caller's own, or a person's for an admin."
+    "description": "Lists the sessions on this node, newest first: the caller's own, or, for an admin who\nnames person_id, another person's. Sessions are kept on this node only, not in the\nnetwork's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,\nand total_size counts them all."
   },
   {
     "tag": "identity",
     "name": "ListWorkloads",
     "method": "GET",
     "path": "/v1/identity/workloads",
-    "description": "Service principals, such as build nodes. A workload is never a person."
+    "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non."
   },
   {
     "tag": "identity",
     "name": "Revoke",
     "method": "POST",
     "path": "/v1/identity/revoke",
-    "description": "Revokes a person, a credential, a workload or an invite. Open sessions and streams\nof what is revoked end at once on every node the authority reaches."
+    "description": "Revokes a person, a credential, a workload or an invite, whichever target names, and\nreturns its position in the log. Open sessions and streams of what is revoked end at\nonce on every node the authority reaches. Pass a short reason with no names or\npersonal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when\nit would revoke the last admin or an invite that is used already."
   },
   {
     "tag": "identity",
     "name": "RevokeRole",
     "method": "POST",
     "path": "/v1/identity/roles/revoke",
-    "description": "Takes back a grant."
+    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin."
   },
   {
     "tag": "identity",
     "name": "RevokeSession",
     "method": "POST",
     "path": "/v1/identity/sessions/revoke",
-    "description": "Ends one session on this node. Needs no lease: sessions are local."
+    "description": "Ends one session on this node by its id and returns nothing. A member may end only\ntheir own sessions; an admin may end any. Needs no lease, since sessions are local.\nErrors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is\nno such session."
   },
   {
     "tag": "identity",
     "name": "SetGuardians",
     "method": "POST",
     "path": "/v1/identity/guardians",
-    "description": "Proposes a new guardian set. It applies once the current guardians sign the request."
+    "description": "Proposes a new guardian set and threshold and returns the quorum request that carries\nit. The set replaces the one in force and applies once enough current guardians sign\nthe request (SignQuorumRequest). Admins only."
   },
   {
     "tag": "identity",
     "name": "SetNetworkPolicy",
     "method": "POST",
     "path": "/v1/identity/policy",
-    "description": "Changes the network-wide rules. A field left UNSPECIFIED or zero keeps its value."
+    "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey."
   },
   {
     "tag": "identity",
     "name": "SignOut",
     "method": "POST",
     "path": "/v1/identity/signout",
-    "description": "Ends the caller's session and clears the cookie."
+    "description": "Ends the caller's own session and clears the session cookie. Takes no input and\nreturns nothing. Works for a session that needs reauthentication."
   },
   {
     "tag": "identity",
     "name": "SignQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/sign",
-    "description": "Adds one guardian's signature to a quorum request (a guardian change or a rehearsal)."
+    "description": "Adds one guardian's signature to an open quorum request (a guardian change or a\nrehearsal) and returns the request. Pass the request's id, the guardian's fingerprint\nand its signature over the request's payload. The signature is the authority, so any\nsigned-in caller may hand it in. FAILED_PRECONDITION when no open request has that\nid."
   },
   {
     "tag": "identity",
     "name": "StartRecoveryRehearsal",
     "method": "POST",
     "path": "/v1/identity/guardians/rehearsal",
-    "description": "Starts a recovery rehearsal: the guardians sign a throwaway successor, proving the\nnetwork can be recovered. It passes once the threshold have signed."
+    "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input."
   },
   {
     "tag": "identity",
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge, a passkey assertion or the local one-time code and starts\na session. With a session cookie present it renews that session instead: the one tap\nthe enterprise profile asks for after an hour idle."
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection."
   },
   {
     "tag": "security",
     "name": "GetAdvisory",
     "method": "GET",
     "path": "/v1/security/advisories/{id}",
-    "description": "Gets one advisory by its id or any alias, with its affected ranges, references, the\nKEV entry and EPSS score of its CVE, and the lake repositories that hold its commits."
+    "description": "Gets one advisory by its id or any alias, with its affected ranges, references, the\nKEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.\nFails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has\nthat id or alias."
   },
   {
     "tag": "security",
     "name": "GetPosture",
     "method": "GET",
     "path": "/v1/security/posture",
-    "description": "How safe a repository is at a commit: its findings by severity, a grade, its\ndependencies, its manifests, and what the advisories say of the packages it uses."
+    "description": "Gets how safe a repository is at a commit: a grade from A to F, its findings by\nseverity, its dependencies, its manifests, and what the advisories say of the\npackages it uses. Pass repo and, optionally, a commit or ref (the default branch head\nwhen empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when\nthe repository or commit is not in the lake."
   },
   {
     "tag": "security",
     "name": "GetSources",
     "method": "GET",
     "path": "/v1/security/sources",
-    "description": "Lists the feeds of the last sync and how each went."
+    "description": "Lists the advisory feeds as the last sync left them, with how each one went. Takes no\narguments. The list is empty before the first sync. Fails with UNAVAILABLE while the\nlake is not open."
   },
   {
     "tag": "security",
     "name": "ListDependencies",
     "method": "GET",
     "path": "/v1/security/dependencies",
-    "description": "Lists the packages a repository's manifests and lockfiles pin at a commit."
+    "description": "Lists the packages a repository's manifests and lockfiles pin at a commit, one entry\nper ecosystem, name and version. Filter by ecosystem, words in the name, direct only,\nor vulnerable only. Paged with page_size (default 200, at most 1000) and page_token.\nFails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository\nor commit is not in the lake."
   },
   {
     "tag": "security",
     "name": "ListFindings",
     "method": "GET",
     "path": "/v1/security/findings",
-    "description": "Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at\na version an advisory says is affected (vulnerable_dependency), or the commit itself\ninside an advisory's GIT range (vulnerable_commit)."
+    "description": "Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned\nat an affected version (vulnerable_dependency), the commit inside an advisory's GIT\nrange (vulnerable_commit), and, when asked for by kinds, secrets, dangerous calls and\nsensitive files found in the files. Filters, order and paging (page_size default 100,\nat most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and\nwith NOT_FOUND when the repository or commit is not in the lake."
   },
   {
     "tag": "security",
     "name": "SearchAdvisories",
     "method": "GET",
     "path": "/v1/security/advisories",
-    "description": "Searches the advisories: words, ids, packages, filters, facets and pages."
+    "description": "Searches the advisories and returns one page of matches with facet counts for the\nwhole result. Pass words, an ecosystem, a package, a minimum severity, KEV or EPSS\nfilters, an order, and page_size and page_token (default 50, at most 200). Withdrawn\nadvisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page\nsize or token, and with UNAVAILABLE while the lake is not open."
   },
   {
     "tag": "security",
     "name": "StreamFindings",
     "method": "GET",
     "path": "/v1/security/findings/stream",
-    "description": "Sends the findings of a repository at a commit as they are found, with the filters of\nListFindings: the advisory findings first, then the code findings as the files are\nscanned, then a last message with phase done and the counts. Over REST it is a\nserver-sent event stream.",
+    "description": "Streams the findings of a repository at a commit as they are found, with the filters\nof ListFindings but no paging: the advisory findings first, then the code findings as\nthe files are scanned, then a last message with phase done and the counts. Fails like\nListFindings. Over REST it is a server-sent event stream.",
     "stream": true
   },
   {
@@ -437,7 +437,7 @@
     "name": "SyncAdvisories",
     "method": "POST",
     "path": "/v1/security/sync",
-    "description": "Downloads the feeds and replaces the advisory tables, streaming progress as it goes.\nThe last message has report set. Refused in public mode. Over REST it is a\nserver-sent event stream.",
+    "description": "Downloads the advisory feeds and replaces the advisory tables of the lake in one run.\nPass feeds to sync only some of them, or offline to read the kept copies without\ndownloading. This writes the lake. It is a server stream: each message reports one\nstep of one feed, and the last message has report set. A feed that fails keeps its\nearlier copy; the call fails only when no feed could be read. Fails with\nINVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.\nOver REST it is a server-sent event stream.",
     "stream": true
   },
   {
@@ -445,14 +445,14 @@
     "name": "ListSettings",
     "method": "GET",
     "path": "/v1/settings",
-    "description": "Lists every setting: the value in effect, the value the files give now, its default,\nwhere it came from, and whether a change applies at once or after a restart."
+    "description": "Lists every setting of the gateway: the value in effect, the value the files give\nnow, its default, where it came from, and whether a change applies at once or after a\nrestart. Takes no input. Also says whether settings can be saved here (writable) and\nwhy not. A setting that holds a secret is shown as a fingerprint, never its value."
   },
   {
     "tag": "settings",
     "name": "UpdateSettings",
     "method": "POST",
     "path": "/v1/settings",
-    "description": "Saves values to the saved file and applies the ones that change while the gateway\nruns. All the values are checked together first; one bad value saves nothing."
+    "description": "Saves values to the saved file, takes the keys in unset out of it, and applies the\nchanges that can apply while the gateway runs; the rest wait for a restart. Returns\nevery setting after the save and the keys applied and waiting. All the values are\nchecked together first; one bad value saves nothing. Errors: INVALID_ARGUMENT for\nnothing to change, an unknown or locked key, or a value that does not read;\nFAILED_PRECONDITION when settings are not writable (public mode, no saved file)."
   },
   {
     "tag": "source",
@@ -529,7 +529,7 @@
     "name": "GetSyntax",
     "method": "GET",
     "path": "/v1/source/syntax",
-    "description": "Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with\nits byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,\nelse parsed for this call. A path that is not a .go file is FailedPrecondition."
+    "description": "Returns the syntax tree of a file at a commit in a language ahto parses (Go and the\ntree-sitter languages), every node in preorder with its byte span: from the\nsyntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.\nA file in any other language is FAILED_PRECONDITION (\"is not in a language ahto parses\")."
   },
   {
     "tag": "source",
@@ -572,6 +572,13 @@
     "method": "GET",
     "path": "/v1/source/history",
     "description": "Lists the commits that change a file or a directory along the first-parent history\nof a commit, newest first, as `git log --no-renames --first-parent \u003ccommit\u003e -- \u003cpath\u003e`,\none page at a time."
+  },
+  {
+    "tag": "source",
+    "name": "ListRefs",
+    "method": "GET",
+    "path": "/v1/source/refs",
+    "description": "Lists the branches and tags of a repository as the last snapshot has them, in name\norder, each with the object it points at and the commit it leads to. Pass kind to keep\nonly branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns\nNOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for\na kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages."
   },
   {
     "tag": "source",
@@ -726,7 +733,7 @@
     "name": "GetChain",
     "method": "GET",
     "path": "/v1/tasks/chain",
-    "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged (ADR 0004)."
+    "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged with page_size and page_token."
   },
   {
     "tag": "task",
@@ -740,7 +747,7 @@
     "name": "GetTree",
     "method": "GET",
     "path": "/v1/tasks/tree",
-    "description": "Gets a subtree as a flat list in tree order, each node with its depth and the\nrollup of everything under it. Without id, every project and what is under it.\nPaged (ADR 0004)."
+    "description": "Gets a subtree as a flat list in tree order, each node with its depth and the\nrollup of everything under it. Without id, every project and what is under it.\nPaged with page_size and page_token."
   },
   {
     "tag": "task",
@@ -754,28 +761,28 @@
     "name": "ListHistory",
     "method": "GET",
     "path": "/v1/tasks/history",
-    "description": "Lists the ops of a task (or of its subtree, or of every task), newest first: who\nchanged what and when, the comments, and the force_reason of each forced write.\nPaged (ADR 0004)."
+    "description": "Lists the ops of a task (or of its subtree, or of every task), newest first: who\nchanged what and when, the comments, and the force_reason of each forced write.\nPaged with page_size and page_token."
   },
   {
     "tag": "task",
     "name": "ListLate",
     "method": "GET",
     "path": "/v1/tasks/late",
-    "description": "Lists what is late: open tasks past their due day, and tasks the plan (as\nPlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004)."
+    "description": "Lists what is late: open tasks past their due day, and tasks the plan (as\nPlanTasks makes it) ends after their due day. Soonest due first. Paged with page_size and page_token."
   },
   {
     "tag": "task",
     "name": "ListNext",
     "method": "GET",
     "path": "/v1/tasks/next",
-    "description": "Lists what to work on next: ready tasks whose dependencies are all done, soonest\ndue first (tasks without a due date last), then by rank. Paged (ADR 0004)."
+    "description": "Lists what to work on next: ready tasks whose dependencies are all done, soonest\ndue first (tasks without a due date last), then by rank. Paged with page_size and page_token."
   },
   {
     "tag": "task",
     "name": "ListTasks",
     "method": "GET",
     "path": "/v1/tasks",
-    "description": "Lists tasks in tree order (a parent before its children, siblings by rank). With\nparent_id, the subtree under that task to depth levels; without it, every task.\nThe filters combine with AND. Paged (ADR 0004)."
+    "description": "Lists tasks in tree order (a parent before its children, siblings by rank). With\nparent_id, the subtree under that task to depth levels; without it, every task.\nThe filters combine with AND. Paged with page_size and page_token."
   },
   {
     "tag": "task",
@@ -789,7 +796,7 @@
     "name": "PlanTasks",
     "method": "GET",
     "path": "/v1/tasks/plan",
-    "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day (ADR 0004)."
+    "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day with page_size and page_token."
   },
   {
     "tag": "task",

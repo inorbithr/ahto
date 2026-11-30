@@ -149,7 +149,7 @@ func TestPolicy(t *testing.T) {
 	if got := spec.Paths["/v1/base/info"]["get"]["x-served"]; got != false {
 		t.Errorf("a denied rpc is not marked unserved: %v", got)
 	}
-	watch, ok := spec.Paths["/v1/base/watch"]["get"]
+	watch, ok := spec.Paths["/v1/base/watch"]["post"]
 	if !ok {
 		t.Fatal("a served rpc is missing from the document")
 	}
