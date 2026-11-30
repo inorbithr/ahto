@@ -41,7 +41,7 @@ func (s *scope) declare(f *ast.File) {
 			Idx: idx, Kind: kind, Name: name, Container: container,
 			StartByte: a, EndByte: b, StartLine: x.line(a), EndLine: x.line(max(a, b-1)),
 			NameStartByte: x.off(nameAt), Exported: unicode.IsUpper(r),
-			BodyHash: bodyHash(body), Doc: docText(doc),
+			BodyHash: x.bodyHash(body), Doc: docText(doc),
 		})
 		if doc != nil {
 			s.docs[doc] = idx
@@ -67,7 +67,7 @@ func (s *scope) declare(f *ast.File) {
 			if d.Type.TypeParams != nil {
 				from = d.Type.TypeParams.Pos()
 			}
-			x.res.Symbols[idx].Signature = lake.OptString(string(collapse(x.text(from, d.Type.End()))))
+			x.res.Symbols[idx].Signature = x.collapsed(x.text(from, d.Type.End()))
 			if kind == "function" && d.Name.Name != "_" && d.Name.Name != "init" {
 				s.pkg[d.Name.Name] = idx
 			}
@@ -173,7 +173,7 @@ func (s *scope) importSpec(sp *ast.ImportSpec) {
 	}
 	row := lake.ImportRow{Idx: i32(len(x.res.Imports)), Path: path, Name: importName(path)}
 	if sp.Name != nil {
-		row.Alias, row.Name = lake.Ptr(sp.Name.Name), sp.Name.Name
+		row.Alias, row.Name = s.x.strp(sp.Name.Name), sp.Name.Name
 	}
 	from := sp.Pos()
 	if sp.Doc != nil {
@@ -270,7 +270,7 @@ func (s *scope) decl(d ast.Decl) {
 // symbolOf finds the symbol declare added for a declared name, by its position.
 func (s *scope) symbolOf(id *ast.Ident) *int32 {
 	if idx, ok := s.names[s.x.off(id.Pos())]; ok {
-		return lake.Ptr(idx)
+		return s.x.i32p(idx)
 	}
 	return nil
 }
@@ -505,10 +505,10 @@ func (s *scope) ref(name string, at ast.Node, end token.Pos, qualifier *string, 
 	}
 	switch {
 	case path != "":
-		r.Resolution, r.ImportPath = "import", lake.Ptr(path)
+		r.Resolution, r.ImportPath = "import", s.x.strp(path)
 	default:
 		if idx, ok := s.pkg[name]; ok {
-			r.Resolution, r.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			r.Resolution, r.TargetSymbolIdx = "same_file", s.x.i32p(idx)
 		}
 	}
 	x.res.Refs = append(x.res.Refs, r)
@@ -555,7 +555,7 @@ func (s *scope) call(e *ast.CallExpr) {
 		case s.local(f.Name):
 			row.Resolution = "local"
 		case inPkg:
-			row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			row.Resolution, row.TargetSymbolIdx = "same_file", s.x.i32p(idx)
 		case predeclared(f.Name):
 			row.Resolution = "predeclared"
 			typeArg = f.Name == "new" || f.Name == "make"
@@ -563,13 +563,13 @@ func (s *scope) call(e *ast.CallExpr) {
 	case *ast.SelectorExpr:
 		row.Callee = f.Sel.Name
 		if id, ok := f.X.(*ast.Ident); ok {
-			row.Qualifier = lake.Ptr(id.Name)
+			row.Qualifier = s.x.strp(id.Name)
 			path, isImport := s.imports[id.Name]
 			switch {
 			case s.local(id.Name):
 				row.Resolution = "local"
 			case isImport:
-				row.Resolution, row.ImportPath = "import", lake.Ptr(path)
+				row.Resolution, row.ImportPath = "import", s.x.strp(path)
 			}
 			if !isImport {
 				s.value(id)
@@ -578,7 +578,7 @@ func (s *scope) call(e *ast.CallExpr) {
 			// A chain of names (s.rt of s.rt.Run()) is kept as written, as the tree-sitter
 			// languages keep theirs, so a method call through a field still has a qualifier.
 			if q, root := chain(f.X); q != "" {
-				row.Qualifier = lake.Ptr(q)
+				row.Qualifier = s.x.strp(q)
 				if s.local(root) {
 					row.Resolution = "local"
 				}
