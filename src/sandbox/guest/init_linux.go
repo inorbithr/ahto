@@ -28,9 +28,11 @@ type mount struct {
 }
 
 // mounts are the file systems of the guest. The root image is read only; everything a
-// command may write is a tmpfs or the work disk, and none of them allows set-id files
-// or device nodes.
+// command may write is a tmpfs or the work disk. None of them, the root included,
+// honours set-id bits or device nodes, so the user commands run as can never gain root
+// through a setuid program, even one a later image adds.
 var mounts = []mount{
+	{"", "/", "", unix.MS_REMOUNT | unix.MS_RDONLY | unix.MS_NOSUID | unix.MS_NODEV, ""},
 	{"proc", "/proc", "proc", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC, ""},
 	{"sysfs", "/sys", "sysfs", unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC, ""},
 	{"devtmpfs", "/dev", "devtmpfs", unix.MS_NOSUID, "mode=0755"},

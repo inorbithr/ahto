@@ -13,13 +13,16 @@
 #   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ahto-guest ./entrypoint/guest
 #   AHTO_GUEST=./ahto-guest scripts/sandbox-image.sh
 #
-# AHTO_SANDBOX_NPM adds npm packages to the image, each pinned to an exact version and
-# installed with the image's own npm into /usr/local. Claude Code is one:
+# AHTO_SANDBOX_NPM adds a locked set of npm packages to the image. It names a directory
+# with a package.json, a package-lock.json in which every package carries its registry
+# URL and SHA-512, and a bin file that lists the commands to put on the PATH. The image's
+# own npm installs the set with `npm ci --ignore-scripts` into /usr/local/lib/ahto-npm:
+# every tarball is checked against the lock, and no install script runs. The repository
+# keeps one set, Claude Code:
 #
-#   AHTO_SANDBOX_NPM="@anthropic-ai/claude-code@<version>" scripts/sandbox-image.sh
+#   AHTO_SANDBOX_NPM=scripts/sandbox-npm scripts/sandbox-image.sh
 #
-# npm resolves the package's dependencies when the image is built, so such an image is not
-# reproducible from the pins alone; the default image installs no package.
+# The default image installs no package.
 #
 # Out: vmlinux, rootfs.ext4, firecracker, jailer, SHA256SUMS. A download cache stays in
 # <out-dir>/cache. The provider wants every file it runs or boots to be root's and not
@@ -30,7 +33,7 @@ cd "$(dirname "$0")/.."
 if [[ ${1:-} == --assemble ]]; then
   # Inside fakeroot: every file made here is root's in the image.
   shift
-  tree=$1 cache=$2 guest=$3
+  tree=$1 cache=$2 guest=$3 npmset=${4:-}
   unsquashfs -q -no-xattrs -d "$tree" "$cache/ubuntu-24.04.squashfs" >/dev/null
   for deb in git git-man libcurl3t64-gnutls; do
     dpkg-deb -x "$cache/$deb.deb" "$tree"
@@ -51,14 +54,39 @@ if [[ ${1:-} == --assemble ]]; then
   echo 'ahto:x:1000:1000:ahto:/home/ahto:/bin/bash' >>"$tree/etc/passwd"
   echo 'ahto:x:1000:' >>"$tree/etc/group"
   echo 'sandbox' >"$tree/etc/hostname"
-  if [[ -n ${AHTO_SANDBOX_NPM:-} ]]; then
-    for pkg in $AHTO_SANDBOX_NPM; do
-      [[ $pkg =~ ^(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] ||
-        { echo "AHTO_SANDBOX_NPM: $pkg is not name@exact-version" >&2; exit 1; }
-    done
-    # shellcheck disable=SC2086 # one word per package
-    HOME=$(mktemp -d) "$tree/usr/local/bin/node" "$tree/usr/local/lib/node_modules/npm/bin/npm-cli.js" \
-      install --global --prefix "$tree/usr/local" --no-fund --no-audit --omit=dev $AHTO_SANDBOX_NPM
+  if [[ -n $npmset ]]; then
+    lib=/usr/local/lib/ahto-npm
+    mkdir -p "$tree$lib"
+    cp "$npmset/package.json" "$npmset/package-lock.json" "$tree$lib/"
+    npmhome=$(mktemp -d)
+    HOME=$npmhome "$tree/usr/local/bin/node" "$tree/usr/local/lib/node_modules/npm/bin/npm-cli.js" \
+      ci --prefix "$tree$lib" --ignore-scripts --omit=dev --no-fund --no-audit --no-update-notifier
+    rm -rf "$npmhome"
+    while read -r name file; do
+      [[ -z $name || $name == \#* ]] && continue
+      [[ $name =~ ^[a-z0-9][a-z0-9._-]*$ && $file =~ ^node_modules/[A-Za-z0-9@._/-]+$ && $file != *..* ]] ||
+        { echo "$npmset/bin: bad line: $name $file" >&2; exit 1; }
+      [[ -f $tree$lib/$file && -x $tree$lib/$file ]] || { echo "$npmset/bin: $file is not an installed program" >&2; exit 1; }
+      ln -sf "$lib/$file" "$tree/usr/local/bin/$name"
+    done <"$npmset/bin"
+  fi
+  # No account has a password, root included: the base image leaves root's empty, which
+  # lets any user become root with su. And no file is set-id: the command user must not
+  # gain another user's rights through a program the base image ships. The guest also
+  # mounts every file system nosuid; this keeps the image safe on its own.
+  for f in shadow gshadow; do
+    [[ ! -f $tree/etc/$f ]] || sed -i -E 's/^([^:]*):[^:]*:/\1:*:/' "$tree/etc/$f"
+  done
+  sed -i -E 's/^([^:]*)::/\1:x:/' "$tree/etc/passwd" "$tree/etc/group"
+  find "$tree" -xdev -type f -perm /6000 -exec chmod ug-s {} +
+  accounts=()
+  for f in passwd group shadow gshadow; do
+    [[ ! -f $tree/etc/$f ]] || accounts+=("$tree/etc/$f")
+  done
+  if [[ -n $(find "$tree" -xdev -type f -perm /6000 -print -quit) ]] ||
+    awk -F: 'NF > 1 && $2 !~ /^[*!x]/ { bad = 1 } END { exit !bad }' "${accounts[@]}"; then
+    echo "the image still has a set-id file or an account with a password" >&2
+    exit 1
   fi
   # Size: what the tree holds, a quarter more for ext4's own blocks, and 64 MiB.
   mib=$(($(du -sm "$tree" | cut -f1) * 5 / 4 + 64))
@@ -116,9 +144,27 @@ if command -v file >/dev/null && ! file -b "$guest" | grep -q 'statically linked
   exit 1
 fi
 
+npmset=${AHTO_SANDBOX_NPM:-}
+if [[ -n $npmset ]]; then
+  command -v jq >/dev/null || { echo "AHTO_SANDBOX_NPM needs jq to check the lockfile" >&2; exit 1; }
+  npmset=$(cd "$npmset" && pwd)
+  for f in package.json package-lock.json bin; do
+    [[ -f $npmset/$f ]] || { echo "AHTO_SANDBOX_NPM: $npmset has no $f" >&2; exit 1; }
+  done
+  # Every package must come from the registry with a SHA-512, so npm ci checks each
+  # tarball it fetches against the lock.
+  bad=$(jq -r '.packages | to_entries[] | select(.key != "")
+    | select((.value.resolved // "" | startswith("https://registry.npmjs.org/") | not)
+      or (.value.integrity // "" | startswith("sha512-") | not)) | .key' "$npmset/package-lock.json") ||
+    { echo "AHTO_SANDBOX_NPM: $npmset/package-lock.json is not a lockfile" >&2; exit 1; }
+  [[ -z $bad ]] || { echo "AHTO_SANDBOX_NPM: not pinned to a registry tarball with a SHA-512: $bad" >&2; exit 1; }
+  [[ $(jq .lockfileVersion "$npmset/package-lock.json") -ge 2 ]] ||
+    { echo "AHTO_SANDBOX_NPM: the lockfile must be version 2 or later" >&2; exit 1; }
+fi
+
 work=$(mktemp -d "$out/build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-fakeroot -- bash "$0" --assemble "$work/root" "$cache" "$guest"
+fakeroot -- bash "$0" --assemble "$work/root" "$cache" "$guest" "$npmset"
 install -m 0644 "$work/root.ext4" "$out/rootfs.ext4"
 install -m 0644 "$cache/vmlinux" "$out/vmlinux"
 tar -xzf "$cache/firecracker.tgz" -C "$work"

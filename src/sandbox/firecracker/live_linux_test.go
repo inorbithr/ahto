@@ -124,6 +124,33 @@ func TestLive(t *testing.T) {
 		}
 	})
 
+	t.Run("the command user cannot become root", func(t *testing.T) {
+		if code, out, errs := run("su", "-c", "id"); code == 0 || strings.Contains(out, "uid=0") {
+			t.Errorf("su -c id: exit %d: %s %s", code, out, errs)
+		}
+		if _, out, _ := run("find", "/", "-xdev", "-type", "f", "-perm", "/6000"); out != "" {
+			t.Errorf("set-id files in the image: %s", out)
+		}
+		for _, line := range strings.Split(want0("cat", "/proc/self/mounts"), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 4 || !slices.Contains([]string{"/", "/work", "/tmp", "/home", "/run", "/dev/shm"}, f[1]) {
+				continue
+			}
+			if !slices.Contains(strings.Split(f[3], ","), "nosuid") {
+				t.Errorf("%s is mounted without nosuid: %s", f[1], f[3])
+			}
+		}
+	})
+
+	t.Run("locked npm set, when the image has one", func(t *testing.T) {
+		if code, _, _ := run("test", "-e", "/usr/local/lib/ahto-npm/package-lock.json"); code != 0 {
+			t.Skip("the image has no npm set")
+		}
+		if out := want0("claude", "--version"); !strings.Contains(out, "Claude Code") {
+			t.Errorf("claude --version: %q", out)
+		}
+	})
+
 	t.Run("env is exactly the request", func(t *testing.T) {
 		got := strings.Split(want0("env", "-0"), "\x00")
 		got = slices.DeleteFunc(got, func(s string) bool { return s == "" })
