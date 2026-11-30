@@ -37,7 +37,7 @@ service SourceService {
   // order, each with the object it points at and the commit it leads to. Pass kind to keep
   // only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
   // NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
-  // a kind that is not branch or tag or a page_token this server did not give.
+  // a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
   rpc ListRefs(ListRefsRequest) returns (ListRefsResponse) {
     option (google.api.http) = {get: "/v1/source/refs"};
   }
@@ -64,9 +64,10 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/file"};
   }
 
-  // Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-  // its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-  // else parsed for this call. A path that is not a .go file is FailedPrecondition.
+  // Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+  // tree-sitter languages), every node in preorder with its byte span: from the
+  // syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+  // A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
   rpc GetSyntax(GetSyntaxRequest) returns (GetSyntaxResponse) {
     option (google.api.http) = {get: "/v1/source/syntax"};
   }
@@ -667,6 +668,8 @@ message ListRefsResponse {
   string next_page_token = 3;
   // The snapshot the answer comes from.
   string snapshot = 4;
+  // How many refs match kind, over every page.
+  int64 total_size = 5;
 }
 
 // Ref is a branch or a tag of a repository.
@@ -914,7 +917,7 @@ message GetSyntaxRequest {
   string repo = 1;
   // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
-  // The path of a Go file.
+  // The path of a file in a language ahto parses.
   string path = 3 [(google.api.field_behavior) = REQUIRED];
 }
 

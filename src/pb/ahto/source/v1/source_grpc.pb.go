@@ -84,7 +84,7 @@ type SourceServiceClient interface {
 	// order, each with the object it points at and the commit it leads to. Pass kind to keep
 	// only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
 	// NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
-	// a kind that is not branch or tag or a page_token this server did not give.
+	// a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
 	ListRefs(ctx context.Context, in *ListRefsRequest, opts ...grpc.CallOption) (*ListRefsResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -99,9 +99,10 @@ type SourceServiceClient interface {
 	// content set the text is in the answer too, whole or a range of lines, so a client
 	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(ctx context.Context, in *GetFileRequest, opts ...grpc.CallOption) (*GetFileResponse, error)
-	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	// Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+	// tree-sitter languages), every node in preorder with its byte span: from the
+	// syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+	// A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
 	GetSyntax(ctx context.Context, in *GetSyntaxRequest, opts ...grpc.CallOption) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
@@ -669,7 +670,7 @@ type SourceServiceServer interface {
 	// order, each with the object it points at and the commit it leads to. Pass kind to keep
 	// only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
 	// NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
-	// a kind that is not branch or tag or a page_token this server did not give.
+	// a kind that is not branch or tag or a page_token this server did not give. total_size counts every match, over all pages.
 	ListRefs(context.Context, *ListRefsRequest) (*ListRefsResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -684,9 +685,10 @@ type SourceServiceServer interface {
 	// content set the text is in the answer too, whole or a range of lines, so a client
 	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(context.Context, *GetFileRequest) (*GetFileResponse, error)
-	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
-	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
-	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	// Returns the syntax tree of a file at a commit in a language ahto parses (Go and the
+	// tree-sitter languages), every node in preorder with its byte span: from the
+	// syntax_nodes table when `ahto parse` stored the blob's nodes, else parsed for this call.
+	// A file in any other language is FAILED_PRECONDITION ("is not in a language ahto parses").
 	GetSyntax(context.Context, *GetSyntaxRequest) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,

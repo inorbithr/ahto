@@ -65,6 +65,18 @@ Compared: `docs/commands.md` and `cli/`, the UI data calls, the MCP extras and t
 - OpenAPI `summary` from the first sentence, with a test; `firstSentence` no longer cuts at an
   abbreviation.
 
+## After review (2026-11-30)
+
+Review found three faults, fixed in the same PR. The `GetSyntax` comment said Go only, but the
+rpc parses every language in `parse.Languages()` and answers FAILED_PRECONDITION ("is not in a
+language ahto parses") for the rest; the comment and the `path` field now say so.
+`ListRefsResponse` gained `total_size` (field 5, the match count before paging, as ADR 0004
+asks and as `ListRepositoriesResponse` does). `TestListRefs` now checks `selected`,
+`total_size` (all, by kind, and on a later page) and a public-mode answer. A ref with an
+invalid UTF-8 name could not be built in the test (git refuses on macOS, and a packed ref
+never reached the lake rows), so that claim rests on the code (`lake.Text` leaves `name` NULL,
+`Refs` filters it) and is not tested.
+
 ## Left, with a recommendation
 
 - Add `files`, `rows` and `bytes` to `SchemaTable`: additive, do it next with the explorer.

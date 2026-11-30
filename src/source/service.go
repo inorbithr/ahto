@@ -56,7 +56,7 @@ func (s *Server) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (*
 		if err != nil {
 			return nil, err
 		}
-		out := &sourcev1.ListRefsResponse{Repo: r.Row.RepoID, Snapshot: r.Snapshot, NextPageToken: paging.Next(offset, size, len(refs))}
+		out := &sourcev1.ListRefsResponse{Repo: r.Row.RepoID, Snapshot: r.Snapshot, TotalSize: int64(len(refs)), NextPageToken: paging.Next(offset, size, len(refs))}
 		for _, ri := range paging.Slice(refs, offset, size) {
 			out.Refs = append(out.Refs, &sourcev1.Ref{Name: ri.Name, ShortName: strings.TrimPrefix(strings.TrimPrefix(ri.Name, "refs/heads/"), "refs/tags/"),
 				Kind: ri.Kind, Target: ri.Target, Commit: ri.Commit, Selected: ri.Selected})
