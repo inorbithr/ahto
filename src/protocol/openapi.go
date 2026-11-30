@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/inorbithr/ahto/src/pb"
+	"github.com/inorbithr/ahto/sdk/go"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 

@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 // The rules a write is checked against. The first four may be skipped with a

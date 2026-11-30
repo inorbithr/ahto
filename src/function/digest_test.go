@@ -3,7 +3,7 @@ package function
 import (
 	"testing"
 
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 )
 
 // TestDigestsPinned: run inputs are cached by these digests, so their bytes must not move.

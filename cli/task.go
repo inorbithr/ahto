@@ -21,9 +21,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/inproc"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"

@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/inorbithr/ahto/src/pb"
+	"github.com/inorbithr/ahto/sdk/go"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 

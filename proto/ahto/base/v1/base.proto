@@ -7,7 +7,7 @@ package ahto.base.v1;
 import "ahto/identity/v1/identity.proto";
 import "google/api/annotations.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1";
 
 // BaseService answers questions about the running gateway.
 service BaseService {

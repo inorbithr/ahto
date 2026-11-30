@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

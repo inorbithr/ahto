@@ -15,8 +15,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/ulid"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
 func openStore(t testing.TB) *Store {

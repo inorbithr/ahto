@@ -11,7 +11,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 // Format names the export format; Import takes no other.

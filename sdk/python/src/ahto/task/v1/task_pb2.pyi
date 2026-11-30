@@ -1,0 +1,637 @@
+import datetime
+
+from ahto.base.v1 import options_pb2 as _options_pb2
+from google.api import annotations_pb2 as _annotations_pb2
+from google.protobuf import field_mask_pb2 as _field_mask_pb2
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
+from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STATE_UNSPECIFIED: _ClassVar[State]
+    STATE_BACKLOG: _ClassVar[State]
+    STATE_READY: _ClassVar[State]
+    STATE_DOING: _ClassVar[State]
+    STATE_REVIEW: _ClassVar[State]
+    STATE_DONE: _ClassVar[State]
+    STATE_DROPPED: _ClassVar[State]
+
+class LinkKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    LINK_KIND_UNSPECIFIED: _ClassVar[LinkKind]
+    LINK_KIND_DEPENDS_ON: _ClassVar[LinkKind]
+    LINK_KIND_RELATES: _ClassVar[LinkKind]
+    LINK_KIND_DUPLICATES: _ClassVar[LinkKind]
+
+class OpKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    OP_KIND_UNSPECIFIED: _ClassVar[OpKind]
+    OP_KIND_CREATE: _ClassVar[OpKind]
+    OP_KIND_SET: _ClassVar[OpKind]
+    OP_KIND_MOVE: _ClassVar[OpKind]
+    OP_KIND_STATE: _ClassVar[OpKind]
+    OP_KIND_LINK: _ClassVar[OpKind]
+    OP_KIND_UNLINK: _ClassVar[OpKind]
+    OP_KIND_COMMENT: _ClassVar[OpKind]
+    OP_KIND_DELETE: _ClassVar[OpKind]
+STATE_UNSPECIFIED: State
+STATE_BACKLOG: State
+STATE_READY: State
+STATE_DOING: State
+STATE_REVIEW: State
+STATE_DONE: State
+STATE_DROPPED: State
+LINK_KIND_UNSPECIFIED: LinkKind
+LINK_KIND_DEPENDS_ON: LinkKind
+LINK_KIND_RELATES: LinkKind
+LINK_KIND_DUPLICATES: LinkKind
+OP_KIND_UNSPECIFIED: OpKind
+OP_KIND_CREATE: OpKind
+OP_KIND_SET: OpKind
+OP_KIND_MOVE: OpKind
+OP_KIND_STATE: OpKind
+OP_KIND_LINK: OpKind
+OP_KIND_UNLINK: OpKind
+OP_KIND_COMMENT: OpKind
+OP_KIND_DELETE: OpKind
+
+class Task(_message.Message):
+    __slots__ = ("id", "parent_id", "rank", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "evidence", "pr", "deleted", "version", "created_at", "created_by", "updated_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    RANK_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    START_ON_FIELD_NUMBER: _ClassVar[int]
+    DUE_ON_FIELD_NUMBER: _ClassVar[int]
+    LABELS_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTANCE_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    PR_FIELD_NUMBER: _ClassVar[int]
+    DELETED_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_FIELD_NUMBER: _ClassVar[int]
+    UPDATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    parent_id: str
+    rank: str
+    title: str
+    body: str
+    state: State
+    size: str
+    hours: float
+    start_on: str
+    due_on: str
+    labels: _containers.RepeatedScalarFieldContainer[str]
+    assignee: str
+    repository_id: str
+    acceptance: _containers.RepeatedScalarFieldContainer[str]
+    evidence: _containers.RepeatedScalarFieldContainer[str]
+    pr: str
+    deleted: bool
+    version: str
+    created_at: _timestamp_pb2.Timestamp
+    created_by: str
+    updated_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., parent_id: _Optional[str] = ..., rank: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., deleted: _Optional[bool] = ..., version: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., created_by: _Optional[str] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class Rollup(_message.Message):
+    __slots__ = ("total", "done", "dropped", "hours", "latest_due_on")
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    DONE_FIELD_NUMBER: _ClassVar[int]
+    DROPPED_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    LATEST_DUE_ON_FIELD_NUMBER: _ClassVar[int]
+    total: int
+    done: int
+    dropped: int
+    hours: float
+    latest_due_on: str
+    def __init__(self, total: _Optional[int] = ..., done: _Optional[int] = ..., dropped: _Optional[int] = ..., hours: _Optional[float] = ..., latest_due_on: _Optional[str] = ...) -> None: ...
+
+class Link(_message.Message):
+    __slots__ = ("from_id", "to_id", "kind", "title", "state")
+    FROM_ID_FIELD_NUMBER: _ClassVar[int]
+    TO_ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    from_id: str
+    to_id: str
+    kind: LinkKind
+    title: str
+    state: State
+    def __init__(self, from_id: _Optional[str] = ..., to_id: _Optional[str] = ..., kind: _Optional[_Union[LinkKind, str]] = ..., title: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ...) -> None: ...
+
+class Op(_message.Message):
+    __slots__ = ("op_id", "peer_id", "seq", "hlc", "task_id", "kind", "body", "sig", "at")
+    OP_ID_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    HLC_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    SIG_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    op_id: str
+    peer_id: str
+    seq: int
+    hlc: str
+    task_id: str
+    kind: OpKind
+    body: str
+    sig: bytes
+    at: _timestamp_pb2.Timestamp
+    def __init__(self, op_id: _Optional[str] = ..., peer_id: _Optional[str] = ..., seq: _Optional[int] = ..., hlc: _Optional[str] = ..., task_id: _Optional[str] = ..., kind: _Optional[_Union[OpKind, str]] = ..., body: _Optional[str] = ..., sig: _Optional[bytes] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class Refusal(_message.Message):
+    __slots__ = ("guard", "message", "forceable", "task_ids")
+    GUARD_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    FORCEABLE_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    guard: str
+    message: str
+    forceable: bool
+    task_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, guard: _Optional[str] = ..., message: _Optional[str] = ..., forceable: _Optional[bool] = ..., task_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class Conflict(_message.Message):
+    __slots__ = ("current",)
+    CURRENT_FIELD_NUMBER: _ClassVar[int]
+    current: Task
+    def __init__(self, current: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class ListTasksRequest(_message.Message):
+    __slots__ = ("parent_id", "depth", "roots", "states", "label", "repository_id", "assignee", "include_deleted", "page_size", "page_token")
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    DEPTH_FIELD_NUMBER: _ClassVar[int]
+    ROOTS_FIELD_NUMBER: _ClassVar[int]
+    STATES_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_DELETED_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    parent_id: str
+    depth: int
+    roots: bool
+    states: _containers.RepeatedScalarFieldContainer[State]
+    label: str
+    repository_id: str
+    assignee: str
+    include_deleted: bool
+    page_size: int
+    page_token: str
+    def __init__(self, parent_id: _Optional[str] = ..., depth: _Optional[int] = ..., roots: _Optional[bool] = ..., states: _Optional[_Iterable[_Union[State, str]]] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., assignee: _Optional[str] = ..., include_deleted: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListTasksResponse(_message.Message):
+    __slots__ = ("tasks", "next_page_token", "total")
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    tasks: _containers.RepeatedCompositeFieldContainer[Task]
+    next_page_token: str
+    total: int
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total: _Optional[int] = ...) -> None: ...
+
+class GetTaskRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class GetTaskResponse(_message.Message):
+    __slots__ = ("task", "path", "children", "open_children", "rollup", "links", "comments")
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    CHILDREN_FIELD_NUMBER: _ClassVar[int]
+    OPEN_CHILDREN_FIELD_NUMBER: _ClassVar[int]
+    ROLLUP_FIELD_NUMBER: _ClassVar[int]
+    LINKS_FIELD_NUMBER: _ClassVar[int]
+    COMMENTS_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    path: _containers.RepeatedCompositeFieldContainer[Task]
+    children: int
+    open_children: int
+    rollup: Rollup
+    links: _containers.RepeatedCompositeFieldContainer[Link]
+    comments: int
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., path: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., children: _Optional[int] = ..., open_children: _Optional[int] = ..., rollup: _Optional[_Union[Rollup, _Mapping]] = ..., links: _Optional[_Iterable[_Union[Link, _Mapping]]] = ..., comments: _Optional[int] = ...) -> None: ...
+
+class GetTreeRequest(_message.Message):
+    __slots__ = ("id", "depth", "include_deleted", "page_size", "page_token")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    DEPTH_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_DELETED_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    depth: int
+    include_deleted: bool
+    page_size: int
+    page_token: str
+    def __init__(self, id: _Optional[str] = ..., depth: _Optional[int] = ..., include_deleted: _Optional[bool] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class GetTreeResponse(_message.Message):
+    __slots__ = ("nodes", "next_page_token", "total")
+    NODES_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FIELD_NUMBER: _ClassVar[int]
+    nodes: _containers.RepeatedCompositeFieldContainer[TreeNode]
+    next_page_token: str
+    total: int
+    def __init__(self, nodes: _Optional[_Iterable[_Union[TreeNode, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total: _Optional[int] = ...) -> None: ...
+
+class TreeNode(_message.Message):
+    __slots__ = ("task", "depth", "rollup")
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    DEPTH_FIELD_NUMBER: _ClassVar[int]
+    ROLLUP_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    depth: int
+    rollup: Rollup
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., depth: _Optional[int] = ..., rollup: _Optional[_Union[Rollup, _Mapping]] = ...) -> None: ...
+
+class AddTaskRequest(_message.Message):
+    __slots__ = ("parent_id", "title", "body", "state", "size", "hours", "start_on", "due_on", "labels", "assignee", "repository_id", "acceptance", "before_id", "after_id")
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    START_ON_FIELD_NUMBER: _ClassVar[int]
+    DUE_ON_FIELD_NUMBER: _ClassVar[int]
+    LABELS_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTANCE_FIELD_NUMBER: _ClassVar[int]
+    BEFORE_ID_FIELD_NUMBER: _ClassVar[int]
+    AFTER_ID_FIELD_NUMBER: _ClassVar[int]
+    parent_id: str
+    title: str
+    body: str
+    state: State
+    size: str
+    hours: float
+    start_on: str
+    due_on: str
+    labels: _containers.RepeatedScalarFieldContainer[str]
+    assignee: str
+    repository_id: str
+    acceptance: _containers.RepeatedScalarFieldContainer[str]
+    before_id: str
+    after_id: str
+    def __init__(self, parent_id: _Optional[str] = ..., title: _Optional[str] = ..., body: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., size: _Optional[str] = ..., hours: _Optional[float] = ..., start_on: _Optional[str] = ..., due_on: _Optional[str] = ..., labels: _Optional[_Iterable[str]] = ..., assignee: _Optional[str] = ..., repository_id: _Optional[str] = ..., acceptance: _Optional[_Iterable[str]] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ...) -> None: ...
+
+class AddTaskResponse(_message.Message):
+    __slots__ = ("task",)
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class UpdateTaskRequest(_message.Message):
+    __slots__ = ("id", "expected_version", "task", "update_mask")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_MASK_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    expected_version: str
+    task: Task
+    update_mask: _field_mask_pb2.FieldMask
+    def __init__(self, id: _Optional[str] = ..., expected_version: _Optional[str] = ..., task: _Optional[_Union[Task, _Mapping]] = ..., update_mask: _Optional[_Union[_field_mask_pb2.FieldMask, _Mapping]] = ...) -> None: ...
+
+class UpdateTaskResponse(_message.Message):
+    __slots__ = ("task",)
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class MoveTaskRequest(_message.Message):
+    __slots__ = ("id", "expected_version", "parent_id", "before_id", "after_id")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    BEFORE_ID_FIELD_NUMBER: _ClassVar[int]
+    AFTER_ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    expected_version: str
+    parent_id: str
+    before_id: str
+    after_id: str
+    def __init__(self, id: _Optional[str] = ..., expected_version: _Optional[str] = ..., parent_id: _Optional[str] = ..., before_id: _Optional[str] = ..., after_id: _Optional[str] = ...) -> None: ...
+
+class MoveTaskResponse(_message.Message):
+    __slots__ = ("task",)
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class SetStateRequest(_message.Message):
+    __slots__ = ("id", "expected_version", "state", "reason", "evidence", "pr", "force_reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    PR_FIELD_NUMBER: _ClassVar[int]
+    FORCE_REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    expected_version: str
+    state: State
+    reason: str
+    evidence: _containers.RepeatedScalarFieldContainer[str]
+    pr: str
+    force_reason: str
+    def __init__(self, id: _Optional[str] = ..., expected_version: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., reason: _Optional[str] = ..., evidence: _Optional[_Iterable[str]] = ..., pr: _Optional[str] = ..., force_reason: _Optional[str] = ...) -> None: ...
+
+class SetStateResponse(_message.Message):
+    __slots__ = ("task",)
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ...) -> None: ...
+
+class AddLinkRequest(_message.Message):
+    __slots__ = ("from_id", "to_id", "kind")
+    FROM_ID_FIELD_NUMBER: _ClassVar[int]
+    TO_ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    from_id: str
+    to_id: str
+    kind: LinkKind
+    def __init__(self, from_id: _Optional[str] = ..., to_id: _Optional[str] = ..., kind: _Optional[_Union[LinkKind, str]] = ...) -> None: ...
+
+class AddLinkResponse(_message.Message):
+    __slots__ = ("link",)
+    LINK_FIELD_NUMBER: _ClassVar[int]
+    link: Link
+    def __init__(self, link: _Optional[_Union[Link, _Mapping]] = ...) -> None: ...
+
+class RemoveLinkRequest(_message.Message):
+    __slots__ = ("from_id", "to_id", "kind")
+    FROM_ID_FIELD_NUMBER: _ClassVar[int]
+    TO_ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    from_id: str
+    to_id: str
+    kind: LinkKind
+    def __init__(self, from_id: _Optional[str] = ..., to_id: _Optional[str] = ..., kind: _Optional[_Union[LinkKind, str]] = ...) -> None: ...
+
+class RemoveLinkResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class AddCommentRequest(_message.Message):
+    __slots__ = ("task_id", "text")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    TEXT_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    text: str
+    def __init__(self, task_id: _Optional[str] = ..., text: _Optional[str] = ...) -> None: ...
+
+class AddCommentResponse(_message.Message):
+    __slots__ = ("op",)
+    OP_FIELD_NUMBER: _ClassVar[int]
+    op: Op
+    def __init__(self, op: _Optional[_Union[Op, _Mapping]] = ...) -> None: ...
+
+class RemoveTaskRequest(_message.Message):
+    __slots__ = ("id", "expected_version", "reason")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    expected_version: str
+    reason: str
+    def __init__(self, id: _Optional[str] = ..., expected_version: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class RemoveTaskResponse(_message.Message):
+    __slots__ = ("removed",)
+    REMOVED_FIELD_NUMBER: _ClassVar[int]
+    removed: int
+    def __init__(self, removed: _Optional[int] = ...) -> None: ...
+
+class ListHistoryRequest(_message.Message):
+    __slots__ = ("task_id", "subtree", "kinds", "page_size", "page_token")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    SUBTREE_FIELD_NUMBER: _ClassVar[int]
+    KINDS_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    subtree: bool
+    kinds: _containers.RepeatedScalarFieldContainer[OpKind]
+    page_size: int
+    page_token: str
+    def __init__(self, task_id: _Optional[str] = ..., subtree: _Optional[bool] = ..., kinds: _Optional[_Iterable[_Union[OpKind, str]]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListHistoryResponse(_message.Message):
+    __slots__ = ("ops", "next_page_token")
+    OPS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    ops: _containers.RepeatedCompositeFieldContainer[Op]
+    next_page_token: str
+    def __init__(self, ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class ListNextRequest(_message.Message):
+    __slots__ = ("parent_id", "assignee", "label", "repository_id", "page_size", "page_token")
+    PARENT_ID_FIELD_NUMBER: _ClassVar[int]
+    ASSIGNEE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_ID_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    parent_id: str
+    assignee: str
+    label: str
+    repository_id: str
+    page_size: int
+    page_token: str
+    def __init__(self, parent_id: _Optional[str] = ..., assignee: _Optional[str] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListNextResponse(_message.Message):
+    __slots__ = ("tasks", "next_page_token")
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    tasks: _containers.RepeatedCompositeFieldContainer[Task]
+    next_page_token: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class PlanTasksRequest(_message.Message):
+    __slots__ = ("root_id", "hours_per_day", "start_on", "page_size", "page_token")
+    ROOT_ID_FIELD_NUMBER: _ClassVar[int]
+    HOURS_PER_DAY_FIELD_NUMBER: _ClassVar[int]
+    START_ON_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    root_id: str
+    hours_per_day: float
+    start_on: str
+    page_size: int
+    page_token: str
+    def __init__(self, root_id: _Optional[str] = ..., hours_per_day: _Optional[float] = ..., start_on: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class PlanTasksResponse(_message.Message):
+    __slots__ = ("days", "misses", "planned", "unestimated", "ends_on", "next_page_token")
+    DAYS_FIELD_NUMBER: _ClassVar[int]
+    MISSES_FIELD_NUMBER: _ClassVar[int]
+    PLANNED_FIELD_NUMBER: _ClassVar[int]
+    UNESTIMATED_FIELD_NUMBER: _ClassVar[int]
+    ENDS_ON_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    days: _containers.RepeatedCompositeFieldContainer[PlanDay]
+    misses: _containers.RepeatedCompositeFieldContainer[Miss]
+    planned: int
+    unestimated: int
+    ends_on: str
+    next_page_token: str
+    def __init__(self, days: _Optional[_Iterable[_Union[PlanDay, _Mapping]]] = ..., misses: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., planned: _Optional[int] = ..., unestimated: _Optional[int] = ..., ends_on: _Optional[str] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class PlanDay(_message.Message):
+    __slots__ = ("day", "hours", "items")
+    DAY_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    day: str
+    hours: float
+    items: _containers.RepeatedCompositeFieldContainer[PlanItem]
+    def __init__(self, day: _Optional[str] = ..., hours: _Optional[float] = ..., items: _Optional[_Iterable[_Union[PlanItem, _Mapping]]] = ...) -> None: ...
+
+class PlanItem(_message.Message):
+    __slots__ = ("task_id", "title", "hours", "ends", "due_on")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    ENDS_FIELD_NUMBER: _ClassVar[int]
+    DUE_ON_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    title: str
+    hours: float
+    ends: bool
+    due_on: str
+    def __init__(self, task_id: _Optional[str] = ..., title: _Optional[str] = ..., hours: _Optional[float] = ..., ends: _Optional[bool] = ..., due_on: _Optional[str] = ...) -> None: ...
+
+class Miss(_message.Message):
+    __slots__ = ("task", "reason", "ends_on", "task_ids")
+    TASK_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ENDS_ON_FIELD_NUMBER: _ClassVar[int]
+    TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    task: Task
+    reason: str
+    ends_on: str
+    task_ids: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., reason: _Optional[str] = ..., ends_on: _Optional[str] = ..., task_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetChainRequest(_message.Message):
+    __slots__ = ("root_id", "page_size", "page_token")
+    ROOT_ID_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    root_id: str
+    page_size: int
+    page_token: str
+    def __init__(self, root_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class GetChainResponse(_message.Message):
+    __slots__ = ("tasks", "hours", "cycle_ids", "next_page_token")
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    HOURS_FIELD_NUMBER: _ClassVar[int]
+    CYCLE_IDS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    tasks: _containers.RepeatedCompositeFieldContainer[Task]
+    hours: float
+    cycle_ids: _containers.RepeatedScalarFieldContainer[str]
+    next_page_token: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., hours: _Optional[float] = ..., cycle_ids: _Optional[_Iterable[str]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class ListLateRequest(_message.Message):
+    __slots__ = ("root_id", "hours_per_day", "start_on", "page_size", "page_token")
+    ROOT_ID_FIELD_NUMBER: _ClassVar[int]
+    HOURS_PER_DAY_FIELD_NUMBER: _ClassVar[int]
+    START_ON_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    root_id: str
+    hours_per_day: float
+    start_on: str
+    page_size: int
+    page_token: str
+    def __init__(self, root_id: _Optional[str] = ..., hours_per_day: _Optional[float] = ..., start_on: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListLateResponse(_message.Message):
+    __slots__ = ("tasks", "next_page_token")
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    tasks: _containers.RepeatedCompositeFieldContainer[Miss]
+    next_page_token: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Miss, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class WatchTasksRequest(_message.Message):
+    __slots__ = ("task_id", "after_hlc")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    AFTER_HLC_FIELD_NUMBER: _ClassVar[int]
+    task_id: str
+    after_hlc: str
+    def __init__(self, task_id: _Optional[str] = ..., after_hlc: _Optional[str] = ...) -> None: ...
+
+class WatchTasksResponse(_message.Message):
+    __slots__ = ("op",)
+    OP_FIELD_NUMBER: _ClassVar[int]
+    op: Op
+    def __init__(self, op: _Optional[_Union[Op, _Mapping]] = ...) -> None: ...
+
+class ExportRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ExportResponse(_message.Message):
+    __slots__ = ("export",)
+    EXPORT_FIELD_NUMBER: _ClassVar[int]
+    export: TaskExport
+    def __init__(self, export: _Optional[_Union[TaskExport, _Mapping]] = ...) -> None: ...
+
+class TaskExport(_message.Message):
+    __slots__ = ("format", "peer_id", "exported_at", "ops")
+    FORMAT_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    EXPORTED_AT_FIELD_NUMBER: _ClassVar[int]
+    OPS_FIELD_NUMBER: _ClassVar[int]
+    format: str
+    peer_id: str
+    exported_at: _timestamp_pb2.Timestamp
+    ops: _containers.RepeatedCompositeFieldContainer[Op]
+    def __init__(self, format: _Optional[str] = ..., peer_id: _Optional[str] = ..., exported_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ...) -> None: ...
+
+class ImportRequest(_message.Message):
+    __slots__ = ("export",)
+    EXPORT_FIELD_NUMBER: _ClassVar[int]
+    export: TaskExport
+    def __init__(self, export: _Optional[_Union[TaskExport, _Mapping]] = ...) -> None: ...
+
+class ImportResponse(_message.Message):
+    __slots__ = ("added", "skipped", "tasks")
+    ADDED_FIELD_NUMBER: _ClassVar[int]
+    SKIPPED_FIELD_NUMBER: _ClassVar[int]
+    TASKS_FIELD_NUMBER: _ClassVar[int]
+    added: int
+    skipped: int
+    tasks: int
+    def __init__(self, added: _Optional[int] = ..., skipped: _Optional[int] = ..., tasks: _Optional[int] = ...) -> None: ...

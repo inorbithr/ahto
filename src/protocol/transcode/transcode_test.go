@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/inorbithr/ahto/src/pb"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/sdk/go"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 )
 
 func TestTemplate(t *testing.T) {

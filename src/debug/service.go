@@ -14,9 +14,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/inorbithr/ahto/sdk/go"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
-	"github.com/inorbithr/ahto/src/pb"
-	debugv1 "github.com/inorbithr/ahto/src/pb/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

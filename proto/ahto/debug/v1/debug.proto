@@ -19,7 +19,7 @@ import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/debug/v1;debugv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1";
 
 // DebugService reads the traces, logs and crashes running services sent, mapped to the
 // code in the lake.

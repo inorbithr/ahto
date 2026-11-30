@@ -15,7 +15,7 @@ package ahto.agent.v1;
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/agent/v1;agentv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1";
 
 // AgentService lists the agents and runs them.
 service AgentService {

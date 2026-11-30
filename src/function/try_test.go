@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 )
 
 // TestTryLeavesNothing: Test runs a module once and keeps nothing (no function, no run,

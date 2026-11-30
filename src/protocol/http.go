@@ -9,8 +9,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/internal/loopback"
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 

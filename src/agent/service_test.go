@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/inproc"
-	agentv1 "github.com/inorbithr/ahto/src/pb/ahto/agent/v1"
 )
 
 // testSettings has ollama on the fake chat server as the default agent, claude on a

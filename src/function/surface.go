@@ -13,8 +13,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

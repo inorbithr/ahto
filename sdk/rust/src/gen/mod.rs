@@ -1,0 +1,66 @@
+// @generated
+pub mod ahto {
+    pub mod agent {
+        // @@protoc_insertion_point(attribute:ahto.agent.v1)
+        pub mod v1 {
+            include!("ahto/agent/v1/ahto.agent.v1.rs");
+            // @@protoc_insertion_point(ahto.agent.v1)
+        }
+    }
+    pub mod base {
+        // @@protoc_insertion_point(attribute:ahto.base.v1)
+        pub mod v1 {
+            include!("ahto/base/v1/ahto.base.v1.rs");
+            // @@protoc_insertion_point(ahto.base.v1)
+        }
+    }
+    pub mod debug {
+        // @@protoc_insertion_point(attribute:ahto.debug.v1)
+        pub mod v1 {
+            include!("ahto/debug/v1/ahto.debug.v1.rs");
+            // @@protoc_insertion_point(ahto.debug.v1)
+        }
+    }
+    pub mod function {
+        // @@protoc_insertion_point(attribute:ahto.function.v1)
+        pub mod v1 {
+            include!("ahto/function/v1/ahto.function.v1.rs");
+            // @@protoc_insertion_point(ahto.function.v1)
+        }
+    }
+    pub mod identity {
+        // @@protoc_insertion_point(attribute:ahto.identity.v1)
+        pub mod v1 {
+            include!("ahto/identity/v1/ahto.identity.v1.rs");
+            // @@protoc_insertion_point(ahto.identity.v1)
+        }
+    }
+    pub mod security {
+        // @@protoc_insertion_point(attribute:ahto.security.v1)
+        pub mod v1 {
+            include!("ahto/security/v1/ahto.security.v1.rs");
+            // @@protoc_insertion_point(ahto.security.v1)
+        }
+    }
+    pub mod settings {
+        // @@protoc_insertion_point(attribute:ahto.settings.v1)
+        pub mod v1 {
+            include!("ahto/settings/v1/ahto.settings.v1.rs");
+            // @@protoc_insertion_point(ahto.settings.v1)
+        }
+    }
+    pub mod source {
+        // @@protoc_insertion_point(attribute:ahto.source.v1)
+        pub mod v1 {
+            include!("ahto/source/v1/ahto.source.v1.rs");
+            // @@protoc_insertion_point(ahto.source.v1)
+        }
+    }
+    pub mod task {
+        // @@protoc_insertion_point(attribute:ahto.task.v1)
+        pub mod v1 {
+            include!("ahto/task/v1/ahto.task.v1.rs");
+            // @@protoc_insertion_point(ahto.task.v1)
+        }
+    }
+}

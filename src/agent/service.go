@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/inorbithr/ahto/src/pb"
-	agentv1 "github.com/inorbithr/ahto/src/pb/ahto/agent/v1"
+	"github.com/inorbithr/ahto/sdk/go"
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

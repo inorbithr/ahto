@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 type noNet struct{ calls *int }

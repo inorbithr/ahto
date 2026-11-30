@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/ulid"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
 // AddTask adds a task as the last child of its parent, or next to the sibling

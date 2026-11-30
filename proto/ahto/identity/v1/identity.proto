@@ -18,7 +18,7 @@ import "google/api/annotations.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/identity/v1;identityv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1;identityv1";
 
 // IdentityService signs people in and manages the members, roles and policy of a network.
 service IdentityService {

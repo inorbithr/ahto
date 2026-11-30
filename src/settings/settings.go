@@ -22,11 +22,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/inorbithr/ahto/sdk/go"
+	settingsv1 "github.com/inorbithr/ahto/sdk/go/ahto/settings/v1"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
-	"github.com/inorbithr/ahto/src/pb"
-	settingsv1 "github.com/inorbithr/ahto/src/pb/ahto/settings/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

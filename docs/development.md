@@ -9,7 +9,8 @@ mise run install:global # dist/ahto, then ~/.local/bin/ahto (mise install runs i
 mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs
-mise run proto          # regenerate src/pb/ from proto/
+mise run proto          # regenerate sdk/go/ from proto/
+mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs the Buf Schema Registry)
 mise run bench          # benchmarks with allocation counts
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
@@ -63,7 +64,8 @@ gh attestation verify ahto-linux-amd64 --repo inorbithr/ahto   # check a downloa
 
 
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
-`mise run proto`.
+`mise run proto` and `mise run proto:sdk`. The SDKs are in `sdk/`, one folder per language
+(see [sdk/README.md](../sdk/README.md)).
 
 ## The web app
 
@@ -106,7 +108,8 @@ change here shows up there.
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
 | `src/internal/` | Small shared helpers (`digest`, `lru`) |
-| `src/pb/` | Generated Go code and the embedded descriptor set |
+| `sdk/go/` | Generated Go code and the embedded descriptor set |
+| `sdk/python/`, `sdk/rust/`, `sdk/ts/` | Generated Python, Rust and TypeScript SDKs |
 | `proto/` | Proto sources and buf configuration |
 | `migrations/` | Schema migrations per adapter kind, embedded in the binary |
 | `third_party/` | The vendored tree-sitter grammars and their licences |

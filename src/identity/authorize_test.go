@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/p2p"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"

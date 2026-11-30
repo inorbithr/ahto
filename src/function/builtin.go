@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/internal/lru"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // Kinds of function, as FunctionInfo.kind says them.

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/p2p/authority"
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"

@@ -19,10 +19,10 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/query"
 )
 

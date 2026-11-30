@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 func TestListRefs(t *testing.T) {

@@ -1,0 +1,33 @@
+# Python, Rust and TypeScript for sdk/ from proto/, with buf's remote plugins pinned to a version.
+# Run with `mise run proto:sdk`; the output is committed. Go is proto/buf.gen.yaml (local plugins,
+# checked in CI); this one needs the Buf Schema Registry, so CI does not run it (ADR 0020).
+version: v2
+inputs:
+  - directory: .
+    paths:
+      - ahto
+plugins:
+  - remote: buf.build/protocolbuffers/python:v36.2
+    out: ../sdk/python/src
+  - remote: buf.build/protocolbuffers/pyi:v36.2
+    out: ../sdk/python/src
+  - remote: buf.build/grpc/python:v1.85.4
+    out: ../sdk/python/src
+  - remote: buf.build/community/neoeinstein-prost:v0.5.0
+    out: ../sdk/rust/src/gen
+  - remote: buf.build/community/neoeinstein-prost-crate:v0.5.0
+    out: ../sdk/rust/src/gen
+    opt:
+      - include_file=mod.rs
+      - no_features
+  - remote: buf.build/community/neoeinstein-tonic:v0.5.0
+    out: ../sdk/rust/src/gen
+  - remote: buf.build/bufbuild/es:v2.17.0
+    out: ../sdk/ts/src
+    include_imports: true
+    opt:
+      - target=ts
+      - import_extension=ts
+      # Enums as const objects, the same as ui/app, so the UI can import this package as it is.
+      - erasable_syntax=true
+clean: true

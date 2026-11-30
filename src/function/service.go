@@ -28,11 +28,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/inorbithr/ahto/sdk/go"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
-	"github.com/inorbithr/ahto/src/pb"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

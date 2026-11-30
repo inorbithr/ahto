@@ -1,0 +1,13 @@
+[package]
+name = "ahto-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Generated Rust types and gRPC clients and servers for the ahto API"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+prost = "0.14.6"
+prost-types = "0.14.6"
+tonic = "0.14.9"
+tonic-prost = "0.14.9"

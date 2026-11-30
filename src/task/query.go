@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
 // maxDepth caps the depth a read may ask for.

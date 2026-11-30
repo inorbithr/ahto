@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

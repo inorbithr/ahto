@@ -1,0 +1,875 @@
+import datetime
+
+from google.api import annotations_pb2 as _annotations_pb2
+from google.protobuf import duration_pb2 as _duration_pb2
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
+from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class KeyType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    KEY_TYPE_UNSPECIFIED: _ClassVar[KeyType]
+    KEY_TYPE_ED25519: _ClassVar[KeyType]
+    KEY_TYPE_P256: _ClassVar[KeyType]
+    KEY_TYPE_ML_DSA_65: _ClassVar[KeyType]
+
+class Role(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    ROLE_UNSPECIFIED: _ClassVar[Role]
+    ROLE_ADMIN: _ClassVar[Role]
+    ROLE_MEMBER: _ClassVar[Role]
+
+class TransportRole(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    TRANSPORT_ROLE_UNSPECIFIED: _ClassVar[TransportRole]
+    TRANSPORT_ROLE_MEMBER: _ClassVar[TransportRole]
+    TRANSPORT_ROLE_BOOTSTRAP: _ClassVar[TransportRole]
+    TRANSPORT_ROLE_RELAY: _ClassVar[TransportRole]
+    TRANSPORT_ROLE_CLIENT: _ClassVar[TransportRole]
+
+class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STATE_UNSPECIFIED: _ClassVar[State]
+    STATE_ACTIVE: _ClassVar[State]
+    STATE_REVOKED: _ClassVar[State]
+    STATE_EXPIRED: _ClassVar[State]
+
+class OutagePolicy(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    OUTAGE_POLICY_UNSPECIFIED: _ClassVar[OutagePolicy]
+    OUTAGE_POLICY_FAIL_CLOSED: _ClassVar[OutagePolicy]
+    OUTAGE_POLICY_SERVE_LAST_VERIFIED: _ClassVar[OutagePolicy]
+KEY_TYPE_UNSPECIFIED: KeyType
+KEY_TYPE_ED25519: KeyType
+KEY_TYPE_P256: KeyType
+KEY_TYPE_ML_DSA_65: KeyType
+ROLE_UNSPECIFIED: Role
+ROLE_ADMIN: Role
+ROLE_MEMBER: Role
+TRANSPORT_ROLE_UNSPECIFIED: TransportRole
+TRANSPORT_ROLE_MEMBER: TransportRole
+TRANSPORT_ROLE_BOOTSTRAP: TransportRole
+TRANSPORT_ROLE_RELAY: TransportRole
+TRANSPORT_ROLE_CLIENT: TransportRole
+STATE_UNSPECIFIED: State
+STATE_ACTIVE: State
+STATE_REVOKED: State
+STATE_EXPIRED: State
+OUTAGE_POLICY_UNSPECIFIED: OutagePolicy
+OUTAGE_POLICY_FAIL_CLOSED: OutagePolicy
+OUTAGE_POLICY_SERVE_LAST_VERIFIED: OutagePolicy
+
+class CreateSignInChallengeRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class CreateSignInChallengeResponse(_message.Message):
+    __slots__ = ("nonce", "expires_at", "network_fingerprint", "rp_id", "attestation_required")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    RP_ID_FIELD_NUMBER: _ClassVar[int]
+    ATTESTATION_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    expires_at: _timestamp_pb2.Timestamp
+    network_fingerprint: str
+    rp_id: str
+    attestation_required: bool
+    def __init__(self, nonce: _Optional[bytes] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., network_fingerprint: _Optional[str] = ..., rp_id: _Optional[str] = ..., attestation_required: _Optional[bool] = ...) -> None: ...
+
+class VerifySignInRequest(_message.Message):
+    __slots__ = ("nonce", "key", "passkey", "one_time_code")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    PASSKEY_FIELD_NUMBER: _ClassVar[int]
+    ONE_TIME_CODE_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    key: KeySignature
+    passkey: WebAuthnAssertion
+    one_time_code: str
+    def __init__(self, nonce: _Optional[bytes] = ..., key: _Optional[_Union[KeySignature, _Mapping]] = ..., passkey: _Optional[_Union[WebAuthnAssertion, _Mapping]] = ..., one_time_code: _Optional[str] = ...) -> None: ...
+
+class KeySignature(_message.Message):
+    __slots__ = ("credential_id", "signature")
+    CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    credential_id: str
+    signature: bytes
+    def __init__(self, credential_id: _Optional[str] = ..., signature: _Optional[bytes] = ...) -> None: ...
+
+class WebAuthnAssertion(_message.Message):
+    __slots__ = ("credential_id", "client_data_json", "authenticator_data", "signature", "user_handle")
+    CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_DATA_JSON_FIELD_NUMBER: _ClassVar[int]
+    AUTHENTICATOR_DATA_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    USER_HANDLE_FIELD_NUMBER: _ClassVar[int]
+    credential_id: str
+    client_data_json: bytes
+    authenticator_data: bytes
+    signature: bytes
+    user_handle: bytes
+    def __init__(self, credential_id: _Optional[str] = ..., client_data_json: _Optional[bytes] = ..., authenticator_data: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., user_handle: _Optional[bytes] = ...) -> None: ...
+
+class VerifySignInResponse(_message.Message):
+    __slots__ = ("session", "person")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    session: Session
+    person: Person
+    def __init__(self, session: _Optional[_Union[Session, _Mapping]] = ..., person: _Optional[_Union[Person, _Mapping]] = ...) -> None: ...
+
+class CreateOneTimeCodeRequest(_message.Message):
+    __slots__ = ("nonce", "key")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    key: KeySignature
+    def __init__(self, nonce: _Optional[bytes] = ..., key: _Optional[_Union[KeySignature, _Mapping]] = ...) -> None: ...
+
+class CreateOneTimeCodeResponse(_message.Message):
+    __slots__ = ("code", "expires_at")
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    code: str
+    expires_at: _timestamp_pb2.Timestamp
+    def __init__(self, code: _Optional[str] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class Session(_message.Message):
+    __slots__ = ("id", "person_id", "credential_id", "created_at", "last_used_at", "idle_expires_at", "expires_at", "needs_reauth", "current", "client")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_USED_AT_FIELD_NUMBER: _ClassVar[int]
+    IDLE_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_REAUTH_FIELD_NUMBER: _ClassVar[int]
+    CURRENT_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    person_id: str
+    credential_id: str
+    created_at: _timestamp_pb2.Timestamp
+    last_used_at: _timestamp_pb2.Timestamp
+    idle_expires_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    needs_reauth: bool
+    current: bool
+    client: str
+    def __init__(self, id: _Optional[str] = ..., person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., idle_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_reauth: _Optional[bool] = ..., current: _Optional[bool] = ..., client: _Optional[str] = ...) -> None: ...
+
+class GetSessionRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetSessionResponse(_message.Message):
+    __slots__ = ("session", "person")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    session: Session
+    person: Person
+    def __init__(self, session: _Optional[_Union[Session, _Mapping]] = ..., person: _Optional[_Union[Person, _Mapping]] = ...) -> None: ...
+
+class ListSessionsRequest(_message.Message):
+    __slots__ = ("person_id", "page_size", "page_token")
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    person_id: str
+    page_size: int
+    page_token: str
+    def __init__(self, person_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListSessionsResponse(_message.Message):
+    __slots__ = ("sessions", "next_page_token", "total_size")
+    SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    sessions: _containers.RepeatedCompositeFieldContainer[Session]
+    next_page_token: str
+    total_size: int
+    def __init__(self, sessions: _Optional[_Iterable[_Union[Session, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class RevokeSessionRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class RevokeSessionResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class SignOutRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class SignOutResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetAuthorityStatusRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetAuthorityStatusResponse(_message.Message):
+    __slots__ = ("lease_state", "lease_expires_at", "last_verified_at", "serve_last_verified_until", "epoch", "certificate_not_after", "head_seq", "head_hash", "nodes", "outage", "certificate_superseded")
+    class LeaseState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        LEASE_STATE_UNSPECIFIED: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_OK: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_RECONNECTING: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_SERVING_LAST_VERIFIED: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_OFF: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+    LEASE_STATE_UNSPECIFIED: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_OK: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_RECONNECTING: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_SERVING_LAST_VERIFIED: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_OFF: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_FIELD_NUMBER: _ClassVar[int]
+    LEASE_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_VERIFIED_AT_FIELD_NUMBER: _ClassVar[int]
+    SERVE_LAST_VERIFIED_UNTIL_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_FIELD_NUMBER: _ClassVar[int]
+    CERTIFICATE_NOT_AFTER_FIELD_NUMBER: _ClassVar[int]
+    HEAD_SEQ_FIELD_NUMBER: _ClassVar[int]
+    HEAD_HASH_FIELD_NUMBER: _ClassVar[int]
+    NODES_FIELD_NUMBER: _ClassVar[int]
+    OUTAGE_FIELD_NUMBER: _ClassVar[int]
+    CERTIFICATE_SUPERSEDED_FIELD_NUMBER: _ClassVar[int]
+    lease_state: GetAuthorityStatusResponse.LeaseState
+    lease_expires_at: _timestamp_pb2.Timestamp
+    last_verified_at: _timestamp_pb2.Timestamp
+    serve_last_verified_until: _timestamp_pb2.Timestamp
+    epoch: int
+    certificate_not_after: _timestamp_pb2.Timestamp
+    head_seq: int
+    head_hash: bytes
+    nodes: _containers.RepeatedCompositeFieldContainer[AuthorityNode]
+    outage: OutagePolicy
+    certificate_superseded: bool
+    def __init__(self, lease_state: _Optional[_Union[GetAuthorityStatusResponse.LeaseState, str]] = ..., lease_expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_verified_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., serve_last_verified_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., epoch: _Optional[int] = ..., certificate_not_after: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., head_seq: _Optional[int] = ..., head_hash: _Optional[bytes] = ..., nodes: _Optional[_Iterable[_Union[AuthorityNode, _Mapping]]] = ..., outage: _Optional[_Union[OutagePolicy, str]] = ..., certificate_superseded: _Optional[bool] = ...) -> None: ...
+
+class AuthorityNode(_message.Message):
+    __slots__ = ("peer_id", "leader", "reachable")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    LEADER_FIELD_NUMBER: _ClassVar[int]
+    REACHABLE_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    leader: bool
+    reachable: bool
+    def __init__(self, peer_id: _Optional[str] = ..., leader: _Optional[bool] = ..., reachable: _Optional[bool] = ...) -> None: ...
+
+class Person(_message.Message):
+    __slots__ = ("id", "display_name", "owner", "grants", "state", "created_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    OWNER_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    display_name: str
+    owner: bool
+    grants: _containers.RepeatedCompositeFieldContainer[Grant]
+    state: State
+    created_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., display_name: _Optional[str] = ..., owner: _Optional[bool] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class Grant(_message.Message):
+    __slots__ = ("id", "principal_id", "role", "resource")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    principal_id: str
+    role: Role
+    resource: str
+    def __init__(self, id: _Optional[str] = ..., principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ...) -> None: ...
+
+class ListPersonsRequest(_message.Message):
+    __slots__ = ("page_size", "page_token", "include_revoked")
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    INCLUDE_REVOKED_FIELD_NUMBER: _ClassVar[int]
+    page_size: int
+    page_token: str
+    include_revoked: bool
+    def __init__(self, page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., include_revoked: _Optional[bool] = ...) -> None: ...
+
+class ListPersonsResponse(_message.Message):
+    __slots__ = ("persons", "next_page_token", "total_size")
+    PERSONS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    persons: _containers.RepeatedCompositeFieldContainer[Person]
+    next_page_token: str
+    total_size: int
+    def __init__(self, persons: _Optional[_Iterable[_Union[Person, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class GetPersonRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class GetPersonResponse(_message.Message):
+    __slots__ = ("person",)
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    person: Person
+    def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ...) -> None: ...
+
+class Credential(_message.Message):
+    __slots__ = ("id", "person_id", "kind", "label", "key_type", "fingerprint", "peer_id", "transport_role", "aaguid", "state", "created_at", "last_used_at")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[Credential.Kind]
+        KIND_DEVICE_KEY: _ClassVar[Credential.Kind]
+        KIND_PASSKEY: _ClassVar[Credential.Kind]
+    KIND_UNSPECIFIED: Credential.Kind
+    KIND_DEVICE_KEY: Credential.Kind
+    KIND_PASSKEY: Credential.Kind
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    KEY_TYPE_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLE_FIELD_NUMBER: _ClassVar[int]
+    AAGUID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    LAST_USED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    person_id: str
+    kind: Credential.Kind
+    label: str
+    key_type: KeyType
+    fingerprint: str
+    peer_id: str
+    transport_role: TransportRole
+    aaguid: str
+    state: State
+    created_at: _timestamp_pb2.Timestamp
+    last_used_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., person_id: _Optional[str] = ..., kind: _Optional[_Union[Credential.Kind, str]] = ..., label: _Optional[str] = ..., key_type: _Optional[_Union[KeyType, str]] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ..., aaguid: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_used_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ListCredentialsRequest(_message.Message):
+    __slots__ = ("person_id", "page_size", "page_token")
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    person_id: str
+    page_size: int
+    page_token: str
+    def __init__(self, person_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListCredentialsResponse(_message.Message):
+    __slots__ = ("credentials", "next_page_token", "total_size")
+    CREDENTIALS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    credentials: _containers.RepeatedCompositeFieldContainer[Credential]
+    next_page_token: str
+    total_size: int
+    def __init__(self, credentials: _Optional[_Iterable[_Union[Credential, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class NewCredential(_message.Message):
+    __slots__ = ("label", "device_key", "passkey")
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    DEVICE_KEY_FIELD_NUMBER: _ClassVar[int]
+    PASSKEY_FIELD_NUMBER: _ClassVar[int]
+    label: str
+    device_key: DeviceKey
+    passkey: WebAuthnRegistration
+    def __init__(self, label: _Optional[str] = ..., device_key: _Optional[_Union[DeviceKey, _Mapping]] = ..., passkey: _Optional[_Union[WebAuthnRegistration, _Mapping]] = ...) -> None: ...
+
+class DeviceKey(_message.Message):
+    __slots__ = ("key_type", "public_key", "signature", "transport_role")
+    KEY_TYPE_FIELD_NUMBER: _ClassVar[int]
+    PUBLIC_KEY_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLE_FIELD_NUMBER: _ClassVar[int]
+    key_type: KeyType
+    public_key: bytes
+    signature: bytes
+    transport_role: TransportRole
+    def __init__(self, key_type: _Optional[_Union[KeyType, str]] = ..., public_key: _Optional[bytes] = ..., signature: _Optional[bytes] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ...) -> None: ...
+
+class WebAuthnRegistration(_message.Message):
+    __slots__ = ("client_data_json", "attestation_object")
+    CLIENT_DATA_JSON_FIELD_NUMBER: _ClassVar[int]
+    ATTESTATION_OBJECT_FIELD_NUMBER: _ClassVar[int]
+    client_data_json: bytes
+    attestation_object: bytes
+    def __init__(self, client_data_json: _Optional[bytes] = ..., attestation_object: _Optional[bytes] = ...) -> None: ...
+
+class AddCredentialRequest(_message.Message):
+    __slots__ = ("nonce", "credential")
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    nonce: bytes
+    credential: NewCredential
+    def __init__(self, nonce: _Optional[bytes] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+
+class AddCredentialResponse(_message.Message):
+    __slots__ = ("credential",)
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    credential: Credential
+    def __init__(self, credential: _Optional[_Union[Credential, _Mapping]] = ...) -> None: ...
+
+class Workload(_message.Message):
+    __slots__ = ("id", "peer_id", "name", "transport_role", "owner_person_id", "state", "grants", "created_at")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLE_FIELD_NUMBER: _ClassVar[int]
+    OWNER_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    GRANTS_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    peer_id: str
+    name: str
+    transport_role: TransportRole
+    owner_person_id: str
+    state: State
+    grants: _containers.RepeatedCompositeFieldContainer[Grant]
+    created_at: _timestamp_pb2.Timestamp
+    def __init__(self, id: _Optional[str] = ..., peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ..., owner_person_id: _Optional[str] = ..., state: _Optional[_Union[State, str]] = ..., grants: _Optional[_Iterable[_Union[Grant, _Mapping]]] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ListWorkloadsRequest(_message.Message):
+    __slots__ = ("page_size", "page_token")
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    page_size: int
+    page_token: str
+    def __init__(self, page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListWorkloadsResponse(_message.Message):
+    __slots__ = ("workloads", "next_page_token", "total_size")
+    WORKLOADS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    workloads: _containers.RepeatedCompositeFieldContainer[Workload]
+    next_page_token: str
+    total_size: int
+    def __init__(self, workloads: _Optional[_Iterable[_Union[Workload, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class AdmitWorkloadRequest(_message.Message):
+    __slots__ = ("peer_id", "name", "transport_role")
+    PEER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_ROLE_FIELD_NUMBER: _ClassVar[int]
+    peer_id: str
+    name: str
+    transport_role: TransportRole
+    def __init__(self, peer_id: _Optional[str] = ..., name: _Optional[str] = ..., transport_role: _Optional[_Union[TransportRole, str]] = ...) -> None: ...
+
+class AdmitWorkloadResponse(_message.Message):
+    __slots__ = ("workload",)
+    WORKLOAD_FIELD_NUMBER: _ClassVar[int]
+    workload: Workload
+    def __init__(self, workload: _Optional[_Union[Workload, _Mapping]] = ...) -> None: ...
+
+class Invite(_message.Message):
+    __slots__ = ("id", "role", "created_by_person_id", "created_at", "expires_at", "state", "used_by_person_id")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    CREATED_AT_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    USED_BY_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    role: Role
+    created_by_person_id: str
+    created_at: _timestamp_pb2.Timestamp
+    expires_at: _timestamp_pb2.Timestamp
+    state: State
+    used_by_person_id: str
+    def __init__(self, id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., created_by_person_id: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., state: _Optional[_Union[State, str]] = ..., used_by_person_id: _Optional[str] = ...) -> None: ...
+
+class CreateInviteRequest(_message.Message):
+    __slots__ = ("role", "ttl")
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    TTL_FIELD_NUMBER: _ClassVar[int]
+    role: Role
+    ttl: _duration_pb2.Duration
+    def __init__(self, role: _Optional[_Union[Role, str]] = ..., ttl: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
+
+class CreateInviteResponse(_message.Message):
+    __slots__ = ("invite", "token")
+    INVITE_FIELD_NUMBER: _ClassVar[int]
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    invite: Invite
+    token: str
+    def __init__(self, invite: _Optional[_Union[Invite, _Mapping]] = ..., token: _Optional[str] = ...) -> None: ...
+
+class ListInvitesRequest(_message.Message):
+    __slots__ = ("page_size", "page_token")
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    page_size: int
+    page_token: str
+    def __init__(self, page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListInvitesResponse(_message.Message):
+    __slots__ = ("invites", "next_page_token", "total_size")
+    INVITES_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    invites: _containers.RepeatedCompositeFieldContainer[Invite]
+    next_page_token: str
+    total_size: int
+    def __init__(self, invites: _Optional[_Iterable[_Union[Invite, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class AcceptInviteRequest(_message.Message):
+    __slots__ = ("token", "nonce", "display_name", "credential")
+    TOKEN_FIELD_NUMBER: _ClassVar[int]
+    NONCE_FIELD_NUMBER: _ClassVar[int]
+    DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_FIELD_NUMBER: _ClassVar[int]
+    token: str
+    nonce: bytes
+    display_name: str
+    credential: NewCredential
+    def __init__(self, token: _Optional[str] = ..., nonce: _Optional[bytes] = ..., display_name: _Optional[str] = ..., credential: _Optional[_Union[NewCredential, _Mapping]] = ...) -> None: ...
+
+class AcceptInviteResponse(_message.Message):
+    __slots__ = ("person", "session")
+    PERSON_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    person: Person
+    session: Session
+    def __init__(self, person: _Optional[_Union[Person, _Mapping]] = ..., session: _Optional[_Union[Session, _Mapping]] = ...) -> None: ...
+
+class GrantRoleRequest(_message.Message):
+    __slots__ = ("principal_id", "role", "resource")
+    PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_FIELD_NUMBER: _ClassVar[int]
+    principal_id: str
+    role: Role
+    resource: str
+    def __init__(self, principal_id: _Optional[str] = ..., role: _Optional[_Union[Role, str]] = ..., resource: _Optional[str] = ...) -> None: ...
+
+class GrantRoleResponse(_message.Message):
+    __slots__ = ("grant",)
+    GRANT_FIELD_NUMBER: _ClassVar[int]
+    grant: Grant
+    def __init__(self, grant: _Optional[_Union[Grant, _Mapping]] = ...) -> None: ...
+
+class RevokeRoleRequest(_message.Message):
+    __slots__ = ("grant_id",)
+    GRANT_ID_FIELD_NUMBER: _ClassVar[int]
+    grant_id: str
+    def __init__(self, grant_id: _Optional[str] = ...) -> None: ...
+
+class RevokeRoleResponse(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class RevokeRequest(_message.Message):
+    __slots__ = ("person_id", "credential_id", "workload_id", "invite_id", "reason")
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
+    WORKLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    INVITE_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    person_id: str
+    credential_id: str
+    workload_id: str
+    invite_id: str
+    reason: str
+    def __init__(self, person_id: _Optional[str] = ..., credential_id: _Optional[str] = ..., workload_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class RevokeResponse(_message.Message):
+    __slots__ = ("seq",)
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    seq: int
+    def __init__(self, seq: _Optional[int] = ...) -> None: ...
+
+class NetworkPolicy(_message.Message):
+    __slots__ = ("session_profile", "idle_timeout", "absolute_timeout", "outage", "outage_minutes", "names", "epoch_lifetime", "authenticators")
+    class SessionProfile(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        SESSION_PROFILE_UNSPECIFIED: _ClassVar[NetworkPolicy.SessionProfile]
+        SESSION_PROFILE_PERSONAL: _ClassVar[NetworkPolicy.SessionProfile]
+        SESSION_PROFILE_ENTERPRISE: _ClassVar[NetworkPolicy.SessionProfile]
+    SESSION_PROFILE_UNSPECIFIED: NetworkPolicy.SessionProfile
+    SESSION_PROFILE_PERSONAL: NetworkPolicy.SessionProfile
+    SESSION_PROFILE_ENTERPRISE: NetworkPolicy.SessionProfile
+    class Names(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        NAMES_UNSPECIFIED: _ClassVar[NetworkPolicy.Names]
+        NAMES_SHARED: _ClassVar[NetworkPolicy.Names]
+        NAMES_ADMINS: _ClassVar[NetworkPolicy.Names]
+        NAMES_LOCAL: _ClassVar[NetworkPolicy.Names]
+    NAMES_UNSPECIFIED: NetworkPolicy.Names
+    NAMES_SHARED: NetworkPolicy.Names
+    NAMES_ADMINS: NetworkPolicy.Names
+    NAMES_LOCAL: NetworkPolicy.Names
+    class Authenticators(_message.Message):
+        __slots__ = ("aaguids", "refuse_synced", "attestation_roots")
+        AAGUIDS_FIELD_NUMBER: _ClassVar[int]
+        REFUSE_SYNCED_FIELD_NUMBER: _ClassVar[int]
+        ATTESTATION_ROOTS_FIELD_NUMBER: _ClassVar[int]
+        aaguids: _containers.RepeatedScalarFieldContainer[str]
+        refuse_synced: bool
+        attestation_roots: _containers.RepeatedScalarFieldContainer[bytes]
+        def __init__(self, aaguids: _Optional[_Iterable[str]] = ..., refuse_synced: _Optional[bool] = ..., attestation_roots: _Optional[_Iterable[bytes]] = ...) -> None: ...
+    SESSION_PROFILE_FIELD_NUMBER: _ClassVar[int]
+    IDLE_TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    ABSOLUTE_TIMEOUT_FIELD_NUMBER: _ClassVar[int]
+    OUTAGE_FIELD_NUMBER: _ClassVar[int]
+    OUTAGE_MINUTES_FIELD_NUMBER: _ClassVar[int]
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    EPOCH_LIFETIME_FIELD_NUMBER: _ClassVar[int]
+    AUTHENTICATORS_FIELD_NUMBER: _ClassVar[int]
+    session_profile: NetworkPolicy.SessionProfile
+    idle_timeout: _duration_pb2.Duration
+    absolute_timeout: _duration_pb2.Duration
+    outage: OutagePolicy
+    outage_minutes: int
+    names: NetworkPolicy.Names
+    epoch_lifetime: _duration_pb2.Duration
+    authenticators: NetworkPolicy.Authenticators
+    def __init__(self, session_profile: _Optional[_Union[NetworkPolicy.SessionProfile, str]] = ..., idle_timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., absolute_timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., outage: _Optional[_Union[OutagePolicy, str]] = ..., outage_minutes: _Optional[int] = ..., names: _Optional[_Union[NetworkPolicy.Names, str]] = ..., epoch_lifetime: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., authenticators: _Optional[_Union[NetworkPolicy.Authenticators, _Mapping]] = ...) -> None: ...
+
+class GetNetworkPolicyRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class GetNetworkPolicyResponse(_message.Message):
+    __slots__ = ("policy",)
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    policy: NetworkPolicy
+    def __init__(self, policy: _Optional[_Union[NetworkPolicy, _Mapping]] = ...) -> None: ...
+
+class SetNetworkPolicyRequest(_message.Message):
+    __slots__ = ("policy",)
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    policy: NetworkPolicy
+    def __init__(self, policy: _Optional[_Union[NetworkPolicy, _Mapping]] = ...) -> None: ...
+
+class SetNetworkPolicyResponse(_message.Message):
+    __slots__ = ("policy",)
+    POLICY_FIELD_NUMBER: _ClassVar[int]
+    policy: NetworkPolicy
+    def __init__(self, policy: _Optional[_Union[NetworkPolicy, _Mapping]] = ...) -> None: ...
+
+class Guardian(_message.Message):
+    __slots__ = ("label", "key_type", "public_key", "fingerprint", "last_signed_at")
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    KEY_TYPE_FIELD_NUMBER: _ClassVar[int]
+    PUBLIC_KEY_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    LAST_SIGNED_AT_FIELD_NUMBER: _ClassVar[int]
+    label: str
+    key_type: KeyType
+    public_key: bytes
+    fingerprint: str
+    last_signed_at: _timestamp_pb2.Timestamp
+    def __init__(self, label: _Optional[str] = ..., key_type: _Optional[_Union[KeyType, str]] = ..., public_key: _Optional[bytes] = ..., fingerprint: _Optional[str] = ..., last_signed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class QuorumRequest(_message.Message):
+    __slots__ = ("id", "kind", "payload", "threshold", "signers", "state", "expires_at", "error")
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[QuorumRequest.Kind]
+        KIND_GUARDIAN_CHANGE: _ClassVar[QuorumRequest.Kind]
+        KIND_REHEARSAL: _ClassVar[QuorumRequest.Kind]
+    KIND_UNSPECIFIED: QuorumRequest.Kind
+    KIND_GUARDIAN_CHANGE: QuorumRequest.Kind
+    KIND_REHEARSAL: QuorumRequest.Kind
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[QuorumRequest.State]
+        STATE_OPEN: _ClassVar[QuorumRequest.State]
+        STATE_DONE: _ClassVar[QuorumRequest.State]
+        STATE_FAILED: _ClassVar[QuorumRequest.State]
+        STATE_EXPIRED: _ClassVar[QuorumRequest.State]
+        STATE_CANCELLED: _ClassVar[QuorumRequest.State]
+    STATE_UNSPECIFIED: QuorumRequest.State
+    STATE_OPEN: QuorumRequest.State
+    STATE_DONE: QuorumRequest.State
+    STATE_FAILED: QuorumRequest.State
+    STATE_EXPIRED: QuorumRequest.State
+    STATE_CANCELLED: QuorumRequest.State
+    ID_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    THRESHOLD_FIELD_NUMBER: _ClassVar[int]
+    SIGNERS_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    kind: QuorumRequest.Kind
+    payload: bytes
+    threshold: int
+    signers: _containers.RepeatedScalarFieldContainer[str]
+    state: QuorumRequest.State
+    expires_at: _timestamp_pb2.Timestamp
+    error: str
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[QuorumRequest.Kind, str]] = ..., payload: _Optional[bytes] = ..., threshold: _Optional[int] = ..., signers: _Optional[_Iterable[str]] = ..., state: _Optional[_Union[QuorumRequest.State, str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ...) -> None: ...
+
+class ListGuardiansRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ListGuardiansResponse(_message.Message):
+    __slots__ = ("guardians", "threshold", "last_rehearsal_at", "open_requests")
+    GUARDIANS_FIELD_NUMBER: _ClassVar[int]
+    THRESHOLD_FIELD_NUMBER: _ClassVar[int]
+    LAST_REHEARSAL_AT_FIELD_NUMBER: _ClassVar[int]
+    OPEN_REQUESTS_FIELD_NUMBER: _ClassVar[int]
+    guardians: _containers.RepeatedCompositeFieldContainer[Guardian]
+    threshold: int
+    last_rehearsal_at: _timestamp_pb2.Timestamp
+    open_requests: _containers.RepeatedCompositeFieldContainer[QuorumRequest]
+    def __init__(self, guardians: _Optional[_Iterable[_Union[Guardian, _Mapping]]] = ..., threshold: _Optional[int] = ..., last_rehearsal_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., open_requests: _Optional[_Iterable[_Union[QuorumRequest, _Mapping]]] = ...) -> None: ...
+
+class SetGuardiansRequest(_message.Message):
+    __slots__ = ("guardians", "threshold")
+    GUARDIANS_FIELD_NUMBER: _ClassVar[int]
+    THRESHOLD_FIELD_NUMBER: _ClassVar[int]
+    guardians: _containers.RepeatedCompositeFieldContainer[Guardian]
+    threshold: int
+    def __init__(self, guardians: _Optional[_Iterable[_Union[Guardian, _Mapping]]] = ..., threshold: _Optional[int] = ...) -> None: ...
+
+class SetGuardiansResponse(_message.Message):
+    __slots__ = ("request",)
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    request: QuorumRequest
+    def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
+
+class StartRecoveryRehearsalRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class StartRecoveryRehearsalResponse(_message.Message):
+    __slots__ = ("request",)
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    request: QuorumRequest
+    def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
+
+class SignQuorumRequestRequest(_message.Message):
+    __slots__ = ("id", "fingerprint", "signature")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    fingerprint: str
+    signature: bytes
+    def __init__(self, id: _Optional[str] = ..., fingerprint: _Optional[str] = ..., signature: _Optional[bytes] = ...) -> None: ...
+
+class SignQuorumRequestResponse(_message.Message):
+    __slots__ = ("request",)
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    request: QuorumRequest
+    def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
+
+class CancelQuorumRequestRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class CancelQuorumRequestResponse(_message.Message):
+    __slots__ = ("request",)
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    request: QuorumRequest
+    def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
+
+class AuditEvent(_message.Message):
+    __slots__ = ("seq", "time", "action", "actor_person_id", "actor_credential_id", "target", "outcome", "scope", "entry_hash", "reason")
+    class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        OUTCOME_UNSPECIFIED: _ClassVar[AuditEvent.Outcome]
+        OUTCOME_OK: _ClassVar[AuditEvent.Outcome]
+        OUTCOME_DENIED: _ClassVar[AuditEvent.Outcome]
+        OUTCOME_FAILED: _ClassVar[AuditEvent.Outcome]
+    OUTCOME_UNSPECIFIED: AuditEvent.Outcome
+    OUTCOME_OK: AuditEvent.Outcome
+    OUTCOME_DENIED: AuditEvent.Outcome
+    OUTCOME_FAILED: AuditEvent.Outcome
+    class Scope(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        SCOPE_UNSPECIFIED: _ClassVar[AuditEvent.Scope]
+        SCOPE_NETWORK: _ClassVar[AuditEvent.Scope]
+        SCOPE_NODE: _ClassVar[AuditEvent.Scope]
+    SCOPE_UNSPECIFIED: AuditEvent.Scope
+    SCOPE_NETWORK: AuditEvent.Scope
+    SCOPE_NODE: AuditEvent.Scope
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    TIME_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    ACTOR_PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    ACTOR_CREDENTIAL_ID_FIELD_NUMBER: _ClassVar[int]
+    TARGET_FIELD_NUMBER: _ClassVar[int]
+    OUTCOME_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    ENTRY_HASH_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    seq: int
+    time: _timestamp_pb2.Timestamp
+    action: str
+    actor_person_id: str
+    actor_credential_id: str
+    target: str
+    outcome: AuditEvent.Outcome
+    scope: AuditEvent.Scope
+    entry_hash: bytes
+    reason: str
+    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., action: _Optional[str] = ..., actor_person_id: _Optional[str] = ..., actor_credential_id: _Optional[str] = ..., target: _Optional[str] = ..., outcome: _Optional[_Union[AuditEvent.Outcome, str]] = ..., scope: _Optional[_Union[AuditEvent.Scope, str]] = ..., entry_hash: _Optional[bytes] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class ListAuditEventsRequest(_message.Message):
+    __slots__ = ("action", "person_id", "since", "until", "page_size", "page_token")
+    ACTION_FIELD_NUMBER: _ClassVar[int]
+    PERSON_ID_FIELD_NUMBER: _ClassVar[int]
+    SINCE_FIELD_NUMBER: _ClassVar[int]
+    UNTIL_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    action: str
+    person_id: str
+    since: _timestamp_pb2.Timestamp
+    until: _timestamp_pb2.Timestamp
+    page_size: int
+    page_token: str
+    def __init__(self, action: _Optional[str] = ..., person_id: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListAuditEventsResponse(_message.Message):
+    __slots__ = ("events", "next_page_token", "total_size")
+    EVENTS_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_SIZE_FIELD_NUMBER: _ClassVar[int]
+    events: _containers.RepeatedCompositeFieldContainer[AuditEvent]
+    next_page_token: str
+    total_size: int
+    def __init__(self, events: _Optional[_Iterable[_Union[AuditEvent, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., total_size: _Optional[int] = ...) -> None: ...
+
+class ExportAuditEventsRequest(_message.Message):
+    __slots__ = ("since", "until")
+    SINCE_FIELD_NUMBER: _ClassVar[int]
+    UNTIL_FIELD_NUMBER: _ClassVar[int]
+    since: _timestamp_pb2.Timestamp
+    until: _timestamp_pb2.Timestamp
+    def __init__(self, since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+
+class ExportAuditEventsResponse(_message.Message):
+    __slots__ = ("event",)
+    EVENT_FIELD_NUMBER: _ClassVar[int]
+    event: AuditEvent
+    def __init__(self, event: _Optional[_Union[AuditEvent, _Mapping]] = ...) -> None: ...

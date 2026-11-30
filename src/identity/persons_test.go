@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"testing"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/p2p"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"google.golang.org/grpc/codes"
 )
 
