@@ -4,7 +4,7 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, TriangleAlert, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
 import { sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
@@ -464,33 +464,71 @@ export class PageBoundary extends Component<{ children: ReactNode; at?: string }
   render() {
     const { err } = this.state;
     if (!err) return this.props.children;
-    if (isStaleBuild(err))
-      return (
-        <div role="alert" className="mx-auto w-full max-w-xl px-6 py-10">
-          <div className="border-border bg-card rounded-xl border p-5">
-            <div className="text-foreground text-[14px] font-medium">ahto was updated</div>
-            <p className="text-muted-foreground mt-1 text-[12.5px]">
-              A new version went out after this tab opened. Reload to get it; you stay on this page.
-            </p>
-            <button type="button" className={cn(outlineButton, "mt-3")} onClick={() => location.reload()}>
-              Reload
-            </button>
-          </div>
-        </div>
-      );
     return (
-      <div role="alert" className="mx-auto w-full max-w-xl px-6 py-10">
-        <div className="border-border bg-card rounded-xl border p-5">
-          <div className="text-foreground text-[14px] font-medium">This page hit an error</div>
-          <p className="text-muted-foreground mt-1 text-[12.5px]">The rest of ahto still works. Try again, or open another page.</p>
-          <pre className="text-muted-foreground bg-muted/50 mt-3 overflow-x-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap">{err.message}</pre>
-          <button type="button" className={cn(outlineButton, "mt-3")} onClick={() => this.setState({ err: null })}>
-            Try again
-          </button>
-        </div>
+      <div className="mx-auto w-full max-w-xl px-6 py-10">
+        {isStaleBuild(err) ? (
+          <ErrorCard
+            title="ahto was updated"
+            text="A new version went out after this tab opened. Reload to get it; you stay on this page."
+            action="Reload"
+            onAction={() => location.reload()}
+          />
+        ) : (
+          <ErrorCard
+            title="This page hit an error"
+            text="The rest of ahto still works. Try again, or open another page."
+            detail={err.message}
+            action="Try again"
+            onAction={() => this.setState({ err: null })}
+          />
+        )}
       </div>
     );
   }
+}
+
+/** A failure as a card: a title, what to do, the raw text folded under Details with a copy button, and
+ *  one action. Pages and reads that fail show this, so every failure in ahto looks the same. */
+export function ErrorCard({
+  title,
+  text,
+  detail,
+  action,
+  onAction,
+  className,
+}: {
+  title: string;
+  text: ReactNode;
+  detail?: string;
+  action?: string;
+  onAction?: () => void;
+  className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("border-border bg-card flex items-start gap-3 rounded-xl border p-5", className)}>
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <div className="text-foreground text-[14px] font-medium">{title}</div>
+        <p className="text-muted-foreground mt-1 max-w-[70ch] text-[12.5px] leading-relaxed">{text}</p>
+        {detail ? (
+          <details className="mt-3">
+            <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-[12px] select-none">Details</summary>
+            <div className="relative mt-2">
+              <pre className="bg-muted/50 text-muted-foreground max-h-60 overflow-auto rounded-md p-2.5 pr-20 font-mono text-[11px] leading-[1.55] break-words whitespace-pre-wrap">
+                {detail}
+              </pre>
+              <CopyButton text={detail} className="absolute top-1.5 right-1.5" />
+            </div>
+          </details>
+        ) : null}
+        {action && onAction ? (
+          <button type="button" className={cn(outlineButton, "mt-3")} onClick={onAction}>
+            {action}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 /** Avatar tones, picked by name so a person keeps theirs everywhere. */

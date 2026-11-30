@@ -21,6 +21,7 @@ import {
   listLogs,
   listTargets,
   placeText,
+  readFailure,
   severityTone,
   usOf,
   usText,
@@ -38,7 +39,7 @@ import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow, useReload } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { CopyButton, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, useDebounced, useHashQuery } from "../parts.tsx";
+import { CopyButton, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, useDebounced, useHashQuery } from "../parts.tsx";
 import { CARD, FIELD_LG, plural } from "./lake.tsx";
 import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -115,15 +116,12 @@ function Off({ remote }: { remote: boolean }) {
   );
 }
 
-/** A failed read: the gateway has no debug service, or the read failed. */
-function Failed({ error }: { error: string }) {
-  if (unserved(error))
-    return <Note>This gateway does not serve the debug service. Start it from a build of ahto that has the Debugger.</Note>;
-  return (
-    <Note>
-      <span className="text-destructive">Could not read: {error}</span>
-    </Note>
-  );
+/** A failed read, as a card that says what went wrong and what to do (readFailure), with the gateway's text
+ *  under Details. A gateway with no debug service has nothing to try again. */
+function Failed({ error, retry }: { error: string; retry: () => void }) {
+  const f = readFailure(error);
+  const none = unserved(error);
+  return <ErrorCard title={f.title} text={f.text} detail={none ? undefined : f.detail} action={none ? undefined : "Try again"} onAction={retry} />;
 }
 
 /** A file and line that opens the code browser at the build's commit, or plain text when the build is not in the lake. */
@@ -170,7 +168,7 @@ function Lists() {
     <Frame>
       <TabNav label="Debugger" tabs={tabs} current={tab} />
       {t.error && !t.data ? (
-        <Failed error={t.error} />
+        <Failed error={t.error} retry={t.reload} />
       ) : tab === "overview" ? (
         t.data ? <Overview d={t.data} /> : <Note>Loading…</Note>
       ) : tab === "traces" ? (
@@ -367,7 +365,7 @@ function Traces(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} />
+          <Failed error={r.error} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -437,7 +435,7 @@ function Logs(p: ListProps) {
       </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} />
+          <Failed error={r.error} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -530,7 +528,7 @@ function Crashes(p: ListProps) {
       </div>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
-          <Failed error={r.error} />
+          <Failed error={r.error} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
@@ -599,7 +597,7 @@ function TraceView({ id }: { id: string }) {
     <Frame head={false}>
       <Back href={debuggerAt("traces", s?.service ? { service: s.service } : {})} text="Traces" />
       {r.error && !r.data ? (
-        <Failed error={r.error} />
+        <Failed error={r.error} retry={r.reload} />
       ) : !r.data ? (
         <Note>Loading…</Note>
       ) : (
@@ -759,7 +757,7 @@ function CrashView({ id }: { id: string }) {
     <Frame head={false}>
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text="Crashes" />
       {r.error && !c ? (
-        <Failed error={r.error} />
+        <Failed error={r.error} retry={r.reload} />
       ) : !c ? (
         <Note>Loading…</Note>
       ) : (

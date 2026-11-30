@@ -5,7 +5,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
-import { codeHref, funcText, int, placeText, queryOf, severityTone, usOf, usText, waterfall, type Span } from "../src/debug.ts";
+import { codeHref, funcText, int, placeText, queryOf, readFailure, severityTone, usOf, usText, waterfall, type Span } from "../src/debug.ts";
+
+test("a failed read as people read it", () => {
+  const locked =
+    "rpc error: code = Unavailable desc = the debug store is not open: only `ahto serve` opens it: debug store /home/a/.local/share/ahto/debug/debug.duckdb: IO Error: Could not set lock on file: Conflicting lock is held in /usr/bin/ahto (PID 78280)";
+  const l = readFailure(locked);
+  assert.equal(l.title, "Another ahto has the Debugger's store open");
+  assert.match(l.text, /\(process 78280\)/);
+  assert.ok(l.detail.startsWith("the debug store is not open"), "Details keeps the gateway's text without the rpc prefix");
+  assert.doesNotMatch(readFailure(locked.replace(" (PID 78280)", "")).text, /process/);
+  assert.equal(readFailure("rpc error: code = Unavailable desc = the debug store is not open: only `ahto serve` opens it").title, "The Debugger's store is not open");
+  assert.equal(readFailure("the debug store is not open: only `ahto serve` opens it: migrate: disk full").title, "The Debugger's store could not open");
+  assert.equal(readFailure("no route matches GET /v1/debug/targets").title, "This gateway has no Debugger");
+  const other = readFailure("rpc error: code = Internal desc = boom");
+  assert.equal(other.title, "Could not read from the Debugger");
+  assert.equal(other.detail, "boom");
+});
 
 const span = (id: string, parent: string, startUs: number, durUs: number): Span => ({
   span_id: id,

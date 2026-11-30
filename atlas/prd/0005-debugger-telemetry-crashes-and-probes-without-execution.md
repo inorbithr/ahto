@@ -109,3 +109,15 @@ Chunk 1 is done when all of these hold:
     - Standard-library frames (`/usr/local/go/src/net/http/server.go`) mapped to a lake file of the same name (`src/protocol/server.go`). The ahto session fixed the mapping: GOROOT paths, module-cache paths and dotless package paths are not mapped. Checked again: the frame has no repository and shows its raw path.
     - The waterfall's time ticks wrapped ("1.40 s" on two lines), and long Go function names were cut at phone width. Ticks no longer wrap, and frames show the function without its module path, the full name on hover.
   - **Open:** the backend (DebugService, ingest, store, mapping) is the ahto session's PR #97; the UI PR merges after it. The CLI flag for the OTLP listener is the ahto session's.
+- 2026-11-30: a failed read is a card, not a line of raw text.
+  - **Found:** a second ahto on the same Mac held the debug store's lock. Every Debugger tab then printed the gateway's whole error: the store path, the DuckDB lock message and a temp folder path, as one grey line.
+  - **Built:**
+    - `readFailure` in `debug.ts` reads the gateway's error (the cases in `src/debug/service.go`) and gives a title and what to do:
+      - another ahto holds the store, with its process id;
+      - the store could not open;
+      - the store is not open;
+      - this gateway has no Debugger;
+      - any other error.
+    - `ErrorCard` in `parts.tsx` shows the title and what to do, folds the raw text under Details with a copy button, and has one action (Try again). The page error boundary now uses the same card, so a failure looks the same everywhere in ahto.
+  - **Verified (2026-11-30):** headless Chrome against a gateway with the store lock held by another process. The card shows the plain title, no path outside Details, and Details folded. Try again sends a new request. The traces, logs and crashes tabs show the same card. Shots in light, dark and at phone width, with Details open and closed: no console errors, no sideways scroll. `npx tsc` clean, `npm test` 378 of 378 (`readFailure` in `test/debug.test.ts`).
+  - **Open:** the gateway opens the store once, at start. After the other process lets go, this gateway needs a restart. A retry on open is the ahto session's.

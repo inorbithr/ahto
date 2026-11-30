@@ -3,7 +3,7 @@
 // proto field names, every field present, int64 as a string, a Timestamp as RFC 3339), the way api.ts types
 // `Update`. Lists page by `page_size` and `page_token` (ADR 0004). The helpers below are pure, so
 // test/debug.test.ts checks them on their own.
-import { call } from "./api.ts";
+import { call, serverText, unserved } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 
 /** Where a frame or a span is in the lake. An empty `repository`: the build is not in the lake. */
@@ -205,4 +205,26 @@ export function severityTone(s: string): "muted" | "info" | "warn" | "bad" {
   if (v.startsWith("WARN")) return "warn";
   if (v.startsWith("INFO")) return "info";
   return "muted";
+}
+
+/** A failed read as people read it: a title, what to do, and the gateway's own text kept for Details.
+ *  The store cases follow src/debug/service.go, which answers UNAVAILABLE with "the debug store is not open"
+ *  and, when opening failed, the reason; DuckDB names the process that holds its lock. */
+export function readFailure(error: string): { title: string; text: string; detail: string } {
+  const detail = serverText(error);
+  if (unserved(error))
+    return { title: "This gateway has no Debugger", text: "Start it from a build of ahto that has the Debugger.", detail };
+  if (/conflicting lock/i.test(error)) {
+    const pid = /\(PID (\d+)\)/.exec(error)?.[1];
+    return {
+      title: "Another ahto has the Debugger's store open",
+      text: `Only one ahto on this machine can hold the store at a time. Stop the other one${pid ? ` (process ${pid})` : ""}, or give each its own data folder, then restart this one.`,
+      detail,
+    };
+  }
+  if (/debug store is not open/i.test(error))
+    return /opens it: /.test(error)
+      ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then restart this gateway.", detail }
+      : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
+  return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
