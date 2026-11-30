@@ -36,7 +36,8 @@ type Sandbox interface {
 	ID() string
 	// Exec runs req and calls emit for each event, in order, from one goroutine. It
 	// returns the command's exit code once the command ended and every event was
-	// emitted. A command that could not start returns an error and no code.
+	// emitted. A command that could not start returns an error and no code. When the
+	// command ends, times out or ctx ends, every process it started is killed.
 	Exec(ctx context.Context, req ExecRequest, emit func(Event)) (code int, err error)
 	// CopyIn writes data to path in the sandbox with mode, replacing a file there.
 	CopyIn(ctx context.Context, path string, data []byte, mode fs.FileMode) error

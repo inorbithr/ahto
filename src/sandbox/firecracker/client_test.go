@@ -67,7 +67,7 @@ func startFake(t *testing.T, f *fakeVMM) string {
 
 func TestClientConfiguresAndChecks(t *testing.T) {
 	f := &fakeVMM{version: "1.18.0", config: goodConfig}
-	c := newClient(startFake(t, f))
+	c := newClient(unixDial(startFake(t, f)))
 	defer c.close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -98,7 +98,7 @@ func TestClientConfiguresAndChecks(t *testing.T) {
 
 func TestClientFault(t *testing.T) {
 	f := &fakeVMM{version: "1.18.0", fail: map[string]string{"/boot-source": "kernel not found"}}
-	c := newClient(startFake(t, f))
+	c := newClient(unixDial(startFake(t, f)))
 	defer c.close()
 	err := c.put(context.Background(), "/boot-source", bootSource{})
 	var api *apiError
@@ -109,7 +109,7 @@ func TestClientFault(t *testing.T) {
 
 func TestClientBoundsAnswer(t *testing.T) {
 	f := &fakeVMM{version: "1.18.0", config: `{"x":"` + strings.Repeat("a", maxBody) + `"}`}
-	c := newClient(startFake(t, f))
+	c := newClient(unixDial(startFake(t, f)))
 	defer c.close()
 	if _, err := c.vmConfig(context.Background()); err == nil || !strings.Contains(err.Error(), "answer over") {
 		t.Errorf("an answer over the bound: %v", err)
@@ -117,10 +117,17 @@ func TestClientBoundsAnswer(t *testing.T) {
 }
 
 func TestWaitReadyGivesUp(t *testing.T) {
-	c := newClient(filepath.Join(t.TempDir(), "none.sock"))
+	c := newClient(unixDial(filepath.Join(t.TempDir(), "none.sock")))
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := c.waitReady(ctx); err == nil {
 		t.Error("no socket, no error")
+	}
+}
+
+func unixDial(path string) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", path)
 	}
 }

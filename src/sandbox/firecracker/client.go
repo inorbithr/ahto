@@ -22,11 +22,13 @@ type client struct {
 // maxBody bounds an API answer. The largest is GET /vm/config, a few KiB.
 const maxBody = 1 << 20
 
-func newClient(socket string) *client {
+// newClient returns a client that reaches the API through dial. The provider passes a
+// dial that opens the jail's socket without following a symlink (vsock.DialUnix): the
+// jail owns the directory the socket is in.
+func newClient(dial func(ctx context.Context) (net.Conn, error)) *client {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
+			return dial(ctx)
 		},
 		DisableCompression: true,
 		MaxIdleConns:       1,
