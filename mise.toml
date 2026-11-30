@@ -230,9 +230,12 @@ run = "scripts/vuln.sh"
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"
 
+# The history scan reads the commits HEAD reaches, not every branch: CI's full checkout
+# fetches every open pull request's branch, and one branch's finding must fail that
+# branch's check, not every other one. Each branch is scanned by its own check.
 [tasks.secrets]
-description = "Scan the git history and the working tree for secrets (gitleaks)"
-run = ["gitleaks git --redact --no-banner .", "gitleaks dir --redact --no-banner ."]
+description = "Scan the git history that HEAD reaches and the working tree for secrets (gitleaks)"
+run = ["gitleaks git --redact --no-banner --log-opts=HEAD .", "gitleaks dir --redact --no-banner ."]
 
 # ---- ui (ui/app, copied from eye's shell; atlas/studies/0003) ----
 
