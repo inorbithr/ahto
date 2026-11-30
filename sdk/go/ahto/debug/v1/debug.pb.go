@@ -1096,7 +1096,9 @@ type LogRecord struct {
 	// The record's attributes.
 	Attributes []*Attribute `protobuf:"bytes,7,rep,name=attributes,proto3" json:"attributes,omitempty"`
 	// The code that wrote it, from the code.* attributes. Unset when it has none.
-	Code          *CodeRef `protobuf:"bytes,8,opt,name=code,proto3" json:"code,omitempty"`
+	Code *CodeRef `protobuf:"bytes,8,opt,name=code,proto3" json:"code,omitempty"`
+	// The probe whose hit this is (ahto.probe.id); empty for any other record.
+	ProbeId       string `protobuf:"bytes,9,opt,name=probe_id,json=probeId,proto3" json:"probe_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1187,6 +1189,13 @@ func (x *LogRecord) GetCode() *CodeRef {
 	return nil
 }
 
+func (x *LogRecord) GetProbeId() string {
+	if x != nil {
+		return x.ProbeId
+	}
+	return ""
+}
+
 // ListLogsRequest is the input of ListLogs.
 type ListLogsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1203,7 +1212,9 @@ type ListLogsRequest struct {
 	// 0 is 100; at most 1000.
 	PageSize int32 `protobuf:"varint,6,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,7,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,7,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Only the hits of this probe, from ListProbes or CreateProbe.
+	ProbeId       string `protobuf:"bytes,8,opt,name=probe_id,json=probeId,proto3" json:"probe_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1283,6 +1294,13 @@ func (x *ListLogsRequest) GetPageSize() int32 {
 func (x *ListLogsRequest) GetPageToken() string {
 	if x != nil {
 		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListLogsRequest) GetProbeId() string {
+	if x != nil {
+		return x.ProbeId
 	}
 	return ""
 }
@@ -2054,6 +2072,645 @@ func (x *GetCrashResponse) GetRaw() string {
 	return ""
 }
 
+// One line probe: what a build of a service is asked to capture at one line.
+type Probe struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The probe's id (a ULID); hits carry it as ahto.probe.id.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The service.name of the build.
+	Service string `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	// The service.version of the build.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// The file as the build reports code.file.path.
+	File string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
+	// The line, 1-based.
+	Line int32 `protobuf:"varint,5,opt,name=line,proto3" json:"line,omitempty"`
+	// snapshot or logpoint.
+	Kind string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
+	// A logpoint's text; empty for a snapshot.
+	Message string `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	// pending, live, done (reached max_hits), expired or removed.
+	State string `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
+	// Who asked for it: the person, else "local".
+	RequestedBy string `protobuf:"bytes,9,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
+	// Who approved it; empty until approved.
+	ApprovedBy string `protobuf:"bytes,10,opt,name=approved_by,json=approvedBy,proto3" json:"approved_by,omitempty"`
+	// When it was asked for.
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// Unset until approved.
+	ApproveTime *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=approve_time,json=approveTime,proto3" json:"approve_time,omitempty"`
+	// When it became done, expired or removed; unset while pending or live.
+	EndTime *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	// When it lapses, pending or live.
+	ExpireTime *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	// Hits received so far.
+	Hits int32 `protobuf:"varint,15,opt,name=hits,proto3" json:"hits,omitempty"`
+	// It is done after this many hits.
+	MaxHits int32 `protobuf:"varint,16,opt,name=max_hits,json=maxHits,proto3" json:"max_hits,omitempty"`
+	// Where the line is in the lake, when the build maps to a repository.
+	Code          *CodeRef `protobuf:"bytes,17,opt,name=code,proto3" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Probe) Reset() {
+	*x = Probe{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Probe) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Probe) ProtoMessage() {}
+
+func (x *Probe) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Probe.ProtoReflect.Descriptor instead.
+func (*Probe) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Probe) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Probe) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *Probe) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *Probe) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *Probe) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+func (x *Probe) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Probe) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *Probe) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *Probe) GetRequestedBy() string {
+	if x != nil {
+		return x.RequestedBy
+	}
+	return ""
+}
+
+func (x *Probe) GetApprovedBy() string {
+	if x != nil {
+		return x.ApprovedBy
+	}
+	return ""
+}
+
+func (x *Probe) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *Probe) GetApproveTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApproveTime
+	}
+	return nil
+}
+
+func (x *Probe) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndTime
+	}
+	return nil
+}
+
+func (x *Probe) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
+
+func (x *Probe) GetHits() int32 {
+	if x != nil {
+		return x.Hits
+	}
+	return 0
+}
+
+func (x *Probe) GetMaxHits() int32 {
+	if x != nil {
+		return x.MaxHits
+	}
+	return 0
+}
+
+func (x *Probe) GetCode() *CodeRef {
+	if x != nil {
+		return x.Code
+	}
+	return nil
+}
+
+// CreateProbeRequest is the input of CreateProbe.
+type CreateProbeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The service.name of the build, as ListTargets gives it.
+	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	// The service.version of the build.
+	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	// The file as the build reports code.file.path.
+	File string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
+	// The line, 1-based.
+	Line int32 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
+	// snapshot or logpoint.
+	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	// A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+	Message       string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateProbeRequest) Reset() {
+	*x = CreateProbeRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateProbeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateProbeRequest) ProtoMessage() {}
+
+func (x *CreateProbeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateProbeRequest.ProtoReflect.Descriptor instead.
+func (*CreateProbeRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *CreateProbeRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *CreateProbeRequest) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *CreateProbeRequest) GetFile() string {
+	if x != nil {
+		return x.File
+	}
+	return ""
+}
+
+func (x *CreateProbeRequest) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+func (x *CreateProbeRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *CreateProbeRequest) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// CreateProbeResponse is the output of CreateProbe.
+type CreateProbeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The new probe, pending.
+	Probe         *Probe `protobuf:"bytes,1,opt,name=probe,proto3" json:"probe,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateProbeResponse) Reset() {
+	*x = CreateProbeResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateProbeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateProbeResponse) ProtoMessage() {}
+
+func (x *CreateProbeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateProbeResponse.ProtoReflect.Descriptor instead.
+func (*CreateProbeResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *CreateProbeResponse) GetProbe() *Probe {
+	if x != nil {
+		return x.Probe
+	}
+	return nil
+}
+
+// ApproveProbeRequest is the input of ApproveProbe.
+type ApproveProbeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id of a pending probe.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveProbeRequest) Reset() {
+	*x = ApproveProbeRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveProbeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveProbeRequest) ProtoMessage() {}
+
+func (x *ApproveProbeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveProbeRequest.ProtoReflect.Descriptor instead.
+func (*ApproveProbeRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ApproveProbeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// ApproveProbeResponse is the output of ApproveProbe.
+type ApproveProbeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The probe, live.
+	Probe         *Probe `protobuf:"bytes,1,opt,name=probe,proto3" json:"probe,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveProbeResponse) Reset() {
+	*x = ApproveProbeResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveProbeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveProbeResponse) ProtoMessage() {}
+
+func (x *ApproveProbeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveProbeResponse.ProtoReflect.Descriptor instead.
+func (*ApproveProbeResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ApproveProbeResponse) GetProbe() *Probe {
+	if x != nil {
+		return x.Probe
+	}
+	return nil
+}
+
+// ListProbesRequest is the input of ListProbes.
+type ListProbesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A service.name; empty is every service.
+	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	// pending, live, done, expired or removed; empty is every state.
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// 0 is 50; at most 500.
+	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page. Empty for the first page.
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListProbesRequest) Reset() {
+	*x = ListProbesRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListProbesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListProbesRequest) ProtoMessage() {}
+
+func (x *ListProbesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListProbesRequest.ProtoReflect.Descriptor instead.
+func (*ListProbesRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ListProbesRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *ListProbesRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *ListProbesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListProbesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListProbesResponse is the output of ListProbes.
+type ListProbesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One page of probes, newest first.
+	Probes []*Probe `protobuf:"bytes,1,rep,name=probes,proto3" json:"probes,omitempty"`
+	// Pass it as page_token for the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListProbesResponse) Reset() {
+	*x = ListProbesResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListProbesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListProbesResponse) ProtoMessage() {}
+
+func (x *ListProbesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListProbesResponse.ProtoReflect.Descriptor instead.
+func (*ListProbesResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *ListProbesResponse) GetProbes() []*Probe {
+	if x != nil {
+		return x.Probes
+	}
+	return nil
+}
+
+func (x *ListProbesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// RemoveProbeRequest is the input of RemoveProbe.
+type RemoveProbeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The probe's id.
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveProbeRequest) Reset() {
+	*x = RemoveProbeRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveProbeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveProbeRequest) ProtoMessage() {}
+
+func (x *RemoveProbeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveProbeRequest.ProtoReflect.Descriptor instead.
+func (*RemoveProbeRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RemoveProbeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// RemoveProbeResponse is the output of RemoveProbe.
+type RemoveProbeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The probe as it is now.
+	Probe         *Probe `protobuf:"bytes,1,opt,name=probe,proto3" json:"probe,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveProbeResponse) Reset() {
+	*x = RemoveProbeResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveProbeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveProbeResponse) ProtoMessage() {}
+
+func (x *RemoveProbeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveProbeResponse.ProtoReflect.Descriptor instead.
+func (*RemoveProbeResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *RemoveProbeResponse) GetProbe() *Probe {
+	if x != nil {
+		return x.Probe
+	}
+	return nil
+}
+
 var File_ahto_debug_v1_debug_proto protoreflect.FileDescriptor
 
 const file_ahto_debug_v1_debug_proto_rawDesc = "" +
@@ -2147,7 +2804,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x10GetTraceResponse\x125\n" +
 	"\asummary\x18\x01 \x01(\v2\x1b.ahto.debug.v1.TraceSummaryR\asummary\x12)\n" +
 	"\x05spans\x18\x02 \x03(\v2\x13.ahto.debug.v1.SpanR\x05spans\x12,\n" +
-	"\x04logs\x18\x03 \x03(\v2\x18.ahto.debug.v1.LogRecordR\x04logs\"\x9f\x02\n" +
+	"\x04logs\x18\x03 \x03(\v2\x18.ahto.debug.v1.LogRecordR\x04logs\"\xba\x02\n" +
 	"\tLogRecord\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x1a\n" +
@@ -2158,7 +2815,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\a \x03(\v2\x18.ahto.debug.v1.AttributeR\n" +
 	"attributes\x12*\n" +
-	"\x04code\x18\b \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\xed\x01\n" +
+	"\x04code\x18\b \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\x12\x19\n" +
+	"\bprobe_id\x18\t \x01(\tR\aprobeId\"\x88\x02\n" +
 	"\x0fListLogsRequest\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12!\n" +
 	"\fmin_severity\x18\x02 \x01(\tR\vminSeverity\x12\x19\n" +
@@ -2167,7 +2825,8 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x05since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x1b\n" +
 	"\tpage_size\x18\x06 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\a \x01(\tR\tpageToken\"h\n" +
+	"page_token\x18\a \x01(\tR\tpageToken\x12\x19\n" +
+	"\bprobe_id\x18\b \x01(\tR\aprobeId\"h\n" +
 	"\x10ListLogsResponse\x12,\n" +
 	"\x04logs\x18\x01 \x03(\v2\x18.ahto.debug.v1.LogRecordR\x04logs\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"w\n" +
@@ -2221,7 +2880,56 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bcrashing\x18\x02 \x01(\v2\x18.ahto.debug.v1.GoroutineR\bcrashing\x125\n" +
 	"\x06groups\x18\x03 \x03(\v2\x1d.ahto.debug.v1.GoroutineGroupR\x06groups\x12\x19\n" +
 	"\btrace_id\x18\x04 \x01(\tR\atraceId\x12\x10\n" +
-	"\x03raw\x18\x05 \x01(\tR\x03raw2\xad\x06\n" +
+	"\x03raw\x18\x05 \x01(\tR\x03raw\"\xc6\x04\n" +
+	"\x05Probe\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12\x12\n" +
+	"\x04file\x18\x04 \x01(\tR\x04file\x12\x12\n" +
+	"\x04line\x18\x05 \x01(\x05R\x04line\x12\x12\n" +
+	"\x04kind\x18\x06 \x01(\tR\x04kind\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\x12\x14\n" +
+	"\x05state\x18\b \x01(\tR\x05state\x12!\n" +
+	"\frequested_by\x18\t \x01(\tR\vrequestedBy\x12\x1f\n" +
+	"\vapproved_by\x18\n" +
+	" \x01(\tR\n" +
+	"approvedBy\x12;\n" +
+	"\vcreate_time\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12=\n" +
+	"\fapprove_time\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\vapproveTime\x125\n" +
+	"\bend_time\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12;\n" +
+	"\vexpire_time\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\x12\x12\n" +
+	"\x04hits\x18\x0f \x01(\x05R\x04hits\x12\x19\n" +
+	"\bmax_hits\x18\x10 \x01(\x05R\amaxHits\x12*\n" +
+	"\x04code\x18\x11 \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\x9e\x01\n" +
+	"\x12CreateProbeRequest\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
+	"\x04file\x18\x03 \x01(\tR\x04file\x12\x12\n" +
+	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x18\n" +
+	"\amessage\x18\x06 \x01(\tR\amessage\"A\n" +
+	"\x13CreateProbeResponse\x12*\n" +
+	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"%\n" +
+	"\x13ApproveProbeRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"B\n" +
+	"\x14ApproveProbeResponse\x12*\n" +
+	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"\x7f\n" +
+	"\x11ListProbesRequest\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"j\n" +
+	"\x12ListProbesResponse\x12,\n" +
+	"\x06probes\x18\x01 \x03(\v2\x14.ahto.debug.v1.ProbeR\x06probes\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n" +
+	"\x12RemoveProbeRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"A\n" +
+	"\x13RemoveProbeResponse\x12*\n" +
+	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe2\x9d\n" +
+	"\n" +
 	"\fDebugService\x12r\n" +
 	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12n\n" +
 	"\n" +
@@ -2230,7 +2938,12 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bListLogs\x12\x1e.ahto.debug.v1.ListLogsRequest\x1a\x1f.ahto.debug.v1.ListLogsResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/debug/logs\x90\x02\x01\x12x\n" +
 	"\vReportCrash\x12!.ahto.debug.v1.ReportCrashRequest\x1a\".ahto.debug.v1.ReportCrashResponse\"\"\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/debug/crashes\x12r\n" +
 	"\vListCrashes\x12!.ahto.debug.v1.ListCrashesRequest\x1a\".ahto.debug.v1.ListCrashesResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/crashes\x90\x02\x01\x12n\n" +
-	"\bGetCrash\x12\x1e.ahto.debug.v1.GetCrashRequest\x1a\x1f.ahto.debug.v1.GetCrashResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/crashes/{id}\x90\x02\x01B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
+	"\bGetCrash\x12\x1e.ahto.debug.v1.GetCrashRequest\x1a\x1f.ahto.debug.v1.GetCrashResponse\"!\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/debug/crashes/{id}\x90\x02\x01\x12w\n" +
+	"\vCreateProbe\x12!.ahto.debug.v1.CreateProbeRequest\x1a\".ahto.debug.v1.CreateProbeResponse\"!\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/debug/probes\x12\x87\x01\n" +
+	"\fApproveProbe\x12\".ahto.debug.v1.ApproveProbeRequest\x1a#.ahto.debug.v1.ApproveProbeResponse\".\xc2\xf3\x18\x02\x10\x00\x82\xd3\xe4\x93\x02\":\x01*\"\x1d/v1/debug/probes/{id}:approve\x12n\n" +
+	"\n" +
+	"ListProbes\x12 .ahto.debug.v1.ListProbesRequest\x1a!.ahto.debug.v1.ListProbesResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/probes\x90\x02\x01\x12{\n" +
+	"\vRemoveProbe\x12!.ahto.debug.v1.RemoveProbeRequest\x1a\".ahto.debug.v1.RemoveProbeResponse\"%\xc2\xf3\x18\x04\x10\x00\x18\x01\x82\xd3\xe4\x93\x02\x17*\x15/v1/debug/probes/{id}B8Z6github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1b\x06proto3"
 
 var (
 	file_ahto_debug_v1_debug_proto_rawDescOnce sync.Once
@@ -2244,7 +2957,7 @@ func file_ahto_debug_v1_debug_proto_rawDescGZIP() []byte {
 	return file_ahto_debug_v1_debug_proto_rawDescData
 }
 
-var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_ahto_debug_v1_debug_proto_goTypes = []any{
 	(*CodeRef)(nil),               // 0: ahto.debug.v1.CodeRef
 	(*Build)(nil),                 // 1: ahto.debug.v1.Build
@@ -2272,62 +2985,88 @@ var file_ahto_debug_v1_debug_proto_goTypes = []any{
 	(*ListCrashesResponse)(nil),   // 23: ahto.debug.v1.ListCrashesResponse
 	(*GetCrashRequest)(nil),       // 24: ahto.debug.v1.GetCrashRequest
 	(*GetCrashResponse)(nil),      // 25: ahto.debug.v1.GetCrashResponse
-	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(*Probe)(nil),                 // 26: ahto.debug.v1.Probe
+	(*CreateProbeRequest)(nil),    // 27: ahto.debug.v1.CreateProbeRequest
+	(*CreateProbeResponse)(nil),   // 28: ahto.debug.v1.CreateProbeResponse
+	(*ApproveProbeRequest)(nil),   // 29: ahto.debug.v1.ApproveProbeRequest
+	(*ApproveProbeResponse)(nil),  // 30: ahto.debug.v1.ApproveProbeResponse
+	(*ListProbesRequest)(nil),     // 31: ahto.debug.v1.ListProbesRequest
+	(*ListProbesResponse)(nil),    // 32: ahto.debug.v1.ListProbesResponse
+	(*RemoveProbeRequest)(nil),    // 33: ahto.debug.v1.RemoveProbeRequest
+	(*RemoveProbeResponse)(nil),   // 34: ahto.debug.v1.RemoveProbeResponse
+	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
 }
 var file_ahto_debug_v1_debug_proto_depIdxs = []int32{
-	26, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
-	26, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
+	35, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
+	35, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
 	1,  // 2: ahto.debug.v1.Target.builds:type_name -> ahto.debug.v1.Build
-	26, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
+	35, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
 	2,  // 4: ahto.debug.v1.ListTargetsResponse.targets:type_name -> ahto.debug.v1.Target
-	26, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
+	35, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
 	5,  // 6: ahto.debug.v1.SpanEvent.attributes:type_name -> ahto.debug.v1.Attribute
-	26, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
+	35, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
 	5,  // 8: ahto.debug.v1.Span.attributes:type_name -> ahto.debug.v1.Attribute
 	6,  // 9: ahto.debug.v1.Span.events:type_name -> ahto.debug.v1.SpanEvent
 	0,  // 10: ahto.debug.v1.Span.code:type_name -> ahto.debug.v1.CodeRef
-	26, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
-	26, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
+	35, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
+	35, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
 	8,  // 13: ahto.debug.v1.FindTracesResponse.traces:type_name -> ahto.debug.v1.TraceSummary
 	8,  // 14: ahto.debug.v1.GetTraceResponse.summary:type_name -> ahto.debug.v1.TraceSummary
 	7,  // 15: ahto.debug.v1.GetTraceResponse.spans:type_name -> ahto.debug.v1.Span
 	13, // 16: ahto.debug.v1.GetTraceResponse.logs:type_name -> ahto.debug.v1.LogRecord
-	26, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
+	35, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
 	5,  // 18: ahto.debug.v1.LogRecord.attributes:type_name -> ahto.debug.v1.Attribute
 	0,  // 19: ahto.debug.v1.LogRecord.code:type_name -> ahto.debug.v1.CodeRef
-	26, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
+	35, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
 	13, // 21: ahto.debug.v1.ListLogsResponse.logs:type_name -> ahto.debug.v1.LogRecord
 	0,  // 22: ahto.debug.v1.Frame.code:type_name -> ahto.debug.v1.CodeRef
 	16, // 23: ahto.debug.v1.Goroutine.frames:type_name -> ahto.debug.v1.Frame
 	16, // 24: ahto.debug.v1.GoroutineGroup.frames:type_name -> ahto.debug.v1.Frame
 	16, // 25: ahto.debug.v1.CrashSummary.top:type_name -> ahto.debug.v1.Frame
-	26, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
-	26, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
+	35, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
+	35, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
 	19, // 28: ahto.debug.v1.ReportCrashResponse.crash:type_name -> ahto.debug.v1.CrashSummary
-	26, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
+	35, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
 	19, // 30: ahto.debug.v1.ListCrashesResponse.crashes:type_name -> ahto.debug.v1.CrashSummary
 	19, // 31: ahto.debug.v1.GetCrashResponse.summary:type_name -> ahto.debug.v1.CrashSummary
 	17, // 32: ahto.debug.v1.GetCrashResponse.crashing:type_name -> ahto.debug.v1.Goroutine
 	18, // 33: ahto.debug.v1.GetCrashResponse.groups:type_name -> ahto.debug.v1.GoroutineGroup
-	3,  // 34: ahto.debug.v1.DebugService.ListTargets:input_type -> ahto.debug.v1.ListTargetsRequest
-	9,  // 35: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
-	11, // 36: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
-	14, // 37: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
-	20, // 38: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
-	22, // 39: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
-	24, // 40: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
-	4,  // 41: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
-	10, // 42: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
-	12, // 43: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
-	15, // 44: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
-	21, // 45: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
-	23, // 46: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
-	25, // 47: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
-	41, // [41:48] is the sub-list for method output_type
-	34, // [34:41] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	35, // 34: ahto.debug.v1.Probe.create_time:type_name -> google.protobuf.Timestamp
+	35, // 35: ahto.debug.v1.Probe.approve_time:type_name -> google.protobuf.Timestamp
+	35, // 36: ahto.debug.v1.Probe.end_time:type_name -> google.protobuf.Timestamp
+	35, // 37: ahto.debug.v1.Probe.expire_time:type_name -> google.protobuf.Timestamp
+	0,  // 38: ahto.debug.v1.Probe.code:type_name -> ahto.debug.v1.CodeRef
+	26, // 39: ahto.debug.v1.CreateProbeResponse.probe:type_name -> ahto.debug.v1.Probe
+	26, // 40: ahto.debug.v1.ApproveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
+	26, // 41: ahto.debug.v1.ListProbesResponse.probes:type_name -> ahto.debug.v1.Probe
+	26, // 42: ahto.debug.v1.RemoveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
+	3,  // 43: ahto.debug.v1.DebugService.ListTargets:input_type -> ahto.debug.v1.ListTargetsRequest
+	9,  // 44: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
+	11, // 45: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
+	14, // 46: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
+	20, // 47: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
+	22, // 48: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
+	24, // 49: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
+	27, // 50: ahto.debug.v1.DebugService.CreateProbe:input_type -> ahto.debug.v1.CreateProbeRequest
+	29, // 51: ahto.debug.v1.DebugService.ApproveProbe:input_type -> ahto.debug.v1.ApproveProbeRequest
+	31, // 52: ahto.debug.v1.DebugService.ListProbes:input_type -> ahto.debug.v1.ListProbesRequest
+	33, // 53: ahto.debug.v1.DebugService.RemoveProbe:input_type -> ahto.debug.v1.RemoveProbeRequest
+	4,  // 54: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
+	10, // 55: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
+	12, // 56: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
+	15, // 57: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
+	21, // 58: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
+	23, // 59: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
+	25, // 60: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
+	28, // 61: ahto.debug.v1.DebugService.CreateProbe:output_type -> ahto.debug.v1.CreateProbeResponse
+	30, // 62: ahto.debug.v1.DebugService.ApproveProbe:output_type -> ahto.debug.v1.ApproveProbeResponse
+	32, // 63: ahto.debug.v1.DebugService.ListProbes:output_type -> ahto.debug.v1.ListProbesResponse
+	34, // 64: ahto.debug.v1.DebugService.RemoveProbe:output_type -> ahto.debug.v1.RemoveProbeResponse
+	54, // [54:65] is the sub-list for method output_type
+	43, // [43:54] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_ahto_debug_v1_debug_proto_init() }
@@ -2341,7 +3080,7 @@ func file_ahto_debug_v1_debug_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_debug_v1_debug_proto_rawDesc), len(file_ahto_debug_v1_debug_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

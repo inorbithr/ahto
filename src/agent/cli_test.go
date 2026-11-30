@@ -144,6 +144,20 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if slices.Contains(args, "--bare") {
 		t.Error("--bare with a subscription")
 	}
+	for _, f := range []string{"--max-turns", "--tools", "--allowedTools", "--disallowedTools", "--setting-sources"} {
+		if slices.Contains(args, f) {
+			t.Errorf("%s without asking: %v", f, args)
+		}
+	}
+	shaped := a.args(Task{MaxTurns: 25, Tools: []string{}, Allow: []string{"Bash(git log:*)", "Read"},
+		Deny: []string{"mcp__ahto__task_add_task"}, Isolated: true, Sandboxed: true}, false)
+	for _, want := range [][]string{{"--max-turns", "25"}, {"--tools", ""}, {"--allowedTools", "Bash(git log:*),Read"},
+		{"--disallowedTools", "mcp__ahto__task_add_task"}, {"--setting-sources", ""},
+		{"--permission-mode", "default"}, {"--settings", sandboxSettings}} {
+		if i := slices.Index(shaped, want[0]); i < 0 || shaped[i+1] != want[1] {
+			t.Errorf("shaped args %v: want %v", shaped, want)
+		}
+	}
 	var cfg struct {
 		MCPServers map[string]map[string]any `json:"mcpServers"`
 	}
@@ -182,6 +196,18 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	}
 	if slices.Contains(a.args(Task{}, false), "--setting-sources") {
 		t.Error("a run here limits the setting sources")
+	}
+	// In a sandbox the turn limit holds, the CLI's own sandbox stays off (the VM is the
+	// boundary) and Isolated loads no settings at all, with one --setting-sources.
+	args = a.args(Task{MaxTurns: 3, Isolated: true, Sandboxed: true}, true)
+	if i := slices.Index(args, "--max-turns"); i < 0 || args[i+1] != "3" {
+		t.Errorf("sandbox args lack the turn limit: %v", args)
+	}
+	if args[slices.Index(args, "--permission-mode")+1] != "bypassPermissions" || slices.Contains(args, "--settings") {
+		t.Errorf("sandbox args turn on the CLI's sandbox: %v", args)
+	}
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "" || slices.Contains(args[i+1:], "--setting-sources") {
+		t.Errorf("isolated sandbox args %v", args)
 	}
 	// Nor are the repository's MCP servers (.mcp.json) started: --strict-mcp-config with
 	// no --mcp-config means none, in either auth mode (RFC 0030).

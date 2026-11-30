@@ -26,6 +26,9 @@ type Store struct {
 
 	mu      sync.Mutex
 	touched map[[2]string]int64 // the last time a build's last_us was written
+
+	// probeMu orders the writes to debug_probes, so a limit checked is a limit kept.
+	probeMu sync.Mutex
 }
 
 // Open opens (or makes) the store file read-write, brings its schema up to date and drops
@@ -63,6 +66,7 @@ func (st *Store) Prune(ctx context.Context) (int64, error) {
 		`DELETE FROM debug_logs WHERE received_us < ?`,
 		`DELETE FROM debug_crashes WHERE last_us < ?`,
 		`DELETE FROM debug_builds WHERE last_us < ?`,
+		`DELETE FROM debug_probes WHERE state NOT IN ('pending', 'live') AND ended_us < ?`,
 	} {
 		res, err := st.db.ExecContext(ctx, q, cut)
 		if err != nil {
@@ -71,7 +75,8 @@ func (st *Store) Prune(ctx context.Context) (int64, error) {
 		k, _ := res.RowsAffected()
 		n += k
 	}
-	return n, nil
+	_, err := st.expireProbes(ctx)
+	return n, err
 }
 
 // PruneEvery prunes the store every interval until ctx ends.
@@ -141,6 +146,8 @@ type logRow struct {
 	CodeFile                   string
 	CodeLine                   int32
 	CodeFunction               string
+	// ProbeID is the probe the record is a hit of (ahto.probe.id); "" for any other record.
+	ProbeID string
 }
 
 func jsonText(v any) string {
@@ -182,7 +189,7 @@ func (st *Store) addLogs(ctx context.Context, b build, rows []logRow) error {
 	vals := make([][]any, len(rows))
 	for i, r := range rows {
 		vals[i] = []any{r.TimeUS, r.Service, r.Version, r.Severity, r.SeverityNumber, r.Body, r.TraceID, r.SpanID,
-			jsonText(r.Attributes), r.CodeFile, r.CodeLine, r.CodeFunction, now}
+			jsonText(r.Attributes), r.CodeFile, r.CodeLine, r.CodeFunction, now, r.ProbeID}
 	}
 	_, err := st.db.AppendRows(ctx, "", "debug_logs", vals)
 	return err
@@ -222,9 +229,10 @@ ON CONFLICT (id) DO UPDATE SET count = debug_crashes.count + 1, last_us = exclud
 
 const crashCols = `id, service, version, panic, source, count, first_us, last_us, raw, trace_id`
 
-func scanCrash(sc interface{ Scan(...any) error }) (crashRow, error) {
+// scanCrash reads crashCols, then into more, which takes what a query selects after them.
+func scanCrash(sc interface{ Scan(...any) error }, more ...any) (crashRow, error) {
 	var r crashRow
-	err := sc.Scan(&r.ID, &r.Service, &r.Version, &r.Panic, &r.Source, &r.Count, &r.FirstUS, &r.LastUS, &r.Raw, &r.TraceID)
+	err := sc.Scan(append([]any{&r.ID, &r.Service, &r.Version, &r.Panic, &r.Source, &r.Count, &r.FirstUS, &r.LastUS, &r.Raw, &r.TraceID}, more...)...)
 	return r, err
 }
 
@@ -252,8 +260,8 @@ ORDER BY last_us DESC, id LIMIT ? OFFSET ?`, service, service, sinceUS, size, of
 	var out []crashRow
 	total := 0
 	for rows.Next() {
-		var r crashRow
-		if err := rows.Scan(&r.ID, &r.Service, &r.Version, &r.Panic, &r.Source, &r.Count, &r.FirstUS, &r.LastUS, &r.Raw, &r.TraceID, &total); err != nil {
+		r, err := scanCrash(rows, &total)
+		if err != nil {
 			return nil, 0, err
 		}
 		out = append(out, r)
@@ -480,11 +488,13 @@ type logFilter struct {
 	TraceID     string
 	Query       string
 	SinceUS     int64
+	// ProbeID keeps the hits of one probe.
+	ProbeID string
 	// Oldest lists in time order (a trace's logs); the default is newest first.
 	Oldest bool
 }
 
-const logCols = `time_us, service, version, severity, severity_number, body, trace_id, span_id, attributes, code_file, code_line, code_function`
+const logCols = `time_us, service, version, severity, severity_number, body, trace_id, span_id, attributes, code_file, code_line, code_function, probe_id`
 
 // logs lists log records and how many match in all.
 func (st *Store) logs(ctx context.Context, f logFilter, offset, size int) ([]logRow, int, error) {
@@ -493,9 +503,9 @@ func (st *Store) logs(ctx context.Context, f logFilter, offset, size int) ([]log
 		order = "time_us"
 	}
 	where := `(? = '' OR service = ?) AND severity_number >= ? AND (? = '' OR trace_id = ?) AND time_us >= ?
-  AND (? = '' OR body ILIKE '%' || ? || '%' ESCAPE '\')`
+  AND (? = '' OR body ILIKE '%' || ? || '%' ESCAPE '\') AND (? = '' OR probe_id = ?)`
 	q := escapeLike(f.Query)
-	args := []any{f.Service, f.Service, f.MinSeverity, f.TraceID, f.TraceID, f.SinceUS, q, q}
+	args := []any{f.Service, f.Service, f.MinSeverity, f.TraceID, f.TraceID, f.SinceUS, q, q, f.ProbeID, f.ProbeID}
 	rows, err := st.db.QueryContext(ctx, `SELECT `+logCols+`, count(*) OVER () FROM debug_logs WHERE `+where+
 		` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, size, offset)...)
 	if err != nil {
@@ -508,7 +518,7 @@ func (st *Store) logs(ctx context.Context, f logFilter, offset, size int) ([]log
 		var r logRow
 		var attrs string
 		if err := rows.Scan(&r.TimeUS, &r.Service, &r.Version, &r.Severity, &r.SeverityNumber, &r.Body, &r.TraceID, &r.SpanID,
-			&attrs, &r.CodeFile, &r.CodeLine, &r.CodeFunction, &total); err != nil {
+			&attrs, &r.CodeFile, &r.CodeLine, &r.CodeFunction, &r.ProbeID, &total); err != nil {
 			return nil, 0, err
 		}
 		_ = json.Unmarshal([]byte(attrs), &r.Attributes)

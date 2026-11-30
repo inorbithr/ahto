@@ -402,3 +402,41 @@ unchanged.
 every run: it failed before the fix (`err = i/o timeout`) and passes after. On macOS,
 `TestClientExecEndsAtTimeoutPlusGrace` passed 200 runs in a row and every `TestClientExec`
 test passed 300 runs; the sandbox packages pass with `-race`.
+
+## WaitEmpty test on Linux (2026-11-30)
+
+### Asked
+
+`TestWaitEmpty` in `src/internal/cgroup2` failed on the Linux test host, also on a clean
+`main`, and passed in CI. Find whether the test or `WaitEmpty` is wrong, fix it, and make
+sure `WaitEmpty` never reports a busy group as empty.
+
+### Found
+
+The test was wrong. Its writer used `os.WriteFile`, which truncates `cgroup.events` and then
+writes it. While `WaitEmpty` polled every 10 ms, a read could land between the two and see
+an empty file. `Populated` then found no `populated` line and returned an error, which
+failed the test. On the test host (tmpfs `/tmp`) the old test failed 6 of 20 runs.
+
+The kernel never does this: `cgroup.events` is generated whole on each read, so a read sees
+one state or the next, never a truncated file. `WaitEmpty` also never reported a group as
+empty on that read: an empty or partial file is an error, never `populated 0`, and `Kill`
+then stops before it removes the group. So the product code is right and stays unchanged.
+
+### Decided and built
+
+- The test writer replaces the file whole: it writes a temporary file in the same directory
+  and renames it over `cgroup.events`, as the kernel presents it.
+- `TestWaitEmpty` now rewrites a busy group's file 200 times before it writes `populated 0`,
+  and checks that `WaitEmpty` returned only after that last write. It waits for its writer
+  before it ends.
+- `TestPopulated` also pins that an empty file is an error, not an empty group.
+- The only other test writer of `cgroup.events`, in `TestStopIsBounded`, writes once before
+  any reader starts, so it cannot race and stays as it is.
+
+### Proof
+
+On the Linux test host, with the new test and the old truncating writer, `TestWaitEmpty`
+failed 47 of 50 runs (`has no populated line`). With the fix it passed 50 of 50, and the
+whole package passed 50 runs. No root was needed. On macOS the package passes 50 runs with
+`-race`.

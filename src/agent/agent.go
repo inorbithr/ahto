@@ -65,7 +65,17 @@ type Task struct {
 	Model    string // empty: the agent's model
 	Dir      string // the folder the agent works in; empty: a new empty folder
 	System   string // extra system prompt
-	MaxTurns int    // tool rounds of a chat agent; 0 means DefaultMaxTurns
+	MaxTurns int    // tool rounds; 0 means DefaultMaxTurns for a chat agent and no limit for claude
+
+	// The fields below shape a claude run; other agents ignore them.
+	Tools    []string // built-in tools it may use: nil keeps the CLI's set, empty means none
+	Allow    []string // tools (or patterns such as "Bash(git log:*)") allowed without asking
+	Deny     []string // tools it may not use, built-in or MCP ("mcp__ahto__task_add_task")
+	Isolated bool     // load no user, project or local settings: no CLAUDE.md, hooks or plugins
+	// Sandboxed runs the claude CLI's Bash in its OS sandbox: writes only to Dir and the
+	// temp folder, no network, and no unsandboxed escape. Bash then runs without asking;
+	// Allow and Deny still decide every other tool.
+	Sandboxed bool
 }
 
 // DefaultMaxTurns bounds the tool rounds of a chat agent.

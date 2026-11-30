@@ -1,0 +1,152 @@
+---
+kind: rfc
+number: 31
+title: A history benchmark against plain git
+status: accepted
+date: 2026-11-30
+public: false
+summary: "A benchmark of 60 history questions about five Go repositories, each with a single answer computed from git. It compares an agent with plain git, the same agent with git plus an eight-tool ahto profile, and an agent with only ahto, over five seeds per arm. It reports pass@1, pass^5, tokens, time and dollars, plus a paired 95 % interval clustered by task. Index time is reported separately."
+---
+
+## Problem
+
+Study 0009 and study 0031 found where ahto's tools fall short of plain git. Each gap was found one at a time, by hand. Nothing measured them together, so these questions had no answer:
+
+- Does an agent answer history questions better with ahto than with git in a clone?
+- Does adding ahto to git help, or does it only add tool calls?
+- What does each setup cost per answer, in tokens, seconds and dollars?
+
+A claim on the site or in a pitch needs a number behind it. The number must come from a run that anyone can repeat, on tasks whose answers git can check without a person.
+
+## Proposal
+
+The benchmark is `bench history`, with five steps: make, check, grade, run and report.
+
+### Tasks
+
+There are 60 tasks in five families, 12 per family. Each task has one answer:
+
+| Family | Question | Answer |
+| --- | --- | --- |
+| ownership | Who has the most commits, or the most lines at the pin, in this file? | an author (name or email, after `.mailmap`) |
+| blast_radius | Which file changes most often in the same commit as this one? | a path |
+| regression | Which commit added this line? | a commit (7 or more hex characters) |
+| security_fix | Which commit fixed this CVE? | a commit |
+| hot_spot | Which file changed in the most commits in this time window? | a path |
+
+The repositories are golang/go and the four repositories of the ahto demo: golang/example, unpackdev/solgo, peerdns/peerd and 0x19/goesl. Each is pinned at the head the lake had mirrored on 2026-11-30.
+
+Each family has 4 tasks on golang/go and 2 on each demo repository. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs.
+
+### Selection rules (`make`)
+
+`make` picks tasks from the mirrors with a fixed seed. These rules keep every answer unambiguous:
+
+- Vendored paths, test data and generated files are skipped: JSON, lock files, sum files and fixtures.
+- A regression line must meet all of these conditions:
+  - It is unique in its file.
+  - It was added by one commit that is not the file's first.
+  - It was never removed or added again.
+  - `git log -S` and `git blame` both name the same commit.
+- A hot_spot window is a calendar window in the last ten years with at least five commits and one file ahead of the rest. Months are tried first, then quarters and years, then weeks.
+- The number of candidates per family is capped. A repository without enough clear answers makes `make` fail rather than search its whole history.
+
+### Checker (`check`, `grade`)
+
+The truth of every task comes from git on the lake's bare mirror, at the pin. It never comes from ahto. `check` fails if any task has no truth.
+
+Grading reads the reply's last `ANSWER: {...}` line:
+
+- A commit passes on any prefix of 7 or more characters of an accepted id.
+- A path must match exactly, apart from a leading `./`.
+- An author passes on any accepted name or email of the winner after `.mailmap`.
+- A tie accepts every tied winner.
+
+`grade` grades one answer by hand, to check the checker. A test builds a small repository with a mailmap alias, a tie, a CVE fix and a busy window, and checks every family against answers worked out by hand.
+
+### Arms (`run`)
+
+All three arms use the same model, prompt, turn limit and timeout. They differ only in their tools:
+
+- **files_git:**
+  - Bash, Read, Grep and Glob in a clean clone at the pin.
+  - The clone is a new repository that has fetched only the pin. HEAD is detached, and there are no branches, tags, remote or FETCH_HEAD, so nothing newer than the pin can be read.
+- **files_git_ahto:** the same, plus ahto's eight-tool profile:
+  - `source_list_repositories`, `source_get_schema`, `source_run_query`, `source_get_blame`, `source_list_history`, `source_get_commit` and `source_get_file`.
+  - `function_call`, for built-ins such as `explain_symbol`.
+  - Every other ahto tool is denied.
+- **ahto_only:** every ahto tool that only reads, plus `function_call`, and no shell or file tools.
+
+The plain git arms run Bash in Claude Code's OS sandbox:
+
+- Writes are allowed only in the clone and the temp folder.
+- There is no network, and no command can escape the sandbox.
+- Bash runs without asking, so pipes, `xargs`, `awk` and temp files work as they do for any sandboxed user.
+- Claude Code still refuses a loop over `$(…)`, which it cannot check before it runs. Every sandboxed user gets the same refusal.
+- Reading the lake is denied, because its mirrors hold history after the pin.
+- Prefix rules deny the git commands that fetch, move HEAD or write refs.
+
+After each run of a plain git arm, the clone is checked: HEAD at the pin, no refs, no FETCH_HEAD, and nothing changed or added, ignored files included. If any check fails, the run is recorded with the error and the bench stops.
+
+The first smoke run used an allow-list of read-only git and text commands instead of the sandbox. It refused `xargs`, `git diff-tree --stdin` and loops, so the plain git arm gave up on questions it could answer. That measured the allow-list, not git.
+
+### Runs and report
+
+- **Runs:**
+  - Each line of the JSONL output records one run:
+    - The task, arm, seed and model.
+    - Whether it passed, and the answer.
+    - Tokens (in, out and cached), dollars, seconds and tool calls by name.
+    - The tool calls that came back as errors.
+    - A short trace of each call, and the end of the reply.
+  - The run resumes from its output file.
+  - It stops after three runs in a row fail before the model answers.
+- **`report` shows:**
+  - Per arm: pass@1 (the mean over tasks of each task's pass rate), pass^k (the unbiased chance that k runs of a task all pass) and mean tokens, calls, tool errors, seconds and dollars.
+  - pass@1 by family.
+  - For each pair of arms, the paired difference in pass@1 with a 95 % percentile bootstrap interval that resamples tasks, since one task's seeds are not independent.
+- **Index time:** how long ahto took to index the five repositories goes on its own line. It is paid once, so it stays out of the per-run numbers.
+
+## Alternatives considered
+
+- **Grade with a model:** this is cheaper to write, but it cannot be repeated and drifts with the grader. Git gives one answer.
+- **Questions written by hand:** few, and biased toward what ahto is known to do well. A seeded `make` from the mirrors avoids both problems.
+- **A shell allow-list instead of the sandbox:** tried first. It refused ordinary pipelines and made plain git look worse than it is.
+- **Skip the sandbox (bypass permissions):** this would give the agent an unconfined shell on the host. That is not a fair stand-in for a user, and it is not safe.
+- **Answer from the mirror rather than a clone:** the mirror has history after the pin, so the plain git arms would see answers from the future.
+
+## Trade-offs
+
+- Only questions with one checkable answer are measured. Questions like "why did this change" or "is this safe" are not.
+- Five Go repositories, one of them very large. The results say nothing yet about other languages or about monorepos of other shapes.
+- ahto's arms read the lake, which may hold commits after the pin once it syncs again. Every prompt names the pin commit and says to count nothing newer, and ahto's tools take a commit, so the arms answer the same question. A sync during a run is the one way the arms could differ.
+- One model per run. Comparing models means running the bench again.
+- The plain git arms pay no index time and ahto's arms pay it once. The report keeps the two apart rather than spreading index time over runs.
+- A full run is 60 tasks × 3 arms × 5 seeds = 900 agent runs.
+
+## Open questions
+
+- security_fix depends on CVE ids appearing in commit messages. ahto's recall on that family is the first gap to check after the full run.
+- Whether to add a family for questions about code, such as callers of a symbol, where `function_call` should matter more.
+
+## Decision
+
+Accepted. The benchmark is built as proposed, with the plain git arms in Claude Code's sandbox and the clone checked after every run. The full run of 900 runs fills in the results below.
+
+## Results
+
+Smoke run, 2026-11-30: 5 tasks (one per family), 1 seed per arm, all arms sandboxed or ahto-only as above.
+
+| Arm | pass@1 | Calls | Tool errors | Seconds | $/run |
+| --- | --- | --- | --- | --- | --- |
+| files_git | 1.000 | 2.4 | 0.2 | 11 | 0.031 |
+| files_git_ahto | 1.000 | 2.0 | 0.4 | 9 | 0.046 |
+| ahto_only | 1.000 | 3.0 | 0.2 | 12 | 0.057 |
+
+No infrastructure errors, and every clone was unchanged after its run. The smoke run checks the harness and says nothing about the difference between arms. The full run will fill in that difference.
+
+## Status log
+
+- 2026-11-30: opened with `iohr atlas new`.
+- 2026-11-30: accepted. Built `bench history` (PRD 0008, ADR 0021). The plain git arms moved from a shell allow-list to Claude Code's sandbox after the first smoke run.
+- 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.

@@ -187,3 +187,12 @@ Accepted and built as above on 2026-11-30 (chunk 1 of PRD 0005).
 ## Status log
 
 - 2026-11-30: opened with `iohr atlas new`; chunk 1 built, tested and proven end to end.
+- 2026-11-30: chunk 3 (probes) built on this store, adding no new one: a `debug_probes` table
+  (migration `00005_debug_probes.sql`) in `debug.duckdb`; `CreateProbe`, `ApproveProbe`,
+  `ListProbes` and `RemoveProbe` on the debug service (`ApproveProbe` needs a browser Origin
+  and is denied on MCP); `GET /v1/probes?service=&version=` on this receiver, which the Go SDK
+  `sdk/go/probe` polls; and hits that arrive through the receiver's `/v1/logs` as log records
+  carrying `ahto.probe.id`, counted and cut off at the probe's hit limit. Probes past their
+  time are expired before each probe read or write and on the store's prune path. Tests (`src/debug`, `cli`, `src/protocol`,
+  `sdk/go/probe`) and the live proof are in PRD 0005's status log; how the build differs from
+  the spike's plan is in Study 0030, "What was built".

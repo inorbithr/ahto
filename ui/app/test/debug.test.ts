@@ -28,13 +28,117 @@ import {
   usOf,
   usText,
   waterfall,
+  debuggerAt,
+  debugOff,
+  minutesLeft,
+  personText,
+  PROBE_LIMITS,
+  probeOrder,
+  probeProblem,
+  probeStateText,
+  probeVars,
   type Build,
   type CrashSummary,
   type GoroutineGroup,
+  type Probe,
   type Span,
   type Target,
   type TraceSummary,
 } from "../src/debug.ts";
+
+// Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
+// stops a new probe; the Debugger's address and when it is off.
+const probe = (id: string, state: string, created: string, more: Partial<Probe> = {}): Probe => ({
+  id,
+  service: "shop",
+  version: "v1",
+  file: "cart/total.go",
+  line: 17,
+  kind: "snapshot",
+  message: "",
+  state,
+  requested_by: "",
+  approved_by: "",
+  create_time: created,
+  approve_time: null,
+  end_time: null,
+  expire_time: null,
+  hits: 0,
+  max_hits: 5,
+  code: null,
+  ...more,
+});
+
+test("a person as a probe shows them: never a full email", () => {
+  assert.equal(personText("ana@example.com"), "ana");
+  assert.equal(personText("@example.com"), "someone");
+  assert.equal(personText("local"), "this machine");
+  assert.equal(personText("  "), "");
+  assert.equal(personText(null), "");
+  assert.equal(personText("ana"), "ana");
+});
+
+test("probe states read as words, and an unknown one is kept", () => {
+  assert.deepEqual(probeStateText("pending"), ["Waiting for approval", "warn"]);
+  assert.deepEqual(probeStateText("live"), ["Live", "live"]);
+  assert.deepEqual(probeStateText("done"), ["Done", "info"]);
+  assert.deepEqual(probeStateText("expired"), ["Expired", "muted"]);
+  assert.deepEqual(probeStateText("removed"), ["Removed", "muted"]);
+  assert.deepEqual(probeStateText("odd"), ["odd", "muted"]);
+  assert.deepEqual(probeStateText(""), ["unknown", "muted"]);
+});
+
+test("minutes left: rounded up, never below zero, none once a probe has ended", () => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  assert.equal(minutesLeft({ state: "live", expire_time: "2026-11-30T12:10:30Z" }, now), 11);
+  assert.equal(minutesLeft({ state: "pending", expire_time: "2026-11-30T11:59:00Z" }, now), 0);
+  assert.equal(minutesLeft({ state: "done", expire_time: "2026-11-30T12:10:00Z" }, now), null);
+  assert.equal(minutesLeft({ state: "live", expire_time: null }, now), null);
+  assert.equal(minutesLeft({ state: "live", expire_time: "not a time" }, now), null);
+});
+
+test("probes list what needs a person first, newest first within a state", () => {
+  const got = probeOrder([
+    probe("a", "done", "2026-11-30T10:00:00Z"),
+    probe("b", "live", "2026-11-30T09:00:00Z"),
+    probe("c", "pending", "2026-11-30T08:00:00Z"),
+    probe("d", "pending", "2026-11-30T11:00:00Z"),
+    probe("e", "weird", "2026-11-30T12:00:00Z"),
+    probe("f", "expired", "2026-11-30T12:00:00Z"),
+  ]).map((p) => p.id);
+  assert.deepEqual(got, ["d", "c", "b", "a", "f", "e"]);
+});
+
+test("a hit's values are its var. attributes, in the order sent", () => {
+  const r = { attributes: [{ key: "probe.id", value: "p1" }, { key: "var.total", value: "42" }, { key: "var.cart", value: "{...}" }] };
+  assert.deepEqual(probeVars(r), [["total", "42"], ["cart", "{...}"]]);
+  assert.deepEqual(probeVars({ attributes: [] }), []);
+});
+
+test("what stops a new probe, in the order a person fixes it", () => {
+  const ok = { service: "shop", version: "v1", line: 17, kind: "snapshot" as const };
+  assert.equal(probeProblem(ok), "");
+  assert.equal(probeProblem({ ...ok, version: "" }), "Pick a running build.");
+  assert.equal(probeProblem({ ...ok, line: 0 }), "Pick a line.");
+  assert.equal(probeProblem({ ...ok, kind: "logpoint", message: "  " }), "A logpoint needs a message.");
+  assert.equal(probeProblem({ ...ok, kind: "logpoint", message: "total {total}" }), "");
+  // The limit is in bytes, as the gateway counts it: 128 two-byte letters fit, 129 do not.
+  assert.equal(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2) }), "");
+  assert.match(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2 + 1) }), /over 256 bytes/);
+});
+
+test("the Debugger's address: overview bare, a tab with its filters", () => {
+  assert.equal(debuggerAt(), "#/debugger");
+  assert.equal(debuggerAt("overview", { service: "shop" }), "#/debugger?service=shop");
+  assert.equal(debuggerAt("probes", { service: "shop", probe: "p 1" }), "#/debugger?tab=probes&service=shop&probe=p+1");
+});
+
+test("the Debugger is off on a public or remote gateway, or when its reads are denied", () => {
+  assert.equal(debugOff({ public: false, allow_remote: false, denied_rpcs: [] }), false);
+  assert.equal(debugOff({ public: true, allow_remote: false, denied_rpcs: [] }), true);
+  assert.equal(debugOff({ public: false, allow_remote: true, denied_rpcs: [] }), true);
+  assert.equal(debugOff({ public: false, allow_remote: false, denied_rpcs: ["ahto.debug.v1.DebugService.ListTargets"] }), true);
+});
 
 test("a failed read as people read it", () => {
   const locked =

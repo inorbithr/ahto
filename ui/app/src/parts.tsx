@@ -682,21 +682,42 @@ export function useHashQuery() {
   return { hash, params, set };
 }
 
-/** One tab of a tab bar: the current one is underlined. */
-export const tabClass = (on: boolean) =>
+/** One tab of a tab bar: the current one is underlined. The -1px margin lays the underline on the bar's
+ *  bottom border. A tab in a row that scrolls (TabNav) goes without it: the row cannot show what hangs below
+ *  it, and would offer a vertical scrollbar for that one pixel. */
+export const tabClass = (on: boolean, inScroller = false) =>
   cn(
-    "-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap transition-colors",
+    !inScroller && "-mb-px",
+    "inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap transition-colors",
     on ? "border-foreground text-foreground font-medium" : "text-muted-foreground hover:text-foreground border-transparent",
   );
 
+/** A bottom line drawn inside the box, so a tab's underline covers it and nothing hangs below a row that scrolls. */
+export const TAB_LINE = "shadow-[inset_0_-1px_0_var(--border)]";
+
 export type TabLink = { key: string; href: string; text: ReactNode; icon?: ReactNode; count?: number };
 
-/** A row of tabs that are links, so the tab is in the address: Back, a reload and a shared link keep it. */
-export function TabNav({ label, tabs, current, className }: { label: string; tabs: TabLink[]; current: string; className?: string }) {
+/** A row of tabs that are links, so the tab is in the address: Back, a reload and a shared link keep it. A
+ *  narrow screen scrolls the row sideways, never up and down, with no scrollbar (a swipe or a focused tab
+ *  scrolls it, as the other sideways rows do). `line={false}` leaves the bottom line to a
+ *  parent that draws TAB_LINE across more than the tabs. */
+export function TabNav({
+  label,
+  tabs,
+  current,
+  className,
+  line = true,
+}: {
+  label: string;
+  tabs: TabLink[];
+  current: string;
+  className?: string;
+  line?: boolean;
+}) {
   return (
-    <nav aria-label={label} className={cn("flex shrink-0 items-end gap-1 overflow-x-auto border-b", className)}>
+    <nav aria-label={label} className={cn("flex shrink-0 items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]", line && TAB_LINE, className)}>
       {tabs.map((t) => (
-        <a key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined} className={tabClass(t.key === current)}>
+        <a key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined} className={tabClass(t.key === current, true)}>
           {t.icon}
           {t.text}
           {t.count !== undefined ? <span className="text-muted-foreground font-mono text-[11.5px] font-normal tabular-nums">{num(t.count)}</span> : null}

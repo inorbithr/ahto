@@ -96,6 +96,20 @@
   },
   {
     "tag": "debug",
+    "name": "ApproveProbe",
+    "method": "POST",
+    "path": "/v1/debug/probes/{id}:approve",
+    "description": "Approves a pending probe, which makes it live: the service picks it up on its next\npoll. Only a person in the browser may approve; MCP clients never see this rpc and\nany other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;\nFAILED_PRECONDITION when the probe is no longer pending or the build already has 2\nlive probes."
+  },
+  {
+    "tag": "debug",
+    "name": "CreateProbe",
+    "method": "POST",
+    "path": "/v1/debug/probes",
+    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message. Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message\nor a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when\nthe build already has 2 probes pending or live."
+  },
+  {
+    "tag": "debug",
     "name": "FindTraces",
     "method": "GET",
     "path": "/v1/debug/traces",
@@ -131,10 +145,24 @@
   },
   {
     "tag": "debug",
+    "name": "ListProbes",
+    "method": "GET",
+    "path": "/v1/debug/probes",
+    "description": "Lists probes, newest first: pending and live ones, and the ended ones the store\nstill keeps. Filter by service and state; page_size 0 is 50, at most 500, and\nnext_page_token reads on. A probe's hits are the log records ListLogs returns for\nits probe_id."
+  },
+  {
+    "tag": "debug",
     "name": "ListTargets",
     "method": "GET",
     "path": "/v1/debug/targets",
     "description": "Lists the services that sent traces, logs or crashes, with the builds they ran, their\ncounts, and whether the OTLP listener is on and where. Takes no input; it also tells\nhow many days the store keeps what it got."
+  },
+  {
+    "tag": "debug",
+    "name": "RemoveProbe",
+    "method": "DELETE",
+    "path": "/v1/debug/probes/{id}",
+    "description": "Ends a pending or live probe (state removed); the service drops it on its next\npoll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended\nprobe returns it unchanged."
   },
   {
     "tag": "debug",
