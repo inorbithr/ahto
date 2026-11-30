@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/cgroup2"
 	"github.com/inorbithr/ahto/src/sandbox"
 )
 
@@ -239,7 +240,7 @@ func TestLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("stop took %v", time.Since(start))
-		if busy, err := populated(v.j.cgroup); err != nil || busy {
+		if busy, err := cgroup2.Populated(v.j.cgroup); err != nil || busy {
 			t.Fatalf("after Stop the cgroup still runs: %v %v", busy, err)
 		}
 		if err := sb.Destroy(ctx); err != nil {

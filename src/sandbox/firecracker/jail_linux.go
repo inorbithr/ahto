@@ -14,13 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // cgroupRoot is where cgroup v2 is mounted.
-const cgroupRoot = "/sys/fs/cgroup"
+var cgroupRoot = "/sys/fs/cgroup" // tests replace it
 
 // jailPIDs is the jail's pids.max: Firecracker's own threads with room to spare. The
 // guest's processes live in the guest and do not count.
@@ -143,7 +144,7 @@ func makeWork(ctx context.Context, mkfs, path string, mib, uid int) error {
 	cmd := exec.CommandContext(ctx, mkfs, "-q", "-F", "-m", "0", "-E", "root_owner="+owner+":"+owner, path) //nolint:gosec // mkfs passed trustedPath; the arguments are ours
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("firecracker: format the work disk: %w: %s", err, clip(string(out)))
+		return fmt.Errorf("firecracker: format the work disk: %w: %s", err, words.Clip(strings.TrimSpace(string(out)), 300))
 	}
 	if err := f.Chown(uid, uid); err != nil {
 		return fmt.Errorf("firecracker: work disk: %w", err)
@@ -260,66 +261,4 @@ func procUIDs(pid int) ([]int, error) {
 		}
 	}
 	return nil, fmt.Errorf("firecracker: pid %d has no Uid line", pid)
-}
-
-// populated reports whether a cgroup still holds a process. A cgroup that is gone holds
-// none.
-func populated(dir string) (bool, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("firecracker: %w", err)
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "populated "); ok {
-			return v != "0", nil
-		}
-	}
-	return false, fmt.Errorf("firecracker: %s/cgroup.events has no populated line", dir)
-}
-
-// waitEmpty waits until the cgroup holds no process or ctx ends.
-func waitEmpty(ctx context.Context, dir string) error {
-	for {
-		busy, err := populated(dir)
-		if err != nil || !busy {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("firecracker: %s still holds processes: %w", dir, ctx.Err())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
-// killCgroup kills every process in the cgroup, waits for it to empty (at most 10
-// seconds, or until ctx ends) and removes it. A cgroup that is gone is fine.
-func killCgroup(ctx context.Context, dir string) error {
-	err := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("firecracker: kill %s: %w", dir, err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := waitEmpty(ctx, dir); err != nil {
-		return err
-	}
-	if err := unix.Rmdir(dir); err != nil && !errors.Is(err, unix.ENOENT) {
-		return fmt.Errorf("firecracker: remove %s: %w", dir, err)
-	}
-	return nil
-}
-
-func clip(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > 300 {
-		return s[:300] + "..."
-	}
-	return s
 }
