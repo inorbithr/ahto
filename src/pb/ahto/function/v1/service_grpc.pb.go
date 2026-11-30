@@ -46,34 +46,48 @@ const (
 //
 // FunctionService lists, adds, removes and calls functions, and keeps their last runs.
 type FunctionServiceClient interface {
-	// Lists the functions, by name.
+	// Lists the functions the server keeps, built-in and added, by name, with facets that
+	// count them per category, kind and tag. Every filter (query, category, kind, tag) is
+	// optional and they combine. There is no paging: the answer holds them all.
 	List(ctx context.Context, in *ListRequest, opts ...grpc.CallOption) (*ListResponse, error)
-	// Gets one function.
+	// Returns one function: its manifest, version, trigger, columns, params and limits.
+	// Pass its name as List gives it; NOT_FOUND when there is none.
 	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
-	// Adds a function from a folder on the server's machine or from an upload. The module
-	// must compile; a name that is taken is refused unless replace is set.
+	// Adds a function from a folder on the server's machine, an upload or a module URL,
+	// and returns it. Writes the manifest and module under the lake folder. The module must
+	// compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+	// is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+	// taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
 	Add(ctx context.Context, in *AddRequest, opts ...grpc.CallOption) (*AddResponse, error)
-	// Removes a function and its files. Its runs go with it.
+	// Removes a function, its files and its runs, and returns nothing. Pass its name;
+	// NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
 	Remove(ctx context.Context, in *RemoveRequest, opts ...grpc.CallOption) (*RemoveResponse, error)
-	// Calls a function over rows and answers its output rows. A function that fails is an
-	// answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-	// built-ins only: any other kind is refused with PERMISSION_DENIED.
+	// Calls a function over input rows and returns its output rows, the lines it logged
+	// and the run it made. Pass name; add repository and commit_oid, args, and rows or
+	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
+	// function that fails is an answer with error set, not a failed call. A public gateway
+	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
 	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error)
-	// Lists the last runs of a function, newest first.
+	// Lists the last runs of a function, newest first. The server keeps the last 50 runs
+	// of each function in a file under the lake folder, so they survive a restart.
+	// NOT_FOUND for an unknown function.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
 	// Streams the runs of a function: first the runs ListRuns lists with reset set, then
 	// each new run as it finishes. When the function is replaced its runs start again, and
-	// the next message has reset set. The stream ends with NOT_FOUND when the function is
-	// removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-	// that its route wins over runs/{id}.
+	// the next message has reset set. The stream never ends by itself; it ends with
+	// NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+	// It is declared before GetRun so that its route wins over runs/{id}.
 	WatchRuns(ctx context.Context, in *WatchRunsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunsResponse], error)
-	// Gets one run of a function.
+	// Returns one run of a function: its status, error, logs, row counts and duration.
+	// Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+	// longer keeps it (it keeps the last 50).
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	// Tries a function without adding it: compiles the module of the request, calls it
-	// once over the request's rows and answers as Call does. Nothing is kept: the server's
-	// functions, runs and cache stay as they were, so a module can be tried while others
-	// use the function of the same name. A public gateway refuses it, as it refuses Call
-	// of a wasm function.
+	// once over the request's rows and returns what Call returns. Pass a folder, an upload
+	// or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+	// kept: the server's functions, runs and cache stay as they were, so a module can be
+	// tried while others use the function of the same name. A public gateway refuses it
+	// (PERMISSION_DENIED), as it refuses Call of a wasm function.
 	Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*TestResponse, error)
 }
 
@@ -190,34 +204,48 @@ func (c *functionServiceClient) Test(ctx context.Context, in *TestRequest, opts 
 //
 // FunctionService lists, adds, removes and calls functions, and keeps their last runs.
 type FunctionServiceServer interface {
-	// Lists the functions, by name.
+	// Lists the functions the server keeps, built-in and added, by name, with facets that
+	// count them per category, kind and tag. Every filter (query, category, kind, tag) is
+	// optional and they combine. There is no paging: the answer holds them all.
 	List(context.Context, *ListRequest) (*ListResponse, error)
-	// Gets one function.
+	// Returns one function: its manifest, version, trigger, columns, params and limits.
+	// Pass its name as List gives it; NOT_FOUND when there is none.
 	Get(context.Context, *GetRequest) (*GetResponse, error)
-	// Adds a function from a folder on the server's machine or from an upload. The module
-	// must compile; a name that is taken is refused unless replace is set.
+	// Adds a function from a folder on the server's machine, an upload or a module URL,
+	// and returns it. Writes the manifest and module under the lake folder. The module must
+	// compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+	// is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+	// taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
 	Add(context.Context, *AddRequest) (*AddResponse, error)
-	// Removes a function and its files. Its runs go with it.
+	// Removes a function, its files and its runs, and returns nothing. Pass its name;
+	// NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
 	Remove(context.Context, *RemoveRequest) (*RemoveResponse, error)
-	// Calls a function over rows and answers its output rows. A function that fails is an
-	// answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-	// built-ins only: any other kind is refused with PERMISSION_DENIED.
+	// Calls a function over input rows and returns its output rows, the lines it logged
+	// and the run it made. Pass name; add repository and commit_oid, args, and rows or
+	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
+	// function that fails is an answer with error set, not a failed call. A public gateway
+	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
 	Call(context.Context, *CallRequest) (*CallResponse, error)
-	// Lists the last runs of a function, newest first.
+	// Lists the last runs of a function, newest first. The server keeps the last 50 runs
+	// of each function in a file under the lake folder, so they survive a restart.
+	// NOT_FOUND for an unknown function.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
 	// Streams the runs of a function: first the runs ListRuns lists with reset set, then
 	// each new run as it finishes. When the function is replaced its runs start again, and
-	// the next message has reset set. The stream ends with NOT_FOUND when the function is
-	// removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-	// that its route wins over runs/{id}.
+	// the next message has reset set. The stream never ends by itself; it ends with
+	// NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+	// It is declared before GetRun so that its route wins over runs/{id}.
 	WatchRuns(*WatchRunsRequest, grpc.ServerStreamingServer[WatchRunsResponse]) error
-	// Gets one run of a function.
+	// Returns one run of a function: its status, error, logs, row counts and duration.
+	// Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+	// longer keeps it (it keeps the last 50).
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	// Tries a function without adding it: compiles the module of the request, calls it
-	// once over the request's rows and answers as Call does. Nothing is kept: the server's
-	// functions, runs and cache stay as they were, so a module can be tried while others
-	// use the function of the same name. A public gateway refuses it, as it refuses Call
-	// of a wasm function.
+	// once over the request's rows and returns what Call returns. Pass a folder, an upload
+	// or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+	// kept: the server's functions, runs and cache stay as they were, so a module can be
+	// tried while others use the function of the same name. A public gateway refuses it
+	// (PERMISSION_DENIED), as it refuses Call of a wasm function.
 	Test(context.Context, *TestRequest) (*TestResponse, error)
 	mustEmbedUnimplementedFunctionServiceServer()
 }

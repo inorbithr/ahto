@@ -200,7 +200,7 @@ func TestProtocolSection(t *testing.T) {
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_update_settings,"+
 		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+
-		"source_list_authors,source_list_file_stats,source_list_folders,source_list_history,source_list_repositories,source_list_sync_jobs,source_remove_repository,source_resolve,source_run_query,"+
+		"source_list_authors,source_list_file_stats,source_list_folders,source_list_history,source_list_refs,source_list_repositories,source_list_sync_jobs,source_remove_repository,source_resolve,source_run_query,"+
 		"source_search,source_set_sync_schedule,source_stream_activity,source_stream_file_stats,source_stream_history,source_stream_query,source_stream_time_lapse,source_stream_upkeep,source_sync_repository,source_watch_snapshots,source_watch_sync_jobs,"+
 		"task_add_comment,task_add_link,task_add_task,task_export,task_get_chain,task_get_task,task_get_tree,task_import,task_list_history,task_list_late,task_list_next,task_list_tasks,task_move_task,task_plan_tasks,task_remove_link,task_remove_task,task_set_state,task_update_task,task_watch_tasks" {
 		t.Errorf("table: %+v, tools %s, titles %v", table.Server, got, titles)

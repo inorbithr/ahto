@@ -19,56 +19,70 @@ option go_package = "github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv
 
 // FunctionService lists, adds, removes and calls functions, and keeps their last runs.
 service FunctionService {
-  // Lists the functions, by name.
+  // Lists the functions the server keeps, built-in and added, by name, with facets that
+  // count them per category, kind and tag. Every filter (query, category, kind, tag) is
+  // optional and they combine. There is no paging: the answer holds them all.
   rpc List(ListRequest) returns (ListResponse) {
     option (google.api.http) = {get: "/v1/functions"};
   }
-  // Gets one function.
+  // Returns one function: its manifest, version, trigger, columns, params and limits.
+  // Pass its name as List gives it; NOT_FOUND when there is none.
   rpc Get(GetRequest) returns (GetResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}"};
   }
-  // Adds a function from a folder on the server's machine or from an upload. The module
-  // must compile; a name that is taken is refused unless replace is set.
+  // Adds a function from a folder on the server's machine, an upload or a module URL,
+  // and returns it. Writes the manifest and module under the lake folder. The module must
+  // compile (INVALID_ARGUMENT otherwise, or when it is over the size limit); a name that
+  // is taken is ALREADY_EXISTS unless replace is set, and a built-in's name is always
+  // taken. A folder is PERMISSION_DENIED while the gateway accepts remote clients.
   rpc Add(AddRequest) returns (AddResponse) {
     option (google.api.http) = {
       post: "/v1/functions"
       body: "*"
     };
   }
-  // Removes a function and its files. Its runs go with it.
+  // Removes a function, its files and its runs, and returns nothing. Pass its name;
+  // NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
   rpc Remove(RemoveRequest) returns (RemoveResponse) {
     option (google.api.http) = {delete: "/v1/functions/{name}"};
   }
-  // Calls a function over rows and answers its output rows. A function that fails is an
-  // answer with error set, not a failed call. A public gateway (GetInfo.public) calls
-  // built-ins only: any other kind is refused with PERMISSION_DENIED.
+  // Calls a function over input rows and returns its output rows, the lines it logged
+  // and the run it made. Pass name; add repository and commit_oid, args, and rows or
+  // input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
+  // function that fails is an answer with error set, not a failed call. A public gateway
+  // (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
   rpc Call(CallRequest) returns (CallResponse) {
     option (google.api.http) = {
       post: "/v1/functions/{name}/call"
       body: "*"
     };
   }
-  // Lists the last runs of a function, newest first.
+  // Lists the last runs of a function, newest first. The server keeps the last 50 runs
+  // of each function in a file under the lake folder, so they survive a restart.
+  // NOT_FOUND for an unknown function.
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs"};
   }
   // Streams the runs of a function: first the runs ListRuns lists with reset set, then
   // each new run as it finishes. When the function is replaced its runs start again, and
-  // the next message has reset set. The stream ends with NOT_FOUND when the function is
-  // removed. Over REST it is a server-sent event stream. It is declared before GetRun so
-  // that its route wins over runs/{id}.
+  // the next message has reset set. The stream never ends by itself; it ends with
+  // NOT_FOUND when the function is removed. Over REST it is a server-sent event stream.
+  // It is declared before GetRun so that its route wins over runs/{id}.
   rpc WatchRuns(WatchRunsRequest) returns (stream WatchRunsResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs/watch"};
   }
-  // Gets one run of a function.
+  // Returns one run of a function: its status, error, logs, row counts and duration.
+  // Pass the function's name and the run's id from ListRuns; NOT_FOUND when the server no
+  // longer keeps it (it keeps the last 50).
   rpc GetRun(GetRunRequest) returns (GetRunResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs/{id}"};
   }
   // Tries a function without adding it: compiles the module of the request, calls it
-  // once over the request's rows and answers as Call does. Nothing is kept: the server's
-  // functions, runs and cache stay as they were, so a module can be tried while others
-  // use the function of the same name. A public gateway refuses it, as it refuses Call
-  // of a wasm function.
+  // once over the request's rows and returns what Call returns. Pass a folder, an upload
+  // or a fetch as Add takes it, and the call's fields as Call takes them. Nothing is
+  // kept: the server's functions, runs and cache stay as they were, so a module can be
+  // tried while others use the function of the same name. A public gateway refuses it
+  // (PERMISSION_DENIED), as it refuses Call of a wasm function.
   rpc Test(TestRequest) returns (TestResponse) {
     // It changes nothing, so its MCP tool is read-only.
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -94,17 +108,22 @@ message FunctionInfo {
   // slash is Go path.Match against the whole path from the repository root; one without
   // a slash matches the base name at any depth, as in .gitignore. There is no **.
   repeated string match_languages = 5;
+  // Path patterns a blob must match, for a blob trigger; see match_languages.
   repeated string match_paths = 6;
+  // The largest blob, in bytes, that matches; 0 matches any size.
   int64 match_max_bytes = 7;
-  // The table its output goes to, and the output columns.
+  // The table its output goes to.
   string output_table = 8;
+  // The output columns, in order.
   repeated OutputColumn output_columns = 9;
   // What it may call: "blobs" and "sql".
   repeated string grants = 10;
   // Its memory limit in bytes, the deadline of one batch in milliseconds, and the rows of
   // one batch.
   int64 memory_bytes = 11;
+  // The deadline of one batch, in milliseconds.
   int64 deadline_ms = 12;
+  // How many rows go in one batch.
   int32 batch_rows = 13;
   // The size of the module.
   int64 module_bytes = 14;
@@ -122,8 +141,9 @@ message FunctionInfo {
   string category = 18;
   // Words a search matches, like "kev" or "ownership".
   repeated string tags = 19;
-  // A short title and a sentence or two on what it answers.
+  // A short title.
   string title = 20;
+  // A sentence or two on what it answers.
   string description = 21;
   // The args a Call takes, in order.
   repeated Param params = 22;
@@ -131,12 +151,15 @@ message FunctionInfo {
 
 // Param is one named argument of a function.
 message Param {
+  // The argument's name, the key in CallRequest.args.
   string name = 1;
   // "string", "int", "path" or "choice".
   string type = 2;
+  // What the argument means.
   string description = 3;
   // The value used when the Call leaves it out.
   string default = 4;
+  // Whether a Call must give it.
   bool required = 5;
   // The values a choice takes.
   repeated string choices = 6;
@@ -145,7 +168,9 @@ message Param {
 // OutputColumn is a named, typed column: one a function writes, or one it reads
 // (FunctionInfo.inputs).
 message OutputColumn {
+  // The column's name.
   string name = 1;
+  // The column's type.
   ColumnType type = 2;
   // What the column holds, for a built-in.
   string description = 3;
@@ -166,6 +191,7 @@ message ListRequest {
 
 // ListResponse is the output of List.
 message ListResponse {
+  // The functions that match, by name.
   repeated FunctionInfo functions = 1;
   // The counts per category, kind and tag over the functions the query matches, before
   // the category, kind and tag filters, so a client can draw its filter chips.
@@ -176,7 +202,9 @@ message ListResponse {
 message Facet {
   // "category", "kind" or "tag".
   string field = 1;
+  // The value of that field, for example "security".
   string value = 2;
+  // How many functions have it.
   int32 count = 3;
 }
 
@@ -188,6 +216,7 @@ message GetRequest {
 
 // GetResponse is the output of Get.
 message GetResponse {
+  // The function.
   FunctionInfo function = 1;
 }
 
@@ -213,6 +242,7 @@ message Fetch {
 
 // AddRequest is the input of Add.
 message AddRequest {
+  // Where the function comes from; exactly one.
   oneof source {
     // A folder on the server's machine that holds function.yaml and its module, as an
     // absolute path or one starting with "~/". Refused unless the server allows local
@@ -229,6 +259,7 @@ message AddRequest {
 
 // AddResponse is the output of Add.
 message AddResponse {
+  // The function as it is now kept.
   FunctionInfo function = 1;
   // Whether a function of the same name was replaced.
   bool replaced = 2;
@@ -262,6 +293,7 @@ message CallRequest {
 // TestRequest is the input of Test: a function as Add takes it, and a call as Call
 // takes it.
 message TestRequest {
+  // Where the function comes from; exactly one.
   oneof source {
     // A folder on the server's machine that holds function.yaml and its built module, as
     // an absolute path or one starting with "~/". Refused unless the server allows local
@@ -313,22 +345,31 @@ message TestResponse {
   FunctionRun run = 5;
 }
 
-// FunctionRun is one call of a function, kept in memory for the last runs.
+// FunctionRun is one call of a function, one of the last 50 the server keeps per function.
 message FunctionRun {
-  // The run id, unique while the server runs.
+  // The run id, a number that counts up per function.
   string id = 1;
+  // The function's name.
   string function = 2;
+  // The function's version (FunctionInfo.version) at the time of the run.
   string version = 3;
   // "ok" or "failed".
   string status = 4;
   // Set when the function failed.
   Error error = 5;
+  // The lines the function logged.
   repeated string logs = 6;
+  // How many input rows it read.
   int64 rows_in = 7;
+  // How many output rows it wrote.
   int64 rows_out = 8;
+  // Whether the answer came from the cache without running the module.
   bool cached = 9;
+  // When the run started, on the server.
   google.protobuf.Timestamp started_at = 10;
+  // How long it took, in milliseconds.
   int64 duration_ms = 11;
+  // The repository the call named, if any.
   string repository = 12;
 }
 
@@ -340,6 +381,7 @@ message ListRunsRequest {
 
 // ListRunsResponse is the output of ListRuns.
 message ListRunsResponse {
+  // The runs the server keeps, newest first.
   repeated FunctionRun runs = 1;
 }
 
@@ -368,5 +410,6 @@ message GetRunRequest {
 
 // GetRunResponse is the output of GetRun.
 message GetRunResponse {
+  // The run.
   FunctionRun run = 1;
 }

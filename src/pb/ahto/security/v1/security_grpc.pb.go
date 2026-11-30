@@ -46,30 +46,52 @@ const (
 //
 // SecurityService searches and syncs the advisories.
 type SecurityServiceClient interface {
-	// Lists the feeds of the last sync and how each went.
+	// Lists the advisory feeds as the last sync left them, with how each one went. Takes no
+	// arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
+	// lake is not open.
 	GetSources(ctx context.Context, in *GetSourcesRequest, opts ...grpc.CallOption) (*GetSourcesResponse, error)
-	// Downloads the feeds and replaces the advisory tables, streaming progress as it goes.
-	// The last message has report set. Refused in public mode. Over REST it is a
-	// server-sent event stream.
+	// Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
+	// Pass feeds to sync only some of them, or offline to read the kept copies without
+	// downloading. This writes the lake. It is a server stream: each message reports one
+	// step of one feed, and the last message has report set. A feed that fails keeps its
+	// earlier copy; the call fails only when no feed could be read. Fails with
+	// INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
+	// Over REST it is a server-sent event stream.
 	SyncAdvisories(ctx context.Context, in *SyncAdvisoriesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SyncAdvisoriesResponse], error)
-	// Searches the advisories: words, ids, packages, filters, facets and pages.
+	// Searches the advisories and returns one page of matches with facet counts for the
+	// whole result. Pass words, an ecosystem, a package, a minimum severity, KEV or EPSS
+	// filters, an order, and page_size and page_token (default 50, at most 200). Withdrawn
+	// advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
+	// size or token, and with UNAVAILABLE while the lake is not open.
 	SearchAdvisories(ctx context.Context, in *SearchAdvisoriesRequest, opts ...grpc.CallOption) (*SearchAdvisoriesResponse, error)
 	// Gets one advisory by its id or any alias, with its affected ranges, references, the
 	// KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
+	// Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
+	// that id or alias.
 	GetAdvisory(ctx context.Context, in *GetAdvisoryRequest, opts ...grpc.CallOption) (*GetAdvisoryResponse, error)
-	// How safe a repository is at a commit: its findings by severity, a grade, its
-	// dependencies, its manifests, and what the advisories say of the packages it uses.
+	// Gets how safe a repository is at a commit: a grade from A to F, its findings by
+	// severity, its dependencies, its manifests, and what the advisories say of the
+	// packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+	// when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
+	// the repository or commit is not in the lake.
 	GetPosture(ctx context.Context, in *GetPostureRequest, opts ...grpc.CallOption) (*GetPostureResponse, error)
-	// Lists the packages a repository's manifests and lockfiles pin at a commit.
+	// Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
+	// per ecosystem, name and version. Filter by ecosystem, words in the name, direct only,
+	// or vulnerable only. Paged with page_size (default 200, at most 1000) and page_token.
+	// Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
+	// or commit is not in the lake.
 	ListDependencies(ctx context.Context, in *ListDependenciesRequest, opts ...grpc.CallOption) (*ListDependenciesResponse, error)
-	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
-	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
-	// inside an advisory's GIT range (vulnerable_commit).
+	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
+	// at an affected version (vulnerable_dependency), the commit inside an advisory's GIT
+	// range (vulnerable_commit), and, when asked for by kinds, secrets, dangerous calls and
+	// sensitive files found in the files. Filters, order and paging (page_size default 100,
+	// at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
+	// with NOT_FOUND when the repository or commit is not in the lake.
 	ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error)
-	// Sends the findings of a repository at a commit as they are found, with the filters of
-	// ListFindings: the advisory findings first, then the code findings as the files are
-	// scanned, then a last message with phase done and the counts. Over REST it is a
-	// server-sent event stream.
+	// Streams the findings of a repository at a commit as they are found, with the filters
+	// of ListFindings but no paging: the advisory findings first, then the code findings as
+	// the files are scanned, then a last message with phase done and the counts. Fails like
+	// ListFindings. Over REST it is a server-sent event stream.
 	StreamFindings(ctx context.Context, in *StreamFindingsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFindingsResponse], error)
 }
 
@@ -185,30 +207,52 @@ type SecurityService_StreamFindingsClient = grpc.ServerStreamingClient[StreamFin
 //
 // SecurityService searches and syncs the advisories.
 type SecurityServiceServer interface {
-	// Lists the feeds of the last sync and how each went.
+	// Lists the advisory feeds as the last sync left them, with how each one went. Takes no
+	// arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
+	// lake is not open.
 	GetSources(context.Context, *GetSourcesRequest) (*GetSourcesResponse, error)
-	// Downloads the feeds and replaces the advisory tables, streaming progress as it goes.
-	// The last message has report set. Refused in public mode. Over REST it is a
-	// server-sent event stream.
+	// Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
+	// Pass feeds to sync only some of them, or offline to read the kept copies without
+	// downloading. This writes the lake. It is a server stream: each message reports one
+	// step of one feed, and the last message has report set. A feed that fails keeps its
+	// earlier copy; the call fails only when no feed could be read. Fails with
+	// INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
+	// Over REST it is a server-sent event stream.
 	SyncAdvisories(*SyncAdvisoriesRequest, grpc.ServerStreamingServer[SyncAdvisoriesResponse]) error
-	// Searches the advisories: words, ids, packages, filters, facets and pages.
+	// Searches the advisories and returns one page of matches with facet counts for the
+	// whole result. Pass words, an ecosystem, a package, a minimum severity, KEV or EPSS
+	// filters, an order, and page_size and page_token (default 50, at most 200). Withdrawn
+	// advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
+	// size or token, and with UNAVAILABLE while the lake is not open.
 	SearchAdvisories(context.Context, *SearchAdvisoriesRequest) (*SearchAdvisoriesResponse, error)
 	// Gets one advisory by its id or any alias, with its affected ranges, references, the
 	// KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
+	// Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
+	// that id or alias.
 	GetAdvisory(context.Context, *GetAdvisoryRequest) (*GetAdvisoryResponse, error)
-	// How safe a repository is at a commit: its findings by severity, a grade, its
-	// dependencies, its manifests, and what the advisories say of the packages it uses.
+	// Gets how safe a repository is at a commit: a grade from A to F, its findings by
+	// severity, its dependencies, its manifests, and what the advisories say of the
+	// packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+	// when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
+	// the repository or commit is not in the lake.
 	GetPosture(context.Context, *GetPostureRequest) (*GetPostureResponse, error)
-	// Lists the packages a repository's manifests and lockfiles pin at a commit.
+	// Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
+	// per ecosystem, name and version. Filter by ecosystem, words in the name, direct only,
+	// or vulnerable only. Paged with page_size (default 200, at most 1000) and page_token.
+	// Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
+	// or commit is not in the lake.
 	ListDependencies(context.Context, *ListDependenciesRequest) (*ListDependenciesResponse, error)
-	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
-	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
-	// inside an advisory's GIT range (vulnerable_commit).
+	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
+	// at an affected version (vulnerable_dependency), the commit inside an advisory's GIT
+	// range (vulnerable_commit), and, when asked for by kinds, secrets, dangerous calls and
+	// sensitive files found in the files. Filters, order and paging (page_size default 100,
+	// at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
+	// with NOT_FOUND when the repository or commit is not in the lake.
 	ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error)
-	// Sends the findings of a repository at a commit as they are found, with the filters of
-	// ListFindings: the advisory findings first, then the code findings as the files are
-	// scanned, then a last message with phase done and the counts. Over REST it is a
-	// server-sent event stream.
+	// Streams the findings of a repository at a commit as they are found, with the filters
+	// of ListFindings but no paging: the advisory findings first, then the code findings as
+	// the files are scanned, then a last message with phase done and the counts. Fails like
+	// ListFindings. Over REST it is a server-sent event stream.
 	StreamFindings(*StreamFindingsRequest, grpc.ServerStreamingServer[StreamFindingsResponse]) error
 	mustEmbedUnimplementedSecurityServiceServer()
 }

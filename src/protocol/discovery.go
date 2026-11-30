@@ -172,17 +172,40 @@ func fieldsOf(rpc *transcode.Rpc) []guideField {
 	return out
 }
 
-// firstSentence is the text up to the first ". " or line break, on one line.
+// firstSentence is the text up to the first sentence end (". ", not after an abbreviation
+// such as "e.g.") or blank line, on one line. It is the one-line summary of a call: the
+// llms guide, the brief MCP tool list and the OpenAPI summary all use it.
 func firstSentence(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.Index(s, "\n\n"); i >= 0 {
 		s = s[:i]
 	}
 	s = strings.Join(strings.Fields(s), " ")
-	if i := strings.Index(s, ". "); i >= 0 {
+	for from := 0; ; {
+		i := strings.Index(s[from:], ". ")
+		if i < 0 {
+			break
+		}
+		i += from
+		if abbreviation(s[:i+1]) {
+			from = i + 1
+			continue
+		}
 		s = s[:i+1]
+		break
 	}
 	return s
+}
+
+// abbreviation reports whether s, which ends in a full stop, ends in a word that does not
+// end a sentence: "e.g.", "i.e.", "etc." or "vs.".
+func abbreviation(s string) bool {
+	for _, a := range []string{"e.g.", "i.e.", "etc.", "vs."} {
+		if strings.HasSuffix(s, a) {
+			return true
+		}
+	}
+	return false
 }
 
 // llmsHandler serves /llms.txt, or /llms-full.txt when full is set.
