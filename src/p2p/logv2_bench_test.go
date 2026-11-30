@@ -6,6 +6,7 @@ import (
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -262,8 +263,7 @@ func benchRestoreV2(b *testing.B, n int) {
 	snap, t := l.EncodeTrust()
 	for _, marked := range []bool{false, true} {
 		b.Run(map[bool]string{false: "trust=full", true: "trust=marked"}[marked], func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
+			restore := func() *LogV2 {
 				r := NewLogV2("acme", nil, testMethods)
 				if marked {
 					r.TrustNext(&t)
@@ -271,7 +271,22 @@ func benchRestoreV2(b *testing.B, n int) {
 				if err := r.Restore(snap); err != nil {
 					b.Fatal(err)
 				}
+				return r
 			}
+			b.ReportAllocs()
+			for b.Loop() {
+				restore()
+			}
+			// retained-B is the heap the restored log keeps after a GC: what a node holds
+			// for its membership, beside the allocations the restore made on the way.
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			r := restore()
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "retained-B")
+			runtime.KeepAlive(r)
 		})
 	}
 }

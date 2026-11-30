@@ -352,6 +352,21 @@ func TestScopedGrant(t *testing.T) {
 	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 0 || g.Roles != roleRead {
 		t.Fatalf("after the ungrant: %+v", g)
 	}
+	// Two grants on one glob: an ungrant takes back its own roles and keeps the other's, and
+	// a second ungrant of the same grant is refused.
+	rd := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	ad := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	f.add(t, f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p1"), hashOf(ad)}})
+	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 1 || g.Scoped[0] != (Scope{Glob: "acme/*", Roles: roleRead}) {
+		t.Fatalf("one of two grants on a glob taken back: scoped = %+v", g.Scoped)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p1"), hashOf(ad)}}); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("a grant taken back twice: %v, want %v", err, ErrBadEntry)
+	}
+	f.add(t, f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p1"), hashOf(rd)}})
+	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 0 || g.Roles != roleRead {
+		t.Fatalf("both grants on a glob taken back: %+v", g)
+	}
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindGrant, Arg: 1, F: [][]byte{[]byte("p1"), []byte("[")}}); err == nil {
 		t.Fatal("a malformed glob is granted")
 	}

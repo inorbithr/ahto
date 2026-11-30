@@ -367,7 +367,7 @@ type principal struct {
 	live   bool
 	roles  RoleSet            // the union of its network-wide grants
 	scoped map[string]RoleSet // by resource glob, the union of its grants on the glob
-	grants map[[32]byte]roleGrant
+	grants []roleGrant        // few per principal, so a slice: a map costs about 500 bytes for one
 	exp    uint64
 	peers  []peer.ID // the nodes and credential keys bound under it, so a change to it
 	creds  []string  // marks theirs; one rebound since stays listed, which only re-marks it
@@ -375,14 +375,15 @@ type principal struct {
 
 // roleGrant is what one entry granted, by the entry's hash: a grant, or the join's invite.
 type roleGrant struct {
+	h     [32]byte
 	glob  string // "" is network-wide
 	roles RoleSet
 }
 
 // union is the roles p's grants other than skip give on glob.
 func (p *principal) union(glob string, skip [32]byte) (r RoleSet) {
-	for h, g := range p.grants {
-		if g.glob == glob && h != skip {
+	for _, g := range p.grants {
+		if g.glob == glob && g.h != skip {
 			r |= g.roles
 		}
 	}
@@ -413,7 +414,7 @@ type binding struct {
 	live      bool
 	exp       uint64
 	transport RoleSet
-	pass      Passkey // a passkey's, which the policy must still admit; no Key for a device key
+	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key, which keeps the binding at 96 bytes
 }
 
 type state struct {
@@ -527,7 +528,7 @@ func (s *state) setAdmin(key []byte, i uint64, on bool) {
 // for a passkey, admitted by the passkey policy now in force. A policy change so
 // ends a passkey it refuses, and loosening it again brings the passkey back.
 func (s *state) usable(b *binding) bool {
-	return b.live && b.p.live && (b.pass.Key == "" || s.auth.Admit(b.pass) == nil)
+	return b.live && b.p.live && (b.pass == nil || s.auth.Admit(*b.pass) == nil)
 }
 
 // lastAdmin reports whether taking admin from person, or ending the credential key, at
@@ -735,11 +736,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if _, err := path.Match(glob, ""); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
-		if p.grants == nil {
-			p.grants = map[[32]byte]roleGrant{}
-		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
-		p.grants[h] = roleGrant{glob: glob, roles: RoleSet(e.Arg)}
+		p.grants = append(p.grants, roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg)})
 		put(s.dirty.who, p)
 	case KindUngrant:
 		// An ungrant names one grant by its hash and takes back that grant only: the glob
@@ -748,15 +746,16 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if p == nil || len(f1) != len(h) {
 			return errors.New("no such principal, or the ungrant names no grant hash")
 		}
-		g, ok := p.grants[[32]byte(f1)]
-		if !ok {
+		i := slices.IndexFunc(p.grants, func(g roleGrant) bool { return g.h == [32]byte(f1) })
+		if i < 0 {
 			return errors.New("the principal holds no grant by that hash")
 		}
-		r := p.union(g.glob, [32]byte(f1))
+		g := p.grants[i]
+		r := p.union(g.glob, g.h)
 		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
 			return ErrLastAdmin
 		}
-		delete(p.grants, [32]byte(f1))
+		p.grants = slices.Delete(p.grants, i, i+1)
 		p.set(g.glob, r)
 		put(s.dirty.who, p)
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
@@ -847,7 +846,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no person id, or one the log has already")
 		}
 		r := s.invites[i].Roles
-		p := &principal{adm: h, live: true, roles: r, grants: map[[32]byte]roleGrant{h: {roles: r}}, exp: e.Expires}
+		p := &principal{adm: h, live: true, roles: r, grants: []roleGrant{{h: h, roles: r}}, exp: e.Expires}
 		if err := s.bind(e, h, string(f1), p, 2); err != nil {
 			return err
 		}
@@ -915,8 +914,8 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 	}
 	b := &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
 	if pk {
-		b.pass = Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg), Root: e.Arg >> 8}
-		if err := s.auth.Admit(b.pass); err != nil {
+		b.pass = &Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg), Root: e.Arg >> 8}
+		if err := s.auth.Admit(*b.pass); err != nil {
 			return err
 		}
 	}
@@ -926,7 +925,7 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 	}
 	putBytes(s.dirty.creds, key)
 	if pk {
-		s.pass[string(id)] = b.pass
+		s.pass[string(id)] = *b.pass
 		putBytes(s.dirty.pass, id)
 	}
 	return nil
@@ -1177,14 +1176,20 @@ type checked struct {
 // order is the error. When t covers a prefix of b (see Trust), that prefix's signatures
 // are not checked again.
 func (l *LogV2) load(b []byte, t *Trust) error {
-	var raws [][]byte
-	for len(b) > 0 {
-		raw, rest, err := NextFrame(b, maxEntry)
-		if err != nil {
+	n := 0
+	for rest := b; len(rest) > 0; n++ {
+		var err error
+		if _, rest, err = NextFrame(rest, maxEntry); err != nil {
 			return err
 		}
-		raws, b = append(raws, raw), rest
 	}
+	raws := make([][]byte, n)
+	for i := range raws {
+		raws[i], b, _ = NextFrame(b, maxEntry)
+	}
+	// The log keeps this array: take appends each entry's Raw, which is raws[i] itself, at i.
+	// A worker reads only its own block, and i is written only after its block is received.
+	l.raws = raws[:0]
 	skip := 0
 	if t != nil && t.N > 0 && t.N <= uint64(len(raws)) && sha256.Sum256(raws[t.N-1]) == t.Head {
 		skip = int(t.N)

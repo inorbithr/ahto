@@ -2758,3 +2758,37 @@ Decided and built:
   check dropped, a wrong-size secret kept, and the ignored or used marker not logged.
 - **Left open.** Memory at 100k is 67 MiB against the 10 MB target. The state checkpoint
   (step 2) is only built if a busy host still misses 100 ms.
+
+## Built: a smaller restored log (2026-11-30)
+
+- **What was measured.** The 67 MiB in the marker's numbers is what a restore of 100k
+  entries allocates on the way (`B/op`). What a node keeps after it is less: a new
+  `retained-B` metric on `BenchmarkRestoreV2` reads the heap after a GC before and after
+  one restore, and measured 35.2 MiB at 100k. A heap profile of the kept log put most of it
+  in three places: a grants map per principal (about 500 bytes even for one grant), a
+  second array of raw entries built by the load and then copied into the log, and a
+  passkey record held by value in every binding.
+- **What changed.**
+  1. A principal's grants are a slice, not a map keyed by grant hash. A principal has a
+     few grants, so the slice is smaller and a scan is as fast. Ungrant finds the grant by
+     hash, checks the last-admin rule on the union without it, and deletes it from the
+     slice. Two grants on one glob stay separate: removing one keeps the other's roles.
+  2. The load frames the file into one array of raw entries sized by a first count, and
+     the log keeps that array: each entry's `Raw` is appended at its own index, so nothing
+     is copied. A worker reads only its own block, and an index is written only after its
+     block is received, so the array is never read and written at once.
+  3. A binding holds its passkey by pointer, nil for a device key. A device binding stays
+     in the 96-byte size class; a passkey binding is still checked against the passkey
+     policy whenever it is used.
+- **Measured** (study 0023): at 100k the kept heap is 35.22 → 22.99 MiB (−34.7%), the
+  allocations on the way 67.27 → 32.91 MiB (−51.1%) and 270.2k → 245.7k allocations
+  (−9.1%), all p=0.000. A full restore is 1,355 → 924 ms (−31.8%, p=0.001) and a marked
+  one 116 → 75 ms (−35.2%, p=0.007). Race tests pass for `p2p` and `authority`.
+- **Mutations.** Three were each caught: the grant union ignoring the grant it skips and
+  ignoring the glob (`TestScopedGrant`), and a passkey binding used without the policy
+  check (`TestAuthenticatorsReachBound`).
+- **Left open.** 23 MiB is still above the 10 MB target, and about 20 MiB of it is the raw
+  entries themselves, which a log of signed entries must keep to serve them. The target
+  needs the state checkpoint (step 2): a node keeps the derived state and reads old entries
+  from disk when asked. The next largest cost is the copy of the base map when a snapshot
+  layer is made.
