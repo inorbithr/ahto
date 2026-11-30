@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       # No tool cache in a release: a poisoned cache entry would end up in the published
       # binaries (zizmor cache-poisoning). Same in the build job.
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: pnpm node
           cache: false
@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       # Go only: the build needs nothing else. CI is set, so mise's postinstall hook
       # (scripts/install.sh) does not run.
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: go
           cache: false
