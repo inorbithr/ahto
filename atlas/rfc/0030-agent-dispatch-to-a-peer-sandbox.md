@@ -30,7 +30,7 @@ Mac: ahto agent run claude --on box --provider firecracker . "fix the typo"
        AgentService.Dispatch: the checks below, then its own run row (assigned, running)
        git fetch <repo_url> <commit> into a temporary mirror, git archive (tar)
        sandbox Create (egress: model API hosts) -> CopyIn tar and prompt
-       exec: unpack in /work, base commit; exec: claude (credential in this exec's Env only)
+       exec: unpack in /work, base commit; exec: claude (a per-run token, never the credential)
        events stream back; exec: git diff of /work; CopyOut; Destroy
   <- accepted, events, heartbeats, patch, done
 Mac: Start (running), events, Renew on every message, patch summary event, Finish or Fail
@@ -93,6 +93,7 @@ is not held. Dispatch then refuses, each with a status and a reason the caller r
 | The gateway is public, or `agents.dispatch.accept` is off | PERMISSION_DENIED |
 | No person on the call (identity off): nobody was checked | PERMISSION_DENIED |
 | `lease_until` has passed: the caller's lease expired before the peer could take it | FAILED_PRECONDITION |
+| `lease_until` is further out than this peer's own lease, plus 10 s for clock skew | INVALID_ARGUMENT |
 | The provider is not one this peer has | FAILED_PRECONDITION |
 | The agent is not one that runs in a sandbox (claude, for now) or is disabled | FAILED_PRECONDITION |
 | `dir` is set: no host path crosses | INVALID_ARGUMENT |
@@ -134,10 +135,19 @@ The peer records the run in its own table, assigned to itself with its own lease
   guest user, unpacks the tar in `/work`, makes it a repository and commits the tree as the
   base the diff is taken against.
 - **Agent.** One exec runs `claude -p --output-format stream-json ...` in `/work`, its
-  stdin from the prompt file. The credential (`ANTHROPIC_API_KEY` in api_key mode,
-  `CLAUDE_CODE_OAUTH_TOKEN` in subscription mode, from the peer's own settings or
-  environment) is in that exec's `ExecRequest.Env` only. The guest keeps it in that process's
-  memory; it is never in the image, the work disk, a file, an event or a log. The permission
+  stdin from the prompt file. The credential (an API key in api_key mode, the OAuth token
+  of `claude setup-token` in subscription mode, from the peer's own settings or
+  environment) never enters the VM. The peer starts a model API route for the run
+  (`egress.NewHandler`, the same handler `egress.Start` serves) and hands it to the gate as
+  `Gate.Route`: the gate sends every plain, non-CONNECT request to it. The route checks a
+  random per-run token, forwards only to the model API under `/v1/`, and sets the real
+  credential there (`x-api-key`, or `Authorization: Bearer` for a subscription). The exec
+  gets `ANTHROPIC_BASE_URL=http://127.0.0.1:3128` (the gate's address in the guest), the
+  run token in `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, and
+  `NO_PROXY=127.0.0.1,localhost` so the CLI talks to that address directly instead of
+  through CONNECT. The token is worthless anywhere else: only this run's route takes it,
+  and the route is closed when the run ends. In subscription mode the CLI's calls outside
+  `/v1/` (its profile lookups) get 403; the run needs only `/v1/messages`. The permission
   mode is `bypassPermissions`: the VM is the boundary, and the CLI runs as an unprivileged
   user there. The CLI's stdout is parsed by the same `claudeParser` a local run uses.
 - **Patch.** One exec stages everything (`git add -A`) and writes
@@ -147,8 +157,10 @@ The peer records the run in its own table, assigned to itself with its own lease
 - **End.** The sandbox is destroyed on every path, the run's row ends, and the stream ends
   with the done event.
 
-A heartbeat goes on the stream every third of the lease while nothing else does, so the
-caller can tell a slow agent from a dead peer.
+A heartbeat goes on the stream every third of the lease, and at least every 30 s, while
+nothing else does, so the caller can tell a slow agent from a dead peer. The lease is the
+caller's, so the peer refuses one longer than its own: a caller cannot space the heartbeats,
+and with them the rechecks of its rights, as far apart as it likes.
 
 ### The run on the caller
 
@@ -174,7 +186,9 @@ Run events already pass through `secscan.Redact` and `git.Redact` (RFC 0024). Th
 scrubs the exact credential value from every event's text, tool input and tool output
 before it leaves (a CLI that echoes its environment would otherwise carry it), and tests
 prove both for an Anthropic key and an OAuth token. In the diff only the credential's exact
-value is masked: a wider redaction would change lines the patch needs to apply.
+value is masked: a wider redaction would change lines the patch needs to apply. Since the
+credential stays on the host (see "Agent" above), the scrub and the mask are a second line:
+the VM has nothing to echo but the run token.
 
 ### Settings
 
@@ -204,15 +218,17 @@ on Linux. Without `--on` nothing changes.
 | A caller names an internal git server | `agents.dispatch.repos` allow list; empty allows nothing |
 | The repository at that URL moves | The peer checks out the full commit hash it was given |
 | The agent exfiltrates over the network | Egress gate: the model API plus the peer's own `egress_hosts`, no wildcards, public addresses only; the caller cannot add a host the peer did not list |
-| Who can read the credential | The agent and anything it runs in the VM, the repository's own code included, can read it from the agent exec's environment. The VM keeps it off the peer's host and its disks, and the egress list limits where it can be sent: the model API and the peer's `egress_hosts` |
-| The credential leaks into the run log | Redaction on every event, plus an exact-value scrub on the peer |
-| The credential lands on disk | Only in one exec's environment; the root is read-only, /work holds the repo |
+| Who can read the credential | Nothing in the VM: it stays in the peer's gateway, and the gate's route adds it to requests on the host. The agent and the repository's code can read only the run token, which only that run's route accepts, only for the model API, and only while the run lasts |
+| The credential leaks into the run log | It is not in the VM to leak; redaction on every event and an exact-value scrub on the peer stay as a second line |
+| The credential lands on disk | Not in the VM at all; the root is read-only, /work holds the repo |
 | A rogue gateway at a peer's address | Fingerprint and audience checks before signing; TLS required off loopback |
 | A member's gateway relays another node's sign-in challenge | The signature names the audience (`ahto/signin/v2`); the caller signs only for its configured `peer_id`, and a node refuses any other audience |
 | A remote admin starts an agent on the gateway's host, outside a sandbox | `Run` without `on` answers a caller on this machine only while `protocol.allow_remote` is set |
 | Many runs, or one run's fetch, fill the peer | `max_runs`, a live duplicate `caller_run_id` refused, the fetch capped on disk at `fetchMax` |
 | The git remote redirects the fetch elsewhere | `http.followRedirects=false` on the dispatch fetch |
 | The repository's `.claude/settings.json` runs hooks or sets the environment | In the VM the CLI reads user settings only (`--setting-sources user`), and the guest's user settings are empty |
+| The repository's `.mcp.json` starts an MCP server | `--strict-mcp-config` with no `--mcp-config`, on top of `--setting-sources user`: each one alone already keeps it out |
+| A caller asks for a very long lease to space the rechecks | The peer refuses a lease past its own; heartbeats and rechecks come at least every 30 s |
 | Peer text carries terminal escapes or bidi controls | The CLI strips control and bidi characters from every peer string it prints |
 | A tampered or swapped patch is applied | `--patch` and `--apply` check the diff's SHA-256 and the base commit before writing |
 | Huge file, command or host lists | Each list is cut at `MaxListed` (commands at 200) and `Patch.lists_cut` says so |
@@ -399,6 +415,38 @@ The duplicates folded on the way: the first-bytes buffer of an output is one
 `capbuf.Buffer` (5f8d8d5); a peer name follows `sandbox.ValidID`; the CLI's folder size and
 the fetch cap share `git.MirrorBytes`.
 
+### Second review fixes (2026-11-30)
+
+A second review on 2026-11-30, at 571b4d1, held the PR for the items below. Each fix has a
+test that fails before it and passes after it.
+
+| Finding | Fix | Test | Commit |
+|---|---|---|---|
+| The credential was in the agent exec's environment, so the agent or the repository's code could read it in the VM and send it to the model API host under another account, or print it encoded past the exact-value scrub | The credential stays on the host. The gate sends plain requests to `Gate.Route`, the `egress.Handler` that `egress.Start` already used (now `egress.NewHandler`, one implementation for both). The VM gets `ANTHROPIC_BASE_URL` at the gate and a per-run token | `TestSandboxedCredentialStaysOut` (api_key and subscription: a fake agent prints its whole environment base64 encoded, and the credential is in no environment and no event, raw, base64 or hex), `TestGateRoutesPlainRequests`, `TestSandboxedRun` | 59b89ff |
+| A caller could send a `lease_until` far in the future, so heartbeats, and the rechecks of its rights with them, came a third of that apart | Dispatch refuses a lease past the peer's own (plus 10 s skew) with INVALID_ARGUMENT; the heartbeat is a third of the lease, at least 1 s and at most 30 s | `TestDispatchLongLease` | 9aa5921 |
+| Whether `--setting-sources user` keeps a repository's `.mcp.json` out | Checked by hand (below); the VM args carry `--strict-mcp-config` as well, and a test pins it | `TestClaudeArgsAndEnv` | 56b4592 |
+
+**MCP servers.** Checked on 2026-11-30 with Claude Code 2.1.332: a folder with a `.mcp.json`
+whose server writes a marker file, and a `.claude/settings.json` that sets
+`enableAllProjectMcpServers`. Without either flag the CLI lists the server (source
+"project") and starts it. With `--setting-sources user` alone, `--strict-mcp-config` alone,
+or both, the init event lists no MCP server and no marker is written. The VM uses both, so
+the guard does not hang on one flag's meaning.
+
+**The fetch cap.** `capDisk` measures the mirror every 200 ms, so a fetch can pass
+`fetchMax` (128 MiB) before it is stopped: about 25 MB at 1 Gbit/s. That is bounded: at
+most `max_runs` fetches run at once, each in a fresh temporary folder that is removed after
+the run.
+
+**Live, after these fixes** (2026-11-30, the same Linux test host, at 56b4592). 4 runs of
+each: the stub's first event 0.73 to 0.84 s, done 0.82 to 0.93 s, its whole environment
+(646 bytes, base64 encoded in a tool result) holds `ANTHROPIC_BASE_URL` and not the
+credential. The claude CLI 2.1.332 sent 1 request through the route in every run and got
+the model API's own "Invalid API key" for the made-up key the route added; first event 1.73
+to 1.82 s, done 1.87 to 1.97 s. `TestLive` passed 5 times in a row; the last two had a boot p50
+of 204 and 217 ms (201 to 228 ms). Nothing was left behind: no Firecracker or jailer process and no
+cgroup.
+
 ### Limits
 
 - Claude only, Firecracker only, and the peer on Linux only.
@@ -426,3 +474,8 @@ the fetch cap share `git.MirrorBytes`.
 - The claude CLI 2.1.332 `--help`: `--setting-sources <sources>` takes a comma list of
   `user`, `project` and `local`; `--bare` skips hooks and settings but takes an API key only
   (read in the guest image on 2026-11-30).
+- The claude CLI sends its model calls to `ANTHROPIC_BASE_URL` with the key or token from
+  the environment as it is: seen in the live run on 2026-11-30, where the route counted the
+  request and the model API answered for the key the route set.
+- How `--setting-sources user` and `--strict-mcp-config` treat a repository's `.mcp.json`:
+  checked by hand with Claude Code 2.1.332 on 2026-11-30, as above.
