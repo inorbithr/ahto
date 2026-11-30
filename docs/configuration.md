@@ -1,7 +1,6 @@
 # Configuration
 
-ahto runs with no config file at all. This page says where settings come from, how the web
-app saves them, what public mode changes, and every key of the lake.
+ahto needs no config file; this page says where settings come from, how the web app saves them, what public mode changes and what each key does.
 
 ## Where settings come from
 
@@ -90,6 +89,21 @@ tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
 ```
 
+## Agents and the debugger
+
+```yaml
+agents:
+  enabled: false          # off until set; see agents.md for each agent's keys
+  default: claude
+debug:
+  path: ~/.local/share/ahto/debug/debug.duckdb   # the default is debug/debug.duckdb in ahto's data folder
+  retention_days: 7                              # 1 to 90
+```
+
+[Agents](agents.md) are off by default and refuse a public or remote gateway. The
+[debugger](debugger.md) takes OTLP on `127.0.0.1:4318` (`--otlp-listen`, `AHTO_OTLP_LISTEN`) and
+keeps what it gets for `retention_days`.
+
 ## The gateway, adapters and peers
 
 - `protocol`: the gateway's address, TLS, backends, allowed rpcs, streams, surfaces and MCP
@@ -97,7 +111,9 @@ tasks:
 - `adapters`: the PostgreSQL, ClickHouse, DuckDB and Parquet connections, in
   [adapters](adapters.md).
 - `p2p`: the peer-to-peer node, off by default (`enabled: false`). It listens on port 4100
-  over QUIC and TCP, and its networks and members are set with `ahto p2p`. The design is in
+  over QUIC and TCP, and its networks and members are set with `ahto p2p`. Every key is in
+  [networking](networking.md#settings), and the sign-in keys in [identity](identity.md). The
+  design is in
   [the peer-to-peer design document](../atlas/rfc/0008-p2p-networks-per-organization.md).
   `dht` (default on) runs each network's private DHT, so a member that knows only the
   bootstrap nodes finds and connects to the other live members; `dht: false` starts none,

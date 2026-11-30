@@ -1,6 +1,8 @@
 // Addresses outside the hash routes (atlas/prd/0003). The app's pages live in the hash (#/home); the docs live in
 // the path (/docs, /docs/install, /docs/api/source/RunQuery), so a search engine, an agent and a shared link see
-// a real address. The server answers every /docs path with index.html (scripts/demo-server.sh, try_files).
+// a real address. The build writes each docs page as its own HTML file (src/seo.ts) and the server answers
+// /docs/<slug> with it, /docs/api/* with the explorer's file and an unknown page with 404 (scripts/demo-server.sh,
+// atlas/rfc/0025).
 import { useEffect, useState } from "react";
 
 /** Whether a path is the docs': /docs and below, but not the Markdown and text files served next to them. */

@@ -1,7 +1,6 @@
 # Parsing
 
-ahto parses the source files of the lake into tables: the declarations, imports, calls,
-comments and syntax trees of every file, once per distinct blob. A crawl does it after it
+ahto parses the source files of the lake into tables of declarations, imports, calls, comments and syntax trees, once per distinct blob. A crawl does it after it
 publishes, so the code browser, the workbench and SQL can ask what a function calls, who
 imports a package or where a name is used.
 

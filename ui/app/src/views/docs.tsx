@@ -48,7 +48,7 @@ import {
 } from "react";
 import { pages } from "virtual:ahto-docs";
 import { API, call, useLoad } from "../api.ts";
-import { docMdUrl, docUrl, type DocGroup, type DocPage } from "../docs-data.ts";
+import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, type DocGroup, type DocPage } from "../docs-data.ts";
 import { renderMarkdown, type TocEntry } from "../markdown-render.ts";
 import { Markdown } from "../markdown.tsx";
 import { go, ownLink, useLocation } from "../nav.ts";
@@ -65,9 +65,9 @@ import {
 import { ApiIndex, ApiOperation, HeroCard, Method, MethodCounts, rise } from "./docs-api.tsx";
 
 const GROUPS: [DocGroup, string, LucideIcon][] = [
-  ["start", "Start", Compass],
-  ["guides", "Guides", BookMarked],
-  ["reference", "Reference", Layers],
+  ["start", GROUP_NAMES.start, Compass],
+  ["guides", GROUP_NAMES.guides, BookMarked],
+  ["reference", GROUP_NAMES.reference, Layers],
 ];
 
 /** Each page's icon in the sidebar and on the overview; a page not named here gets a plain page. */
@@ -150,12 +150,14 @@ export function DocsApp() {
             ? `${op.tag}.${op.name}`
             : "API"
           : "Not found";
+  // The same title as the page written for crawlers (seo.ts), so the tab does not change when the app starts.
+  const tab = view.kind === "page" ? docTitle(view.page) : `${title} · ahto docs`;
   useEffect(() => {
-    document.title = `${title} · ahto docs`;
+    document.title = tab;
     return () => {
       document.title = "ahto";
     };
-  }, [title]);
+  }, [tab]);
 
   // A new page starts at its top, or at the heading its address names.
   useEffect(() => {
@@ -448,7 +450,7 @@ function DocArticle({ page }: { page: DocPage }) {
           </span>
           <span className={EYEBROW}>{group?.[1]}</span>
         </p>
-        <Markdown text={page.text} front="hide" className="md-docs max-w-3xl" />
+        <Markdown text={page.text} front="hide" className="md-docs max-w-3xl" link={docLink} />
         <PageFoot page={page} />
         <nav
           aria-label="Next and previous"
@@ -770,7 +772,7 @@ function Overview({ api }: { api: Api }) {
       </section>
 
       <section className="border-t pt-8">
-        <Markdown text={home.text} front="hide" className="md-docs max-w-3xl" />
+        <Markdown text={home.text} front="hide" className="md-docs max-w-3xl" link={docLink} />
         <PageFoot page={home} />
       </section>
     </div>

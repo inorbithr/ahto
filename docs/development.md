@@ -1,6 +1,6 @@
 # Development
 
-How to build and test ahto, and where its code lives.
+This page says how to build and test ahto, how to run its web app, and where each part of the code lives.
 
 ```sh
 mise tasks              # list every task
@@ -98,7 +98,10 @@ change here shows up there.
 | `src/filelist/`, `src/filerole/`, `src/records/` | The `files` listing and its cache, file roles, and the output formats |
 | `src/protocol/` | The gateway: catalog, surfaces, transcoding |
 | `src/base/`, `src/source/`, `src/settings/` | The gateway's own services: base, the source service of the code browser, settings |
-| `src/p2p/` | The peer-to-peer node |
+| `src/p2p/`, `src/identity/` | The peer-to-peer node, its membership log and authority group; sign-in and people on top of them |
+| `src/agent/`, `src/debug/`, `src/task/` | The agents, debugger and task services of the gateway |
+| `src/check/`, `src/cas/` | `ahto check` and the content-addressed store behind it |
+| `src/egress/`, `src/workspace/`, `src/runs/` | Building blocks for agents (credential proxy, patch workspace, run table), with no command or API yet |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
 | `src/internal/` | Small shared helpers (`digest`, `lru`) |

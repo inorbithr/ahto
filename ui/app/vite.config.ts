@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { docMdUrl, llmsFull, llmsTxt, splitDocs, type DocPage } from "./src/docs-data.ts";
+import { headHtml, home, seoFiles } from "./src/seo.ts";
 
 // Copied from eye (ui/app/vite.config.ts, 2026-11-23). The ahto gateway (`mise run dev`) listens on
 // 127.0.0.1:8080 and has no /api prefix: REST owns "/". The dev server forwards /api to it with the
@@ -70,8 +71,22 @@ function ahtoDocs(): Plugin {
         res.end(text);
       });
     },
-    generateBundle() {
-      for (const [path, text] of files()) this.emitFile({ type: "asset", fileName: path.slice(1), source: text });
+    // Every page's head comes from src/seo.ts (atlas/rfc/0025); index.html is the app's own page, the home.
+    transformIndexHtml: (html) => {
+      const mark = /<!-- seo:[^>]*-->/;
+      if (!mark.test(html)) throw new Error("index.html: no <!-- seo: … --> placeholder");
+      return html.replace(mark, headHtml(home));
+    },
+    // After Vite wrote index.html: each docs page, the API explorer and the 404 page as their own HTML file built
+    // from it, with sitemap.xml and robots.txt (src/seo.ts). Caddy serves /docs/<slug> from docs/<slug>.html.
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        for (const [path, text] of files()) this.emitFile({ type: "asset", fileName: path.slice(1), source: text });
+        const index = bundle["index.html"];
+        if (index?.type !== "asset") throw new Error("ahto-docs: no index.html in the bundle");
+        for (const [fileName, source] of seoFiles(String(index.source), pages())) this.emitFile({ type: "asset", fileName, source });
+      },
     },
   };
 }
