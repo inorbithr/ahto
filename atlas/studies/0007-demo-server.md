@@ -768,6 +768,31 @@ Asked (owner, 2026-11-29): deploy what has landed since the last deploy.
 - Not in it: the ahto.dev site was not redeployed; its last deploy is ahto-site 1cfe1ff
   (2026-11-28, above).
 
+## Everything at 9ee0b00: identity, P2P, the DHT and the faster parse (2026-11-30)
+
+Asked (owner, 2026-11-30): once the last of the seven open PRs is merged, deploy everything
+to the demo.
+
+- `main` at 9ee0b00 (`v0.1.1-35-g9ee0b00`) adds, since 895d603 (#82 to #94): key-based
+  identity on a Raft-ordered membership log (#84), the transport gater following that log
+  (#89) and a private Kademlia DHT per network (#93); agent runs with an allow-listed
+  environment (#94); sharded table writers and fewer allocations in the parse (#92); a
+  relative `--lake` that parses (#91); one atomic file writer (#87); the lock-wait messages
+  (#82); large files opened a window of lines at a time (#83) and the commit page's
+  Overview and Files changed tabs (#85); racing sign-ins on one nonce (#90); studies 0028
+  and 0029 (#86, #88).
+- Built from a clean `git archive` of 9ee0b00: `pnpm install --frozen-lockfile` and
+  `pnpm build`, then `AHTO_VERSION=v0.1.1-35-g9ee0b00 UI=1 UI_DIST=<export>/ui/app/dist
+  scripts/deploy.sh`, run from the export. Deployed at 09:07 UTC. The service is active and
+  the server reports `ahto version v0.1.1-35-g9ee0b00`.
+- Checks: `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/` answer
+  200, `/api/v1/base/info` says `v0.1.1-35-g9ee0b00`, and the page loads this build's entry
+  chunk `assets/index-CScv4Gr4.js`. The page, its scripts and styles, `/api/openapi.json`
+  and both `llms.txt` files have no "0x19", no "inorbithr/ahto-", no email and no server
+  address. The only home path is the add-repository placeholder `/Users/you/code/repository`.
+- Not in it: the ahto.dev site was not redeployed; its last deploy is ahto-site 1cfe1ff
+  (2026-11-28, above).
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
