@@ -1,0 +1,309 @@
+---
+kind: rfc
+number: 28
+title: A sandbox provider interface and a jailed Firecracker provider
+status: accepted
+date: 2026-11-30
+public: false
+summary: "Package src/sandbox defines Provider, Sandbox, Capabilities, Spec, ExecRequest and Event: one interface for running a command in an isolated machine, with a whole, explicit exec environment (nothing inherited). Package src/sandbox/firecracker implements it on Linux: a native REST client for the Firecracker API socket, a launcher that runs Firecracker only under the jailer (chroot ahto builds, per-sandbox uid and gid, new pid and mount namespaces, cgroup v2 memory, cpu and pids limits), a guest with no network device whose only way out is vsock to the host src/vsock forwarder and the src/egress gate, and a static guest binary (init as PID 1, the agent as its child) that runs commands with streamed output, copies files in and out and proxies egress. An image task builds the kernel, an ext4 root with git, node and npm, and the Firecracker and jailer binaries from pinned, hashed downloads. A live test boots real microVMs (boot p50 about 208 ms). Dispatch from another peer and the lake come later."
+---
+
+## Problem
+
+ahto runs agents and their commands on the peer that serves a request. Today a run is a
+local child process: it shares the host kernel, the host file system and the host network.
+To run code the caller does not fully trust (an agent, a repo's own scripts) ahto needs a
+boundary that holds even when the code is hostile, and it needs one interface so that the
+dispatcher does not care which boundary a peer offers.
+
+This RFC adds that interface and the first provider: a Firecracker microVM, run under the
+jailer, with no network device.
+
+## Design
+
+### The interface (src/sandbox)
+
+- `Provider`: `Name()`, `Capabilities()`, `Create(ctx, Spec) (Sandbox, error)`.
+- `Sandbox`: `ID()`, `Exec(ctx, ExecRequest, emit func(Event)) (code int, err error)`,
+  `CopyIn(ctx, path, data, mode)`, `CopyOut(ctx, path)`, `Stop(ctx)`, `Destroy(ctx)`.
+- `Capabilities` names the isolation (`microvm`), the network (`none` or `egress-gate`), the
+  largest `Spec` and copy the provider takes, and whether it can snapshot (not yet).
+- `Spec` holds the id, memory, vCPUs, the size of the writable `/work` disk and an optional
+  `Egress` allow list (hosts and ports). No `Egress` means the guest reaches nothing.
+- `ExecRequest` holds argv, the whole environment, the working directory, the uid and gid and a
+  timeout. `Validate` refuses a nil environment, a malformed or repeated variable, a NUL byte,
+  a relative directory and a negative timeout. Nothing is inherited from ahto or from the
+  guest's init. `sandbox.Env(parent, keep, set...)` builds an environment from an allow list
+  through `src/internal/childenv`, the one place ahto builds a child's environment.
+- `Event` carries its `Source` (`guest` or `host`), so a record built from events can tell
+  what the guest claims from what the host saw.
+- `CleanPath` and `ValidID` are the checks every provider applies to copy paths and ids.
+
+Choices made against the first sketch of this interface:
+
+- `Destroy` takes a context. It must be callable more than once and after a failed `Stop`.
+- The env is required, not defaulted. A forgotten env is an error, not the host's env.
+- Copy sizes and message sizes are bounded in the protocol, not by trust in the guest.
+- Proc and file events (process tree, file writes) are not part of this PR. The event type
+  is open for them.
+
+### The Firecracker provider (src/sandbox/firecracker)
+
+The provider builds on Linux only. Elsewhere `New` returns `sandbox.ErrUnsupported`, so the
+module still builds for Windows and macOS.
+
+**REST client.** A small client over the API Unix socket, with `net/http` and a dialer that
+connects to the socket. It covers what the provider uses: `PUT /machine-config`,
+`/boot-source`, `/drives/{id}`, `/vsock`, `/actions` and `GET /` and `/vm/config`. Firecracker's
+errors come back as `fault_message`. The official Go SDK is not used: its repository was
+archived on 2026-11-10, and the API the provider needs is small.
+
+**Version and config check.** Before boot the provider reads `GET /` and refuses a VMM below
+the pinned minimum (v1.17.0). After configuration it reads `GET /vm/config` and refuses to boot
+when the config holds a network interface, a balloon, a memory hotplug device, an MMDS
+config or more than the two drives it set.
+
+**Devices.** A read-only root drive (shared, one inode for all sandboxes on a peer), a
+writable `/work` drive per sandbox (a fresh sparse ext4 file, owned by the jail user, deleted
+with the sandbox), and vsock. Nothing else: no network interface, no balloon, no serial
+console. Boot args:
+`reboot=k panic=1 nomodule 8250.nr_uarts=0 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd swiotlb=noforce cryptomgr.notests quiet loglevel=0 init=/sbin/ahto-guest`.
+Mitigations stay on.
+
+### The jail launcher
+
+The provider runs as root (it needs `CAP_SYS_ADMIN`, `CAP_MKNOD`, `CAP_SETUID`,
+`CAP_SETGID` and cgroup writes for the jailer) and refuses to start otherwise.
+
+- **Base directory.** ahto creates the chroot base itself and checks that it and every parent
+  are owned by root and not writable by group or others. A sticky directory such as `/tmp` is
+  allowed on the way, never as the base itself. This follows the jailer advisory of
+  2026-01-23 (GHSA-36j2-f825-qvgc): an unprivileged user who can write the chroot base or its
+  parents can race the jailer with a symlink. The firecracker and jailer binaries, the kernel,
+  the root image and `mkfs`, and their parents, get the same check after symlinks resolve.
+  The base must also sit on a file system mounted without `nodev`: Firecracker opens
+  `/dev/kvm` inside the jail, and on a `nodev` mount (a common `/tmp`) that fails late, at
+  `InstanceStart`. `New` refuses such a base up front. A lock file in the base keeps a second
+  provider off it.
+- **Per-sandbox ids.** Each sandbox gets a uid and gid from a configured range (default
+  from 900000), unique among the live sandboxes of the process. The id is `ValidID` checked.
+- **Jail contents.** Before the jailer runs, ahto creates `<base>/firecracker/<id>/root`
+  owned by root with group gid and mode 0750, links the kernel and the root image into it
+  (a hard link when the image is root's, not writable by others and on the same file system,
+  else a copy as root with mode 0444), creates
+  the `/work` disk owned by uid:gid with mode 0600, and creates `vsock/` with mode 01770, owner
+  root and group gid. That is the layout the `src/vsock` forwarder checks: the socket
+  directory sits directly in the chroot, the chroot has group gid, and the directory is
+  sticky and group-writable so Firecracker can create its socket and nothing else.
+- **Jailer flags.** `--id`, `--exec-file`, `--uid`, `--gid`, `--chroot-base-dir`,
+  `--cgroup-version 2`, `--parent-cgroup`, `--cgroup memory.max=`, `--cgroup cpu.max=`,
+  `--cgroup pids.max=`, `--resource-limit fsize=` and `no-file=`, and `--new-pid-ns`. Never
+  `--no-seccomp`; Firecracker's default seccomp filter stays on. After `--`:
+  `--api-sock /run/firecracker.socket` and `--level Warning`.
+- **Namespaces.** The jailer starts in new network, IPC and UTS namespaces of its own
+  (`CLONE_NEWNET`, `CLONE_NEWIPC`, `CLONE_NEWUTS`). The jailer leaves Firecracker in the
+  network namespace it starts in, so without this a VMM the guest took over would share the
+  host's network and abstract sockets. It gets an empty environment.
+- **Tracking.** With `--new-pid-ns` the jailer exits after it forks Firecracker. The provider
+  tracks the sandbox by its cgroup, not by a pid: it reads `cgroup.procs`, requires exactly
+  one process there running as the jail's uid, and signals nothing by pid. Every later wait
+  and kill goes through the cgroup (`cgroup.events`, `cgroup.kill`), so a reused pid is never
+  touched.
+- **Stop.** The provider sends the agent a `poweroff` request. The agent answers and signals
+  init, which kills every process, syncs, unmounts `/work` and reboots; with `reboot=k` the
+  VMM then exits. Stop waits until the cgroup is empty and kills it when its context ends
+  first. `SendCtrlAltDel` is only the fallback when the agent does not answer: with the
+  pinned 6.18.62 kernel the i8042 keyboard controller never binds, so the guest never sees
+  Ctrl+Alt+Del (see Found).
+- **Destroy.** Writes `1` to `cgroup.kill` of the sandbox's cgroup (this takes every process
+  in it, including one that called `setsid`), waits until `cgroup.events` says it is empty,
+  removes the cgroup, and removes `<base>/firecracker/<id>` without following symlinks.
+  Destroy is idempotent. `Sweep` removes what a crashed ahto left: chroots and cgroups under
+  its base and parent cgroup that no live sandbox owns. `New` runs it once at start.
+
+### Network: vsock only
+
+The guest has no network device. Its only channel is vsock:
+
+- host to guest: the provider dials guest port 52 through `src/vsock.Dial` (the `CONNECT`
+  handshake on the device's Unix socket);
+- guest to host: when `Spec.Egress` is set, the provider starts an `src/egress` gate with the
+  allow list and an `src/vsock` forwarder that maps guest port 1027 to the gate. The guest
+  agent listens on `127.0.0.1:3128` and forwards each connection to host port 1027. Every
+  exec gets `HTTPS_PROXY` and `HTTP_PROXY` set to `http://ahto:<token>@127.0.0.1:3128` (and
+  `NO_PROXY` empty), replacing any the caller passed. The gate checks the token, the host
+  and the port, resolves the name on the host and connects only to public addresses.
+
+A process in the guest that ignores the proxy has no route anywhere: there is no interface
+but loopback.
+
+### The guest agent (src/sandbox/guest)
+
+A static Go binary (`CGO_ENABLED=0`) installed as `/sbin/ahto-guest`. The kernel starts it as
+PID 1 (init); init starts the same binary again as its child (`ahto-guest agent`), which
+serves the host. Keeping them apart means a crash in the agent ends in a clean power off
+rather than a kernel panic, and init's only work is mounts, reaping and shutdown.
+
+- **Init.** Mounts proc, sysfs, devtmpfs, devpts, cgroup2, and tmpfs on `/dev/shm`, `/tmp`,
+  `/run` and `/home`; mounts `/dev/vdb` on `/work`; brings `lo` up. It runs no other service.
+- **Reaping.** Init reaps every orphan re-parented to it (`wait4(-1)` on `SIGCHLD`). When the
+  agent itself ends, init powers off.
+- **Exec.** Each command runs in its own guest cgroup (created per exec, the child is placed
+  into it at clone time) and its own process group, with stdin from `/dev/null`, the
+  environment exactly as sent, and the requested uid and gid. stdout and stderr stream as
+  events in chunks of at most 32 KiB. On timeout, on the host closing the connection, and
+  after the command exits, the agent writes `cgroup.kill`, so no process the command left
+  behind survives it, including one that called `setsid`.
+- **Copy.** `put` writes the bytes to a temporary file in the target directory and renames it
+  into place; `get` reads a regular file and refuses anything over the limit. Both take only
+  absolute paths and refuse a symlink anywhere on the path, not only as the final
+  component: a command in the guest could otherwise point `/work/out` at any file in the
+  guest and have the agent, which runs as root, read or replace it.
+- **Egress.** The `127.0.0.1:3128` listener described above.
+- **Shutdown.** On a `poweroff` request the agent signals init with `SIGTERM`. On `SIGTERM`,
+  `SIGINT` (what the kernel sends init for Ctrl+Alt+Del) or the agent's end, init kills every
+  process, syncs, unmounts `/work` and reboots.
+
+### Wire protocol (src/sandbox/wire)
+
+One vsock connection per operation. The host writes one `Request` JSON line (`ping`, `exec`,
+`put`, `get`, `poweroff`); the agent answers with `Event` JSON lines (`hello`, `start`, `stdout`, `stderr`,
+`exit`, `data`, `done`, `error`), each with a sequence number and the guest's time. A `put`
+sends the file raw after the request; a `get` answers with a `data` event and the file raw.
+A line is at most 1 MiB, an output chunk 32 KiB, a file 64 MiB. Unknown fields are refused.
+
+### Image build (mise run sandbox:image)
+
+`scripts/sandbox-image.sh` builds on Linux, without root and without Docker:
+
+- downloads the kernel and the Ubuntu 24.04 base root of Firecracker's CI build
+  20261125-454a9e84e707-0, the Node.js v24.22.3 tarball and the Ubuntu git 2.43.0 packages,
+  each checked against a pinned SHA-256 before use;
+- inside one `fakeroot` session: unpacks the base root, extracts the git packages, unpacks
+  Node.js into `/usr/local`, installs the cross-compiled guest agent at `/sbin/ahto-guest`,
+  creates `/work`, and runs `mkfs.ext4 -d` to make the root image;
+- extracts `firecracker` and `jailer` from the pinned v1.18.0 release, and writes
+  `SHA256SUMS` for the kernel, the image and both binaries.
+
+The guest agent is built with Go when the build host has it; elsewhere it is cross-compiled
+and passed in with `AHTO_GUEST`, and the script refuses one that is not static.
+
+Claude Code is not in the default image: `npm install -g` resolves the dependency tree at
+build time, so the image would not follow from the pins alone. The documented step is
+`AHTO_SANDBOX_NPM="@anthropic-ai/claude-code@<version>"`, which takes only `name@x.y.z`
+and installs with the image's own npm into `/usr/local`.
+
+### Threat model
+
+The attacker controls everything inside the guest: the command, the files in `/work`, the
+guest kernel after boot, and the guest agent's answers. The host trusts nothing the guest
+says beyond the protocol's bounds.
+
+| Risk | Control | Proof |
+|---|---|---|
+| A guest secret leak from ahto's env (I5) | Exec env is whole and explicit; `Validate` refuses nil; the agent never adds its own env | unit tests; live test compares `env -0` in the guest with the request |
+| Guest reaches the network (I7) | No network device; only vsock to a gate with an allow list and public-only addresses | live test: direct connect fails, denied host refused, allowed host passes |
+| Firecracker escape lands as root on the host (I8) | Jailer only: chroot, per-sandbox uid and gid, new pid, mount, network, IPC and UTS namespaces, default seccomp, cgroup limits | live test reads `/proc/<pid>/status` (uid, gid, `Seccomp: 2`, `NoNewPrivs: 1`), the cgroup and five namespaces |
+| Old or wide VMM (I9) | Minimum version; refuse a config with a network interface, balloon, hotplug memory or MMDS | unit tests on the check |
+| One sandbox reads another's work (I10) | Separate chroots, uids, cgroups, mount namespaces and work disks | live test with two sandboxes |
+| The guest agent (root in the guest) follows a link the command planted | Copy refuses a link anywhere on the path | unit test |
+| A config path a user can change runs code as root | Every path in `Config` resolves to root's files in root's directories | unit test |
+| A process outlives its sandbox or command (I13) | `cgroup.kill` on the host for Destroy; a guest cgroup per exec, killed on timeout and exit | live test: a `setsid` sleeper is gone |
+| Events forged by the guest (I16) | Every event carries `Source` | unit test |
+| Symlink race on the jail base (GHSA-36j2-f825-qvgc) | ahto creates and checks the base and the binaries' parents | unit test with a writable parent |
+| A huge line or file from the guest exhausts host memory | Line, chunk and copy bounds on read | unit tests |
+
+The model API key and the GitHub token (I4, I6, I17) never enter this PR's path: no
+credential is put in the guest. The egress gate's token is in the guest's proxy URL; it only
+keeps other host processes off the gate.
+
+## Chunk 1 (2026-11-30)
+
+### Asked
+
+Start a Firecracker microVM on Linux and run a command in it through one Go interface: the
+provider, the jail launcher, the guest image and the guest agent. Dispatch from another peer
+and the lake are later work.
+
+### Found
+
+- Firecracker v1.18.0 is current; its API spec (`firecracker_spec-v1.18.0.yaml`) has the calls
+  above. The official Go SDK repository was archived on 2026-11-10.
+- Jailer docs, v1.18.0: with `--new-pid-ns` the jailer forks, writes the child's pid to
+  `<chroot>/firecracker.pid` and exits; it copies only the exec file into the jail and makes
+  `/dev/kvm`; paths given to Firecracker are inside the jail.
+- GHSA-36j2-f825-qvgc (2026-01-23): a symlink race in the jailer when the chroot base or its
+  parents are writable by an unprivileged user.
+- Firecracker CI artifacts for build 20261125-454a9e84e707-0 (kernel 6.18.62 with vsock, ext4
+  and virtio-rng built in, and an Ubuntu 24.04 squashfs) are public with fixed URLs; their
+  hashes are pinned in the image script.
+- Node.js v24.22.3 (LTS, 2026-11-10) and Ubuntu noble git 1:2.43.0-1ubuntu7.4 and
+  libcurl3t64-gnutls 8.5.0-2ubuntu10.16 cover git, node and npm without a package manager in
+  the build. perl is not in the base image, so git commands written in perl are missing.
+- ahto already has the host side of vsock (`src/vsock`, RFC 0025), the egress gate
+  (`src/egress`), the allow-list env (`src/internal/childenv`) and the CAS (`src/cas`).
+- Jailer probe on the test host, 2026-11-30: the jailer runs Firecracker in the network
+  namespace it was started in, so a jailer started from the host leaves the VMM in the
+  host's network namespace. The jail is `<base>/<exec-file name>/<id>/root` and the cgroup
+  `<cgroup root>/<parent>/<id>`.
+- Same day: on a `nodev` tmpfs `/tmp` the boot gets as far as `InstanceStart` and fails with
+  "Error creating KVM object: Permission denied".
+- Same day: with kernel 6.18.62 and the pinned boot args the guest log shows
+  "i8042: PNP detection disabled" and "probe with driver i8042 failed with error -22".
+  `SendCtrlAltDel` then never reaches the guest and Stop waited for its deadline (10.05 s).
+  Dropping `i8042.dumbkbd` did not help; dropping all i8042 args broke the boot. `SIGINT` to
+  the guest's init powers it off in about 100 ms.
+
+### Decided
+
+- One provider-neutral interface in `src/sandbox`; providers in sub-packages.
+- A native REST client, not the archived SDK.
+- The jailer always; no tap device; egress only through vsock and the gate.
+- A per-exec cgroup in the guest so a command's processes die with it.
+- Claude Code install is a documented step, not part of the image build.
+- Track a sandbox by its cgroup, never by a pid.
+- Stop through the agent (`poweroff`), with Ctrl+Alt+Del only as the fallback.
+- Refuse a `nodev` base and any config path a user could change, at `New`.
+
+### Built
+
+| Piece | Where | Commit |
+|---|---|---|
+| Interface, wire protocol, this RFC | `src/sandbox`, `src/sandbox/wire` | 9d5e4ec |
+| Firecracker REST client and config check | `src/sandbox/firecracker/client.go`, `vm.go` | 82fef3d |
+| Shared stderr tail buffer, `vsock.DialUnix` | `src/internal/tail`, `src/vsock` | bb66688 |
+| Guest init and agent, host wire client | `src/sandbox/guest`, `entrypoint/guest` | 6cf4698 |
+| Jail launcher and provider | `src/sandbox/firecracker/jail_linux.go`, `provider_linux.go` | 7357879 |
+| Image task | `scripts/sandbox-image.sh`, `mise run sandbox:image` | 87e409e |
+| `nodev` base refused | `jail_linux.go` | 80169bb |
+| `poweroff` op, live test | `wire`, `guest`, `provider_linux.go`, `live_linux_test.go` | 32d5c09, 5d800bd |
+| CI lint fixes; the guest test accepts a killed straggler that is a zombie, since a container's PID 1 may never reap it | `firecracker`, `guest`, `sandbox.go`, `wire` | 3a38ca5 |
+
+Reused rather than rebuilt: `src/internal/childenv` for every environment,
+`src/internal/atomicfile` for copy in, `src/vsock` for the host side of vsock (its splice is
+now exported as `vsock.Splice` for the guest's proxy), `src/egress` for the gate.
+
+Duplicates found and not folded in this PR: process-group kill code in `src/agent`,
+`src/git` and the guest; atomic writes in `src/cas` and the adapters next to
+`src/internal/atomicfile`; a file lock in `src/lake` next to the provider's base lock. The
+stderr tail buffer was folded into `src/internal/tail`.
+
+### Proof (2026-11-30)
+
+| Where | What | Result |
+|---|---|---|
+| macOS | `go test -race ./src/sandbox/... ./src/vsock/... ./src/internal/tail/... ./src/agent/...`, `go vet` for linux, darwin and windows, `gofmt -l` | pass, clean |
+| macOS | `golangci-lint run` with `GOOS=linux` and `GOOS=darwin` on every package this RFC touches | 0 issues |
+| macOS | `go test -race ./...` | pass except `TestFunctionCommand`, which needs `-tags=duckdb_arrow` and passes with it |
+| CI | `ahto-check run`: lint, vet, vuln, test on Linux | pass |
+| Linux test host, user | firecracker, guest and vsock unit tests | pass |
+| Linux test host, root | guest unit tests, firecracker unit tests, `TestLive` with `AHTO_FIRECRACKER_LIVE=1` | pass |
+
+`TestLive` on Firecracker v1.18.0, kernel 6.18.62: boot from jailer start to the agent's
+hello p50 207.8 ms (min 194.4 ms, max 219.3 ms, 5 boots); Stop 115 ms; git 2.43 and
+node v24 run as uid 1000; copy in and out; the guest env equals the request; the guest has
+only `lo` and a direct connection fails; `git ls-remote` reaches github.com through the
+gate and gitlab.com is refused; a `setsid` child dies with its command; Firecracker runs as
+the jail uid with seccomp 2 and no-new-privs, in its own five namespaces, alone in its
+cgroup; a second sandbox cannot read the first's work; after Stop and Destroy no cgroup,
+jail, process or stage directory is left.

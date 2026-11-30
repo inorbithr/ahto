@@ -8,12 +8,12 @@ import (
 	"time"
 )
 
-// splice copies a to b and b to a until both directions end, then closes both. A
+// Splice copies a to b and b to a until both directions end, then closes both. A
 // direction that ends cleanly half-closes its writer, so the other direction can still
 // finish; one that fails closes both. When no byte moves either way for idle, both are
 // closed, which also frees a write blocked on a peer that stopped reading. It returns the
 // bytes read from a (ab) and from b (ba).
-func splice(a, b net.Conn, idle time.Duration) (ab, ba int64) {
+func Splice(a, b net.Conn, idle time.Duration) (ab, ba int64) {
 	var last atomic.Int64 // unix nanos of the last read that moved a byte
 	last.Store(time.Now().UnixNano())
 	var closeBoth sync.Once
