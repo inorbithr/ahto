@@ -95,7 +95,10 @@ func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed tim
 	rest := others(old, ms)
 	killed := time.Now()
 	old.kill()
+	// A survivor can already lead at the first look (since 0), when leadership moved
+	// between leader() and the kill, so whether a time was seen is kept apart from its value.
 	var next *member
+	all := false
 	for since := time.Duration(0); since < l; since = time.Since(killed) {
 		done := next != nil
 		for _, m := range rest {
@@ -109,12 +112,12 @@ func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed tim
 				done = false
 			}
 		}
-		if done && renewed == 0 {
-			renewed = since
+		if done && !all {
+			all, renewed = true, since
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if elected == 0 || elected > l/2 || renewed == 0 {
+	if next == nil || elected > l/2 || !all {
 		t.Fatalf("a new leader after %v, every survivor leased from it after %v; want a leader within %v, leases within %v", elected, renewed, l/2, l)
 	}
 	return elected, renewed
