@@ -63,7 +63,7 @@ output.
 ## Functions
 
 `ahto function list` shows the functions over the lake: built-ins such as `hot_files`,
-`lone_maintainer`, `largest_functions`, `todo_comments`, `top_imports` and
+`lone_maintainer`, `largest_functions`, `todo_comments`, `top_imports`, `releases` and
 `security_fix_commits`, and the WebAssembly functions in the lake's `functions` folder.
 `ahto function call <name> [key=value...]` runs one and prints its rows:
 

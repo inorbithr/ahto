@@ -128,6 +128,26 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 			}
 			return r.ActivityQuery(ctx, c, call.Args["path"], call.Args["bucket"], rg)
 		}),
+		// Not pure: a new tag on the same head changes the answer, so it is never cached.
+		s.lake(function.Builtin{
+			Name: "releases", Title: "Releases", Category: function.CategoryHistory,
+			Description: "Release tags of the last snapshot named prefix then MAJOR.MINOR.PATCH (v1.2.3), newest version first, with the commit each tag names. Versions are compared by number, so v0.10.0 is newer than v0.9.9. The tags are the repository's, whatever commit the call names.",
+			Tags:        []string{"release", "tags", "version", "semver"},
+			Params: []function.Param{
+				{Name: "prefix", Type: function.ParamString, Default: "v", Description: "the text before the version in the tag name; empty for bare 1.2.3 tags"},
+				limitParam(20)},
+			Columns: []function.Col{{Name: "release", Type: function.Text, Description: "the tag name"},
+				{Name: "commit", Type: function.Text, Description: "the commit the tag names, peeled for an annotated tag"},
+				{Name: "committer_ts", Type: function.Int, Description: "the commit time of that commit, Unix seconds"}},
+		}, func(_ context.Context, r *query.Repo, _ git.OID, c function.BuiltinCall) (query.Named, error) {
+			p := c.Args["prefix"]
+			return query.Named{SQL: `SELECT substr(f.name, 11) AS release, c.commit_oid AS commit, c.committer_ts
+FROM refs f JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)
+WHERE f.snapshot_id = ? AND starts_with(f.name, 'refs/tags/' || ?)
+  AND regexp_matches(substr(f.name, 11 + length(?)), '^[0-9]+\.[0-9]+\.[0-9]+$')
+ORDER BY string_split(substr(f.name, 11 + length(?)), '.')::BIGINT[] DESC, f.name LIMIT ` + limit(c),
+				Args: []any{r.Snapshot, p, p, p}, Release: func() {}}, nil
+		}),
 
 		// Security: the advisories of the lake against this repository.
 		s.lake(securityFixes("security_fix_commits", "Security fix commits",
