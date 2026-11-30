@@ -166,7 +166,7 @@ func commonDir(dir string) (string, error) {
 	case err != nil:
 		return "", err
 	}
-	if b, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil { //nolint:gosec // G703: a folder the lake holds, read only
 		return filepath.Clean(rel(gitDir, strings.TrimSpace(string(b)))), nil
 	}
 	return gitDir, nil
