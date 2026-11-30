@@ -14,12 +14,12 @@ ahto query sql "select author_name, count(*) as commits from commits group by 1 
 
 ```text
 author_name      commits
-Nevio Vesic      293
-Nevio Vesić      98
+Ada Lovelace     293
+Ada Lovélace     98
 dependabot[bot]  6
 ```
 
-(Names are from one repository's history; yours will differ.) The crawl prints a
+(Names are replaced here; the second row is the same person with an accented spelling. Yours will differ.) The crawl prints a
 table whose last column, `RUN`, is the id of this crawl. More in [getting started](getting-started.md)
 and [querying](querying.md).
 
