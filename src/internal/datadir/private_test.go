@@ -40,3 +40,34 @@ func TestPrivate(t *testing.T) {
 		t.Error("a file passed as a folder")
 	}
 }
+
+// TestWithin proves a path below a folder, or behind a link into it, is within it,
+// and a sibling with the same prefix is not.
+func TestWithin(t *testing.T) {
+	base := t.TempDir()
+	lake := filepath.Join(base, "lake")
+	if err := os.Mkdir(lake, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(lake, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(lake, "runs.duckdb"), true},
+		{filepath.Join(lake, "a", "b", "runs.duckdb"), true},
+		{lake, true},
+		{filepath.Join(lake, "..", "lake", "x"), true},
+		{filepath.Join(link, "runs", "runs.duckdb"), true},
+		{filepath.Join(base, "lake2", "runs.duckdb"), false},
+		{filepath.Join(base, "runs.duckdb"), false},
+		{"", false},
+	} {
+		if got := Within(c.path, lake); got != c.want {
+			t.Errorf("Within(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}

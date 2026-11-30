@@ -15,6 +15,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/task"
 )
@@ -181,4 +182,26 @@ func TestRunsOnlyInServe(t *testing.T) {
 			t.Errorf("runs outside serve: %d %s", r.code, r.body)
 		}
 	})
+}
+
+// TestRunsPathOutsideLake proves the settings refuse a run table inside lake.dir, which
+// the query engine reads, and take one beside it.
+func TestRunsPathOutsideLake(t *testing.T) {
+	var s Settings
+	s.SetDefaults(config.Development)
+	s.Lake.Dir = filepath.Join(t.TempDir(), "lake")
+	for _, c := range []struct {
+		path string
+		bad  bool
+	}{
+		{filepath.Join(s.Lake.Dir, "runs.duckdb"), true},
+		{filepath.Join(s.Lake.Dir, "private", "runs", "runs.duckdb"), true},
+		{filepath.Join(filepath.Dir(s.Lake.Dir), "runs", "runs.duckdb"), false},
+	} {
+		s.Runs.Path = c.path
+		err := s.Validate()
+		if bad := err != nil && strings.Contains(err.Error(), "inside lake.dir"); bad != c.bad {
+			t.Errorf("runs.path %s: %v", c.path, err)
+		}
+	}
 }

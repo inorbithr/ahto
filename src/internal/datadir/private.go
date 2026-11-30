@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 // Private makes dir 0700 when it is missing, and refuses it when it is not a folder of
@@ -37,4 +39,35 @@ func Private(dir string) error {
 		return fmt.Errorf("folder %s is open to others (mode %#o); chmod 700 it or use a private folder", dir, perm)
 	}
 	return nil
+}
+
+// Within reports whether path is dir or below it, after making both absolute and
+// following the symbolic links of the parts that exist. An empty path or dir is never
+// within.
+func Within(path, dir string) bool {
+	if path == "" || dir == "" {
+		return false
+	}
+	p, d := resolve(path), resolve(dir)
+	rel, err := filepath.Rel(d, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolve is p absolute and clean, with the symbolic links of its longest existing
+// prefix followed.
+func resolve(p string) string {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	var rest []string
+	for q := p; ; q = filepath.Dir(q) {
+		if r, err := filepath.EvalSymlinks(q); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		if filepath.Dir(q) == q {
+			return p
+		}
+		rest = append([]string{filepath.Base(q)}, rest...)
+	}
 }

@@ -74,6 +74,16 @@ func (s Settings) Validate() error {
 	return errors.Join(errs...)
 }
 
+// Outside refuses a Path inside dir, the folder of the setting key: a folder that
+// another part of ahto lets its users read, such as lake.dir, which the query engine
+// reads. The run table holds prompts and tool output, so it must live elsewhere.
+func (s Settings) Outside(key, dir string) error {
+	if datadir.Within(s.Path, dir) {
+		return fmt.Errorf("runs.path %s is inside %s %s, which ahto lets its users read; move it out", s.Path, key, dir)
+	}
+	return nil
+}
+
 // Options are what the node gives the store besides its settings.
 type Options struct {
 	// Now is the wall clock; nil is time.Now. Tests set it.

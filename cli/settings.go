@@ -88,7 +88,9 @@ func (s *Settings) SetDefaults(env config.Environment) {
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate())
+	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
+	// the run table, which holds prompts and tool output, must live elsewhere.
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
