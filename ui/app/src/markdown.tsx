@@ -23,7 +23,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { languageReady, loadLanguage } from "./code-highlight.ts";
-import { renderMarkdown } from "./markdown-render.ts";
+import { renderMarkdown, type LinkTo } from "./markdown-render.ts";
 import { repoLinkOf, repoPathOf } from "./code-route.ts";
 import { commitOf, getFile, rawHref } from "./source.ts";
 
@@ -150,20 +150,21 @@ export type MarkdownAt = { repo: string; ref: string; path: string };
 /**
  * A Markdown file in InOrbit's prose style. `front` "hide" drops the front matter block. `line` (a `#L` of the
  * file, as the Outline links) scrolls to the heading that starts the section holding that line. `breaks` keeps each
- * line break, for text written on GitHub (a security advisory).
+ * line break, for text written on GitHub (a security advisory). `link` says where a relative link leads when the
+ * text is not a file of a repository (`at`): the docs pass `docLink`.
  */
-export function Markdown({ text, front = "facts", className, at, line, breaks }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number; breaks?: boolean }) {
+export function Markdown({ text, front = "facts", className, at, line, breaks, link }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number; breaks?: boolean; link?: LinkTo }) {
   // Code draws plain first; each language its blocks use (a fence, an indented block, a `<pre>`) loads and
   // redraws the file coloured. `loaded` is a dependency only to redraw once one is in.
   const [loaded, setLoaded] = useState(0);
   const { repo, ref, path } = at ?? {};
   const r = useMemo(
     () =>
-      renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, {
+      renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : link, {
         breaks,
         images: repo && ref ? (src) => repoPathOf(path ?? "", src)?.path || null : undefined,
       }),
-    [text, loaded, repo, ref, path, breaks],
+    [text, loaded, repo, ref, path, breaks, link],
   );
   const want = r.langs.filter((l) => !languageReady(l)).join(",");
   useEffect(() => {

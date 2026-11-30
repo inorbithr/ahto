@@ -34,6 +34,12 @@ const REFERENCE = ["gateway", "adapters", "development"];
 /** docs/*.md pages that belong under Start, beside the overview: the first thing a newcomer reads. */
 const START = new Set(["getting-started"]);
 const GROUP_ORDER: DocGroup[] = ["start", "guides", "reference"];
+/** Each group's name in the sidebar (views/docs.tsx) and in the prerendered pages (seo.ts). */
+export const GROUP_NAMES: Record<DocGroup, string> = { start: "Start", guides: "Guides", reference: "Reference" };
+/** Where a link in a page's text leads: `splitDocs` already rewrote each one to a page of the site, so as written. */
+export const docLink = (href: string) => href;
+/** A docs page's tab title, in the app (views/docs.tsx) and in the prerendered page (seo.ts). */
+export const docTitle = (page: Pick<DocPage, "slug" | "title">) => (page.slug ? `${page.title} · ahto docs` : "ahto docs: code intelligence and Git history as SQL");
 
 /** Where a page lives in the app. */
 export const docUrl = (slug: string) => (slug ? `/docs/${slug}` : "/docs");

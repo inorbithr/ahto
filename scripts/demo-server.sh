@@ -192,11 +192,54 @@ cat >/etc/caddy/Caddyfile <<EOF
 		header @missing Cache-Control "no-store"
 		file_server
 	}
-	# index.html and the other files are checked on every load, so a deploy shows at once.
+	# The docs (atlas/rfc/0025): the build writes each page as HTML for crawlers and the app
+	# starts over it. /docs/<slug> is docs/<slug>.html, every /docs/api/... is the API
+	# explorer's page; a page that is not there is a 404, and an .html address is never
+	# served under a second name.
+	@docs path /docs /docs/*
+	handle @docs {
+		root * /opt/ahto/ui
+		header Cache-Control "no-cache"
+		route {
+			redir /docs/ /docs 308
+			@html path *.html
+			error @html 404
+			@api path /docs/api /docs/api/*
+			rewrite @api /docs/api.html
+			@page file {path}.html
+			rewrite @page {path}.html
+			@missing not file
+			error @missing 404
+			file_server
+		}
+	}
+	# The app (its own pages are #/ addresses), sitemap.xml, robots.txt, the icons. They are
+	# checked on every load, so a deploy shows at once. Any other path is a 404, not the app
+	# with a 200, which search engines would count as a page.
 	handle {
 		root * /opt/ahto/ui
 		header Cache-Control "no-cache"
-		try_files {path} /index.html
+		route {
+			@html {
+				path *.html
+				not path /index.html
+			}
+			error @html 404
+			# / is the directory, which file_server answers with index.html.
+			@missing {
+				not path /
+				not file
+			}
+			error @missing 404
+			file_server
+		}
+	}
+	# Error routes do not get the headers above: the 404 page is said outright never to be
+	# cached, or the proxy in front keeps it 4 hours.
+	handle_errors 404 {
+		root * /opt/ahto/ui
+		header Cache-Control "no-store"
+		rewrite * /404.html
 		file_server
 	}
 }

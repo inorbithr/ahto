@@ -1,8 +1,8 @@
 # Security
 
 ahto keeps the public vulnerability feeds in the lake next to your code, so it can say which
-advisories touch a repository at a commit, which of them are exploited in the wild, and
-what else in the code puts it at risk. This page also says how ahto keeps itself safe.
+advisories touch a repository at a commit. It also says which of them are exploited in the wild and
+what else in the code puts it at risk, and this page says how ahto keeps itself safe.
 
 ## The advisory feeds
 

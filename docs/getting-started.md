@@ -1,7 +1,6 @@
 # Getting started
 
-This page takes you from a checkout to a first answer: build ahto, crawl a repository, ask
-it a question in SQL and open the web app.
+This page takes you from nothing to a first answer by installing ahto, crawling a repository, asking it a question in SQL and opening the web app.
 
 ## Install
 
@@ -48,9 +47,11 @@ ahto crawl https://github.com/golang/example
 ```
 
 ```text
-REPOSITORY                 STATUS     REFS  COMMITS  TREES  BLOBS  TAGS  SNAPSHOT
-github.com/golang/example  published  1     76       225    220    0     480ac9e41e15
+REPOSITORY                 STATUS     REFS  COMMITS  TREES  BLOBS  TAGS  SNAPSHOT      RUN
+github.com/golang/example  published  1     76       225    220    0     480ac9e41e15  01a22cb2-f2a6-7747-a1c5-2cbc7b04caaa
 ```
+
+`RUN` is the id of this crawl.
 
 That took about 2 seconds. Run the same command again and the status is `unchanged`, with 0
 new objects. A crawl that is stopped halfway leaves the lake as it was before the crawl.
