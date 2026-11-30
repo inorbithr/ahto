@@ -2680,3 +2680,18 @@ Decided and built:
   cannot be probed.
 - **Test.** `TestPersons` covers the owner and grants on sign-in and on `GetSession`, admin
   listing and paging with a revoked person, member visibility, NotFound and the empty id.
+
+## Built: a pipelined load (2026-11-30)
+
+- **What.** `load` (the path behind `Restore` and `LoadLogV2`) verifies and applies at
+  once: workers parse, verify and hash blocks of 256 entries on every core while the
+  loader applies finished blocks in log order. Each entry is parsed once; at most two
+  blocks a worker are in flight, so memory is bounded.
+- **Semantics.** The first bad entry in log order is the error. A failed `Restore` still
+  leaves the log as it was.
+- **Measured** (study 0023): 100k entries 1316 → 861 ms (−34.6%, p=0.000) on a busy
+  14-core host; 10k 114 → 94 ms (−17.7%, p=0.000) pinned to 4 cores; allocations flat.
+- **Test.** `TestLoadBlocks`, with four mutations each caught.
+- **Left open.** A load under 100 ms and 10 MB at 100k still needs a node to skip entries
+  a group-signed checkpoint covers. That design is its own chunk.
+

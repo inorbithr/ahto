@@ -1134,6 +1134,23 @@ func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*Lo
 	return l, nil
 }
 
+// loadBlock is how many entries a worker checks at a time.
+const loadBlock = 256
+
+// checked is a block of entries a worker parsed and verified: the first n, with their
+// hashes, then err for the entry that failed, if one did.
+type checked struct {
+	ents   []EntryV2
+	hashes [][32]byte
+	n      int
+	err    error
+}
+
+// load checks and applies b's entries. Workers parse, verify and hash blocks of entries
+// on every core while this goroutine applies the finished blocks in order, so applying
+// overlaps verifying. Each entry is parsed once. At most two blocks a worker are in
+// flight, so memory stays bounded however long the log is. The first bad entry in log
+// order is the error.
 func (l *LogV2) load(b []byte) error {
 	var raws [][]byte
 	for len(b) > 0 {
@@ -1143,40 +1160,69 @@ func (l *LogV2) load(b []byte) error {
 		}
 		raws, b = append(raws, raw), rest
 	}
-	hashes := make([][32]byte, len(raws))
-	workers := min(runtime.GOMAXPROCS(0), max(len(raws)/64, 1))
-	errs := make([]error, workers)
+	blocks := (len(raws) + loadBlock - 1) / loadBlock
+	workers := min(runtime.GOMAXPROCS(0), blocks)
+	free := make(chan *checked, 2*workers)
+	for range cap(free) {
+		free <- &checked{ents: make([]EntryV2, loadBlock), hashes: make([][32]byte, loadBlock)}
+	}
+	out := make([]chan *checked, blocks)
+	for k := range out {
+		out[k] = make(chan *checked, 1)
+	}
+	quit := make(chan struct{})
+	var next atomic.Int64
 	var wg sync.WaitGroup
-	for w := range workers {
+	defer wg.Wait()
+	defer close(quit)
+	for range workers {
 		wg.Go(func() {
 			dom := newDomainV2(l.network)
-			for i := w * len(raws) / workers; i < (w+1)*len(raws)/workers; i++ {
-				e, err := ParseV2(raws[i])
-				if err == nil {
-					err = dom.verify(e)
-				}
-				if err != nil {
-					errs[w] = fmt.Errorf("%w %d: %w", ErrBadEntry, i, err)
+			for {
+				var c *checked
+				select {
+				case c = <-free:
+				case <-quit:
 					return
 				}
-				hashes[i] = sha256.Sum256(raws[i])
+				k := int(next.Add(1) - 1)
+				if k >= blocks {
+					return
+				}
+				lo := k * loadBlock
+				c.n, c.err = 0, nil
+				for _, raw := range raws[lo:min(lo+loadBlock, len(raws))] {
+					e, err := ParseV2(raw)
+					if err == nil {
+						err = dom.verify(e)
+					}
+					if err != nil {
+						c.err = fmt.Errorf("%w %d: %w", ErrBadEntry, lo+c.n, err)
+						break
+					}
+					c.ents[c.n], c.hashes[c.n] = e, sha256.Sum256(raw)
+					c.n++
+				}
+				out[k] <- c
 			}
 		})
 	}
-	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for i, raw := range raws {
-		e, _ := ParseV2(raw)
-		if e.Index != uint64(len(l.raws)) {
-			return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, len(l.raws))
+	for k := range blocks {
+		c := <-out[k]
+		for j, e := range c.ents[:c.n] {
+			if e.Index != uint64(len(l.raws)) {
+				return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, len(l.raws))
+			}
+			if err := l.take(e, c.hashes[j]); err != nil {
+				return err
+			}
 		}
-		if err := l.take(e, hashes[i]); err != nil {
-			return err
+		if c.err != nil {
+			return c.err
 		}
+		free <- c
 	}
 	if len(raws) > 0 {
 		l.publish(l.st.snapshot(l.methods))
