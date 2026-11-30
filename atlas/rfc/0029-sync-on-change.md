@@ -132,6 +132,12 @@ Run on 2026-11-30 on a clean export of the branch:
   linked worktree and a bare repository resolve to the directory that holds their refs.
 - `go vet` and `gofmt`: clean.
 
+- On the demo, 2026-11-30: a push of a branch to inorbithr/ahto at 19:37:56Z was delivered
+  with 202. The gateway queued a sync with trigger `webhook`, which published at 19:38:05Z.
+  The lake's manifest changed, and the site's release job (a systemd path unit on that file)
+  ran at 19:38:06Z. A second delivery for the same push, the `create` event, ended
+  `unchanged`.
+
 ## Not built
 
 - A secret per repository, and GitHub App installation events (the app could add a
