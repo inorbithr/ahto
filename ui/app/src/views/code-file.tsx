@@ -42,7 +42,7 @@ import {
   type GetFileResponse,
 } from "../source.ts";
 import { langTone, languageOf, outlineOf } from "../workbench-data.ts";
-import { linesText, useCodeReload, useSourceLoad } from "./code.tsx";
+import { linesText, useSourceLoad } from "./code.tsx";
 import { bandOf, rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
 
 /** Above this the text is not fetched whole: it is read a window at a time. */
@@ -140,7 +140,6 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
     },
     `${repo}\u0000${at}\u0000${path}\u0000${vs ?? ""}`,
   );
-  useCodeReload(repo);
   const { d = null, s = null } = load.data ?? {};
   const md = /\.(md|markdown|mdown)$/i.test(path);
   const [rendered, setRendered] = useState(true);

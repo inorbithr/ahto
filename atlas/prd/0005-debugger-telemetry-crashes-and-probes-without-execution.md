@@ -148,3 +148,17 @@ Chunk 1 is done when all of these hold:
     - A gateway that does not answer (health patched to 502): the "down" chip shows, the button's label says "gateway down", and the panel says "Gateway down" and lists it under what waits on you. No sideways scroll at 390 px.
     - Identity on (127.0.0.1:8090), signed in with a one-time code: the button reads "Menu for" the person; the person's row opens the account view with sessions, add a passkey and sign out, in light and dark and at 390 px.
     - `npx tsc` clean; `npm test` 379 of 379.
+  - **Changed the same day:** Reload is gone, the bell is back beside the menu, and the menu is shorter.
+    - **Asked:** remove Reload everywhere, put the notifications bell in its place, take "Waiting on you" out of the menu, and stop the gateway row from taking room with "It answers on /api.".
+    - **Found:** Reload had little left to do. The lake reads itself again when it moves (`useLakeMoved` calls `refreshSource`), and the Debugger's targets, traces, logs and crashes are read again every 15 seconds (`EVERY` in `views/debugger.tsx`). It was wired through `useReload`, `useCodeReload` and an `ActionsSlot` context into eleven calls on seven pages.
+    - **Built:**
+      - Reload is removed: the button and `useReload` (`pages.tsx`), `useCodeReload` (`views/code.tsx`), the `ActionsSlot` context and its providers (`app.tsx`), each page's call (home, lake, code, file, history, functions, the Debugger) and the unused `headerButton` style (`parts.tsx`).
+      - `NotifyBell` (`notifications.tsx`) is back at the top right, left of the menu: a bell with an amber count, and a "Waiting on you" panel that lists `NeedsList`. Escape closes it and gives the focus back; a press outside or a page change closes it. A gateway that does not answer is one of the needs, so the bell counts it.
+      - The menu holds no "Waiting on you" and no count. Its gateway section is one row: the dot, "Gateway up" (or down, or checking), and at the right "Lake updated HH:MM" when the lake has moved. Only a gateway that is down adds its error underneath. The "down" chip beside the button is gone: the menu's red dot, its label and the bell's count say it.
+    - **Verified (2026-11-30):** headless Chrome against the running gateways, no console errors.
+      - Identity off, private gateway, light and dark, 1440 and 390 px: no Reload in the header; the bell opens "Waiting on you", stays inside the window, and Escape closes it and focuses the bell; the menu reads "Gateway up · Sign-in is off · Docs · Help" with no "Waiting" and no "/api". The menu's earlier checks (sign-in view and Back, Escape, a press outside, Docs, Help) still pass.
+      - No Reload on the lake, code, functions and the Debugger pages; each has the bell and the menu.
+      - A public gateway: the menu reads "Gateway up · Docs · Help".
+      - The gateway not answering: the menu's label says "gateway down" and its panel "Gateway down" with the error; the bell reads "1 waiting on you" and lists "The gateway is not answering"; no chip; no sideways scroll at 390 px.
+      - Identity on, signed in with a one-time code: "Menu for" the person, and the account view, in light and dark and at 390 px.
+      - `npx tsc` clean; `npm test` 379 of 379; `vite build` with no repository, `pages.dev` or personal address in `dist`.

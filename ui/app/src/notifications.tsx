@@ -1,10 +1,13 @@
-// What waits on the person, for the top bar's menu (top-menu.tsx). The shape (one provider at the root,
-// `count(page)` for rail badges, an amber count on the trigger and a panel that closes on a click away,
-// Escape or a page change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
+// What waits on the person: the bell at the top bar's right end, beside the menu (top-menu.tsx). The shape
+// (one provider at the root, `count(page)` for rail badges, an amber count on the bell and a panel that
+// closes on a click away, Escape or a page change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
 // crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is eye's
 // (ui/app/src/needs-you.tsx), so the same list feeds the menu and the NeedsYou strip (needs-you.tsx).
-import { createContext, type ReactNode, useContext } from "react";
+import { cn } from "@inorbithr/ui/frame/cn";
+import { Bell } from "lucide-react";
+import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { allowedBy, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
+import { EYEBROW, useDismiss } from "./parts.tsx";
 
 /** A step a person takes: a link, or a handler. */
 export type Act = { label: string; href?: string; onClick?: () => void };
@@ -84,8 +87,61 @@ export function ReadOnly({ off, children }: { off: boolean; children: ReactNode 
   );
 }
 
-/** Everything that waits on the person, each with its action: the "Waiting on you" part of the top bar's
- *  menu (top-menu.tsx). `onAct` runs after a link in a row is followed, so the menu closes with it. */
+/** The bell: an amber count of what waits on the person, and the list in a panel under it. A gateway that
+ *  does not answer is one of the needs, so it is counted here. */
+export function NotifyBell() {
+  const { needs } = useNotifications();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const box = useDismiss(open, close);
+  const n = needs.length;
+  return (
+    <div ref={box} className="relative">
+      <button
+        ref={button}
+        type="button"
+        aria-label={n ? `Notifications, ${n} waiting on you` : "Notifications"}
+        title={n ? `${n} waiting on you` : "Nothing waits on you"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "focus-visible:ring-ring/50 relative grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
+          open ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <Bell />
+        {n ? (
+          <span
+            aria-hidden
+            className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black"
+          >
+            {n}
+          </span>
+        ) : null}
+      </button>
+      {open ? (
+        <div
+          role="dialog"
+          aria-label="Waiting on you"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            close();
+            button.current?.focus();
+          }}
+          className="bg-background z-50 max-h-[70vh] overflow-y-auto rounded-xl border shadow-lg max-sm:fixed max-sm:inset-x-4 max-sm:top-14 sm:absolute sm:top-full sm:right-0 sm:mt-2 sm:w-[24rem]"
+        >
+          <p className={cn(EYEBROW, "px-4 pt-3 pb-1")}>Waiting on you{n ? ` · ${n}` : ""}</p>
+          <NeedsList needs={needs} onAct={close} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Everything that waits on the person, each with its action: the bell's panel. `onAct` runs after a link in a row is followed, so the menu closes with it. */
 export function NeedsList({ needs, onAct }: { needs: Need[]; onAct?: () => void }) {
   if (!needs.length) return <p className="text-muted-foreground px-4 pb-3 text-[13px]">Nothing waits on you.</p>;
   return (

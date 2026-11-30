@@ -14,7 +14,7 @@ import { entriesAt, usePlay } from "../playback.ts";
 import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
-import { useNow, useReload } from "../pages.tsx";
+import { useNow } from "../pages.tsx";
 import { Avatar, Card, EYEBROW, Note, outlineButton, PersonName, Pill } from "../parts.tsx";
 import {
   commitOf,
@@ -24,7 +24,6 @@ import {
   getTree,
   listRepositories,
   readmeOf,
-  refreshSource,
   sortEntries,
   sourceGeneration,
   subscribeSource,
@@ -84,14 +83,11 @@ export function CodePage({ rest, query = "" }: { rest: string; query?: string })
 }
 
 /** useLoad for a read that resolves a ref or lists the repositories: it reads again after every
- *  `refreshSource` (Reload, or the lake moved). Kept answers make the second read of an immutable part free. */
+ *  `refreshSource` (the lake moved). Kept answers make the second read of an immutable part free. */
 export function useSourceLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
   const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
   return useLoad(load, `${key}\u0000${gen}`);
 }
-
-/** Reload on a code page: forget the refs (of `repo`, or all) and the repositories, then read again. */
-export const useCodeReload = (repo?: string) => useReload(() => refreshSource(repo), "Ask the lake again: a branch may have moved; a commit never changes");
 
 /** How long "updated" shows after the lake moved. */
 const UPDATED_MS = 6000;
@@ -239,7 +235,6 @@ function FolderView({ repo, rev, path }: { repo: string; rev: string; path: stri
     },
     `${repo}\u0000${at}\u0000${path}`,
   );
-  useCodeReload(repo);
   const d = load.data;
   const base = useMemo(() => (d ? sortEntries(d.tree.entries) : []), [d]);
   // While the time bar's Play runs the listing is the frame's (the address stays put); the README stays the one
