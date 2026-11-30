@@ -8,7 +8,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowRight, GitBranch, ShieldAlert, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import { withQuery } from "../code-route.ts";
-import { Note, Panel } from "../parts.tsx";
+import { Note, Panel, useHashQuery } from "../parts.tsx";
 import {
   advisoryDots,
   ageBands,
@@ -35,7 +35,7 @@ import {
 } from "../security-data.ts";
 import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
-import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useHashQuery, useSources } from "./security-advisories.tsx";
+import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
 import {
   Columns,
   GradeMark,

@@ -6,12 +6,12 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, X } from "lucide-react";
 import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
-import { sqlHref } from "./code-route.ts";
+import { sqlHref, withQuery } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
-import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
  *  inspector (views/workbench.tsx); a page whose actions live in the inspector shows it inline below that. */
@@ -596,6 +596,60 @@ export function PersonName({ name, profile, className, at, commits, first, last,
         </div>
       ) : null}
     </span>
+  );
+}
+
+/** Fired after `useHashQuery().set` rewrites the address in place (replaceState fires no hashchange). */
+const QUERY_EVENT = "ahto:query";
+
+/** The page's query (`?tab=…&q=…&id=…`) and a way to change it. `push` adds a history entry (a tab, an opened
+ *  advisory); without it a filter rewrites the address in place, so Back leaves the page rather than undoing
+ *  each keystroke. */
+export function useHashQuery() {
+  const [hash, setHash] = useState(() => location.hash);
+  useEffect(() => {
+    const on = () => setHash(location.hash);
+    addEventListener("hashchange", on);
+    addEventListener(QUERY_EVENT, on);
+    return () => {
+      removeEventListener("hashchange", on);
+      removeEventListener(QUERY_EVENT, on);
+    };
+  }, []);
+  const set = useCallback((patch: Record<string, string | null>, push = false) => {
+    const next = withQuery(location.hash, patch);
+    if (next === location.hash) return;
+    if (push) location.hash = next;
+    else {
+      history.replaceState(history.state, "", next);
+      dispatchEvent(new Event(QUERY_EVENT));
+    }
+  }, []);
+  const params = useMemo(() => new URLSearchParams(hash.split("?")[1] ?? ""), [hash]);
+  return { hash, params, set };
+}
+
+/** One tab of a tab bar: the current one is underlined. */
+export const tabClass = (on: boolean) =>
+  cn(
+    "-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap transition-colors",
+    on ? "border-foreground text-foreground font-medium" : "text-muted-foreground hover:text-foreground border-transparent",
+  );
+
+export type TabLink = { key: string; href: string; text: ReactNode; icon?: ReactNode; count?: number };
+
+/** A row of tabs that are links, so the tab is in the address: Back, a reload and a shared link keep it. */
+export function TabNav({ label, tabs, current, className }: { label: string; tabs: TabLink[]; current: string; className?: string }) {
+  return (
+    <nav aria-label={label} className={cn("flex shrink-0 items-end gap-1 overflow-x-auto border-b", className)}>
+      {tabs.map((t) => (
+        <a key={t.key} href={t.href} aria-current={t.key === current ? "page" : undefined} className={tabClass(t.key === current)}>
+          {t.icon}
+          {t.text}
+          {t.count !== undefined ? <span className="text-muted-foreground font-mono text-[11.5px] font-normal tabular-nums">{num(t.count)}</span> : null}
+        </a>
+      ))}
+    </nav>
   );
 }
 

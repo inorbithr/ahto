@@ -34,6 +34,7 @@ import {
   PICKED,
   PersonName,
   type PersonFacts,
+  tabClass,
   useHoverPanel,
 } from "../parts.tsx";
 import {
@@ -452,11 +453,9 @@ function Overview({ here }: { here: At }) {
           <button
             key={t}
             type="button"
+            aria-pressed={t === tab}
             onClick={() => setTab(t)}
-            className={cn(
-              "-mb-px border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap",
-              t === tab ? "border-foreground text-foreground font-medium" : "text-muted-foreground hover:text-foreground border-transparent",
-            )}
+            className={tabClass(t === tab)}
           >
             {t}
           </button>

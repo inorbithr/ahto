@@ -19,6 +19,8 @@ import {
   FileMinus,
   FilePen,
   FilePlus,
+  Files,
+  FileText,
   FolderTree,
   GitCommitHorizontal,
   GitPullRequest,
@@ -28,14 +30,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLoad } from "../api.ts";
-import { formatCode, isCommitId } from "../code-route.ts";
+import { formatCode, isCommitId, withQuery } from "../code-route.ts";
 import { EMAIL_HIDDEN, linkRefs, parseCommitMessage, pullRequestUrl, reviewedOn } from "../commit-message.ts";
 import { Markdown } from "../markdown.tsx";
 import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen/ahto/source/v1/source_pb.ts";
 import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, useMedia, WIDE } from "../parts.tsx";
+import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
 import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
@@ -198,9 +200,10 @@ const REVIEW_STATE: Record<string, { text: string; tone: "live" | "bad" | "muted
 };
 const VERDICT_TONE = { good: "live", bad: "bad", muted: "muted" } as const;
 
-/** One commit as a forge shows a change: its title and people, the message with its references linked, the
- *  review that landed it (its reviewers, votes and conversation), the details, and every changed file's diff
- *  with the review's inline comments under their lines. */
+/** One commit as a forge shows a change: its title and people, then two tabs. Overview has the message with
+ *  its references linked, the review that landed it (its reviewers, votes and conversation) and the details;
+ *  Files changed (`?tab=files`) has every changed file's diff with the review's inline comments under their
+ *  lines. Both stay mounted, so a tab switch keeps the diffs that were read and the files opened or closed. */
 export function CommitView({ repo, id }: { repo: string; id: string }) {
   const now = useNow();
   // A full id is the commit itself; anything else (a branch, a tag) is resolved like a ref.
@@ -240,7 +243,9 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
   ]);
   const reviewUrl = review?.url || gerrit || pr?.url || null;
   const reviewLabel = review ? reviewName(review) : gerrit ? "Code review" : pr ? `Pull request #${pr.n}` : "";
-  const files = useRef<HTMLElement>(null);
+  const { hash, params } = useHashQuery();
+  const tab = params.get("tab") === "files" ? "files" : "overview";
+  const filesHref = withQuery(hash, { tab: "files" });
   return (
     <div className="flex flex-col gap-4">
       <PageHead
@@ -280,7 +285,15 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
       ) : (
         <>
           <Byline repo={repo} c={c} now={now} review={review} />
-          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <TabNav
+            label="Commit"
+            current={tab}
+            tabs={[
+              { key: "overview", href: withQuery(hash, { tab: null }), text: "Overview", icon: <FileText className="size-3.5" aria-hidden /> },
+              { key: "files", href: filesHref, text: "Files changed", icon: <Files className="size-3.5" aria-hidden />, count: c.changes.length },
+            ]}
+          />
+          <div className={cn("grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]", tab !== "overview" && "hidden")}>
             <div className="flex min-w-0 flex-col gap-4">
               {body ? (
                 <Card title={pr ? `Pull request #${pr.n}` : "Message"} description={pr ? "The description, as GitHub wrote it into the merge" : undefined}>
@@ -288,7 +301,7 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
                 </Card>
               ) : null}
               {review ? (
-                <Conversation review={review} now={now} toFiles={() => files.current?.scrollIntoView({ block: "start", behavior: "smooth" })} />
+                <Conversation review={review} now={now} filesHref={filesHref} />
               ) : rv.loading ? (
                 <Card>
                   <Note>Asking the lake for the review…</Note>
@@ -361,7 +374,7 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
               </Card>
             </div>
           </div>
-          <section ref={files} className="scroll-mt-4">
+          <section className={cn(tab !== "files" && "hidden")}>
             <FilesChanged repo={repo} commit={c.commit} parent={c.parents[0]} changes={c.changes} comments={review?.comments ?? []} now={now} />
           </section>
         </>
@@ -415,7 +428,7 @@ function Byline({ repo, c, now, review }: { repo: string; c: GetCommitResponse; 
 
 /** The review's conversation, oldest first, as the forge's page has it: an upload or a bare vote is one line,
  *  a message with words is a card with its Markdown. */
-function Conversation({ review, now, toFiles }: { review: Review; now: number; toFiles: () => void }) {
+function Conversation({ review, now, filesHref }: { review: Review; now: number; filesHref: string }) {
   const entries = useMemo(() => review.messages.map(readMessage), [review]);
   const nComments = review.comments.length;
   return (
@@ -439,9 +452,9 @@ function Conversation({ review, now, toFiles }: { review: Review; now: number; t
       {nComments ? (
         <p className="mb-3 text-[13px]">
           {nComments.toLocaleString("en")} inline {nComments === 1 ? "comment" : "comments"} on the code,{" "}
-          <button type="button" className={`text-primary ${link}`} onClick={toFiles}>
-            shown under their lines in the files below
-          </button>
+          <a href={filesHref} className={`text-primary ${link}`}>
+            shown under their lines in Files changed
+          </a>
           .
         </p>
       ) : null}

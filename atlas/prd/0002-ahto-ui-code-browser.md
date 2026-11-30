@@ -3730,6 +3730,46 @@ new `test/file-windows.test.ts`):
 - **`#L50000-L50004`** in opGen.go opens there with the lines selected, reads two windows, and Blame lines
   up with the rows. `fmt/print.go` draws all 1,212 rows. No console errors.
 
+### Chunk 79: the commit page has tabs, Overview and Files changed (2026-11-30)
+
+**Asked:** the owner (2026-11-30) found the commit page hard to work with because the code sits below the
+message, the conversation, the reviewers and the details, and asked for tabs.
+
+**Found:** `CommitView` (`views/code-history.tsx`) drew the files under everything else, reached only by
+scrolling or by the "files below" link in the conversation. Security already had link tabs (`?tab=`), but
+its tab bar and its `useHashQuery` hook lived in the Security views, and Lenses drew its own copy of the
+same tab style.
+
+**Decided:**
+- Two tabs under the byline: **Overview** (the message, conversation and squashed commits beside the
+  reviewers and details; the default) and **Files changed** with the file count (`?tab=files`).
+- A tab is an address, so a link, Back and a reload keep it. The commit view keys on the address without its
+  query, so a tab switch does not remount it.
+- Both panels stay mounted and the hidden one gets `hidden`: open or closed files, Unified or Split and the
+  diffs already read survive a switch. A hidden diff is not near the screen, so it is read only once shown.
+- The tab bar is not sticky, because each file's header is.
+
+**Built:**
+- `parts.tsx`: one `useHashQuery` (moved from `security-advisories.tsx`, so the commit page does not load the
+  Security chunk), one `tabClass` and one `TabNav` of link tabs with an icon and a count.
+- `security.tsx` draws its six tabs with `TabNav`; `security-overview.tsx` and `security-findings.tsx`
+  import `useHashQuery` from `parts.tsx`; `lenses.tsx` styles its tab buttons with `tabClass`.
+- `code-history.tsx`: the two tabs; the conversation's link now opens Files changed.
+
+**Proven** (2026-11-30, built UI on `vite preview` :8095 against the local gateway, headless Chrome, commit
+`cef3f67` of this repository, 5 files):
+- **Checks.** `npx tsc` is clean, `node --test` passes 357 of 357, `mise run lint` has 0 issues.
+- **Tabs.** At 1440×900 light and dark and at 390 px: Overview is current on open with the message shown and
+  the files hidden; a click on Files changed sets `?tab=files`, shows the diffs and hides the message;
+  Back, Forward and a click on Overview each land on the right tab. No horizontal scroll at 390 px.
+- **Deep link.** `…/commit/cef3f67…?tab=files` opens on Files changed.
+- **Security.** Its six tabs draw with their counts (Findings 1, Dependencies 339, Sources 8), and a click on
+  Findings sets `?tab=findings`. No console errors.
+- Not exercised: the conversation's link, as this commit's review has no inline comments.
+
+**Duplicates found, not changed here:** `city.tsx` has its own `Seg` beside the one in `parts.tsx`, and the
+Lenses tabs are button state rather than an address.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4320,3 +4360,4 @@ move into Settings.
 - 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
 - 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).
 - 2026-11-30, chunk 78: large files open and scroll a window of 2,000 lines at a time; opGen.go (4.5 MB, a download before) opens in 0.96 s and a jump to line 120,000 fills in 0.65 s, only the rows near the screen are drawn (Study 0027).
+- 2026-11-30, chunk 79: the commit page has two tabs, Overview and Files changed (`?tab=files`), so the diff is one click away; Security and the commit page share one tab bar.
