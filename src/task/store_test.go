@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/inorbithr/ahto/src/internal/ulid"
 	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
@@ -154,7 +155,7 @@ func TestGuards(t *testing.T) {
 	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "x", State: taskv1.State_STATE_DONE}); guardOf(err) != ruleState {
 		t.Fatalf("add done: %v", err)
 	}
-	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "x", ParentId: newID(time.Now())}); guardOf(err) != ruleMissing {
+	if _, err := st.AddTask(ctx, &taskv1.AddTaskRequest{Title: "x", ParentId: ulid.New(time.Now())}); guardOf(err) != ruleMissing {
 		t.Fatalf("add under a missing parent: %v", err)
 	}
 	if forceable[ruleMoveCycle] || forceable[ruleDependencyCycle] {
@@ -275,7 +276,7 @@ func (l *fakeLog) op(t testing.TB, task, kind string, b *body) {
 }
 
 func (l *fakeLog) create(t testing.TB, parent, rank, title string, hours float64, due string) string {
-	id := newID(time.UnixMilli(l.ms))
+	id := ulid.New(time.UnixMilli(l.ms))
 	l.op(t, id, "create", &body{ParentID: &parent, Rank: rank, State: "ready", Title: &title, Hours: &hours, DueOn: &due})
 	return id
 }

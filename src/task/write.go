@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/ulid"
 	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
@@ -44,7 +45,7 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 				return refusal(ruleMissing, "there is no parent task "+parent, parent)
 			}
 		}
-		id := newID(time.Now())
+		id := ulid.New(time.Now())
 		rank, err := w.place(parent, id, req.GetBeforeId(), req.GetAfterId())
 		if err != nil {
 			return err

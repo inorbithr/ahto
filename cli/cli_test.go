@@ -293,9 +293,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                      no migrations", "local    duckdb   00001_schema_info.sql  pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql", "local (duckdb): applied 00003_debug.sql", "local (duckdb): applied 00004_runs.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql  applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 3"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 4"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00004_runs.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00003_debug.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00002_tasks.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00001_schema_info.sql"}},
