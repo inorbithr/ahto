@@ -372,6 +372,7 @@ not built.
   (chunk 1), so the UI can call it like the other services once its client is generated.
 - `--label`, `--accept` and `--evidence` on `ahto task` split a value at every comma, because
   urfave/cli v3 `StringSliceFlag` splits by default. `--accept "a, b"` stores two criteria.
+  Fixed the same day; see "The comma fix" below.
 
 ### Decided
 
@@ -407,8 +408,26 @@ not built.
   checked for private paths, names, emails and hosts before use.
 - The guards run in the page with the rules of the Guards table. Each move prints the
   `ahto task state` line that makes it on a node, with a copy button. The page writes to no node.
-- The comma split is logged as a task in the same store; the fix is `DisableSliceFlagSeparator`
-  on the root command with a test.
+- The comma split was logged as a task in the same store and fixed in its own PR; see "The
+  comma fix" below.
+
+### The comma fix (built 2026-11-30)
+
+- **Found.** urfave/cli v3.14.0 reads `DisableSliceFlagSeparator` from the command that owns
+  the flag (`setMultiValueParsingConfig`, command.go). Setting it on the root alone changes
+  nothing: the test still stored `--label web,api` as two labels.
+- **Decided.** Every command keeps commas. `cli.New` walks the whole command tree once
+  (`keepCommas`) and sets the flag on each command, so a command added later is covered too.
+  A slice flag takes one value per use, and each one says "repeat for more". `--state` on
+  `ahto task list` still takes `doing,review`: a state name holds no comma, so `parseStates`
+  splits it itself. Nothing in the repository passed a comma list to another slice flag
+  (`--config`, `--branch`, `--tag`, `--ref`, `--commit`, `--repo`, `--kind`, `--role`, `--to`).
+- **Built.** `cli/cli.go` (`keepCommas`), `cli/task.go` (`parseStates`).
+  `TestTaskCommandKeepsCommas` in `cli/task_test.go` adds a task with `--label web,api
+  --label p1` and `--accept "builds, and tests pass"`, closes it with `--evidence "CI green,
+  run 7"`, reads it back as JSON, filters with `--state "ready, done"` and `--state
+  backlog,doing`, and walks `New` to check every command. It failed before the fix with
+  labels `["web" "api" "p1"]`.
 
 ### Not done in this pass
 
