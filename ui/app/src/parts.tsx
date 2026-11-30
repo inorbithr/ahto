@@ -135,6 +135,10 @@ export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[
 export const headerButton =
   "hover:bg-accent hover:text-foreground text-muted-foreground flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] [&>svg]:size-3.5";
 
+/** A row in a dropdown menu (the repository menu, the top bar's menu): an icon, then its words. */
+export const MENU_ITEM =
+  "hover:bg-accent focus-visible:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] outline-none [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0";
+
 /** An outlined small button, the look of the Mac's Button variant="outline" size="sm". */
 export const outlineButton =
   "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";

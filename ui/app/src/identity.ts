@@ -176,6 +176,11 @@ export function identityState(got: SessionAnswer | null, err: unknown): IdState 
   return { kind: "in", session: got.session, person: got.person ?? { id: got.session.person_id, display_name: "", owner: false, grants: [], state: "", created_at: null } };
 }
 
+/** Whether the top bar shows "sign-in is off" on a gateway without identity: only on a private one. A public
+ *  gateway never has sign-in, so it says nothing; an unknown answer (GetInfo not back yet) says nothing too. */
+export const showSignInOff = (state: IdState["kind"] | null, info: { public?: boolean } | null | undefined) =>
+  state === "off" && !!info && info.public !== true;
+
 /** A person's name: the display name, else their id. */
 export const personName = (p: Pick<Person, "id" | "display_name"> | null | undefined) => p?.display_name?.trim() || p?.id || "";
 

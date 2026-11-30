@@ -1,6 +1,7 @@
 // The frame's actions slot and a ticking clock. Copied from eye (ui/app/src/pages.tsx, 2026-11-23);
 // the rest of that file is eye's own pages and was left out. `useReload` is ahto's: the one Reload
 // button for every page (Home, Services and the code pages had their own until 2026-11-23).
+import { cn } from "@inorbithr/ui/frame/cn";
 import { RefreshCw } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { headerButton } from "./parts.tsx";
@@ -35,10 +36,10 @@ export function useReload(reload: () => void, title = "Read again") {
   const again = useRef(reload);
   again.current = reload;
   useActions(
-    <button type="button" className={headerButton} onClick={() => again.current()} title={title}>
+    <button type="button" className={cn(headerButton, "size-8 justify-center px-0 [&>svg]:size-4")} onClick={() => again.current()} title={title}>
       <RefreshCw />
-      {/* On a phone the icon alone, so the top bar fits 390 px; a screen reader still hears the word. */}
-      <span className="max-sm:sr-only">Reload</span>
+      {/* The icon alone, beside the top bar's menu; a screen reader still hears the word. */}
+      <span className="sr-only">Reload</span>
     </button>,
     [title],
   );

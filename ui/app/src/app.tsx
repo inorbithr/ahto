@@ -7,17 +7,15 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { BookOpen, Bug, Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
+import { Bug, Building2, Database, FolderGit2, History, House, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
-import { GatewayStatus, NotifyBell, useNotifications } from "./notifications.tsx";
-import { SessionChip } from "./views/signin.tsx";
+import { useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
-import { go } from "./nav.ts";
-import { LakeLive } from "./views/code.tsx";
+import { TopMenu } from "./top-menu.tsx";
 import { LakeShell, LensAtLake, useRepos } from "./views/lake.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { DebuggerPage } from "./views/debugger.tsx";
@@ -98,7 +96,6 @@ const MOVED: Record<string, string> = {
   wide: "#/home",
   full: "#/home",
 };
-const ABOUT = "#/settings?pane=about";
 
 /** Developer mode's switch, top right where Simple mode's pill sits, so the way back is always in the same place. */
 const DevSwitch = ({ on }: { on: boolean }) => (
@@ -181,57 +178,17 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
   const bodyKey = inDocs ? "docs" : page;
 
-  // Help is Settings › About and system (2026-11-24). The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
-  // had lost them; eye's Frame actions carried only the page's actions and the switch).
+  // The gateway's state, the lake's "updated", what waits on you, the account, Docs and Help sit in one menu
+  // at the top right, in both modes (2026-11-30: one by one they were too many to read). Help is Settings ›
+  // About and system.
   const helpHere = page === "settings" && params.get("pane") === "about";
-  const help = (
-    <a
-      href={ABOUT}
-      aria-label="Help"
-      title="Help"
-      aria-current={helpHere ? "page" : undefined}
-      className={cn(
-        "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-        helpHere ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      <LifeBuoy />
-    </a>
-  );
-  // The docs (atlas/prd/0003) live at /docs, outside the hash routes; a plain click opens them without a reload.
-  const docs = (
-    <a
-      href="/docs"
-      aria-label="Docs"
-      title="Docs: guides, reference and the API explorer"
-      aria-current={inDocs ? "page" : undefined}
-      onClick={(e) => {
-        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        e.preventDefault();
-        go("/docs");
-      }}
-      className={cn(
-        "focus-visible:ring-ring/50 relative grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-        inDocs
-          ? "bg-muted text-foreground [&>svg]:text-[var(--brand-amber)]"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-      )}
-    >
-      <BookOpen />
-    </a>
-  );
-  const status = <GatewayStatus />;
+  const menu = <TopMenu inDocs={inDocs} helpHere={helpHere} />;
 
   // The controls at the end of the top bar, the same at a repository and at the lake.
   const end = (
     <>
       {actions}
-      <LakeLive />
-      {status}
-      <NotifyBell />
-      <SessionChip />
-      {docs}
-      {help}
+      {menu}
       {SIMPLE_MODE ? <DevSwitch on /> : null}
     </>
   );
@@ -313,12 +270,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
             </div>
             <div className="ml-auto flex items-center gap-1.5 justify-self-end sm:gap-2">
               {actions}
-              <LakeLive />
-              {status}
-              <NotifyBell />
-              <SessionChip />
-              {docs}
-              {help}
+              {menu}
               <DevPill />
             </div>
             <span

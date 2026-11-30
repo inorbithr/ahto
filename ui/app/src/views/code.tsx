@@ -3,7 +3,7 @@
 // 2026-11-23 from the shell's pieces (PageHead, Card, Pill, Note, Facts) and eye's Markdown and highlighter.
 //
 // The API has no list of refs, so the ref is typed (HEAD, a branch, a tag or a full commit id) and
-// Resolve says whether it exists. Reload, and a new snapshot from WatchSnapshots (`LakeLive`), forget the
+// Resolve says whether it exists. Reload, and a new snapshot from WatchSnapshots (`useLakeMoved`), forget the
 // resolved refs and the repositories; a folder or a file at a commit never changes, so it is not asked
 // again. History and a commit (views/code-history.tsx) are loaded on first visit, to keep the main chunk small.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
@@ -96,10 +96,10 @@ export const useCodeReload = (repo?: string) => useReload(() => refreshSource(re
 /** How long "updated" shows after the lake moved. */
 const UPDATED_MS = 6000;
 
-/** Follows WatchSnapshots while mounted (the app's top bar): when the lake moves, the mutable lookups
- *  are read again (`followLake`) and a small "updated" shows for a few seconds. A dropped stream is
- *  opened again with backoff. */
-export function LakeLive() {
+/** Follows WatchSnapshots while mounted (the top bar's menu, top-menu.tsx): when the lake moves, the
+ *  mutable lookups are read again (`followLake`). Gives the last move for a few seconds, then null, so
+ *  the menu can say "updated". A dropped stream is opened again with backoff. */
+export function useLakeMoved(): { at: number; seq: bigint } | null {
   const [moved, setMoved] = useState<{ at: number; seq: bigint } | null>(null);
   useEffect(() => followLake((w) => setMoved({ at: Date.now(), seq: w.manifestSeq })), []);
   useEffect(() => {
@@ -107,19 +107,7 @@ export function LakeLive() {
     const t = setTimeout(() => setMoved(null), UPDATED_MS);
     return () => clearTimeout(t);
   }, [moved]);
-  return (
-    <span role="status" aria-live="polite" className="contents">
-      {moved ? (
-        <span
-          title={`The lake published manifest ${moved.seq} at ${new Date(moved.at).toLocaleTimeString()}; branches and the repositories were read again`}
-          className="text-muted-foreground flex h-7 items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--brand-amber)_40%,transparent)] px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase motion-safe:animate-in motion-safe:fade-in"
-        >
-          <span className="size-1.5 rounded-full bg-[var(--brand-amber)]" />
-          <span className="max-sm:sr-only">updated</span>
-        </span>
-      ) : null}
-    </span>
-  );
+  return moved;
 }
 
 const link = "hover:underline underline-offset-2";
