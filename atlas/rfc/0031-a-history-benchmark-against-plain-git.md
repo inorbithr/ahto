@@ -143,10 +143,43 @@ Smoke run, 2026-11-30: 5 tasks (one per family), 1 seed per arm, all arms sandbo
 | files_git_ahto | 1.000 | 2.0 | 0.4 | 9 | 0.046 |
 | ahto_only | 1.000 | 3.0 | 0.2 | 12 | 0.057 |
 
-No infrastructure errors, and every clone was unchanged after its run. The smoke run checks the harness and says nothing about the difference between arms. The full run will fill in that difference.
+No infrastructure errors, and every clone was unchanged after its run. The smoke run checks the harness and says nothing about the difference between arms.
+
+Full run, 2026-11-30 (21:33 to 22:14 UTC): 60 tasks, 5 seeds per arm, 900 runs, model Sonnet, 4 in parallel. ahto was a local development build (it reports version `dev`). No infrastructure errors, and all five clones were unchanged at the end. The grader had one bug: line ownership on a renamed file did not accept the top author's name (ownership-example-02 failed in all 15 runs with the right answer). The numbers below are regraded with the fix, which changed those 15 runs and no others.
+
+| Arm | pass@1 | pass^5 | Calls | Tool errors | Seconds | $/run | $ total |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| files_git | 0.997 | 0.983 | 2.1 | 0.3 | 10 | 0.023 | 7.04 |
+| files_git_ahto | 0.993 | 0.967 | 2.1 | 0.4 | 10 | 0.032 | 9.58 |
+| ahto_only | 0.943 | 0.883 | 3.2 | 0.7 | 12 | 0.060 | 18.06 |
+
+pass@1 by family:
+
+| Family | files_git | files_git_ahto | ahto_only |
+| --- | --- | --- | --- |
+| ownership | 0.983 | 1.000 | 1.000 |
+| blast_radius | 1.000 | 0.967 | 0.900 |
+| regression | 1.000 | 1.000 | 0.900 |
+| security_fix | 1.000 | 1.000 | 1.000 |
+| hot_spot | 1.000 | 1.000 | 0.917 |
+
+Paired difference in pass@1, 95 % bootstrap interval over the 60 tasks:
+
+- files_git minus files_git_ahto: +0.003 [-0.007, +0.013]. A tie.
+- files_git minus ahto_only: +0.053 [+0.010, +0.110]. Plain git is better.
+- files_git_ahto minus ahto_only: +0.050 [+0.010, +0.103].
+
+What it says. On these questions an agent with plain git already answers almost every one. Adding ahto to git changes nothing measurable and costs about 40 % more per run. ahto alone answers fewer and costs about 2.6 times as much. ahto has no measured win on this set. Its misses alone are the next fixes:
+
+- blast_radius-go-04 (5 of 5) and blast_radius-goesl-02 (1 of 5): the files that change with a file.
+- hot_spot-go-04 (5 of 5): the most changed file in a window.
+- regression-go-01 (2), regression-go-04 (1), regression-peerd-01 (2), regression-solgo-02 (1): the commit that added a line.
+
+Index time for the ahto arms was not measured in this run. The repositories were already indexed.
 
 ## Status log
 
 - 2026-11-30: opened with `iohr atlas new`.
 - 2026-11-30: accepted. Built `bench history` (PRD 0008, ADR 0021). The plain git arms moved from a shell allow-list to Claude Code's sandbox after the first smoke run.
 - 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.
+- 2026-11-30: full run done, results above. Plain git ties git with ahto and beats ahto alone.

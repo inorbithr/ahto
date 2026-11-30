@@ -44,3 +44,4 @@ Claims on the site, in a pitch or in a release note need a number behind them. W
 
 - 2026-11-30: opened with `iohr atlas new`.
 - 2026-11-30: accepted. Built as `bench history` (RFC 0031, ADR 0021). The smoke run passed. The full run is under way.
+- 2026-11-30: the full run finished with no infrastructure errors and the clones unchanged. Results are in RFC 0031: no measured win for ahto. The losing families (blast radius, hot spot, regression for ahto alone) are the next fixes.
