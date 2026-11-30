@@ -121,3 +121,17 @@ Chunk 1 is done when all of these hold:
     - `ErrorCard` in `parts.tsx` shows the title and what to do, folds the raw text under Details with a copy button, and has one action (Try again). The page error boundary now uses the same card, so a failure looks the same everywhere in ahto.
   - **Verified (2026-11-30):** headless Chrome against a gateway with the store lock held by another process. The card shows the plain title, no path outside Details, and Details folded. Try again sends a new request. The traces, logs and crashes tabs show the same card. Shots in light, dark and at phone width, with Details open and closed: no console errors, no sideways scroll. `npx tsc` clean, `npm test` 378 of 378 (`readFailure` in `test/debug.test.ts`).
   - **Open:** the gateway opens the store once, at start. After the other process lets go, this gateway needs a restart. A retry on open is the ahto session's.
+- 2026-11-30: the store opens again on the next call, and the card says so.
+  - **Found:** the backend now tries to open a store that did not open on the next call, at most once a second (#97, commit a449070, ADR 0017). Its errors changed wording: "the debug store is not open, the next call tries again: …", and a held file says "another process holds it". The card matched the old wording only: a store that failed to open would have shown "is not open", and both cards told people to restart the gateway.
+  - **Built:** `readFailure` reads both wordings. The held-store and could-not-open cards now end with "then try again"; Try again is the way back, with no restart.
+  - **Verified (2026-11-30):** `npx tsc` clean; `npm test` 378 of 378 in the shared tree, with both wordings in `test/debug.test.ts`.
+- 2026-11-30: chunk 2, sign-in in the UI, is PR #105.
+  - **Built:**
+    - `ui/app/src/identity.ts`: typed calls to `/v1/identity/*`, and helpers for whether a gateway has identity (404 off, 401 sign in, 200 in), codes, device names and times.
+    - `ui/app/src/views/signin.tsx`: the gate and the sign-in page (a one-time code from `ahto ui`, typed or opened as `/#CODE`, or a passkey), and the menu in the top bar (who is signed in, sessions with revoke, passkeys and keys, add a passkey, sign out).
+    - `ui/app/src/api.ts`: a 401 outside `/v1/identity/` brings the sign-in page back.
+  - **Verified (2026-11-30):**
+    - On the commit alone: `npx tsc` clean, `npm test` 366 of 366, `vite build` with no repository or `pages.dev` string.
+    - Against a gateway with identity on (127.0.0.1:8090), in headless Chrome with a virtual authenticator, 17 of 17 checks pass, among them: the code signs in once and leaves the address, a passkey is added and signs in, revoke, sign out, and a 401 brings sign-in back.
+    - Against a gateway with identity off, in the production build: one session request (404) and nothing else from identity; no sign-in page and no menu. In `vite` dev the request runs twice, because of React's StrictMode.
+  - **Not on the page:** sign-in with a signed challenge (a device key). The CLI does that.

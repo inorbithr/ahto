@@ -17,6 +17,13 @@ test("a failed read as people read it", () => {
   assert.doesNotMatch(readFailure(locked.replace(" (PID 78280)", "")).text, /process/);
   assert.equal(readFailure("rpc error: code = Unavailable desc = the debug store is not open: only `ahto serve` opens it").title, "The Debugger's store is not open");
   assert.equal(readFailure("the debug store is not open: only `ahto serve` opens it: migrate: disk full").title, "The Debugger's store could not open");
+  // The gateway that opens the store again on the next call words both cases its own way.
+  const held =
+    "rpc error: code = Unavailable desc = the debug store is not open, the next call tries again: debug store /home/a/.local/share/ahto/debug/debug.duckdb: another process holds it (often another `ahto serve`); stop it, or give this gateway its own file with debug.path or its own XDG_DATA_HOME: IO Error: Could not set lock on file: Conflicting lock is held in /usr/bin/ahto (PID 78280)";
+  assert.equal(readFailure(held).title, "Another ahto has the Debugger's store open");
+  assert.match(readFailure(held).text, /\(process 78280\).*try again/);
+  assert.equal(readFailure("the debug store is not open, the next call tries again: migrate: disk full").title, "The Debugger's store could not open");
+  assert.match(readFailure("the debug store is not open, the next call tries again: migrate: disk full").text, /try again/);
   assert.equal(readFailure("no route matches GET /v1/debug/targets").title, "This gateway has no Debugger");
   const other = readFailure("rpc error: code = Internal desc = boom");
   assert.equal(other.title, "Could not read from the Debugger");

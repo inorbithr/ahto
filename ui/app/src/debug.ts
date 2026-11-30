@@ -209,22 +209,23 @@ export function severityTone(s: string): "muted" | "info" | "warn" | "bad" {
 
 /** A failed read as people read it: a title, what to do, and the gateway's own text kept for Details.
  *  The store cases follow src/debug/service.go, which answers UNAVAILABLE with "the debug store is not open"
- *  and, when opening failed, the reason; DuckDB names the process that holds its lock. */
+ *  and, when opening failed, the reason ("the next call tries again: …"); the gateway opens the store again on
+ *  the next call, so Try again is the way back. DuckDB names the process that holds its lock. */
 export function readFailure(error: string): { title: string; text: string; detail: string } {
   const detail = serverText(error);
   if (unserved(error))
     return { title: "This gateway has no Debugger", text: "Start it from a build of ahto that has the Debugger.", detail };
-  if (/conflicting lock/i.test(error)) {
+  if (/conflicting lock|another process holds it/i.test(error)) {
     const pid = /\(PID (\d+)\)/.exec(error)?.[1];
     return {
       title: "Another ahto has the Debugger's store open",
-      text: `Only one ahto on this machine can hold the store at a time. Stop the other one${pid ? ` (process ${pid})` : ""}, or give each its own data folder, then restart this one.`,
+      text: `Only one ahto on this machine can hold the store at a time. Stop the other one${pid ? ` (process ${pid})` : ""}, or give this gateway its own data folder, then try again.`,
       detail,
     };
   }
   if (/debug store is not open/i.test(error))
-    return /opens it: /.test(error)
-      ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then restart this gateway.", detail }
+    return /next call tries again: |opens it: /.test(error)
+      ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then try again.", detail }
       : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
   return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
