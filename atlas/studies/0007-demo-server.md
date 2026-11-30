@@ -825,6 +825,29 @@ Asked (owner, 2026-11-30): add github.com/kstevica/captain-claw to the demo for 
   active and `https://demo.ahto.dev/` answers 200.
 - From now on serve's hourly sync keeps it current with the other five.
 
+## Everything at 364bee0, then at 5c7ce52 (2026-11-30)
+
+Asked (owner, 2026-11-30): ship the merged work to the demo without waiting for the owner.
+ahto-seo also asked for the docs fixes of #123.
+
+- **364bee0, deployed at 14:08:02 UTC.** `UI=1 UI_DIST=<export> scripts/deploy.sh`, with the UI
+  built from a clean `git archive` of the pushed commit. The checks below show that the handles
+  of RFC 0025 (docs as HTML, a sitemap and a real 404) are live.
+  - Checks: `/` 200, `/docs/lake` 200, `/docs/networking` 200, `/docs/` 308, `/docs/lake.html`
+    404, `/nope` 404, `/sitemap.xml` 200 with 24 addresses, `/robots.txt` 200, the API 200,
+    `https://ahto.dev/` 200.
+- **5c7ce52, deployed at 14:42:08 UTC.** This covers #113 (the vsock forwarder), #120 (the
+  Debugger's Overview and crash page), #123 (docs: session lifetimes and sign-in notes), #125 (a
+  local-folder repository named by its folder) and the Debugger's connect page.
+  - Checks: `https://demo.ahto.dev/`, `/docs` and `/api/healthz` 200, and `https://ahto.dev/`
+    200. The served version is `v0.1.3-14-g5c7ce52`, and the live entry script is the one this
+    build wrote.
+- **Public safety** was checked after both deploys. After 5c7ce52, 36 files were fetched,
+  including the 24 sitemap pages. Neither check found a private repository name. The remaining
+  hits were the known ones:
+  - sample paths and documentation addresses in the docs pages and the bundle;
+  - the owner's name in a sample table in the how-to docs, which may be public.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
