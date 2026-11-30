@@ -793,6 +793,25 @@ to the demo.
 - Not in it: the ahto.dev site was not redeployed; its last deploy is ahto-site 1cfe1ff
   (2026-11-28, above).
 
+## A sixth repository: kstevica/captain-claw (2026-11-30)
+
+Asked (owner, 2026-11-30): add github.com/kstevica/captain-claw to the demo for crawling.
+
+- The demo config denies `source.AddRepository` on the API, so the repository was added
+  with the CLI on the server, the same way as the first crawls: a transient service as the
+  `ahto` user, `ahto --config /etc/ahto/ahto.yaml crawl --lock-timeout 6h
+  https://github.com/kstevica/captain-claw`. The running gateway was not touched; it picked
+  up the new manifest itself.
+- A dry run first: the remote advertised 863 refs, and the crawl took the default branch
+  only (`refs/heads/main` at f474ef64cb8e).
+- The crawl ran from about 13:35 to 13:38 UTC: 3m8s wall, 6m39s CPU, 5.5 GB peak memory.
+  It published 1 ref, 3,053 commits, 17,992 trees and 21,808 blobs, snapshot 376c4267810e.
+  It warned again that the server's Git 2.53.0 may lack a CVE fix (the rust crawl above).
+- Checks: `ahto repo list` on the server and `GET /api/v1/source/repositories` on
+  demo.ahto.dev both list six repositories, captain-claw among them; the service stayed
+  active and `https://demo.ahto.dev/` answers 200.
+- From now on serve's hourly sync keeps it current with the other five.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
