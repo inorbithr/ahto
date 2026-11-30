@@ -3,12 +3,13 @@
 // `#/debugger?tab=overview|traces|logs|crashes` lists them, with the filters (and `range`, a time range) in the
 // address; `#/debugger/trace/<id>` opens a trace as a waterfall (`?span=<id>` opens a span in the inspector), and
 // `#/debugger/crash/<id>` opens a crash group beside the service's other crashes (`?view=goroutines` lists
-// every goroutine). Nothing here pauses or runs anything. A public gateway, or one that takes remote clients,
+// every goroutine). `?tab=runs` lists the agent runs `ahto serve` keeps (chunk 4), and `#/debugger/run/<id>`
+// opens one run with its steps and its event log. Nothing here pauses or runs anything. A public gateway, or one that takes remote clients,
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowLeft, Lock, Search, ShieldCheck } from "lucide-react";
-import { createContext, Fragment, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
 import { formatCode, shortRef } from "../code-route.ts";
@@ -54,6 +55,24 @@ import {
   probeStateText,
   probeVars,
   removeProbe,
+  eventKindText,
+  eventText,
+  exitText,
+  getRun,
+  leaseText,
+  listRunEvents,
+  listRuns,
+  RUN_AGENTS,
+  RUN_EVENTS_MAX,
+  runFailure,
+  runMs,
+  runOpen,
+  runStateText,
+  runSteps,
+  seqGaps,
+  toolParts,
+  type AgentRun,
+  type RunEvent,
   type Probe,
   type Bar,
   type Build,
@@ -84,13 +103,14 @@ const PAGE = 50;
 const EVERY = 15_000;
 
 type Tab = DebugTab;
-const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes"];
-/** Probes change by the second while live: the list reads again this often. */
-const PROBE_EVERY = 5_000;
+const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs"];
+/** Probes and runs change by the second while open: those lists read again this often. */
+const LIVE_EVERY = 5_000;
 
 /** The address of a trace (and a span in it), or of a crash group; a tab's is debuggerAt (debug.ts). */
 export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
+export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
 
 /** Milliseconds since the epoch from an RFC 3339 time; NaN when there is none. */
 const msOf = (ts: string | null | undefined) => usOf(ts) / 1000;
@@ -124,7 +144,7 @@ export function DebuggerPage({ rest }: { rest: string }) {
   if (debugOff(info)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
   return (
     <RepoNames.Provider value={names}>
-      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : <Lists />}
+      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : kind === "run" && id ? <RunView id={id} /> : <Lists />}
     </RepoNames.Provider>
   );
 }
@@ -294,9 +314,10 @@ const PreviewLogs = () => (
 );
 
 /** A failed read, as a card that says what went wrong and what to do (readFailure), with the gateway's text
- *  under Details. A gateway with no debug service has nothing to try again. */
-function Failed({ error, retry }: { error: string; retry: () => void }) {
-  const f = readFailure(error);
+ *  under Details. A gateway with no debug service has nothing to try again. Runs read their failures with
+ *  runFailure: they come from another service. */
+function Failed({ error, retry, read = readFailure }: { error: string; retry: () => void; read?: (error: string) => { title: string; text: string; detail: string } }) {
+  const f = read(error);
   const none = unserved(error);
   return <ErrorCard title={f.title} text={f.text} detail={none ? undefined : f.detail} action={none ? undefined : "Try again"} onAction={retry} />;
 }
@@ -337,14 +358,17 @@ function Lists() {
   const keep = (k: string) => (params.get(k) ? { [k]: params.get(k) as string } : {});
   const tabs = TABS.map((k) => ({
     key: k,
-    href: debuggerAt(k, k === "overview" ? {} : keep("service")),
+    href: debuggerAt(k, k === "overview" || k === "runs" ? {} : keep("service")),
     text: k[0].toUpperCase() + k.slice(1),
-    count: k === "overview" || k === "probes" || !t.data ? undefined : total(ts, k),
+    count: k === "overview" || k === "probes" || k === "runs" || !t.data ? undefined : total(ts, k),
   }));
   return (
     <Frame action={<ConnectButton />}>
       <TabNav label="Debugger" tabs={tabs} current={tab} />
-      {t.error && !t.data ? (
+      {tab === "runs" ? (
+        // Runs come from the run table, not the debug store: they show even when the store does not answer.
+        <Runs params={params} set={set} />
+      ) : t.error && !t.data ? (
         <Failed error={t.error} retry={t.reload} />
       ) : tab === "overview" ? (
         <Loaded r={t}>{(d) => <Overview d={d} />}</Loaded>
@@ -741,14 +765,17 @@ function Filters({ targets, params, set, children, placeholder, timed = true }: 
   if (service && !names.includes(service)) names.unshift(service);
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <select aria-label="Service" value={service} onChange={(e) => set({ service: e.target.value || null })} className={cn(FIELD_LG, "w-auto min-w-40 pr-8")}>
-        <option value="">Every service</option>
-        {names.map((n) => (
-          <option key={n} value={n}>
-            {n}
-          </option>
-        ))}
-      </select>
+      {/* FIELD_LG is w-full and cn does not merge classes: the wrapper sets the width. */}
+      <span className="w-52 max-w-full flex-none">
+        <select aria-label="Service" value={service} onChange={(e) => set({ service: e.target.value || null })} className={FIELD_LG}>
+          <option value="">Every service</option>
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </span>
       {timed ? (
         <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} />
       ) : null}
@@ -948,7 +975,7 @@ function Probes(p: ListProps) {
   const state = PROBE_VIEWS.some(([v]) => v === raw) ? raw : "";
   const f = { service: p.params.get("service") ?? "", state, page_size: PAGE };
   const key = JSON.stringify(f);
-  const r = useLoad((s) => listProbes(f, s), `debug:probes:${key}`, PROBE_EVERY);
+  const r = useLoad((s) => listProbes(f, s), `debug:probes:${key}`, LIVE_EVERY);
   const m = useMore<Probe>(
     key,
     r.data?.probes,
@@ -1222,6 +1249,381 @@ function Crashes(p: ListProps) {
         <MoreFooter m={m} size={PAGE} />
       </section>
     </>
+  );
+}
+
+// ── Agent runs (chunk 4) ─────────────────────────────────────────────────────
+
+/** The run views in the address (`state`): every run, the ones that can still change, or one end. */
+const RUN_VIEWS: [string, string][] = [
+  ["", "All"],
+  ["open", "Open"],
+  ["finished", "Finished"],
+  ["failed", "Failed"],
+  ["lost", "Lost"],
+];
+/** The states a run view asks the gateway for. */
+const runStates = (view: string) => (view === "open" ? ["queued", "assigned", "running"] : view ? [view] : []);
+/** A run's short id: the end of its ULID. The start is the time it was made, so runs made together share it. */
+const shortRun = (id: string) => id.slice(-8);
+/** A peer's id as a short tail; the whole id is the title. */
+const shortPeer = (peer: string) => (peer.length > 16 ? `…${peer.slice(-8)}` : peer);
+const taskAt = (id: string) => `#/tasks/${encodeURIComponent(id)}`;
+const tookText = (ms: number | null) => (ms === null ? "—" : usText(ms * 1000));
+
+/** Agent runs: every run `ahto serve` started, newest first, read again every few seconds while one is open. */
+function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
+  const now = useNow();
+  const rawAgent = params.get("agent") ?? "";
+  const agent = (RUN_AGENTS as readonly string[]).includes(rawAgent) ? rawAgent : "";
+  const rawView = params.get("state") ?? "";
+  const view = RUN_VIEWS.some(([v]) => v === rawView) ? rawView : "";
+  const f = { agent, states: runStates(view), page_size: PAGE };
+  const key = JSON.stringify(f);
+  const [live, setLive] = useState(false);
+  const r = useLoad((s) => listRuns(f, s), `debug:runs:${key}`, live ? LIVE_EVERY : EVERY);
+  const m = useMore<AgentRun>(
+    key,
+    r.data ? (r.data.runs ?? []) : undefined,
+    r.data?.next_page_token ?? "",
+    (token) => listRuns({ ...f, page_token: token }).then((x) => ({ rows: x.runs ?? [], next: x.next_page_token })),
+    (x) => x.id,
+  );
+  const anyOpen = m.rows.some(runOpen);
+  useEffect(() => setLive(anyOpen), [anyOpen]);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="w-52 max-w-full flex-none">
+          <select aria-label="Agent" value={agent} onChange={(e) => set({ agent: e.target.value || null })} className={FIELD_LG}>
+            <option value="">Every agent</option>
+            {RUN_AGENTS.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </span>
+        <Seg label="Which runs" value={view} options={RUN_VIEWS} onChange={(v) => set({ state: v || null })} />
+      </div>
+      <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
+        Every agent run this gateway started: which peer took it, how long it ran and how it ended. Open a run for its steps and
+        every event the agent sent. Only admins read runs; an agent reads the same with the MCP tools{" "}
+        <span className="font-mono">agent_list_runs</span>, <span className="font-mono">agent_get_run</span> and{" "}
+        <span className="font-mono">agent_list_run_events</span>.
+      </p>
+      <section className={cn(CARD, "relative overflow-x-auto")}>
+        {r.error && !r.data ? (
+          <Failed error={r.error} retry={r.reload} read={runFailure} />
+        ) : !r.data ? (
+          <Note>Loading…</Note>
+        ) : !m.rows.length ? (
+          <Note>
+            {agent || view ? (
+              "No run matches."
+            ) : (
+              <>
+                No agent runs yet. A run starts when someone runs an agent on a task, or calls{" "}
+                <span className="font-mono">agent_run</span> over MCP.
+              </>
+            )}
+          </Note>
+        ) : (
+          <table className={TABLE}>
+            <thead>
+              <tr className={HEAD}>
+                <th>Run</th>
+                <th>State</th>
+                <th>Created</th>
+                <th className="text-right">Ran for</th>
+                <th className="text-right">Exit</th>
+                <th>Peer</th>
+                <th>Task</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.rows.map((x) => {
+                const [label, tone] = runStateText(x.state);
+                const [exit, exitLong] = exitText(x);
+                return (
+                  <tr key={x.id} className={ROW} onClick={() => (location.hash = runPageAt(x.id))}>
+                    <td className="max-w-[380px]">
+                      <a href={runPageAt(x.id)} className={cn(LINK, "font-medium")} onClick={(e) => e.stopPropagation()}>
+                        {x.agent || "agent"}
+                      </a>
+                      <span className="text-muted-foreground ml-2 font-mono text-[11.5px]" title={x.id}>
+                        {shortRun(x.id)}
+                      </span>
+                      {x.error ? (
+                        <div className="text-destructive truncate text-[12px]" title={x.error}>
+                          {x.error}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
+                      <Pill tone={tone}>{label}</Pill>
+                    </td>
+                    <td>
+                      <When ts={x.created_at} now={now} />
+                    </td>
+                    <td className="text-right whitespace-nowrap tabular-nums">{tookText(runMs(x, now))}</td>
+                    <td className={cn("text-right font-mono tabular-nums", exit !== "0" && exit !== "" && exit !== "—" && "text-destructive")} title={exitLong}>
+                      {exit}
+                    </td>
+                    <td className="text-muted-foreground font-mono text-[12px] whitespace-nowrap" title={x.peer || "No peer has taken it yet"}>
+                      {x.peer ? shortPeer(x.peer) : "—"}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {x.task_id ? (
+                        <a href={taskAt(x.task_id)} className={cn(LINK, "font-mono text-[12px]")} onClick={(e) => e.stopPropagation()} title={x.task_id}>
+                          {x.task_id.length > 14 ? `…${x.task_id.slice(-8)}` : x.task_id}
+                        </a>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <MoreFooter m={m} size={PAGE} />
+    </>
+  );
+}
+
+/** One run: its state, how it ended, where its time went and every event it wrote, read again while it is open. */
+function RunView({ id }: { id: string }) {
+  const now = useNow();
+  const [open, setOpen] = useState(true);
+  const r = useLoad((s) => getRun(id, s), `debug:run:${id}`, open ? LIVE_EVERY : undefined);
+  const x = r.data;
+  useEffect(() => {
+    if (x) setOpen(runOpen(x));
+  }, [x]);
+  return (
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+      <Back href={debuggerAt("runs")} text="Agent runs" />
+      {r.error && !x ? (
+        <Failed error={r.error} retry={r.reload} read={runFailure} />
+      ) : !x ? (
+        <Note>Loading…</Note>
+      ) : (
+        <RunBody x={x} now={now} open={open} />
+      )}
+    </div>
+  );
+}
+
+function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) {
+  const [label, tone] = runStateText(x.state);
+  const [, exitLong] = exitText(x);
+  const steps = runSteps(x, now);
+  const whole = steps.reduce((n, s) => n + s.ms, 0);
+  return (
+    <>
+      <header className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <h1 className="text-[19px] font-semibold tracking-tight">{x.agent || "Agent"} run</h1>
+          <Pill tone={tone}>{label}</Pill>
+          <span className="text-muted-foreground font-mono text-[12px] break-all">{x.id}</span>
+          <CopyButton text={x.id} label="Copy id" className={COPY_SMALL} />
+        </div>
+        {x.error ? <p className="text-destructive text-[13px] break-words whitespace-pre-wrap">{x.error}</p> : null}
+      </header>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-5">
+          <section className={cn(CARD, "flex flex-col gap-2 p-4")}>
+            <span className={EYEBROW}>Run</span>
+            <Facts
+              sans
+              wrap
+              rows={[
+                ["Exit", exitLong],
+                ["Ran for", tookText(runMs(x, now))],
+                ["Created", <When key="c" ts={x.created_at} now={now} />],
+                ["Started", <When key="s" ts={x.started_at} now={now} />],
+                ["Ended", <When key="e" ts={x.ended_at} now={now} />],
+                ...(open ? ([["Lease", <span key="l" title={x.lease_until ? new Date(x.lease_until).toLocaleString() : undefined}>{leaseText(x.lease_until, now)}</span>]] as [string, ReactNode][]) : []),
+                ["Peer", x.peer ? <span className="font-mono text-[12px] break-all">{x.peer}</span> : "None has taken it yet"],
+                [
+                  "Task",
+                  x.task_id ? (
+                    <a href={taskAt(x.task_id)} className={cn(LINK, "font-mono text-[12px] break-all")}>
+                      {x.task_id}
+                    </a>
+                  ) : (
+                    "—"
+                  ),
+                ],
+                ["Base commit", x.base_commit ? <span className="font-mono text-[12px]" title={x.base_commit}>{shortRef(x.base_commit)}</span> : "—"],
+              ]}
+            />
+          </section>
+          {steps.length ? (
+            <section className={cn(CARD, "flex flex-col gap-2.5 p-4")}>
+              <span className={EYEBROW}>Where the time went</span>
+              <ol className="flex flex-col gap-2">
+                {steps.map((s) => (
+                  <li key={s.state} className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-2.5 text-[12.5px]">
+                    <span>{runStateText(s.state)[0]}</span>
+                    <span className="bg-muted h-1.5 overflow-hidden rounded-full">
+                      <span
+                        className={cn("block h-full rounded-full", s.current ? "bg-[var(--tone-blue)]" : "bg-foreground/35")}
+                        style={{ width: `${whole ? Math.max(2, (s.ms / whole) * 100) : 0}%` }}
+                      />
+                    </span>
+                    <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">
+                      {usText(s.ms * 1000)}
+                      {s.current ? " so far" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+        </div>
+        <RunEvents id={x.id} open={open} />
+      </div>
+    </>
+  );
+}
+
+/** A run's event log: every page from the first event, then the new ones every few seconds while the run is open. */
+function RunEvents({ id, open }: { id: string; open: boolean }) {
+  const [events, setEvents] = useState<RunEvent[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [nudge, setNudge] = useState(0);
+  const live = useRef(open);
+  live.current = open;
+  useEffect(() => {
+    const ctl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let all: RunEvent[] = [];
+    let last = 0;
+    setEvents(null);
+    setError(null);
+    const read = async () => {
+      try {
+        for (;;) {
+          const page = await listRunEvents(id, last, ctl.signal);
+          if (page.length) {
+            all = [...all, ...page];
+            last = int(page[page.length - 1].seq);
+          }
+          if (page.length < RUN_EVENTS_MAX) break;
+        }
+        setEvents(all);
+        setError(null);
+      } catch (e) {
+        if (ctl.signal.aborted) return;
+        setError(e instanceof Error ? e.message : "failed");
+      }
+      // One more read after the run ends picks up its last events; then it stops.
+      if (!ctl.signal.aborted && live.current) timer = setTimeout(() => void read(), LIVE_EVERY);
+    };
+    void read();
+    return () => {
+      ctl.abort();
+      clearTimeout(timer);
+    };
+  }, [id, nudge]);
+  const gaps = events ? seqGaps(events) : [];
+  return (
+    <section className={cn(CARD, "min-w-0")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
+        <h2 className="text-[13px] font-semibold">Events</h2>
+        <span className="text-muted-foreground font-mono text-[11px]">
+          {events ? plural(events.length, "event") : ""}
+          {open ? " · reading every 5 s" : ""} · times in UTC
+        </span>
+      </div>
+      {error && !events ? (
+        <Failed error={error} retry={() => setNudge((n) => n + 1)} read={runFailure} />
+      ) : !events ? (
+        <Note>Loading…</Note>
+      ) : !events.length ? (
+        <Note>{open ? "No events yet: the agent has not started." : "This run wrote no events."}</Note>
+      ) : (
+        <>
+          {gaps.length ? (
+            <p className="text-muted-foreground border-b px-4 py-2 text-[12px]">
+              Missing {gaps.map(([a, b]) => (a === b ? `#${a}` : `#${a}–#${b}`)).join(", ")}: the gateway kept no event with{" "}
+              {gaps.length === 1 && gaps[0][0] === gaps[0][1] ? "that number" : "those numbers"}.
+            </p>
+          ) : null}
+          <ol>
+            {events.map((e) => (
+              <EventRow key={e.seq} e={e} />
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Text longer than this many characters opens folded, with a button to show it all. */
+const FOLD = 700;
+
+function EventRow({ e }: { e: RunEvent }) {
+  const tool = e.kind === "tool_call" || e.kind === "tool_result" ? toolParts(e.kind, e.text) : null;
+  const kind = tool?.failed ? "Tool failed" : eventKindText(e.kind);
+  return (
+    <li className="grid grid-cols-[76px_minmax(0,1fr)] gap-3 border-b px-4 py-2.5 last:border-b-0">
+      <div className="text-muted-foreground flex flex-col font-mono text-[11px] tabular-nums">
+        <span>#{e.seq}</span>
+        <span title={e.time ? new Date(msOf(e.time)).toLocaleString() : undefined}>{clockText(e.time)}</span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className={cn("text-[11.5px] font-medium", tool?.failed ? "text-destructive" : e.kind === "late_finish" ? "text-warning" :"text-muted-foreground")}>
+          {kind}
+          {tool?.name ? <span className="text-foreground ml-1.5 font-mono">{tool.name}</span> : null}
+        </span>
+        {e.kind === "state" ? (
+          <span className="text-[13px]">
+            {e.from ? runStateText(e.from)[0] : "New"} → {runStateText(e.to)[0]}
+            {e.peer ? (
+              <span className="text-muted-foreground font-mono text-[11.5px]" title={e.peer}>
+                {" "}
+                on {shortPeer(e.peer)}
+              </span>
+            ) : null}
+            {e.text ? <span className="text-muted-foreground"> · {e.text}</span> : null}
+          </span>
+        ) : (
+          <Folded text={tool ? tool.rest : eventText(e.kind, e.text)} mono={!!tool || e.kind === "usage"} bad={!!tool?.failed} />
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** An event's text, folded to a few lines when it is long. */
+function Folded({ text, mono, bad }: { text: string; mono: boolean; bad: boolean }) {
+  const [all, setAll] = useState(false);
+  if (!text) return null;
+  const long = text.length > FOLD || text.split("\n").length > 8;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <p
+        className={cn(
+          "max-w-full break-words whitespace-pre-wrap",
+          mono ? "font-mono text-[12px] leading-relaxed" : "text-[13px] leading-relaxed",
+          bad && "text-destructive",
+          long && !all && "line-clamp-6",
+        )}
+      >
+        {text}
+      </p>
+      {long ? (
+        <button type="button" className="text-[11.5px] text-[var(--tone-blue)] hover:underline" onClick={() => setAll((v) => !v)}>
+          {all ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 

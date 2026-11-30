@@ -37,6 +37,18 @@ import {
   probeProblem,
   probeStateText,
   probeVars,
+  eventKindText,
+  eventText,
+  exitText,
+  leaseText,
+  runFailure,
+  runMs,
+  runOpen,
+  runStateText,
+  runSteps,
+  seqGaps,
+  toolParts,
+  type AgentRun,
   type Build,
   type CrashSummary,
   type GoroutineGroup,
@@ -437,4 +449,147 @@ test("servicesOf counts spans and failures per service in first-seen order", () 
     { service: "db", spans: 1, errors: 1 },
     { service: "unknown", spans: 1, errors: 0 },
   ]);
+});
+
+// Agent runs (chunk 4): the words for a state, an exit and an event, where a run's time went, and the
+// failures a person sees when the runs cannot be read.
+const run = (state: string, more: Partial<AgentRun> = {}): AgentRun => ({
+  id: "01JZ0000000000000000ABCDEF",
+  agent: "claude",
+  peer: "",
+  state,
+  created_at: "2026-11-30T10:00:00Z",
+  queued_at: "2026-11-30T10:00:00Z",
+  assigned_at: null,
+  started_at: null,
+  ended_at: null,
+  lease_until: null,
+  error: "",
+  seq: "1",
+  task_id: "",
+  base_commit: "",
+  ...more,
+});
+const at = (s: string) => Date.parse(`2026-11-30T10:00:${s}Z`);
+
+test("run states read as words with a tone, and an unknown one is kept", () => {
+  assert.deepEqual(runStateText("queued"), ["Queued", "muted"]);
+  assert.deepEqual(runStateText("assigned"), ["Assigned", "info"]);
+  assert.deepEqual(runStateText("running"), ["Running", "live"]);
+  assert.deepEqual(runStateText("finished"), ["Finished", "info"]);
+  assert.deepEqual(runStateText("failed"), ["Failed", "bad"]);
+  assert.deepEqual(runStateText("lost"), ["Lost", "warn"]);
+  assert.deepEqual(runStateText("paused"), ["paused", "muted"]);
+  assert.deepEqual(runStateText(""), ["unknown", "muted"]);
+  assert.equal(runOpen(run("running")), true);
+  assert.equal(runOpen(run("finished")), false);
+});
+
+test("an exit as a person reads it: none yet, none at all, good and bad", () => {
+  assert.deepEqual(exitText(run("running")), ["", "Not ended yet."]);
+  assert.equal(exitText(run("lost"))[0], "—");
+  assert.match(exitText(run("lost"))[1], /lost before it ended/);
+  assert.equal(exitText(run("failed", { exit_code: null }))[1], "No exit code was recorded.");
+  assert.equal(exitText(run("failed", { exit_code: -1 }))[0], "none");
+  assert.deepEqual(exitText(run("finished", { exit_code: 0 })), ["0", "Exit 0: the agent ended well."]);
+  assert.deepEqual(exitText(run("failed", { exit_code: 2 })), ["2", "Exit 2: the agent's program ended with an error."]);
+});
+
+test("a lease reads as the time left, or as run out", () => {
+  const now = Date.parse("2026-11-30T10:00:00Z");
+  assert.equal(leaseText(null, now), "—");
+  assert.equal(leaseText("2026-11-30T10:00:20Z", now), "20.0 s left");
+  assert.match(leaseText("2026-11-30T09:59:55Z", now), /^ran out 5\.00 s ago: /);
+});
+
+test("where a run's time went: each step it reached, the open one running to now", () => {
+  const done = run("finished", {
+    assigned_at: "2026-11-30T10:00:02Z",
+    started_at: "2026-11-30T10:00:03Z",
+    ended_at: "2026-11-30T10:00:13Z",
+  });
+  assert.deepEqual(
+    runSteps(done, at("59")).map((s) => [s.state, s.ms, s.current]),
+    [
+      ["queued", 2000, false],
+      ["assigned", 1000, false],
+      ["running", 10000, false],
+    ],
+  );
+  assert.equal(runMs(done, at("59")), 10000);
+  // Still queued: one step, running to now; it has not started, so it has no run time.
+  const waiting = run("queued");
+  assert.deepEqual(
+    runSteps(waiting, at("05")).map((s) => [s.state, s.ms, s.current]),
+    [["queued", 5000, true]],
+  );
+  assert.equal(runMs(waiting, at("05")), null);
+  // Lost while assigned, never started: the step ends at the run's end and is not current.
+  const lost = run("lost", { assigned_at: "2026-11-30T10:00:01Z", ended_at: "2026-11-30T10:00:31Z" });
+  assert.deepEqual(
+    runSteps(lost, at("59")).map((s) => [s.state, s.ms, s.current]),
+    [
+      ["queued", 1000, false],
+      ["assigned", 30000, false],
+    ],
+  );
+  // A running run runs to now; a time that does not parse is skipped.
+  const live = run("running", { queued_at: "not a time", created_at: null, started_at: "2026-11-30T10:00:04Z" });
+  assert.deepEqual(
+    runSteps(live, at("10")).map((s) => [s.state, s.ms, s.current]),
+    [["running", 6000, true]],
+  );
+  assert.equal(runMs(live, at("10")), 6000);
+  // Clock skew never gives a negative step.
+  assert.equal(runMs(run("finished", { started_at: "2026-11-30T10:00:09Z", ended_at: "2026-11-30T10:00:08Z" }), 0), 0);
+});
+
+test("seq gaps: each missing stretch once, from 1", () => {
+  const seqs = (...n: number[]) => n.map((s) => ({ seq: String(s) }));
+  assert.deepEqual(seqGaps(seqs(1, 2, 3)), []);
+  assert.deepEqual(seqGaps(seqs()), []);
+  assert.deepEqual(seqGaps(seqs(3, 4, 7, 8, 10)), [
+    [1, 2],
+    [5, 6],
+    [9, 9],
+  ]);
+  assert.deepEqual(seqGaps(seqs(1, 1, 2)), [], "a repeated seq is no gap");
+});
+
+test("event kinds read as words, and a new kind still reads", () => {
+  assert.equal(eventKindText("tool_call"), "Tool call");
+  assert.equal(eventKindText("late_finish"), "Late finish");
+  assert.equal(eventKindText("model_switch"), "Model switch");
+  assert.equal(eventKindText(""), "Event");
+  assert.equal(eventKindText("dispatched"), "Dispatched");
+  assert.equal(eventKindText("patch"), "Changes");
+});
+
+test("a dispatched run names its caller without an address", () => {
+  assert.equal(eventText("dispatched", "by p-admin, caller run 01ABC"), "by p-admin, caller run 01ABC");
+  assert.equal(eventText("dispatched", "by ana@example.com, caller run none"), "by ana, caller run none");
+  assert.equal(eventText("dispatched", "by local, caller run none"), "by this machine, caller run none");
+  assert.equal(eventText("dispatched", "ana@example.com"), "ana");
+  assert.equal(eventText("answer", "mail ana@example.com"), "mail ana@example.com", "only dispatched text is rewritten");
+});
+
+test("a tool event splits into the tool and the rest; a failed result says so", () => {
+  assert.deepEqual(toolParts("tool_call", 'source_search {"q":"x"}'), { name: "source_search", rest: '{"q":"x"}', failed: false });
+  assert.deepEqual(toolParts("tool_call", "describe_tools"), { name: "describe_tools", rest: "", failed: false });
+  assert.deepEqual(toolParts("tool_result", "source_search: 3 hits\nline two"), { name: "source_search", rest: "3 hits\nline two", failed: false });
+  assert.deepEqual(toolParts("tool_result", "source_get_file failed: not found"), { name: "source_get_file", rest: "not found", failed: true });
+  assert.deepEqual(toolParts("tool_result", "no colon here"), { name: "", rest: "no colon here", failed: false });
+  assert.deepEqual(toolParts("answer", "done"), { name: "", rest: "done", failed: false });
+});
+
+test("a failed run read as people read it", () => {
+  assert.equal(runFailure("no route matches GET /v1/agents/runs").title, "This gateway keeps no agent runs");
+  assert.equal(runFailure("rpc error: code = Unavailable desc = this server keeps no run table; ahto serve opens it").title, "Runs are kept by ahto serve");
+  const down = runFailure("rpc error: code = Unavailable desc = the run table is not open: disk full");
+  assert.equal(down.title, "The run table could not open");
+  assert.equal(down.detail, "the run table is not open: disk full");
+  assert.equal(runFailure("agents run on the owner's machine only; this gateway is public").title, "Agents are off on this gateway");
+  assert.equal(runFailure("agents are off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in").title, "Agents are off on this gateway");
+  assert.equal(runFailure("rpc error: code = PermissionDenied desc = no grant of yours allows this call").title, "Runs are for admins");
+  assert.equal(runFailure("boom").title, "Could not read the runs");
 });
