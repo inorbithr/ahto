@@ -57,8 +57,7 @@ var blocked = func() []block {
 // globalV6 is the IPv6 global unicast space; any IPv6 address outside it is refused.
 var globalV6 = netip.MustParsePrefix("2000::/3")
 
-// refusal says why a must not be dialed, or "" when it is a public unicast address that
-// is not one of this host's own. An
+// refusal says why a must not be dialed, or "" when it is a public unicast address. An
 // IPv4-mapped IPv6 address is judged by the IPv4 address inside it.
 func refusal(a netip.Addr) string {
 	if !a.IsValid() {
@@ -76,16 +75,31 @@ func refusal(a netip.Addr) string {
 	if a.Is6() && !globalV6.Contains(a) {
 		return "outside global unicast"
 	}
+	return ""
+}
+
+// hostRefusal says why a must not be dialed as one of this host's own addresses, or ""
+// when it is not one. When the host's addresses cannot be read, every address is refused.
+func hostRefusal(a netip.Addr) string {
 	own, err := hostAddrs()
 	if err != nil {
 		return "host addresses unknown"
 	}
-	for _, h := range own {
-		if h.Unmap().WithZone("") == a {
-			return "host address"
-		}
+	if ownAddr(a, own) {
+		return "host address"
 	}
 	return ""
+}
+
+// ownAddr reports whether a is one of hosts. IPv4-mapped forms and zones do not matter.
+func ownAddr(a netip.Addr, hosts []netip.Addr) bool {
+	a = a.Unmap().WithZone("")
+	for _, h := range hosts {
+		if h.Unmap().WithZone("") == a {
+			return true
+		}
+	}
+	return false
 }
 
 // hostAddrs lists the addresses of this host's own interfaces, public ones too, read at
