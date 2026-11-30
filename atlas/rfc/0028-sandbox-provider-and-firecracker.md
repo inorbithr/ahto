@@ -277,6 +277,7 @@ and the lake are later work.
 | Image task | `scripts/sandbox-image.sh`, `mise run sandbox:image` | 87e409e |
 | `nodev` base refused | `jail_linux.go` | 80169bb |
 | `poweroff` op, live test | `wire`, `guest`, `provider_linux.go`, `live_linux_test.go` | 32d5c09, 5d800bd |
+| CI lint fixes; the guest test accepts a killed straggler that is a zombie, since a container's PID 1 may never reap it | `firecracker`, `guest`, `sandbox.go`, `wire` | 3a38ca5 |
 
 Reused rather than rebuilt: `src/internal/childenv` for every environment,
 `src/internal/atomicfile` for copy in, `src/vsock` for the host side of vsock (its splice is
@@ -291,7 +292,10 @@ stderr tail buffer was folded into `src/internal/tail`.
 
 | Where | What | Result |
 |---|---|---|
-| macOS | `go test -race ./src/sandbox/... ./src/vsock/... ./src/internal/tail/...`, `go vet` for linux, darwin and windows, `gofmt -l` | pass, clean |
+| macOS | `go test -race ./src/sandbox/... ./src/vsock/... ./src/internal/tail/... ./src/agent/...`, `go vet` for linux, darwin and windows, `gofmt -l` | pass, clean |
+| macOS | `golangci-lint run` with `GOOS=linux` and `GOOS=darwin` on every package this RFC touches | 0 issues |
+| macOS | `go test -race ./...` | pass except `TestFunctionCommand`, which needs `-tags=duckdb_arrow` and passes with it |
+| CI | `ahto-check run`: lint, vet, vuln, test on Linux | pass |
 | Linux test host, user | firecracker, guest and vsock unit tests | pass |
 | Linux test host, root | guest unit tests, firecracker unit tests, `TestLive` with `AHTO_FIRECRACKER_LIVE=1` | pass |
 
