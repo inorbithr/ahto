@@ -46,6 +46,9 @@ const (
 	OpExec = "exec"
 	OpPut  = "put"
 	OpGet  = "get"
+	// OpPowerOff asks the guest to power off: the agent answers done, and the guest's
+	// init then kills every process, flushes the work disk and ends the VM.
+	OpPowerOff = "poweroff"
 )
 
 // Request is one operation.
@@ -72,7 +75,7 @@ const (
 	EvStderr = "stderr" // Data
 	EvExit   = "exit"   // exec ended; Code
 	EvData   = "data"   // get: Size bytes follow raw
-	EvDone   = "done"   // put done
+	EvDone   = "done"   // put or poweroff done
 	EvError  = "error"  // the operation failed; Msg
 )
 

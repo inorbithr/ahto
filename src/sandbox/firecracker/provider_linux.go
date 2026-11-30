@@ -395,11 +395,17 @@ func (v *vm) CopyOut(ctx context.Context, path string) ([]byte, error) {
 	return v.agent.Get(ctx, path)
 }
 
-// Stop sends the guest Ctrl+Alt+Del, which its init takes as a clean power off, and
-// waits for Firecracker to exit; when ctx ends first, the jail is killed.
+// Stop asks the guest agent to power off, which flushes the work disk and ends
+// Firecracker, and waits for that; when ctx ends first, the jail is killed. When the
+// agent does not answer, Firecracker's Ctrl+Alt+Del is tried instead: the guest's init
+// takes it as a power off, though a guest kernel whose keyboard driver does not bind
+// never sees it (the pinned 6.18 kernel's i8042 probe fails), so it is only the fallback.
 func (v *vm) Stop(ctx context.Context) error {
-	if v.api != nil {
-		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	err := v.agent.PowerOff(short)
+	cancel()
+	if err != nil && v.api != nil {
+		short, cancel = context.WithTimeout(ctx, 2*time.Second)
 		_ = v.api.put(short, "/actions", action{ActionType: "SendCtrlAltDel"})
 		cancel()
 	}

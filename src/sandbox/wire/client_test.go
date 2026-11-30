@@ -121,3 +121,29 @@ func TestClientPingChecksTheVersion(t *testing.T) {
 		t.Fatal("a wrong version passed")
 	}
 }
+
+func TestClientPowerOff(t *testing.T) {
+	c := fake(t, func(g net.Conn, req Request) {
+		if req.Op != OpPowerOff {
+			send(g, Event{Seq: 1, Type: EvError, Msg: "bad op"})
+			return
+		}
+		send(g, Event{Seq: 1, Type: EvDone})
+	})
+	if err := c.PowerOff(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c = fake(t, func(g net.Conn, _ Request) { send(g, Event{Seq: 1, Type: EvError, Msg: "cannot"}) })
+	if err := c.PowerOff(context.Background()); err == nil || !strings.Contains(err.Error(), "cannot") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A client that was never given an agent errs instead of crashing, so Stop on a sandbox
+// whose boot failed early stays safe.
+func TestClientWithoutDial(t *testing.T) {
+	var c Client
+	if err := c.PowerOff(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+}

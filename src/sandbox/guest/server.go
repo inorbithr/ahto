@@ -12,6 +12,7 @@ package guest
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -41,6 +42,9 @@ type Server struct {
 	// that left the command's process group survives. When empty, the command's process
 	// group is killed instead.
 	Cgroups string
+	// PowerOff powers the guest off. It runs after the answer went out. Without it a
+	// poweroff request fails.
+	PowerOff func()
 }
 
 // Conn is one connection from the host.
@@ -73,6 +77,14 @@ func (s *Server) Handle(conn Conn) {
 		}
 	case wire.OpExec:
 		s.exec(r, w, req)
+	case wire.OpPowerOff:
+		if s.PowerOff == nil {
+			w.fail(errors.New("this agent cannot power off"))
+			return
+		}
+		_ = w.send(wire.Event{Type: wire.EvDone})
+		_ = conn.Close()
+		s.PowerOff()
 	default:
 		w.fail(fmt.Errorf("unknown op %q", req.Op))
 	}

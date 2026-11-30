@@ -39,6 +39,27 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
+// PowerOff asks the guest to power off and returns once the agent agreed. The VM ends
+// shortly after; the caller waits for that on the host.
+func (c *Client) PowerOff(ctx context.Context) error {
+	conn, r, err := c.open(ctx, Request{Op: OpPowerOff})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
+	ev, err := next(r, 1)
+	switch {
+	case err != nil:
+		return err
+	case ev.Type == EvError:
+		return fmt.Errorf("wire: poweroff: %s", ev.Msg)
+	case ev.Type != EvDone:
+		return fmt.Errorf("wire: agent answered poweroff with %s", ev.Type)
+	}
+	return nil
+}
+
 // Exec runs req in the guest and emits its events in order. It returns the exit code once
 // the agent sent it. Ending ctx closes the connection, and the agent then kills the
 // command and every process it started.
@@ -152,6 +173,9 @@ func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
 
 // open dials, sets ctx's deadline on the connection and sends req.
 func (c *Client) open(ctx context.Context, req Request) (net.Conn, *bufio.Reader, error) {
+	if c.Dial == nil {
+		return nil, nil, fmt.Errorf("wire: %s: the client has no agent to dial", req.Op)
+	}
 	conn, err := c.Dial(ctx)
 	if err != nil {
 		return nil, nil, err

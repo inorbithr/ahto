@@ -230,3 +230,22 @@ func waitGone(t *testing.T, pid int) {
 	}
 	t.Fatalf("process %d still runs", pid)
 }
+
+// Power off answers first and then runs the hook, so the host learns the guest took it.
+// An agent without a hook refuses the op.
+func TestPowerOff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := agent(t, &Server{}).PowerOff(ctx); err == nil {
+		t.Fatal("an agent without a power off hook accepted")
+	}
+	called := make(chan struct{})
+	if err := agent(t, &Server{PowerOff: func() { close(called) }}).PowerOff(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+	case <-ctx.Done():
+		t.Fatal("the hook never ran")
+	}
+}

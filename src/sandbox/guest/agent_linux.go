@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/inorbithr/ahto/src/sandbox/wire"
@@ -33,7 +34,8 @@ func Agent() error {
 	if err != nil {
 		return err
 	}
-	s := &Server{Cgroups: CgroupDir}
+	// init (PID 1) powers off on SIGTERM.
+	s := &Server{Cgroups: CgroupDir, PowerOff: func() { _ = syscall.Kill(1, syscall.SIGTERM) }}
 	for {
 		conn, err := l.Accept()
 		if err != nil {
