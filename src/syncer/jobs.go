@@ -34,6 +34,10 @@ const (
 	KindSync        = "sync"
 	TriggerManual   = "manual"
 	TriggerSchedule = "schedule"
+	// TriggerWebhook is a push, tag or release GitHub told the server about (Pushed).
+	TriggerWebhook = "webhook"
+	// TriggerChange is a new commit, branch or tag in a folder of this machine (watch.go).
+	TriggerChange = "change"
 )
 
 // Errors a caller maps to its own codes.
@@ -53,7 +57,7 @@ var (
 // Job is one add or sync of a repository, as the caller sees it.
 type Job struct {
 	ID string `json:"id"`
-	// Kind is "add" or "sync"; Trigger is "manual" or "schedule".
+	// Kind is "add" or "sync"; Trigger is "manual", "schedule", "webhook" or "change".
 	Kind    string `json:"kind"`
 	Trigger string `json:"trigger"`
 	// Input is the URL or folder, without credentials.
@@ -109,12 +113,16 @@ type Options struct {
 	// LockWait is how long a job waits for another process to release the lake's write
 	// lock before it fails. Default two minutes.
 	LockWait time.Duration
+	// Watch is how often the refs of each folder of the lake are looked at; a change
+	// syncs the folder (watch.go). Default 2 seconds; below 0 turns watching off.
+	Watch time.Duration
 }
 
 // Defaults of Options and the queue.
 const (
 	defaultTick     = 30 * time.Second
 	defaultLockWait = 2 * time.Minute
+	defaultWatch    = 2 * time.Second
 	lockPoll        = 2 * time.Second
 	maxQueued       = 64
 	keepJobs        = 200
@@ -152,6 +160,9 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	}
 	if o.LockWait <= 0 {
 		o.LockWait = defaultLockWait
+	}
+	if o.Watch == 0 {
+		o.Watch = defaultWatch
 	}
 	sched, err := loadSchedule(s.Dir, s.SyncInterval)
 	if err != nil {
@@ -197,6 +208,13 @@ func (y *Syncer) Start() {
 			}
 		}
 	}()
+	if y.opt.Watch > 0 {
+		y.wg.Add(1)
+		go func() {
+			defer y.wg.Done()
+			y.watchFolders()
+		}()
+	}
 }
 
 // Close stops the schedule, cancels the running job and waits for it.
@@ -272,6 +290,45 @@ func (y *Syncer) sync(repo lake.RepositoryRow, trigger string) (Job, error) {
 		return j, nil
 	}
 	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
+}
+
+// follow is sync for a change the source says happened now: a running job may have
+// read the refs before it, so only a queued job is taken back, and else a new one
+// waits behind the running one.
+func (y *Syncer) follow(repo lake.RepositoryRow, trigger string) (Job, error) {
+	y.mu.Lock()
+	for _, id := range y.order {
+		if j := y.jobs[id]; j.Repo == repo.RepoID && j.State == StateQueued {
+			y.mu.Unlock()
+			return j.Job, nil
+		}
+	}
+	y.mu.Unlock()
+	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
+}
+
+// Pushed queues a sync of the repository of the lake whose identity key (git.Normalized)
+// is one of keys, after the job it may be running: its source says it has new commits,
+// branches or tags. ErrNotFound when the lake has none of them.
+func (y *Syncer) Pushed(ctx context.Context, trigger string, keys ...string) (Job, error) {
+	l, err := lake.Open(ctx, y.settings, lake.Read)
+	if errors.Is(err, lake.ErrNoLake) {
+		return Job{}, fmt.Errorf("%w: the lake has no repositories yet", ErrNotFound)
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	c, err := crawl.LoadCatalog(l)
+	_ = l.Close()
+	if err != nil {
+		return Job{}, err
+	}
+	for _, repo := range c.Repos() {
+		if repo.RemovedRun == nil && slices.Contains(keys, repo.IdentityKey) {
+			return y.follow(repo, trigger)
+		}
+	}
+	return Job{}, fmt.Errorf("%w: no repository of the lake is %s", ErrNotFound, strings.Join(keys, " or "))
 }
 
 // Find returns the repository name names, not removed.

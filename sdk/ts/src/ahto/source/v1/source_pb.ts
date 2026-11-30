@@ -560,7 +560,8 @@ export type SyncJob = Message<"ahto.source.v1.SyncJob"> & {
   kind: string;
 
   /**
-   * "manual" (a call) or "schedule" (the sync interval).
+   * "manual" (a call), "schedule" (the sync interval), "change" (a new commit, branch
+   * or tag in a folder the server watches) or "webhook" (a GitHub push or release).
    *
    * @generated from field: string trigger = 3;
    */
