@@ -114,6 +114,14 @@ sequenceDiagram
   Rust and TypeScript SDKs and the UI's copy.
 - `docs/configuration.md` and `docs/lake.md`: the setting, the GitHub setup, the laptop
   recipe with `gh webhook forward`, and the trigger values.
+- `scripts/webhook-forward.sh` (asked 2026-11-30: "create script for this"): the laptop
+  recipe in one command. It makes the secret file once (mode 0600), sets
+  `lake.webhook.secret_file` through `POST /v1/settings` when a gateway runs, or writes it
+  to the saved settings file when none does (and stops with the lines to add when that file
+  already has another `lake:` section, rather than editing YAML by hand). It then checks
+  the route (401 on, 404 means restart), installs `cli/gh-webhook` when missing and runs
+  `gh webhook forward`. The secret reaches `gh` only as its flag, which is the only way the
+  extension takes it.
 
 ## Proof
 
@@ -137,6 +145,15 @@ Run on 2026-11-30 on a clean export of the branch:
   The lake's manifest changed, and the site's release job (a systemd path unit on that file)
   ran at 19:38:06Z. A second delivery for the same push, the `create` event, ended
   `unchanged`.
+
+- `scripts/webhook-forward.sh`, 2026-11-30, on a Mac against a scratch gateway (own config
+  and data folders, a free port) with a stub `gh`: with no gateway and no settings file it
+  wrote the secret (0600, 64 hex characters) and the setting, and called
+  `gh webhook forward` with the right repository, events and URL; a gateway started on that
+  file answered 401 to an unsigned delivery; a run against a gateway without the setting
+  saved it through the API and said to restart, and after the restart an unsigned delivery
+  was 401 and a signed ping 200; a second run kept the same secret; a settings file with
+  another `lake:` section stopped the script with exit 1 and the lines to add.
 
 ## Not built
 
