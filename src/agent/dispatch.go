@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -25,6 +26,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -49,6 +51,10 @@ type DispatchOptions struct {
 	Dial func(ctx context.Context, p DispatchPeer) (grpc.ClientConnInterface, func() error, error)
 	// Fetch answers the tree of repo at commit as a tar; nil fetches it with git.
 	Fetch func(ctx context.Context, repo, commit string) ([]byte, error)
+	// Recheck says whether the caller of a dispatched run, as the gateway's metadata in
+	// ctx names it, is still a signed-in admin of the network. The peer asks at every
+	// heartbeat and stops the run once it is not. Nil asks nothing.
+	Recheck func(ctx context.Context) error
 }
 
 // SetDispatch sets how runs go to other peers and come from them. Call it before serving.
@@ -124,14 +130,22 @@ func checkDispatch(req task) error {
 		return bad("at most %d egress_hosts", MaxEgressHosts)
 	}
 	for _, h := range hosts {
-		switch {
-		case strings.Contains(h, "*"):
-			return bad("egress host %q is a wildcard; name each host", h)
-		case net.ParseIP(strings.Trim(h, "[]")) != nil:
-			return bad("egress host %q is an address; name the host", h)
-		case !egress.ValidName(h):
-			return bad("egress host %q is not a host name", h)
+		if err := egressName(h); err != nil {
+			return bad("%v", err)
 		}
+	}
+	return nil
+}
+
+// egressName checks one egress host: a host name, not a wildcard or an address.
+func egressName(h string) error {
+	switch {
+	case strings.Contains(h, "*"):
+		return fmt.Errorf("egress host %q is a wildcard; name each host", h)
+	case net.ParseIP(strings.Trim(h, "[]")) != nil:
+		return fmt.Errorf("egress host %q is an address; name the host", h)
+	case !egress.ValidName(h):
+		return fmt.Errorf("egress host %q is not a host name", h)
 	}
 	return nil
 }
@@ -348,6 +362,14 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if !repoAllowed(d.Repos, n.IdentityKey) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is not in agents.dispatch.repos", n.IdentityKey)
 	}
+	for _, h := range run.GetEgressHosts() {
+		if !d.egressAllowed(h) {
+			return status.Errorf(codes.PermissionDenied, "egress host %s is not in agents.dispatch.egress_hosts", h)
+		}
+	}
+	if id := req.GetCallerRunId(); !p2p.Text(id, maxCallerRunID) {
+		return status.Errorf(codes.InvalidArgument, "caller_run_id is at most %d characters of plain text", maxCallerRunID)
+	}
 	pname := run.GetProvider()
 	if pname == "" {
 		pname = DefaultProvider
@@ -371,9 +393,18 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
+	person := protocol.FromGateway(ctx, protocol.MDPerson)
+	release, err := s.hold(person, req.GetCallerRunId(), d.maxRuns())
+	if err != nil {
+		return err
+	}
+	defer release()
 	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit()}, s.peer(), run.GetModel())
 	if err != nil {
 		return err
+	}
+	if rec != nil {
+		rec.add(context.WithoutCancel(ctx), RunEventDispatched, "by "+person+", caller run "+cmp.Or(req.GetCallerRunId(), "none"))
 	}
 	var sendMu sync.Mutex
 	send := func(m *agentv1.DispatchResponse) error {
@@ -395,9 +426,12 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		hosts: run.GetEgressHosts(), task: t,
 	}))
 
-	// Heartbeats tell the caller this peer still runs it while the agent is quiet.
+	// Heartbeats tell the caller this peer still runs it while the agent is quiet. Each
+	// one first asks whether the caller is still an admin of the network: once removed
+	// or demoted, or once its session ends, the run stops.
 	beat := max(time.Second, time.Until(until.AsTime())/3)
 	hb := make(chan struct{})
+	var revoked atomic.Pointer[error]
 	go func() {
 		tick := time.NewTicker(beat)
 		defer tick.Stop()
@@ -406,6 +440,14 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 			case <-hb:
 				return
 			case <-tick.C:
+				if rc := s.dispatch.Recheck; rc != nil {
+					if err := rc(ctx); err != nil {
+						err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
+						revoked.Store(&err)
+						cancel()
+						return
+					}
+				}
 				if send(&agentv1.DispatchResponse{}) != nil {
 					cancel()
 					return
@@ -423,7 +465,44 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 			cancel()
 		}
 	}
+	if err := revoked.Load(); err != nil {
+		return *err
+	}
 	return sendErr
+}
+
+// maxCallerRunID is the longest caller_run_id a peer takes.
+const maxCallerRunID = 64
+
+// hold counts a dispatched run in until release: it refuses one over max with
+// RESOURCE_EXHAUSTED, and a second one of the same caller run (person and id) while the
+// first runs with ALREADY_EXISTS. A run with no caller id is only counted.
+func (s *Server) hold(person, callerRun string, max int) (release func(), err error) {
+	key := ""
+	if callerRun != "" {
+		key = person + "\x00" + callerRun
+	}
+	s.liveMu.Lock()
+	defer s.liveMu.Unlock()
+	if s.live == nil {
+		s.live = map[string]bool{}
+	}
+	switch {
+	case key != "" && s.live[key]:
+		return nil, status.Errorf(codes.AlreadyExists, "run %s of this caller already runs here", callerRun)
+	case s.running >= max:
+		return nil, status.Errorf(codes.ResourceExhausted, "this peer runs %d dispatched runs at once (agents.dispatch.max_runs); try again later", max)
+	}
+	s.running++
+	if key != "" {
+		s.live[key] = true
+	}
+	return func() {
+		s.liveMu.Lock()
+		defer s.liveMu.Unlock()
+		s.running--
+		delete(s.live, key)
+	}, nil
 }
 
 // credential is the one variable that lets the CLI reach the model from a sandbox: an

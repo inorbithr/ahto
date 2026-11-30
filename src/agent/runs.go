@@ -47,6 +47,9 @@ func (s *Server) SetRuns(r Runs) {
 const (
 	RunEventPrompt = "prompt" // what the agent was asked
 	RunEventAnswer = "answer" // the final answer
+	// RunEventDispatched names who dispatched a run here (RFC 0030): the caller's person
+	// and the run's id in the caller's run table.
+	RunEventDispatched = "dispatched"
 	// RunEventLateFinish is how a run ended after it was marked lost: its lease ran out
 	// while it still ran (the machine slept, or the clock jumped). Lost is final, so the
 	// row stays lost, and this event keeps the outcome.
@@ -296,6 +299,9 @@ func PatchText(p *Patch) string {
 	fmt.Fprintf(&b, "base: %s\ndiff sha256: %s", p.BaseCommit, p.DiffSHA256)
 	if p.Truncated {
 		b.WriteString(" (too large to send)")
+	}
+	if p.ListsCut {
+		b.WriteString("\nsome lists are cut at their cap")
 	}
 	return b.String()
 }

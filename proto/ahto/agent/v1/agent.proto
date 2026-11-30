@@ -241,6 +241,9 @@ message Patch {
   bool truncated = 7;
   // The hosts the sandbox asked its egress gate for and was refused.
   repeated string refused_hosts = 8;
+  // Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
+  // the diff still holds every change.
+  bool lists_cut = 9;
 }
 
 // DispatchRequest is the input of Dispatch.

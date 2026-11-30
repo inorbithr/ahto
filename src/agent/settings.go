@@ -63,9 +63,36 @@ type Dispatch struct {
 	// Repos are the repositories this peer may fetch for a dispatched run: globs (path.Match)
 	// over the normalized URL, host/path such as github.com/acme/*. Empty allows none.
 	Repos []string `yaml:"repos"`
+	// EgressHosts are the hosts a dispatched run may ask to reach from its sandbox, besides
+	// the model API, which it always reaches. A run that names another host is refused
+	// before any sandbox starts. Empty allows the model API only.
+	EgressHosts []string `yaml:"egress_hosts"`
+	// MaxRuns is how many dispatched runs this peer runs at once; one more is refused with
+	// RESOURCE_EXHAUSTED before it fetches anything. 0 is DefaultMaxRuns.
+	MaxRuns int `yaml:"max_runs"`
 	// Firecracker is the sandbox provider dispatched runs use. It is opened only when
 	// Accept is on and its paths are set, and only on Linux.
 	Firecracker firecracker.Config `yaml:"firecracker"`
+}
+
+// DefaultMaxRuns is how many dispatched runs a peer runs at once when max_runs is 0.
+const DefaultMaxRuns = 2
+
+// maxRuns is MaxRuns, or DefaultMaxRuns for 0.
+func (d Dispatch) maxRuns() int {
+	if d.MaxRuns > 0 {
+		return d.MaxRuns
+	}
+	return DefaultMaxRuns
+}
+
+// egressAllowed says whether this peer lets a dispatched run reach host: the model API,
+// or a host of EgressHosts. Host names compare without case.
+func (d Dispatch) egressAllowed(host string) bool {
+	if strings.EqualFold(host, ModelAPIHost) {
+		return true
+	}
+	return slices.ContainsFunc(d.EgressHosts, func(h string) bool { return strings.EqualFold(h, host) })
 }
 
 // DispatchPeer is how this peer reaches another one: its gateway's address and its id.
@@ -312,6 +339,14 @@ func (d *Dispatch) validate() []error {
 		if _, err := path.Match(g, ""); err != nil || g == "" || strings.Contains(g, "://") {
 			errs = append(errs, fmt.Errorf("agents.dispatch.repos[%d]: %q is not a host/path glob", i, g))
 		}
+	}
+	for i, h := range d.EgressHosts {
+		if err := egressName(h); err != nil {
+			errs = append(errs, fmt.Errorf("agents.dispatch.egress_hosts[%d]: %w", i, err))
+		}
+	}
+	if d.MaxRuns < 0 {
+		errs = append(errs, errors.New("agents.dispatch.max_runs: 0 or more"))
 	}
 	return errs
 }

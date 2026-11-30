@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 
 	"google.golang.org/grpc"
@@ -34,6 +35,11 @@ type Server struct {
 	runs *Runs
 	// dispatch is what runs agents on other peers and for them (SetDispatch).
 	dispatch DispatchOptions
+	// live are the dispatched runs running here, by the caller's person and run id: one
+	// more than agents.dispatch.max_runs, or a second of the same run, is refused.
+	liveMu  sync.Mutex
+	live    map[string]bool
+	running int
 }
 
 // NewServer serves the agents of reg.
@@ -212,7 +218,7 @@ func eventPB(e Event) *agentv1.Event {
 	if p := e.Patch; p != nil {
 		out.Patch = &agentv1.Patch{
 			Files: p.Files, Commands: p.Commands, Hosts: p.Hosts, BaseCommit: p.BaseCommit,
-			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts,
+			DiffSha256: p.DiffSHA256, Diff: p.Diff, Truncated: p.Truncated, RefusedHosts: p.RefusedHosts, ListsCut: p.ListsCut,
 		}
 	}
 	return out
@@ -244,7 +250,7 @@ func EventFromPB(e *agentv1.Event) Event {
 	if p := e.GetPatch(); p != nil {
 		out.Patch = &Patch{
 			Files: p.GetFiles(), Commands: p.GetCommands(), Hosts: p.GetHosts(), BaseCommit: p.GetBaseCommit(),
-			DiffSHA256: p.GetDiffSha256(), Diff: p.GetDiff(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(),
+			DiffSHA256: p.GetDiffSha256(), Diff: p.GetDiff(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(), ListsCut: p.GetListsCut(),
 		}
 	}
 	return out

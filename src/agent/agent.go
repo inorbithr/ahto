@@ -113,6 +113,8 @@ type Patch struct {
 	Truncated bool
 	// RefusedHosts are the hosts the sandbox asked its egress gate for and was refused.
 	RefusedHosts []string
+	// ListsCut is set when Files, Commands, Hosts or RefusedHosts was cut at its cap (MaxListed).
+	ListsCut bool
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.

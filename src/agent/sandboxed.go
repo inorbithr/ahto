@@ -30,6 +30,10 @@ import (
 // run's egress gate lets through unless the run names more.
 const ModelAPIHost = "api.anthropic.com"
 
+// MaxListed is the most entries a patch keeps in its files, hosts and refused hosts (and
+// maxCommands in its commands); past it the list is cut and Patch.ListsCut is set.
+const MaxListed = 1000
+
 // MaxDiff is the largest diff a dispatched run sends back; a larger one is named by its
 // hash only.
 const MaxDiff = 16 << 20
@@ -89,17 +93,24 @@ func (r sandboxRun) run(ctx context.Context, em *emitter) (string, *int, error) 
 		return "", nil, fmt.Errorf("the tree of %s is %d bytes, over the sandbox's %d", r.commit, len(tree), maxCopy)
 	}
 
-	var mu sync.Mutex
-	reached, refused := map[string]bool{}, map[string]bool{}
+	var (
+		mu               sync.Mutex
+		reached, refused = map[string]bool{}, map[string]bool{}
+		cut              bool // a host list reached MaxListed
+	)
 	sb, err := r.prov.Create(ctx, sandbox.Spec{Egress: &sandbox.Egress{
 		Hosts: slices.Concat([]string{ModelAPIHost}, r.hosts),
 		Report: func(host string, _ uint16, allowed bool) {
 			mu.Lock()
 			defer mu.Unlock()
+			m := refused
 			if allowed {
-				reached[host] = true
+				m = reached
+			}
+			if len(m) < MaxListed || m[host] {
+				m[host] = true
 			} else {
-				refused[host] = true
+				cut = true
 			}
 		},
 	}})
@@ -161,11 +172,21 @@ sha256sum ` + guestPatch
 	if err != nil {
 		return text, code, errors.Join(runErr, fmt.Errorf("copying the file list out: %w", err))
 	}
+	// The lists come from the sandbox: each is cut at MaxListed and scrubbed like the
+	// agent's events, as a file or host name can carry the credential too.
 	p := &Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}
 	for f := range strings.SplitSeq(string(files), "\x00") {
-		if f != "" {
-			p.Files = append(p.Files, f)
+		if f == "" {
+			continue
 		}
+		if len(p.Files) == MaxListed {
+			p.ListsCut = true
+			break
+		}
+		p.Files = append(p.Files, r.scrub(f))
+	}
+	if len(p.Commands) > maxCommands {
+		p.Commands, p.ListsCut = p.Commands[:maxCommands], true
 	}
 	if size > MaxDiff {
 		p.Truncated = true
@@ -183,7 +204,8 @@ sha256sum ` + guestPatch
 		p.Diff, p.DiffSHA256 = diff, hex.EncodeToString(h[:])
 	}
 	mu.Lock()
-	p.Hosts, p.RefusedHosts = slices.Sorted(maps.Keys(reached)), slices.Sorted(maps.Keys(refused))
+	p.Hosts, p.RefusedHosts = r.scrubAll(slices.Sorted(maps.Keys(reached))), r.scrubAll(slices.Sorted(maps.Keys(refused)))
+	p.ListsCut = p.ListsCut || cut
 	mu.Unlock()
 	em.send(Event{Kind: EventPatch, Patch: p})
 	return text, code, runErr
@@ -269,6 +291,14 @@ func (r sandboxRun) scrub(text string) string {
 	return secscan.Redact(text)
 }
 
+// scrubAll scrubs each of list in place and answers it.
+func (r sandboxRun) scrubAll(list []string) []string {
+	for i, s := range list {
+		list[i] = r.scrub(s)
+	}
+	return list
+}
+
 // sizeAndSum reads the last two lines of the collect script: the diff's size, then
 // sha256sum's line.
 func sizeAndSum(out string) (int64, string, error) {
@@ -317,7 +347,7 @@ func (p *sandboxParser) line(b []byte) []Event {
 			}
 			if json.Unmarshal(t.Input, &in) == nil && in.Command != "" {
 				p.mu.Lock()
-				if len(p.commands) < maxCommands {
+				if len(p.commands) <= maxCommands { // one more says the list was cut
 					c := in.Command
 					if len(c) > maxCommand {
 						c = c[:maxCommand] + "..."

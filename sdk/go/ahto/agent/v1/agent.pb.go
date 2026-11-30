@@ -772,7 +772,10 @@ type Patch struct {
 	// Whether the diff was too large to send (over 16 MiB); diff_sha256 still names it.
 	Truncated bool `protobuf:"varint,7,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// The hosts the sandbox asked its egress gate for and was refused.
-	RefusedHosts  []string `protobuf:"bytes,8,rep,name=refused_hosts,json=refusedHosts,proto3" json:"refused_hosts,omitempty"`
+	RefusedHosts []string `protobuf:"bytes,8,rep,name=refused_hosts,json=refusedHosts,proto3" json:"refused_hosts,omitempty"`
+	// Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
+	// the diff still holds every change.
+	ListsCut      bool `protobuf:"varint,9,opt,name=lists_cut,json=listsCut,proto3" json:"lists_cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -861,6 +864,13 @@ func (x *Patch) GetRefusedHosts() []string {
 		return x.RefusedHosts
 	}
 	return nil
+}
+
+func (x *Patch) GetListsCut() bool {
+	if x != nil {
+		return x.ListsCut
+	}
+	return false
 }
 
 // DispatchRequest is the input of Dispatch.
@@ -1843,7 +1853,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\texit_code\x18\x06 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12*\n" +
 	"\x05patch\x18\a \x01(\v2\x14.ahto.agent.v1.PatchR\x05patchB\f\n" +
 	"\n" +
-	"_exit_code\"\xe8\x01\n" +
+	"_exit_code\"\x85\x02\n" +
 	"\x05Patch\x12\x14\n" +
 	"\x05files\x18\x01 \x03(\tR\x05files\x12\x1a\n" +
 	"\bcommands\x18\x02 \x03(\tR\bcommands\x12\x14\n" +
@@ -1854,7 +1864,8 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"diffSha256\x12\x12\n" +
 	"\x04diff\x18\x06 \x01(\fR\x04diff\x12\x1c\n" +
 	"\ttruncated\x18\a \x01(\bR\ttruncated\x12#\n" +
-	"\rrefused_hosts\x18\b \x03(\tR\frefusedHosts\"\x9f\x01\n" +
+	"\rrefused_hosts\x18\b \x03(\tR\frefusedHosts\x12\x1b\n" +
+	"\tlists_cut\x18\t \x01(\bR\blistsCut\"\x9f\x01\n" +
 	"\x0fDispatchRequest\x12+\n" +
 	"\x03run\x18\x01 \x01(\v2\x19.ahto.agent.v1.RunRequestR\x03run\x12;\n" +
 	"\vlease_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +

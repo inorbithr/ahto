@@ -11,12 +11,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
@@ -44,6 +46,10 @@ type fakeBox struct {
 	// agent is the agent's exec; nil prints agentLines and exits 0.
 	agent func(ctx context.Context, emit func(sandbox.Event)) (int, error)
 	diff  []byte
+	// files is the file list the collect step copies out; nil is key.txt and main.go.
+	files []string
+	// refused are more hosts the egress gate reports refused.
+	refused []string
 }
 
 var agentLines = []string{
@@ -66,6 +72,9 @@ func (f *fakeBox) Create(_ context.Context, spec sandbox.Spec) (sandbox.Sandbox,
 	if r := spec.Egress.Report; r != nil {
 		r(ModelAPIHost, 443, true)
 		r("evil.example", 443, false)
+		for _, h := range f.refused {
+			r(h, 443, false)
+		}
 	}
 	return f, nil
 }
@@ -107,6 +116,9 @@ func (f *fakeBox) CopyIn(_ context.Context, path string, data []byte, _ fs.FileM
 func (f *fakeBox) CopyOut(_ context.Context, path string) ([]byte, error) {
 	switch path {
 	case guestFiles:
+		if f.files != nil {
+			return []byte(strings.Join(f.files, "\x00") + "\x00"), nil
+		}
 		return []byte("key.txt\x00main.go\x00"), nil
 	case guestPatch:
 		return f.diff, nil
@@ -130,6 +142,7 @@ func peerSettings() Settings {
 	s.Claude = Config{Enabled: true, Auth: AuthAPIKey, APIKey: testCred, Binary: "ahto-test-no-such-claude", Timeout: DefaultTimeout}
 	s.Dispatch.Accept = true
 	s.Dispatch.Repos = []string{"example.com/acme/*"}
+	s.Dispatch.EgressHosts = []string{"proxy.golang.org"}
 	return s
 }
 
@@ -258,6 +271,9 @@ func TestDispatchRefusals(t *testing.T) {
 		{name: "no prompt", req: dispatchReq(func(r *agentv1.RunRequest) { r.Prompt = "" }), want: codes.InvalidArgument},
 		{name: "caller path", req: dispatchReq(func(r *agentv1.RunRequest) { r.Dir = "/home/someone/app" }), want: codes.InvalidArgument},
 		{name: "wildcard egress", req: dispatchReq(func(r *agentv1.RunRequest) { r.EgressHosts = []string{"*.golang.org"} }), want: codes.InvalidArgument},
+		{name: "egress host not allowed", req: dispatchReq(func(r *agentv1.RunRequest) { r.EgressHosts = []string{"proxy.golang.org", "evil.example"} }), want: codes.PermissionDenied},
+		{name: "no egress hosts", settings: func(s *Settings) { s.Dispatch.EgressHosts = nil }, want: codes.PermissionDenied},
+		{name: "caller run id with a newline", req: func() *agentv1.DispatchRequest { r := dispatchReq(nil); r.CallerRunId = "r-1\nforged"; return r }(), want: codes.InvalidArgument},
 		{name: "repo not allowed", req: dispatchReq(func(r *agentv1.RunRequest) { r.RepoUrl = "https://example.com/other/app.git" }), want: codes.PermissionDenied},
 		{name: "no repos", settings: func(s *Settings) { s.Dispatch.Repos = nil }, want: codes.PermissionDenied},
 		{name: "unknown provider", req: dispatchReq(func(r *agentv1.RunRequest) { r.Provider = "docker" }), want: codes.FailedPrecondition},
@@ -353,7 +369,7 @@ func TestSandboxedRun(t *testing.T) {
 		t.Errorf("commands %q", patch.Commands)
 	case strings.Join(patch.Hosts, ",") != ModelAPIHost || strings.Join(patch.RefusedHosts, ",") != "evil.example":
 		t.Errorf("hosts %q, refused %q", patch.Hosts, patch.RefusedHosts)
-	case patch.BaseCommit != testCommit || patch.Truncated:
+	case patch.BaseCommit != testCommit || patch.Truncated || patch.ListsCut:
 		t.Errorf("patch %+v", patch)
 	case strings.Contains(string(patch.Diff), testCred) || hex.EncodeToString(sum[:]) != patch.DiffSHA256:
 		t.Errorf("diff %q, sha %s", patch.Diff, patch.DiffSHA256)
@@ -503,6 +519,13 @@ func TestDispatchTwoPeers(t *testing.T) {
 	if err != nil || len(pr) != 1 || pr[0].State != runs.Finished || pr[0].Peer != "peer-b" {
 		t.Fatalf("peer rows %+v %v", pr, err)
 	}
+	// The peer's log names who dispatched the run and the caller's run id.
+	_, pevs := eventKinds(t, dial(t, peer), pr[0].ID)
+	if !slices.ContainsFunc(pevs, func(e *agentv1.RunEvent) bool {
+		return e.GetKind() == RunEventDispatched && e.GetText() == "by p-admin, caller run "+id
+	}) {
+		t.Errorf("peer log %v has no dispatched event for %s", pevs, id)
+	}
 }
 
 // TestDispatchDeclined: a peer that refuses the run ends the caller's row failed with
@@ -599,8 +622,10 @@ const testPeerID = "12D3KooWPjceQrSwdWXPyLLeABRXmuqt69Rg3sBYbU1Nft9HyQ6X"
 // host/path, never a URL.
 func TestDispatchSettings(t *testing.T) {
 	good := Dispatch{
-		Peers: map[string]DispatchPeer{"linux": {URL: "https://peer.example.com:8443", PeerID: testPeerID}, "here": {URL: "http://127.0.0.1:9090", PeerID: testPeerID}},
-		Repos: []string{"github.com/acme/*"},
+		Peers:       map[string]DispatchPeer{"linux": {URL: "https://peer.example.com:8443", PeerID: testPeerID}, "here": {URL: "http://127.0.0.1:9090", PeerID: testPeerID}},
+		Repos:       []string{"github.com/acme/*"},
+		EgressHosts: []string{"proxy.golang.org"},
+		MaxRuns:     1,
 	}
 	if errs := good.validate(); len(errs) > 0 {
 		t.Fatalf("good settings: %v", errs)
@@ -618,9 +643,175 @@ func TestDispatchSettings(t *testing.T) {
 		"URL as repo":   {Repos: []string{"https://github.com/acme/*"}},
 		"bad glob":      {Repos: []string{"github.com/acme/["}},
 		"empty glob":    {Repos: []string{""}},
+		"egress glob":   {EgressHosts: []string{"*.golang.org"}},
+		"egress IP":     {EgressHosts: []string{"192.0.2.1"}},
+		"egress port":   {EgressHosts: []string{"proxy.golang.org:443"}},
+		"max runs < 0":  {MaxRuns: -1},
 	} {
 		if errs := d.validate(); len(errs) == 0 {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+// blockingBox is a fakeBox whose agent waits for its run to end; started is closed when
+// the first agent starts.
+func blockingBox() (*fakeBox, <-chan struct{}) {
+	started := make(chan struct{})
+	var once sync.Once
+	return &fakeBox{agent: func(ctx context.Context, _ func(sandbox.Event)) (int, error) {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		return 1, ctx.Err()
+	}}, started
+}
+
+// TestDispatchLimits: a peer runs at most agents.dispatch.max_runs dispatched runs at
+// once and refuses one more with RESOURCE_EXHAUSTED; a second dispatch of the same caller
+// run is refused with ALREADY_EXISTS while the first runs. Neither makes a row.
+func TestDispatchLimits(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		max     int
+		callers [2]string
+		want    codes.Code
+	}{
+		{name: "over max_runs", max: 1, callers: [2]string{"r-1", "r-2"}, want: codes.ResourceExhausted},
+		{name: "same caller run", max: 2, callers: [2]string{"r-1", "r-1"}, want: codes.AlreadyExists},
+		{name: "second run fits", max: 2, callers: [2]string{"r-1", "r-2"}, want: codes.OK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := peerSettings()
+			s.Dispatch.MaxRuns = c.max
+			box, started := blockingBox()
+			srv, st := newPeer(t, s, box)
+			cl := dial(t, srv)
+			ctx, cancel := context.WithCancel(asPerson(context.Background(), "p-admin"))
+			defer cancel()
+			first := dispatchReq(nil)
+			first.CallerRunId = c.callers[0]
+			s1, err := cl.Dispatch(ctx, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = drain[*agentv1.DispatchResponse](s1)
+			}()
+			<-started
+
+			second := dispatchReq(nil)
+			second.CallerRunId = c.callers[1]
+			ctx2, cancel2 := context.WithTimeout(ctx, 200*time.Millisecond)
+			defer cancel2()
+			s2, err := cl.Dispatch(ctx2, second)
+			if err == nil {
+				_, err = drain[*agentv1.DispatchResponse](s2)
+			}
+			got := code(err)
+			if c.want == codes.OK && got == codes.DeadlineExceeded || got == codes.Canceled {
+				got = codes.OK // it ran until the test's deadline
+			}
+			if got != c.want {
+				t.Fatalf("second run: %v, want %v", err, c.want)
+			}
+			if rs, _ := st.List(context.Background(), runs.Filter{}); c.want != codes.OK && len(rs) != 1 {
+				t.Errorf("%d rows, want the first run's only", len(rs))
+			}
+			cancel()
+			<-done
+			// Once the runs end, their slots and caller ids are free again (the handler
+			// returns just after the client sees the stream end).
+			var n, live int
+			for range 100 {
+				srv.liveMu.Lock()
+				n, live = srv.running, len(srv.live)
+				srv.liveMu.Unlock()
+				if n == 0 && live == 0 {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if n != 0 || live != 0 {
+				t.Errorf("after the runs: %d running, %d live", n, live)
+			}
+		})
+	}
+}
+
+// TestDispatchRecheck: a caller that stops being an admin of the network while its run
+// runs ends the run with PERMISSION_DENIED at the next heartbeat.
+func TestDispatchRecheck(t *testing.T) {
+	box, _ := blockingBox()
+	srv, st := newPeer(t, peerSettings(), box)
+	var calls atomic.Int32
+	srv.dispatch.Recheck = func(ctx context.Context) error {
+		calls.Add(1)
+		if protocol.FromGateway(ctx, protocol.MDPerson) != "p-admin" {
+			t.Error("recheck without the caller's metadata")
+		}
+		return status.Error(codes.PermissionDenied, "not an admin of this network")
+	}
+	req := dispatchReq(nil)
+	req.LeaseUntil = timestamppb.New(time.Now().Add(3 * time.Second)) // a heartbeat a second
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, req)
+	if err == nil {
+		_, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "not an admin") {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	if calls.Load() == 0 {
+		t.Error("the peer never rechecked the caller")
+	}
+	rs, _ := st.List(context.Background(), runs.Filter{})
+	if len(rs) != 1 || rs[0].State == runs.Finished {
+		t.Errorf("rows %+v, want one run that did not finish", rs)
+	}
+}
+
+// TestSandboxedRunLists: the file and host lists a sandbox hands back are cut at
+// MaxListed, marked cut, and scrubbed of the credential like the agent's events.
+func TestSandboxedRunLists(t *testing.T) {
+	files := []string{"leak-" + testCred + ".txt"}
+	for i := range MaxListed + 5 {
+		files = append(files, "f"+strconv.Itoa(i))
+	}
+	refused := []string{testCred + ".example"}
+	for i := range MaxListed + 5 {
+		refused = append(refused, "h"+strconv.Itoa(i)+".example")
+	}
+	box := &fakeBox{diff: []byte("+x\n"), files: files, refused: refused, agent: func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+		for i := range maxCommands + 5 {
+			emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t` +
+				strconv.Itoa(i) + `","name":"Bash","input":{"command":"echo ` + strconv.Itoa(i) + `"}}]}}` + "\n")})
+		}
+		return 0, nil
+	}}
+	srv := NewServer(NewRegistry(peerSettings(), Options{Version: "test"}))
+	a, _ := srv.reg.Get(Claude)
+	ca := a.(*claudeAgent)
+	cred, _ := ca.credential()
+	var patch *Patch
+	for e := range sandboxed(context.Background(), sandboxRun{prov: box, fetch: fakeFetch, agent: ca, cred: cred, repo: testRepo, commit: testCommit, task: Task{Prompt: "x"}}) {
+		if e.Kind == EventPatch {
+			patch = e.Patch
+		}
+	}
+	if patch == nil {
+		t.Fatal("no patch")
+	}
+	if !patch.ListsCut || len(patch.Files) != MaxListed || len(patch.RefusedHosts) != MaxListed || len(patch.Commands) != maxCommands {
+		t.Errorf("cut %v, %d files, %d refused hosts, %d commands", patch.ListsCut, len(patch.Files), len(patch.RefusedHosts), len(patch.Commands))
+	}
+	all := strings.Join(slices.Concat(patch.Files, patch.Hosts, patch.RefusedHosts), " ")
+	if strings.Contains(all, testCred) {
+		t.Error("a list holds the credential")
+	}
+	if !strings.Contains(all, "leak-[secret].txt") {
+		t.Errorf("the leaking file name is not masked: %q", patch.Files[0])
 	}
 }
