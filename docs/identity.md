@@ -54,8 +54,14 @@ Open the web UI and enter the code; you are the network's owner. A newer code re
 A gateway with `protocol.allow_remote` set mints none, so on one of those, sign in with a
 device key or a passkey you added earlier.
 
-A session stays signed in: a device key renews it by itself. A session opened with a passkey
-lasts 24 hours and is renewed only by the same passkey.
+How long a session lasts depends on the network's session profile, part of its policy
+(`GET /v1/identity/policy`):
+
+- **personal** (the default): each call keeps the session alive, and it ends after 30 days
+  without use. The policy can set a different idle limit.
+- **enterprise**: after an hour without use, the session refuses calls until the same device
+  key or passkey signs in again (`POST /v1/identity/signin`). That keeps the session. Either
+  way it ends 24 hours after sign-in.
 
 ## Bring someone in
 
