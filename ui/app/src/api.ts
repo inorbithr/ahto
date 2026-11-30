@@ -120,6 +120,9 @@ export const unserved = (e: unknown) => /no route matches|no rpc has the name|ha
 export const serverText = (e: unknown) =>
   (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
 
+/** Fired on window when a call answers 401 outside the identity routes. */
+export const SIGNIN_EVENT = "ahto:signin";
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API}${path}`, init);
   if (!res.ok) {
@@ -135,6 +138,9 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
     } catch {
       /* not JSON: the status says it */
     }
+    // The session ended (signed out elsewhere, revoked, expired): the sign-in gate (views/signin.tsx) shows
+    // the sign-in page again. Identity's own routes answer 401 as part of signing in, so they do not count.
+    if (res.status === 401 && !path.startsWith("/v1/identity/") && typeof window !== "undefined") window.dispatchEvent(new Event(SIGNIN_EVENT));
     throw new ApiError(line, res.status, code, query);
   }
   return res;
