@@ -6,15 +6,8 @@ imports a package or where a name is used.
 
 ## Languages
 
-| Language | Extensions | Parser |
-|---|---|---|
-| Go | `.go` | Go's own `go/parser` |
-| Rust | `.rs` | tree-sitter |
-| C, C++ | `.c` `.h`, `.cc` `.cpp` `.cxx` `.hh` `.hpp` and more | tree-sitter |
-| JavaScript, TypeScript, TSX | `.js` `.mjs` `.cjs` `.jsx`, `.ts` `.mts` `.cts`, `.tsx` | tree-sitter |
-| Python, Java, PHP | `.py` `.pyi`, `.java`, `.php` | tree-sitter |
-| Solidity, Cairo, FunC, Circom, Tact, Move, Sway | `.sol`, `.cairo`, `.fc` `.func`, `.circom`, `.tact`, `.move`, `.sw` | tree-sitter |
-| Noir | `.nr` | tree-sitter, only in a build with `-tags noir` |
+ahto parses Go with Go's own `go/parser` and every other language with a tree-sitter grammar.
+The [languages table](../README.md#languages) lists them with their extensions.
 
 The grammars are vendored under `third_party/treesitter` and compiled into `ahto`
 with cgo. A build without cgo parses Go only. The Noir grammar is GPL-3.0, so the binaries
@@ -63,8 +56,8 @@ counts twice. `ahto parse` reports how many blobs it parsed again as `reparsed`.
 ## Syntax trees
 
 `ahto inspect --ast <ref>:<path>` prints the syntax tree of one file, and the `GetSyntax`
-rpc of the [source service](gateway.md#the-source-service) returns it, for any language in
-the table above.
+rpc of the [source service](gateway.md#the-source-service) returns it, for any language
+ahto parses.
 
 `syntax_nodes` is by far the largest parsing table, and it is on by default
 (`lake.parse.syntax_nodes`). For the whole history of golang/go (191,272 distinct Go blobs,

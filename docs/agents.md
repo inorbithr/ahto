@@ -51,9 +51,10 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 - Agents run on the owner's machine only. The gateway refuses a call when it is in public mode,
   and when `protocol.allow_remote` is set, because there is no sign-in for the caller yet.
 - No `ahto agents` command exists.
-- Three building blocks have code and tests but no command or API yet: a proxy that keeps the
-  agent's credentials out of its hands (RFC 0022), a workspace an agent works in and hands back
-  as a patch (RFC 0023), and a table of runs (RFC 0024). Do not rely on them.
+- The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
+  `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
+  no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023),
+  and a table of runs (RFC 0024). Do not rely on them.
 
 The design is [RFC 0016](../atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
 

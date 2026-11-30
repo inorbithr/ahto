@@ -131,3 +131,40 @@ Checked on 2026-11-26 against the public demo API:
     and no emails. The only matches were the sample `git@github.com:org/repo.git` and `/Users/you/...`.
   - ahto.dev links to `/docs`, `/docs/api`, `/docs/first-crawl` and `/docs/asking-questions` on the demo.
   - Still open: the 404 for a missing `.md` (see Open).
+
+## 2026-11-30: README rewrite and docs grouped by task
+
+**Asked** (owner): "Ahto's main README.md is outdated based on all the things and docs ... see what you are actually
+writing and if text actually makes sense and on categories in the docs sort things better, it's bunch of pages but they
+are not separated by the category efficiently."
+
+**Found** (checked on 2026-11-30 against installed ahto v0.1.3, `ahto --help`, `ahto config` and a local `ahto serve`):
+
+- The sidebar had two buckets, Guides and Reference (`ui/app/src/docs-data.ts`, `REFERENCE`/`START` lists), with 20
+  pages in two long lists. A reader looking for "how do I sign in" or "how do I tune it" had no group to open.
+- README claims out of date: "2.19 billion rows" in the demo line; Quick start and What you get did not mention the
+  API surfaces, agents, checks, the debugger or networking. The Languages table lived in `docs/parsing.md`.
+- `docs/gateway.md` said there were two backends and `GetSyntax` took only `.go` files; a local serve shows 8 backends
+  and 87 rpcs in `/readyz`, and `GetSyntax` reads any parsed language.
+- `docs/agents.md` said the credential proxy had no use yet; `src/agent/cli.go` starts `egress.Start` when claude or
+  codex run with `auth: api_key`. Workspace (RFC 0023) and runs (RFC 0024) are still unwired.
+- `docs/development.md` listed `src/egress/` among the blocks with no command.
+
+**Decided.** Seven task-based groups, one list (`LAYOUT` in `docs-data.ts`) that the sidebar, the `/docs` index, the
+prerender's side nav and `llms.txt` all read, so they cannot drift. URLs do not change. A test fails when a README
+section or docs file is missing from `LAYOUT`.
+
+| Group | Pages |
+|---|---|
+| Start | overview, getting-started, quick-start, what-you-get, how-to |
+| Use ahto | querying, parsing, languages, lake, commands |
+| Agents and tools | agents, checks, debugger |
+| API | the-api, gateway |
+| Security and access | security, identity, private-repositories |
+| Run and operate | configuration, networking, adapters |
+| Project | development, licence |
+
+**Built.** README rewritten (sections Quick start, What you get, The API, Languages, More, Licence); the Languages table
+moved from `parsing.md` to the README and `parsing.md` links to it; the stale claims above fixed; the overview's "Read on"
+cards are now one per group. Every page's description is 70 to 160 characters. `pnpm build` (with the NEVER_PUBLIC check)
+and `pnpm test` (398 pass) were run in `ui/app`.

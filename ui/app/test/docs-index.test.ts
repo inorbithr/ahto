@@ -11,7 +11,7 @@ const pages: DocPage[] = [
   {
     slug: "gateway",
     title: "Gateway",
-    group: "reference",
+    group: "api",
     summary: "Every surface the gateway serves.",
     text: "# Gateway\n\n## MQTT\n\nOver WebSocket.\n\n### Topics\n\nrpc/<name>.\n\n#### Deep\n\nNot indexed.",
     source: "docs/gateway.md",
