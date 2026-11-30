@@ -107,3 +107,45 @@ func (st *Store) ReconcilePeer(ctx context.Context, peer string, alive []string,
 	}
 	return Reconcile(claimed, alive, asOf), nil
 }
+
+// ExpireEvery runs Expire at the store's clock every interval until ctx ends, and
+// hands each run it marks lost to lost (nil drops them). It is the reconciler's ticker:
+// the node starts one per open store.
+func (st *Store) ExpireEvery(ctx context.Context, every time.Duration, lost func([]Run, error)) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			runs, err := st.Expire(ctx, st.now())
+			if lost != nil && (len(runs) > 0 || err != nil) && ctx.Err() == nil {
+				lost(runs, err)
+			}
+		}
+	}
+}
+
+// LoseMissing marks lost, for reason, every assigned or running run of peer that is not
+// in alive and was assigned at or before asOf, and returns them. A node calls it at
+// start with no runs alive: a run it held before a crash or a restart is not running
+// any more, whatever its lease says.
+func (st *Store) LoseMissing(ctx context.Context, peer string, alive []string, asOf time.Time, reason string) ([]Run, error) {
+	rep, err := st.ReconcilePeer(ctx, peer, alive, asOf)
+	if err != nil {
+		return nil, err
+	}
+	var lost []Run
+	for _, r := range rep.Missing {
+		r, err := st.Transition(ctx, r.ID, Change{From: r.State, To: Lost, Peer: peer, Error: reason})
+		if errors.Is(err, ErrRefused) {
+			continue // it moved since the read
+		}
+		if err != nil {
+			return lost, err
+		}
+		lost = append(lost, r)
+	}
+	return lost, nil
+}

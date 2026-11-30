@@ -22,24 +22,47 @@ import (
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/ulid"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
-// Settings say where the node's run table is.
+// Settings say where the node's run table is and how its leases are kept.
 type Settings struct {
 	// Path is the DuckDB file of the store. The default is runs/runs.duckdb in ahto's
 	// data folder ($XDG_DATA_HOME/ahto, or ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Lease is how long a run the node holds stays its own without a renewal. The node
+	// renews it every third of that while the run lives. Default DefaultLease.
+	Lease time.Duration `yaml:"lease"`
+	// ExpireEvery is how often the node marks lost the runs whose lease ran out.
+	// Default DefaultExpireEvery.
+	ExpireEvery time.Duration `yaml:"expire_every"`
 }
 
-// SetDefaults fills the default path.
-func (s *Settings) SetDefaults() { s.Path = datadir.Join("runs", "runs.duckdb") }
+// The defaults of Settings.
+const (
+	DefaultLease       = 2 * time.Minute
+	DefaultExpireEvery = 30 * time.Second
+)
+
+// SetDefaults fills the default path, lease and expire interval.
+func (s *Settings) SetDefaults() {
+	s.Path = datadir.Join("runs", "runs.duckdb")
+	s.Lease, s.ExpireEvery = DefaultLease, DefaultExpireEvery
+}
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
+	var errs []error
 	if s.Path == "" {
-		return errors.New("runs.path is empty and there is no home folder to default to")
+		errs = append(errs, errors.New("runs.path is empty and there is no home folder to default to"))
 	}
-	return nil
+	if s.Lease < 3*time.Second {
+		errs = append(errs, fmt.Errorf("runs.lease %s is under 3s", s.Lease))
+	}
+	if s.ExpireEvery < 100*time.Millisecond {
+		errs = append(errs, fmt.Errorf("runs.expire_every %s is under 100ms", s.ExpireEvery))
+	}
+	return errors.Join(errs...)
 }
 
 // Options are what the node gives the store besides its settings.
@@ -58,10 +81,11 @@ type Store struct {
 }
 
 // Open opens (or makes) the store file read-write and brings its schema up to date. It
-// fails when another process holds the file.
+// fails when another process holds the file. Of the settings it reads only the path:
+// the lease and the expire interval are the node's to apply.
 func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
-	if err := s.Validate(); err != nil {
-		return nil, err
+	if s.Path == "" {
+		return nil, errors.New("runs.path is empty and there is no home folder to default to")
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return nil, fmt.Errorf("run store: %w", err)
@@ -264,13 +288,35 @@ func (st *Store) Get(ctx context.Context, id string) (Run, error) {
 type Filter struct {
 	Peer   string
 	TaskID string
+	Agent  string
 	States []State
+	// Newest lists the newest run first; the default is the oldest first.
+	Newest bool
+	// After is the id of the last run of the page before: List starts after it, in the
+	// order Newest says.
+	After string
+	// Limit caps the runs listed; 0 lists them all.
+	Limit int
 }
 
-// List is the runs that match f, oldest first.
+// List is the runs that match f, oldest first unless f.Newest.
 func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	var where []string
 	var args []any
+	if f.Agent != "" {
+		where, args = append(where, "agent = ?"), append(args, f.Agent)
+	}
+	order := "id"
+	if f.After != "" {
+		op := ">"
+		if f.Newest {
+			op = "<"
+		}
+		where, args = append(where, "id "+op+" ?"), append(args, f.After)
+	}
+	if f.Newest {
+		order = "id DESC"
+	}
 	if f.Peer != "" {
 		where, args = append(where, "peer = ?"), append(args, f.Peer)
 	}
@@ -289,7 +335,11 @@ func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
-	rows, err := st.db.QueryContext(ctx, q+` ORDER BY id`, args...)
+	q += ` ORDER BY ` + order
+	if f.Limit > 0 {
+		q, args = q+` LIMIT ?`, append(args, f.Limit)
+	}
+	rows, err := st.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +445,12 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 	return getRun(ctx, tx, id)
 }
 
+// MaxText is the most bytes of text an event keeps: a longer text is cut at a character
+// boundary and ends with "…". An event is a line of a log, not the output itself.
+const MaxText = 8 << 10
+
 func insertEvent(ctx context.Context, tx *sql.Tx, e Event) error {
+	e.Text = words.Clip(e.Text, MaxText)
 	_, err := tx.ExecContext(ctx, `INSERT INTO run_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.RunID, e.Seq, e.At, e.Kind, string(e.From), string(e.To), e.Peer, e.Text)
 	return err
@@ -426,6 +481,10 @@ func (st *Store) Finish(ctx context.Context, id, peer string, exitCode int) (Run
 func (st *Store) Fail(ctx context.Context, id, peer string, exitCode int, errText string) (Run, error) {
 	return st.Transition(ctx, id, Change{From: Running, To: Failed, Peer: peer, ExitCode: exitCode, Error: errText})
 }
+
+// NoExitCode is the exit code of a run that ended with no process exit status: the
+// agent talks HTTP, did not start, or was stopped before its process exited.
+const NoExitCode = -1
 
 // Lose marks an assigned or running run lost, for reason.
 func (st *Store) Lose(ctx context.Context, id, reason string) (Run, error) {
@@ -489,6 +548,7 @@ func (st *Store) AddEvent(ctx context.Context, id, kind, text string) (Event, er
 		if err != nil {
 			return err
 		}
+		e.Text = words.Clip(e.Text, MaxText)
 		out = e
 		return insertEvent(ctx, tx, e)
 	})

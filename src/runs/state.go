@@ -28,6 +28,7 @@ var transitions = []struct{ From, To State }{
 	{Assigned, Queued},  // the peer refuses it
 	{Assigned, Running}, // the peer starts it
 	{Assigned, Lost},    // the lease ran out before it started
+	{Assigned, Failed},  // the peer could not start it
 	{Running, Finished}, // it ended well
 	{Running, Failed},   // it ended with an error
 	{Running, Lost},     // the lease ran out, or the peer does not run it

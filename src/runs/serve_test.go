@@ -1,0 +1,128 @@
+package runs
+
+import (
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// TestExpireEvery proves the ticker judges leases by the store's clock: with the wall
+// clock still, nothing is lost however often it ticks; once the injected clock passes
+// the lease, the next tick marks the run lost and hands it over.
+func TestExpireEvery(t *testing.T) {
+	st, c := openStore(t)
+	ctx := t.Context()
+	r := runIn(t, st, Running) // lease ends at +1m on the injected clock
+	got := make(chan []Run, 4)
+	go st.ExpireEvery(ctx, 5*time.Millisecond, func(lost []Run, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		got <- lost
+	})
+	time.Sleep(50 * time.Millisecond) // about ten ticks at the same injected time
+	if cur := must[Run](t)(st.Get(ctx, r.ID)); cur.State != Running {
+		t.Fatalf("lost before its lease ran out: %+v", cur)
+	}
+	c.Add(time.Minute)
+	select {
+	case lost := <-got:
+		if len(lost) != 1 || lost[0].ID != r.ID || lost[0].State != Lost {
+			t.Fatalf("lost %+v", lost)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ticker lost nothing")
+	}
+}
+
+// TestLoseMissing proves a node's start marks lost the runs it held, and only those.
+func TestLoseMissing(t *testing.T) {
+	st, c := openStore(t)
+	ctx := t.Context()
+	running := runIn(t, st, Running)
+	assigned := runIn(t, st, Assigned)
+	alive := runIn(t, st, Running)
+	other := must[Run](t)(st.Assign(ctx, runIn(t, st, Queued).ID, "p2", time.Minute))
+	done := runIn(t, st, Finished)
+	lost, err := st.LoseMissing(ctx, "p1", []string{alive.ID}, c.Now(), "the node restarted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lost) != 2 {
+		t.Fatalf("lost %d runs, want 2", len(lost))
+	}
+	for _, r := range lost {
+		if (r.ID != running.ID && r.ID != assigned.ID) || r.State != Lost || r.Error != "the node restarted" {
+			t.Fatalf("lost %+v", r)
+		}
+	}
+	for _, r := range []Run{alive, other, done} {
+		if cur := must[Run](t)(st.Get(ctx, r.ID)); cur.State != r.State {
+			t.Fatalf("run %s moved to %s", r.ID, cur.State)
+		}
+	}
+}
+
+func TestListPages(t *testing.T) {
+	st, c := openStore(t)
+	ctx := t.Context()
+	var ids []string
+	for range 5 {
+		ids = append(ids, runIn(t, st, Queued).ID)
+		c.Add(time.Millisecond) // one id per millisecond, so they sort as made
+	}
+	if _, err := st.Create(ctx, New{Agent: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	after := ""
+	for {
+		page := must[[]Run](t)(st.List(ctx, Filter{Agent: "coder", Newest: true, After: after, Limit: 2}))
+		if len(page) == 0 {
+			break
+		}
+		for _, r := range page {
+			got = append(got, r.ID)
+		}
+		after = page[len(page)-1].ID
+	}
+	want := []string{ids[4], ids[3], ids[2], ids[1], ids[0]}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("newest first %v, want %v", got, want)
+	}
+	if old := must[[]Run](t)(st.List(ctx, Filter{After: ids[3]})); len(old) != 2 || old[0].ID != ids[4] {
+		t.Fatalf("oldest first after %s: %+v", ids[3], old)
+	}
+}
+
+func TestEventTextIsCapped(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := t.Context()
+	r := runIn(t, st, Running)
+	long := strings.Repeat("é", MaxText) // two bytes each
+	e := must[Event](t)(st.AddEvent(ctx, r.ID, "log", long))
+	fin := must[Run](t)(st.Transition(ctx, r.ID, Change{From: Running, To: Finished, Reason: long}))
+	events := allEvents(t, st, r.ID)
+	for _, got := range []string{e.Text, events[len(events)-2].Text, events[len(events)-1].Text} {
+		if len(got) > MaxText || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+			t.Fatalf("text of %d bytes, valid %v", len(got), utf8.ValidString(got))
+		}
+	}
+	if events[len(events)-1].Seq != fin.Seq {
+		t.Fatalf("seq %d, want %d", events[len(events)-1].Seq, fin.Seq)
+	}
+}
+
+// TestAssignedCanFail proves a run its peer could not start ends failed, not stuck.
+func TestAssignedCanFail(t *testing.T) {
+	st, _ := openStore(t)
+	r := runIn(t, st, Assigned)
+	got, err := st.Transition(t.Context(), r.ID, Change{From: Assigned, To: Failed, Peer: "p1", ExitCode: NoExitCode, Error: "not ready"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Failed || got.ExitCode == nil || *got.ExitCode != NoExitCode || !got.StartedAt.IsZero() || !got.LeaseUntil.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+}
