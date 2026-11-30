@@ -175,6 +175,14 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if !slices.Contains(args, "--bare") || slices.Contains(args, "--mcp-config") || args[slices.Index(args, "--permission-mode")+1] != "bypassPermissions" {
 		t.Errorf("sandbox args %v", args)
 	}
+	// The repository's own settings, with their hooks, are not read in a sandbox; here
+	// the user's folder is theirs, so every source loads.
+	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "user" {
+		t.Errorf("sandbox args read the repository's settings: %v", args)
+	}
+	if slices.Contains(a.args(Task{}, false), "--setting-sources") {
+		t.Error("a run here limits the setting sources")
+	}
 	env = a.env(keyRoute{url: "http://127.0.0.1:1", token: "run-token"})
 	if v, _ := envOf(env, "ANTHROPIC_API_KEY"); v != "run-token" {
 		t.Errorf("api key env %q", v)

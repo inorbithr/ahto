@@ -31,7 +31,10 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 
 // args are the CLI's arguments. vm is a run inside a sandbox (RFC 0030): the microVM is
 // the boundary, so every tool is allowed there, and the host's MCP servers, which the
-// guest cannot reach, are left out.
+// guest cannot reach, are left out. The repository is a stranger's there, so its project
+// and local settings (.claude/settings.json and settings.local.json) are not read: their
+// hooks, env and apiKeyHelper would run or point the credential somewhere before the
+// agent has done anything. Only the guest's own, empty, user settings load.
 func (a *claudeAgent) args(t Task, vm bool) []string {
 	mode := "dontAsk"
 	switch {
@@ -47,6 +50,9 @@ func (a *claudeAgent) args(t Task, vm bool) []string {
 	}
 	if a.cfg.Auth == AuthAPIKey {
 		args = append(args, "--bare")
+	}
+	if vm {
+		args = append(args, "--setting-sources", "user")
 	}
 	if len(a.mcp) > 0 && !vm {
 		args = append(args, "--mcp-config", claudeMCP(a.mcp))
