@@ -101,7 +101,8 @@ change here shows up there.
 | `src/p2p/`, `src/identity/` | The peer-to-peer node, its membership log and authority group; sign-in and people on top of them |
 | `src/agent/`, `src/debug/`, `src/task/` | The agents, debugger and task services of the gateway |
 | `src/check/`, `src/cas/` | `ahto check` and the content-addressed store behind it |
-| `src/egress/`, `src/workspace/`, `src/runs/` | Building blocks for agents (credential proxy, patch workspace, run table), with no command or API yet |
+| `src/egress/` | The credential proxy for agents that run with `auth: api_key` |
+| `src/workspace/`, `src/runs/` | Building blocks for agents (patch workspace, run table), with no command or API yet |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
 | `src/internal/` | Small shared helpers (`digest`, `lru`) |
