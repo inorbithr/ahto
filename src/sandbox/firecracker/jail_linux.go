@@ -78,6 +78,20 @@ func trustedPathFor(p string, dir bool, owner uint32) (string, error) {
 	return real, nil
 }
 
+// devicesAllowed refuses a base directory on a file system mounted nodev, such as a
+// tmpfs /tmp on many distributions: the jailer makes /dev/kvm in each jail, and
+// Firecracker cannot open it there.
+func devicesAllowed(dir string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return fmt.Errorf("firecracker: %s: %w", dir, err)
+	}
+	if st.Flags&unix.ST_NODEV != 0 {
+		return fmt.Errorf("firecracker: %s is on a file system mounted nodev; the jails need device files (choose a BaseDir elsewhere)", dir)
+	}
+	return nil
+}
+
 // placeImage puts the trusted image src at dst in a jail, read-only for the jail's
 // user. A root-owned image that everyone may read and no one else may write is hard
 // linked; anything else, or an image on another file system, is copied as root with

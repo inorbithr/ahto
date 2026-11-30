@@ -226,3 +226,14 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 	}
 	return st
 }
+
+// Jails on a nodev file system boot as far as InstanceStart, where Firecracker cannot
+// open /dev/kvm. New refuses such a BaseDir up front.
+func TestDevicesAllowed(t *testing.T) {
+	if err := devicesAllowed("/proc"); err == nil { // proc is always mounted nodev
+		t.Error("a nodev file system accepted")
+	}
+	if err := devicesAllowed("/"); err != nil {
+		t.Logf("the root file system is nodev here: %v", err)
+	}
+}

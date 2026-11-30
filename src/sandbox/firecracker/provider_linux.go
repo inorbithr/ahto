@@ -69,6 +69,9 @@ func New(cfg Config) (*Provider, error) {
 	if h.base, err = trustedPath(cfg.BaseDir, true); err != nil {
 		return nil, err
 	}
+	if err := devicesAllowed(h.base); err != nil {
+		return nil, err
+	}
 	h.jails = filepath.Join(h.base, filepath.Base(h.firecracker))
 	if err := os.Mkdir(h.jails, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("firecracker: %w", err)
