@@ -44,7 +44,7 @@ func openAt(t testing.TB, path string, c *clock) *Store {
 func openStore(t testing.TB) (*Store, *clock) {
 	t.Helper()
 	c := newClock()
-	st := openAt(t, filepath.Join(t.TempDir(), "runs.duckdb"), c)
+	st := openAt(t, filepath.Join(t.TempDir(), "runs", "runs.duckdb"), c)
 	t.Cleanup(func() { _ = st.Close() })
 	return st, c
 }

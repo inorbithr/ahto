@@ -16,7 +16,7 @@ import (
 
 func openRuns(t *testing.T) *runs.Store {
 	t.Helper()
-	st, err := runs.Open(context.Background(), runs.Settings{Path: filepath.Join(t.TempDir(), "runs.duckdb")}, runs.Options{})
+	st, err := runs.Open(context.Background(), runs.Settings{Path: filepath.Join(t.TempDir(), "runs", "runs.duckdb")}, runs.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

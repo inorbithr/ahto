@@ -10,13 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/tick"
 )
@@ -37,27 +34,12 @@ func Open(ctx context.Context, s Settings) (*Store, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
-		return nil, fmt.Errorf("debug store: %w", err)
-	}
-	ds := duckdb.Settings{Path: s.Path}
-	ds.SetDefaults()
-	db, err := duckdb.Open(ctx, ds)
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "debug", Migrations: "debug", Key: "debug.path", Path: s.Path})
 	if err != nil {
-		if strings.Contains(err.Error(), "Conflicting lock") {
-			return nil, fmt.Errorf("debug store %s: another process holds it (often another `ahto serve`); stop it, or give this gateway its own file with debug.path or its own XDG_DATA_HOME: %w", s.Path, err)
-		}
-		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
+		return nil, err
 	}
 	st := &Store{db: db, days: s.RetentionDays, now: time.Now, touched: map[[2]string]int64{}}
-	m, err := adapters.NewMigrator("debug", duckdb.Kind, db, &ds)
-	if err == nil {
-		_, err = m.Up(ctx)
-	}
-	if err == nil {
-		_, err = st.Prune(ctx)
-	}
-	if err != nil {
+	if _, err := st.Prune(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
 	}

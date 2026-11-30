@@ -51,7 +51,7 @@ func TestServeRecordsRuns(t *testing.T) {
 
 	dir := t.TempDir()
 	tasksPath := filepath.Join(dir, "tasks.duckdb")
-	runsPath := filepath.Join(dir, "runs.duckdb")
+	runsPath := filepath.Join(dir, "runs", "runs.duckdb")
 
 	// The node's peer id is the task store's; a run of it left running by a crash.
 	ts, err := task.Open(t.Context(), task.Settings{Path: tasksPath}, task.Options{})

@@ -1,11 +1,15 @@
 package runs
 
 import (
-	"github.com/inorbithr/ahto/src/secscan/secscantest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 // TestExpireEvery proves the ticker judges leases by the store's clock: with the wall
@@ -157,5 +161,50 @@ func TestSecretsAreRedacted(t *testing.T) {
 	}
 	if got := must[Run](t)(st.Get(ctx, r.ID)); secscantest.Leaks(got.Error) != "" || !strings.Contains(got.Error, "push failed for ") {
 		t.Errorf("row error %q", got.Error)
+	}
+}
+
+// TestStoreIsPrivate proves the run table keeps its file to this user: the file is
+// 0600 after a write, and a folder its group or others can use is refused, since the
+// write-ahead log DuckDB makes again after each checkpoint takes the umask's mode.
+func TestStoreIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("modes do not hold permissions on Windows")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runs", "runs.duckdb")
+	st, err := Open(t.Context(), Settings{Path: path}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Create(t.Context(), New{Agent: "coder"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Dir(path), path} {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s has mode %v, want no access for others", filepath.Base(p), fi.Mode().Perm())
+		}
+	}
+	_ = st.Close()
+
+	open := filepath.Join(dir, "open")
+	if err := os.Mkdir(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []os.FileMode{0o755, 0o777} {
+		if err := os.Chmod(open, mode); err != nil {
+			t.Fatal(err)
+		}
+		st, err := Open(t.Context(), Settings{Path: filepath.Join(open, "runs.duckdb")}, Options{})
+		if err == nil {
+			_ = st.Close()
+			t.Errorf("a folder of mode %v was taken", mode)
+		} else if !strings.Contains(err.Error(), "open to others") {
+			t.Errorf("mode %v: %v", mode, err)
+		}
 	}
 }

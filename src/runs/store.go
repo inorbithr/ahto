@@ -11,13 +11,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
@@ -93,28 +90,14 @@ type Store struct {
 }
 
 // Open opens (or makes) the store file read-write and brings its schema up to date. It
-// fails when another process holds the file. Of the settings it reads only the path:
-// the lease and the expire interval are the node's to apply.
+// fails when another process holds the file. The file holds prompts and tool output,
+// so it is private: its folder must be this user's alone, and the file is 0600 (see
+// duckdb.StoreFile). Of the settings it reads only the path: the lease, the expire
+// interval and the keep are the node's to apply.
 func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
-	if s.Path == "" {
-		return nil, errors.New("runs.path is empty and there is no home folder to default to")
-	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
-		return nil, fmt.Errorf("run store: %w", err)
-	}
-	ds := duckdb.Settings{Path: s.Path}
-	ds.SetDefaults()
-	db, err := duckdb.Open(ctx, ds)
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "run", Migrations: "runs", Key: "runs.path", Path: s.Path, Private: true})
 	if err != nil {
-		return nil, fmt.Errorf("run store %s: %w", s.Path, err)
-	}
-	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
-	if err == nil {
-		_, err = m.Up(ctx)
-	}
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("run store %s: %w", s.Path, err)
+		return nil, err
 	}
 	return &Store{db: db, nowFunc: o.Now}, nil
 }
