@@ -1,6 +1,6 @@
 ---
 kind: rfc
-number: 30
+number: 31
 title: A history benchmark against plain git
 status: accepted
 date: 2026-11-30
@@ -148,4 +148,5 @@ No infrastructure errors, and every clone was unchanged after its run. The smoke
 ## Status log
 
 - 2026-11-30: opened with `iohr atlas new`.
-- 2026-11-30: accepted. Built `bench history`. The plain git arms moved from a shell allow-list to Claude Code's sandbox after the first smoke run.
+- 2026-11-30: accepted. Built `bench history` (PRD 0008, ADR 0021). The plain git arms moved from a shell allow-list to Claude Code's sandbox after the first smoke run.
+- 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.

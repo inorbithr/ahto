@@ -1,5 +1,5 @@
 // Command bench runs ahto's benches. `bench history ...` is the History bench
-// (atlas/rfc/0030, src/bench/history).
+// (atlas/rfc/0031, src/bench/history).
 package main
 
 import (

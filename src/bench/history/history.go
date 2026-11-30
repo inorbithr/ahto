@@ -1,4 +1,4 @@
-// Package history is the History bench (atlas/rfc/0030): questions about a repository's
+// Package history is the History bench (atlas/rfc/0031): questions about a repository's
 // past (who owns a file, what changes with it, which commit added a line, which commit
 // fixed a CVE, what was hot in a month) asked of an agent with plain git, with plain git
 // and ahto, and with ahto only. The answers are graded by plain git against the lake's
@@ -12,7 +12,7 @@ import (
 )
 
 // Usage is the command's help.
-const Usage = `bench history: the History bench (atlas/rfc/0030)
+const Usage = `bench history: the History bench (atlas/rfc/0031)
 
   bench history make   [-lake DIR] [-seed N] [-out FILE]     pick the tasks from the mirrors
   bench history check  [-lake DIR] [-tasks FILE]             compute every task's truth; fail on any without one
