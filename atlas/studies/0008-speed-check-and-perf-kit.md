@@ -556,15 +556,147 @@ Each line says whether it was measured, extrapolated or read from the code.
   Both wait for the next natural restart of the gateway with `--pprof-listen`, after the
   current parse, since restarting mid-parse loses it.
 
+## Parse speed: writers, zstd and allocations (2026-11-30)
+
+### Asked
+
+The owner (2026-11-30) asked to keep going on parse speed: the writer lock, the zstd and
+parquet cost, tree-sitter's C parser and scaling to more cores. They wanted profiles and
+greps for CPU, GC, memory and concurrency wins, every external cost named as external,
+and an answer on whether ahto uses `sync.Map`.
+
+### Found
+
+All numbers are from a shared Linux bench machine (AMD Threadripper 3960X, 48 threads,
+256 GB) with tokio's lake (16,777 blobs). Each parse was pinned with `taskset` to the cores
+named, ran under `nice -n 19` next to other work, and was timed with `time`.
+
+- **External, where most of the CPU goes.** The shz12 build at 8 cores took 47.97 s of CPU.
+  Of that:
+  - `cgocall` took 29.28 s (61%), mostly tree-sitter's C parser (external);
+  - zstd in klauspost/compress took about 3.9 s (external);
+  - parquet-go's `byteArrayDictionary.insert` took 2.91 s (external);
+  - ahto's own code took less: `copyTree` 0.84 s flat, `tsx.walk` 1.95 s cumulative and
+    `rustVisit` 1.39 s;
+  - `mallocgc` took 1.02 s, and GC about 2%.
+  The modules are the latest on the Go proxy on 2026-11-30: parquet-go v0.33.0,
+  klauspost/compress v1.20.5, go-tree-sitter v0.25.0 and duckdb-go v2.20001.0.
+- **The writer lock (ours).** Every worker wrote syntax_nodes through one writer and one
+  mutex. That was 68 s of waiting in a 10.7 s parse (2026-11-29).
+- **zstd (external, worked around in ahto).** parquet-go's zstd codec hands every page to
+  one encoder shared by all writers, and that encoder splits each page over GOMAXPROCS
+  goroutines. With a writer per core, that is a lock and a hand-off for every page, and an
+  8 MiB window for every encoder.
+- **go-tree-sitter's `readUTF8` (external, removed).** Parsing through go-tree-sitter's
+  `ParseString` copied every source once into Go memory and once more into C. It cost
+  0.78 s of CPU and 177 MB of Go allocations on tokio, and as much again in C.
+- **Serial close (ours).** Closing the tables one after the other left the other cores idle
+  for 0.25 to 0.35 s at the end of every run.
+- **`sync.Map`: not used.** ahto uses `sync.Pool` for the tree-sitter record buffers, the
+  protocol encoders and the tree-sitter trees, and plain mutexes elsewhere. No hot path
+  was found where `sync.Map` would win: the shard rotation below takes an uncontended
+  `TryLock` rather than a map lookup.
+- **A relative `--lake` failed to parse (ours).** `ahto --lake rel-l parse` stopped with
+  `fatal: not a git repository: 'rel-l/git/<id>.git'`, because git runs in another folder
+  and was given a path relative to ahto's own.
+- **Null results.**
+  - Building tree-sitter's C with `-O3` instead of `-O2` measured 7.53 to 7.58 s against
+    7.55 to 7.64 s, which is noise.
+  - Delta encoding for `blob_oid` cost 0.7 s more CPU, 0.12 s more wall and 2 MB more, so
+    the dictionary encoding stays.
+  - Batching rows per worker before taking the old single lock raised resident memory from
+    0.52 GB to 0.91 GB with no wall gain (6.76 s against 6.91 s).
+  - One writer per table and worker held the most memory. Going back to one writer per
+    table cut peak RSS on a 40 MB repository from 1.44 GB to 1.14 GB and the live heap from
+    460 MB to 105 to 156 MB, which is why the shards below are fewer than the workers.
+
+### Decided
+
+- **Shard the writers.** Each table has a few writers (shards). A worker takes the next free
+  shard with `TryLock` in rotation and blocks only on its own start shard when all are busy.
+  syntax_nodes carries most rows, so it gets one shard per two workers. The other tables
+  get one per four. At 16 cores, 8 and 4 shards gave 4.30 s and 895 MB, and 4 and 2 shards
+  gave 5.08 s and 683 MB, so the default is the faster one.
+- **Own the zstd codec.** It still writes standard zstd frames, so DuckDB reads the files as
+  before. Each page takes a single-threaded encoder from a stack and returns it, so the
+  stack grows only to the number of pages compressed at once. The window is 1 MiB, since a
+  page is compressed on its own and stays under that. It uses the lower-memory encoder, no
+  frame checksum (zstd frames do not require one), and one shared low-memory decoder.
+- **Cut allocations in the parse path.**
+  - One cgo call parses the source (`parseSource`), which removes the `readUTF8` copy.
+  - The one-call preorder walk (`ahto_ts_flatten`, already on main) no longer asks each
+    node for its child count before stepping into it.
+  - syntax_nodes rows go to the writer in chunks of 4,096 from one buffer per worker
+    (`WriteGroupSeq`).
+  - A generic `slab[T]`, a streaming FNV body hash, `appendCollapse`, `appendDoc`,
+    `memberKey` and `lake.TextOf` (no copy for valid UTF-8) build rows without a string or
+    slice per node.
+- **Close the tables in parallel**, one goroutine per shard.
+- **Make the lake directory absolute** when the lake is opened.
+
+### Built
+
+- `src/parse/run.go`: sharded writers (`locked`, `shard`, `take`), the shard counts in
+  `newTables`, the parallel close, and chunked syntax_nodes rows (`nodeRows`).
+- `src/adapters/parquet/zstd.go`: the codec. `parquet.go` registers it for `zstd`.
+- `src/parse/treesitter_c.go`: `ahto_ts_parse` and `parseSource`, with a layout check for
+  go-tree-sitter's `Parser` and `Tree`. `treesitter.go`, `treesitter_chain.go`, `golang.go`,
+  `scope.go` and `nodes.go` use it and the new text helpers.
+- `src/lake/writer.go`: `WriteGroupSeq`. `src/lake/schema.go`: `TextOf`.
+- `src/lake/layout.go`: the absolute lake directory, with `TestOpenRelativeDir`.
+- Tests: `nodes_test.go`, `text_test.go` (the new text helpers give the same strings as the
+  old ones, and `slab`), `treesitter_c_test.go`.
+
+### Proof
+
+- **Same rows.** The new build and the one before it parsed copies of the same lake, and
+  every table matched in row count and in the sum of `hash()` over its rows (for
+  parse_status, over every column but `duration_us` and `run_id`, which change on every
+  run):
+
+  | table | rows |
+  |---|---|
+  | parse_status | 16,777 |
+  | symbols | 325,867 |
+  | imports | 202,451 |
+  | symbol_refs | 777,169 |
+  | calls | 1,103,531 |
+  | comments | 2,189,339 |
+  | syntax_nodes | 23,171,887 |
+
+- **Speed and memory against main (de0a0f4).**
+
+  | cores | main wall | new wall | main CPU | new CPU | main max RSS | new max RSS |
+  |---|---|---|---|---|---|---|
+  | 4 | 17.59 s | 14.55 s | 46.22 s | 43.57 s | 478 MB | 391 MB |
+  | 8 | 12.72 to 13.11 s | 7.15 to 7.29 s | 49.5 to 50.1 s | 46.65 to 47.17 s | 513 to 572 MB | 591 to 594 MB |
+  | 16 | 11.05 s | 4.31 s | 55.31 s | 50.18 s | 490 MB | 910 MB |
+
+  Wall time falls 17% at 4 cores, 44% at 8 and 61% at 16. Before, main stopped scaling past
+  8 cores; now it keeps scaling. The cost is memory at 16 cores: more shards hold more
+  writer buffers.
+- **Allocations.** Per tokio parse, allocated objects fell from 14.48 M to 2.92 M and bytes
+  from 5.28 GB to 4.75 GB. The zstd codec alone took allocations from 11.73 GB to 5.58 GB
+  earlier in the work. The summed parse time per blob (`duration_us`) went from 39.28 s to
+  37.30 s.
+- **Relative lake.** `ahto --lake rel-l parse` exits 0 and the symbols query returns
+  325,867 rows.
+- `go test -race -count=1 -tags=duckdb_arrow` for `src/parse`, `src/lake`,
+  `src/adapters/parquet` and `src/crawl`, `go vet` and golangci-lint with and without the
+  tag pass.
+
 ## Next
 
-- **The syntax_nodes writer lock.** 68 s of waiting in a 10.7 s parse. Batching rows per
-  worker before taking the lock, or one writer per worker for that table, would remove most
-  of it; the second costs more files and about 20 MB per worker (one writer per table and
-  worker held 300 MB at 14 workers, 2026-11-29). The owner decides.
-- **zstd encoder churn** in klauspost/compress through parquet-go: 4.2 GB allocated per
-  tokio parse. Keeping the encoders across row groups needs a parquet-go option or an
-  upstream change.
+- **tree-sitter's C parser (external).** 61% of parse CPU. `-O3` gives nothing. What is
+  left is parsing less (skipping unchanged blobs already happens) or more cores.
+- **parquet-go's dictionary insert (external).** 2.91 s at 8 cores. A cheaper encoding for
+  high-cardinality columns was not better for `blob_oid`. The other string columns are not
+  measured yet.
+- **Memory at 16 cores and more.** 910 MB at 16 cores. A cap on shards per table, or
+  smaller writer buffers, trades some of the speed back. A 48-core run is not measured.
+- **Ours, smaller.** `copyTree`'s Go part, `tsx.walk` and `rustVisit` (about 4 s of CPU
+  together at 8 cores), the `tsn` and `Node` sizes, the `bytes.Clone` in `feed` and the
+  `string(src)` copy, and overlapping start-up with the first parses.
 
 - **go-enry's tables.** 10 to 23 ms and 16.2 MB of every start. Building them on first
   use needs a fork of go-enry (its tables are generated Go source); dropping the

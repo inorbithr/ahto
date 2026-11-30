@@ -34,7 +34,7 @@ func init() { adapters.Register(Kind, Open) }
 
 // codecs are the parquet-go codecs of adapters.ParquetCodecs.
 var codecs = map[string]compress.Codec{
-	"none": &pq.Uncompressed, "snappy": &pq.Snappy, "gzip": &pq.Gzip, "zstd": &pq.Zstd, "lz4": &pq.Lz4Raw,
+	"none": &pq.Uncompressed, "snappy": &pq.Snappy, "gzip": &pq.Gzip, "zstd": newZstdCodec(), "lz4": &pq.Lz4Raw,
 }
 
 // Settings say where the files are and how they are written.

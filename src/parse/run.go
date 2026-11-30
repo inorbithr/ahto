@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
@@ -243,7 +245,7 @@ func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner 
 	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
 	jobs := make(chan job, 4*workers)
 	inFlight := newBudget(set.MaxBytes)
-	out := newTables(l, r)
+	out := newTables(l, r, workers)
 	ws := make([]*worker, workers)
 	var wg sync.WaitGroup
 	for i := range ws {
@@ -424,40 +426,108 @@ type tables struct {
 	syntax   locked[lake.SyntaxNodeRow]
 }
 
-func newTables(l *lake.Lake, r *lake.Run) *tables {
-	return &tables{
-		status:   locked[lake.ParseStatusRow]{w: lake.NewTableWriter[lake.ParseStatusRow](l, r, lake.TableParseStatus)},
-		symbols:  locked[lake.SymbolRow]{w: lake.NewTableWriter[lake.SymbolRow](l, r, lake.TableSymbols)},
-		imports:  locked[lake.ImportRow]{w: lake.NewTableWriter[lake.ImportRow](l, r, lake.TableImports)},
-		refs:     locked[lake.SymbolRefRow]{w: lake.NewTableWriter[lake.SymbolRefRow](l, r, lake.TableSymbolRefs)},
-		calls:    locked[lake.CallRow]{w: lake.NewTableWriter[lake.CallRow](l, r, lake.TableCalls)},
-		comments: locked[lake.CommentRow]{w: lake.NewTableWriter[lake.CommentRow](l, r, lake.TableComments)},
-		syntax:   locked[lake.SyntaxNodeRow]{w: lake.NewTableWriter[lake.SyntaxNodeRow](l, r, lake.TableSyntaxNodes)},
-	}
+func newTables(l *lake.Lake, r *lake.Run, workers int) *tables {
+	// syntax_nodes carries most of the rows, so it gets a shard per two workers; the other
+	// tables one per four.
+	nodes, small := max(1, (workers+1)/2), max(1, (workers+3)/4)
+	t := &tables{}
+	t.status.open(l, r, lake.TableParseStatus, small)
+	t.symbols.open(l, r, lake.TableSymbols, small)
+	t.imports.open(l, r, lake.TableImports, small)
+	t.refs.open(l, r, lake.TableSymbolRefs, small)
+	t.calls.open(l, r, lake.TableCalls, small)
+	t.comments.open(l, r, lake.TableComments, small)
+	t.syntax.open(l, r, lake.TableSyntaxNodes, nodes)
+	return t
 }
 
+// close finishes every shard's file at once. Each close encodes, compresses and syncs
+// what its writer still buffers; one after another they left the other cores idle for
+// 0.25 to 0.35 s at the end of each runOnce on tokio (8 cores, 2026-11-30).
 func (t *tables) close() error {
-	return errors.Join(t.status.w.Close(), t.symbols.w.Close(), t.imports.w.Close(), t.refs.w.Close(),
-		t.calls.w.Close(), t.comments.w.Close(), t.syntax.w.Close())
+	var fns []func() error
+	fns = t.status.closers(fns)
+	fns = t.symbols.closers(fns)
+	fns = t.imports.closers(fns)
+	fns = t.refs.closers(fns)
+	fns = t.calls.closers(fns)
+	fns = t.comments.closers(fns)
+	fns = t.syntax.closers(fns)
+	errs := make([]error, len(fns))
+	var wg sync.WaitGroup
+	for i, f := range fns {
+		wg.Go(func() { errs[i] = f() })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
-// locked is a table writer that several workers share.
+// locked is one table's writers, which every worker shares. Each shard is its own
+// parquet writer and file, with its own lock, so several workers encode and compress
+// the same table at once.
 type locked[T any] struct {
+	next   atomic.Uint32
+	shards []*shard[T]
+}
+
+type shard[T any] struct {
 	mu sync.Mutex
 	w  *lake.TableWriter[T]
 }
 
-// write appends one blob's rows as a group: in one file and in their order.
+func (l *locked[T]) open(lk *lake.Lake, r *lake.Run, table string, n int) {
+	l.shards = make([]*shard[T], n)
+	for i := range l.shards {
+		l.shards[i] = &shard[T]{w: lake.NewTableWriter[T](lk, r, table)}
+	}
+}
+
+// closers appends each shard's Close to fns.
+func (l *locked[T]) closers(fns []func() error) []func() error {
+	for _, s := range l.shards {
+		fns = append(fns, s.w.Close)
+	}
+	return fns
+}
+
+// write appends one blob's rows as a group: in one file and in their order. It takes the
+// first free shard, starting at a rotating one, and waits on that one when all are busy.
 func (l *locked[T]) write(rows []T) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.w.WriteGroup(rows...); err != nil {
+	s := l.take()
+	defer s.mu.Unlock()
+	if err := s.w.WriteGroup(rows...); err != nil {
 		return 0, err
 	}
 	return len(rows), nil
+}
+
+// writeSeq is write for one blob's rows given in chunks, all to the same shard.
+func (l *locked[T]) writeSeq(chunks iter.Seq[[]T]) error {
+	s := l.take()
+	defer s.mu.Unlock()
+	return s.w.WriteGroupSeq(chunks)
+}
+
+// take locks and returns a shard: the first free one, starting at a rotating one, or that
+// one once it is free when all are busy.
+func (l *locked[T]) take() *shard[T] {
+	n := uint32(len(l.shards))
+	start := l.next.Add(1) % n
+	var s *shard[T]
+	for i := range n {
+		if c := l.shards[(start+i)%n]; c.mu.TryLock() {
+			s = c
+			break
+		}
+	}
+	if s == nil {
+		s = l.shards[start]
+		s.mu.Lock()
+	}
+	return s
 }
 
 // worker parses blobs and writes their rows to the shared tables.
@@ -467,6 +537,7 @@ type worker struct {
 	runID string
 	stats Stats
 	seen  map[string][][]byte
+	rows  []lake.SyntaxNodeRow // reused for each blob's syntax_nodes
 	err   error
 }
 
@@ -549,10 +620,29 @@ func (w *worker) write(blob string, res *Result) error {
 		}
 	}
 	if w.nodes && len(res.Nodes) > 0 {
-		if _, err := w.out.syntax.write(NodeRows(blob, res.Nodes)); err != nil {
+		if err := w.out.syntax.writeSeq(w.nodeRows(blob, res.Nodes)); err != nil {
 			return err
 		}
 		w.stats.Rows[lake.TableSyntaxNodes] += int64(len(res.Nodes))
 	}
 	return nil
+}
+
+// nodeChunk is the rows of syntax_nodes a worker makes at a time.
+const nodeChunk = 4096
+
+// nodeRows yields the syntax_nodes rows of nodes in chunks made in one buffer per worker:
+// the writer copies each chunk, and made anew per blob the rows were 1.8 GB for tokio, kept
+// whole per worker they were 20 MB more live heap (2026-11-30).
+func (w *worker) nodeRows(blob string, nodes []Node) iter.Seq[[]lake.SyntaxNodeRow] {
+	return func(yield func([]lake.SyntaxNodeRow) bool) {
+		for i := 0; i < len(nodes); i += nodeChunk {
+			w.rows = appendNodeRows(w.rows[:0], blob, nodes, i, min(i+nodeChunk, len(nodes)))
+			ok := yield(w.rows)
+			clear(w.rows) // so the buffer holds no names
+			if !ok {
+				return
+			}
+		}
+	}
 }

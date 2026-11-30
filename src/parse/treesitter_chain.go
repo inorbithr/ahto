@@ -476,7 +476,7 @@ func (t *tsx) movePublic(n *tsn) bool {
 	if name == nil {
 		return false
 	}
-	head := string(t.src[n.start:name.start])
+	head := t.str[n.start:name.start]
 	return strings.Contains(head, "public") || strings.Contains(head, "entry")
 }
 

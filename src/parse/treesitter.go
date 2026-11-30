@@ -3,6 +3,7 @@
 package parse
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"runtime"
@@ -224,15 +225,19 @@ type rawRef struct {
 	qual string
 }
 
+// memberKey is a name declared inside a container, such as a method of a type.
+type memberKey struct{ container, name string }
+
 // tsx turns one tree into rows.
 type tsx struct {
 	lang     string
 	src      []byte
+	str      string // src as a string, to cut texts from
 	x        *extractor
 	res      *Result
 	visit    func(t *tsx, n *tsn, c tctx) (tctx, bool)
 	syms     map[string]int32
-	methods  map[string]int32
+	methods  map[memberKey]int32
 	imports  map[string]string
 	comments []*tsn
 	declAt   []*tsn // the node each symbol was declared by
@@ -256,7 +261,7 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	if p == nil {
 		return nil
 	}
-	tree := p.Parse(src, nil)
+	tree := parseSource(p, src)
 	g.put(p)
 	if tree == nil {
 		res.Status, res.Errors, res.Error = lake.ParseSyntaxError, 1, "the parser gave no tree"
@@ -265,9 +270,14 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	}
 	root := tree.RootNode()
 	hasErr := root.HasError()
-	top := copyTree(g, root, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
+	tt := copyTree(g, root, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
 	tree.Close()
+	defer tt.put()
+	top := tt.top
 	top.start, top.end = 0, i32(len(src))
+	// str is the source as one string: a name or a text is cut from it rather than copied
+	// out one by one, which was millions of small allocations for tokio (2026-11-30).
+	str := string(src)
 
 	x := &extractor{src: src, lines: lineStarts(src), res: res}
 	if hasErr {
@@ -300,11 +310,11 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 		}
 	}
 	if o.Nodes {
-		tsNodes(x, top)
+		tsNodes(x, top, str, tt.named)
 	}
 	if o.Tables {
-		t := &tsx{lang: lang, src: src, x: x, res: res, visit: g.visit,
-			syms: map[string]int32{}, methods: map[string]int32{}, imports: map[string]string{}}
+		t := &tsx{lang: lang, src: src, str: str, x: x, res: res, visit: g.visit,
+			syms: map[string]int32{}, methods: map[memberKey]int32{}, imports: map[string]string{}}
 		t.walk(top, tctx{fn: -1, top: -1})
 		t.finish()
 		if !utf8.Valid(src) {
@@ -321,20 +331,27 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 // took about ten cgo calls a node, tens of millions for tokio, and was the biggest part
 // of a parse's CPU (2026-11-29). The nodes and kids lists are cut from one slice each, a
 // kids list at its exact length: one allocation per node, with kids grown by append, held
-// 200 MB for a 3 MB C file of two million nodes (2026-11-29).
-func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsn {
+// 200 MB for a 3 MB C file of two million nodes (2026-11-29). The two slices come from
+// tsTrees and go back after the parse: made anew, they were 3.5 GB of the 14 GB a tokio
+// parse allocated (2026-11-30).
+func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsTree {
 	recs, buf := flatten(root, hasErr)
 	defer putRecs(buf)
-	nodes := make([]tsn, len(recs))
-	ptrs := make([]*tsn, len(recs)-1)
+	tt := tsTrees.Get().(*tsTree)
+	tt.named = 0
+	nodes, ptrs := grow(tt.nodes, len(recs)), grow(tt.ptrs, len(recs)-1)
+	tt.nodes, tt.ptrs = nodes, ptrs
 	for i := range recs {
 		r := &recs[i]
 		k := &nodes[i]
-		k.kind = g.kind(r.symbol)
+		// Every field is set, as a reused node holds the last parse's values.
+		*k = tsn{kind: g.kind(r.symbol), named: r.named != 0, missing: r.missing != 0}
 		if fid := int(r.field); fid > 0 && fid < len(g.fields) {
 			k.field = g.fields[fid]
 		}
-		k.named, k.missing = r.named != 0, r.missing != 0
+		if k.named {
+			tt.named++
+		}
 		k.start, k.end = min(int32(r.start), size), min(int32(r.end), size) //nolint:gosec // G115: offsets within the blob
 		if k.end < k.start {
 			k.end = k.start
@@ -348,7 +365,40 @@ func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsn {
 			p.kids = append(p.kids, k)
 		}
 	}
-	return &nodes[0]
+	tt.top = &nodes[0]
+	return tt
+}
+
+// tsTree is the Go copy of one tree. No Result field points into it, so its slices are
+// reused once the parse is done.
+type tsTree struct {
+	top   *tsn
+	nodes []tsn
+	ptrs  []*tsn
+	named int // named nodes, the most tsNodes writes
+}
+
+// tsTrees keeps small trees between parses, like tsRecs: a big one goes back to the GC.
+var tsTrees = sync.Pool{New: func() any { return new(tsTree) }}
+
+// tsTreeKeep is the most nodes a kept tree has. A node is 80 bytes and a pool holds up to
+// two trees per P, so at 1 << 16 they were about 40 MB more live heap for tokio, whose
+// files average 1,400 nodes (2026-11-30).
+const tsTreeKeep = 1 << 14
+
+func (tt *tsTree) put() {
+	if cap(tt.nodes) <= tsTreeKeep {
+		tt.top = nil
+		tsTrees.Put(tt)
+	}
+}
+
+// grow is s at length n, reusing its array when it is big enough.
+func grow[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
 }
 
 // kind is the name of node symbol id, as ts.Node.Kind gives it: the grammar's names, and
@@ -367,7 +417,7 @@ func (g *grammar) kind(id uint16) string {
 
 // lineStarts is the offset of every line's first byte, as token.File.Lines gives them.
 func lineStarts(src []byte) []int {
-	out := []int{0}
+	out := make([]int, 1, bytes.Count(src, newline)+1)
 	for i, c := range src {
 		if c == '\n' && i+1 < len(src) {
 			out = append(out, i+1)
@@ -377,9 +427,10 @@ func lineStarts(src []byte) []int {
 }
 
 // tsNodes writes the named nodes in preorder. A leaf's name is its text; a node with an
-// operator field names the operator.
-func tsNodes(x *extractor, root *tsn) {
-	out := make([]Node, 0, len(x.src)/8)
+// operator field names the operator. named is the tree's count of named nodes, so out is
+// made once: from len(src)/8 it grew by append, 2.1 GB for tokio (2026-11-30).
+func tsNodes(x *extractor, root *tsn, str string, named int) {
+	out := make([]Node, 0, named)
 	var walk func(n *tsn, parent, depth int32)
 	walk = func(n *tsn, parent, depth int32) {
 		if !n.named {
@@ -387,7 +438,7 @@ func tsNodes(x *extractor, root *tsn) {
 		}
 		nd := Node{Kind: n.kind, Parent: parent, Depth: depth, Start: n.start, End: n.end}
 		if len(n.kids) == 0 {
-			nd.Name, nd.HasName = string(x.src[n.start:n.end]), true
+			nd.Name, nd.HasName = str[n.start:n.end], true
 		} else if op := n.f("operator"); op != nil && !op.named {
 			nd.Name, nd.HasName = op.kind, true
 		}
@@ -406,7 +457,7 @@ func (t *tsx) text(n *tsn) string {
 		return ""
 	}
 	// Some grammars (Circom) put the space before a name inside the name node.
-	return strings.TrimSpace(string(t.src[n.start:n.end]))
+	return strings.TrimSpace(t.str[n.start:n.end])
 }
 
 func (t *tsx) walk(n *tsn, c tctx) {
@@ -454,23 +505,23 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 		StartLine: x.line(a), EndLine: x.line(max(a, b-1)), NameStartByte: name.start, Exported: exported,
 	}
 	if container != "" {
-		row.Container = lake.Ptr(container)
+		row.Container = x.strp(container)
 	}
 	if sig != nil {
 		end := sig.end
 		if sigEnd != nil && sigEnd.end > end {
 			end = sigEnd.end
 		}
-		row.Signature = lake.OptString(string(collapse(t.src[sig.start:end])))
+		row.Signature = x.collapsed(t.src[sig.start:end])
 	}
 	if body != nil {
-		row.BodyHash = bodyHash(t.src[body.start:body.end])
+		row.BodyHash = x.bodyHash(t.src[body.start:body.end])
 	}
 	t.res.Symbols = append(t.res.Symbols, row)
 	t.declAt = append(t.declAt, decl)
 	if container != "" {
-		if _, ok := t.methods[container+"\x00"+nm]; !ok {
-			t.methods[container+"\x00"+nm] = idx
+		if _, ok := t.methods[memberKey{container, nm}]; !ok {
+			t.methods[memberKey{container, nm}] = idx
 		}
 	} else if _, ok := t.syms[nm]; !ok {
 		t.syms[nm] = idx
@@ -500,7 +551,7 @@ func (t *tsx) imp(n *tsn, path, alias, name string) {
 	a := n.start
 	row := lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name, StartByte: a, EndByte: n.end, StartLine: t.x.line(a)}
 	if alias != "" {
-		row.Alias = lake.Ptr(alias)
+		row.Alias = t.x.strp(alias)
 	}
 	t.res.Imports = append(t.res.Imports, row)
 	if name != "" && name != "*" && name != "_" {
@@ -519,11 +570,11 @@ func (t *tsx) call(n *tsn, callee, qual string, args int32, c tctx) {
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a),
 	}
 	if c.fn >= 0 {
-		row.CallerIdx = lake.Ptr(c.fn)
+		row.CallerIdx = t.x.i32p(c.fn)
 	}
 	rc := rawCall{row: len(t.res.Calls), callee: callee, container: c.container}
 	if simpleName(qual) {
-		row.Qualifier = lake.Ptr(qual)
+		row.Qualifier = t.x.strp(qual)
 		rc.qual, rc.hasQual = qual, true
 	}
 	t.res.Calls = append(t.res.Calls, row)
@@ -541,11 +592,11 @@ func (t *tsx) ref(n *tsn, name, qual string, c tctx) {
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a),
 	}
 	if c.top >= 0 {
-		row.SymbolIdx = lake.Ptr(c.top)
+		row.SymbolIdx = t.x.i32p(c.top)
 	}
 	rr := rawRef{row: len(t.res.Refs)}
 	if simpleName(qual) {
-		row.Qualifier = lake.Ptr(qual)
+		row.Qualifier = t.x.strp(qual)
 		rr.qual = qual
 	}
 	t.res.Refs = append(t.res.Refs, row)
@@ -584,15 +635,16 @@ var self = map[string]bool{"this": true, "self": true, "Self": true, "static": t
 // finish resolves the calls and references now every symbol is known and attaches doc
 // comments.
 func (t *tsx) finish() {
+	x := t.x
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
 		if !rc.hasQual {
-			if idx, ok := t.methods[rc.container+"\x00"+rc.callee]; ok && rc.container != "" {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			} else if idx, ok := t.syms[rc.callee]; ok {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			} else if p, ok := t.imports[rc.callee]; ok {
-				row.Resolution, row.ImportPath = "import", lake.Ptr(p)
+				row.Resolution, row.ImportPath = "import", x.strp(p)
 			} else if predeclaredIn(t.lang, rc.callee) {
 				row.Resolution = "predeclared"
 			}
@@ -600,14 +652,14 @@ func (t *tsx) finish() {
 		}
 		switch {
 		case self[rc.qual]:
-			if idx, ok := t.methods[rc.container+"\x00"+rc.callee]; ok && rc.container != "" {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			if idx, ok := t.methods[memberKey{rc.container, rc.callee}]; ok && rc.container != "" {
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			}
 		case t.imports[firstSegment(rc.qual)] != "":
-			row.Resolution, row.ImportPath = "import", lake.Ptr(t.imports[firstSegment(rc.qual)])
+			row.Resolution, row.ImportPath = "import", x.strp(t.imports[firstSegment(rc.qual)])
 		default:
-			if idx, ok := t.methods[rc.qual+"\x00"+rc.callee]; ok {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			if idx, ok := t.methods[memberKey{rc.qual, rc.callee}]; ok {
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			}
 		}
 	}
@@ -615,17 +667,17 @@ func (t *tsx) finish() {
 		row := &t.res.Refs[rr.row]
 		switch {
 		case rr.qual != "" && t.imports[firstSegment(rr.qual)] != "":
-			row.Resolution, row.ImportPath = "import", lake.Ptr(t.imports[firstSegment(rr.qual)])
+			row.Resolution, row.ImportPath = "import", x.strp(t.imports[firstSegment(rr.qual)])
 		case rr.qual == "":
 			if idx, ok := t.syms[row.Name]; ok {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			} else if p, ok := t.imports[row.Name]; ok {
-				row.Resolution, row.ImportPath = "import", lake.Ptr(p)
+				row.Resolution, row.ImportPath = "import", x.strp(p)
 			}
 		default:
 			// A type declared inside another type of this file, named through it (Outer.Inner).
-			if idx, ok := t.methods[rr.qual+"\x00"+row.Name]; ok {
-				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			if idx, ok := t.methods[memberKey{rr.qual, row.Name}]; ok {
+				row.Resolution, row.TargetSymbolIdx = "same_file", x.i32p(idx)
 			}
 		}
 	}
@@ -673,18 +725,18 @@ func (t *tsx) docs() {
 			}
 			first--
 		}
-		var parts []string
+		x.buf = x.buf[:0]
 		for k := first; k <= j; k++ {
 			owner[k] = s.Idx
-			parts = append(parts, docLines(t.text(t.comments[k]))...)
+			x.buf = appendDoc(x.buf, t.text(t.comments[k]))
 		}
-		s.Doc = lake.OptString(strings.TrimSpace(strings.Join(parts, "\n")))
+		s.Doc = x.optStr(string(bytes.TrimSpace(x.buf)))
 		s.StartByte = t.comments[first].start
 		s.StartLine = x.line(s.StartByte)
 	}
 	for i, c := range t.comments {
 		a, b := c.start, c.end
-		txt := t.src[a:b]
+		txt := t.str[a:b]
 		row := lake.CommentRow{
 			Idx: i32(i), Kind: "line", StartByte: a, EndByte: b,
 			StartLine: x.line(a), EndLine: x.line(max(a, b-1)),
@@ -692,9 +744,9 @@ func (t *tsx) docs() {
 		if len(txt) > 1 && txt[0] == '/' && txt[1] == '*' {
 			row.Kind = "block"
 		}
-		row.Text, row.TextRaw = lake.Text(txt)
+		row.Text, row.TextRaw = lake.TextOf(x.strp(txt))
 		if owner[i] >= 0 {
-			row.SymbolIdx = lake.Ptr(owner[i])
+			row.SymbolIdx = x.i32p(owner[i])
 		}
 		t.res.Comments = append(t.res.Comments, row)
 	}
@@ -703,17 +755,25 @@ func (t *tsx) docs() {
 // gap is whether b, between a comment and what it documents, holds only white space and at
 // most one line break per line of attributes, annotations or decorators.
 func gap(b []byte) bool {
-	lines := strings.Split(string(b), "\n")
-	if len(lines) > 2 {
-		for _, l := range lines[1 : len(lines)-1] {
-			l = strings.TrimSpace(l)
-			if !strings.HasPrefix(l, "#[") && !strings.HasPrefix(l, "@") && !strings.HasPrefix(l, "#![") {
-				return false
-			}
+	l, rest, more := bytes.Cut(b, newline)
+	if len(bytes.TrimSpace(l)) != 0 {
+		return false
+	}
+	// Every line but the first and the last.
+	for more {
+		l, rest, more = bytes.Cut(rest, newline)
+		if !more {
+			break
+		}
+		l = bytes.TrimSpace(l)
+		if !bytes.HasPrefix(l, []byte("#[")) && !bytes.HasPrefix(l, []byte("@")) && !bytes.HasPrefix(l, []byte("#![")) {
+			return false
 		}
 	}
-	return strings.TrimSpace(lines[0]) == ""
+	return true
 }
+
+var newline = []byte("\n")
 
 // ownLine is whether only white space comes before comment c on its line.
 func (t *tsx) ownLine(c *tsn) bool {
@@ -729,18 +789,21 @@ func (t *tsx) ownLine(c *tsn) bool {
 	return true
 }
 
-// docLines strips the comment markers of one comment.
-func docLines(c string) []string {
+// appendDoc appends the lines of comment c without its markers, each line with a line
+// break after it.
+func appendDoc(buf []byte, c string) []byte {
 	if strings.HasPrefix(c, "/*") {
 		c = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(c, "/**"), "/*!"), "/*")
 		c = strings.TrimSuffix(c, "*/")
-		var out []string
-		for _, l := range strings.Split(c, "\n") {
-			l = strings.TrimSpace(l)
-			l = strings.TrimSpace(strings.TrimPrefix(l, "*"))
-			out = append(out, l)
+		for {
+			l, rest, more := strings.Cut(c, "\n")
+			l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "*"))
+			buf = append(append(buf, l...), '\n')
+			if !more {
+				return buf
+			}
+			c = rest
 		}
-		return out
 	}
 	for _, p := range []string{"///", "//!", "//", ";;", "#"} {
 		if strings.HasPrefix(c, p) {
@@ -748,7 +811,7 @@ func docLines(c string) []string {
 			break
 		}
 	}
-	return []string{strings.TrimSpace(c)}
+	return append(append(buf, strings.TrimSpace(c)...), '\n')
 }
 
 // pyDocstring is the docstring of a Python function or class.

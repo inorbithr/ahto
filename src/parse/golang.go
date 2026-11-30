@@ -2,13 +2,11 @@ package parse
 
 import (
 	"errors"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/scanner"
 	"go/token"
 	"go/types"
-	"hash/fnv"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -143,6 +141,41 @@ type extractor struct {
 	size  int
 	lines []int
 	res   *Result
+	// The optional columns of the rows point into these, see slab.
+	i32s slab[int32]
+	strs slab[string]
+	buf  []byte // scratch for a text being built
+}
+
+// slab hands out pointers to values kept in shared chunks. An optional column of a row
+// is a pointer; one allocation a chunk replaces one a value (lake.Ptr), which was about
+// two million small objects of tokio's parse (2026-11-30). Every pointer has a slot of
+// its own, and the chunks live as long as the rows that point into them.
+type slab[T any] struct {
+	free []T
+	next int
+}
+
+func (s *slab[T]) ptr(v T) *T {
+	if len(s.free) == 0 {
+		s.next = min(max(2*s.next, 8), 512)
+		s.free = make([]T, s.next)
+	}
+	p := &s.free[0]
+	*p = v
+	s.free = s.free[1:]
+	return p
+}
+
+func (x *extractor) i32p(v int32) *int32   { return x.i32s.ptr(v) }
+func (x *extractor) strp(v string) *string { return x.strs.ptr(v) }
+
+// optStr is v from the slab, or nil when it is empty, as lake.OptString.
+func (x *extractor) optStr(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return x.strs.ptr(v)
 }
 
 // i32 narrows a count or an offset within one blob. Go parses at most MaxSource bytes,
@@ -245,22 +278,25 @@ func (x *extractor) comments(f *ast.File, docs map[*ast.CommentGroup]int32) {
 			if strings.HasPrefix(c.Text, "/*") {
 				row.Kind = "block"
 			}
-			row.Text, row.TextRaw = lake.Text([]byte(c.Text))
+			row.Text, row.TextRaw = lake.TextOf(x.strp(c.Text))
 			if isDoc {
-				row.SymbolIdx = lake.Ptr(sym)
+				row.SymbolIdx = x.i32p(sym)
 			}
 			x.res.Comments = append(x.res.Comments, row)
 		}
 	}
 }
 
-// collapse writes b with every run of white space as one space and none at the ends.
-func collapse(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	space := false
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// appendCollapse appends b with every run of white space as one space and none at the ends.
+func appendCollapse(out, b []byte) []byte {
+	space, seen := false, false
 	for _, c := range b {
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
-			space = len(out) > 0
+		if isSpace(c) {
+			space = seen
 			continue
 		}
 		if space {
@@ -268,17 +304,44 @@ func collapse(b []byte) []byte {
 			space = false
 		}
 		out = append(out, c)
+		seen = true
 	}
 	return out
 }
 
-func bodyHash(b []byte) *string {
+// collapsed is b collapsed as appendCollapse does, or nil when that leaves nothing.
+func (x *extractor) collapsed(b []byte) *string {
+	x.buf = appendCollapse(x.buf[:0], b)
+	return x.optStr(string(x.buf))
+}
+
+// bodyHash is the FNV-1a hash of b collapsed as appendCollapse does, in hex. It hashes as
+// it collapses, so the body is not copied.
+func (x *extractor) bodyHash(b []byte) *string {
 	if len(b) == 0 {
 		return nil
 	}
-	h := fnv.New64a()
-	_, _ = h.Write(collapse(b))
-	return lake.Ptr(fmt.Sprintf("%016x", h.Sum64()))
+	const offset64, prime64 = 14695981039346656037, 1099511628211
+	h := uint64(offset64)
+	space, seen := false, false
+	for _, c := range b {
+		if isSpace(c) {
+			space = seen
+			continue
+		}
+		if space {
+			h = (h ^ ' ') * prime64
+			space = false
+		}
+		h = (h ^ uint64(c)) * prime64
+		seen = true
+	}
+	var out [16]byte
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i] = "0123456789abcdef"[h&15]
+		h >>= 4
+	}
+	return x.strp(string(out[:]))
 }
 
 func docText(g *ast.CommentGroup) *string {
