@@ -263,11 +263,12 @@ func TestMarkerSecret(t *testing.T) {
 		t.Fatalf("the secret was not replaced: %d bytes, %v", len(key), err)
 	}
 
+	// A directory where the key belongs: no key can be written there, also as root, which
+	// a read-only folder does not stop (CI runs as root).
 	ro := t.TempDir()
-	if err := os.Chmod(ro, 0o500); err != nil {
+	if err := os.MkdirAll(filepath.Join(ro, secretFile, "taken"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
 	if newMarker(openRoot(t, ro), "acme", "a", log) != nil {
 		t.Fatal("a marker without a kept secret")
 	}
