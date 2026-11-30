@@ -17,8 +17,8 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/inorbithr/ahto/src/p2p"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // The guardian commands (atlas/rfc/0014, d4b). The guardians are the keys that sign a new
