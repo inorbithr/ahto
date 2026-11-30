@@ -59,7 +59,7 @@ func socketIs(t *testing.T, path string, mode uint32, gid int) {
 	if err := unix.Lstat(path, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || uint32(st.Mode)&0o7777 != mode || int(st.Gid) != gid {
+	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || uint32(st.Mode)&0o7777 != mode || int(st.Gid) != gid { //nolint:unconvert // Stat_t.Mode is uint16 on macOS
 		t.Fatalf("%s: mode %#o group %d, want a socket with mode %#o group %d", path, st.Mode, st.Gid, mode, gid)
 	}
 }
@@ -261,10 +261,7 @@ func TestJailUserConnects(t *testing.T) {
 	layout(t, dir, 0o1770, g)
 	f := start(t, t.Context(), Config{UDSPath: filepath.Join(dir, "v.sock"), Ports: map[uint32]string{52: echo(t)}, Group: g, Chroot: root})
 
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	self := jailCopy(t)
 	run := func(gid int) (string, error) {
 		cmd := exec.CommandContext(t.Context(), self, "-test.run=^TestJailHelper$", "-test.v")
 		cmd.Dir = "/"
@@ -281,6 +278,29 @@ func TestJailUserConnects(t *testing.T) {
 		t.Fatalf("a child outside the jail's group: %v, want its dial refused", err)
 	}
 	roundTrip(t, dialUnix(t, f.Paths()[52]), "still mine")
+}
+
+// jailCopy copies this test binary to a directory the jail's uid may enter and run it from,
+// because the build cache it runs from is often private to the user that built it.
+func jailCopy(t *testing.T) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(self) //nolint:gosec // this test binary
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := shortDir(t)
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // the jail's uid runs the copy
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "vsock.test")
+	if err := os.WriteFile(bin, b, 0o755); err != nil { //nolint:gosec // as above
+		t.Fatal(err)
+	}
+	return bin
 }
 
 // TestJailHelper is the child of TestJailUserConnects.

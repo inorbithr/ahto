@@ -247,7 +247,7 @@ func checkDir(fd int, dir string, cfg Config, byFD bool) error {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return fmt.Errorf("vsock: socket directory %s: %w", dir, err)
 	}
-	perm := uint32(st.Mode) & 0o7777
+	perm := uint32(st.Mode) & 0o7777 //nolint:unconvert // Stat_t.Mode is uint16 on macOS and the BSDs
 	switch {
 	case int(st.Uid) != os.Geteuid():
 		return fmt.Errorf("vsock: directory %s does not belong to this user", dir)

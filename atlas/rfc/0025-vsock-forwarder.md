@@ -362,6 +362,10 @@ this branch. This branch and its merge with `main` scan clean.
   and as root. As root, `TestJailUserConnects` runs a child as uid 65534 with the jail's
   gid: it connects and round-trips, creates `uds_path` next to the forwarder's sockets,
   and cannot remove or rename them. The same child with another gid gets "permission denied" on connect.
+- CI runs the tests as root from a build cache only root may enter, so the child could not
+  start there ("fork/exec ...: permission denied"). The test now copies its binary to a
+  directory the jail's uid may enter; run from a 0700 directory as root on the Linux host,
+  the old test fails that way and the new one passes.
 - Each fix was checked to fail without it, on both systems unless noted:
   - The old directory rule (no group or other write) back in place: the `TestDirectoryLayout`
     cases for 0750, 0710, 0701 and 0704 without `Group` fail.
