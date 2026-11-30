@@ -25,6 +25,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
 // BaseBackend is the name of the backend served from inside the process.
@@ -210,7 +212,7 @@ func (s Settings) Validate() error {
 	switch {
 	case err != nil:
 		errs = append(errs, fmt.Errorf("protocol.listen %q: %w", s.Listen, err))
-	case !s.AllowRemote && !loopback(host):
+	case !s.AllowRemote && !loopback.Host(host):
 		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; set protocol.allow_remote to open the gateway to the network (with identity off it has no authentication)", s.Listen))
 	}
 	for _, o := range s.Origins {
@@ -258,25 +260,8 @@ func (s Settings) Validate() error {
 	return errors.Join(errs...)
 }
 
-// loopback reports whether a host is this machine: "localhost" or a loopback IP.
-func loopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-// loopbackHost is loopback for a Host header, which may carry a port.
-func loopbackHost(hostport string) bool {
-	if host, _, err := net.SplitHostPort(hostport); err == nil {
-		return loopback(host)
-	}
-	return loopback(hostport)
-}
-
 // LoopbackOrigin reports whether an Origin header names this machine.
 func LoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && loopback(u.Hostname())
+	return err == nil && loopback.Host(u.Hostname())
 }

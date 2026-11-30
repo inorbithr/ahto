@@ -1,0 +1,433 @@
+package debug
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/pb"
+	debugv1 "github.com/inorbithr/ahto/src/pb/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// Name is the backend name of the debug service in the gateway.
+const Name = "debug"
+
+// maxReport is the most text ReportCrash takes.
+const maxReport = 1 << 20
+
+// Server is the debug service (proto/ahto/debug/v1) over a Store.
+type Server struct {
+	debugv1.UnimplementedDebugServiceServer
+
+	// st is the store, nil while it is not open. code is set before st, so a call that
+	// loads st sees code.
+	st   atomic.Pointer[Store]
+	code *mapper
+	src  Source
+	// public is public mode (SetPublic); remote is protocol.allow_remote (AllowRemote).
+	// Either refuses every call: what a service sent is the owner's own, and the
+	// gateway has no sign-in.
+	public, remote atomic.Bool
+
+	mu     sync.Mutex
+	ingest string // the address the OTLP receiver listens on, "" when it is off
+
+	// opening guards down, reopen and tried: down says why there is no store, reopen
+	// opens it again (Reopen) and tried is when it last did.
+	opening sync.Mutex
+	down    error
+	reopen  func(context.Context) (*Store, error)
+	tried   time.Time
+}
+
+// reopenEvery is how often a server with no store tries to open it again.
+var reopenEvery = time.Second
+
+// NewServer serves st, mapping code against src (nil maps nothing). With a nil st every
+// call answers UNAVAILABLE with down: only `ahto serve` opens the store.
+func NewServer(st *Store, down error, src Source) *Server {
+	s := &Server{down: down, src: src}
+	if st != nil {
+		s.code = newMapper(src, st)
+		s.st.Store(st)
+	}
+	return s
+}
+
+// Reopen lets a server whose store did not open open it later: a call made while there
+// is no store runs open, at most once every reopenEvery, and serves the store it
+// answers from then on. A file another process held heals once that process stops,
+// without a restart.
+func (s *Server) Reopen(open func(context.Context) (*Store, error)) {
+	s.opening.Lock()
+	s.reopen = open
+	s.opening.Unlock()
+}
+
+// SetPublic turns public mode on or off.
+func (s *Server) SetPublic(on bool) { s.public.Store(on) }
+
+// AllowRemote says whether the gateway takes clients from other machines.
+func (s *Server) AllowRemote(on bool) { s.remote.Store(on) }
+
+// SetIngest records the address the OTLP receiver listens on ("" when it is off), for
+// ListTargets.
+func (s *Server) SetIngest(addr string) {
+	s.mu.Lock()
+	s.ingest = addr
+	s.mu.Unlock()
+}
+
+// Local is the service for the gateway.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &debugv1.DebugService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// store is the store to call, or why there is none. With no store it first tries to
+// open it again (Reopen).
+func (s *Server) store(ctx context.Context) (*Store, error) {
+	switch {
+	case s.public.Load():
+		return nil, status.Error(codes.PermissionDenied, "the debugger reads what the owner's services sent; this gateway is public")
+	case s.remote.Load():
+		return nil, status.Error(codes.PermissionDenied, "the debugger is off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in")
+	}
+	if st := s.st.Load(); st != nil {
+		return st, nil
+	}
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	if st := s.st.Load(); st != nil {
+		return st, nil
+	}
+	if s.reopen != nil && time.Since(s.tried) >= reopenEvery {
+		s.tried = time.Now()
+		st, err := s.reopen(ctx)
+		if err == nil {
+			s.code = newMapper(s.src, st)
+			s.st.Store(st)
+			s.down = nil
+			return st, nil
+		}
+		s.down = err
+	}
+	msg := "the debug store is not open: only `ahto serve` opens it"
+	if s.down != nil {
+		msg = "the debug store is not open, the next call tries again: " + s.down.Error()
+	}
+	return nil, status.Error(codes.Unavailable, msg)
+}
+
+// internal is a store error as a status.
+func internal(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return status.FromContextError(err).Err()
+	}
+	return status.Error(codes.Internal, "debug store: "+err.Error())
+}
+
+func ts(us int64) *timestamppb.Timestamp {
+	if us <= 0 {
+		return nil
+	}
+	return timestamppb.New(time.UnixMicro(us))
+}
+
+func sinceUS(t *timestamppb.Timestamp) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.AsTime().UnixMicro()
+}
+
+func attributes(kvs []kv) []*debugv1.Attribute {
+	out := make([]*debugv1.Attribute, 0, len(kvs))
+	for _, a := range kvs {
+		out = append(out, &debugv1.Attribute{Key: a[0], Value: a[1]})
+	}
+	return out
+}
+
+// coder maps the code a request's rows name, one lake lookup per build.
+type coder struct {
+	s      *Server
+	st     *Store
+	builds map[[2]string]mapped
+}
+
+type mapped struct {
+	b            buildRow
+	repo, commit string
+}
+
+func (s *Server) coder(st *Store) *coder {
+	return &coder{s: s, st: st, builds: map[[2]string]mapped{}}
+}
+
+func (c *coder) build(ctx context.Context, service, version string) mapped {
+	k := [2]string{service, version}
+	if m, ok := c.builds[k]; ok {
+		return m
+	}
+	var m mapped
+	if b, ok, err := c.st.build(ctx, service, version); err == nil && ok {
+		m.b = b
+		m.repo, m.commit = c.s.code.build(ctx, b)
+	}
+	c.builds[k] = m
+	return m
+}
+
+func (c *coder) ref(ctx context.Context, service, version, file string, line int32, function string) *debugv1.CodeRef {
+	m := c.build(ctx, service, version)
+	return c.s.code.ref(ctx, m.b, m.repo, m.commit, file, line, function)
+}
+
+func (c *coder) frames(ctx context.Context, service, version string, fs []frame) []*debugv1.Frame {
+	out := make([]*debugv1.Frame, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, &debugv1.Frame{Function: f.Function, File: f.File, Line: f.Line,
+			Code: c.ref(ctx, service, version, f.File, f.Line, f.Function)})
+	}
+	return out
+}
+
+func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest) (*debugv1.ListTargetsResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	builds, err := st.builds(ctx)
+	if err != nil {
+		return nil, internal(err)
+	}
+	cs, err := st.counts(ctx)
+	if err != nil {
+		return nil, internal(err)
+	}
+	s.mu.Lock()
+	resp := &debugv1.ListTargetsResponse{IngestOn: s.ingest != "", IngestAddress: s.ingest, RetentionDays: int32(st.RetentionDays())}
+	s.mu.Unlock()
+	at := map[string]*debugv1.Target{}
+	for _, b := range builds { // newest first, so each target's first build is its last
+		t := at[b.Service]
+		if t == nil {
+			t = &debugv1.Target{Service: b.Service, LastSeen: ts(b.LastUS)}
+			if c := cs[b.Service]; c != nil {
+				t.Traces, t.Errors, t.Logs, t.Crashes = c.Traces, c.Errors, c.Logs, c.Crashes
+			}
+			at[b.Service] = t
+			resp.Targets = append(resp.Targets, t)
+		}
+		repo, commit := s.code.build(ctx, b)
+		t.Builds = append(t.Builds, &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
+			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)})
+	}
+	return resp, nil
+}
+
+func summary(r traceRow) *debugv1.TraceSummary {
+	return &debugv1.TraceSummary{TraceId: r.TraceID, Service: r.Service, Root: r.Root, Start: ts(r.StartUS),
+		DurationUs: r.DurationUS, Spans: r.Spans, Error: r.Error, ErrorMessage: r.ErrorMessage, Version: r.Version}
+}
+
+func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest) (*debugv1.FindTracesResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500)
+	if err != nil {
+		return nil, err
+	}
+	if req.GetMinDurationUs() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "min_duration_us is negative")
+	}
+	rows, total, err := st.findTraces(ctx, traceFilter{Service: req.GetService(), ErrorsOnly: req.GetErrorsOnly(),
+		MinDurationUS: req.GetMinDurationUs(), SinceUS: sinceUS(req.GetSince()), Query: req.GetQuery()}, offset, n)
+	if err != nil {
+		return nil, internal(err)
+	}
+	resp := &debugv1.FindTracesResponse{NextPageToken: paging.Next(offset, n, total)}
+	for _, r := range rows {
+		resp.Traces = append(resp.Traces, summary(r))
+	}
+	return resp, nil
+}
+
+var traceIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// maxTraceLogs is how many log records GetTrace answers with.
+const maxTraceLogs = 1000
+
+func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*debugv1.GetTraceResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id := strings.ToLower(req.GetTraceId())
+	if !traceIDRe.MatchString(id) {
+		return nil, status.Error(codes.InvalidArgument, "trace_id must be 32 hex digits")
+	}
+	rows, _, err := st.findTraces(ctx, traceFilter{TraceID: id}, 0, 1)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if len(rows) == 0 {
+		return nil, status.Errorf(codes.NotFound, "trace %s is not in the debug store (it keeps %d days)", id, st.RetentionDays())
+	}
+	spans, err := st.spans(ctx, id)
+	if err != nil {
+		return nil, internal(err)
+	}
+	logs, _, err := st.logs(ctx, logFilter{TraceID: id, Oldest: true}, 0, maxTraceLogs)
+	if err != nil {
+		return nil, internal(err)
+	}
+	c := s.coder(st)
+	resp := &debugv1.GetTraceResponse{Summary: summary(rows[0])}
+	for _, r := range spans {
+		sp := &debugv1.Span{SpanId: r.SpanID, ParentSpanId: r.Parent, Name: r.Name, Service: r.Service, Kind: r.Kind,
+			Start: ts(r.StartUS), DurationUs: r.EndUS - r.StartUS, Error: r.Error, StatusMessage: r.StatusMessage,
+			Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction)}
+		for _, e := range r.Events {
+			sp.Events = append(sp.Events, &debugv1.SpanEvent{Name: e.Name, Time: ts(e.TimeUS), Attributes: attributes(e.Attributes)})
+		}
+		resp.Spans = append(resp.Spans, sp)
+	}
+	for _, r := range logs {
+		resp.Logs = append(resp.Logs, c.log(ctx, r))
+	}
+	return resp, nil
+}
+
+func (c *coder) log(ctx context.Context, r logRow) *debugv1.LogRecord {
+	return &debugv1.LogRecord{Time: ts(r.TimeUS), Service: r.Service, Severity: r.Severity, Body: r.Body, TraceId: r.TraceID,
+		SpanId: r.SpanID, Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction)}
+}
+
+func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*debugv1.ListLogsResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 1000)
+	if err != nil {
+		return nil, err
+	}
+	var minSev int32
+	if v := req.GetMinSeverity(); v != "" {
+		if minSev = severityNumber(v); minSev == 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "min_severity %q is not one of TRACE, DEBUG, INFO, WARN, ERROR, FATAL", v)
+		}
+	}
+	f := logFilter{Service: req.GetService(), MinSeverity: minSev, TraceID: strings.ToLower(req.GetTraceId()),
+		Query: req.GetQuery(), SinceUS: sinceUS(req.GetSince()), Oldest: req.GetTraceId() != ""}
+	rows, total, err := st.logs(ctx, f, offset, n)
+	if err != nil {
+		return nil, internal(err)
+	}
+	c := s.coder(st)
+	resp := &debugv1.ListLogsResponse{NextPageToken: paging.Next(offset, n, total)}
+	for _, r := range rows {
+		resp.Logs = append(resp.Logs, c.log(ctx, r))
+	}
+	return resp, nil
+}
+
+func (s *Server) ReportCrash(ctx context.Context, req *debugv1.ReportCrashRequest) (*debugv1.ReportCrashResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(req.GetText()) > maxReport {
+		return nil, status.Errorf(codes.InvalidArgument, "text is over %d bytes", maxReport)
+	}
+	c := parseCrash(req.GetText())
+	if len(c.Goroutines) == 0 && c.Panic == "" {
+		return nil, status.Error(codes.InvalidArgument, `text has no "panic:" or "fatal error:" line and no "goroutine N [state]:" stack`)
+	}
+	b := build{Service: strings.TrimSpace(req.GetService()), Version: strings.TrimSpace(req.GetVersion())}
+	if b.Service == "" {
+		b.Service = "unknown_service"
+	}
+	b.Revisions = revisions(b.Version, "")
+	b.Modified = strings.HasSuffix(b.Version, "+dirty")
+	r, err := st.addCrash(ctx, b, "report", "", req.GetText(), c)
+	if err != nil {
+		return nil, internal(err)
+	}
+	return &debugv1.ReportCrashResponse{Crash: s.crashSummary(ctx, s.coder(st), r, c)}, nil
+}
+
+func (s *Server) crashSummary(ctx context.Context, cd *coder, r crashRow, c crash) *debugv1.CrashSummary {
+	sum := &debugv1.CrashSummary{Id: r.ID, Service: r.Service, Version: r.Version, Panic: r.Panic, Count: r.Count,
+		FirstSeen: ts(r.FirstUS), LastSeen: ts(r.LastUS), Source: r.Source}
+	if f, ok := c.top(); ok {
+		sum.Top = cd.frames(ctx, r.Service, r.Version, []frame{f})[0]
+	}
+	return sum
+}
+
+func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesRequest) (*debugv1.ListCrashesResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 500)
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := st.crashes(ctx, req.GetService(), sinceUS(req.GetSince()), offset, n)
+	if err != nil {
+		return nil, internal(err)
+	}
+	cd := s.coder(st)
+	resp := &debugv1.ListCrashesResponse{NextPageToken: paging.Next(offset, n, total)}
+	for _, r := range rows {
+		resp.Crashes = append(resp.Crashes, s.crashSummary(ctx, cd, r, parseCrash(r.Raw)))
+	}
+	return resp, nil
+}
+
+func (s *Server) GetCrash(ctx context.Context, req *debugv1.GetCrashRequest) (*debugv1.GetCrashResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := st.crash(ctx, req.GetId())
+	if errors.Is(err, errNotFound) {
+		return nil, status.Errorf(codes.NotFound, "crash %q is not in the debug store (it keeps %d days)", req.GetId(), st.RetentionDays())
+	}
+	if err != nil {
+		return nil, internal(err)
+	}
+	c := parseCrash(r.Raw)
+	cd := s.coder(st)
+	resp := &debugv1.GetCrashResponse{Summary: s.crashSummary(ctx, cd, r, c), TraceId: r.TraceID, Raw: r.Raw}
+	if len(c.Goroutines) > 0 {
+		g := c.Goroutines[0]
+		resp.Crashing = &debugv1.Goroutine{Id: g.ID, State: g.State, WaitMinutes: g.WaitMinutes,
+			Frames: cd.frames(ctx, r.Service, r.Version, g.Frames), CreatedBy: g.CreatedBy}
+	}
+	for _, g := range c.groups() {
+		resp.Groups = append(resp.Groups, &debugv1.GoroutineGroup{State: g.State, Count: int32(len(g.IDs)), Ids: slices.Clone(g.IDs),
+			Frames: cd.frames(ctx, r.Service, r.Version, g.Frames)})
+	}
+	return resp, nil
+}

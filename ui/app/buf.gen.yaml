@@ -8,6 +8,8 @@ inputs:
       - ../../proto/ahto/source
       - ../../proto/ahto/function
       - ../../proto/ahto/security
+      - ../../proto/ahto/debug
+      - ../../proto/ahto/identity
 plugins:
   - local: node_modules/.bin/protoc-gen-es
     out: src/gen

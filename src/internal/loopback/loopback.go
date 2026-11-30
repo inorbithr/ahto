@@ -1,0 +1,25 @@
+// Package loopback says whether a host or an address is this machine. It is the one check
+// behind every listener that must stay on loopback (protocol.listen, --pprof-listen,
+// --otlp-listen) and behind the gateway's Host and Origin checks.
+package loopback
+
+import "net"
+
+// Host reports whether host is this machine: "localhost" or a loopback IP. An empty host
+// (which listens on every address) is not.
+func Host(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// Addr is Host for an address that may carry a port: a listen address, a Host header or
+// a socket peer.
+func Addr(addr string) bool {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return Host(host)
+	}
+	return Host(addr)
+}

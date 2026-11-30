@@ -1,0 +1,248 @@
+package debug
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	debugv1 "github.com/inorbithr/ahto/src/pb/ahto/debug/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+)
+
+// Source is what the debug service reads of the lake: the source service (src/source),
+// whose Resolve and FindFiles it calls as any client would.
+type Source interface {
+	ListRepositories(context.Context, *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error)
+	Resolve(context.Context, *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error)
+	FindFiles(context.Context, *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error)
+}
+
+const (
+	// maxRepos is how many repositories a build is tried against.
+	maxRepos = 200
+	// retryMapping is how long a build that mapped to nothing waits before it is tried
+	// again: the lake may have crawled its commit since.
+	retryMapping = time.Minute
+	// maxMemo is how many file paths the mapper remembers before it starts over.
+	maxMemo = 10000
+)
+
+// mapper maps builds to commits of the lake and the files a service names to paths in
+// them.
+type mapper struct {
+	src Source
+	st  *Store
+
+	mu    sync.Mutex
+	files map[[3]string]string // repository, commit, file as sent: the path, or "" for none
+}
+
+func newMapper(src Source, st *Store) *mapper {
+	return &mapper{src: src, st: st, files: map[[3]string]string{}}
+}
+
+// revisions are what to try against the lake for a build, in order: vcs.revision (what
+// `go build` stamps, also as the "+<rev>" or "-<12 hex>" part of a pseudo-version), then
+// service.version as sent (a tag, a branch or a commit).
+func revisions(version, vcsRevision string) []string {
+	var out []string
+	add := func(s string) {
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	add(vcsRevision)
+	v := strings.TrimSuffix(version, "+dirty")
+	if i := strings.LastIndexByte(v, '+'); i >= 0 && isHex(v[i+1:]) {
+		add(v[i+1:])
+	}
+	if i := strings.LastIndexByte(v, '-'); i >= 0 && len(v)-i-1 == 12 && isHex(v[i+1:]) {
+		add(v[i+1:]) // a Go pseudo-version: v0.0.0-20261130093000-0123456789ab
+	}
+	add(version)
+	return out
+}
+
+func isHex(s string) bool {
+	if len(s) < 7 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// build answers the repository and commit a build maps to, trying the lake again when it
+// mapped to nothing a while ago. Empty strings mean it maps to none.
+func (m *mapper) build(ctx context.Context, b buildRow) (repo, commit string) {
+	if m == nil || m.src == nil {
+		return "", ""
+	}
+	if b.Repository != "" || time.Duration(m.st.nowUS()-b.TriedUS)*time.Microsecond < retryMapping {
+		return b.Repository, b.Commit
+	}
+	repo, commit = m.resolve(ctx, b.Service, b.Revisions)
+	_ = m.st.setMapped(ctx, b.Service, b.Version, repo, commit)
+	return repo, commit
+}
+
+// resolve tries each revision against the lake's repositories, the ones whose name holds
+// the service's name first.
+func (m *mapper) resolve(ctx context.Context, service string, revs []string) (string, string) {
+	if len(revs) == 0 {
+		return "", ""
+	}
+	var repos []*sourcev1.Repository
+	token := ""
+	for len(repos) < maxRepos {
+		resp, err := m.src.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{PageSize: maxRepos, PageToken: token})
+		if err != nil {
+			break
+		}
+		repos = append(repos, resp.GetRepositories()...)
+		if token = resp.GetNextPageToken(); token == "" {
+			break
+		}
+	}
+	if len(repos) > maxRepos {
+		repos = repos[:maxRepos]
+	}
+	name := strings.ToLower(path.Base(service))
+	slices.SortStableFunc(repos, func(a, b *sourcev1.Repository) int {
+		return rank(b, name) - rank(a, name)
+	})
+	for _, rev := range revs {
+		for _, r := range repos {
+			res, err := m.src.Resolve(ctx, &sourcev1.ResolveRequest{Repo: r.GetId(), Rev: rev})
+			if err == nil && res.GetCommit() != "" {
+				return res.GetRepo(), res.GetCommit()
+			}
+			if ctx.Err() != nil {
+				return "", ""
+			}
+		}
+	}
+	return "", ""
+}
+
+// rank is how well a repository's name matches a service's: 2 the same last element, 1
+// holds it, 0 neither.
+func rank(r *sourcev1.Repository, service string) int {
+	n := strings.ToLower(r.GetName())
+	switch {
+	case service == "":
+		return 0
+	case path.Base(n) == service:
+		return 2
+	case strings.Contains(n, service):
+		return 1
+	}
+	return 0
+}
+
+// path answers where a file a service named (an absolute path on the machine that built
+// it, or one relative to its module) is in a repository at a commit: the file of the
+// tree whose path shares the longest run of trailing elements with it. A tie maps to
+// nothing, so a frame never points at the wrong file.
+func (m *mapper) path(ctx context.Context, repo, commit, file string) string {
+	if repo == "" || file == "" {
+		return ""
+	}
+	file = strings.ReplaceAll(file, `\`, "/")
+	k := [3]string{repo, commit, file}
+	m.mu.Lock()
+	p, ok := m.files[k]
+	m.mu.Unlock()
+	if ok {
+		return p
+	}
+	base := path.Base(file)
+	resp, err := m.src.FindFiles(ctx, &sourcev1.FindFilesRequest{Repo: repo, Commit: commit, Text: base, Limit: 1000})
+	if err != nil {
+		return "" // not remembered: the lake may answer next time
+	}
+	p = bestSuffix(file, resp.GetFiles())
+	m.mu.Lock()
+	if len(m.files) >= maxMemo {
+		clear(m.files)
+	}
+	m.files[k] = p
+	m.mu.Unlock()
+	return p
+}
+
+// bestSuffix picks the candidate sharing the most trailing path elements with file, at
+// least two (a folder and the base name), or "" when none does or two share the most. A
+// file sent relative to its module may also be the candidate's whole path ("main.go").
+// The base name alone is never enough: net/http/server.go is not src/protocol/server.go.
+func bestSuffix(file string, files []*sourcev1.FileMatch) string {
+	want := strings.Split(strings.Trim(file, "/"), "/")
+	best, bestN, tie := "", 0, false
+	for _, f := range files {
+		if k := f.GetKind(); k == "symlink" || k == "gitlink" {
+			continue
+		}
+		got := strings.Split(f.GetPath(), "/")
+		n := 0
+		for n < len(want) && n < len(got) && want[len(want)-1-n] == got[len(got)-1-n] {
+			n++
+		}
+		whole := !strings.HasPrefix(file, "/") && n == len(want) && n == len(got)
+		switch {
+		case (n < 2 && !whole) || n < bestN:
+		case n > bestN:
+			best, bestN, tie = f.GetPath(), n, false
+		default:
+			tie = true
+		}
+	}
+	if tie {
+		return ""
+	}
+	return best
+}
+
+// ref is the CodeRef of a file, line and function a service sent, in the build b.
+func (m *mapper) ref(ctx context.Context, b buildRow, repo, commit, file string, line int32, function string) *debugv1.CodeRef {
+	if file == "" && function == "" {
+		return nil
+	}
+	r := &debugv1.CodeRef{Path: file, Line: line, Function: function, Modified: b.Modified}
+	if stdlib(file, function) {
+		return r // Go's own code or a dependency's: not in the service's commit
+	}
+	if p := m.path(ctx, repo, commit, file); p != "" {
+		r.Repository, r.Commit, r.Path = repo, commit, p
+	}
+	return r
+}
+
+// stdlib reports a frame of Go itself or of the module cache, which the lake's commit of
+// the service does not hold: a file under a GOROOT (".../go/src/<std package>", the
+// toolchain's own "libexec/src/"), under "/pkg/mod/", or a function whose package path
+// has a first element without a dot (net/http.(*conn).serve). A function with no slash
+// ("main.main", "source.(*Server).Resolve") says nothing either way.
+func stdlib(file, function string) bool {
+	file = strings.ReplaceAll(file, `\`, "/")
+	if strings.Contains(file, "/pkg/mod/") {
+		return true
+	}
+	for _, root := range []string{"/go/src/", "/libexec/src/"} {
+		if i := strings.Index(file, root); i >= 0 {
+			rest := file[i+len(root):]
+			if first, _, ok := strings.Cut(rest, "/"); ok && !strings.Contains(first, ".") {
+				return true // GOPATH's src/github.com/... has a dot and stays
+			}
+		}
+	}
+	if pkg, _, ok := strings.Cut(function, "/"); ok && !strings.Contains(pkg, ".") {
+		return true
+	}
+	return false
+}

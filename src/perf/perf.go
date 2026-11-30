@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
 // Options says what to collect. The zero value collects nothing.
@@ -143,7 +145,7 @@ func (s *Session) listen(addr string) error {
 	if err != nil {
 		return fmt.Errorf("perf: --pprof-listen %q: %w", addr, err)
 	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+	if !loopback.Host(host) {
 		return fmt.Errorf("perf: --pprof-listen %q is not a loopback address; reach a remote one through an SSH tunnel", addr)
 	}
 	s.ln, err = new(net.ListenConfig).Listen(context.Background(), "tcp", addr)
