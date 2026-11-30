@@ -5,7 +5,7 @@ title: Agent dispatch to a peer, in a Firecracker sandbox
 status: accepted
 date: 2026-11-30
 public: false
-summary: "`ahto agent run claude --on <peer> --provider firecracker <repo> \"<task>\"` runs the agent on another peer of the network, inside a microVM there, and the caller's run table shows the run, its events and a patch summary. The caller's gateway signs in at the peer with its node key over the peer's gateway (the same path every remote call takes: identity.Authorize, membership log, admin role, authority lease) and calls AgentService.Dispatch. The peer checks the request, takes the run with a lease in its own table, fetches the repository by URL at a full commit, copies it into a fresh sandbox as a bundle, runs the CLI there with egress limited to the model API, streams the events back, copies the patch out and destroys the sandbox. The caller renews its row only while the peer answers, so a dead peer's run ends lost through ExpireEvery."
+summary: "`ahto agent run claude --on <peer> --provider firecracker <repo> \"<task>\"` runs the agent on another peer of the network, inside a microVM there, and the caller's run table shows the run, its events and a patch summary. The caller's gateway signs in at the peer with its node key over the peer's gateway (the same path every remote call takes: identity.Authorize, membership log, admin role, authority lease) and calls AgentService.Dispatch. The peer checks the request, takes the run with a lease in its own table, fetches the repository by URL at a full commit, copies its tree into a fresh sandbox as a tar (git archive, no .git), runs the CLI there with egress limited to the model API, streams the events back, copies the patch out and destroys the sandbox. The caller renews its row only while the peer answers, so a dead peer's run ends lost through ExpireEvery."
 ---
 
 ## Problem
@@ -28,9 +28,9 @@ Mac: ahto agent run claude --on box --provider firecracker . "fix the typo"
        sign in at box with the node key, then AgentService.Dispatch (server stream)
   -> box gateway  identity.Authorize: session, live credential, admin, authority lease
        AgentService.Dispatch: the checks below, then its own run row (assigned, running)
-       git fetch <repo_url> <commit> into a temporary folder, git bundle
-       sandbox Create (egress: model API hosts) -> CopyIn bundle and prompt
-       exec: git checkout in /work; exec: claude (credential in this exec's Env only)
+       git fetch <repo_url> <commit> into a temporary mirror, git archive (tar)
+       sandbox Create (egress: model API hosts) -> CopyIn tar and prompt
+       exec: unpack in /work, base commit; exec: claude (credential in this exec's Env only)
        events stream back; exec: git diff of /work; CopyOut; Destroy
   <- accepted, events, heartbeats, patch, done
 Mac: Start (running), events, Renew on every message, patch summary event, Finish or Fail
@@ -103,9 +103,10 @@ the peer's are the ones that count.
 The peer records the run in its own table, assigned to itself with its own lease, so its
 `ListRuns` shows what ran on it. Then:
 
-- **Repository.** `git init` a temporary folder, `git fetch --depth 1 <repo_url> <commit>`
-  and `git bundle create` of that commit. The bundle is the only repository data that enters
-  the sandbox. Nothing the caller has on its disk (untracked files, `.env`, a dirty tree) can
+- **Repository.** A temporary bare mirror, `git fetch --depth 1 <repo_url> <commit>` (the
+  git package's `FetchCommit`, with local paths refused) and `git archive --format=tar` of
+  that commit, with `export-ignore` and `export-subst` turned off so the tree is whole. The
+  tar, with no `.git`, is the only repository data that enters the sandbox. Nothing the caller has on its disk (untracked files, `.env`, a dirty tree) can
   reach it: the caller names a commit, and the peer fetches what the remote has at that
   commit. The temporary folder is removed afterwards.
 - **Sandbox.** `Provider.Create` with `Spec.Egress.Hosts` set to the agent's model API
@@ -113,9 +114,9 @@ The peer records the run in its own table, assigned to itself with its own lease
   run can never widen the allow list to a whole domain. The gate reports every CONNECT it
   decides (a new `Gate.Decided` hook, passed through `sandbox.Egress.Report`); the hosts it
   allowed become "hosts contacted".
-- **Checkout.** CopyIn puts the bundle and the prompt under `/tmp/ahto`. One exec, as the
-  guest user, makes `/work` a repository, fetches the bundle and checks the commit out
-  detached.
+- **Checkout.** CopyIn puts the tar and the prompt in the guest's `/tmp`. One exec, as the
+  guest user, unpacks the tar in `/work`, makes it a repository and commits the tree as the
+  base the diff is taken against.
 - **Agent.** One exec runs `claude -p --output-format stream-json ...` in `/work`, its
   stdin from the prompt file. The credential (`ANTHROPIC_API_KEY` in api_key mode,
   `CLAUDE_CODE_OAUTH_TOKEN` in subscription mode, from the peer's own settings or
@@ -124,8 +125,8 @@ The peer records the run in its own table, assigned to itself with its own lease
   mode is `bypassPermissions`: the VM is the boundary, and the CLI runs as an unprivileged
   user there. The CLI's stdout is parsed by the same `claudeParser` a local run uses.
 - **Patch.** One exec stages everything (`git add -A`) and writes
-  `git diff --cached --binary <commit>` and the changed names to `/tmp/ahto`; CopyOut reads
-  them. The patch summary is the changed files, the commands of the CLI's Bash tool calls,
+  `git diff --cached --binary <base>` and the changed names to the guest's `/tmp`; CopyOut
+  reads them. The diff is against the base even when the agent committed. The patch summary is the changed files, the commands of the CLI's Bash tool calls,
   the hosts contacted and the SHA-256 of the diff.
 - **End.** The sandbox is destroyed on every path, the run's row ends, and the stream ends
   with the done event.
@@ -154,9 +155,10 @@ the diff hash. The diff itself rides on the event in the Run stream (`Event.patc
 ### Credentials never in run events
 
 Run events already pass through `secscan.Redact` and `git.Redact` (RFC 0024). The peer also
-scrubs the exact credential value from every event's text before it leaves (a CLI that echoes
-its environment would otherwise carry it), and tests prove both for an Anthropic key and an
-OAuth token.
+scrubs the exact credential value from every event's text, tool input and tool output
+before it leaves (a CLI that echoes its environment would otherwise carry it), and tests
+prove both for an Anthropic key and an OAuth token. In the diff only the credential's exact
+value is masked: a wider redaction would change lines the patch needs to apply.
 
 ### Settings
 
@@ -221,6 +223,102 @@ lost-on-expiry path. Stacked on #137 (run table in serve) and #140 (Firecracker 
 - There was no `ahto agent` command in cli/ at all; the brief's "existing `ahto agent run`"
   does not exist. This chunk adds it.
 
+### Decided
+
+- **The peer's own gateway is the transport.** No new listener and no libp2p rpc stream:
+  `protocol.Dial` (new, shared with the CLI) dials `agents.dispatch.peers.<name>.url`, and
+  `identity.Authorize` at the peer does the membership, admin and lease checks it already
+  does for every remote call.
+- **Sign-in with the node key, network checked first.** `identity.SignIn` (new) asks for a
+  challenge, refuses a gateway whose fingerprint is not this network's
+  (`identity.ErrOtherNetwork`) before the key signs, signs with `identity.SignKeyChallenge`
+  and reads the session from the `ahto-session` header the gateway sets on VerifySignIn.
+- **The agent service and allow_remote.** `refuse` used to turn the whole service off while
+  `protocol.allow_remote` is on. It now lets a call through when the gateway signed in a
+  person (`protocol.FromGateway(ctx, protocol.MDPerson)`), which with identity on is an
+  admin only. With identity off nothing changes: there is no person, so nobody is answered.
+- **A tree, not a bundle.** The peer sends `git archive` of the commit as a tar. The guest
+  needs no network for the checkout and gets no `.git` history, packs or hooks of the remote.
+- **What the gate refused is part of the patch.** `Patch.refused_hosts` lists the hosts the
+  sandbox asked for and did not get, beside `hosts`, so a reviewer sees an attempt to leave.
+- **Credential in the diff.** Only its exact value is masked there; events get the exact
+  value scrub plus `secscan.Redact`, which now knows Anthropic keys and OAuth tokens.
+- **The CLI signs in only on loopback.** `ahto agent` signs in with the node key only when
+  the gateway address is on this machine (`protocol.LoopbackAddr`), so a gateway elsewhere
+  never gets a signature to replay.
+- **MCP.** Dispatch is an rpc of the agent service, so the gateway lists it as the
+  `agent_dispatch` tool like every other rpc. Authorize makes it admin only.
+
+### Built
+
+- `proto/ahto/agent/v1/agent.proto`: `RunRequest` and `AskRequest` gain `on`, `provider`,
+  `repo_url`, `commit` and `egress_hosts`; `Event` gains `patch`; new `Patch`,
+  `DispatchRequest`, `DispatchResponse` and `rpc Dispatch` (`POST /v1/agents/dispatch`).
+- `src/agent/dispatch.go`: `checkDispatch`, `repoAllowed`, the caller side (`dispatchTo`,
+  renewal only while the peer answers, `recorder.declined` on a refusal) and the peer side
+  (`Server.Dispatch`, heartbeats every third of the lease).
+- `src/agent/sandboxed.go`: `fetchTree` (git archive), the run in the sandbox, the patch,
+  the credential scrub. A run whose CLI wrote no result keeps `errNoResult` unscrubbed, so a
+  non-zero exit is still reported with its status.
+- `src/agent/settings.go`: `agents.dispatch` (`peers`, `accept`, `repos`, `firecracker`)
+  with validation; `cli/settings.go` opens the Firecracker provider on `ahto serve` when
+  `accept` is on and wires the sign-in with the node key.
+- `cli/agent.go`: new `ahto agent run` and `ahto agent runs`. With `--on`, a folder goes as
+  its origin URL and HEAD, never as a path; `--patch` writes the diff and `--apply` stages it.
+- `src/egress/gate.go`: `Gate.Decided` and exported `ValidName`; `src/sandbox`:
+  `Egress.Report`, `GuestUser` and `GuestHome` (moved from the firecracker and guest
+  packages).
+- `src/sandbox/firecracker/fctest`: `Stage`, the staging of a root-owned image copy that the
+  firecracker and agent live tests share.
+
+Folded on the way: `cli/ui.go` signs with `identity.SignKeyChallenge` and loads the key with
+`nodeKey`; `identity` reads gateway metadata with `protocol.FromGateway` instead of its own
+`md`; the CLI's task and agent commands dial with `protocol.Dial`; `runProcess` and the
+sandboxed run share `feed`; the firecracker live test's copy helper became `fctest.Stage`.
+
+### Tests (2026-11-30)
+
+| Test | What it proves |
+|---|---|
+| `TestAuthorize` (identity) | Dispatch refused with no session, an unknown or revoked credential, a member or no-role grant, and remotely without the lease; an admin passes |
+| `TestDispatchRefusals` | Public, accept off, no provider, no person, expired or missing lease, `on` sent, a caller path in `dir`, a wildcard egress host, a repo outside `repos`, an unknown provider, an agent that is not claude, no credential: each refused with no row and no sandbox |
+| `TestCheckDispatch`, `TestRepoAllowed`, `TestDispatchSettings` | URL, commit, host and glob checks; peer URLs are https or loopback http |
+| `TestSandboxedRun`, `TestSandboxedRunFails` | Clean tree, credential only in the agent exec, egress hosts, events scrubbed, patch, sandbox destroyed on every path |
+| `TestDispatchTwoPeers` | Two in-process peers with a fake provider: events and patch reach the caller, both run tables end finished |
+| `TestDispatchDeclined`, `TestDispatchPeerDies` | A refusal ends the caller's row failed with the reason; a silent peer leaves the row to its lease, and it ends lost |
+| `TestAgentRun` (cli) | `--on` sends the origin URL and HEAD, never the folder's path; flags only a peer run takes are refused before a call |
+| `TestSignInClient` | Sign-in over gRPC; another network is refused before the key signs |
+| `TestGateReportsDecisions` | The gate reports allowed and refused CONNECTs |
+
+`go test -race` passes on the touched packages on macOS and on a Linux test host.
+
+### Live (2026-11-30, a Linux test host with KVM)
+
+`TestDispatchLive` (`AHTO_FIRECRACKER_LIVE=1`, run as root for the jailer) sends runs from
+one in-process peer to another that runs them in real Firecracker microVMs. The peer fetches
+`https://github.com/octocat/Hello-World.git` at `7fd1a60b01f91b314f59955a4e4d4e80d8edf11d`.
+Four runs of each subtest:
+
+| Subtest | Agent | First event | Done | Result |
+|---|---|---|---|---|
+| stub | a shell stub in place of claude | 0.74 to 0.82 s | 0.83 to 0.91 s | finished; patch `README`, `+two`; `example.org` in `refused_hosts`; the key it printed masked |
+| claude | the real claude CLI of the image, with a made-up key | 1.94 to 2.16 s | 2.09 to 2.31 s | failed with "Invalid API key"; `api.anthropic.com` reached through the gate; the key in no event |
+
+The times include the GitHub fetch, the boot and the setup. The firecracker `TestLive` on
+the same host boots in 218 ms at the median (200 to 228 ms over 5 boots). Nothing was left
+behind: no jail folders and no cgroups.
+
+Found live: node's `fetch` does not use `HTTPS_PROXY`, so the stub checks the refusal with
+`git ls-remote`, which does. Claude itself does use the proxy, as the reached host shows.
+
+### Limits
+
+- Claude only, Firecracker only, and the peer on Linux only.
+- `GOOS=windows` and cross `GOOS=linux` builds of `cli`, `src/agent` and `src/runs` fail on
+  the cgo DuckDB library, as on main before this change. The native Linux build passes.
+- `max_turns` bounds the chat agents only. The claude CLI gets no turn limit, here or on a
+  peer, as before this change.
+
 ### Sources
 
 - Claude Code honors `HTTPS_PROXY` for all its traffic (docs.anthropic.com, "Enterprise
@@ -230,3 +328,8 @@ lost-on-expiry path. Stacked on #137 (run table in serve) and #140 (Firecracker 
   2026-11-30).
 - `--permission-mode bypassPermissions` runs every tool without asking and is refused as root
   (Claude Code CLI reference, read 2026-11-30); the guest user is uid 1000.
+- Node's built-in `fetch` (undici) does not read `HTTPS_PROXY` unless the process sets a
+  proxy agent (Node.js docs, "Enterprise network configuration", read 2026-11-30); git reads
+  it for https remotes (git-config `http.proxy`, read 2026-11-30).
+- `git archive` honors the `export-ignore` and `export-subst` attributes, and
+  `$GIT_DIR/info/attributes` overrides the tree's (gitattributes docs, read 2026-11-30).
