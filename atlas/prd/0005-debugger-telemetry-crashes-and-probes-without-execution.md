@@ -1,0 +1,111 @@
+---
+kind: prd
+number: 5
+title: "Debugger: telemetry, crashes and probes without execution"
+status: draft
+date: 2026-11-30
+public: false
+summary: "A Debugger in ahto. It reads what running services send, OpenTelemetry traces and logs and Go panics, joins it to the code at the build that ran, and gives people a Debugger page and agents debug_* MCP tools. It never pauses or runs anything. It ships in chunks: telemetry and crashes first, then sign-in, then probes, then agent runs."
+---
+
+## Problem
+
+ahto shows a repository's code and history. It knows nothing about the code when it runs.
+
+When a service fails, an engineer has to work across several tools. The traces are in one place and the logs in another. The panic sits in a terminal. The code is at whatever commit the checkout happens to hold. Nothing joins a failing span or a crashing frame to the line, the commit and the history that ahto already has.
+
+An agent has it worse. It can read the code through ahto, but it cannot see what the code did.
+
+## Users
+
+- **Engineers who run the services they work on.** They have OpenTelemetry, or they could add it in a few lines. They read panics on stderr, and they use GoLand or `dlv` when they have to.
+- **Coding agents on ahto's MCP server.** Today they guess from the code alone.
+
+## Goals
+
+The design is study 0028 and its canvas (version 14). This PRD turns it into chunks that each ship on their own.
+
+### Chunk 1: telemetry and crashes
+
+- A service can send OTLP/HTTP traces and logs to ahto.
+- The Debugger page lists the services that sent anything, with their builds.
+- A trace opens as a waterfall with its logs. A span with `code.*` attributes opens the code at that line, at that build.
+- A Go panic (sent, or found in an OTel exception event) shows as a crash.
+  - Its goroutines are grouped by stack.
+  - Each frame opens the code at its line.
+  - Crashes are grouped by stack and build.
+- Agents get the same data as `debug_*` MCP tools.
+- Ingest and the whole service are refused in two cases:
+  - on a public gateway;
+  - when the gateway takes remote clients.
+
+### Chunk 2: sign-in in the UI
+
+- The page signs in with what the identity service offers: a one-time code, a passkey or a signed challenge.
+- It shows who is signed in, signs out, and says when the session is reconnecting.
+- Probes need this.
+
+### Chunk 3: probes
+
+- **Snapshot, logpoint and record**, with the limits from study 0028. A spike decides first how a Go line probe fires without a pause:
+  - eBPF uprobes;
+  - a Delve-based agent;
+  - code the SDK places at build time.
+- Every probe waits for a person and is audited.
+
+### Chunk 4: agent runs
+
+- Run events from a sandbox VM, once the host side is proven:
+  - event order;
+  - the exit nobody could explain;
+  - the proxy and revoke.
+
+## Out of scope
+
+- Pausing a process, changing a variable, or running code, in any chunk.
+- Metrics and Prometheus in chunk 1. They come after it.
+- Profiles in chunk 1. pprof stays as it is until the Profiles tab is built.
+- Any of this on the public demo.
+
+## Success
+
+Chunk 1 is done when all of these hold:
+
+- An OTel-instrumented test service sends traces, logs and a panic to the dev gateway.
+- On localhost:8081, the Debugger shows each one.
+- Each one opens the code at the right line, at the commit the service was built from.
+- A call to each `debug_*` tool returns the same data.
+- A public gateway lists none of the tools and refuses every call.
+
+## Decisions
+
+| Decision | Why |
+| --- | --- |
+| OTLP/HTTP first, not gRPC | One listener and no new server stack. It takes protobuf and JSON. gRPC (4317) can come later on the same store. |
+| Ingest listens on loopback by default, like `--pprof-listen` | There is no sign-in. Anything a service logs could land here. |
+| The service is refused on a public gateway or one with `allow_remote` | The same policy as the agent service (`src/agent/service.go:56`): no sign-in means no remote reader of telemetry. |
+| The debug store sits beside the lake, not in it, with 7 days of retention | Telemetry is not history. The 7 days is the proposal from study 0028; it was not measured. |
+| Tool names are `debug_*` | Tools come out of the catalog by service name. The `telemetry_*` names on the canvas fold into `debug_*`. |
+| Sign-in is chunk 2, before probes | A probe sets something inside another process. That needs a person who is known. |
+
+## Status log
+
+- 2026-11-30: opened. Study 0028 is the design.
+  - The demo was checked at 9ee0b00. `GET /api/v1/base/info` answers `public: true`, and the identity route answers 404. That is why there is no sign-in on the demo: public mode has none (RFC 0014), and the UI has no sign-in page yet. Chunk 2 adds the page.
+- 2026-11-30: chunk 1 split.
+  - **The ahto session:** the DebugService proto, the OTLP ingest, the store, the mapping, the policy, and the generated TS.
+  - **The UI:** the Debugger page, and the test service in the scratchpad.
+- 2026-11-30: chunk 1 UI built (`ui/app/src/debug.ts`, `ui/app/src/views/debugger.tsx`, the Debugger entry in the sidebar).
+  - **What it shows:**
+    - Overview: each service with its builds, traces, errors, logs and crashes, and whether OTLP ingest is on.
+    - Traces: a filtered list, and a trace page with the waterfall, a span inspector and the trace's logs.
+    - Logs: filtered by service, severity and text.
+    - Crashes: grouped panics, a crash page with the crashing goroutine, the other goroutines grouped by stack, and the raw text.
+    - Every frame and span with a code reference opens the code browser at the build's commit and line. A frame outside the lake stays grey text with no link.
+  - **Paging:** lists page by `page_size` and `page_token` (ADR 0004).
+  - **On a public gateway, or one with `allow_remote`:** the page says the Debugger is off and reads nothing. A gateway without the debug service gets a plain note, not an error.
+  - **Verified (2026-11-30):** a gateway built from the ahto session's working tree on 127.0.0.1:8080, fed by a test service (3 traces, 5 logs, 1 panic at commit 9ee0b00) over OTLP/HTTP on 4318. Vite on 8082 pointed at it. Headless Chrome shots of the overview (light and dark), the traces, logs and crashes tabs, an error trace with the span inspector, a slow trace, and a crash on desktop and at phone width: no console errors, no sideways scroll. `npx tsc` clean, `npm test` 368 of 368 (the new helpers in `test/debug.test.ts`).
+  - **Found and fixed while testing:**
+    - Standard-library frames (`/usr/local/go/src/net/http/server.go`) mapped to a lake file of the same name (`src/protocol/server.go`). The ahto session fixed the mapping: GOROOT paths, module-cache paths and dotless package paths are not mapped. Checked again: the frame has no repository and shows its raw path.
+    - The waterfall's time ticks wrapped ("1.40 s" on two lines), and long Go function names were cut at phone width. Ticks no longer wrap, and frames show the function without its module path, the full name on hover.
+  - **Open:** the backend (DebugService, ingest, store, mapping) is the ahto session's PR #97; the UI PR merges after it. The CLI flag for the OTLP listener is the ahto session's.
