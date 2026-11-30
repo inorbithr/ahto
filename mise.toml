@@ -227,6 +227,12 @@ run = "docker compose logs --follow --tail 100"
 description = "Benchmarks with allocation counts"
 run = "go test -run '^$' -bench . -benchmem ./..."
 
+# ---- sandbox (RFC 0028) ----
+
+[tasks."sandbox:image"]
+description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
+run = "scripts/sandbox-image.sh"
+
 # ---- security ----
 
 [tasks.vuln]
