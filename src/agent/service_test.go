@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // testSettings has ollama on the fake chat server as the default agent, claude on a
@@ -182,5 +184,28 @@ func TestService(t *testing.T) {
 	}
 	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "allow_remote") {
 		t.Errorf("remote run %v", err)
+	}
+
+	// A remote admin runs an agent on a peer only, never here outside a sandbox; the
+	// same admin on this machine may.
+	remoteRun := func(ctx context.Context, on string) error {
+		s, err := c.Run(ctx, &agentv1.RunRequest{Prompt: "x", On: on})
+		for err == nil {
+			_, err = s.Recv()
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	admin := asPerson(ctx, "p1")
+	if err := remoteRun(admin, ""); code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "names a peer") {
+		t.Errorf("a remote admin ran here: %v", err)
+	}
+	if err := remoteRun(admin, "nowhere"); code(err) == codes.PermissionDenied {
+		t.Errorf("a remote admin may not name a peer: %v", err)
+	}
+	if err := remoteRun(metadata.AppendToOutgoingContext(admin, protocol.MDLoopback, "1"), ""); err != nil {
+		t.Errorf("the admin on this machine: %v", err)
 	}
 }

@@ -106,6 +106,11 @@ func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, err
 	if err := s.refuse(ctx); err != nil {
 		return nil, "", err
 	}
+	// An agent here runs as this machine's user, outside any sandbox, so only a caller
+	// on this machine starts one. A remote admin may send a run to a peer's sandbox only.
+	if req.GetOn() == "" && s.remote.Load() && protocol.FromGateway(ctx, protocol.MDLoopback) == "" {
+		return nil, "", status.Error(codes.PermissionDenied, "an agent runs on this machine for a caller on it only; a remote caller names a peer with on (protocol.allow_remote is set)")
+	}
 	if req.GetPrompt() == "" {
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}

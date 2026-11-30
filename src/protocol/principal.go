@@ -21,6 +21,7 @@ const (
 	MDOrigin     = "ahto-origin"      // the browser's Origin, empty for other clients
 	MDPerson     = "ahto-person"      // the person the gateway authorized, empty for none
 	MDClient     = "ahto-client"      // the caller's User-Agent
+	MDLoopback   = "ahto-loopback"    // "1" when the caller is on this machine, empty otherwise
 	MDSetSession = "ahto-set-session" // a new session secret in hex; empty clears it
 )
 
@@ -99,6 +100,9 @@ func (c *Caller) outgoing(ctx context.Context, person string) context.Context {
 	kv := []string{MDOrigin, c.Origin, MDClient, c.Client, MDPerson, person}
 	if c.HasSession {
 		kv = append(kv, MDSession, hex.EncodeToString(c.Session[:]))
+	}
+	if c.Loopback {
+		kv = append(kv, MDLoopback, "1")
 	}
 	return metadata.AppendToOutgoingContext(ctx, kv...)
 }
