@@ -3,6 +3,8 @@ package identity
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +67,37 @@ func TestSignIn(t *testing.T) {
 	}
 	_, _, err = f.answer(c, dev, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
 	code(t, err, codes.Unauthenticated)
+}
+
+// Many answers to one challenge, sent at once, sign in exactly once: the check and the
+// record of a spent nonce happen under one lock.
+func TestSignInRace(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var won, refused atomic.Int32
+	for range 16 {
+		wg.Go(func() {
+			_, _, err := f.answer(c, dev, ch.GetNonce(), ch.GetNetworkFingerprint(), origin)
+			switch status.Code(err) {
+			case codes.OK:
+				won.Add(1)
+			case codes.Unauthenticated:
+				refused.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if won.Load() != 1 || refused.Load() != 15 || len(f.svc.sessions.of("p1")) != 1 {
+		t.Fatalf("%d signed in, %d refused, %d sessions; want 1, 15, 1", won.Load(), refused.Load(), len(f.svc.sessions.of("p1")))
+	}
 }
 
 // A challenge is bound to its origin, the signer's live credential, and five minutes.

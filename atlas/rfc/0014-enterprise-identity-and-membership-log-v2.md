@@ -1063,6 +1063,9 @@ Tests, each failing before its change, the new ones passing 20 runs in a row und
   the challenge. `TestChallengeLivesOneBoot`: after a restart on the same folder, a
   challenge left open is refused, a sign-in's exact answer replayed is refused, and a fresh
   challenge signs in.
+  `TestSignInRace` (added 2026-11-30): 16 answers to one challenge sent at once sign in
+  exactly once and leave one session. With `spend`'s lock released between the check and
+  the record of a nonce, all 16 sign in and the test fails.
   `TestReauthSamePersonOnly`: with a session, another person's key is refused.
   `TestSignInNotServed`: passkeys and codes answer `Unimplemented`; a node without a log
   refuses sign-in.
