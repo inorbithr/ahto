@@ -903,6 +903,68 @@ Mutations, each caught by `TestDialBudgetSkipsUnroutable`:
 | `dials++` before the known-address check (skips count again) | times out, 2 of 2 runs |
 | no-connection return removed from `awaitRouting` | times out, 1 of 1 run (the wait is 15 s, the check 10 s) |
 
+## Built: members' last-known addresses across restarts (2026-11-30)
+
+Asked: keep what the private DHT learned across a restart, so a node whose bootstrap peers
+are all down can still reach the members it knew. The first plan was to persist kad-dht's
+routing table through a file-backed datastore.
+
+Found:
+
+- **kad-dht persists no routing table.** In kad-dht v0.43.1 the datastore holds values and
+  provider records only (`dht.go`, line 83: `datastore ds.Datastore // Local data`). The
+  routing table is rebuilt from connections on every start, so a datastore would not have
+  helped; it would also have brought a `ds.Batching` implementation the repo does not have.
+- **The peerstore is in memory too.** A restarted node knows only its bootstrap addresses
+  and the members' peer IDs from the log. With the bootstrap peers down it has no address to
+  dial and nobody to ask.
+- **What the node needs is small.** It needs one address list per live member, and the
+  membership log already says who is a member.
+
+Decided: a plain JSON file, `<id>.addrs` in `p2p.dir` next to the log and the key. No
+database and no new dependency. Only live members are read or written, so the file cannot
+admit anyone; admission still checks the log on every connection.
+
+Built, in `src/p2p/addrs.go`:
+
+- `Settings.AddrsPath(n)` is the file's path.
+- `loadAddrs` runs first in `Start`. It adds each live member's saved addresses to the
+  peerstore with a 24-hour TTL. It skips the node itself, members that are revoked or
+  expired, peers not in the log, bad peer IDs and bad addresses. A missing file is a first
+  start; an unreadable one is logged and ignored.
+- `saveAddrs` runs after each dial run and on `Close`, before the host closes its peerstore.
+  It writes each live member's peerstore addresses, sorted, or the last ones known when the
+  peerstore holds none, so a member offline longer than the peerstore keeps an address stays
+  in the file. A member revoked later leaves the file at the next save. The file is written
+  atomically (`writeFile`, mode 0600 in a 0700 directory) and only when its content changed.
+- `Start` now runs the member dial loop also when no bootstrap peer answered, so the saved
+  addresses are dialed; it still returns the bootstrap error.
+
+Tests, in `src/p2p/addrs_test.go`:
+
+- `TestSavedAddrsReachMember`: A bootstraps B and client C; C saves B's addresses on
+  `Close`, A stops, C restarts with A as its only bootstrap peer. `Start` returns the
+  bootstrap error and C still reaches B from the file.
+- `TestSavedAddrsLiveOnly`: a file with a live member, a revoked one, a stranger, the node
+  itself, a bad peer ID and a bad address. Only the live member is loaded and saved; its
+  address is kept after the peerstore forgets it; it leaves the file once revoked; an
+  unreadable file is ignored and then replaced with valid JSON.
+
+Mutations, each caught and passing again once restored:
+
+| Mutation | Caught by | Result |
+|---|---|---|
+| no `loadAddrs` in `Start` | `TestSavedAddrsReachMember` | times out: C never reaches B |
+| dial loop only when a bootstrap peer answered | `TestSavedAddrsReachMember` | times out the same way |
+| non-live members loaded | `TestSavedAddrsLiveOnly` | the revoked member gets an address |
+| no last-known fallback | `TestSavedAddrsLiveOnly` | the file empties once the peerstore forgets |
+| no save on `Close` | `TestSavedAddrsReachMember` | an address learned after the last run is missing |
+| non-live members saved | `TestSavedAddrsLiveOnly` | the revoked member stays in the file |
+
+Left as is: when the file is deleted while the node runs and the addresses do not change, it
+is written again only at the next change. The next restart then starts from the bootstrap
+peers, as before this change.
+
 ## Risks
 
 - The membership layer is our own security code.

@@ -70,6 +70,10 @@ type Node struct {
 	dialing atomic.Bool         // a dialMembers run is going
 	redial  atomic.Bool         // the log changed during that run, so it runs once more
 	tried   map[peer.ID]dialTry // members not reached; owned by the dial loop, whose runs never overlap
+
+	addrsMu sync.Mutex
+	known   map[peer.ID][]string // members' last-known addresses, as in the addrs file; under addrsMu
+	wrote   []byte               // the addrs file as last read or written; under addrsMu
 }
 
 // Status is what a node knows about itself.
@@ -473,6 +477,7 @@ func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
 // so a node that joins without a log holds it on return. It fails only when there are
 // bootstrap peers and none answered.
 func (nd *Node) Start(ctx context.Context) error {
+	nd.loadAddrs()
 	var wg sync.WaitGroup
 	errs := make([]error, len(nd.n.Bootstrap))
 	for i, b := range nd.n.Bootstrap {
@@ -504,10 +509,10 @@ func (nd *Node) Start(ctx context.Context) error {
 	answered := slices.Contains(slices.Collect(maps.Values(nd.boot)), true)
 	tried := len(nd.boot)
 	nd.mu.Unlock()
+	nd.goDialMembers() // also with no bootstrap peer: the saved addresses may reach a member
 	if tried > 0 && !answered {
 		return fmt.Errorf("p2p: no bootstrap peer answered: %w", errors.Join(errs...))
 	}
-	nd.goDialMembers()
 	return nil
 }
 
@@ -657,6 +662,7 @@ func (nd *Node) Close() error {
 	nd.closed = true
 	nd.lifeMu.Unlock()
 	nd.cancel()
+	nd.saveAddrs() // before the host closes its peerstore
 	err := nd.sub.Close()
 	if nd.dht != nil {
 		err = errors.Join(err, nd.dht.Close())

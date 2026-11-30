@@ -15,6 +15,8 @@ A network is a set of ahto nodes that know each other by key. Each node has a ke
   organization's signed membership log (below);
 - finds the other members with a private DHT that only the network's own members answer, so a
   new node that knows one bootstrap address finds the rest;
+- remembers where it last reached each member (`<id>.addrs` in `dir`), so after a restart it
+  reaches them even when every bootstrap peer is down;
 - trades the membership log with the peers it reaches, so an admit or a revoke made on one
   machine reaches every node;
 - closes the connections of a peer the moment its revoke arrives;
@@ -194,7 +196,7 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 |---|---|---|
 | `enabled` | `false` | start the node with `ahto serve` (`AHTO_P2P_ENABLED`) |
 | `mode` | `server` | `server` listens and answers; `client` only dials out |
-| `dir` | `~/.local/share/ahto/p2p` | the keys, membership logs and pre-shared keys |
+| `dir` | `~/.local/share/ahto/p2p` | the keys, membership logs, members' last-known addresses and pre-shared keys |
 | `listen` | QUIC and TCP on port 4100 | addresses a server listens on |
 | `announce` | none | addresses to tell others about, in place of the ones the node finds |
 | `dht` | `true` | the network's private DHT; `false` and a node reaches only peers it has addresses for |
