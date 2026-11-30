@@ -364,8 +364,10 @@ not built.
   `--tone-*` colours and `--brand-amber`. Dark mode is the `dark` class on `html`.
 - `ui/app/src/parts.tsx` holds the shared pieces a board needs: the outline and primary buttons,
   `Pill`, `Dot`, `Seg`, `Facts`, `Avatar`, `InspectorHead`, `KeyHint`, `Note` and the `FIELD` and
-  `PICKED` class strings. `ui/app/src/app.tsx` holds the shell: the sticky header, the centre nav
-  with the amber underline, and the developer-mode switch.
+  `PICKED` class strings. The current page template is `LakeShell` (`ui/app/src/views/lake.tsx`)
+  with `TopBar` and `StatusFooter` (`ui/app/src/views/workbench.tsx`): a top bar with the lake
+  switch, search, bell and menu; a left rail of pages with hover tips; a scope panel; the main
+  column; an inspector on the right; and a status bar.
 - The UI has no task client yet. `TaskService` reaches the gateway over REST, gRPC and MCP
   (chunk 1), so the UI can call it like the other services once its client is generated.
 - `--label`, `--accept` and `--evidence` on `ahto task` split a value at every comma, because
@@ -384,18 +386,23 @@ not built.
   each guard from the `Refusal` detail and asks only for what clears it: evidence or a pull
   request for `evidence`, a reason for `reason`, and a force reason for any of them. A forced
   move lists the guards it skipped in the task's history.
-- **Moves by drag, by the state switch in the task drawer, and by keyboard** (Alt with the left
+- **Moves by drag, by the state switch in the inspector, and by keyboard** (Alt with the left
   or right arrow moves a focused card one column).
-- **The drawer** is `InspectorHead` and `Facts`: the path, the state switch, size, hours, dates,
+- **The board is a `LakeShell` page**: Tasks is a rail entry, the scope panel holds the task
+  tree and the tasks waiting to start, and the status bar gives the counts.
+- **The inspector** is `InspectorHead` and `Facts`: the path, the state switch, size, hours, dates,
   assignee, repository, pull request, subtree rollup, acceptance, evidence, notes, links (needs,
   needed by, relates, duplicates), subtasks and history.
 - **Developer mode** adds the task id and version to each card.
-- **The nav badge** on Tasks counts the ready tasks whose dependencies are done, as `ListNext` does.
+- **The rail badge** on Tasks (and the bell) counts the ready tasks whose dependencies are done, as `ListNext` does.
 
 ### Built (2026-11-30)
 
-- A design prototype as one hosted page, shown to the owner. It uses the frame's tokens and the
-  class strings of `parts.tsx` and `app.tsx` as they are, in light and dark, down to phone width.
+- A design prototype as one hosted page, shown to the owner. The first version used the older
+  header and centre nav of `app.tsx`; the owner asked for the current template, so the second
+  version (2026-11-30) is laid out as `LakeShell`, with the class strings of `lake.tsx`,
+  `workbench.tsx` and `parts.tsx` as they are, in light and dark. Below 1280px, where the
+  inspector column is hidden, the picked task shows under the board.
 - Its data is a snapshot of one node's task store (33 tasks) taken with `ahto task get -o json`,
   checked for private paths, names, emails and hosts before use.
 - The guards run in the page with the rules of the Guards table. Each move prints the
