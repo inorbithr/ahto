@@ -458,6 +458,12 @@ gives one `--setting-sources ""` (no settings at all) in place of `user`. `TestC
 checks both. Generated files (`sdk/go/descriptor.binpb`, `ui/app/src/api-catalog.json`, now
 127 methods) were rebuilt with `mise run proto`, not merged by hand.
 
+**Found by CI after that merge** (2026-11-30). `TestGateReportsDecisions` failed once on
+CI: the gate wrote `200 Connection established` before it told `Gate.Decided`, so a client
+that had its tunnel could read the report before the allow was in it. The gate now calls
+`Decided` first. The test's listener now waits 50 ms on an allow, which failed every time
+before the fix and passes after.
+
 ### Limits
 
 - Claude only, Firecracker only, and the peer on Linux only.
