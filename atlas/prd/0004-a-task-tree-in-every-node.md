@@ -77,3 +77,5 @@ The design is RFC 0020 and the decision is ADR 0014.
 - 2026-11-29: opened; chunk 1 built (RFC 0020, "Chunk 1").
 - 2026-11-29: chunk 2 built: the plan by date, the longest chain, what is late, and the
   `ahto task` command with export and import (RFC 0020, "Chunk 2").
+- 2026-11-30: chunk 3 designed as a board; a hosted prototype shown to the owner, `ui/app` not
+  changed yet (RFC 0020, "Chunk 3, first pass").
