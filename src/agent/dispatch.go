@@ -179,10 +179,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 	if name == "" || name == "default" {
 		name = s.reg.Default()
 	}
-	lease := runs.DefaultLease
-	if s.runs != nil {
-		lease = s.runs.Lease
-	}
+	lease := s.lease()
 	rec, err := s.begin(ctx, runs.New{Agent: name, BaseCommit: req.GetCommit()}, on, req.GetModel())
 	if err != nil {
 		return nil, "", err
@@ -348,6 +345,11 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if until == nil || !until.AsTime().After(time.Now()) {
 		return status.Error(codes.FailedPrecondition, "the caller's lease on the run has passed")
 	}
+	// A lease longer than this peer's own would space the heartbeats, and with them the
+	// recheck of the caller, as far apart as the caller likes.
+	if time.Until(until.AsTime()) > s.lease()+leaseSkew {
+		return status.Errorf(codes.InvalidArgument, "the caller's lease runs past this peer's lease of %s", s.lease())
+	}
 	run := req.GetRun()
 	switch {
 	case run == nil:
@@ -431,7 +433,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	// Heartbeats tell the caller this peer still runs it while the agent is quiet. Each
 	// one first asks whether the caller is still an admin of the network: once removed
 	// or demoted, or once its session ends, the run stops.
-	beat := max(time.Second, time.Until(until.AsTime())/3)
+	beat := heartbeat(time.Until(until.AsTime()))
 	hb := make(chan struct{})
 	var revoked atomic.Pointer[error]
 	go func() {
@@ -506,6 +508,25 @@ func (s *Server) hold(person, callerRun string, max int) (release func(), err er
 		delete(s.live, key)
 	}, nil
 }
+
+// leaseSkew is how far a caller's clock may run ahead of this peer's.
+const leaseSkew = 10 * time.Second
+
+// maxBeat is the longest wait between two heartbeats, and so between two rechecks of
+// the caller.
+const maxBeat = 30 * time.Second
+
+// lease is how long this peer holds a run without a renewal.
+func (s *Server) lease() time.Duration {
+	if s.runs != nil {
+		return s.runs.Lease
+	}
+	return runs.DefaultLease
+}
+
+// heartbeat is the wait between two heartbeats for a lease that ends in d: a third of it,
+// at least a second and at most maxBeat.
+func heartbeat(d time.Duration) time.Duration { return min(maxBeat, max(time.Second, d/3)) }
 
 // credential is the one variable that lets the CLI reach the model from a sandbox: an
 // API key, or the OAuth token of a subscription (`claude setup-token`) from the

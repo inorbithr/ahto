@@ -859,3 +859,32 @@ func TestPeerErr(t *testing.T) {
 		t.Errorf("plain error: %v", err)
 	}
 }
+
+// A lease_until past the peer's own lease would space the rechecks of the caller as far
+// apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
+func TestDispatchLongLease(t *testing.T) {
+	box := &fakeBox{}
+	srv, st := newPeer(t, peerSettings(), box)
+	req := dispatchReq(nil)
+	req.LeaseUntil = timestamppb.New(time.Now().Add(24 * time.Hour))
+	stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), req)
+	if err == nil {
+		_, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "lease") {
+		t.Fatalf("%v, want INVALID_ARGUMENT for a 24h lease", err)
+	}
+	if rs, _ := st.List(context.Background(), runs.Filter{}); len(rs) != 0 || box.spec.Egress != nil {
+		t.Errorf("rows %+v, sandbox %+v: the run started", rs, box.spec)
+	}
+	for d, want := range map[time.Duration]time.Duration{
+		24 * time.Hour: maxBeat, runs.DefaultLease: maxBeat, time.Minute: 20 * time.Second, 3 * time.Second: time.Second, 0: time.Second,
+	} {
+		if got := heartbeat(d); got != want {
+			t.Errorf("heartbeat(%s) = %s, want %s", d, got, want)
+		}
+	}
+}
+
+// TestSandboxedRunLists: the file and host lists a sandbox hands back are cut at
+// MaxListed, marked cut, and scrubbed of the credential like the agent's events.
