@@ -7,8 +7,8 @@ pub struct CreateSignInChallengeRequest {
 /// CreateSignInChallengeResponse is the output of CreateSignInChallenge.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateSignInChallengeResponse {
-    /// What the device signs, with the network fingerprint and origin, under
-    /// "ahto/signin/v1". For a passkey it is the WebAuthn challenge.
+    /// What the device signs, with the network fingerprint, the origin and the audience,
+    /// under "ahto/signin/v2". For a passkey it is the WebAuthn challenge.
     #[prost(bytes="vec", tag="1")]
     pub nonce: ::prost::alloc::vec::Vec<u8>,
     /// When the nonce stops being valid, 5 minutes after it was made.
@@ -24,6 +24,11 @@ pub struct CreateSignInChallengeResponse {
     /// attestation of "none" is refused.
     #[prost(bool, tag="5")]
     pub attestation_required: bool,
+    /// The peer id of the node that made the challenge. A device key signs it, so its
+    /// signature signs in at this node only: a client checks it names the node it meant to
+    /// reach before it signs, and a node refuses a signature over any other id.
+    #[prost(string, tag="6")]
+    pub audience: ::prost::alloc::string::String,
 }
 /// VerifySignInRequest is the input of VerifySignIn.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

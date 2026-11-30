@@ -45,20 +45,30 @@ class ListAgentsResponse(_message.Message):
     def __init__(self, agents: _Optional[_Iterable[_Union[Agent, _Mapping]]] = ..., default_agent: _Optional[str] = ...) -> None: ...
 
 class RunRequest(_message.Message):
-    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns")
+    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts")
     NAME_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     SYSTEM_FIELD_NUMBER: _ClassVar[int]
     DIR_FIELD_NUMBER: _ClassVar[int]
     MAX_TURNS_FIELD_NUMBER: _ClassVar[int]
+    ON_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    REPO_URL_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    EGRESS_HOSTS_FIELD_NUMBER: _ClassVar[int]
     name: str
     prompt: str
     model: str
     system: str
     dir: str
     max_turns: int
-    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ...) -> None: ...
+    on: str
+    provider: str
+    repo_url: str
+    commit: str
+    egress_hosts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RunResponse(_message.Message):
     __slots__ = ("event", "run_id")
@@ -69,20 +79,30 @@ class RunResponse(_message.Message):
     def __init__(self, event: _Optional[_Union[Event, _Mapping]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
 class AskRequest(_message.Message):
-    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns")
+    __slots__ = ("name", "prompt", "model", "system", "dir", "max_turns", "on", "provider", "repo_url", "commit", "egress_hosts")
     NAME_FIELD_NUMBER: _ClassVar[int]
     PROMPT_FIELD_NUMBER: _ClassVar[int]
     MODEL_FIELD_NUMBER: _ClassVar[int]
     SYSTEM_FIELD_NUMBER: _ClassVar[int]
     DIR_FIELD_NUMBER: _ClassVar[int]
     MAX_TURNS_FIELD_NUMBER: _ClassVar[int]
+    ON_FIELD_NUMBER: _ClassVar[int]
+    PROVIDER_FIELD_NUMBER: _ClassVar[int]
+    REPO_URL_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    EGRESS_HOSTS_FIELD_NUMBER: _ClassVar[int]
     name: str
     prompt: str
     model: str
     system: str
     dir: str
     max_turns: int
-    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ...) -> None: ...
+    on: str
+    provider: str
+    repo_url: str
+    commit: str
+    egress_hosts: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., prompt: _Optional[str] = ..., model: _Optional[str] = ..., system: _Optional[str] = ..., dir: _Optional[str] = ..., max_turns: _Optional[int] = ..., on: _Optional[str] = ..., provider: _Optional[str] = ..., repo_url: _Optional[str] = ..., commit: _Optional[str] = ..., egress_hosts: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class AskResponse(_message.Message):
     __slots__ = ("text", "usage", "events", "run_id")
@@ -97,20 +117,66 @@ class AskResponse(_message.Message):
     def __init__(self, text: _Optional[str] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., events: _Optional[_Iterable[_Union[Event, _Mapping]]] = ..., run_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code")
+    __slots__ = ("kind", "text", "tool", "usage", "time", "exit_code", "patch")
     KIND_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     TOOL_FIELD_NUMBER: _ClassVar[int]
     USAGE_FIELD_NUMBER: _ClassVar[int]
     TIME_FIELD_NUMBER: _ClassVar[int]
     EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
+    PATCH_FIELD_NUMBER: _ClassVar[int]
     kind: str
     text: str
     tool: ToolCall
     usage: Usage
     time: _timestamp_pb2.Timestamp
     exit_code: int
-    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ...) -> None: ...
+    patch: Patch
+    def __init__(self, kind: _Optional[str] = ..., text: _Optional[str] = ..., tool: _Optional[_Union[ToolCall, _Mapping]] = ..., usage: _Optional[_Union[Usage, _Mapping]] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., patch: _Optional[_Union[Patch, _Mapping]] = ...) -> None: ...
+
+class Patch(_message.Message):
+    __slots__ = ("files", "commands", "hosts", "base_commit", "diff_sha256", "diff", "truncated", "refused_hosts", "lists_cut")
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    COMMANDS_FIELD_NUMBER: _ClassVar[int]
+    HOSTS_FIELD_NUMBER: _ClassVar[int]
+    BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    DIFF_SHA256_FIELD_NUMBER: _ClassVar[int]
+    DIFF_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_HOSTS_FIELD_NUMBER: _ClassVar[int]
+    LISTS_CUT_FIELD_NUMBER: _ClassVar[int]
+    files: _containers.RepeatedScalarFieldContainer[str]
+    commands: _containers.RepeatedScalarFieldContainer[str]
+    hosts: _containers.RepeatedScalarFieldContainer[str]
+    base_commit: str
+    diff_sha256: str
+    diff: bytes
+    truncated: bool
+    refused_hosts: _containers.RepeatedScalarFieldContainer[str]
+    lists_cut: bool
+    def __init__(self, files: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[str]] = ..., hosts: _Optional[_Iterable[str]] = ..., base_commit: _Optional[str] = ..., diff_sha256: _Optional[str] = ..., diff: _Optional[bytes] = ..., truncated: _Optional[bool] = ..., refused_hosts: _Optional[_Iterable[str]] = ..., lists_cut: _Optional[bool] = ...) -> None: ...
+
+class DispatchRequest(_message.Message):
+    __slots__ = ("run", "lease_until", "caller_run_id")
+    RUN_FIELD_NUMBER: _ClassVar[int]
+    LEASE_UNTIL_FIELD_NUMBER: _ClassVar[int]
+    CALLER_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run: RunRequest
+    lease_until: _timestamp_pb2.Timestamp
+    caller_run_id: str
+    def __init__(self, run: _Optional[_Union[RunRequest, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., caller_run_id: _Optional[str] = ...) -> None: ...
+
+class DispatchResponse(_message.Message):
+    __slots__ = ("accepted", "run_id", "peer", "event")
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    PEER_FIELD_NUMBER: _ClassVar[int]
+    EVENT_FIELD_NUMBER: _ClassVar[int]
+    accepted: bool
+    run_id: str
+    peer: str
+    event: Event
+    def __init__(self, accepted: _Optional[bool] = ..., run_id: _Optional[str] = ..., peer: _Optional[str] = ..., event: _Optional[_Union[Event, _Mapping]] = ...) -> None: ...
 
 class ToolCall(_message.Message):
     __slots__ = ("id", "name", "input_json", "output", "is_error")

@@ -228,6 +228,30 @@ pub mod agent_service_client {
                 .insert(GrpcMethod::new("ahto.agent.v1.AgentService", "ListRunEvents"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn dispatch(
+            &mut self,
+            request: impl tonic::IntoRequest<super::DispatchRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::DispatchResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/ahto.agent.v1.AgentService/Dispatch",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("ahto.agent.v1.AgentService", "Dispatch"));
+            self.inner.server_streaming(req, path, codec).await
+        }
     }
 }
 /// Generated server implementations.
@@ -282,6 +306,16 @@ pub mod agent_service_server {
             tonic::Response<super::ListRunEventsResponse>,
             tonic::Status,
         >;
+        /// Server streaming response type for the Dispatch method.
+        type DispatchStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::DispatchResponse, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        async fn dispatch(
+            &self,
+            request: tonic::Request<super::DispatchRequest>,
+        ) -> std::result::Result<tonic::Response<Self::DispatchStream>, tonic::Status>;
     }
     #[derive(Debug)]
     pub struct AgentServiceServer<T> {
@@ -624,6 +658,52 @@ pub mod agent_service_server {
                                 max_encoding_message_size,
                             );
                         let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/ahto.agent.v1.AgentService/Dispatch" => {
+                    #[allow(non_camel_case_types)]
+                    struct DispatchSvc<T: AgentService>(pub Arc<T>);
+                    impl<
+                        T: AgentService,
+                    > tonic::server::ServerStreamingService<super::DispatchRequest>
+                    for DispatchSvc<T> {
+                        type Response = super::DispatchResponse;
+                        type ResponseStream = T::DispatchStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::DispatchRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as AgentService>::dispatch(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = DispatchSvc(inner);
+                        let codec = tonic_prost::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
                         Ok(res)
                     };
                     Box::pin(fut)

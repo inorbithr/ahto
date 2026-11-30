@@ -67,6 +67,22 @@ pub struct RunRequest {
     /// For a chat agent, how many rounds of tool calls it may make; 0 means 8.
     #[prost(int32, tag="6")]
     pub max_turns: i32,
+    /// The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+    #[prost(string, tag="7")]
+    pub on: ::prost::alloc::string::String,
+    /// The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+    /// is set.
+    #[prost(string, tag="8")]
+    pub provider: ::prost::alloc::string::String,
+    /// With on set: the repository the peer fetches, an https or ssh URL.
+    #[prost(string, tag="9")]
+    pub repo_url: ::prost::alloc::string::String,
+    /// With on set: the full commit hash the peer checks out.
+    #[prost(string, tag="10")]
+    pub commit: ::prost::alloc::string::String,
+    /// With on set: hosts the sandbox may reach beside the model API. No wildcards.
+    #[prost(string, repeated, tag="11")]
+    pub egress_hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -100,6 +116,22 @@ pub struct AskRequest {
     /// For a chat agent, how many rounds of tool calls it may make; 0 means 8.
     #[prost(int32, tag="6")]
     pub max_turns: i32,
+    /// The peer to run on, by its name in agents.dispatch.peers; empty runs here.
+    #[prost(string, tag="7")]
+    pub on: ::prost::alloc::string::String,
+    /// The sandbox the peer runs the agent in: firecracker. Empty means firecracker when on
+    /// is set.
+    #[prost(string, tag="8")]
+    pub provider: ::prost::alloc::string::String,
+    /// With on set: the repository the peer fetches, an https or ssh URL.
+    #[prost(string, tag="9")]
+    pub repo_url: ::prost::alloc::string::String,
+    /// With on set: the full commit hash the peer checks out.
+    #[prost(string, tag="10")]
+    pub commit: ::prost::alloc::string::String,
+    /// With on set: hosts the sandbox may reach beside the model API. No wildcards.
+    #[prost(string, repeated, tag="11")]
+    pub egress_hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -139,6 +171,70 @@ pub struct Event {
     /// program exited. Unset for a chat agent or a program a signal ended.
     #[prost(int32, optional, tag="6")]
     pub exit_code: ::core::option::Option<i32>,
+    /// What a dispatched run changed, on its patch event.
+    #[prost(message, optional, tag="7")]
+    pub patch: ::core::option::Option<Patch>,
+}
+/// Patch is what a run in a sandbox changed: the summary its patch event carries.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Patch {
+    /// The files the run changed, added or removed.
+    #[prost(string, repeated, tag="1")]
+    pub files: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The commands the agent ran.
+    #[prost(string, repeated, tag="2")]
+    pub commands: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The hosts the sandbox reached through its egress gate.
+    #[prost(string, repeated, tag="3")]
+    pub hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The commit the run started from.
+    #[prost(string, tag="4")]
+    pub base_commit: ::prost::alloc::string::String,
+    /// The SHA-256 of the diff, in hex.
+    #[prost(string, tag="5")]
+    pub diff_sha256: ::prost::alloc::string::String,
+    /// The diff against base_commit, as git diff --binary writes it; empty when truncated.
+    #[prost(bytes="vec", tag="6")]
+    pub diff: ::prost::alloc::vec::Vec<u8>,
+    /// Whether the diff was too large to send (over 16 MiB); diff_sha256 still names it.
+    #[prost(bool, tag="7")]
+    pub truncated: bool,
+    /// The hosts the sandbox asked its egress gate for and was refused.
+    #[prost(string, repeated, tag="8")]
+    pub refused_hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Whether files, hosts or refused_hosts was cut at 1000 entries, or commands at 200;
+    /// the diff still holds every change.
+    #[prost(bool, tag="9")]
+    pub lists_cut: bool,
+}
+/// DispatchRequest is the input of Dispatch.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DispatchRequest {
+    /// The run, as the caller's Run took it, with on cleared.
+    #[prost(message, optional, tag="1")]
+    pub run: ::core::option::Option<RunRequest>,
+    /// Until when the caller holds the run; the peer refuses one that has passed.
+    #[prost(message, optional, tag="2")]
+    pub lease_until: ::core::option::Option<::prost_types::Timestamp>,
+    /// The run's id in the caller's run table, for the peer's log.
+    #[prost(string, tag="3")]
+    pub caller_run_id: ::prost::alloc::string::String,
+}
+/// DispatchResponse is one message of the Dispatch stream. A message with no field set is
+/// a heartbeat.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DispatchResponse {
+    /// On the first message: the peer took the run, with its id in the peer's run table.
+    #[prost(bool, tag="1")]
+    pub accepted: bool,
+    #[prost(string, tag="2")]
+    pub run_id: ::prost::alloc::string::String,
+    /// The peer's id.
+    #[prost(string, tag="3")]
+    pub peer: ::prost::alloc::string::String,
+    /// The thing the agent just did.
+    #[prost(message, optional, tag="4")]
+    pub event: ::core::option::Option<Event>,
 }
 /// ToolCall is a call an agent made, or its result.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -187,7 +283,8 @@ pub struct Run {
     /// The agent that ran it: claude, codex, grok, mistral or ollama.
     #[prost(string, tag="2")]
     pub agent: ::prost::alloc::string::String,
-    /// The peer that holds or held it: this server's peer id.
+    /// The peer that holds or held it: this server's peer id, or the name of the peer a
+    /// dispatched run went to.
     #[prost(string, tag="3")]
     pub peer: ::prost::alloc::string::String,
     /// queued, assigned, running, finished, failed or lost. Lost means the server stopped
@@ -241,7 +338,7 @@ pub struct RunEvent {
     /// When it happened, on the server.
     #[prost(message, optional, tag="3")]
     pub time: ::core::option::Option<::prost_types::Timestamp>,
-    /// state for a change of state; prompt, tool_call, tool_result, usage or answer for
+    /// state for a change of state; prompt, tool_call, tool_result, usage, answer or patch for
     /// what the agent did; late_finish for how a run ended after it was marked lost.
     #[prost(string, tag="4")]
     pub kind: ::prost::alloc::string::String,

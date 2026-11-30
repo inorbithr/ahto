@@ -45,6 +45,11 @@ class AgentServiceStub:
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
                 response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
                 _registered_method=True)
+        self.Dispatch = channel.unary_stream(
+                '/ahto.agent.v1.AgentService/Dispatch',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.FromString,
+                _registered_method=True)
 
 
 class AgentServiceServicer:
@@ -66,7 +71,11 @@ class AgentServiceServicer:
         take a while, and ending the call stops the agent. Errors: INVALID_ARGUMENT for an
         empty prompt, a dir that is not absolute or a negative max_turns; NOT_FOUND for an
         unknown agent; FAILED_PRECONDITION when the agent is disabled or not ready;
-        PERMISSION_DENIED on a public gateway or one that accepts remote clients.
+        PERMISSION_DENIED on a public gateway or one that accepts remote clients and has no
+        signed-in person. With on set, the run happens on that peer, in a sandbox: give repo_url and commit
+        instead of dir; NOT_FOUND for a peer not in agents.dispatch.peers. The run's row
+        here follows it, and ends lost when the peer stops answering. The peer's refusals
+        come back with their status.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -108,6 +117,22 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Dispatch(self, request, context):
+        """Runs an agent for another peer of the network, in a sandbox: the call a gateway makes
+        at a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in
+        a new sandbox of the provider with egress to the model API and egress_hosts only,
+        and streams accepted, the events, a patch event and done; an empty message is a
+        heartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when
+        this peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo
+        is not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a
+        provider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url
+        that is not an https or ssh URL, a commit that is not a full hash, or a wildcard
+        egress host.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -140,6 +165,11 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.ListRunEvents,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.FromString,
                     response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.SerializeToString,
+            ),
+            'Dispatch': grpc.unary_stream_rpc_method_handler(
+                    servicer.Dispatch,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -305,6 +335,33 @@ class AgentService:
             '/ahto.agent.v1.AgentService/ListRunEvents',
             ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
             ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Dispatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/Dispatch',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.DispatchResponse.FromString,
             options,
             channel_credentials,
             insecure,
