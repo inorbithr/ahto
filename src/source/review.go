@@ -12,6 +12,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -53,11 +54,11 @@ func reviewOf(rv *forge.Review, hide bool, now time.Time) *sourcev1.Review {
 	}
 	for _, m := range rv.Messages {
 		out.Messages = append(out.Messages, &sourcev1.ReviewMessage{Author: hidden(m.Author, hide),
-			Time: stamp(m.Time), Body: hidden(m.Body, hide)})
+			Time: protocol.Stamp(m.Time), Body: hidden(m.Body, hide)})
 	}
 	for _, m := range rv.Comments {
 		out.Comments = append(out.Comments, &sourcev1.ReviewComment{Author: hidden(m.Author, hide),
-			Time: stamp(m.Time), Path: m.Path, Line: lake.Int32(m.Line), Side: m.Side, Body: hidden(m.Body, hide)})
+			Time: protocol.Stamp(m.Time), Path: m.Path, Line: lake.Int32(m.Line), Side: m.Side, Body: hidden(m.Body, hide)})
 	}
 	return out
 }

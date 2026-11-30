@@ -127,7 +127,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		if runErr != nil {
 			text = ""
 		}
-		em.finish(text, runErr)
+		em.finish(text, runErr, exitCode(cmd.ProcessState))
 	}()
 	return em.ch, nil
 }
@@ -166,4 +166,14 @@ func version(ctx context.Context, path string) (string, error) {
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
 	return first, nil
+}
+
+// exitCode is the exit status of a program that ran, or nil when it did not start or a
+// signal ended it.
+func exitCode(ps *os.ProcessState) *int {
+	if ps == nil || ps.ExitCode() < 0 {
+		return nil
+	}
+	c := ps.ExitCode()
+	return &c
 }

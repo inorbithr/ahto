@@ -307,6 +307,9 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 	if got := kinds(r.Events); got != "text,usage,done" {
 		t.Errorf("kinds %s", got)
 	}
+	if c := r.Events[len(r.Events)-1].ExitCode; c == nil || *c != 0 {
+		t.Errorf("done exit code %v, want 0", c)
+	}
 	if !strings.HasPrefix(r.Events[0].Text, "in ahto-agent-") {
 		t.Errorf("not run in its own folder: %q", r.Events[0].Text)
 	}
@@ -315,6 +318,9 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 	r, err = Collect(ctx, mustRun(ctx, t, newClaude(Config{Binary: crash, Sandbox: SandboxReadOnly}, nil, true)))
 	if err == nil || !strings.Contains(err.Error(), "exit status 1: not signed in") || r.Text != "" {
 		t.Errorf("crash: %q %v", r.Text, err)
+	}
+	if c := r.Events[len(r.Events)-1].ExitCode; c == nil || *c != 1 {
+		t.Errorf("crash exit code %v, want 1", c)
 	}
 
 	slow := fakeCLI(t, `sleep 30`)

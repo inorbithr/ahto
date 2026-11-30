@@ -11,33 +11,75 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/ulid"
+	"github.com/inorbithr/ahto/src/internal/words"
+	"github.com/inorbithr/ahto/src/secscan"
 )
 
-// Settings say where the node's run table is.
+// Settings say where the node's run table is and how its leases are kept.
 type Settings struct {
 	// Path is the DuckDB file of the store. The default is runs/runs.duckdb in ahto's
 	// data folder ($XDG_DATA_HOME/ahto, or ~/.local/share/ahto).
 	Path string `yaml:"path"`
+	// Lease is how long a run the node holds stays its own without a renewal. The node
+	// renews it every third of that while the run lives. Default DefaultLease.
+	Lease time.Duration `yaml:"lease"`
+	// ExpireEvery is how often the node marks lost the runs whose lease ran out.
+	// Default DefaultExpireEvery.
+	ExpireEvery time.Duration `yaml:"expire_every"`
+	// Keep is how long a finished, failed or lost run and its events stay in the table
+	// after it ended. The node prunes older ones at start and every hour. Default
+	// DefaultKeep; at least an hour.
+	Keep time.Duration `yaml:"keep"`
 }
 
-// SetDefaults fills the default path.
-func (s *Settings) SetDefaults() { s.Path = datadir.Join("runs", "runs.duckdb") }
+// The defaults of Settings.
+const (
+	DefaultLease       = 2 * time.Minute
+	DefaultExpireEvery = 30 * time.Second
+	DefaultKeep        = 30 * 24 * time.Hour
+	// PruneEvery is how often the node prunes runs older than Keep.
+	PruneEvery = time.Hour
+)
+
+// SetDefaults fills the default path, lease, expire interval and keep.
+func (s *Settings) SetDefaults() {
+	s.Path = datadir.Join("runs", "runs.duckdb")
+	s.Lease, s.ExpireEvery, s.Keep = DefaultLease, DefaultExpireEvery, DefaultKeep
+}
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
+	var errs []error
 	if s.Path == "" {
-		return errors.New("runs.path is empty and there is no home folder to default to")
+		errs = append(errs, errors.New("runs.path is empty and there is no home folder to default to"))
+	}
+	if s.Lease < 3*time.Second {
+		errs = append(errs, fmt.Errorf("runs.lease %s is under 3s", s.Lease))
+	}
+	if s.ExpireEvery < 100*time.Millisecond {
+		errs = append(errs, fmt.Errorf("runs.expire_every %s is under 100ms", s.ExpireEvery))
+	}
+	if s.Keep < time.Hour {
+		errs = append(errs, fmt.Errorf("runs.keep %s is under 1h", s.Keep))
+	}
+	return errors.Join(errs...)
+}
+
+// Outside refuses a Path inside dir, the folder of the setting key: a folder that
+// another part of ahto lets its users read, such as lake.dir, which the query engine
+// reads. The run table holds prompts and tool output, so it must live elsewhere.
+func (s Settings) Outside(key, dir string) error {
+	if datadir.Within(s.Path, dir) {
+		return fmt.Errorf("runs.path %s is inside %s %s, which ahto lets its users read; move it out", s.Path, key, dir)
 	}
 	return nil
 }
@@ -58,27 +100,14 @@ type Store struct {
 }
 
 // Open opens (or makes) the store file read-write and brings its schema up to date. It
-// fails when another process holds the file.
+// fails when another process holds the file. The file holds prompts and tool output,
+// so it is private: its folder must be this user's alone, and the file is 0600 (see
+// duckdb.StoreFile). Of the settings it reads only the path: the lease, the expire
+// interval and the keep are the node's to apply.
 func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
-	if err := s.Validate(); err != nil {
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "run", Migrations: "runs", Key: "runs.path", Path: s.Path, Private: true})
+	if err != nil {
 		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
-		return nil, fmt.Errorf("run store: %w", err)
-	}
-	ds := duckdb.Settings{Path: s.Path}
-	ds.SetDefaults()
-	db, err := duckdb.Open(ctx, ds)
-	if err != nil {
-		return nil, fmt.Errorf("run store %s: %w", s.Path, err)
-	}
-	m, err := adapters.NewMigrator("runs", duckdb.Kind, db, &ds)
-	if err == nil {
-		_, err = m.Up(ctx)
-	}
-	if err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("run store %s: %w", s.Path, err)
 	}
 	return &Store{db: db, nowFunc: o.Now}, nil
 }
@@ -245,7 +274,7 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 			VALUES (?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, Queued, now, now); err != nil {
 			return err
 		}
-		if err := insertEvent(ctx, tx, Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
+		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
 			return err
 		}
 		var err error
@@ -264,13 +293,35 @@ func (st *Store) Get(ctx context.Context, id string) (Run, error) {
 type Filter struct {
 	Peer   string
 	TaskID string
+	Agent  string
 	States []State
+	// Newest lists the newest run first; the default is the oldest first.
+	Newest bool
+	// After is the id of the last run of the page before: List starts after it, in the
+	// order Newest says.
+	After string
+	// Limit caps the runs listed; 0 lists them all.
+	Limit int
 }
 
-// List is the runs that match f, oldest first.
+// List is the runs that match f, oldest first unless f.Newest.
 func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	var where []string
 	var args []any
+	if f.Agent != "" {
+		where, args = append(where, "agent = ?"), append(args, f.Agent)
+	}
+	order := "id"
+	if f.After != "" {
+		op := ">"
+		if f.Newest {
+			op = "<"
+		}
+		where, args = append(where, "id "+op+" ?"), append(args, f.After)
+	}
+	if f.Newest {
+		order = "id DESC"
+	}
 	if f.Peer != "" {
 		where, args = append(where, "peer = ?"), append(args, f.Peer)
 	}
@@ -289,7 +340,11 @@ func (st *Store) List(ctx context.Context, f Filter) ([]Run, error) {
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
-	rows, err := st.db.QueryContext(ctx, q+` ORDER BY id`, args...)
+	q += ` ORDER BY ` + order
+	if f.Limit > 0 {
+		q, args = q+` LIMIT ?`, append(args, f.Limit)
+	}
+	rows, err := st.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -370,9 +425,9 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 			set, args = set+`, lease_until = ?`, append(args, at.Add(c.Lease))
 		}
 	case Finished, Failed:
-		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, c.Error)
+		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
 	case Lost:
-		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, c.Error)
+		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))
 	}
 	q := `UPDATE runs SET state = ?, ` + set + `, last_seq = last_seq + 1 WHERE id = ? AND state = ? AND peer = ?`
 	args = append(args, id, r.State, r.Peer)
@@ -389,13 +444,31 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 	if text == "" {
 		text = c.Error
 	}
-	if err := insertEvent(ctx, tx, Event{RunID: id, Seq: seq, At: at, Kind: KindState, From: r.State, To: c.To, Peer: peer, Text: text}); err != nil {
+	if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: seq, At: at, Kind: KindState, From: r.State, To: c.To, Peer: peer, Text: text}); err != nil {
 		return Run{}, err
 	}
 	return getRun(ctx, tx, id)
 }
 
-func insertEvent(ctx context.Context, tx *sql.Tx, e Event) error {
+// MaxText is the most bytes of text an event or a run's error keeps: a longer text is
+// cut at a character boundary and ends with "...". An event is a line of a log, not the
+// output itself.
+const MaxText = 8 << 10
+
+// clipped is what words.Clip adds to a text it cut; clean leaves room for it.
+const clipped = "..."
+
+// clean is text as the store keeps it: its secrets masked (secscan.Redact), the
+// passwords and query strings of its URLs dropped (git.Redact), and cut to MaxText. A
+// prompt or a tool's output holds what the agent read, keys and tokens too. The text is
+// cut to twice MaxText before the scan, so a long output costs no more than that.
+func clean(text string) string {
+	return words.Clip(git.Redact(secscan.Redact(words.Clip(text, 2*MaxText))), MaxText-len(clipped))
+}
+
+// insertEvent adds e with its text cleaned, which it writes back into e.
+func insertEvent(ctx context.Context, tx *sql.Tx, e *Event) error {
+	e.Text = clean(e.Text)
 	_, err := tx.ExecContext(ctx, `INSERT INTO run_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.RunID, e.Seq, e.At, e.Kind, string(e.From), string(e.To), e.Peer, e.Text)
 	return err
@@ -426,6 +499,10 @@ func (st *Store) Finish(ctx context.Context, id, peer string, exitCode int) (Run
 func (st *Store) Fail(ctx context.Context, id, peer string, exitCode int, errText string) (Run, error) {
 	return st.Transition(ctx, id, Change{From: Running, To: Failed, Peer: peer, ExitCode: exitCode, Error: errText})
 }
+
+// NoExitCode is the exit code of a run that ended with no process exit status: the
+// agent talks HTTP, did not start, or was stopped before its process exited.
+const NoExitCode = -1
 
 // Lose marks an assigned or running run lost, for reason.
 func (st *Store) Lose(ctx context.Context, id, reason string) (Run, error) {
@@ -490,7 +567,7 @@ func (st *Store) AddEvent(ctx context.Context, id, kind, text string) (Event, er
 			return err
 		}
 		out = e
-		return insertEvent(ctx, tx, e)
+		return insertEvent(ctx, tx, &out)
 	})
 	return out, err
 }

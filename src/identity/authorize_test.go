@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
@@ -86,7 +88,21 @@ func (f *fixture) session(t testing.TB, dev crypto.Signer) string {
 func TestAuthorize(t *testing.T) {
 	f := newFixture(t)
 	g, _ := f.gateway(t)
+	agents := agentv1.File_ahto_agent_v1_agent_proto.Services().ByName("AgentService")
 	rpc := func(name string) *transcode.Rpc {
+		// The test gateway serves identity and base only; an agent rpc is built from its
+		// descriptor with the GET binding its read has in the proto.
+		if method, ok := strings.CutPrefix(name, "agent."); ok {
+			md := agents.Methods().ByName(protoreflect.Name(method))
+			if md == nil {
+				t.Fatalf("no rpc %s", name)
+			}
+			verb := http.MethodPost
+			if strings.HasPrefix(method, "List") || strings.HasPrefix(method, "Get") {
+				verb = http.MethodGet
+			}
+			return &transcode.Rpc{Backend: "agent", Method: md, Bindings: []transcode.Binding{{Verb: verb}}}
+		}
 		r, ok := g.Lookup(name)
 		if !ok {
 			t.Fatalf("no rpc %s", name)
@@ -151,6 +167,15 @@ func TestAuthorize(t *testing.T) {
 		{"member get policy", m, "identity.GetNetworkPolicy", &identityv1.GetNetworkPolicyRequest{}, "p1", codes.OK},
 		{"member audit", m, "identity.ListAuditEvents", &identityv1.ListAuditEventsRequest{}, "", codes.PermissionDenied},
 		{"member audit export", m, "identity.ExportAuditEvents", &identityv1.ExportAuditEventsRequest{}, "", codes.PermissionDenied},
+		// The agent service keeps every prompt and tool result: admins only, reads included.
+		{"member list runs", m, "agent.ListRuns", nil, "", codes.PermissionDenied},
+		{"member get run", m, "agent.GetRun", nil, "", codes.PermissionDenied},
+		{"member run events", m, "agent.ListRunEvents", nil, "", codes.PermissionDenied},
+		{"member list agents", m, "agent.ListAgents", nil, "", codes.PermissionDenied},
+		{"member ask", m, "agent.Ask", nil, "", codes.PermissionDenied},
+		{"admin list runs", a, "agent.ListRuns", nil, "p2", codes.OK},
+		{"admin run events", a, "agent.ListRunEvents", nil, "p2", codes.OK},
+		{"admin ask", a, "agent.Ask", nil, "p2", codes.OK},
 		// An admin calls everything; a grant with no role, only its own session.
 		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
 		{"admin grant role", a, "identity.GrantRole", &identityv1.GrantRoleRequest{}, "p2", codes.OK},
@@ -184,6 +209,7 @@ func TestAuthorize(t *testing.T) {
 	check([]row{
 		{"public read", anon, "base.Ping", nil, "", codes.OK},
 		{"public identity read", anon, "identity.ListPersons", nil, "", codes.Unauthenticated},
+		{"public run read", anon, "agent.ListRuns", nil, "", codes.Unauthenticated},
 		{"public write", anon, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
 	})
 	f.svc.Public = false

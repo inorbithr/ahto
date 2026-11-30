@@ -285,3 +285,30 @@ mod tests {
 		t.Errorf("audit hits = %d, want 120", n)
 	}
 }
+
+// TestRedact masks each kind of secret the scan finds, both halves of a pair and a bare
+// NAME=value line, and leaves the rest of the text as it was.
+func TestRedact(t *testing.T) {
+	fake := secscantest.Fake()
+	text := "the key is " + fake["github-pat"] + " ok\n" +
+		"aws " + fake["aws-access-key"] + "\nsecret " + fake["aws-secret-access-key"] + "\n" +
+		`password = "` + fake["generic-secret"] + `"` + "\n" +
+		"API_TOKEN=" + fake["generic-secret"] + "\n" +
+		fake["private-key"] + "\n" +
+		"slack " + fake["slack-bot-token"] + " and google " + fake["google-api-key"] + " end"
+	got := Redact(text)
+	if leak := secscantest.Leaks(got); leak != "" {
+		t.Fatalf("Redact left %s in:\n%s", leak, got)
+	}
+	for _, keep := range []string{"the key is ", " ok\naws ", "\nsecret ", `password = "`, "API_TOKEN=", "slack ", " and google ", " end"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("Redact dropped %q:\n%s", keep, got)
+		}
+	}
+	if n := strings.Count(got, Mask); n != 8 {
+		t.Errorf("%d masks, want 8:\n%s", n, got)
+	}
+	if plain := "no secret here, token=short"; Redact(plain) != plain {
+		t.Errorf("Redact changed %q", plain)
+	}
+}

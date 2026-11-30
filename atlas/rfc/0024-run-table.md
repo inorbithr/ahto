@@ -5,7 +5,7 @@ title: A durable run table for agent runs
 status: accepted
 date: 2026-11-30
 public: false
-summary: "Package src/runs keeps one row per agent run in a DuckDB file of its own: task, agent, base commit, peer, state, a time per step, exit code and error, lease and the seq of the newest event. A run moves only along one transition table (queued, assigned, running, finished, failed, lost), each move a compare and set on the state it is in, and each move adds its event with the next seq in the same transaction. Assigned and running runs hold a lease the peer renews; Expire(now) marks lost the runs whose lease ran out, and Reconcile compares the runs the table gives a peer with the run ids the peer reports alive. Local only: no surface, no network, no scheduler yet."
+summary: "Package src/runs keeps one row per agent run in a DuckDB file of its own: task, agent, base commit, peer, state, a time per step, exit code and error, lease and the seq of the newest event. A run moves only along one transition table (queued, assigned, running, finished, failed, lost), each move a compare and set on the state it is in, and each move adds its event with the next seq in the same transaction. Assigned and running runs hold a lease the peer renews; Expire(now) marks lost the runs whose lease ran out, and Reconcile compares the runs the table gives a peer with the run ids the peer reports alive. Chunk 2 wires it into ahto serve: every agent run and ask is a row with its events, a restart marks the runs it left lost, a ticker expires leases, ended runs are pruned after runs.keep, and ListRuns, GetRun and ListRunEvents read it through the agent service, admins only. Secrets are masked before they are written, and the file lives in a private folder outside the lake. No network and no scheduler yet."
 ---
 
 ## Design
@@ -253,3 +253,255 @@ Left, for a later change:
 - Old runs and events are kept forever; there is no retention.
 - The migration runs on every DuckDB adapter, not only the run store, as the task and debug
   migrations do.
+
+## Chunk 2: wired into ahto serve (2026-11-30)
+
+### Asked (2026-11-30)
+
+Every agent run ahto starts is a row in the run table with its events, and the table is
+wired into the server. `ahto serve` opens it, closes it on shutdown and runs an expire ticker
+whose interval comes from the config. The agent service's `Run` and `Ask` (MCP `agent_run`
+and `agent_ask`) create a row and move it queued, assigned to the local peer, running, then
+finished or failed with exit code and error. They append events: the start, each tool call
+or command the driver reports, the patch summary when a workspace patch comes back, and the
+end. A crash or a restart leaves no run stuck running. Runs and their events can be listed
+and read through the public API (proto, SDKs, MCP, REST) with the same permissions as
+`agent_run`. Runs and run events join the SQL query surface if it fits DuckDB stores; if it
+does not, this RFC says why.
+
+### Found (code read 2026-11-30)
+
+- **How serve wires a store.** `cli/settings.go` builds the gateway. `taskService` and
+  `debugService` open their DuckDB file only when the command is `serve`, and on failure
+  serve the service closed with `UNAVAILABLE` and the reason. The debug store runs its
+  hourly `PruneEvery` from a context the shutdown cancels. That is the pattern followed here.
+- **The node's peer id.** The task store keeps one in its file (`task.Store.PeerID`): the
+  p2p peer id when the node has a key, else `local-` and a random hex it made once. No other
+  id names the node outside p2p.
+- **The agent path.** `src/agent/service.go` has one `start` behind `Run` and `Ask`. A driver
+  sends `Event`s on a channel: `tool_call`, `tool_result`, `usage`, `error` and a final
+  `done`. Chat agents (`grok`, `mistral`, `ollama`) report each tool call; the `claude` and
+  `codex` CLIs report theirs through their stream parsers. No event carried the exit code of
+  a CLI agent: `process.go` built an error from it and dropped the number.
+- **The workspace.** `src/workspace` makes a worktree and hands back a patch, but nothing in
+  `src/agent` or `cli` calls it (RFC 0023 says no command or API uses it yet). No agent run
+  returns a patch today.
+- **The SQL query surface.** `src/query` opens an in-memory DuckDB with views over the
+  lake's Parquet files, chosen by the lake manifest (`src/query/query.go`, `readParquet`).
+  `Engine.LockDown` (`src/query/browse.go`) then limits it to the lake directory, turns
+  off external access and locks the configuration. `RunQuery` and `StreamQuery` belong to
+  the source service and answer in public mode and to remote callers. The task, debug and
+  run stores are DuckDB files outside the lake; none of them is in it.
+
+### Decided
+
+1. **Wire like the task and debug stores.** `runTable` in `cli/settings.go` opens the table
+   in `ahto serve` only. Any other command that builds the gateway (`ahto mcp`, a stdio
+   gateway) keeps no table: it runs agents without recording them, and the three run rpcs
+   answer `UNAVAILABLE` "this server keeps no run table; ahto serve opens it". Blocking
+   agents there would break `ahto mcp`, which cannot hold the file while serve does.
+2. **A table that does not open blocks runs in serve.** `Run` and `Ask` answer
+   `UNAVAILABLE` with the reason rather than run an agent nothing records.
+3. **The peer is the task store's id**, else the p2p peer id, else `local`. It is stable
+   across restarts, which the start reconcile needs.
+4. **Reconcile at start with `LoseMissing`.** The process holds no runs yet, so every run
+   still assigned or running is lost with "ahto restarted: the run was not running any
+   more", whatever its peer (Review fixes, 6).
+5. **The ticker is `Store.ExpireEvery`**, a loop over `Expire` at the store's clock, so a
+   test drives it with an injected clock. Its interval is `runs.expire_every` (30s by
+   default, at least 100ms); the lease is `runs.lease` (2m, at least 3s). Shutdown cancels
+   it and waits for it before the file closes.
+6. **The recorder sits on the channel.** `follow` forwards every event unchanged and writes
+   the ones worth keeping. It renews the lease every third of it while the agent runs, and
+   ends the row before it closes the channel it returns, so a caller that read to the end
+   sees the run final. It reads the driver's channel to its end even after the caller left,
+   so the agent never blocks and the row still ends. Writes use a context that outlives the
+   call. A failed write is logged and does not stop the run.
+7. **Event kinds reuse the agent's own** (`tool_call`, `tool_result`, `usage`) and add
+   `prompt` and `answer`; the state changes are the table's `state` events. Event text is
+   clipped at `runs.MaxText` (8 KiB) so a large tool output does not grow the file without
+   bound.
+8. **Exit code.** `Event.ExitCode` is set on the `done` event of a CLI agent. A run finishes
+   with it (0 for a chat agent) or fails with it, or with `-1` (`runs.NoExitCode`) when there
+   is none. A run the driver refused to start goes from assigned to failed, a move the
+   transition table now allows.
+9. **Same permissions as `agent_run`.** `ListRuns`, `GetRun` and `ListRunEvents` are
+   agent service rpcs and use its `refuse`: `PERMISSION_DENIED` in public mode and with
+   `protocol.allow_remote`. Like `Run` and `Ask`, only an admin may call them (Review
+   fixes, 1). They get REST routes (`GET /v1/agents/runs`, `/{id}`,
+   `/{id}/events`) and the MCP tools `agent_list_runs`, `agent_get_run` and
+   `agent_list_run_events` from the gateway, like every rpc.
+10. **Not in the SQL query surface.** It does not fit, for three reasons. The surface is a
+    locked engine over the lake's Parquet files, chosen by the manifest, with access outside
+    the lake directory turned off on purpose (RFC 0004, Safety). Opening the run file there
+    would undo that lock. The run file is held read-write by serve, and DuckDB lets one
+    process hold a file that is written. And `RunQuery` answers in public mode and to remote
+    callers, while runs are owner-only like `agent_run`: putting them there would leak them.
+    Run events become SQL when the table is exported to the lake as Parquet, or when the
+    agent service gets its own owner-only query rpc. Both are later work (milestone item 6).
+11. **No patch summary.** No agent run returns a workspace patch yet (Found). The event
+    kind is added with the workspace wiring.
+
+### Built (2026-11-30)
+
+- `src/runs`: `Settings.Lease` and `Settings.ExpireEvery` with defaults and checks,
+  `Filter.Newest`, `Filter.After` and `Filter.Limit` for pages, event text clipped at
+  `MaxText`, `NoExitCode`, the assigned to failed move, `ExpireEvery` and `LoseMissing`.
+  `Open` reads only the path.
+- `src/internal/words`: `Clip`, which cuts text at a rune boundary and marks the cut.
+- `src/agent`: `Event.ExitCode`; `exitCode` in `process.go`; `Runs` and `Server.SetRuns`;
+  the recorder in `runs.go` (`begin`, `refused`, `follow`); `ListRuns`, `GetRun` and
+  `ListRunEvents`. `Run` and `Ask` answers carry `run_id`.
+- `proto/ahto/agent/v1/agent.proto`: the three rpcs, `Run`, `RunEvent`, their requests
+  and responses, `RunResponse.run_id`, `AskResponse.run_id` and `Event.exit_code`. The Go,
+  Python, Rust and TypeScript SDKs and the API catalog are regenerated
+  (`mise run proto`, `mise run proto:sdk`).
+- `cli/settings.go`: `Settings.Runs` (`runs:` in the config); `taskService` also answers
+  the node's peer id; `runTable` opens the table, marks lost what the last process left,
+  starts the ticker, hands the table to the agent service and closes both on shutdown.
+- Docs: `docs/configuration.md` (Runs) and `docs/agents.md` (the run calls, Runs).
+- Tests:
+  - `src/runs/serve_test.go`: `ExpireEvery` with an injected clock marks lost only after
+    the lease ends and stops with its context; `LoseMissing` loses the peer's assigned and
+    running runs, not the alive one, another peer's or a finished one; pages; clipped text;
+    assigned to failed.
+  - `src/agent/runs_test.go`: a chat agent's run through `Ask` and `Run` is recorded with
+    the events `state:queued, state:assigned, state:running, prompt, tool_call, tool_result,
+    usage, answer, state:finished`; a failed ask fails its row with exit code -1; a disabled
+    agent fails its row; `ListRuns` pages and filters; bad arguments and a missing run;
+    public and remote callers are refused all three rpcs; a table that is down blocks runs;
+    no table runs agents unrecorded; a reader that leaves still ends the row.
+  - `src/agent/cli_test.go`: the fake CLI's done event has exit code 0, and 1 when it
+    crashes.
+  - `cli/runs_test.go`: `ahto serve` in process with a fake `ollama` chat server. A run left
+    running in the file before start is lost, another peer's run is untouched; an ask over
+    REST returns a `run_id`; `GET /v1/agents/runs/{id}` shows it finished on this peer with
+    exit code 0; its events read back in order over REST; the list filters by state, newest
+    first; a missing run is 404; a remote caller is refused; after shutdown the file opens
+    again. Outside serve the run calls answer 503.
+  - `cli/cli_test.go`: the MCP tool list has the three new tools.
+
+### Duplicates found
+
+- `clip` in `cli/security.go` and `clip` in `src/forge/forge.go` cut text like
+  `words.Clip`, each with its own marker and limit. Left: their callers rely on their exact
+  output.
+- Ticker loops: `debug.Store.PruneEvery`, `base` `WatchStatus`, the syncer's tick, the
+  identity mirror and `p2p` enforce each run a `time.Ticker` until their context ends, as
+  `runs.Store.ExpireEvery` does. The debug and run loops now share `tick.Every` (Review
+  fixes); the others are listed there.
+- Event kinds: the run log reuses the agent's `EventToolCall`, `EventToolResult` and
+  `EventUsage` names rather than a second set.
+- The duplicates listed in Chunk 1 stand.
+
+### Not done
+
+- Runs are not in the SQL query surface (Decided, 10).
+- No patch summary event: no agent run returns a workspace patch yet (Decided, 11).
+- Only the agent service records runs. Function calls and sync jobs keep their own records.
+
+### Review fixes (2026-11-30)
+
+A review of the draft PR on 2026-11-30 found seven holes. Each is fixed in the PR with a
+test that fails before the fix and passes after.
+
+1. **Members could read every run.** `ListRuns`, `GetRun` and `ListRunEvents` are
+   `GET` with no side effects, so `protocol.ReadOnly` is true and `Authorize` let any member
+   call them, while `Run` and `Ask` need an admin. A member could read every prompt and
+   tool result. Fixed: `adminOnly` in `src/identity/authorize.go` makes the whole
+   `ahto.agent.v1.AgentService` admin only, reads included, and keeps it out of the public
+   read rule. Test: `TestAuthorize` (a member is denied the three reads and `Run`, an admin
+   is allowed; `Ask` too).
+2. **Secrets were kept verbatim, forever.** The prompt, tool input and output and the error
+   went into the file as they came. Fixed in two parts:
+   - `clean` in `src/runs/store.go` masks secrets before every write of event text and of
+     the run's error: `secscan.Redact` (new; it reuses the secret scan's rules and writes
+     `[secret]`), then `git.Redact` (passwords and query strings in URLs). Test:
+     `TestSecretsAreRedacted`, `TestRedact`.
+   - Retention: `runs.keep` (30 days by default, at least 1h). `Store.Prune` deletes the
+     runs that ended before then with their events, at start and every hour
+     (`Store.PruneEvery`). Queued and live runs stay. Test: `TestPrune`,
+     `TestKeepIsValidated`.
+3. **The file was 0644.** `MkdirAll` never tightens a folder that exists. A first fix
+   chmodded the file and its write-ahead log to 0600, but a test on 2026-11-30 showed that
+   DuckDB deletes the log at each checkpoint and makes it again with the umask's mode, so a
+   chmod on it does not hold. The folder is what keeps it private. Fixed:
+   `datadir.Private` makes a missing folder 0700 and refuses one another user owns or that
+   group or others can open (mode bits 077); the file is chmodded 0600 too. This is
+   stricter than refusing only a writable folder, for the reason above. Test:
+   `TestStoreIsPrivate` (0755 and 0777 folders refused, the file and folder have no other
+   access), `TestPrivate`.
+4. **A run file in the lake was readable.** `Engine.LockDown` in `src/query/browse.go` lets
+   the query engine read under `lake.dir`, and `RunQuery` answers in public mode. Fixed:
+   `runs.Settings.Outside` refuses a `runs.path` inside `lake.dir`, symbolic links
+   followed (`datadir.Within`), and the config check calls it. Test:
+   `TestRunsPathOutsideLake`, `TestWithin`.
+5. **The error column had no cap.** Fixed: the error goes through the same `clean`, so it
+   is clipped with `words.Clip` to fit `MaxText`. `AddEvent` no longer clips twice: only
+   `insertEvent` cleans. Test: `TestEventTextIsCapped` (now also a long error).
+6. **The start reconcile missed runs under an old peer id.** The peer id falls back to
+   `local` when the task store is held, so a run assigned under the other id stayed
+   running until its lease ended. The file lock makes `ahto serve` the only writer of the
+   table, so every live run at start died with the last process, whatever its peer.
+   Fixed: `runTable` calls `LoseMissing` with no peer, which now means every peer
+   (Decided 4 is replaced by this). Test: `TestLoseMissing` (no peer loses another peer's
+   run), `TestServeRecordsRuns` (a run assigned to `local` is lost at start).
+7. **Two ends could go missing.**
+   - When `Assign` failed, the row stayed queued for ever. Fixed: `begin` moves it from
+     queued to failed with "not assigned: ..." (a move the transition table now allows).
+     Test: `TestRunsAssignFails`.
+   - After a sleep or a clock jump longer than the lease, a live run is marked lost and its
+     finish was only logged. Lost stays final: another reader may already have acted on
+     it, and a run that comes back from lost would break the rule that nothing leaves a
+     final state. Fixed: the end it would have reached is kept as a `late_finish` event on
+     the lost run ("finished after it was marked lost, exit 0"). Test:
+     `TestRunsLateFinish`.
+
+Folded while fixing them:
+
+- **One store open.** The task, debug and run stores each had their own copy of "make the
+  folder, open the file, explain a lock conflict, migrate". They now call
+  `duckdb.OpenStore` (`src/adapters/duckdb/store.go`), which also makes the run folder
+  private.
+- **One ticker loop.** `tick.Every` (`src/internal/tick`) is the loop behind the debug
+  store's `PruneEvery` and the run table's `ExpireEvery` and `PruneEvery`, rather than a
+  third copy.
+- **One time stamp.** `protocol.Stamp` (a time as a Timestamp, nil for the zero time)
+  replaces `ts` in `src/agent/runs.go` and `stamp` in `src/source/sync.go`; the identity
+  service's `stamp` calls it after it cuts the time to the second.
+
+### Merge with main (2026-11-30)
+
+Main gained the Firecracker sandbox (#140) while this PR was open. Merging it found these
+overlaps:
+
+- **Two `words.Clip`.** Both sides added `words.Clip` to `src/internal/words`. This branch
+  cut to at most `max` bytes with "…" counted inside. Main's cuts to `n` bytes and adds
+  "...", and the sandbox's errors use it. Kept main's, with its test. `clean` in
+  `src/runs/store.go` now clips to `MaxText` less the 3 bytes of "...", so a stored text
+  stays within `MaxText`. `TestEventTextIsCapped` checks the length and the marker.
+- **The stderr tail.** Main moved the agent's stderr `tail` to `src/internal/tail`
+  (`tail.Buffer`). Kept that; this branch's `exitCode` stays in `src/agent/process.go`
+  and `em.finish` still gets the exit code.
+- **Generated files.** `sdk/go/descriptor.binpb`, the Go, Rust and TypeScript SDKs and
+  `ui/app/src/api-catalog.json` were made again with `mise run proto` and
+  `mise run proto:sdk`, not merged by hand. Main added no rpc, so the catalog holds 122
+  methods.
+
+Duplicates found and left:
+
+- New ticker loops from main in `src/syncer/watch.go`, `src/internal/cgroup2/cgroup2.go`
+  and `src/sandbox/firecracker/client.go`. The last two poll until a deadline, which
+  `tick.Every` does not do.
+- Main's jailer checks each folder on a path for group or other write
+  (`src/sandbox/firecracker/jail_linux.go`). It checks a root-owned path for the jailer,
+  not a private folder of the user, so `datadir.Private` does not fit it.
+
+- Hand-written ticker loops in `src/identity/mirror.go`, `src/source/source.go`,
+  `src/p2p/authority/group.go`, `src/syncer/jobs.go`, `src/p2p/node.go`, `src/base/base.go`,
+  `cli/p2p_guardian.go` and `cli/progress.go` could use `tick.Every`. They are outside this
+  change.
+- Two other permission checks: the vsock folder check (`checkDir` in
+  `src/vsock/forward.go`, on an open file descriptor) and the
+  0o077 check on the p2p key in `src/p2p/key.go`. Each checks something else; not folded.
+
