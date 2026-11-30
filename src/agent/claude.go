@@ -42,11 +42,12 @@ func (a *claudeAgent) args(t Task) []string {
 }
 
 func (a *claudeAgent) env() []string {
-	drop := []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
 	if a.cfg.Auth == AuthAPIKey {
-		return childEnv(drop, map[string]string{"ANTHROPIC_API_KEY": a.cfg.APIKey})
+		return childEnv([]string{"CLAUDE_CONFIG_DIR"}, map[string]string{"ANTHROPIC_API_KEY": a.cfg.APIKey})
 	}
-	return childEnv(drop, nil)
+	// A subscription signs in through the CLI's own config, or a token from
+	// `claude setup-token`.
+	return childEnv([]string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"}, nil)
 }
 
 // claudeMCP is the --mcp-config JSON for the configured servers.
