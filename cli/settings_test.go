@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -290,5 +291,13 @@ func TestNodeStatsWithoutP2PServer(t *testing.T) {
 	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
 	if c := nodeStats(&ucli.Command{}, cfg, nil, nil); c != nil {
 		t.Fatalf("collector without a p2p server: %+v", c)
+	}
+}
+
+// TestDebugDenyListCoversStreams: with sign-in on, a public or remote gateway denies
+// DebugService by listing its unary methods; a streaming method would escape that list.
+func TestDebugDenyListCoversStreams(t *testing.T) {
+	if s := debugv1.DebugService_ServiceDesc.Streams; len(s) != 0 {
+		t.Fatalf("DebugService has streaming methods the deny list does not name: %v", s)
 	}
 }
