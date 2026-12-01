@@ -1,0 +1,176 @@
+---
+kind: rfc
+number: 37
+title: A signed snapshot of what a node uses, for the proof page
+status: draft
+date: 2026-12-01
+public: false
+summary: "A running `ahto serve` can answer one snapshot of what it uses: CPU, memory and disk, for the process and for the machine, measured over a short window and never estimated. The node signs the exact bytes with its key in its default network, over a domain prefix of its own. The operator writes the snapshot to a file with `ahto node stats -json`, and the site's proof page reads that file, as it reads the bench file. No public endpoint serves it: the RPC has P2PService's access rules. A field the platform cannot measure is left out, never zero. The signature proves the numbers are unchanged since that node signed them, not that the machine measured honestly. Docs only until this RFC is reviewed."
+---
+
+# A signed snapshot of what a node uses, for the proof page
+
+## Asked (2026-12-01)
+
+The site's proof page shows what ahto costs and how fast it answers, from the bench file. It
+should also show what a node uses to run: CPU, memory and disk. The scope agreed for this RFC:
+a small RFC first, docs only; a signed per-node snapshot; read by the proof page; no code until
+the RFC is reviewed.
+
+## What exists (read 2026-12-01, main at 588135c)
+
+- **No resource numbers anywhere.** `BaseService.GetInfo` answers the version, commit, Go
+  version, OS, architecture, start time, listen address and surfaces. `WatchStatus` streams the
+  same. Nothing reports CPU, memory or disk, and nothing named StatsService or `/v1/stats`
+  exists.
+- **`src/perf`** reads `runtime/metrics` for the allocations of a span. It is for benchmarks,
+  not for a running node.
+- **The proof page reads a file, not a node.** `bench history report -json` writes
+  `ahto.bench.history/v1`, and a bench run redirects it straight to the site's
+  `bench/latest.json` ([RFC 0031](0031-a-history-benchmark-against-plain-git.md), "The site's file"). No script sits in
+  between, and the site never calls a node.
+- **The node key.** Each network has its own ed25519 node key (`p2p.LoadKey`,
+  `p2p.Ed25519`). `ahto ui` signs a sign-in challenge with the default network's key
+  (`cli/ui.go`, `nodeKey`; `identity.SignKeyChallenge`), and an invite signs over its own domain
+  prefix, `ahto/p2p-invite/v1` ([RFC 0034](0034-organizations-on-a-node.md)), so one signature
+  cannot pass for another.
+- **Access rules to copy.** P2PService shows addresses and peer IDs, so with sign-in on only an
+  admin may call it, with sign-in off only a caller on loopback, and a public gateway without
+  sign-in does not serve it (`docs/p2p.md`). DebugService refuses every call on a public gateway
+  or one that takes remote clients.
+- **Where ahto stores data.** `lake.dir`, `tasks.path`, `runs.path` and `debug.path`, all under
+  ahto's data folder by default (`docs/configuration.md`).
+- **Dependencies.** `golang.org/x/sys` is already a direct dependency (`Getrusage`, `Statfs`,
+  `Sysctl`). `prometheus/procfs` is only indirect. There is no gopsutil.
+
+## Decision
+
+1. **One document, `ahto.node.stats/v1`, made by the running `ahto serve`.** Only the serving
+   process has the numbers that matter; a CLI process measuring itself would report its own
+   start-up. The CLI asks the gateway on the same machine and writes what it answers.
+2. **The proof page reads a file**, the same way as the bench: `ahto node stats -json >
+   stats/latest.json` on the node, then the site reads it at build. No node serves stats to the
+   public, and the site never calls a node.
+3. **The node signs the exact bytes it sends**, with its key in its default network (the key
+   `ahto ui` already uses), over the domain prefix `ahto/node-stats/v1`. The document carries
+   the signed body as a string, so no reader has to rebuild canonical JSON to check it.
+4. **Measured or absent.** Every number comes from the OS or the Go runtime at the time in the
+   document. A field the platform cannot measure is left out, never zero, never estimated, and
+   never a placeholder. The site shows "not measured on this OS" for it.
+5. **No new dependency.** `golang.org/x/sys` and the standard library cover Linux and macOS.
+   Other platforms answer the fields they can and leave the rest out.
+
+The trade-off: a file read at build time is not live. The proof page shows when it was
+measured. A live public endpoint would show more, and would also tell anyone the size, load and
+free disk of the machine. That is not worth it for a page of evidence.
+
+No protocol between nodes changes, so by [RFC 0036](0036-formal-specs-for-protocols.md) this
+RFC needs no TLA+ spec.
+
+## Design
+
+### The RPC
+
+`GetNodeStats` on DebugService, REST `GET /v1/debug/node/stats`, read only. Its access is
+P2PService's, not DebugService's looser rule:
+
+- with sign-in on, only an admin; a member gets `PERMISSION_DENIED`;
+- with sign-in off, only a caller on loopback;
+- a gateway with `public: true` or `protocol.allow_remote` and no sign-in does not serve it, and
+  `GetInfo` names it in `denied_rpcs`.
+
+Input: `window_seconds`, 10 by default, from 1 to 60. The call reads the counters, waits the
+window, reads them again, and answers. A second call while one waits shares that wait instead
+of starting another.
+
+### The document
+
+```json
+{
+  "schema": "ahto.node.stats/v1",
+  "body": "{\"measured_at\":\"2026-12-01T15:00:00Z\",...}",
+  "network": "demo",
+  "fingerprint": "sha256:9f2c...",
+  "peer_id": "12D3KooW...",
+  "key": "01...",
+  "signature": "base64..."
+}
+```
+
+`key` is the node's log key in hex (`p2p.KeyV2`), the same form the sign-in credential uses.
+`signature` is the ed25519 signature over SHA-256 of `ahto/node-stats/v1\n` followed by the
+bytes of `body`. `body` is JSON:
+
+| Field | What it is | Source |
+|---|---|---|
+| `measured_at`, `window_seconds` | the end of the window, UTC to the second, and its length | clock |
+| `build` | `version`, `commit`, `go_version`, `os`, `arch`, `started_at` | what `GetInfo` answers |
+| `cpu.logical` | logical CPUs | `runtime.NumCPU` |
+| `cpu.process_seconds` | user and system CPU seconds of `ahto serve` since it started | `Getrusage` |
+| `cpu.process_cores` | CPU the process used over the window, in cores (1.0 is one core busy) | two `Getrusage` reads |
+| `cpu.load_1m` | the machine's one-minute load average | `/proc/loadavg`, `vm.loadavg` |
+| `memory.go_bytes` | memory the Go runtime holds from the OS | `runtime/metrics`, `/memory/classes/total:bytes` |
+| `memory.heap_live_bytes` | live heap | `runtime/metrics` |
+| `memory.peak_rss_bytes` | the process's peak resident memory (KiB on Linux, bytes on macOS, sent as bytes) | `Getrusage` |
+| `memory.machine_bytes` | the machine's memory | `/proc/meminfo`, `hw.memsize` |
+| `memory.machine_available_bytes` | memory free for new work; Linux only | `/proc/meminfo` `MemAvailable` |
+| `disk.stores` | bytes on disk per store, by fixed name: `lake`, `tasks`, `runs`, `debug` | a walk of each store |
+| `disk.filesystem_bytes`, `disk.filesystem_free_bytes` | the size and free space of the filesystem that holds `lake.dir` | `Statfs` |
+
+No path, host name, user name, address or repository name goes into the body: stores are named
+by their setting, not their folder. The walk of a store stops after 2 s and that store is left
+out; the answer says which stores timed out.
+
+### The command
+
+- `ahto node stats` prints the snapshot as a table; `-json` prints the document;
+  `--window 10s` sets the window. It calls the gateway on the same machine, the way `ahto ui`
+  does.
+- `ahto node stats verify <file>` checks the schema, the domain prefix and the signature, and
+  prints the network, fingerprint and peer ID. With `--fingerprint`, it also refuses a document
+  from another network. On a node in that network, it also checks that the key is a live member
+  of the membership log at `measured_at`.
+
+### What the proof page shows
+
+The site's repository builds this, not this one. It reads `stats/latest.json`, checks the
+signature at build, and fails the build if the check fails. It shows the measured time, the
+build, and each field it found. An absent field reads "not measured on this OS". Over 30 days
+old, it says how old. The demo's operator writes the file; nobody else deploys there.
+
+## Chunks, each with its grouped tests
+
+1. **The snapshot and the RPC.** Proto on DebugService, a small `src/nodestats` package, the
+   access rules. Tests: the access table (admin, member, loopback, remote, public); a snapshot on
+   the test machine has every field its OS supports and none it does not; a body changed by one
+   byte fails the check; a signature over the invite prefix fails; the window is clamped; two
+   calls at once share one wait; no path or host name appears in the body.
+2. **`ahto node stats` and `verify`, and the docs.** A section in `docs/debugger.md` and the
+   document's schema. Tests: the command against a real `serve` on port 0 writes a document that
+   `verify` accepts; `verify` refuses a changed body, another fingerprint and another schema.
+3. **The proof page** (the site's repository): it reads the file and checks it at build.
+
+## Risks
+
+- **A signature is not honesty.** It proves the bytes are unchanged since the holder of that
+  key signed them. An operator who runs a changed binary can sign anything. The proof page says
+  "signed by this node", never "verified usage". Proving honest measurement needs attested
+  hardware, which is not in this plan.
+- **The numbers describe the machine.** Size, load and free disk help an attacker size a
+  target. Only an admin or loopback can read them, and the operator chooses to publish the
+  file. Nothing names the host, its paths or its addresses.
+- **One key, two uses.** The node key also signs sign-in challenges and log entries. The domain
+  prefix keeps a stats signature from passing as either, and chunk 1 tests that.
+- **Platforms differ.** Linux and macOS report peak memory in different units, and macOS has no
+  `MemAvailable`. The units are fixed in the code and tested; the missing field is left out.
+- **The disk walk costs time** on a large lake. It runs only when asked, and stops at 2 s per
+  store.
+- **A stale file.** The page shows how old the snapshot is.
+
+## Not in this plan
+
+- A public stats endpoint, a stream, or a history of snapshots over time.
+- A Prometheus or OpenTelemetry metrics export.
+- Per-repository or per-query costs; the bench reports cost per question.
+- Windows numbers beyond what the standard library gives.
+- Hardware attestation of the measurement.
