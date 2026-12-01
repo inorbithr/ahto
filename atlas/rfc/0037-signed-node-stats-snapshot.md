@@ -89,9 +89,7 @@ of starting another.
 {
   "schema": "ahto.node.stats/v1",
   "body": "{\"measured_at\":\"2026-12-01T15:00:00Z\",...}",
-  "network": "demo",
   "fingerprint": "sha256:9f2c...",
-  "peer_id": "12D3KooW...",
   "key": "01...",
   "signature": "base64..."
 }
@@ -99,7 +97,9 @@ of starting another.
 
 `key` is the node's log key in hex (`p2p.KeyV2`), the same form the sign-in credential uses.
 `signature` is the ed25519 signature over SHA-256 of `ahto/node-stats/v1\n` followed by the
-bytes of `body`. `body` is JSON:
+bytes of `body`. The document names no network and no peer ID: `verify` derives the peer ID
+from `key` when it needs one, and the fingerprint is the network's public check value. `body`
+is JSON:
 
 | Field | What it is | Source |
 |---|---|---|
@@ -127,15 +127,17 @@ out; the answer says which stores timed out.
   `--window 10s` sets the window. It calls the gateway on the same machine, the way `ahto ui`
   does.
 - `ahto node stats verify <file>` checks the schema, the domain prefix and the signature, and
-  prints the network, fingerprint and peer ID. With `--fingerprint`, it also refuses a document
+  prints the fingerprint and the peer ID it derives from the key. With `--fingerprint`, it also refuses a document
   from another network. On a node in that network, it also checks that the key is a live member
   of the membership log at `measured_at`.
 
 ### What the proof page shows
 
 The site's repository builds this, not this one. It reads `stats/latest.json`, checks the
-signature at build, and fails the build if the check fails. It shows the measured time, the
-build, and each field it found. An absent field reads "not measured on this OS". Over 30 days
+signature at build, and fails the build if the check fails. It publishes the measured time, the
+build, each field it found, the network's fingerprint and "signature checked at build". It
+never publishes the file itself, the key or a peer ID: P2PService shows a peer ID only to an
+admin or loopback, and a public page should not undo that. An absent field reads "not measured on this OS". Over 30 days
 old, it says how old. The demo's operator writes the file; nobody else deploys there.
 
 ## Chunks, each with its grouped tests
@@ -144,7 +146,8 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
    access rules. Tests: the access table (admin, member, loopback, remote, public); a snapshot on
    the test machine has every field its OS supports and none it does not; a body changed by one
    byte fails the check; a signature over the invite prefix fails; the window is clamped; two
-   calls at once share one wait; no path or host name appears in the body.
+   calls at once share one wait; no path or host name appears in the body; the document
+  carries no network name and no peer ID.
 2. **`ahto node stats` and `verify`, and the docs.** A section in `docs/debugger.md` and the
    document's schema. Tests: the command against a real `serve` on port 0 writes a document that
    `verify` accepts; `verify` refuses a changed body, another fingerprint and another schema.
@@ -166,6 +169,10 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
 - **The disk walk costs time** on a large lake. It runs only when asked, and stops at 2 s per
   store.
 - **A stale file.** The page shows how old the snapshot is.
+- **Identity on a public page.** The key identifies the node, and a peer ID follows from it.
+  The page shows neither, only the fingerprint and the check result, so a reader trusts the
+  site's build check instead of checking the signature themselves. Publishing the key so
+  anyone can check it would be a separate decision, with its own review.
 
 ## Not in this plan
 
