@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -17,37 +18,42 @@ import (
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
-// pin is a repository at the commit its tasks are asked at.
-type pin struct {
+// Pin is a repository at the commit its tasks are asked at, and how many tasks to pick.
+type Pin struct {
 	Repo, ID, Commit string
-	Share            int // tasks per family (security_fix: only the first repository has any)
+	Share            int      // tasks per family, but security_fix
+	Security         int      // security_fix tasks; 0 asks none
+	Floor            int      // commits a file needs to be asked about; 0 is 4
+	Families         []string // the families to pick; nil is all
+	// Lenient takes fewer tasks than asked when a family has too few clear answers, even
+	// none, instead of failing: a repository someone benches at run time is what it is.
+	Lenient bool
 }
 
 // pins are golang/go and the demo's four repositories, each at the head the lake had
-// mirrored on 2026-11-30.
-var pins = []pin{
-	{"golang/go", "01a217a5-615d-7d04-9eac-3a9039aa5243", "c58fec1c4493db6bff4e0196a9676bd5dadce2ca", 4},
-	{"golang/example", "01a20db1-69b9-7328-9fc7-0c1ca1730d48", "7f05d217867b2af52b0a28c6d1c91df97e1b5b39", 2},
-	{"unpackdev/solgo", "01a20d99-c535-725d-b736-7cd07316fd6c", "b65433229109d6bbdfe1a92d2935ed58915852af", 2},
-	{"peerdns/peerd", "01a20e04-2d63-759d-a99b-4290e5dd7470", "dc788603dbe302abd8b158f6e0073c662d2a045b", 2},
-	{"0x19/goesl", "01a20cf4-92ef-7d71-a60e-1ee07157dc33", "48992ef4fdb1e4ba3cf53f8fcc0c3fc7c5df9573", 2},
+// mirrored on 2026-11-30. golang/go is the only one whose messages name CVEs.
+var pins = []Pin{
+	{Repo: "golang/go", ID: "01a217a5-615d-7d04-9eac-3a9039aa5243", Commit: "c58fec1c4493db6bff4e0196a9676bd5dadce2ca", Share: 4, Security: 12, Floor: 15},
+	{Repo: "golang/example", ID: "01a20db1-69b9-7328-9fc7-0c1ca1730d48", Commit: "7f05d217867b2af52b0a28c6d1c91df97e1b5b39", Share: 2},
+	{Repo: "unpackdev/solgo", ID: "01a20d99-c535-725d-b736-7cd07316fd6c", Commit: "b65433229109d6bbdfe1a92d2935ed58915852af", Share: 2},
+	{Repo: "peerdns/peerd", ID: "01a20e04-2d63-759d-a99b-4290e5dd7470", Commit: "dc788603dbe302abd8b158f6e0073c662d2a045b", Share: 2},
+	{Repo: "0x19/goesl", ID: "01a20cf4-92ef-7d71-a60e-1ee07157dc33", Commit: "48992ef4fdb1e4ba3cf53f8fcc0c3fc7c5df9573", Share: 2},
 }
 
-// securityTasks is the security_fix family's size; golang/go is the only repository
-// whose messages name CVEs.
-const securityTasks = 12
+// DefaultSeed is the seed of every pick unless one is given.
+const DefaultSeed = 20261130
 
 func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("make", flag.ContinueOnError)
 	lake := fs.String("lake", lakedir.Default(), "the lake")
-	seed := fs.Uint64("seed", 20261130, "the seed of every pick")
+	seed := fs.Uint64("seed", DefaultSeed, "the seed of every pick")
 	out := fs.String("out", "", "write the tasks here (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	var all []Task
 	for _, p := range pins {
-		ts, err := makeRepo(ctx, *lake, p, *seed)
+		ts, err := MakeTasks(ctx, *lake, p, *seed)
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.Repo, err)
 		}
@@ -69,14 +75,16 @@ func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 // maker picks one repository's tasks.
 type maker struct {
 	m      mirror
-	p      pin
+	p      Pin
 	date   string
 	rng    *rand.Rand
 	counts map[string]int // commits per file present at the pin
 	files  []string       // those files with enough commits, sorted
 }
 
-func makeRepo(ctx context.Context, lake string, p pin, seed uint64) ([]Task, error) {
+// MakeTasks picks one repository's tasks from its mirror in the lake, with plain git: the
+// same seed and pin pick the same tasks.
+func MakeTasks(ctx context.Context, lake string, p Pin, seed uint64) ([]Task, error) {
 	mk := &maker{m: mirror{dir: mirrorOf(lake, Task{RepoID: p.ID}).dir, commit: p.Commit}, p: p}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(p.Repo))
@@ -90,8 +98,15 @@ func makeRepo(ctx context.Context, lake string, p pin, seed uint64) ([]Task, err
 		return nil, err
 	}
 	var ts []Task
-	for _, f := range []func(context.Context) ([]Task, error){mk.ownership, mk.blastRadius, mk.regression, mk.securityFix, mk.hotSpot} {
-		got, err := f(ctx)
+	pickers := map[string]func(context.Context) ([]Task, error){
+		Ownership: mk.ownership, BlastRadius: mk.blastRadius, Regression: mk.regression,
+		SecurityFix: mk.securityFix, HotSpot: mk.hotSpot,
+	}
+	for _, fam := range Families {
+		if p.Families != nil && !contains(p.Families, fam) {
+			continue
+		}
+		got, err := pickers[fam](ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -101,7 +116,7 @@ func makeRepo(ctx context.Context, lake string, p pin, seed uint64) ([]Task, err
 }
 
 func (mk *maker) task(family string, n int) Task {
-	short := strings.SplitN(mk.p.Repo, "/", 2)[1]
+	short := path.Base(mk.p.Repo) // golang/go is go; a local repository is its folder
 	return Task{
 		ID: fmt.Sprintf("%s-%s-%02d", family, short, n), Family: family,
 		Repo: mk.p.Repo, RepoID: mk.p.ID, Commit: mk.p.Commit, Date: mk.date,
@@ -133,9 +148,9 @@ func (mk *maker) loadFiles(ctx context.Context) error {
 			mk.counts[f]++
 		}
 	}
-	floor := 4
-	if mk.p.Share > 2 {
-		floor = 15
+	floor := mk.p.Floor
+	if floor == 0 {
+		floor = 4
 	}
 	for f, n := range mk.counts {
 		if n >= floor {
@@ -268,7 +283,7 @@ func isPrintable(s string) bool {
 var cveID = regexp.MustCompile(`CVE-\d{4}-\d{4,7}`)
 
 func (mk *maker) securityFix(ctx context.Context) ([]Task, error) {
-	if mk.p.Share <= 2 {
+	if mk.p.Security == 0 {
 		return nil, nil
 	}
 	out, err := mk.m.git(ctx, "log", "-E", "--grep=CVE-[0-9]{4}-[0-9]+", "--format=%B", mk.p.Commit)
@@ -287,7 +302,7 @@ func (mk *maker) securityFix(ctx context.Context) ([]Task, error) {
 	mk.rng.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
 	var ts []Task
 	for _, id := range ids {
-		if len(ts) == securityTasks {
+		if len(ts) == mk.p.Security {
 			break
 		}
 		if tr, err := mk.m.securityFix(ctx, id); err != nil || tr.Count == 0 {
@@ -297,7 +312,7 @@ func (mk *maker) securityFix(ctx context.Context) ([]Task, error) {
 		t.Text = id
 		ts = append(ts, t)
 	}
-	return ts, mk.enough(SecurityFix, len(ts), securityTasks)
+	return ts, mk.enough(SecurityFix, len(ts), mk.p.Security)
 }
 
 // hotSpot picks calendar windows, inside the last ten years of the repository's history,
@@ -366,7 +381,7 @@ func (mk *maker) hotSpot(ctx context.Context) ([]Task, error) {
 }
 
 func (mk *maker) enough(family string, got, want int) error {
-	if got < want {
+	if got < want && !mk.p.Lenient {
 		return fmt.Errorf("%s: found %d of %d tasks", family, got, want)
 	}
 	return nil

@@ -89,97 +89,167 @@ func tail(s string, n int) string {
 
 func (r Record) key() string { return fmt.Sprintf("%s/%s/%d", r.Task, r.Arm, r.Seed) }
 
-type runFlags struct {
-	lake, mcpURL, model, work, out, tasks string
-	arms, only                            []string
-	seeds, maxTurns, parallel             int
-	timeout                               time.Duration
+// RunOptions is one bench run: where the lake and ahto's MCP are, which arms, how many
+// seeds, and the model. bench history run and ahto bench run both fill it.
+type RunOptions struct {
+	Lake     string        // the lake, whose mirrors give the clones and the truths
+	MCPURL   string        // ahto's MCP over streamable HTTP
+	Model    string        // the claude model
+	Work     string        // where the clones and the ahto_only folder go; empty is a new temp folder
+	Out      string        // the JSON lines; runs already in it are not run again
+	Arms     []string      // the arms, of Arms
+	Seeds    int           // runs per task and arm
+	MaxTurns int           // tool rounds per run
+	Parallel int           // runs at once
+	Timeout  time.Duration // per run
+	// Claude is the claude agent's settings, such as auth and api_key; the model and the
+	// timeout above win. Zero is the defaults: the signed-in claude CLI.
+	Claude agent.Config
+	// NewAgent, when set, gives the agent of each arm instead of claude; tests stub it.
+	NewAgent func(servers map[string]agent.MCPServer) (agent.Agent, error)
+	// Quiet leaves out the line per run.
+	Quiet bool
 }
 
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	var f runFlags
-	var arms, only string
-	fs.StringVar(&f.lake, "lake", lakedir.Default(), "the lake")
-	fs.StringVar(&f.mcpURL, "mcp", "http://127.0.0.1:9090/mcp", "ahto's MCP over streamable HTTP")
+	var o RunOptions
+	var arms, only, tasks string
+	fs.StringVar(&o.Lake, "lake", lakedir.Default(), "the lake")
+	fs.StringVar(&o.MCPURL, "mcp", "http://127.0.0.1:9090/mcp", "ahto's MCP over streamable HTTP")
 	fs.StringVar(&arms, "arms", strings.Join(Arms, ","), "the arms")
-	fs.IntVar(&f.seeds, "seeds", 5, "runs per task and arm")
+	fs.IntVar(&o.Seeds, "seeds", 5, "runs per task and arm")
 	fs.StringVar(&only, "only", "", "task ids or families to run")
-	fs.StringVar(&f.model, "model", "sonnet", "the claude model")
-	fs.IntVar(&f.maxTurns, "max-turns", 25, "tool rounds per run")
-	fs.DurationVar(&f.timeout, "timeout", 10*time.Minute, "per run")
-	fs.StringVar(&f.work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
-	fs.StringVar(&f.out, "out", "history-runs.jsonl", "the JSON lines")
-	fs.StringVar(&f.tasks, "tasks", "", "the tasks (default the embedded set)")
-	fs.IntVar(&f.parallel, "parallel", 4, "runs at once")
+	fs.StringVar(&o.Model, "model", "sonnet", "the claude model")
+	fs.IntVar(&o.MaxTurns, "max-turns", 25, "tool rounds per run")
+	fs.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "per run")
+	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
+	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
+	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
+	fs.IntVar(&o.Parallel, "parallel", 4, "runs at once")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	f.arms, f.only = splitList(arms), splitList(only)
-	for _, a := range f.arms {
-		if !contains(Arms, a) {
-			return fmt.Errorf("unknown arm %q", a)
-		}
-	}
-	ts, err := LoadTasks(f.tasks)
+	o.Arms = splitList(arms)
+	ts, err := LoadTasks(tasks)
 	if err != nil {
 		return err
 	}
-	if ts = selectTasks(ts, f.only); len(ts) == 0 {
+	if ts = selectTasks(ts, splitList(only)); len(ts) == 0 {
 		return errors.New("no tasks selected")
 	}
+	return Run(ctx, o, ts, stdout, stderr)
+}
 
+// CheckArms says whether every arm is one of Arms.
+func CheckArms(arms []string) error {
+	if len(arms) == 0 {
+		return errors.New("no arm given")
+	}
+	for _, a := range arms {
+		if !contains(Arms, a) {
+			return fmt.Errorf("unknown arm %q; the arms are %s", a, strings.Join(Arms, ", "))
+		}
+	}
+	return nil
+}
+
+// Truths computes every task's truth with plain git on the lake's mirrors.
+func Truths(ctx context.Context, lake string, ts []Task) (map[string]Truth, error) {
 	truths := map[string]Truth{}
 	for _, t := range ts {
-		tr, err := TruthOf(ctx, f.lake, t)
+		tr, err := TruthOf(ctx, lake, t)
 		if err != nil {
-			return fmt.Errorf("%s: %w", t.ID, err)
+			return nil, fmt.Errorf("%s: %w", t.ID, err)
 		}
 		truths[t.ID] = tr
 	}
-	done, err := readDone(f.out)
+	return truths, nil
+}
+
+// todo is how many runs of ts per arm are not yet in o.Out.
+func todo(o RunOptions, ts []Task) (map[string]int, error) {
+	done, err := readDone(o.Out)
+	if err != nil {
+		return nil, err
+	}
+	n := map[string]int{}
+	for seed := 1; seed <= o.Seeds; seed++ {
+		for _, t := range ts {
+			for _, arm := range o.Arms {
+				if !done[Record{Task: t.ID, Arm: arm, Seed: seed}.key()] {
+					n[arm]++
+				}
+			}
+		}
+	}
+	return n, nil
+}
+
+// Run runs every task of ts on every arm, o.Seeds times, and appends a JSON line per run to
+// o.Out. Runs already there are skipped, so a stopped run goes on where it stopped.
+func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer) error {
+	f := o
+	if err := CheckArms(f.Arms); err != nil {
+		return err
+	}
+	if len(ts) == 0 {
+		return errors.New("no tasks selected")
+	}
+	truths, err := Truths(ctx, f.Lake, ts)
+	if err != nil {
+		return err
+	}
+	done, err := readDone(f.Out)
 	if err != nil {
 		return err
 	}
 
-	lakeAbs, err := filepath.Abs(f.lake)
+	lakeAbs, err := filepath.Abs(f.Lake)
 	if err != nil {
 		return err
 	}
 	b := &bench{f: f, stderr: stderr, truths: truths, lakeAbs: lakeAbs}
-	if f.work == "" {
-		if f.work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
+	if f.Work == "" {
+		if f.Work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
 			return err
 		}
-		b.f.work = f.work
+		b.f.Work = f.Work
 	}
-	if contains(f.arms, FilesGit) || contains(f.arms, FilesGitAhto) {
+	if contains(f.Arms, FilesGit) || contains(f.Arms, FilesGitAhto) {
 		if b.clones, err = makeClones(ctx, f, ts, stderr); err != nil {
 			return err
 		}
 	}
-	if contains(f.arms, AhtoOnly) {
+	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
 		// the CLI's system prompt names its folder, so a new folder per run would write
 		// that prompt to the cache again on every run (2.4k tokens, about $0.01 on sonnet).
-		b.ahtoDir = filepath.Join(f.work, "ahto-only")
+		b.ahtoDir = filepath.Join(f.Work, "ahto-only")
 		if err := os.MkdirAll(b.ahtoDir, 0o750); err != nil {
 			return err
 		}
 	}
-	if contains(f.arms, FilesGitAhto) || contains(f.arms, AhtoOnly) {
-		if b.ahtoTools, b.readOnly, err = listTools(ctx, f.mcpURL); err != nil {
-			return fmt.Errorf("ahto's tools at %s: %w", f.mcpURL, err)
+	if contains(f.Arms, FilesGitAhto) || contains(f.Arms, AhtoOnly) {
+		if b.ahtoTools, b.readOnly, err = listTools(ctx, f.MCPURL); err != nil {
+			return fmt.Errorf("ahto's tools at %s: %w", f.MCPURL, err)
 		}
 	}
-	settings := func(servers map[string]agent.MCPServer) *agent.Registry {
-		s := agent.Settings{Enabled: true, Default: agent.Claude, MCP: agent.MCP{Servers: servers}}
-		s.SetDefaults()
-		s.Claude.Enabled, s.Claude.Model, s.Claude.Timeout = true, f.model, f.timeout
-		return agent.NewRegistry(s, agent.Options{Version: "bench"})
+	newAgent := f.NewAgent
+	if newAgent == nil {
+		newAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
+			s := agent.Settings{Enabled: true, Default: agent.Claude, Claude: f.Claude, MCP: agent.MCP{Servers: servers}}
+			s.SetDefaults()
+			s.Claude.Enabled, s.Claude.Model, s.Claude.Timeout = true, f.Model, f.Timeout
+			return agent.NewRegistry(s, agent.Options{Version: "bench"}).Get(agent.Claude)
+		}
 	}
-	b.plain = settings(nil)
-	b.withAhto = settings(map[string]agent.MCPServer{"ahto": {URL: f.mcpURL}})
+	if b.plain, err = newAgent(nil); err != nil {
+		return err
+	}
+	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": {URL: f.MCPURL}}); err != nil {
+		return err
+	}
 
 	// Seed by seed, and the arms of one task next to each other, so every arm meets the
 	// same hour of the day and the same state of the servers.
@@ -189,18 +259,18 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		seed int
 	}
 	var jobs []job
-	for seed := 1; seed <= f.seeds; seed++ {
+	for seed := 1; seed <= f.Seeds; seed++ {
 		for _, t := range ts {
-			for _, arm := range f.arms {
+			for _, arm := range f.Arms {
 				if !done[Record{Task: t.ID, Arm: arm, Seed: seed}.key()] {
 					jobs = append(jobs, job{t, arm, seed})
 				}
 			}
 		}
 	}
-	_, _ = fmt.Fprintf(stderr, "%d runs to do, %d already in %s\n", len(jobs), len(done), f.out)
+	_, _ = fmt.Fprintf(stderr, "%d runs to do, %d already in %s\n", len(jobs), len(done), f.Out)
 
-	out, err := os.OpenFile(f.out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
+	out, err := os.OpenFile(f.Out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // results to share, not secrets
 	if err != nil {
 		return err
 	}
@@ -216,7 +286,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		queue     = make(chan job)
 		errTooBad = errors.New("three runs in a row failed before the model answered; stopping")
 	)
-	for range max(1, f.parallel) {
+	for range max(1, f.Parallel) {
 		wg.Go(func() {
 			for j := range queue {
 				rec, infra := b.run(ctx, j.t, j.arm, j.seed)
@@ -243,8 +313,10 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 					stop(err)
 				}
 				wrote++
-				_, _ = fmt.Fprintf(stdout, "%-36s %-15s seed %d  pass=%-5t %5.0fs %3d calls $%.3f  %s\n",
-					rec.Task, rec.Arm, rec.Seed, rec.Pass, rec.Seconds, rec.Calls, rec.Usage.CostUSD, shorten(rec.Answer, 50))
+				if !f.Quiet {
+					_, _ = fmt.Fprintf(stdout, "%-36s %-15s seed %d  pass=%-5t %5.0fs %3d calls $%.3f  %s\n",
+						rec.Task, rec.Arm, rec.Seed, rec.Pass, rec.Seconds, rec.Calls, rec.Usage.CostUSD, shorten(rec.Answer, 50))
+				}
 				mu.Unlock()
 			}
 		})
@@ -267,16 +339,16 @@ feed:
 }
 
 type bench struct {
-	f         runFlags
+	f         RunOptions
 	stderr    io.Writer
 	truths    map[string]Truth
 	clones    map[string]string // repo id to its clean clone
 	ahtoDir   string            // the one empty folder every ahto_only run works in
 	ahtoTools []string          // every tool ahto serves
 	readOnly  map[string]bool   // the ones that only read
-	plain     *agent.Registry
-	withAhto  *agent.Registry
-	lakeAbs   string // the lake, which the plain git arms may not read
+	plain     agent.Agent       // the plain git arms'
+	withAhto  agent.Agent       // the arms with ahto's MCP
+	lakeAbs   string            // the lake, which the plain git arms may not read
 }
 
 // errDirty stops the bench: a run changed its clone, so later runs would not start clean.
@@ -291,8 +363,8 @@ func (b *bench) files(at *agent.Task, t Task) {
 }
 
 // task is the agent task of one arm.
-func (b *bench) task(t Task, arm string) (agent.Task, *agent.Registry) {
-	at := agent.Task{Prompt: t.Prompt(), Model: b.f.model, MaxTurns: b.f.maxTurns, Isolated: true}
+func (b *bench) task(t Task, arm string) (agent.Task, agent.Agent) {
+	at := agent.Task{Prompt: t.Prompt(), Model: b.f.Model, MaxTurns: b.f.MaxTurns, Isolated: true}
 	switch arm {
 	case FilesGit:
 		b.files(&at, t)
@@ -323,12 +395,8 @@ func (b *bench) task(t Task, arm string) (agent.Task, *agent.Registry) {
 // run does one run. A run that failed before the model answered (no reply and no usage:
 // a limit, a crash, the network) is infra and is not recorded, so it is run again later.
 func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, error) {
-	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.model, At: time.Now().UTC()}
-	at, reg := b.task(t, arm)
-	a, err := reg.Get(agent.Claude)
-	if err != nil {
-		return rec, err
-	}
+	rec := Record{Task: t.ID, Family: t.Family, Arm: arm, Seed: seed, Model: b.f.Model, At: time.Now().UTC()}
+	at, a := b.task(t, arm)
 	start := time.Now()
 	ch, err := a.Run(ctx, at)
 	if err != nil {
@@ -382,8 +450,8 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 // makeClones makes one clean clone per repository at its pin: a new repository that
 // fetches only the pin from the mirror, so it holds the pin's history and nothing newer,
 // with HEAD detached at the pin and no branch, tag or remote.
-func makeClones(ctx context.Context, f runFlags, ts []Task, stderr io.Writer) (map[string]string, error) {
-	work := f.work
+func makeClones(ctx context.Context, f RunOptions, ts []Task, stderr io.Writer) (map[string]string, error) {
+	work := f.Work
 	clones := map[string]string{}
 	for _, t := range ts {
 		if _, ok := clones[t.RepoID]; ok {
@@ -392,7 +460,7 @@ func makeClones(ctx context.Context, f runFlags, ts []Task, stderr io.Writer) (m
 		dir := filepath.Join(work, filepath.Base(t.Repo)+"-"+t.Commit[:12])
 		clones[t.RepoID] = dir
 		if head, err := gitOut(ctx, dir, "rev-parse", "HEAD"); err != nil || head != t.Commit {
-			if err := cloneAt(ctx, f.lake, t, dir, stderr); err != nil {
+			if err := cloneAt(ctx, f.Lake, t, dir, stderr); err != nil {
 				return nil, err
 			}
 		}
@@ -485,7 +553,7 @@ func listTools(ctx context.Context, url string) ([]string, map[string]bool, erro
 
 // readDone reads the runs already recorded.
 func readDone(path string) (map[string]bool, error) {
-	recs, err := readRecords(path)
+	recs, err := ReadRecords(path)
 	done := map[string]bool{}
 	for _, r := range recs {
 		done[r.key()] = true
@@ -496,7 +564,8 @@ func readDone(path string) (map[string]bool, error) {
 	return done, err
 }
 
-func readRecords(path string) ([]Record, error) {
+// ReadRecords reads the runs of a JSON lines file.
+func ReadRecords(path string) ([]Record, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		return nil, err

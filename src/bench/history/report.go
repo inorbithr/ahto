@@ -28,7 +28,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	recs, err := readRecords(*in)
+	recs, err := ReadRecords(*in)
 	if err != nil {
 		return err
 	}
