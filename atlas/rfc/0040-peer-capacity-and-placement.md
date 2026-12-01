@@ -39,10 +39,16 @@ Docs only; no code until this RFC is chosen.
 - **Access.** AgentService and P2PService are admin-only when sign-in is on
   (`src/identity/authorize.go`); a caller reaches a peer only as the signed-in admin whose
   PeerID the dial pinned.
-- **RFC 0037** (draft) defines `ahto.node.stats/v1`: a body signed over the domain prefix
-  `ahto/node-stats/v1`, produced by `DebugService.GetNodeStats` with P2PService's access rules,
-  measured over a 10 s window, and read by a proof page. It reports CPU, memory and disk. It
-  has nothing about run slots, agents or models.
+- **RFC 0037 and its chunk 1, PR 257** (open). `DebugService.GetNodeStats`
+  (`GET /v1/debug/node/stats`) takes a `GetNodeStatsRequest` with `window_seconds` (0 is 10,
+  clamped to 1..60) and answers a `GetNodeStatsResponse` with `schema` (`ahto.node.stats/v1`),
+  `body` (a JSON string), `fingerprint` (the network's public fingerprint in hex), `key` (the
+  node's log key in hex) and `signature` (base64 ed25519 over SHA-256 of `ahto/node-stats/v1\n`
+  followed by `body`). The response carries no network name and no peer ID. Its access is
+  P2PService's, not DebugService's: with sign-in on, an admin only (`PERMISSION_DENIED` for a
+  member); with sign-in off, loopback only; a public or remote gateway without sign-in does not
+  serve it; no node key gives `UNAVAILABLE`. It reports build, CPU, memory and disk, measured
+  over the window. It has nothing about run slots, agents or models.
 - **Nothing reports capacity.** No RPC says how many runs a peer can take, and `ListPeers`
   (P2PService) lists addresses and peer IDs only.
 
@@ -50,8 +56,9 @@ Docs only; no code until this RFC is chosen.
 
 1. **One report: the node snapshot grows a `capacity` section.** Capacity is node state, and
    RFC 0037 already is the signed node-state document. A second RPC and a second signed format
-   would be two ways to report node state. This RFC asks 0037 for one additive section and one
-   request field; it does not build `GetNodeStats`, and it waits for 0037 to be accepted.
+   would be two ways to report node state. This RFC asks for one additive section and one
+   request field on `GetNodeStats`; it does not build `GetNodeStats` (PR 257 does), and it waits
+   for PR 257.
 2. **Capacity is admission state, read at call time, with no measuring window.** It is the
    peer's own counters and settings, so it costs microseconds. The CPU, memory and disk of 0037
    stay machine measurements for the proof page; placement does not use them in this version.
@@ -91,11 +98,12 @@ A `capacity` object in the body of `ahto.node.stats/v1`, signed with the rest of
   `sandbox.Provider` exposes no slot count, so none is invented.
 - `agents`: only an agent `Dispatch` would take now: enabled, credential usable. Each lists the
   models the peer allows and its default model (used when a request names none).
-- No paths, host names, addresses or user names, as in 0037. Absent means unknown: a peer that
+- No paths, host names, addresses or user names, and no network name or peer ID, as in PR 257. Absent means unknown: a peer that
   cannot tell leaves a field out, and the caller treats a missing field as "does not fit".
 
-A capacity-only pull sets a request field (`sections: ["capacity"]` on `GetNodeStats`) that
-skips the measuring window, so a placement pull answers at once instead of after 10 s. With no
+`GetNodeStatsRequest` today has only `window_seconds`, and the window never goes below 1 s. A
+capacity-only pull would add a request field (`sections: ["capacity"]` on `GetNodeStatsRequest`)
+that skips the measuring window, so a placement pull answers at once instead of after 10 s. With no
 `sections`, 0037's behaviour is unchanged.
 
 ### Signed or not
@@ -157,6 +165,20 @@ alpha: is full (0 of 2 slots free); beta: does not allow model opus; gamma: time
   rules as `--on <peer>`. A non-admin member gets `PERMISSION_DENIED`, as today.
 - The capacity pull needs the same rights as the dispatch it prepares: an admin at the peer.
 
+### Access decision
+
+- The capacity pull is allowed only for a caller signed in as an admin at that peer, over the
+  PeerID-pinned dispatch session. A peer with sign-in off serves `GetNodeStats` to loopback only,
+  so a remote caller cannot pull its capacity, and it could not dispatch to it either.
+- It adds no member-level, non-admin or unauthenticated read. A member gets
+  `PERMISSION_DENIED`, as for the rest of the snapshot.
+- It changes nothing in `GetNodeStats`'s existing rules: the same access check covers the
+  `capacity` section and the `sections` field, and no new method is added.
+- The `capacity` section, like the rest of the snapshot, names no network and no peer ID. The
+  caller ties the answer to a peer by the session it pulled over (pinned to that peer's PeerID
+  at sign-in), never by a field in the body. The `key` and `fingerprint` of the response are not
+  used to choose or name a peer.
+
 ### When the peer is full on arrival
 
 Capacity is a few seconds old, so the peer can fill before the run arrives and answer
@@ -190,7 +212,7 @@ the run is sent is reported as it is today.
 - **Queue when all are full.** Needs a place to hold the run and a way to wake it; the run
   states have Queued but nothing drains it to peers. Not now.
 
-## Chunks, each with its grouped tests (once chosen, and once RFC 0037 is accepted)
+## Chunks, each with its grouped tests (once chosen, and once PR 257 has landed)
 
 1. **The report.** The `capacity` section and the `sections` request field in `GetNodeStats`,
    built from the existing counter, `max_runs`, the agent list and the allowed models. Tests:
@@ -213,19 +235,23 @@ the run is sent is reported as it is today.
 - **A lying peer.** It can claim room and then refuse, or claim a model it will not run. It
   only wastes the retry, and the peer itself still enforces its own limits. The caller never
   runs anything a peer did not accept.
-- **Information given away.** Slots, models and load are visible only to an admin signed in at
-  that peer, the same rights as dispatching to it. No machine details are added by this RFC.
+- **Information given away.** Slots, models and load are visible only under `GetNodeStats`'s
+  rules: an admin signed in at that peer (or loopback with sign-in off), the same rights as
+  dispatching to it. The RFC widens no access and adds no machine details, network name or peer
+  ID.
 - **A herd.** Many callers picking the same peer at once fill it together. The decrement and
   the single retry soften it; random tie-breaks do not help when load differs, so none is added.
 - **Free slots are a rough measure.** Two runs can differ a lot in cost. A peer with more free
   slots can be the slower machine. CPU-aware placement is left to a later RFC.
-- **Dependence on 0037.** If 0037 changes or is dropped, the report moves to its own RPC, with
+- **Dependence on PR 257.** If `GetNodeStats` changes or is dropped, the report moves to its own RPC, with
   the same fields.
 
 ## Not decided
 
 - Whether RFC 0037 takes a `capacity` section and the `sections` field, or wants
   capacity as its own RPC.
+- If a pull must also work for a non-admin member, the narrowest option is a separate
+  admin-gated read of the capacity alone; nothing here widens `GetNodeStats`.
 - Whether the caller should check the signature on every pull, or only on a mismatch.
 - The tie-break after load: name (predictable) or random (spreads herds).
 - Whether a per-provider cap should exist, which needs `sandbox.Provider` to expose a slot
