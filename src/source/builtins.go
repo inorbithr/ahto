@@ -22,15 +22,18 @@ func (s *Server) Builtins() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
 			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster. " +
-				"With since or until, every commit reachable from the commit counts, side branches too, merges not, by commit time in [since, until), as git log --no-merges --since --until counts them; a file deleted since still shows, with no language or lines.",
-			Tags:   []string{"churn", "hotspot", "risk"},
-			Params: []function.Param{pathParam, sinceParam, untilParam, limitParam(50)},
+				"With since or until, every commit reachable from the commit counts, side branches too, merges not, by commit time in [since, until), as git log --no-merges --since --until counts them; a file deleted since still shows, with no language or lines. " +
+				"With last, only the newest last of those commits count, as git log --no-merges -n last: the file most of the last 50 commits change is last=50 limit=1.",
+			Tags: []string{"churn", "hotspot", "risk"},
+			Params: []function.Param{pathParam, sinceParam, untilParam,
+				{Name: "last", Type: function.ParamInt, Default: "0", Min: 0, Max: 1000000, Description: "count only the newest last non-merge commits; 0 is all"},
+				limitParam(50)},
 			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "role", Type: function.Text},
 				{Name: "commits", Type: function.Int, Description: "commits that changed the file"},
 				{Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
 				{Name: "lines", Type: function.Int}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-			if call.Args["since"] == "" && call.Args["until"] == "" {
+			if call.Args["since"] == "" && call.Args["until"] == "" && call.Int("last") == 0 {
 				return overStats(func(c function.BuiltinCall) (string, []any) {
 					return `SELECT path, language, role, commits, authors, lines, last_time FROM s WHERE commits > 0
 ORDER BY commits DESC, path LIMIT ` + limit(c), nil
@@ -40,7 +43,7 @@ ORDER BY commits DESC, path LIMIT ` + limit(c), nil
 			if err != nil {
 				return query.Named{}, err
 			}
-			h, err := r.HotWindowQuery(ctx, c, call.Args["path"], rg)
+			h, err := r.HotWindowQuery(ctx, c, call.Args["path"], rg, call.Int("last"))
 			if err != nil {
 				return query.Named{}, err
 			}
@@ -256,19 +259,23 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 		})),
 		s.lake(function.Builtin{
 			Name: "exported_api", Title: "Exported API", Category: function.CategoryQuality,
-			Description: "The exported functions, methods, types, constants and variables of parsed source, and whether each has a doc comment. documented=no lists the public API with no docs.",
-			Tags:        []string{"api", "docs", "undocumented", "symbols"},
+			Description: "The exported functions, methods, types, constants and variables of parsed source, and whether each has a doc comment. documented=no lists the public API with no docs. " +
+				"container=T lists the exported methods and fields of type T, T and *T receivers alike. line is the declaration's own line, after its doc comment.",
+			Tags: []string{"api", "docs", "undocumented", "symbols", "methods"},
 			Params: []function.Param{pathParam,
 				{Name: "documented", Type: function.ParamChoice, Default: "any", Choices: []string{"any", "yes", "no"}, Description: "only documented or undocumented ones"},
+				{Name: "container", Type: function.ParamString, Description: "only the members of this type (a method's receiver, a field's struct); a leading * is ignored"},
 				limitParam(500)},
 			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "kind", Type: function.Text}, {Name: "name", Type: function.Text},
 				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
 				{Name: "line", Type: function.Int}, {Name: "documented", Type: function.Bool}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
-			return `SELECT f.path, s.kind, s.name, s.container, s.start_line::BIGINT AS line, s.doc IS NOT NULL AS documented
+			// A field counts only when a container is asked for: then it is a member of T.
+			return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE s.exported AND s.kind <> 'field' AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
-ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"]}
+WHERE s.exported AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
+ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
 		})),
 		s.lake(function.Builtin{
 			Name: "largest_functions", Title: "Longest functions", Category: function.CategoryQuality,

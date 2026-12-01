@@ -93,8 +93,9 @@ GROUP BY path ORDER BY commits DESC, path`
 // head whose commit time is in rg, as git log --no-merges --name-only --since --until
 // <head> counts them: one row per path with commits, authors (distinct emails, or names
 // when the email is empty) and last_time (the newest author time of those commits, Unix
-// seconds), in no order. A path deleted since is counted too.
-func (r *Repo) HotWindowQuery(ctx context.Context, head git.OID, path string, rg Range) (Named, error) {
+// seconds), in no order. A path deleted since is counted too. last > 0 keeps only the
+// newest last of those commits by commit time, as git log --no-merges -n last does.
+func (r *Repo) HotWindowQuery(ctx context.Context, head git.OID, path string, rg Range, last int) (Named, error) {
 	if err := rg.check(); err != nil {
 		return Named{}, err
 	}
@@ -116,8 +117,9 @@ func (r *Repo) HotWindowQuery(ctx context.Context, head git.OID, path string, rg
 	}
 	var in []string
 	win, wargs := rg.cond("committer_ts")
-	err = r.e.Each(ctx, `SELECT DISTINCT commit_oid FROM `+commits+` c WHERE true`+win, wargs, func(row []any) error {
-		if o := row[0].(string); walked[o] {
+	err = r.e.Each(ctx, `SELECT DISTINCT commit_oid, committer_ts FROM `+commits+` c WHERE true`+win+
+		` ORDER BY committer_ts DESC, commit_oid`, wargs, func(row []any) error {
+		if o := row[0].(string); walked[o] && (last <= 0 || len(in) < last) {
 			in = append(in, o)
 		}
 		return nil
