@@ -13,7 +13,8 @@ func TestMCPPrompts(t *testing.T) {
 	_, url := serve(t, Settings{})
 	c := connectTo(t, url+"/mcp")
 	if in := c.InitializeResult().Instructions; !strings.Contains(in, "source_list_repositories") || !strings.Contains(in, PromptExplain) ||
-		!strings.Contains(in, "hot_files") || !strings.Contains(in, "co_changes") || !strings.Contains(in, "introduced_by") {
+		!strings.Contains(in, "hot_files") || !strings.Contains(in, "co_changes") || !strings.Contains(in, "introduced_by") ||
+		!strings.Contains(in, "run_summary") || !strings.Contains(in, "run_changes") {
 		t.Errorf("instructions lack the when-to-use hints: %q", in)
 	}
 	list, err := c.ListPrompts(t.Context(), nil)

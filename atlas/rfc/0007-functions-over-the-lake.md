@@ -1032,3 +1032,50 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     interface type is not listed under the concrete method.
   - Not in this change, noted for later: todo_count back in the examples' lake by default,
     host.Query scoping, keeping runs across restarts (chunk 3).
+
+## Numbers and booleans in a call's args (fixed 2026-12-01)
+
+- **Found.** On a local gateway on 2026-12-01, `function_call` with
+  `{"name":"run_summary","args":{"limit":5}}` was refused: `transcode:
+  ahto.function.v1.CallRequest: proto: (line 1:39): invalid value for string field value: 5`.
+  With `{"limit":"5"}` it was accepted. `CallRequest.args` is a `map<string, string>`, and
+  protojson reads only strings there. Agents send a function's arguments with the JSON types
+  they mean, so every built-in that takes `limit`, `since` or a flag cost a refused call.
+- **Fix.** Every JSON surface reads its request through one function, `unmarshal` in
+  `src/protocol/transcode/enum.go`: `FromJSON` (MCP, JSON-RPC, GraphQL, WebSocket, MQTT) and
+  `Bind` (REST, so `POST /v1/functions/{name}/call`) both call it. There is no second
+  transcoder. Before protojson runs, `fixFields` (was `fixEnums`) now also rewrites each value
+  of a `map<string, string>` field in any request: a JSON number becomes its text as written
+  (`5` is `"5"`, `1.50` is `"1.50"`, a 20 digit number keeps every digit) and a boolean becomes
+  `"true"` or `"false"`. An object, a list or null is refused with the field and the key:
+  `field args: key "limit": want a string, number or boolean, not an object`. The proto does
+  not change, and the built-ins still check each value against their params (`checkArgs`), so
+  `{"limit":true}` reaches `hot_files` as `"true"` and is refused there as `limit is a whole
+  number, not "true"`. No new input reaches SQL: the built-ins bind `limit` as before.
+- **Reused.** The enum pass of G9 (study 0031) already walked the decoded JSON before
+  protojson; the map rewrite is one more case in the same walk. `intArg` in
+  `src/protocol/mcpsize.go` (#167, G10) reads the MCP size arguments `max_bytes` and `skip`
+  as numbers or strings; it is a separate check on two tool arguments, not a second
+  transcoder, so it stays.
+- **Schema.** The tool schema still says a map's values are strings
+  (`additionalProperties: {"type":"string"}`), because the same schema code also describes
+  answers, where they are strings. Callers that send a number are now read, not refused.
+- **Instructions.** The MCP server instructions in `src/protocol/mcpsize.go` gain one
+  sentence: "For agent runs, call run_summary for one line per run and run_changes for what
+  one run changed, rather than SQL over run_events." The two built-ins are from RFC 0033.
+  No byte budget applies to the instructions; `TestMCPPrompts` checks they name both.
+- **Proof.**
+  - `TestStringMapValues` (`src/protocol/transcode/transcode_test.go`) reads a
+    `CallRequest` through `FromJSON` and through `Bind` with `limit` 5, `all` true, `none`
+    false, `ratio` 1.50 and a 20 digit number, and gets `"5"`, `"true"`, `"false"`, `"1.50"`
+    and every digit; an object, a list and null are refused naming key `"opts"`. It fails
+    before the fix with `invalid value for string field value: 5`.
+  - `TestBuiltinArgTypes` (`src/source/function_test.go`) calls `hot_files` on a three file
+    fixture over REST and over MCP `function_call`: `{"limit":1}` gives one row,
+    `{"limit":true}` reaches the built-in and is refused there, `{"limit":{"n":1}}` is a 400
+    naming key `"limit"`. It fails before the fix.
+  - A gateway built from this change on a spare loopback port, 2026-12-01: MCP
+    `function_call` `hot_files` with `{"limit":5}` returned 4 rows (the repository has 4
+    files) and `{"limit":2}` 2 rows; `run_summary` with `{"limit":5}` succeeded with 0 rows (no
+    runs yet). REST `hot_files` with `{"limit":2}` returned 2 rows, and an object value was a
+    400 naming the key. `initialize` returned the new instructions sentence.

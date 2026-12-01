@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -416,5 +418,84 @@ func TestFunctionResolve(t *testing.T) {
 	// No commit is HEAD: resolved before the cache key, so it is answered from the same entry.
 	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo}); err != nil || !got.GetCached() {
 		t.Fatalf("call with no commit: %v %v", got, err)
+	}
+}
+
+// TestBuiltinArgTypes calls hot_files through REST and MCP with its args given as JSON
+// numbers and booleans, as agents send them: each reaches the built-in as its text
+// (local gateway, 2026-12-01: {"limit":5} was refused before the call ran).
+func TestBuiltinArgTypes(t *testing.T) {
+	w := gittest.Init(t)
+	for _, p := range []string{"a.go", "b.go", "c.go"} {
+		gittest.Commit(t, w, p, "package x\n", "add "+p)
+	}
+	gittest.Git(t, w, "tag", "v1") // the crawl fetches tags too
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: src.FunctionResolve(), Builtins: src.Builtins(), Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = fns.Close(t.Context()) })
+		local, err := fns.Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, fns.Surfaces()
+	})
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	// rest and viaMCP answer the status (200, or 400 for an error) and the answer's text.
+	rest := func(args string) (int, string) {
+		code, b := f.sendAs(t, http.MethodPost, "/v1/functions/hot_files/call", "application/json",
+			[]byte(`{"repository":"`+repo+`","args":`+args+`}`))
+		return code, string(b)
+	}
+	viaMCP := func(args string) (int, string) {
+		var a any
+		if err := json.Unmarshal([]byte(args), &a); err != nil {
+			t.Fatal(err)
+		}
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call",
+			Arguments: map[string]any{"name": "hot_files", "repository": repo, "args": a}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		if res.IsError {
+			return http.StatusBadRequest, text
+		}
+		return http.StatusOK, text
+	}
+	for name, call := range map[string]func(string) (int, string){"REST": rest, "MCP": viaMCP} {
+		// An object is refused before the call, naming the key.
+		if code, text := call(`{"limit":{"n":1}}`); code != http.StatusBadRequest || !strings.Contains(text, `key \"limit\"`) && !strings.Contains(text, `key "limit"`) {
+			t.Errorf("%s limit object: %d %s", name, code, text)
+		}
+		if !duckdb.ArrowBuilt {
+			continue // a built-in runs over Arrow
+		}
+		// A number: one row of the three files.
+		code, text := call(`{"limit":1}`)
+		var got functionv1.CallResponse
+		if code != http.StatusOK || (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(text), &got) != nil ||
+			got.GetError() != nil || got.GetRows().GetRows() != 1 {
+			t.Errorf("%s limit 1: %d %s", name, code, text)
+		}
+		// A boolean reaches the built-in as "true", which limit refuses as not a number.
+		if _, text := call(`{"limit":true}`); !strings.Contains(text, `not \"true\"`) && !strings.Contains(text, `not "true"`) {
+			t.Errorf("%s limit true: %s", name, text)
+		}
 	}
 }

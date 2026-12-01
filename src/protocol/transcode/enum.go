@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -72,9 +73,11 @@ func enumNames(ed protoreflect.EnumDescriptor) string {
 	return strings.Join(names, ", ")
 }
 
-// unmarshal reads JSON into a message as protojson does, after it rewrites each enum it
-// finds by name to the name enumValue resolves. A name no value fits is an error that
-// lists the names, so a caller can fix it in one more call.
+// unmarshal reads JSON into a message as protojson does, after fixFields rewrites what
+// callers write loosely: each enum by name to the name enumValue resolves, and each
+// number or boolean in a map of strings to its text. A name no value fits is an error
+// that lists the names, so a caller can fix it in one more call. Every JSON surface
+// (REST, MCP, JSON-RPC, GraphQL, WebSocket, MQTT) reads its request here.
 func unmarshal(raw []byte, m proto.Message) error {
 	var v any
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -82,7 +85,7 @@ func unmarshal(raw []byte, m proto.Message) error {
 	if err := d.Decode(&v); err != nil {
 		return protojson.Unmarshal(raw, m)
 	}
-	changed, err := fixEnums(m.ProtoReflect().Descriptor(), v)
+	changed, err := fixFields(m.ProtoReflect().Descriptor(), v)
 	if err != nil {
 		return err
 	}
@@ -94,9 +97,10 @@ func unmarshal(raw []byte, m proto.Message) error {
 	return protojson.Unmarshal(raw, m)
 }
 
-// fixEnums rewrites, in place, the enum names in a decoded JSON object of message md.
-// It leaves alone what it does not know, so protojson says what is wrong with it.
-func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
+// fixFields rewrites, in place, a decoded JSON object of message md: the enum names, and
+// the values of a map of strings (see stringMap). It leaves alone what it does not know,
+// so protojson says what is wrong with it.
+func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
 		return false, nil
@@ -107,7 +111,15 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 		if fd == nil {
 			fd = md.Fields().ByName(protoreflect.Name(k))
 		}
-		if fd == nil || fd.IsMap() {
+		if fd == nil {
+			continue
+		}
+		if fd.IsMap() {
+			c, err := stringMap(fd, fv)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || c
 			continue
 		}
 		items := []any{fv}
@@ -131,7 +143,7 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 					changed = true
 				}
 			case fd.Kind() == protoreflect.MessageKind:
-				c, err := fixEnums(fd.Message(), item)
+				c, err := fixFields(fd.Message(), item)
 				if err != nil {
 					return false, err
 				}
@@ -143,4 +155,45 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// stringMap turns each number or boolean value of a map<string, string> field into its
+// text: {"limit": 5} is {"limit": "5"} and {"all": true} is {"all": "true"}, the number
+// as the caller wrote it. Agents send a function's arguments with the JSON types they
+// mean, and protojson refuses all but strings (local gateway, 2026-12-01: function_call
+// with args {"limit":5} was refused). An object, a list or null is an error that names
+// the key. Any other map, and a value that is not an object, is left to protojson.
+func stringMap(fd protoreflect.FieldDescriptor, v any) (bool, error) {
+	obj, ok := v.(map[string]any)
+	if !ok || fd.MapValue().Kind() != protoreflect.StringKind {
+		return false, nil
+	}
+	changed := false
+	for k, item := range obj {
+		switch x := item.(type) {
+		case string:
+		case json.Number:
+			obj[k] = x.String()
+			changed = true
+		case bool:
+			obj[k] = strconv.FormatBool(x)
+			changed = true
+		default:
+			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", fd.Name(), k, jsonKind(item))
+		}
+	}
+	return changed, nil
+}
+
+// jsonKind names the JSON type of a decoded value, for an error.
+func jsonKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case map[string]any:
+		return "an object"
+	case []any:
+		return "a list"
+	}
+	return fmt.Sprintf("%T", v)
 }

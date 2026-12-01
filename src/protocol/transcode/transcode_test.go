@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/inorbithr/ahto/sdk/go"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 )
 
@@ -233,5 +235,49 @@ func TestEnumNames(t *testing.T) {
 	}
 	if _, err := parseScalar(kind, "tags"); err == nil || !strings.Contains(err.Error(), "SEARCH_KIND_PERSON") {
 		t.Errorf("query tags: %v", err)
+	}
+}
+
+// TestStringMapValues checks that a number or boolean in a map<string, string> reaches
+// the request as its text, through the MCP path (FromJSON) and the REST path (Bind), and
+// that an object, a list or null is refused with the key named.
+func TestStringMapValues(t *testing.T) {
+	md := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
+	in := []byte(`{"name":"hot_files","args":{"limit":5,"all":true,"none":false,"ratio":1.50,"big":12345678901234567890,"since":"2026-11-01"}}`)
+	want := map[string]string{"limit": "5", "all": "true", "none": "false", "ratio": "1.50", "big": "12345678901234567890", "since": "2026-11-01"}
+	fromJSON, err := FromJSON(md, in)
+	if err != nil {
+		t.Fatalf("FromJSON: %v", err)
+	}
+	bound, err := Bind(md, Binding{Verb: "POST", Body: "*"}, map[string]string{"name": "hot_files"}, nil, in)
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	for surface, msg := range map[string]protoreflect.ProtoMessage{"FromJSON": fromJSON, "Bind": bound} {
+		var req functionv1.CallRequest
+		raw, err := proto.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(raw, &req); err != nil {
+			t.Fatal(err)
+		}
+		if got := req.GetArgs(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s args = %v, want %v", surface, got, want)
+		}
+	}
+	for _, bad := range []struct{ in, kind string }{
+		{`{"args":{"opts":{"a":1}}}`, "an object"},
+		{`{"args":{"opts":[1,2]}}`, "a list"},
+		{`{"args":{"opts":null}}`, "null"},
+	} {
+		_, err := FromJSON(md, []byte(bad.in))
+		if err == nil || !strings.Contains(err.Error(), `key "opts"`) || !strings.Contains(err.Error(), bad.kind) {
+			t.Errorf("FromJSON %s: %v, want an error naming the key and %s", bad.in, err, bad.kind)
+		}
+		_, err = Bind(md, Binding{Verb: "POST", Body: "*"}, nil, nil, []byte(bad.in))
+		if err == nil || !strings.Contains(err.Error(), `key "opts"`) {
+			t.Errorf("Bind %s: %v, want an error naming the key", bad.in, err)
+		}
 	}
 }

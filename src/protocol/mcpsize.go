@@ -53,7 +53,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`tools take the repository id it answers. The most changed files (in a window: since, until), the files `+
 	`that change with a path, and the commits that added or removed a text are the built-ins hot_files, `+
 	`co_changes and introduced_by, through function_call; a built-in that ranks takes args.limit, the most `+
-	`rows it answers, so set it to the number the question asks for. Any other count, ranking or question across many `+
+	`rows it answers, so set it to the number the question asks for. For agent runs, call run_summary for `+
+	`one line per run and run_changes for what one run changed, rather than SQL over run_events. Any other `+
+	`count, ranking or question across many `+
 	`commits or files is source_run_query (DuckDB SQL, read only) after source_get_schema with table set to `+
 	`each table it needs. One symbol's definition, callers, tests `+
 	`and history is function_call with name explain_symbol; function_list names the other built-ins. Reading `+
