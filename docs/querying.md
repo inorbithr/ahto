@@ -119,7 +119,7 @@ FROM run_changes ORDER BY created_at DESC LIMIT 10
 
 Every text in the run table was cleaned when it was written: secrets and credentials
 masked (`[secret]`), logins dropped from URLs, control characters removed. A query answer
-also hides email addresses. Anyone else, a gateway without a run table and a public
+also hides email addresses (see "Email addresses" below). Anyone else, a gateway without a run table and a public
 gateway are refused with `PERMISSION_DENIED` (HTTP 403). The Arrow query route and the SQL
 of a function never read the run views.
 
@@ -161,3 +161,25 @@ a tree or a history. A crawl brings them up to date after it publishes, and
 
 The parsing tables (symbols, imports, calls and the syntax trees) are in
 [parsing](parsing.md), and the advisory tables in [security](security.md).
+
+## Email addresses
+
+Client SQL (RunQuery, StreamQuery, the Arrow route and a function's SQL) reads views that
+hold no email address. The query sees the hidden form, so no expression can bring an
+address back:
+
+- `author_email`, `committer_email`, `tagger_email` and every other email column read as
+  `hidden:` and 16 hex digits. The same address gives the same value (in any case) for as
+  long as the gateway runs, so `GROUP BY author_email`, `count(DISTINCT author_email)` and
+  joins on it still count people. The value is a keyed hash: it cannot be turned back into
+  the address, and it changes when the gateway restarts.
+- `author_raw`, `committer_raw` and `tagger_raw` are NULL.
+- An address inside free text (a message, a subject, a trailer) reads `[email hidden]`.
+- Ids, hashes and paths are unchanged, so a filter on them is as fast as before.
+
+The CLI (`ahto query`) and the built-in functions read the lake as it is.
+
+Client SQL also cannot reach past the views: it may not read files (`read_parquet`,
+`read_csv`, a quoted path, `glob`), name a schema or catalog other than
+`information_schema` and `pg_catalog`, or run SQL from a string (`query`, `query_table`,
+`json_execute_serialized_sql`). Such a query is refused with `INVALID_ARGUMENT`.

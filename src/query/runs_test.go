@@ -95,7 +95,6 @@ func TestRunViewsDenied(t *testing.T) {
 		"SELECT files FROM run_changes",
 		"SELECT * FROM run_changes()",
 		"WITH x AS (SELECT * FROM runs) SELECT id FROM x",
-		"SELECT * FROM query_table('run_events')",
 		"SELECT * FROM (SELECT 1) a, (SELECT count(*) FROM RUN_CHANGES) b",
 		"SELECT 1 WHERE EXISTS (SELECT 1 FROM run_events)",
 	} {
@@ -109,6 +108,10 @@ func TestRunViewsDenied(t *testing.T) {
 				t.Errorf("%s: SelectEach %s: %v, want ErrDenied", name, sql, err)
 			}
 		}
+	}
+	// query_table would reach a run view by a string; readOnly refuses it first.
+	if _, _, err := e.Select(t.Context(), "SELECT * FROM query_table('run_events')", 10); !errors.Is(err, query.ErrInvalid) {
+		t.Errorf("query_table: %v, want ErrInvalid", err)
 	}
 	if _, _, err := e.Select(refuse, "SELECT * FROM runs", 1); err == nil || !strings.Contains(err.Error(), "not an admin") {
 		t.Errorf("the refusal %v does not say why", err)

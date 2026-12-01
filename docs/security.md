@@ -145,7 +145,9 @@ tools, as they are to any build you run.
 - A remote URL is never written to a log or the lake with its password or token in it, and
   a token reaches `git` only through the environment of that one process
   ([private repositories](private-repositories.md#how-a-token-is-kept-safe)).
-- Email addresses are hidden from the gateway's query answers.
+- Email addresses are hidden from the gateway's query answers. Client SQL reads views
+  in which an email column is a keyed hash and the raw person bytes are NULL, so no
+  expression over a column can bring an address back (docs/querying.md, "Email addresses").
 - The gateway listens only on 127.0.0.1 unless you set `protocol.allow_remote`. Do not set
   it on a network you do not trust; for a gateway other people reach, set `public: true` as
   well ([configuration](configuration.md#public-mode)). Passkeys then work only from the

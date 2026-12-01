@@ -1150,6 +1150,12 @@ func (e *Engine) LockDown(ctx context.Context) error {
 			return fmt.Errorf("query: %s: %w", stmt, err)
 		}
 	}
+	e.clientMu.Lock()
+	defer e.clientMu.Unlock()
+	e.locked = true
+	if e.client != nil {
+		return e.client.LockDown(ctx)
+	}
 	return nil
 }
 

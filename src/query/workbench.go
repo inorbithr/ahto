@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -311,8 +312,7 @@ func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
 	}
 	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
   coalesce(json_array_length(j->'statements'), 0), coalesce(j->>'error_message', ''),
-  coalesce(j->>'position', ''), coalesce(j->>'location', ''),
-  contains(j::VARCHAR, '"RECURSIVE_CTE_NODE"'), contains(j::VARCHAR, '"function_name":"files_at"')
+  coalesce(j->>'position', ''), coalesce(j->>'location', ''), j::VARCHAR
 FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err != nil {
 		return c, err
@@ -327,15 +327,84 @@ FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 		return c, c.err(0, &duckdb.SQLError{Kind: kind, Message: r[3].(string), Position: at, Length: length})
 	case n != 1:
 		return c, invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
-	case r[6].(bool):
-		// DuckDB does not hold a recursive join to memory_limit: files_at's walk took more
-		// than 5 GB in 5 s on a linux v6.0 tree (2026-11-25) and the kernel stopped the
-		// service. A JSON string literal escapes its quotes, so text in sql cannot match.
-		return c, invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
-	case r[7].(bool):
-		return c, invalid("the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit")
+	}
+	var tree any
+	if err := json.Unmarshal([]byte(r[6].(string)), &tree); err != nil {
+		return c, fmt.Errorf("read the parsed query: %w", err)
+	}
+	if err := refused(tree); err != nil {
+		return c, err
 	}
 	return c, nil
+}
+
+// refused walks the parsed query (json_serialize_sql) and refuses what client SQL may
+// not run, wherever it sits: in a subquery, a CTE, a function's argument. A string
+// literal is a value in the tree, never a node, so text in the SQL cannot match; but SQL
+// inside a string that query() or query_table() would run is never seen here, so those
+// functions are refused by name (security pass of 2026-12-01).
+func refused(n any) error {
+	switch n := n.(type) {
+	case []any:
+		for _, v := range n {
+			if err := refused(v); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		switch n["type"] {
+		case "RECURSIVE_CTE_NODE":
+			// DuckDB does not hold a recursive join to memory_limit: files_at's walk took
+			// more than 5 GB in 5 s on a linux v6.0 tree (2026-11-25) and the kernel
+			// stopped the service.
+			return invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
+		case "BASE_TABLE":
+			if err := refusedTable(n); err != nil {
+				return err
+			}
+		}
+		if name, ok := n["function_name"].(string); ok && n["class"] == "FUNCTION" {
+			if err := refusedFunction(strings.ToLower(name)); err != nil {
+				return err
+			}
+		}
+		for _, v := range n {
+			if err := refused(v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refusedFunction refuses the functions that run SQL from a string (past this check),
+// read files (past the masked views), or walk a tree without a memory bound.
+func refusedFunction(name string) error {
+	switch {
+	case name == "files_at":
+		return invalid("the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit")
+	case name == "query", name == "query_table", name == "json_execute_serialized_sql":
+		return invalid("the query calls %s: client SQL does not run SQL from a string", name)
+	case strings.HasPrefix(name, "read_"), strings.HasPrefix(name, "parquet_"), strings.HasPrefix(name, "iceberg_"),
+		name == "glob", name == "sniff_csv", name == "delta_scan":
+		return invalid("the query calls %s: client SQL reads the views, not files", name)
+	}
+	return nil
+}
+
+// refusedTable refuses a table named by a schema or catalog (other than the system
+// ones) or by a file path: the views are the only tables client SQL reads.
+func refusedTable(n map[string]any) error {
+	schema, _ := n["schema_name"].(string)
+	catalog, _ := n["catalog_name"].(string)
+	table, _ := n["table_name"].(string)
+	switch {
+	case catalog != "" || schema != "" && schema != "information_schema" && schema != "pg_catalog":
+		return invalid("the query names a schema or catalog: client SQL reads the views by their own names")
+	case strings.ContainsAny(table, `/\.*`):
+		return invalid("the query reads a file: client SQL reads the views, not files")
+	}
+	return nil
 }
 
 // body is the client's SQL without its leading space and trailing semicolons.
@@ -492,6 +561,9 @@ func masked(c, typ string) string {
 // rows rows; truncated is whether it has more. The caller bounds ctx (SelectArgs). A
 // failure of sql itself is a *QueryError.
 func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, truncated bool, err error) {
+	if e, err = e.clientEngine(ctx); err != nil {
+		return Result{}, false, err
+	}
 	q, c, at, err := e.limited(ctx, sql, rows+1)
 	if err != nil {
 		return Result{}, false, err
@@ -510,6 +582,9 @@ func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, 
 // DuckDB has read the last; truncated is whether sql has more. An error from head or fn
 // stops the query and is returned as it is; a failure of sql itself is a *QueryError.
 func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func(cols []string) error, fn func(row []any) error) (truncated bool, err error) {
+	if e, err = e.clientEngine(ctx); err != nil {
+		return false, err
+	}
 	q, c, at, err := e.limited(ctx, sql, rows+1)
 	if err != nil {
 		return false, err
@@ -547,6 +622,10 @@ var errEnough = errors.New("enough rows")
 // SelectArrow is the first rows rows of sql, as Select checks it, as Arrow record
 // batches; the caller releases the reader.
 func (e *Engine) SelectArrow(ctx context.Context, sql string, rows int) (array.RecordReader, error) {
+	e, err := e.clientEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
 	q, c, at, err := e.limited(ctx, sql, rows)
 	if err != nil {
 		return nil, err

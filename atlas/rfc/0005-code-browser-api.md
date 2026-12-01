@@ -1327,7 +1327,8 @@ Not done, on purpose:
   comparisons that test it one character at a time.
 - A hard guarantee needs the views themselves to hold no address. That would also change
   GetCommit, Blame and Owners, which still return author emails. It is the owner's
-  decision.
+  decision. (Built for client SQL on 2026-12-01: "Email addresses hidden in the views"
+  below. GetCommit, Blame and Owners are unchanged.)
 - The UI keeps its own mask until it chooses to drop it.
 - `DescribeLake` (a sentence per table and column), asked by the UI session, is not built.
 
@@ -2375,3 +2376,72 @@ Arrow answers behind the code city get fast too.
   golang/go has about a twentieth of linux's commits, so the cold authors gain is small
   here. The walk that no longer runs per request is what cost 3.2 s on linux. The linux
   numbers after the deploy are added below once it runs.
+
+## Email addresses hidden in the views, and client SQL kept to the views (built 2026-12-01)
+
+Asked (owner, 2026-12-01): fix what a security pass of the gateway found that day. This
+section covers the two findings about client SQL; the others are in their own documents.
+
+Found (code read on 2026-12-01, main at 78cf44a):
+
+- **Client SQL could reach past the views.** `readOnly` refused more than one statement,
+  `WITH RECURSIVE` and `files_at`, each by a text search of the parsed tree. It did not
+  refuse `read_parquet('<lake>/commits/...')`, `read_csv`, a quoted path in `FROM`, `glob`,
+  `main.commits`, or `query('...')` and `query_table('...')`, which run SQL from a string
+  that this check never sees. On a gateway that was not locked down (no `allowed_directories`)
+  such a query read any file the process could. Locked down, it still read the lake's raw
+  Parquet files, which hold the addresses.
+- **The email mask read only the answer.** `limited` masked each output column by its
+  type, so an expression that changed an address before it left still carried it out:
+  `replace(author_email, '@', ' at ')`, `to_base64(author_email::BLOB)`, `reverse(...)`.
+  This was already listed under "Not done, on purpose" above.
+
+Decided:
+
+- **Walk the parsed tree, not its text.** `readOnly` now unmarshals `json_serialize_sql`
+  and walks every node (`refused`, `src/query/workbench.go`): a recursive CTE, a function
+  that reads files (`read_*`, `parquet_*`, `iceberg_*`, `glob`, `sniff_csv`, `delta_scan`)
+  or runs SQL from a string (`query`, `query_table`, `json_execute_serialized_sql`), and a
+  table named by a path or by a schema or catalog other than `information_schema` and
+  `pg_catalog`. A string literal is a value in the tree, never a node, so text in a query
+  cannot trip the check or slip past it.
+- **Hide the addresses in the views, on an engine of its own.** A replacement scan has no
+  context, so one DuckDB database cannot answer raw views to the built-ins and masked ones
+  to a client. Rewriting the client's SQL would miss the macros (`files_at`, `head_files`),
+  whose bodies name the views. So client SQL (`Select`, `SelectEach`, `SelectArrow`) runs
+  on a second engine, opened on first use over the same manifest (`clientEngine`,
+  `src/query/client.go`), whose views are `SELECT * REPLACE (...)` over the same ones:
+  - an email column (VARCHAR, name holds "email") is `'hidden:' || left(sha256(salt ||
+    lower(trim(c))), 16)`. The salt is random per process. Equal addresses stay equal, so
+    `GROUP BY` and joins work; a guess cannot be checked against it from outside the
+    process;
+  - `author_raw`, `committer_raw`, `tagger_raw` are NULL;
+  - free text (`textColumns`: messages, subjects, names, URLs, errors) goes through
+    `masked`, as the output did;
+  - every other text column (`plainColumns`: ids, oids, paths, kinds) is unchanged, so a
+    filter on it still reaches the Parquet scan;
+  - a run view or a derived table (`fn_`) has its columns masked by type, since only its
+    file knows them.
+  The output mask in `limited` stays as a second layer.
+- **Memory.** The client engine takes half of `limits.query_memory` (`halfMemory`), so the
+  two together hold at most 1.5 times the setting, not twice. `LockDown` locks the client
+  engine too, now or when it opens.
+- **Why not the built-ins too.** GetCommit, Blame, Owners and the CLI keep the raw engine;
+  public mode already drops addresses there (study 0007).
+
+Built and tested (2026-12-01):
+
+- `TestSelectReadOnly` refuses `query()`, `QUERY_TABLE`, `main.query`,
+  `json_execute_serialized_sql`, `read_parquet`, `read_csv`, `parquet_metadata`, `glob`, a
+  quoted path, `main.commits` and `memory.main.commits`; it checks that `replace`,
+  `to_base64`, `string_split`, `reverse`, `ord` and `hex(author_raw)` answer no address,
+  that `count(DISTINCT author_email)` is unchanged by `lower`, and that `author_raw` is NULL.
+- `TestClientColumns` fails when a lake text or BLOB column is in none (or more than one)
+  of `textColumns`, `personRaw` and `plainColumns`, so a new column is classified when it
+  is added. `TestHalfMemory` covers `50%`, `4GB`, `3 GiB`.
+- `TestRunViews` and `TestWorkbenchMatchGit` (REST) pass with the hashed form.
+- `go test -tags=duckdb_arrow ./src/query/... ./src/source/... ./cli/...`: ok.
+
+Changed for callers: an email column reads `hidden:<16 hex>` instead of `[email hidden]`,
+and the value changes when the gateway restarts.
+

@@ -369,7 +369,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			}
 			// No email address leaves the server, by column, alias or SELECT *.
 			resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT author_email AS a, list(committer_email) OVER () AS l, author_raw, * FROM commits"})
-			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !bytes.Contains(body, []byte("[email hidden]")) {
+			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !bytes.Contains(body, []byte(`"hidden:`)) {
 				t.Errorf("RunQuery emails: %d %s", resp.StatusCode, body)
 			}
 			for _, req := range []*sourcev1.RunQueryRequest{

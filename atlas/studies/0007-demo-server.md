@@ -220,6 +220,11 @@ the gateway now drops every email address before it answers:
 `TestPublicHidesEmails` (`src/source/privacy_test.go`) asks all seven routes in and out of
 public mode and fails on any address. File contents are not masked: the source is public.
 
+Since 2026-12-01 client SQL reads views without addresses, in every mode: an email column
+is a keyed hash (`hidden:` and 16 hex digits), the raw person bytes are NULL. Before, the
+mask read only the answer, so `replace(author_email, '@', ' at ')` still showed an address.
+RFC 0005, "Email addresses hidden in the views".
+
 ## Domain and HTTPS (2026-11-25)
 
 The demo got a domain behind a CDN proxy. Over plain HTTP it answered 200, but

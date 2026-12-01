@@ -65,6 +65,16 @@ type Engine struct {
 	gitOnce sync.Once
 	git     *git.Runner
 	gitErr  error
+
+	// raw is open's raw.
+	raw bool
+	// parent is the engine this one serves client SQL for (client.go); nil on the others.
+	parent *Engine
+	// client is the engine client SQL runs on, opened on first use; locked is whether
+	// LockDown ran, so a client opened later is locked down too.
+	clientMu sync.Mutex
+	client   *Engine
+	locked   bool
 }
 
 // latest are the tables that keep the history of a row: their view has the latest row
@@ -177,12 +187,17 @@ var functions = []duckdb.Function{
 // DuckDB's own default is .tmp in the working directory, which a service may not write
 // (systemd ProtectSystem=strict runs ahto serve in a read-only /).
 func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, error) {
+	return build(ctx, l, l.Current(), raw, spill, nil)
+}
+
+// build is open over manifest m. With parent, it is parent's engine for client SQL
+// (client.go): its views hide email addresses and it takes half of parent's memory.
+func build(ctx context.Context, l *lake.Lake, m lake.Manifest, raw bool, spill string, parent *Engine) (*Engine, error) {
 	defer perf.Span(ctx, "engine.open")()
 	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
 		return nil, err
 	}
-	m := l.Current()
 	var removed []string
 	for id, st := range m.Repos {
 		if st.Removed && !raw {
@@ -213,6 +228,13 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	for _, v := range runs.Views {
 		views[v.Name] = "SELECT * FROM " + v.Name + "()"
 	}
+	memory := l.Settings().Limits.QueryMemory
+	if parent != nil {
+		if err := clientViews(ctx, parent, views); err != nil {
+			return nil, err
+		}
+		memory = halfMemory(memory)
+	}
 	own := ""
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
@@ -223,7 +245,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
-	s.MemoryLimit = l.Settings().Limits.QueryMemory
+	s.MemoryLimit = memory
 	endDB := perf.Span(ctx, "engine.duckdb")
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
 		Functions: slices.Concat(functions, runFunctions()),
@@ -241,7 +263,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, m: m, dir: dir, spill: own, l: l}
+	e := &Engine{db: db, m: m, dir: dir, spill: own, l: l, raw: raw, parent: parent}
 	e.derived = ReadModelsCurrent(e.m)
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
@@ -319,9 +341,16 @@ func readParquet(dir string, files []string, place bool) string {
 	return fmt.Sprintf("read_parquet([%s], union_by_name = true%s)", strings.Join(paths, ", "), opts)
 }
 
-// Close closes the database.
+// Close closes the database, and the client's when it was opened.
 func (e *Engine) Close() error {
-	err := e.db.Close()
+	e.clientMu.Lock()
+	var err error
+	if e.client != nil {
+		err = e.client.Close()
+		e.client = nil
+	}
+	e.clientMu.Unlock()
+	err = errors.Join(err, e.db.Close())
 	if e.spill != "" {
 		err = errors.Join(err, os.RemoveAll(e.spill))
 	}

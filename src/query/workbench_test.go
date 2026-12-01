@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,21 @@ func TestSelectReadOnly(t *testing.T) {
 		"SELECT * FROM (WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w) SELECT x FROM w) LIMIT 1",
 		"SELECT * FROM files_at((SELECT tree_oid FROM commits LIMIT 1))",
 		"SELECT count(*) FROM commits WHERE EXISTS (SELECT 1 FROM FILES_AT(tree_oid))",
+		// SQL in a string, files and qualified names get past the checks and the masks
+		// (security pass of 2026-12-01).
+		"SELECT * FROM query('WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w) SELECT x FROM w')",
+		"SELECT * FROM query('SELECT * FROM files_at((SELECT tree_oid FROM commits LIMIT 1))')",
+		"SELECT * FROM QUERY_TABLE('commits')",
+		"SELECT * FROM main.query('SELECT 1')",
+		"SELECT json_execute_serialized_sql(json_serialize_sql('SELECT 1'))",
+		"SELECT * FROM read_parquet('x/*.parquet')",
+		"SELECT count(*) FROM commits WHERE commit_oid IN (SELECT commit_oid FROM read_csv('x.csv'))",
+		"SELECT * FROM parquet_metadata('x.parquet')",
+		"SELECT * FROM glob('*')",
+		"SELECT * FROM '/tmp/x.parquet'",
+		`SELECT * FROM "commits/x.parquet"`,
+		"SELECT * FROM main.commits",
+		"SELECT * FROM memory.main.commits",
 	} {
 		_, _, err := e.Select(t.Context(), sql, 10)
 		if !errors.Is(err, ErrInvalid) {
@@ -138,8 +154,29 @@ func TestSelectReadOnly(t *testing.T) {
 		}
 	}
 	res, _, err := e.Select(t.Context(), "SELECT author_email, length(author_name) AS n FROM commits", 1)
-	if err != nil || res.Rows[0][0] != HiddenEmail || res.Rows[0][1] != int64(len("ahto test")) || res.Columns[0] != "author_email" {
+	if h, _ := res.Rows[0][0].(string); err != nil || !regexp.MustCompile(`^hidden:[0-9a-f]{16}$`).MatchString(h) ||
+		res.Rows[0][1] != int64(len("ahto test")) || res.Columns[0] != "author_email" {
 		t.Errorf("a hidden address: %v %v %v", res.Columns, res.Rows, err)
+	}
+	// An expression over an address carries none out: the view hides it before the query.
+	for _, sql := range []string{
+		"SELECT replace(author_email, '@', ' at ') AS a, to_base64(committer_email::BLOB) AS b FROM commits",
+		"SELECT string_split(author_email, '@') AS a, reverse(author_email) AS b, ord(author_email[1]) AS c FROM commits",
+		"SELECT hex(author_raw) AS a, octet_length(committer_raw) AS b FROM commits",
+		"SELECT replace(message, '@', '#') AS a FROM commits",
+	} {
+		res, _, err := e.Select(t.Context(), sql, 10)
+		if err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		if s := fmt.Sprint(res.Rows); strings.Contains(s, "example") || strings.Contains(s, " at ") {
+			t.Errorf("%q answers an address: %s", sql, s)
+		}
+	}
+	// The hash is the same for the same address, so a GROUP BY or a join still counts.
+	if res, _, err := e.Select(t.Context(), "SELECT count(DISTINCT author_email) = count(DISTINCT lower(author_email)), count(*) FILTER (WHERE author_email = committer_email) > 0, count(author_raw) FROM commits", 1); err != nil ||
+		res.Rows[0][0] != true || res.Rows[0][2] != int64(0) {
+		t.Errorf("hashed addresses: %v %v", res.Rows, err)
 	}
 	r, err := e.SelectArrow(t.Context(), "SELECT author_email FROM commits", 1)
 	if !duckdb.ArrowBuilt {
