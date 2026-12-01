@@ -389,7 +389,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return status.Errorf(codes.FailedPrecondition, "this peer has no agent %q", run.GetName())
 	}
 	ca, ok := a.(*claudeAgent)
-	if !ok {
+	if !ok || ca.name != Claude {
 		return status.Errorf(codes.FailedPrecondition, "agent %s does not run in a sandbox; claude does", a.Info().Name)
 	}
 	if !ca.on {

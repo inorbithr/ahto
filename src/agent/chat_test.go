@@ -72,6 +72,13 @@ func (f *fakeChat) start(t *testing.T) string {
 // calcServer is an MCP server over streamable HTTP with one tool, add.
 func calcServer(t *testing.T) string {
 	t.Helper()
+	srv := httptest.NewServer(calcHandler())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// calcHandler is calcServer's handler.
+func calcHandler() http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "calc", Version: "1"}, nil)
 	type args struct {
 		A int `json:"a"`
@@ -84,9 +91,7 @@ func calcServer(t *testing.T) string {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprint(in.A + in.B)}}}, nil, nil
 		})
-	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
-	t.Cleanup(srv.Close)
-	return srv.URL
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
 }
 
 func chatCfg(base string) Config {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,15 +20,30 @@ import (
 
 // Names of the built-in agents, in the order they are listed.
 const (
-	Claude  = "claude"
-	Codex   = "codex"
-	Grok    = "grok"
-	Mistral = "mistral"
-	Ollama  = "ollama"
+	Claude   = "claude"
+	Codex    = "codex"
+	Grok     = "grok"
+	Mistral  = "mistral"
+	Ollama   = "ollama"
+	DeepSeek = "deepseek"
 )
 
 // Names lists the built-in agents in order.
-var Names = []string{Claude, Codex, Grok, Mistral, Ollama}
+var Names = []string{Claude, Codex, Grok, Mistral, Ollama, DeepSeek}
+
+// Protocols an API agent speaks (every agent but claude and codex).
+const (
+	// ProtocolAnthropic is the Anthropic Messages API, run through the claude CLI in API
+	// key mode: base_url is the credential proxy's upstream. Preferred where a provider
+	// offers it.
+	ProtocolAnthropic = "anthropic"
+	// ProtocolOpenAI is an OpenAI-style /chat/completions API, run by the chat driver.
+	ProtocolOpenAI = "openai"
+)
+
+// reserved are the names a custom agent cannot take: the built-ins, and "default",
+// which a run uses for the default agent.
+var reserved = append([]string{"default"}, Names...)
 
 // Settings are the agents section of the config.
 type Settings struct {
@@ -45,6 +61,12 @@ type Settings struct {
 	Mistral Config `yaml:"mistral"`
 	// Ollama talks to an Ollama server's OpenAI-style API.
 	Ollama Config `yaml:"ollama"`
+	// DeepSeek talks to the DeepSeek API, through its Anthropic-compatible endpoint by
+	// default.
+	DeepSeek Config `yaml:"deepseek"`
+	// Custom are API agents a person adds, by name: an Anthropic-compatible or an
+	// OpenAI-style endpoint. A key may come from AHTO_AGENTS_<NAME>_API_KEY.
+	Custom map[string]Config `yaml:"custom"`
 	// MCP are the MCP servers every agent gets as tools.
 	MCP MCP `yaml:"mcp"`
 	// Dispatch runs agents on other peers of the network, and takes runs from them, in a
@@ -118,7 +140,10 @@ type Config struct {
 	Model string `yaml:"model"`
 	// Binary is the CLI to run (claude and codex). Default: the name, from PATH.
 	Binary string `yaml:"binary"`
-	// BaseURL is the chat API (grok, mistral, ollama).
+	// Protocol is anthropic or openai, for an API agent: the API base_url speaks.
+	Protocol string `yaml:"protocol"`
+	// BaseURL is the API of an API agent. On claude and codex in api_key mode it is the
+	// upstream the credential proxy forwards to; empty is the vendor's API.
 	BaseURL string `yaml:"base_url"`
 	// APIKey is the key for auth api_key; AHTO_AGENTS_<NAME>_API_KEY.
 	APIKey string `yaml:"api_key"`
@@ -143,6 +168,25 @@ type MCPServer struct {
 	URL string `yaml:"url"`
 	// Env are extra variables for a command.
 	Env map[string]string `yaml:"env"`
+	// Headers are sent with every request to a URL server, such as Authorization. Their
+	// values are secrets.
+	Headers map[string]string `yaml:"headers"`
+	// Enabled set to false leaves the server out. Default true.
+	Enabled *bool `yaml:"enabled"`
+}
+
+// on says whether the server is given to the agents.
+func (m MCPServer) on() bool { return m.Enabled == nil || *m.Enabled }
+
+// activeMCP are the servers that are on.
+func activeMCP(servers map[string]MCPServer) map[string]MCPServer {
+	out := make(map[string]MCPServer, len(servers))
+	for n, m := range servers {
+		if m.on() {
+			out[n] = m
+		}
+	}
+	return out
 }
 
 // DefaultTimeout bounds one run when no timeout is set.
@@ -155,6 +199,10 @@ var defaults = map[string]Config{
 	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: "https://api.x.ai/v1"},
 	Mistral: {Auth: AuthAPIKey, Model: "devstral-medium-latest", BaseURL: "https://api.mistral.ai/v1"},
 	Ollama:  {Auth: AuthNone, Model: "qwen2.5-coder:7b", BaseURL: "http://127.0.0.1:11434/v1"},
+	// DeepSeek: its Anthropic-compatible endpoint takes tool use (RFC 0016), so it runs
+	// through the claude CLI. On by default: a key in AHTO_AGENTS_DEEPSEEK_API_KEY is all
+	// it needs.
+	DeepSeek: {Enabled: true, Auth: AuthAPIKey, Protocol: ProtocolAnthropic, Model: "deepseek-flash", BaseURL: "https://api.deepseek.com/anthropic"},
 }
 
 // SetDefaults fills what is not set. config.Load runs it before the config files are
@@ -176,6 +224,9 @@ func (s *Settings) SetDefaults() {
 		}
 		if c.BaseURL == "" {
 			c.BaseURL = d.BaseURL
+		}
+		if c.Protocol == "" && !cliAgent(n) {
+			c.Protocol = cmp.Or(d.Protocol, ProtocolOpenAI)
 		}
 		if c.Sandbox == "" {
 			c.Sandbox = d.Sandbox
@@ -199,18 +250,54 @@ func (s *Settings) Get(name string) *Config {
 		return &s.Mistral
 	case Ollama:
 		return &s.Ollama
+	case DeepSeek:
+		return &s.DeepSeek
 	}
 	return nil
 }
 
 func cliAgent(name string) bool { return name == Claude || name == Codex }
 
+// customConfig is a custom entry with what is not set filled in: auth api_key, protocol
+// openai and the default timeout. key, when not empty, is the key from the environment
+// (AHTO_AGENTS_<NAME>_API_KEY); it wins over the file, as a variable does everywhere.
+func customConfig(c Config, key string) Config {
+	c.Auth = cmp.Or(c.Auth, AuthAPIKey)
+	c.Protocol = cmp.Or(c.Protocol, ProtocolOpenAI)
+	if c.Timeout == 0 {
+		c.Timeout = DefaultTimeout
+	}
+	if key != "" && c.Auth == AuthAPIKey {
+		c.APIKey = key
+	}
+	return c
+}
+
+// settingKey is where an agent's settings live under agents: its name, or custom.<name>.
+func settingKey(name, kind string) string {
+	if kind == KindCustom {
+		return "custom." + name
+	}
+	return name
+}
+
+// envName is name as an environment variable segment: upper case, "-" and "." as "_".
+func envName(name string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(name))
+}
+
+// CustomKeyEnv is the variable a custom agent's key may come from:
+// AHTO_AGENTS_<NAME>_API_KEY, the name in capitals with dashes as underscores.
+func CustomKeyEnv(name string) string {
+	return "AHTO_AGENTS_" + envName(name) + "_API_KEY"
+}
+
 // Validate refuses settings that cannot work or a key that does nothing for an agent.
 func (s *Settings) Validate() error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf("agents."+format, a...)) }
-	if !slices.Contains(Names, s.Default) {
-		bad("default: %q is not one of %v", s.Default, Names)
+	if !slices.Contains(Names, s.Default) && !s.isCustom(s.Default) {
+		bad("default: %q is not one of %v or a custom agent", s.Default, Names)
 	}
 	for _, n := range Names {
 		c := s.Get(n)
@@ -231,8 +318,15 @@ func (s *Settings) Validate() error {
 			bad("%s.timeout: %s is negative", n, c.Timeout)
 		}
 		if cliAgent(n) {
+			if c.Protocol != "" {
+				bad("%s.protocol: a CLI agent speaks its own", n)
+			}
 			if c.BaseURL != "" {
-				bad("%s.base_url: a CLI agent has no base URL", n)
+				if c.Auth != AuthAPIKey {
+					bad("%s.base_url: for auth api_key only; a subscription reaches the vendor's API", n)
+				} else if !httpsURL(c.BaseURL) {
+					bad("%s.base_url: %q is not an https URL", n, c.BaseURL)
+				}
 			}
 			if c.Sandbox != SandboxReadOnly && c.Sandbox != SandboxWorkspaceWrite {
 				bad("%s.sandbox: %q, want read_only or workspace_write", n, c.Sandbox)
@@ -242,18 +336,27 @@ func (s *Settings) Validate() error {
 			}
 			continue
 		}
-		if c.Binary != "" {
-			bad("%s.binary: a chat agent runs no CLI", n)
+		errs = append(errs, apiAgent(n, *c)...)
+	}
+	for _, n := range slices.Sorted(maps.Keys(s.Custom)) {
+		key := "custom." + n
+		if !sandbox.ValidID(n) {
+			bad("%s: a name is 1 to 60 letters, digits and dashes", key)
 		}
-		if c.Sandbox != "" {
-			bad("%s.sandbox: a chat agent runs no commands", n)
+		if slices.Contains(reserved, n) {
+			bad("%s: %q is a built-in name", key, n)
 		}
-		if u, err := url.Parse(c.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			bad("%s.base_url: %q is not an http(s) URL", n, c.BaseURL)
+		c := customConfig(s.Custom[n], "")
+		if c.Auth != AuthAPIKey && c.Auth != AuthNone {
+			bad("%s.auth: %q, want api_key or none", key, c.Auth)
 		}
-		if c.Model == "" {
-			bad("%s.model: a chat agent needs a model", n)
+		if c.APIKey != "" && c.Auth != AuthAPIKey {
+			bad("%s.api_key: set, but auth is %s", key, c.Auth)
 		}
+		if c.Timeout < 0 {
+			bad("%s.timeout: %s is negative", key, c.Timeout)
+		}
+		errs = append(errs, apiAgent(key, c)...)
 	}
 	errs = append(errs, s.Dispatch.validate()...)
 	for name, m := range s.MCP.Servers {
@@ -265,8 +368,61 @@ func (s *Settings) Validate() error {
 				bad("mcp.servers.%s.url: %q is not an http(s) URL", name, m.URL)
 			}
 		}
+		if len(m.Headers) > 0 && m.URL == "" {
+			bad("mcp.servers.%s.headers: for a url server only; a command gets env", name)
+		}
+		for h := range m.Headers {
+			if h == "" || strings.ContainsAny(h, " :\t\r\n") {
+				bad("mcp.servers.%s.headers: %q is not a header name", name, h)
+			}
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// apiAgent checks the keys of an agent that talks to an API, built-in or custom: key is
+// its path under agents. The anthropic protocol runs the claude CLI behind the
+// credential proxy, so it needs a key and an https URL.
+func apiAgent(key string, c Config) []error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf("agents."+key+"."+format, a...)) }
+	if c.Binary != "" {
+		bad("binary: an API agent runs no CLI of its own")
+	}
+	if c.Sandbox != "" {
+		bad("sandbox: an API agent runs no commands")
+	}
+	switch c.Protocol {
+	case ProtocolOpenAI:
+		if u, err := url.Parse(c.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			bad("base_url: %q is not an http(s) URL", c.BaseURL)
+		}
+	case ProtocolAnthropic:
+		if c.Auth != AuthAPIKey {
+			bad("auth: the anthropic protocol runs behind the credential proxy, which needs api_key")
+		}
+		if !httpsURL(c.BaseURL) {
+			bad("base_url: %q is not an https URL; the anthropic protocol needs one", c.BaseURL)
+		}
+	default:
+		bad("protocol: %q, want anthropic or openai", c.Protocol)
+	}
+	if c.Model == "" {
+		bad("model: an API agent needs a model")
+	}
+	return errs
+}
+
+// httpsURL says whether raw is an https URL with a host.
+func httpsURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
+
+// isCustom says whether name is a custom agent.
+func (s *Settings) isCustom(name string) bool {
+	_, ok := s.Custom[name]
+	return ok
 }
 
 // SetLive sets one of LiveKeys from its traced value (a string or a bool, as YAML
