@@ -27,9 +27,17 @@ func (s *Server) ListFolders(_ context.Context, req *sourcev1.ListFoldersRequest
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "no home folder: %v", err)
 	}
+	roots := s.sync.LocalRoots()
 	dir := home
+	// With roots set, the picker opens inside the first allowed root instead of home, so a
+	// browse cannot start outside the boundary; an explicit path is still checked below.
+	if len(roots) > 0 {
+		if r, rerr := config.LocalFolder(roots[0], nil); rerr == nil {
+			dir = r
+		}
+	}
 	if p := strings.TrimSpace(req.GetPath()); p != "" && p != "~" {
-		if dir, err = config.LocalFolder(p); err != nil {
+		if dir, err = config.LocalFolder(p, roots); err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
