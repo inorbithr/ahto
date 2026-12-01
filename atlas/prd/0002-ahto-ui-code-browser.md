@@ -3877,6 +3877,47 @@ design went through three rounds as a mockup before it was approved. The feedbac
 **Duplicates found, not changed here:** none new; the board reuses `keepOpen`, the `parts.tsx` pieces and
 `ApiError` rather than adding its own.
 
+### Chunk 82: the dev server carries the gateway's write token (2026-12-01)
+
+**Asked:** the gateway's write gate (atlas/studies/0036) makes a loopback gateway with identity off refuse a
+write without its write token in the `Ahto-Write` header (403 PermissionDenied). Reads are unaffected.
+`mise run dev:all` exports the token as `$AHTO_WRITE_TOKEN`. The UI's writes from the dev server had to keep
+working. The suggestion was to read the token into the app at build time, the way the gateway address is read.
+
+**Found:**
+- A value the app reads at build time ships in the bundle (ADR 0005, rule 1). A `vite build` run with
+  `$AHTO_WRITE_TOKEN` set would put the token into `dist`, and so onto the demo.
+- The dev server already sits between the page and the gateway: it forwards `/api` and `/api/ws`. It can add
+  the header there, in Node, where the page never sees it.
+- Adding it to every forwarded call would let any other site write through the dev server: a page on another
+  site can send a simple POST to `127.0.0.1:8081`. Browsers send `Origin` on every POST, PUT and DELETE and on
+  every WebSocket upgrade, so the dev server can tell its own page's calls from another site's. Vite 8's
+  allowed hosts already refuse a DNS-rebinding page.
+
+**Decided:** the dev server's proxy adds `Ahto-Write` only when `$AHTO_WRITE_TOKEN` is set and the call's
+`Origin` is the dev server's own (`http://127.0.0.1:<port>` or `http://localhost:<port>`), on HTTP calls and on
+the WebSocket upgrade. `src/api.ts` is unchanged, so no build carries the token.
+
+**Built:** `ui/app/vite.config.ts`, `configure` on the `/api` proxy (`proxyReq` and `proxyReqWs`).
+
+**Proven** (2026-12-01, a scratch dev server on :8295 with `AHTO_WRITE_TOKEN=testtok123`, in front of a stand-in
+gateway on :8296 that echoes the header it gets):
+
+| Call | Header the gateway got |
+|---|---|
+| POST, `Origin: http://127.0.0.1:8295` or `http://localhost:8295` | the token |
+| POST, `Origin: https://evil.example`, `http://127.0.0.1:8296`, or no `Origin` | none |
+| POST, `Host: evil.example:8295` (DNS rebinding) | none: Vite answers 403 |
+| WebSocket upgrade, own `Origin` / another site's | the token / none |
+| Headless Chrome on the dev server's own page: `fetch` POST, PUT, DELETE / GET | the token / none |
+| `src/api.ts` as served to the page | does not contain the token |
+
+`tsc --noEmit` is clean (the config is in the tsconfig).
+
+**Left to the gateway side:** the UI that the gateway serves itself (`src/webui`) goes through no dev server.
+On a loopback gateway with identity off, its writes need the gateway to accept them another way. That is the
+write gate's change to make.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4531,3 +4572,4 @@ move into Settings.
     - the page, its main bundle and the 13 files it loads hold no repository link and no `pages.dev` host; the only address is the docs' `git@github.com` example, and the only IP-like text is 127.0.0.1, the 203.0.113 documentation range and SVG path numbers;
     - About and Settings show no update button and send no `base/update` request.
     - The demo lake indexes `github.com/inorbithr/ahto` as one of its seven repositories, so a sync notice can name it. The repository is public, so this is expected.
+- 2026-12-01: chunk 82: the dev server adds the gateway's write token to its own page's calls (see chunk 82).
