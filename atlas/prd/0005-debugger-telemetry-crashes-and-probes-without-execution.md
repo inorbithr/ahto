@@ -291,3 +291,19 @@ Chunk 1 is done when all of these hold:
   - **Verified (2026-12-01):** vite on the change, against a local gateway holding test traces and crashes.
     - Headless Chrome in light, dark and 390 px, on the error trace's `source.Resolve` span, every span of the `/v1/source/file` trace, and a crash: no console errors and no sideways scroll. The page text holds no `/home/`, `/Users/`, `/root/` or `file://`, though the raw trace answer has a `/home/` path. `code.file.path` reads `src/source/service.go` on one line.
     - `npx tsc -b` clean; `node --test test/*.test.ts` 441 pass, 0 fail, 1 skipped.
+  - **Deployed (2026-12-01, about 03:20Z):** main d56e0f5 on the demo, version `v0.1.3-81-gd56e0f5`, `public` true. The page, `/api/v1/base/info` and the main bundle with the 16 files it loads hold no repository link, no `0x19` and no `pages.dev` host; the only email is `git@github.com` (docs example). About and Settings have no update button and send no `base/update` request. `#/debugger` and its traces, crashes and runs addresses show the public intro page, with no console errors and no sideways scroll.
+- 2026-12-01: the agent run page reads like the canvas Run frame.
+  - **Asked:** the agent run page should look like the Debugger canvas's Run frame, as the overview, trace and crash pages now do.
+  - **Found (the running UI against the canvas Run frame, 2026-12-01):**
+    - The run page was one column: the run's facts, then a list of events with their whole text.
+    - The canvas has three panes: on the left the other runs, the run's facts and where its time went; in the middle a table of events (number, time into the run, type, what happened) with the picked row marked; on the right an inspector for the picked event.
+    - The gateway numbers a run's events, and a number can be missing (the test run below has no #9). The old page did not say so.
+  - **Decided:**
+    - Reuse the trace page's parts: `LeftPanel`, `RightPanel`, `InspectorHead sentence`, `Facts keys`, `Sec sentence`, and `useHashQuery` for `?event=` (the picked event lives in the address, so a link opens it; `?event=none` closes the inspector).
+    - Pick the last failed tool result by default, else the last event, because that is what a person opens a failed run for.
+    - Mark the picked row with the theme's `warning` colour (a tint and a 3 px bar), which reads in light and dark.
+    - Show a peer id cut to its last 8 characters with a Copy button; the full id is in its title.
+  - **Built:** in `views/debugger.tsx`, `RunSide` (other runs, `RunFacts`, `RunTime`), `useRunEvents` (reads on from the last number while the run is live), `EventRow` and `EventDetail` (tool name and text, When, the raw row with Copy), `eventLine`, a "Missing #n" note for gaps, and sentence-case column heads. The panes go into the workbench's side slots, so they fold away at the same widths as on the trace page.
+  - **Verified (2026-12-01):** vite on the change, rebased on main df23885, headless Chrome with the run API answered by a test run of 13 events and 5 runs (nothing of it ships).
+    - 1440 px light and dark, 1100 px with `?event=5`, 390 px, and `?event=none`: 13 rows; event 11 (the failed Bash) picked by default and event 5 with `?event=5`; the inspector hidden at 1100 px, both side panes hidden at 390 px, and the inspector closed with `?event=none`; no console errors, no sideways scroll; the page text holds no `/home/`, `/Users/`, `/root/` or `file://`.
+    - `npx tsc -b` clean; `node --test test/*.test.ts` 455 pass, 0 fail, 1 skipped; `vite build` output holds no repository link, `0x19` or `pages.dev`, and only the `git@github.com` email.

@@ -1579,82 +1579,268 @@ function RunView({ id }: { id: string }) {
   );
 }
 
+/** A run as the canvas's Agent run board draws it: recent runs, this run's facts and where its time went on
+ *  the left; the run's head and its events as a table in the middle; the event picked in the inspector on the
+ *  right. `?event=<seq>` picks an event and `?event=none` closes the inspector. Below xl the event sits under
+ *  the table; below lg the facts sit above it. */
 function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) {
+  const { params, set } = useHashQuery();
+  const ev = useRunEvents(x.id, open);
+  const events = ev.events ?? [];
   const [label, tone] = runStateText(x.state);
-  const [, exitLong] = exitText(x);
-  const steps = runSteps(x, now);
-  const whole = steps.reduce((n, s) => n + s.ms, 0);
+  const asked = params.get("event") ?? "";
+  const pick = asked === "none" ? "" : events.some((e) => e.seq === asked) ? asked : focusEvent(events);
+  const picked = events.find((e) => e.seq === pick);
+  const choose = (seq: string) => set({ event: seq === pick ? "none" : seq });
+  const close = () => set({ event: "none" });
+  const t0 = runStart(x, events);
+  const ran = runMs(x, now);
   return (
     <>
-      <header className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <h1 className="text-[19px] font-semibold tracking-tight">{x.agent || "Agent"} run</h1>
-          <Pill tone={tone}>{label}</Pill>
-          <span className="text-muted-foreground font-mono text-[12px] break-all">{x.id}</span>
-          <CopyButton text={x.id} label="Copy id" className={COPY_SMALL} />
+      <RunSide x={x} now={now} open={open} />
+      <header className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">{x.agent || "Agent"} run</h1>
+          <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
+            <span className="break-all">{x.id}</span>
+            <CopyButton text={x.id} label="Copy id" className={COPY_SMALL} />
+            {x.peer ? (
+              <>
+                <span>·</span>
+                <span title={x.peer}>on {shortPeer(x.peer)}</span>
+              </>
+            ) : null}
+            {x.started_at ? (
+              <>
+                <span>·</span>
+                <span>started {clockText(x.started_at).slice(0, 8)} UTC</span>
+              </>
+            ) : null}
+            {ran !== null ? (
+              <>
+                <span>·</span>
+                <span>
+                  {open ? "running for" : "ran for"} {tookText(ran)}
+                </span>
+              </>
+            ) : null}
+          </p>
+          {x.error ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{x.error}</p> : null}
         </div>
-        {x.error ? <p className="text-destructive text-[13px] break-words whitespace-pre-wrap">{x.error}</p> : null}
+        <Pill tone={tone}>{label}</Pill>
       </header>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <section className={cn(CARD, "flex flex-col gap-2 p-4")}>
-            <span className={EYEBROW}>Run</span>
-            <Facts
-              sans
-              wrap
-              rows={[
-                ["Exit", exitLong],
-                ["Ran for", tookText(runMs(x, now))],
-                ["Created", <When key="c" ts={x.created_at} now={now} />],
-                ["Started", <When key="s" ts={x.started_at} now={now} />],
-                ["Ended", <When key="e" ts={x.ended_at} now={now} />],
-                ...(open ? ([["Lease", <span key="l" title={x.lease_until ? new Date(x.lease_until).toLocaleString() : undefined}>{leaseText(x.lease_until, now)}</span>]] as [string, ReactNode][]) : []),
-                ["Peer", x.peer ? <span className="font-mono text-[12px] break-all">{x.peer}</span> : "None has taken it yet"],
-                [
-                  "Task",
-                  x.task_id ? (
-                    <a href={taskAt(x.task_id)} className={cn(LINK, "font-mono text-[12px] break-all")}>
-                      {x.task_id}
-                    </a>
-                  ) : (
-                    "—"
-                  ),
-                ],
-                ["Base commit", x.base_commit ? <span className="font-mono text-[12px]" title={x.base_commit}>{shortRef(x.base_commit)}</span> : "—"],
-              ]}
-            />
-          </section>
-          {steps.length ? (
-            <section className={cn(CARD, "flex flex-col gap-2.5 p-4")}>
-              <span className={EYEBROW}>Where the time went</span>
-              <ol className="flex flex-col gap-2">
-                {steps.map((s) => (
-                  <li key={s.state} className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-2.5 text-[12.5px]">
-                    <span>{runStateText(s.state)[0]}</span>
-                    <span className="bg-muted h-1.5 overflow-hidden rounded-full">
-                      <span
-                        className={cn("block h-full rounded-full", s.current ? "bg-[var(--tone-blue)]" : "bg-foreground/35")}
-                        style={{ width: `${whole ? Math.max(2, (s.ms / whole) * 100) : 0}%` }}
-                      />
-                    </span>
-                    <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">
-                      {usText(s.ms * 1000)}
-                      {s.current ? " so far" : ""}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-          ) : null}
-        </div>
-        <RunEvents id={x.id} open={open} />
+      <div className="flex flex-col gap-4 lg:hidden">
+        <section className={CARD}>
+          <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">This run</h2>
+          <div className="px-4 py-3">
+            <RunFacts x={x} now={now} open={open} />
+          </div>
+        </section>
+        <RunTime x={x} now={now} card />
       </div>
+      <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
+          <h2 className="text-[13px] font-semibold">Events</h2>
+          <span className="text-muted-foreground font-mono text-[11px]">
+            {ev.events ? plural(events.length, "event") : ""}
+            {open ? " · reading every 5 s" : ""} · times from the first event
+          </span>
+        </div>
+        {ev.error && !ev.events ? (
+          <Failed error={ev.error} retry={ev.retry} read={runFailure} />
+        ) : !ev.events ? (
+          <Note>Loading…</Note>
+        ) : !events.length ? (
+          <Note>{open ? "No events yet: the agent has not started." : "This run wrote no events."}</Note>
+        ) : (
+          <>
+            {ev.gaps.length ? (
+              <p className="text-muted-foreground border-b px-4 py-2 text-[12px]">
+                Missing {ev.gaps.map(([a, b]) => (a === b ? `#${a}` : `#${a}–#${b}`)).join(", ")}: the gateway kept no event with{" "}
+                {ev.gaps.length === 1 && ev.gaps[0][0] === ev.gaps[0][1] ? "that number" : "those numbers"}.
+              </p>
+            ) : null}
+            <div role="row" className={cn(EVENT_GRID, "text-muted-foreground border-b py-2 text-[12px]")}>
+              <span role="columnheader">#</span>
+              <span role="columnheader">Time</span>
+              <span role="columnheader" className="max-sm:hidden">
+                Type
+              </span>
+              <span role="columnheader">What</span>
+            </div>
+            <ol role="rowgroup">
+              {events.map((e) => (
+                <EventRow key={e.seq} e={e} t0={t0} picked={e.seq === pick} onPick={choose} />
+              ))}
+            </ol>
+          </>
+        )}
+      </section>
+      {picked ? (
+        <section className={cn(CARD, "overflow-hidden xl:hidden")}>
+          <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+            <h2 className="min-w-0 truncate text-[13px] font-semibold">
+              Event {picked.seq} · {picked.kind}
+            </h2>
+            <button type="button" onClick={close} className="text-muted-foreground hover:text-foreground text-[12px]">
+              Close
+            </button>
+          </div>
+          <EventDetail e={picked} t0={t0} />
+        </section>
+      ) : null}
+      {picked ? (
+        <RightPanel>
+          <InspectorHead sentence title={`Event ${picked.seq} · ${picked.kind}`} onClose={close} />
+          <EventDetail e={picked} t0={t0} />
+        </RightPanel>
+      ) : null}
     </>
   );
 }
 
+/** The event the inspector opens on: the last tool call that failed, else the newest event. */
+function focusEvent(events: RunEvent[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.kind === "tool_result" && toolParts(e.kind, e.text).failed) return e.seq;
+  }
+  return events.length ? events[events.length - 1].seq : "";
+}
+
+/** Where a run's event times count from: its first event, else when it started, else when it was created. */
+function runStart(x: AgentRun, events: RunEvent[]): number {
+  for (const e of events) {
+    const ms = msOf(e.time);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  const s = msOf(x.started_at);
+  return Number.isNaN(s) ? msOf(x.created_at) : s;
+}
+
+/** Time since the run's first event, as the canvas writes it: +0.000, +14.20, +2m 05s. */
+function sinceText(ms: number, t0: number): string {
+  if (Number.isNaN(ms) || Number.isNaN(t0)) return "—";
+  const d = Math.max(0, ms - t0) / 1000;
+  if (d < 10) return `+${d.toFixed(3)}`;
+  if (d < 100) return `+${d.toFixed(2)}`;
+  if (d < 600) return `+${d.toFixed(1)}`;
+  const m = Math.floor(d / 60);
+  return `+${m}m ${String(Math.floor(d % 60)).padStart(2, "0")}s`;
+}
+
+/** The left panel of a run: the newest runs (this one marked), this run's facts and where its time went. */
+function RunSide({ x, now, open }: { x: AgentRun; now: number; open: boolean }) {
+  const r = useLoad((s) => listRuns({ page_size: SIDE_RUNS }, s), "debug:runs:side", open ? LIVE_EVERY : EVERY);
+  const runs = r.data?.runs ?? [];
+  return (
+    <LeftPanel>
+      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
+        <h3 className="text-[13px] font-semibold">Agent runs</h3>
+        <a href={debuggerAt("runs")} className={cn(LINK, "text-[12px]")}>
+          All runs
+        </a>
+      </div>
+      {runs.length ? (
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+          {runs.map((v) => {
+            const [l, t] = runStateText(v.state);
+            return (
+              <li key={v.id}>
+                <a href={runPageAt(v.id)} aria-current={v.id === x.id ? "true" : undefined} title={v.id} className={cn(SIDE_ROW, "flex-col items-stretch gap-1")}>
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="min-w-0 truncate text-[12.5px] font-medium">{v.agent || "agent"} run</span>
+                    <span className="text-muted-foreground font-mono text-[11px]">{shortRun(v.id)}</span>
+                  </span>
+                  <span className="text-muted-foreground flex min-w-0 items-center gap-2 font-mono text-[11px]">
+                    <Pill tone={t}>{l}</Pill>
+                    {v.peer ? <span className="min-w-0 truncate">{shortPeer(v.peer)}</span> : null}
+                    <span className="ml-auto shrink-0">
+                      <When ts={v.created_at} now={now} />
+                    </span>
+                  </span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground px-3.5 pb-3 text-[12px]">{r.error ? "The runs could not be read." : r.data ? "No runs." : "Loading…"}</p>
+      )}
+      <div className="border-t px-3.5 py-3">
+        <h3 className="mb-2 text-[13px] font-semibold">This run</h3>
+        <RunFacts x={x} now={now} open={open} />
+      </div>
+      <div className="border-t px-3.5 py-3">
+        <RunTime x={x} now={now} />
+      </div>
+    </LeftPanel>
+  );
+}
+const SIDE_RUNS = 8;
+
+/** A run's facts: how it ended, how long it ran, when, on which peer, for which task and from which commit. */
+function RunFacts({ x, now, open }: { x: AgentRun; now: number; open: boolean }) {
+  const [, exitLong] = exitText(x);
+  return (
+    <Facts
+      sans
+      wrap
+      rows={[
+        ["Exit", exitLong],
+        ["Ran for", tookText(runMs(x, now))],
+        ["Created", <When key="c" ts={x.created_at} now={now} />],
+        ["Started", <When key="s" ts={x.started_at} now={now} />],
+        ["Ended", <When key="e" ts={x.ended_at} now={now} />],
+        ...(open ? ([["Lease", <span key="l" title={x.lease_until ? new Date(x.lease_until).toLocaleString() : undefined}>{leaseText(x.lease_until, now)}</span>]] as [string, ReactNode][]) : []),
+        ["Peer", x.peer ? <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1"><span className="font-mono text-[12px] whitespace-nowrap" title={x.peer}>{shortPeer(x.peer)}</span><CopyButton text={x.peer} className={COPY_SMALL} /></span> : "None has taken it yet"],
+        [
+          "Task",
+          x.task_id ? (
+            <a href={taskAt(x.task_id)} className={cn(LINK, "font-mono text-[12px] break-all")}>
+              {x.task_id}
+            </a>
+          ) : (
+            "—"
+          ),
+        ],
+        ["Base commit", x.base_commit ? <span className="font-mono text-[12px]" title={x.base_commit}>{shortRef(x.base_commit)}</span> : "—"],
+      ]}
+    />
+  );
+}
+
+/** How long a run spent in each state, as bars of one whole. Nothing when it has no steps yet. */
+function RunTime({ x, now, card }: { x: AgentRun; now: number; card?: boolean }) {
+  const steps = runSteps(x, now);
+  const whole = steps.reduce((n, s) => n + s.ms, 0);
+  if (!steps.length) return card ? null : <p className="text-muted-foreground text-[12px]">No time spent yet.</p>;
+  return (
+    <section className={card ? cn(CARD, "flex flex-col gap-2.5 p-4") : "flex flex-col gap-2.5"}>
+      <h3 className="text-[13px] font-semibold">Where the time went</h3>
+      <ol className="flex flex-col gap-2">
+        {steps.map((s) => (
+          <li key={s.state} className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-2.5 text-[12.5px]">
+            <span>{runStateText(s.state)[0]}</span>
+            <span className="bg-muted h-1.5 overflow-hidden rounded-full">
+              <span
+                className={cn("block h-full rounded-full", s.current ? "bg-[var(--tone-blue)]" : "bg-foreground/35")}
+                style={{ width: `${whole ? Math.max(2, (s.ms / whole) * 100) : 0}%` }}
+              />
+            </span>
+            <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">
+              {usText(s.ms * 1000)}
+              {s.current ? " so far" : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** A run's event log: every page from the first event, then the new ones every few seconds while the run is open. */
-function RunEvents({ id, open }: { id: string; open: boolean }) {
+function useRunEvents(id: string, open: boolean) {
   const [events, setEvents] = useState<RunEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nudge, setNudge] = useState(0);
@@ -1692,74 +1878,90 @@ function RunEvents({ id, open }: { id: string; open: boolean }) {
       clearTimeout(timer);
     };
   }, [id, nudge]);
-  const gaps = events ? seqGaps(events) : [];
-  return (
-    <section className={cn(CARD, "min-w-0")}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
-        <h2 className="text-[13px] font-semibold">Events</h2>
-        <span className="text-muted-foreground font-mono text-[11px]">
-          {events ? plural(events.length, "event") : ""}
-          {open ? " · reading every 5 s" : ""} · times in UTC
-        </span>
-      </div>
-      {error && !events ? (
-        <Failed error={error} retry={() => setNudge((n) => n + 1)} read={runFailure} />
-      ) : !events ? (
-        <Note>Loading…</Note>
-      ) : !events.length ? (
-        <Note>{open ? "No events yet: the agent has not started." : "This run wrote no events."}</Note>
-      ) : (
-        <>
-          {gaps.length ? (
-            <p className="text-muted-foreground border-b px-4 py-2 text-[12px]">
-              Missing {gaps.map(([a, b]) => (a === b ? `#${a}` : `#${a}–#${b}`)).join(", ")}: the gateway kept no event with{" "}
-              {gaps.length === 1 && gaps[0][0] === gaps[0][1] ? "that number" : "those numbers"}.
-            </p>
-          ) : null}
-          <ol>
-            {events.map((e) => (
-              <EventRow key={e.seq} e={e} />
-            ))}
-          </ol>
-        </>
-      )}
-    </section>
-  );
+  const gaps = useMemo(() => (events ? seqGaps(events) : []), [events]);
+  return { events, error, gaps, retry: () => setNudge((n) => n + 1) };
 }
 
 /** Text longer than this many characters opens folded, with a button to show it all. */
 const FOLD = 700;
 
-function EventRow({ e }: { e: RunEvent }) {
+/** The events table's columns: number, time since the first event, kind (from sm), and what happened. */
+const EVENT_GRID = "grid grid-cols-[40px_64px_minmax(0,1fr)] items-baseline gap-x-3 px-4 sm:grid-cols-[40px_72px_minmax(0,128px)_minmax(0,1fr)]";
+
+/** One line of what an event says: a state change in words, a tool's name and arguments, or its text. */
+function eventLine(e: RunEvent): string {
+  if (e.kind === "state") return `${e.from ? runStateText(e.from)[0] : "New"} → ${runStateText(e.to)[0]}${e.peer ? ` on ${shortPeer(e.peer)}` : ""}${e.text ? ` · ${e.text}` : ""}`;
+  if (e.kind === "tool_call" || e.kind === "tool_result") {
+    const t = toolParts(e.kind, e.text);
+    return [t.name, t.rest].filter(Boolean).join(" · ");
+  }
+  return eventText(e.kind, e.text);
+}
+
+function EventRow({ e, t0, picked, onPick }: { e: RunEvent; t0: number; picked: boolean; onPick: (seq: string) => void }) {
   const tool = e.kind === "tool_call" || e.kind === "tool_result" ? toolParts(e.kind, e.text) : null;
-  const kind = tool?.failed ? "Tool failed" : eventKindText(e.kind);
+  const bad = !!tool?.failed;
+  const line = eventLine(e).split("\n")[0];
   return (
-    <li className="grid grid-cols-[76px_minmax(0,1fr)] gap-3 border-b px-4 py-2.5 last:border-b-0">
-      <div className="text-muted-foreground flex flex-col font-mono text-[11px] tabular-nums">
-        <span>#{e.seq}</span>
-        <span title={e.time ? new Date(msOf(e.time)).toLocaleString() : undefined}>{clockText(e.time)}</span>
-      </div>
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className={cn("text-[11.5px] font-medium", tool?.failed ? "text-destructive" : e.kind === "late_finish" ? "text-warning" :"text-muted-foreground")}>
-          {kind}
-          {tool?.name ? <span className="text-foreground ml-1.5 font-mono">{tool.name}</span> : null}
-        </span>
-        {e.kind === "state" ? (
-          <span className="text-[13px]">
-            {e.from ? runStateText(e.from)[0] : "New"} → {runStateText(e.to)[0]}
-            {e.peer ? (
-              <span className="text-muted-foreground font-mono text-[11.5px]" title={e.peer}>
-                {" "}
-                on {shortPeer(e.peer)}
-              </span>
-            ) : null}
-            {e.text ? <span className="text-muted-foreground"> · {e.text}</span> : null}
-          </span>
-        ) : (
-          <Folded text={tool ? tool.rest : eventText(e.kind, e.text)} mono={!!tool || e.kind === "usage"} bad={!!tool?.failed} />
+    <li role="row" aria-selected={picked}>
+      <button
+        type="button"
+        onClick={() => onPick(e.seq)}
+        className={cn(
+          EVENT_GRID,
+          "hover:bg-accent/50 w-full border-b py-2 text-left text-[12.5px]",
+          picked && "bg-warning/10 shadow-[inset_3px_0_0_var(--color-warning)] hover:bg-warning/15",
         )}
-      </div>
+      >
+        <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">{e.seq}</span>
+        <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums" title={e.time ? `${clockText(e.time)} UTC` : undefined}>
+          {sinceText(msOf(e.time), t0)}
+        </span>
+        <span className={cn("truncate font-mono text-[12px] max-sm:hidden", bad ? "text-destructive" : e.kind === "late_finish" ? "text-warning" : "")} title={eventKindText(e.kind)}>
+          {e.kind}
+        </span>
+        <span className={cn("min-w-0 truncate", bad && "text-destructive", (tool || e.kind === "usage") && "font-mono text-[12px]")} title={line}>
+          <span className={cn("text-muted-foreground mr-1.5 font-mono text-[11px] sm:hidden", bad && "text-destructive")}>{e.kind}</span>
+          {line || <span className="text-muted-foreground">—</span>}
+        </span>
+      </button>
     </li>
+  );
+}
+
+/** The inspector for one event: what it says in full, when, and the row as the gateway keeps it. */
+function EventDetail({ e, t0 }: { e: RunEvent; t0: number }) {
+  const tool = e.kind === "tool_call" || e.kind === "tool_result" ? toolParts(e.kind, e.text) : null;
+  const row = JSON.stringify(e, null, 2);
+  return (
+    <>
+      <Sec sentence title={tool?.failed ? "Tool failed" : eventKindText(e.kind)}>
+        {e.kind === "state" ? (
+          <p className="text-[13px]">{eventLine(e)}</p>
+        ) : tool ? (
+          <div className="flex flex-col gap-1.5">
+            {tool.name ? <span className="font-mono text-[12.5px] font-semibold">{tool.name}</span> : null}
+            <Folded text={tool.rest} mono bad={tool.failed} />
+          </div>
+        ) : (
+          <Folded text={eventText(e.kind, e.text)} mono={e.kind === "usage"} bad={false} />
+        )}
+        {!e.text && e.kind !== "state" ? <p className="text-muted-foreground text-[12px]">No text.</p> : null}
+      </Sec>
+      <Sec sentence title="When">
+        <Kv
+          rows={[
+            ["Number", `#${e.seq}`],
+            ["Into the run", sinceText(msOf(e.time), t0)],
+            ["Time", e.time ? `${clockText(e.time)} UTC` : "—"],
+            ...(e.peer ? ([["Peer", <span key="p" className="font-mono break-all">{e.peer}</span>]] as [string, ReactNode][]) : []),
+          ]}
+        />
+      </Sec>
+      <Sec sentence title="Row" aside={<CopyButton text={row} className={COPY_SMALL} />}>
+        <pre className="bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all">{row}</pre>
+      </Sec>
+    </>
   );
 }
 
