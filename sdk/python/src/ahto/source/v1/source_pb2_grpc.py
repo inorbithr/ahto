@@ -359,8 +359,8 @@ class SourceServiceServicer:
 
     def GetSchema(self, request, context):
         """Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
-        what it holds, as `ahto query schema` prints them; table names one. Read it before
-        writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
+        what it holds; set table to read one, since all of them run to tens of kilobytes. It
+        prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
         refs and snapshots say which repository has them. The tables the lake's functions
         wrote (fn_<name>) come last, with the columns their manifests gave them.
         """
@@ -372,7 +372,8 @@ class SourceServiceServicer:
         """Says which commit last changed each line of a file at a commit, as
         `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
         file order and each commit they name once. Lines carried across a rename keep the path
-        they had then.
+        they had then. With authors_only it answers only how many lines each author last
+        changed, most first: who owns a file, in a few lines.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

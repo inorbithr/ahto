@@ -294,7 +294,7 @@ until one appears.
 | `GetSyntax` | `GET /v1/source/syntax` | `repo`, `commit`, `path` (a file in any language ahto parses; another file is `FailedPrecondition`) | yes, by blob as well |
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
-| `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `limit` (default 50, at most 1,000) | yes |
+| `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `exclude` (a part no path may hold, any case; empty drops none), `limit` (default 50, at most 1,000) | yes |
 | `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
 | `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |

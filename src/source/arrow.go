@@ -31,7 +31,7 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 		if err != nil {
 			return query.Named{}, err
 		}
-		return r.FindQuery(ctx, c, q.Get("text"))
+		return r.FindQuery(ctx, c, q.Get("text"), q.Get("exclude"))
 	},
 	// The buckets of GetActivity: start (Unix seconds), commits, authors, commit, author_ts
 	// (Unix seconds) and first_commit. Takes path,

@@ -611,6 +611,8 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   advisories, 2 of them critical, which are real. Same commit: answers kept across manifests
   (study 0015).
 - 2026-11-26: built-in Calls on a public gateway; see the section below.
+- 2026-12-01: `commit_heatmap` and `repo_summary` built-ins, `exclude` on `FindFiles`; see
+  the section below.
 
 ## Addition: built-in Calls on a public gateway (2026-11-26)
 
@@ -674,3 +676,88 @@ Proof: `TestReleases` (`src/source/releases_test.go`) tags a repository with `v0
 an annotated `v0.10.0`, `v1.0`, `v0.10.0-rc.1`, `go1.2.3` and `1.0.0`, and checks the
 answer against `git rev-parse` and `git log --format=%ct`: `v0.10.0` then `v0.9.9`, the
 annotated tag peeled, `limit=1`, `prefix=go` and an empty prefix.
+
+## Built-ins for the SQL agents write by hand (2026-12-01)
+
+Asked (2026-12-01): agents keep answering three kinds of question with hand-written
+`source_run_query` SQL, and get it wrong often enough that a built-in or a parameter should
+answer them instead.
+
+Found (agent calls to `source_run_query` from 2026-11-25 to 2026-12-01, counted
+2026-12-01: 47 calls, 9 of them failed):
+- Commits by day of the week and hour on the author's clock: 2 calls, both hit the
+  arithmetic. `commits.author_tz` is a 16-bit integer of minutes, so `author_tz * 60`
+  overflows past 9 hours, and one query left `author_ts` without a `::BIGINT` cast.
+- One line per repository (commits, authors, first and last commit time, the newest
+  subject), written as a CTE with `row_number()`: 4 calls.
+- The files of a commit's tree whose path matches a pattern, minus an exclude pattern:
+  3 calls, one failed on `commits.oid` (the column is `commit_oid`).
+
+What already existed (read on 2026-12-01):
+- `FindFiles` (rpc, `/arrow/source/v1/files`, the MCP tool `source_find_files`) already
+  lists the files of any commit by a case-insensitive path substring, with a limit. It had
+  no exclude. The third family needs no built-in.
+- `activity` with `bucket=week` already answers commits per week; left as it is.
+- `ListRepositories` already reads, per repository, the head's first-parent commit and
+  author counts and the first and last author time (`repoStats`, cached per snapshot and
+  month). That is the per-repository SQL above; `repo_summary` reuses it rather than
+  adding a second query.
+- Visibility: `ListRepositories` answers every repository not removed (`st.live`), with
+  no per-caller filter; public mode only hides emails. The source built-ins are each bound
+  to one repository.
+
+Decided and built:
+- `exclude` on `FindFiles` (proto field 5, the Arrow route's `exclude` query parameter and
+  the MCP tool): paths that contain it, in any case, are left out. `FindQuery` takes it
+  next to `text`, so `overFiles` built-ins and the agent tool share one query. The SDKs are
+  regenerated.
+- `commit_heatmap` (History, `Pure`, like `activity`): the commits along the first-parent
+  history per `dow` (0 is Sunday, 6 Saturday) and `hour` (0 to 23), with `commits`.
+  Parameters: `path`, `since`, `until` (the `activity` window) and `tz`, `author`
+  (default, each commit on its author's own offset) or `utc`. All arithmetic is BIGINT:
+  `author_ts::BIGINT + author_tz::BIGINT * 60`, floored division, and the day of the week
+  from the Unix epoch (a Thursday). Empty slots are left out; at most 168 rows.
+- `repo_summary` (History, `NoRepository`, not `Pure`: a new snapshot changes it): one row
+  per repository `ListRepositories` lists, or only the one named (by id or name, refused
+  `NOT_FOUND` when removed, unknown or without a snapshot, as every built-in). Columns
+  `repo`, `commits`, `authors`, `first_time`, `last_time` (Unix seconds), `last_commit` (the
+  head) and `last_subject`, through the same email mask as every built-in. Counts follow the
+  head's first-parent history, as the listing's do; a repository without a snapshot has
+  empty counts. A commit is refused: each repository is read at its own head. `limit`
+  defaults to 100. It reads exactly the set the listing answers, so a caller sees no
+  repository it cannot list; were the listing ever filtered per caller, the same `st.live`
+  read would carry it. Reads run on the listing's worker pool (`statsEach`, shared).
+- The MCP routing prose names both, so an agent picks them over SQL.
+
+Measured on a gateway built from this branch on a loopback port, over a lake of
+`spf13/cobra` and `google/uuid` (2026-12-01). Bytes are the JSON-RPC request body plus the
+answer body. The SQL is what an agent would have to write to get it right (BIGINT casts,
+a CTE with `row_number()`); the tool calls are one line each:
+
+| family | hand-written SQL: request + answer | tool call: request + answer |
+|---|---|---|
+| `commit_heatmap` on cobra | 552 + 1,572 = 2,124 | 183 + 3,619 = 3,802 |
+| `repo_summary`, both repositories | 828 + 539 = 1,367 | 127 + 1,202 = 1,329 |
+| `source_find_files` `.go`, `exclude=_test.go`, cobra | 395 + 553 = 948 | 193 + 2,548 = 2,741 |
+
+The requests shrink by 2 to 6.5 times. The answers grow: `function_call` answers a columnar
+batch with int64 values as JSON strings plus the run record (210 bytes), and `FindFiles`
+answers each file's kind, mode and object id. What the calls buy is a correct answer the
+first time: the first draft of both hand-written SQL queries for this table failed (no
+`subject` column on `commits`, no `commit_oid` on `file_versions`), as 9 of the 47 agent
+calls did. The SQL also counts every commit, where the built-ins follow the first-parent
+history (uuid: 166 commits and 57 authors by SQL, 130 and 54 first-parent), and it answers
+the subject unmasked. A row-shaped rendering of `function_call` answers on MCP would close
+the answer gap for every built-in; it is not part of this change.
+
+Proof:
+- `TestCommitHeatmapZones` (`src/source/find_test.go`) dates five commits at
+  `2026-01-01T00:00:00+14:00`, `2026-01-03T23:59:59-12:00`, `09:00:00` and `08:59:59` UTC
+  on 2026-01-05 and `09:30:00+05:30`, and checks every slot for `tz=author` and `tz=utc`,
+  `since`, and the refusal of `tz=local`.
+- `TestRepoSummary` (`src/source/repositories_test.go`) checks a full row against the
+  commits written, the subject `fix from bo@example.org` answered as
+  `fix from [email hidden]`, narrowing by id, `limit=1`, and after a repository is removed
+  that it is left out and refused `NOT_FOUND` by id and by name, as an unknown name is.
+- `TestFindActivityMatchGit` checks `FindFiles` with `exclude` against `git ls-tree`,
+  alone and with `text`.

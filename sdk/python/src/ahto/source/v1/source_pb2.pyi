@@ -979,16 +979,18 @@ class RepositorySnapshot(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., snapshot: _Optional[str] = ...) -> None: ...
 
 class FindFilesRequest(_message.Message):
-    __slots__ = ("repo", "commit", "text", "limit")
+    __slots__ = ("repo", "commit", "text", "limit", "exclude")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     LIMIT_FIELD_NUMBER: _ClassVar[int]
+    EXCLUDE_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     text: str
     limit: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., text: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
+    exclude: str
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., text: _Optional[str] = ..., limit: _Optional[int] = ..., exclude: _Optional[str] = ...) -> None: ...
 
 class FindFilesResponse(_message.Message):
     __slots__ = ("files", "total")
@@ -1405,32 +1407,48 @@ class QueryError(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., message: _Optional[str] = ..., position: _Optional[int] = ..., length: _Optional[int] = ...) -> None: ...
 
 class GetBlameRequest(_message.Message):
-    __slots__ = ("repo", "commit", "path", "start_line", "end_line")
+    __slots__ = ("repo", "commit", "path", "start_line", "end_line", "authors_only")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
     START_LINE_FIELD_NUMBER: _ClassVar[int]
     END_LINE_FIELD_NUMBER: _ClassVar[int]
+    AUTHORS_ONLY_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     path: str
     start_line: int
     end_line: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ...) -> None: ...
+    authors_only: bool
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ..., authors_only: _Optional[bool] = ...) -> None: ...
 
 class GetBlameResponse(_message.Message):
-    __slots__ = ("hunks", "commits", "total_lines", "truncated", "next_start_line")
+    __slots__ = ("hunks", "commits", "total_lines", "truncated", "next_start_line", "authors")
     HUNKS_FIELD_NUMBER: _ClassVar[int]
     COMMITS_FIELD_NUMBER: _ClassVar[int]
     TOTAL_LINES_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     NEXT_START_LINE_FIELD_NUMBER: _ClassVar[int]
+    AUTHORS_FIELD_NUMBER: _ClassVar[int]
     hunks: _containers.RepeatedCompositeFieldContainer[BlameHunk]
     commits: _containers.RepeatedCompositeFieldContainer[BlameCommit]
     total_lines: int
     truncated: bool
     next_start_line: int
-    def __init__(self, hunks: _Optional[_Iterable[_Union[BlameHunk, _Mapping]]] = ..., commits: _Optional[_Iterable[_Union[BlameCommit, _Mapping]]] = ..., total_lines: _Optional[int] = ..., truncated: _Optional[bool] = ..., next_start_line: _Optional[int] = ...) -> None: ...
+    authors: _containers.RepeatedCompositeFieldContainer[BlameAuthor]
+    def __init__(self, hunks: _Optional[_Iterable[_Union[BlameHunk, _Mapping]]] = ..., commits: _Optional[_Iterable[_Union[BlameCommit, _Mapping]]] = ..., total_lines: _Optional[int] = ..., truncated: _Optional[bool] = ..., next_start_line: _Optional[int] = ..., authors: _Optional[_Iterable[_Union[BlameAuthor, _Mapping]]] = ...) -> None: ...
+
+class BlameAuthor(_message.Message):
+    __slots__ = ("author", "email", "lines", "commits")
+    AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    EMAIL_FIELD_NUMBER: _ClassVar[int]
+    LINES_FIELD_NUMBER: _ClassVar[int]
+    COMMITS_FIELD_NUMBER: _ClassVar[int]
+    author: str
+    email: str
+    lines: int
+    commits: int
+    def __init__(self, author: _Optional[str] = ..., email: _Optional[str] = ..., lines: _Optional[int] = ..., commits: _Optional[int] = ...) -> None: ...
 
 class BlameHunk(_message.Message):
     __slots__ = ("commit", "path", "original_line", "line", "lines")

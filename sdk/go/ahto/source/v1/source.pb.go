@@ -5733,7 +5733,10 @@ type FindFilesRequest struct {
 	// The text a path holds, ignoring case. Empty finds every file.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
 	// The most files in the answer: 50 when 0, at most 1000.
-	Limit         int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	// A text no path in the answer holds, ignoring case, such as "_test.go" or "vendor/".
+	// Empty drops no file.
+	Exclude       string `protobuf:"bytes,5,opt,name=exclude,proto3" json:"exclude,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5794,6 +5797,13 @@ func (x *FindFilesRequest) GetLimit() int32 {
 		return x.Limit
 	}
 	return 0
+}
+
+func (x *FindFilesRequest) GetExclude() string {
+	if x != nil {
+		return x.Exclude
+	}
+	return ""
 }
 
 // FindFilesResponse is the output of FindFiles.
@@ -9330,12 +9340,13 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\frepositories\x18\x02 \x03(\v2\".ahto.source.v1.RepositorySnapshotR\frepositories\"D\n" +
 	"\x12RepositorySnapshot\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x1a\n" +
-	"\bsnapshot\x18\x02 \x01(\tR\bsnapshot\"h\n" +
+	"\bsnapshot\x18\x02 \x01(\tR\bsnapshot\"\x82\x01\n" +
 	"\x10FindFilesRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\"Z\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12\x18\n" +
+	"\aexclude\x18\x05 \x01(\tR\aexclude\"Z\n" +
 	"\x11FindFilesResponse\x12/\n" +
 	"\x05files\x18\x01 \x03(\v2\x19.ahto.source.v1.FileMatchR\x05files\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x03R\x05total\"Y\n" +

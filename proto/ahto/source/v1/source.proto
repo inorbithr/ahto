@@ -1337,6 +1337,9 @@ message FindFilesRequest {
   string text = 3;
   // The most files in the answer: 50 when 0, at most 1000.
   int32 limit = 4;
+  // A text no path in the answer holds, ignoring case, such as "_test.go" or "vendor/".
+  // Empty drops no file.
+  string exclude = 5;
 }
 
 // FindFilesResponse is the output of FindFiles.
