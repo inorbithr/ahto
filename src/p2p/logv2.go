@@ -441,6 +441,33 @@ func sign(k crypto.Signer, t byte, dg []byte) ([]byte, error) {
 	return sig, nil
 }
 
+// SignDomain signs msg under a domain prefix: k signs SHA-256(domain || msg) the way
+// VerifyKey checks it (ed25519 and ML-DSA-65 sign the digest as the message, P-256 answers
+// r || s with the low s). Every signature outside the log that a node key makes goes
+// through here, each with a domain of its own, so one cannot pass for another.
+func SignDomain(k crypto.Signer, domain string, msg []byte) ([]byte, error) {
+	key, err := KeyV2(k)
+	if err != nil {
+		return nil, err
+	}
+	dg := DomainDigest(domain, msg)
+	return sign(k, key[0], dg[:])
+}
+
+// VerifyDomain checks a SignDomain signature against key in KeyV2's form.
+func VerifyDomain(key []byte, domain string, msg, sig []byte) bool {
+	dg := DomainDigest(domain, msg)
+	return VerifyKey(key, dg[:], sig)
+}
+
+// DomainDigest is what SignDomain signs: SHA-256 of domain followed by msg.
+func DomainDigest(domain string, msg []byte) [sha256.Size]byte {
+	h := sha256.New()
+	h.Write([]byte(domain))
+	h.Write(msg)
+	return [sha256.Size]byte(h.Sum(nil))
+}
+
 // seal encodes d as entry index after prev, signed by k.
 func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
 	signer, err := KeyV2(k)
