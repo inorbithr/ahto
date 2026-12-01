@@ -1063,6 +1063,19 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## UI at 8267286: the Explorer lists a repository's open probes (2026-12-01)
+
+- **8267286, deployed at 07:52 UTC.** Same path as c95cced: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-96-g8267286`.
+- **What it covers since c95cced.** #210 (the code browser's Explorer lists the repository's
+  open probes, as the canvas Probe frame does) and #209 (the c95cced deploy record). The
+  demo runs in public mode, where the probe list stays hidden.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-CbA4NLol.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
