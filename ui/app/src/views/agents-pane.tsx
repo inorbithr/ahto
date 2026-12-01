@@ -36,6 +36,8 @@ import {
   valueOf,
   yamlText,
 } from "../agents-settings.ts";
+import { int } from "../debug.ts";
+import { num } from "../format.ts";
 import { Avatar, Card, Dot, FIELD, GLASS, Seg, Switch, outlineButton, primaryButton } from "../parts.tsx";
 
 const TAG = "text-muted-foreground inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-none whitespace-nowrap";
@@ -290,8 +292,8 @@ function CustomActions({ ctx, e, ready }: { ctx: Ctx; e: Entry; ready: Ready }) 
     try {
       const a = await askTest(e.name);
       const s = ((performance.now() - t0) / 1000).toFixed(1);
-      const tokens = (a.usage?.input_tokens ?? 0) + (a.usage?.output_tokens ?? 0);
-      setTest(`Answered in ${s}s${tokens ? `, ${tokens} tokens` : ""}: “${a.text.trim().slice(0, 80)}”`);
+      const tokens = int(a.usage?.input_tokens) + int(a.usage?.output_tokens);
+      setTest(`Answered in ${s}s${tokens ? `, ${num(tokens)} tokens` : ""}: “${a.text.trim().slice(0, 80)}”`);
     } catch (err) {
       setTest(`Failed: ${serverText(err)}`);
     }

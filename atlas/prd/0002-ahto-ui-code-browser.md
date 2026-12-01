@@ -3943,6 +3943,53 @@ puts the token on the page's same-origin `/api` fetches, so the built-in app's R
 still open: a write sent over the browser's WebSocket (the API explorer's "ws" way) carries no header. The
 gateway is to take the token in a first "auth" frame. The UI side waits until the gateway defines that frame.
 
+### Chunk 83: a run's model and usage on the Debugger (2026-12-01)
+
+**Asked:** the canvas's run page shows what a run used. #236 (cf2fe16) made the gateway keep, on every agent run,
+the model it used and its usage: tokens in, out and from the model's cache, the cost and the turns. The Debugger
+had to show them, from real data only.
+
+**Found** (a live run on a scratch gateway built from main 7d3e2f7, `GET /v1/agents/runs/<id>`):
+- The fields are `model`, `input_tokens`, `output_tokens`, `cached_tokens` (int64, so JSON strings: `"1234"`),
+  `cost_usd` (a number) and `turns`. The gateway writes them even when they are zero, so a run with no
+  `input_tokens` at all comes from a gateway older than #236.
+- Usage is set when the run ends. A chat agent reports tokens and turns 1 but no cost. The claude CLI reports cost
+  and turns.
+- A real bug on the same data: the agents pane's Test button added `usage.input_tokens + usage.output_tokens`.
+  These are strings, so "1234" and "56" read as "123456 tokens".
+
+**Decided:**
+- The run page's facts get Model, Tokens ("1,234 in · 56 out · 1,000 from cache"), Turns and Cost. A row the
+  gateway did not send is left out. An open run reads "Set when the run ends". A finished run with no usage
+  reads "Not reported", and a run with no recorded model reads "Not recorded".
+- A cost under one cent keeps four places ("$0.0042"), so a cheap run does not read as $0.00.
+- The runs table gets Model and Tokens columns (in + out, with the breakdown on hover), shown as "—" when there
+  is nothing.
+- No cost or model is made up: every value is the run's own.
+
+**Built:**
+- `ui/app/src/debug.ts`: the run fields on `AgentRun`; `runUsage` and `usdText`.
+- `ui/app/src/views/debugger.tsx`: `runUseRows` in the run's facts; Model and Tokens in the runs table.
+- `ui/app/src/agents.ts` and `views/agents-pane.tsx`: the answer's usage is typed as int64 text and summed with
+  `int`, as the run page does. The Test button was not clicked in this round; the sum goes through the same
+  `int` the tests cover.
+- `ui/app/test/debug.test.ts`: usage from strings, none when nothing was reported, a cost under a cent kept.
+
+**Proven** (2026-12-01, headless Chrome on a scratch dev server in front of the real gateway with its own home
+and lake; the agent was a stand-in OpenAI-style chat server that answered "Hello." with 1,234 prompt tokens, 56
+completion tokens and 1,000 cached):
+
+| Check | Result |
+|---|---|
+| Run page, light and dark | Model `m1`, Tokens "1,234 in · 56 out · 1,000 from cache", Turns 1 |
+| Runs table, light, dark, phone | Model `m1`, Tokens 1,290; on a phone the table scrolls inside its box |
+| Cost (the response rewritten with `cost_usd` 0.0042 and `turns` 3 by a scratch proxy, since a chat agent reports no cost) | Cost "$0.0042", Turns 3 |
+| An open run (the response rewritten to `running` with zero usage) | Tokens "Set when the run ends" |
+| Every shot | no leaks, no sideways scroll, no console errors |
+| `tsc --noEmit`, `node --test` (462 pass, 1 skipped), `vite build` | clean; the build's dist holds no repository link and no `pages.dev` host |
+
+The scratch servers were stopped by PID afterwards.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4599,3 +4646,4 @@ move into Settings.
     - The demo lake indexes `github.com/inorbithr/ahto` as one of its seven repositories, so a sync notice can name it. The repository is public, so this is expected.
 - 2026-12-01: chunk 82: the dev server adds the gateway's write token to its own page's calls (see chunk 82).
 - 2026-12-01: chunk 82 proven end to end against the real write gate (main 3c9741e): the dev server's own page writes, another origin and a direct call without the token get 403.
+- 2026-12-01: chunk 83: a run's model, tokens, turns and cost on the Debugger's run page and runs table, from #236's run fields; the agents pane's Test no longer joins token counts as text (see chunk 83).

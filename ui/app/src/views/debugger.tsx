@@ -76,8 +76,10 @@ import {
   runOpen,
   runStateText,
   runSteps,
+  runUsage,
   seqGaps,
   toolParts,
+  usdText,
   type AgentRun,
   type RunEvent,
   type Probe,
@@ -1864,6 +1866,8 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                 <th>Created</th>
                 <th className="text-right">Ran for</th>
                 <th className="text-right">Exit</th>
+                <th>Model</th>
+                <th className="text-right">Tokens</th>
                 <th>Peer</th>
                 <th>Task</th>
               </tr>
@@ -1872,6 +1876,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
               {m.rows.map((x) => {
                 const [label, tone] = runStateText(x.state);
                 const [exit, exitLong] = exitText(x);
+                const use = runUsage(x);
                 return (
                   <tr key={x.id} className={ROW} onClick={() => (location.hash = runPageAt(x.id))}>
                     <td className="max-w-[380px]">
@@ -1896,6 +1901,15 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                     <td className="text-right whitespace-nowrap tabular-nums">{tookText(runMs(x, now))}</td>
                     <td className={cn("text-right font-mono tabular-nums", exit !== "0" && exit !== "" && exit !== "—" && "text-destructive")} title={exitLong}>
                       {exit}
+                    </td>
+                    <td className="max-w-[200px] truncate font-mono text-[12px]" title={x.model || undefined}>
+                      {x.model || <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td
+                      className="text-right whitespace-nowrap tabular-nums"
+                      title={use ? `${num(use.input)} in, ${num(use.output)} out${use.cached ? `, ${num(use.cached)} from cache` : ""}` : runOpen(x) ? "Set when the run ends" : "Not reported"}
+                    >
+                      {use && (use.input || use.output) ? num(use.input + use.output) : <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="text-muted-foreground font-mono text-[12px] whitespace-nowrap" title={x.peer || "No peer has taken it yet"}>
                       {x.peer ? shortPeer(x.peer) : "—"}
@@ -2157,6 +2171,7 @@ function RunFacts({ x, now, open }: { x: AgentRun; now: number; open: boolean })
         ["Created", <When key="c" ts={x.created_at} now={now} />],
         ["Started", <When key="s" ts={x.started_at} now={now} />],
         ["Ended", <When key="e" ts={x.ended_at} now={now} />],
+        ...runUseRows(x, open),
         ...(open ? ([["Lease", <span key="l" title={x.lease_until ? new Date(x.lease_until).toLocaleString() : undefined}>{leaseText(x.lease_until, now)}</span>]] as [string, ReactNode][]) : []),
         ["Peer", x.peer ? <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1"><span className="font-mono text-[12px] whitespace-nowrap" title={x.peer}>{shortPeer(x.peer)}</span><CopyButton text={x.peer} className={COPY_SMALL} /></span> : "None has taken it yet"],
         [
@@ -2173,6 +2188,30 @@ function RunFacts({ x, now, open }: { x: AgentRun; now: number; open: boolean })
       ]}
     />
   );
+}
+
+/** A run's model and what it used. A gateway from before it kept them sends none of these fields, and the
+ *  rows stay out; turns and cost show only when the agent reported them. */
+function runUseRows(x: AgentRun, open: boolean): [string, ReactNode][] {
+  const rows: [string, ReactNode][] = [];
+  if (x.model !== undefined) rows.push(["Model", x.model ? <span key="m" className="font-mono text-[12px] break-all">{x.model}</span> : "Not recorded"]);
+  if (x.input_tokens === undefined) return rows;
+  const u = runUsage(x);
+  rows.push([
+    "Tokens",
+    u && (u.input || u.output) ? (
+      <span key="t" className="tabular-nums">
+        {num(u.input)} in · {num(u.output)} out{u.cached ? ` · ${num(u.cached)} from cache` : ""}
+      </span>
+    ) : open ? (
+      "Set when the run ends"
+    ) : (
+      "Not reported"
+    ),
+  ]);
+  if (u?.turns) rows.push(["Turns", <span key="n" className="tabular-nums">{num(u.turns)}</span>]);
+  if (u?.cost) rows.push(["Cost", <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{usdText(u.cost)}</span>]);
+  return rows;
 }
 
 /** How long a run spent in each state, as bars of one whole. Nothing when it has no steps yet. */
