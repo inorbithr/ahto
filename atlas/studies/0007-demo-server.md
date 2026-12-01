@@ -1022,6 +1022,21 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Engine and UI at f460a66: Home tabs, several P2P networks, canvas-like run and probe (2026-12-01)
+
+- **f460a66, deployed at 03:50 UTC.** Same path as d56e0f5: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-88-gf460a66`.
+- **What it covers since d56e0f5.** #196 (several networks per node, a share list per
+  network, RFC 0034), #195 (Home in three tabs with an agent picker), #193 (five more
+  history questions timed for the Wins table), #190 (public-safety hits carry a reason),
+  #199 (the agent run page reads like the canvas Run frame), #200 (adding a probe reads
+  like the canvas Probe frame) and the deploy record #197.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-C6JiiznC.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
