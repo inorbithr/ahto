@@ -16,6 +16,17 @@ const (
 	AccessRun                // also dispatch agents to it
 )
 
+// String is the access as settings spell it: read, run, or none.
+func (a Access) String() string {
+	switch a {
+	case AccessRead:
+		return "read"
+	case AccessRun:
+		return "run"
+	}
+	return "none"
+}
+
 func parseAccess(s string) Access {
 	switch s {
 	case "read":
@@ -66,6 +77,24 @@ func (s *Shares) Set(networks []Network) {
 		m[n.ID] = rs
 	}
 	s.rules.Store(&m)
+}
+
+// List is network's share list as Allows enforces it: the entries Set kept, in settings
+// order, with their access spelled out. Nil for an unknown network or one sharing nothing.
+func (s *Shares) List(network string) []Share {
+	m := s.rules.Load()
+	if m == nil {
+		return nil
+	}
+	rs := (*m)[network]
+	if len(rs) == 0 {
+		return nil
+	}
+	out := make([]Share, len(rs))
+	for i, r := range rs {
+		out[i] = Share{Repo: r.glob, Access: r.access.String()}
+	}
+	return out
 }
 
 // Allows reports whether network may have access a to repo, a repository identity key.

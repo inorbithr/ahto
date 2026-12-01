@@ -454,6 +454,27 @@
     "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection."
   },
   {
+    "tag": "p2p",
+    "name": "GetSelf",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/self",
+    "description": "Returns what this node knows about itself in one network: peer ID, mode, the\naddresses it listens on and the ones it gives others, reachability and its bootstrap\npeers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this\nnode does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "ListNetworks",
+    "method": "GET",
+    "path": "/v1/p2p/networks",
+    "description": "Lists every network this node runs, in config order, with this node's peer ID, the\nnetwork's CA and fingerprint, its members, the peers connected now, and what this\nnode shares with it. Takes no input. Empty when p2p is off."
+  },
+  {
+    "tag": "p2p",
+    "name": "ListPeers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/peers",
+    "description": "Lists the peers connected in one network, by peer ID, with their name, addresses,\ndirection and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for\na network this node does not run."
+  },
+  {
     "tag": "security",
     "name": "GetAdvisory",
     "method": "GET",

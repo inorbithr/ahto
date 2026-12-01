@@ -66,7 +66,7 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
 			if err != nil {
 				return err
 			}
@@ -188,6 +188,15 @@ func TestSettingsReadOnlyWhenPublic(t *testing.T) {
 		}
 		if code := call(t, h, http.MethodPost, `{"values": {"log.level": "debug"}}`, nil); code == http.StatusOK {
 			t.Error("a public gateway saved a setting")
+		}
+		// Without identity, the p2p service would give anyone the node's peer IDs and
+		// addresses (RFC 0034): a public gateway leaves it out, even for a loopback caller.
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1/v1/p2p/networks", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			t.Errorf("a public gateway served /v1/p2p/networks: %s", rec.Body)
 		}
 	})
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {

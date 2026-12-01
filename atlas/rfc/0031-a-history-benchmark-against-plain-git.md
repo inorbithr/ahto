@@ -107,6 +107,17 @@ The first smoke run used an allow-list of read-only git and text commands instea
   - For each pair of arms, the paired difference in pass@1 with a 95 % percentile bootstrap interval that resamples tasks, since one task's seeds are not independent.
 - **Index time:** how long ahto took to index the five repositories goes on its own line. It is paid once, so it stays out of the per-run numbers.
 
+### The site's file (`report -json`)
+
+`bench history report -json` writes the same summary as one JSON document to stdout, schema `ahto.bench.history/v1`. A bench run redirects it straight to the site's `bench/latest.json`, which the site reads for its bench section. No script sits in between, and the text report and the file come from one summarizer, so they cannot disagree. It is the bench's counterpart of the speed file in RFC 0010.
+
+- **Top level:** `schema`, `measured_at` (the newest run's start, UTC, to the second), `model`, `runs`, `tasks`, `seeds`.
+- **`arms`:** in the order `files_git`, `files_git_ahto`, `ahto_only`, skipping an arm with no runs. Each has runs, tasks, pass@1, dollars per run, mean and median seconds, mean calls and mean tokens in, out and cached.
+- **`families`:** per family, then per arm: pass@1, dollars per run and mean seconds.
+- **`questions`:** one per task that has runs, in the task file's order, with its id, family, repository, the commit to 12 hex digits and the question sentence. Per arm: passed, runs, dollars per run and mean seconds. A run whose task is not in the task file (`-tasks`, the embedded set by default) still counts in `arms` and `families` and is left out of `questions`.
+- **Rounding:** pass@1 and dollars to 4 places, seconds to 1, calls to 2, tokens to whole numbers.
+- **The question sentence** is `Task.Question`, the same sentence the agent's prompt asks, so the site shows exactly what was asked. With it, the regression prompt now asks its question first, with the line quoted, and gives the line verbatim after it; the other families' prompts are unchanged.
+
 ## Alternatives considered
 
 - **Grade with a model:** this is cheaper to write, but it cannot be repeated and drifts with the grader. Git gives one answer.
@@ -183,3 +194,4 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-11-30: accepted. Built `bench history` (PRD 0008, ADR 0021). The plain git arms moved from a shell allow-list to Claude Code's sandbox after the first smoke run.
 - 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.
 - 2026-11-30: full run done, results above. Plain git ties git with ahto and beats ahto alone.
+- 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.

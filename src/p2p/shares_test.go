@@ -38,6 +38,16 @@ func TestSharesAllows(t *testing.T) {
 	if !s.Allows("acme", "example.com/acme/app", AccessRun) {
 		t.Error("a kept share stopped allowing")
 	}
+	if got := s.List("acme"); len(got) != 1 || got[0] != (Share{Repo: "example.com/acme/app", Access: "run"}) {
+		t.Errorf("List(acme) = %v, want the kept run share", got)
+	}
+	if got := s.List("demo"); got != nil {
+		t.Errorf("List(demo) = %v, want nil", got)
+	}
+	s.Set([]Network{{ID: "acme", Share: []Share{{Repo: "example.com/x", Access: "write"}}}})
+	if got := s.List("acme"); got != nil {
+		t.Errorf("List kept an entry Set drops: %v", got)
+	}
 	if (&Shares{}).Allows("acme", "example.com/acme/app", AccessRead) {
 		t.Error("empty Shares allows")
 	}

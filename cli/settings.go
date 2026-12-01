@@ -102,8 +102,9 @@ func (s Settings) Validate() error {
 // gateway builds the gateway from the settings in the context, with the source service
 // over the lake (src/source) and the function service (src/function) over its functions
 // folder. With m (identity on) it serves m's IdentityService and authorizes every call
-// with it. start loads both; closeAll closes everything.
-func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gateway, start, closeAll func(), err error) {
+// with it. net is the P2PService over the running networks; nil serves one with none.
+// start loads both; closeAll closes everything.
+func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server) (g *protocol.Gateway, start, closeAll func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
@@ -149,6 +150,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	if cfg.Public || cfg.Protocol.AllowRemote {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
 	}
+	// The P2PService names this node's peer IDs, addresses and members in each network:
+	// without identity to say who is an admin, only a loopback caller may read it.
+	if net == nil {
+		net = p2p.NewServer(nil, nil)
+	}
+	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
+	}
 	// A probe goes live only when a person approves it in the browser: an agent may ask
 	// for one, never approve it (atlas/studies/0030).
 	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe")
@@ -162,8 +171,8 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	}
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
-	local := make([]protocol.Local, 0, 8)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local} {
+	local := make([]protocol.Local, 0, 10)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local, net.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -560,7 +569,7 @@ func ServeCommand() *ucli.Command {
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Bool("stdio") {
-				g, start, closeAll, err := gateway(ctx, cmd, nil)
+				g, start, closeAll, err := gateway(ctx, cmd, nil, nil)
 				if err != nil {
 					return err
 				}
@@ -575,12 +584,12 @@ func ServeCommand() *ucli.Command {
 				}
 				return g.ServeMCP(ctx, in, out)
 			}
-			m, stop, err := serveP2P(ctx)
+			m, net, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
-			g, start, closeAll, err := gateway(ctx, cmd, m)
+			g, start, closeAll, err := gateway(ctx, cmd, m, net)
 			if err != nil {
 				return err
 			}
@@ -599,7 +608,7 @@ func MCPToolsCommand() *ucli.Command {
 		Usage:    "print the MCP tools the gateway would list, as JSON",
 		Category: "Serve",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
 			if err != nil {
 				return err
 			}
