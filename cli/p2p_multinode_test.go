@@ -61,7 +61,7 @@ func (ln *loopNode) sees(id peer.ID) bool {
 	return false
 }
 
-func eventuallyTrue(t *testing.T, what string, ok func() bool) {
+func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -149,7 +149,7 @@ func TestP2PMultiNode(t *testing.T) {
 			t.Errorf("a and %s do not see each other", ln.id)
 		}
 	}
-	eventuallyTrue(t, "b and c connect", func() bool { return b.sees(c.id) && c.sees(b.id) })
+	eventually(t, "b and c connect", func() bool { return b.sees(c.id) && c.sees(b.id) })
 
 	// The bootstrap node restarts with the same key and directory; b dials it at once.
 	if err := a.node.Close(); err != nil {
@@ -164,16 +164,16 @@ func TestP2PMultiNode(t *testing.T) {
 	}
 
 	// Revoking c closes its open connections and refuses its new ones.
-	eventuallyTrue(t, "c connects to a again", func() bool { return a.sees(c.id) || c.node.Start(t.Context()) == nil })
+	eventually(t, "c connects to a again", func() bool { return a.sees(c.id) || c.node.Start(t.Context()) == nil })
 	if _, err := ahtoAt(t, a.cfg, "revoke", c.id.String(), "--network", "acme"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.node.ReloadLog(); err != nil {
 		t.Fatal(err)
 	}
-	eventuallyTrue(t, "a closes c", func() bool { return !a.sees(c.id) })
-	eventuallyTrue(t, "b closes c", func() bool { return !b.sees(c.id) })
-	eventuallyTrue(t, "c sees the close", func() bool { return !c.sees(a.id) && !c.sees(b.id) })
+	eventually(t, "a closes c", func() bool { return !a.sees(c.id) })
+	eventually(t, "b closes c", func() bool { return !b.sees(c.id) })
+	eventually(t, "c sees the close", func() bool { return !c.sees(a.id) && !c.sees(b.id) })
 	if err := c.node.Start(t.Context()); err == nil {
 		t.Error("the revoked node got back in")
 	}
