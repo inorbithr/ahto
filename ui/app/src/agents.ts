@@ -24,7 +24,8 @@ const opt = (signal?: AbortSignal) => (signal ? { signal } : undefined);
 export const listAgents = (signal?: AbortSignal) =>
   call<Partial<Agents>>("/v1/agents", opt(signal)).then((r) => ({ agents: r.agents ?? [], default_agent: r.default_agent ?? "" }));
 
-export type AskAnswer = { text: string; run_id: string; usage?: { input_tokens?: number; output_tokens?: number } };
+/** An agent's answer. Token counts are int64, so the gateway sends them as strings. */
+export type AskAnswer = { text: string; run_id: string; usage?: { input_tokens?: string | number; output_tokens?: string | number } };
 
 /** One question to `name`, answered when the agent is done. `max_turns` caps the agent's turns (0: its own). */
 export const askAgent = (name: string, prompt: string, opts: { signal?: AbortSignal; max_turns?: number } = {}) =>
