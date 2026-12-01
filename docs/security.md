@@ -72,7 +72,7 @@ key near it. A prefix followed by 20 or more random characters is a `HIT` even w
 not have the exact shape of a key.
 
 `--public` adds home directories, IPv4 addresses, email addresses and the docs'
-`private:start` markers. It dismisses `/Users/you` and the like, documentation, loopback and
+private-block markers, which must never reach a page. It dismisses `/Users/you` and the like, documentation, loopback and
 other special-purpose addresses (the ranges the egress gate refuses, except private,
 shared and link-local ones), example domains, GitHub noreply addresses, `git@` remotes and
 addresses already masked. Addresses and home directories are masked in the output. In text,
