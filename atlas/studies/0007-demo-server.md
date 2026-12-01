@@ -995,6 +995,20 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites after that change: no address, private marker,
   secret or unmasked email.
 
+## Engine and UI at e5caa02: number args and a steady Repositories table (2026-12-01)
+
+- **e5caa02, deployed at 02:59 UTC.** Same path as fb497fd: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-77-ge5caa02`.
+- **What it covers since fb497fd.** #187 (every ahto-only bench task runs in one folder),
+  #188 (a sync no longer moves the Repositories table: the State column has a fixed width)
+  and #176 (a JSON number or boolean in a map of strings, such as `function_call` args, is
+  read as its text; other kinds are refused naming the key).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-BRaOhAvl.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
