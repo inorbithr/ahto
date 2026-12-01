@@ -34,6 +34,10 @@ import {
   debugOff,
   minutesLeft,
   personText,
+  probePageAt,
+  valueTree,
+  hitMarks,
+  valueShort,
   PROBE_CAPTURE,
   PROBE_LIMITS,
   PROBE_SECRETS,
@@ -635,4 +639,31 @@ test("attrRows drops the build machine's folders and keeps routes and plain valu
   assert.equal(rows[5][1], "built in …/proj/a/b.go");
   assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "…/dev/p/main.go"]]);
   for (const v of [rows[0][1], rows[1][1], rows[5][1]]) assert.doesNotMatch(v, /\/home\/|\/Users\/|\/root\//);
+});
+
+test("a probe's page address names the probe and, when picked, the hit", () => {
+  assert.equal(probePageAt("p 1"), "#/debugger/probe/p%201");
+  assert.equal(probePageAt("p1", 3), "#/debugger/probe/p1?hit=3");
+  assert.equal(probePageAt("p1", 0), "#/debugger/probe/p1");
+});
+
+test("a captured value is a tree when the gateway wrote a list or a map, else text", () => {
+  assert.deepEqual(valueTree('["a",1]'), ["a", 1]);
+  assert.deepEqual(valueTree('{"b":{"c":"[redacted]"}}'), { b: { c: "[redacted]" } });
+  assert.equal(valueTree("[redacted]"), "[redacted]");
+  assert.equal(valueTree("[cut]"), "[cut]");
+  assert.equal(valueTree("[not json"), "[not json");
+  assert.equal(valueTree("42"), "42");
+});
+
+test("a hit's masked and cut values are counted at any depth", () => {
+  assert.deepEqual(hitMarks([["token", "[redacted]"], ["cart", '{"items":["[cut]",{"card":"[redacted]"}]}'], ["n", "3"]]), { masked: 2, cut: 1 });
+  assert.deepEqual(hitMarks([]), { masked: 0, cut: 0 });
+});
+
+test("a value on the code line is short: a list or a map by its size, text cut with an ellipsis", () => {
+  assert.equal(valueShort('["a","b"]'), "[2 items]");
+  assert.equal(valueShort('{"a":1}'), "{1 field}");
+  assert.equal(valueShort("abcdef", 4), "abc…");
+  assert.equal(valueShort("abc", 4), "abc");
 });
