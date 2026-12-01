@@ -1,0 +1,859 @@
+// Home's boxes (atlas/studies/0033-a-home-page-built-on-what-ahto-has.md): the ask bar, the key-number tiles and
+// the panels the three tabs arrange. Each box reads only what ahto already serves (the lake, postures, advisory
+// feeds, agents and their runs, crashes, tasks, functions, sync jobs) through the calls the other pages use, so
+// nothing here is sample data. A box whose service is off on this gateway says so instead of a number.
+// The boards (which boxes each tab shows, in what order and how wide) are at the end; views/home-board.tsx lays
+// them out and lets a person rearrange them.
+import { cn } from "@inorbithr/ui/frame/cn";
+import { Plus, Settings2 } from "lucide-react";
+import type { ComponentType, ReactNode } from "react";
+import { MANAGE_AGENTS, providerOf, stateOf } from "../agents.ts";
+import { RPC, useLoad } from "../api.ts";
+import { Fill, HBars, Kpi, LEVEL_TEXT_CLASS, Trend } from "../charts.tsx";
+import { formatCode, overviewOf, withQuery } from "../code-route.ts";
+import { crashAt, debugOff, debuggerAt, listCrashes, listRuns, runPageAt, runStateText } from "../debug.ts";
+import { agoText, bytesText, dayText, num } from "../format.ts";
+import { addedMs, isBuiltin, listFunctions } from "../functions.ts";
+import type { Board, View } from "../home-layout.ts";
+import { hostOf, hotSpotsOf, lakeMonths, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
+import { useNow } from "../pages.tsx";
+import { Avatar, Dot, Panel, PersonName, Pill } from "../parts.tsx";
+import { homeRepos, usePins } from "../pins.ts";
+import {
+  feedsCheck,
+  findingsCheck,
+  gradeLetter,
+  LEVEL_TEXT,
+  postureNumbers,
+  SEVERITIES,
+  severityCounts,
+  type Level,
+  type SeverityKey,
+} from "../security-data.ts";
+import { getPosture, postureAddress } from "../source.ts";
+import { intervalText, untilText } from "../sync.ts";
+import { closed, listTree, STATES, stateKey } from "../tasks.ts";
+import { AgentMark, useAgents } from "./agent-picker.tsx";
+import { CARD, LENS_TILES, RepoCard, RepoState, activeJob, lensAt, openAdd, plural, useJobs } from "./lake.tsx";
+import { LakeSearch, lakeContext } from "./search.tsx";
+import { AdvisoryRows, abortable, cached, ms, useAdvisories, useSources } from "./security-advisories.tsx";
+import { GradeMark, SeverityBar, SeverityLegend } from "./security-charts.tsx";
+import { shortName } from "./workbench.tsx";
+
+// ── Shared reads ────────────────────────────────────────────────────────────────────────────────────────
+// Each goes through `cached`, so the tiles and panels that read the same thing share one request a minute.
+
+const HOW_MANY_POSTURES = 12;
+
+type RepoPosture = { repo: string; p: Awaited<ReturnType<typeof getPosture>> | null; error: string };
+
+/** The posture of each repository (the first twelve), read as the Security page reads it. */
+function usePostures(repos: RepoLake[]) {
+  const list = repos.slice(0, HOW_MANY_POSTURES).map((r) => r.repo);
+  const key = `home:postures:${list.join(",")}`;
+  return useLoad(
+    (s) =>
+      abortable(Promise.allSettled(list.map((repo) => cached(postureAddress({ repo }), () => getPosture({ repo })))), s).then((all) =>
+        all.map(
+          (x, i): RepoPosture => ({
+            repo: list[i],
+            p: x.status === "fulfilled" ? x.value : null,
+            error: x.status === "rejected" ? (x.reason instanceof Error ? x.reason.message : "No answer") : "",
+          }),
+        ),
+      ),
+    key,
+  );
+}
+
+const WORST: Level[] = ["risk", "watch", "good", "unchecked"];
+const worstOf = (levels: Level[]): Level => WORST.find((l) => levels.includes(l)) ?? "unchecked";
+
+/** The postures added up: graded findings, known-exploited and fixable ones, findings by severity, and the
+ *  worst level among them. */
+function postureSum(all: RepoPosture[] | null) {
+  const graded = (all ?? []).filter((x) => x.p && gradeLetter(x.p.grade));
+  const counts = Object.fromEntries(SEVERITIES.map((k) => [k, 0])) as Record<SeverityKey, number>;
+  let findings = 0;
+  let kev = 0;
+  let fixable = 0;
+  for (const x of graded) {
+    const n = postureNumbers(x.p);
+    if (!n) continue;
+    findings += n.findings;
+    kev += n.kev;
+    fixable += n.fixable;
+    const c = severityCounts(x.p?.bySeverity ?? []);
+    for (const k of SEVERITIES) counts[k] += c[k];
+  }
+  const level = graded.length ? worstOf(graded.map((x) => findingsCheck(postureNumbers(x.p)).level)) : "unchecked";
+  return { graded, counts, findings, kev, fixable, level };
+}
+
+/** Whether this gateway serves the Debugger to this browser; unknown counts as off. */
+function useDebugOn() {
+  const info = useNotifications().gateway.data?.info;
+  return !!info && !debugOff(info);
+}
+
+const useRuns = () => useLoad((s) => abortable(cached("home:runs", () => listRuns({ page_size: 20 })), s), "home:runs");
+
+function useCrashes(on: boolean) {
+  return useLoad((s) => (on ? abortable(cached("home:crashes", () => listCrashes({ page_size: 20 })), s) : Promise.resolve(null)), `home:crashes:${on}`);
+}
+
+const useTasks = () => useLoad((s) => abortable(cached("home:tasks", () => listTree("", 2)), s), "home:tasks");
+const useFunctions = () => useLoad((s) => abortable(cached("home:functions", () => listFunctions()), s), "home:functions");
+
+function useFeeds() {
+  const sources = useSources();
+  return { feeds: sources.data ? sources.data.sources.map((s) => ({ name: s.name, status: s.status, fetched: ms(s.fetched), records: Number(s.records) })) : null, error: sources.error };
+}
+
+/** The sync state of each repository: syncing now, failed last time, or fine; and the next sync due. */
+function useSyncState(repos: RepoLake[]) {
+  const jobs = useJobs();
+  const rows = repos.map((r) => ({ r, job: activeJob(jobs, r) }));
+  const syncing = rows.filter((x) => x.job).length;
+  const failed = rows.filter((x) => !x.job && (x.r.error || x.r.sync?.lastStatus === "failed")).length;
+  const next = Math.min(...repos.map((r) => (r.sync?.interval ? (r.sync.next ?? Infinity) : Infinity)));
+  return { rows, syncing, failed, next: Number.isFinite(next) ? next : null };
+}
+
+const go = (hash: string) => () => {
+  location.hash = hash;
+};
+const securityAt = (repos: RepoLake[]) => lensAt("security", repos[0].repo);
+const advisoriesAt = (repos: RepoLake[]) => withQuery(securityAt(repos), { tab: "advisories" });
+const tsMs = (t: string | null) => (t ? Date.parse(t) : 0);
+
+/** A quiet line in a box that has nothing to show, or whose service is off here. */
+const Quiet = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <p className={cn("text-muted-foreground px-1 py-4 text-center text-[12.5px] text-pretty", className)}>{children}</p>
+);
+
+/** A panel heading's link. */
+const More = ({ href, children }: { href: string; children: ReactNode }) => (
+  <a href={href} className="hover:text-foreground shrink-0 whitespace-nowrap">
+    {children}
+  </a>
+);
+
+// ── Key numbers ─────────────────────────────────────────────────────────────────────────────────────────
+
+type Body = ComponentType<{ repos: RepoLake[] }>;
+
+function KCommits({ repos }: { repos: RepoLake[] }) {
+  const pts = lakeMonths(repos);
+  const now = pts.at(-1)?.value ?? 0;
+  const before = pts.at(-2)?.value ?? 0;
+  return (
+    <Kpi
+      label="Commits this month"
+      value={num(now)}
+      sub={`so far · ${num(before)} last month`}
+      chart={pts.length > 1 ? <Trend bare partial points={pts.slice(-12)} what="commits" height={30} /> : null}
+      onOpen={go("#/history")}
+    />
+  );
+}
+
+function KAuthors({ repos }: { repos: RepoLake[] }) {
+  const now = useNow(60_000);
+  const people = peopleOf(repos);
+  const active = people?.filter((p) => (p.last ?? 0) > now - 90 * 86_400_000).length ?? 0;
+  return (
+    <Kpi
+      label="Active people"
+      value={people ? num(active) : "—"}
+      sub={people ? `committed in the last 90 days · ${num(people.length)} in all` : "The lake has not listed its people yet"}
+    />
+  );
+}
+
+function KFindings({ repos }: { repos: RepoLake[] }) {
+  const all = usePostures(repos);
+  const s = postureSum(all.data);
+  return (
+    <Kpi
+      label="Graded findings"
+      value={all.data ? num(s.findings) : "…"}
+      level={all.data ? s.level : undefined}
+      sub={all.data ? `${num(s.fixable)} fixable · ${s.graded.length} of ${Math.min(repos.length, HOW_MANY_POSTURES)} repositories graded` : "Reading the postures"}
+      chart={s.findings ? <SeverityBar counts={s.counts} height={6} what="findings" /> : null}
+      onOpen={go(securityAt(repos))}
+    />
+  );
+}
+
+function KKev({ repos }: { repos: RepoLake[] }) {
+  const all = usePostures(repos);
+  const s = postureSum(all.data);
+  const level: Level | undefined = !all.data ? undefined : !s.graded.length ? "unchecked" : s.kev ? "risk" : "good";
+  return (
+    <Kpi
+      label="Known exploited"
+      value={all.data ? num(s.kev) : "…"}
+      level={level}
+      sub="findings in CISA's catalog of flaws exploited in the wild"
+      onOpen={go(securityAt(repos))}
+    />
+  );
+}
+
+function KSync({ repos }: { repos: RepoLake[] }) {
+  const now = useNow();
+  const s = useSyncState(repos);
+  const fine = repos.length - s.failed - s.syncing;
+  return (
+    <Kpi
+      label="In sync"
+      value={`${num(fine)}/${num(repos.length)}`}
+      level={s.failed ? "watch" : "good"}
+      sub={s.syncing ? `${s.syncing} syncing now` : s.failed ? `${plural(s.failed, "repository", "repositories")} failed last time` : s.next ? `next sync ${untilText(s.next, now)}` : "no sync scheduled"}
+    />
+  );
+}
+
+function KLake({ repos }: { repos: RepoLake[] }) {
+  const t = totalsOf(repos);
+  return <Kpi label="Lake size" value={bytesText(t.size)} sub={`${num(t.files)} files · ${num(t.changes)} changes`} />;
+}
+
+function KRepos({ repos }: { repos: RepoLake[] }) {
+  const by = new Map<string, number>();
+  for (const r of repos) by.set(hostOf(r.repo), (by.get(hostOf(r.repo)) ?? 0) + 1);
+  const where = [...by].sort((a, b) => b[1] - a[1]).map(([h, n]) => `${n} ${h === "this Mac" ? "on this Mac" : `from ${h}`}`);
+  return <Kpi label="Repositories" value={num(repos.length)} sub={where.slice(0, 2).join(" · ")} onOpen={go("#/code")} />;
+}
+
+function KCrashes() {
+  const on = useDebugOn();
+  const r = useCrashes(on);
+  const groups = r.data?.crashes ?? [];
+  const total = groups.reduce((n, c) => n + c.count, 0);
+  if (!on) return <Kpi label="Crashes" value="—" sub="The Debugger is off on this gateway" />;
+  return (
+    <Kpi
+      label="Crashes"
+      value={r.data ? num(total) : r.error ? "—" : "…"}
+      level={r.data ? (total ? "watch" : "good") : undefined}
+      sub={r.error ? "The Debugger did not answer" : `${plural(groups.length, "kind", "kinds")} of panic kept`}
+      onOpen={go(debuggerAt("crashes"))}
+    />
+  );
+}
+
+const GRADES = ["A", "B", "C", "D", "E", "F"];
+
+function KGrades({ repos }: { repos: RepoLake[] }) {
+  const all = usePostures(repos);
+  const letters = (all.data ?? []).map((x) => (x.p ? gradeLetter(x.p.grade) : "")).filter(Boolean);
+  const worst = [...GRADES].reverse().find((g) => letters.includes(g)) ?? "";
+  const level: Level = !worst ? "unchecked" : "EF".includes(worst) ? "risk" : "CD".includes(worst) ? "watch" : "good";
+  const spread = GRADES.map((g) => [g, letters.filter((l) => l === g).length] as const).filter(([, n]) => n);
+  return (
+    <Kpi
+      label="Lowest grade"
+      value={all.data ? worst || "—" : "…"}
+      level={all.data ? level : undefined}
+      sub={spread.length ? spread.map(([g, n]) => `${g} ${n}`).join(" · ") : all.data ? "No repository graded yet" : "Reading the postures"}
+      onOpen={go(securityAt(repos))}
+    />
+  );
+}
+
+function KSources({ repos }: { repos: RepoLake[] }) {
+  const now = useNow(60_000);
+  const { feeds, error } = useFeeds();
+  const check = feeds ? feedsCheck(feeds, now) : null;
+  const ok = feeds?.filter((f) => f.status !== "failed").length ?? 0;
+  return (
+    <Kpi
+      label="Advisory feeds"
+      value={feeds ? `${ok}/${feeds.length}` : error ? "—" : "…"}
+      level={check?.level}
+      sub={check ? check.answer : error ? "The feeds did not answer" : "Reading the feeds"}
+      onOpen={go(advisoriesAt(repos))}
+    />
+  );
+}
+
+// ── Panels ──────────────────────────────────────────────────────────────────────────────────────────────
+
+function PCommits({ repos }: { repos: RepoLake[] }) {
+  const pts = lakeMonths(repos);
+  const shown = pts.slice(-36);
+  const total = shown.reduce((n, p) => n + p.value, 0);
+  return (
+    <Panel title="Commits by month" description={pts.length ? `${num(total)} in the last ${shown.length} months` : undefined} aside={<More href="#/history">History</More>} pad>
+      {shown.length > 1 ? <Trend points={shown} what="commits" partial height={150} /> : <Quiet>Not enough history for a chart yet.</Quiet>}
+    </Panel>
+  );
+}
+
+function PSecurity({ repos }: { repos: RepoLake[] }) {
+  const all = usePostures(repos);
+  const s = postureSum(all.data);
+  return (
+    <Panel title="Findings by severity" aside={<More href={securityAt(repos)}>Security</More>} pad>
+      {!all.data ? (
+        <Quiet>Reading the postures…</Quiet>
+      ) : !s.graded.length ? (
+        <Quiet>No repository graded yet. Security grades one from its manifests once the advisory feeds are in.</Quiet>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <p className="text-[12.5px]">
+            <b className="text-[20px] font-semibold tabular-nums">{num(s.findings)}</b>
+            <span className="text-muted-foreground"> graded findings in {plural(s.graded.length, "repository", "repositories")} · {num(s.fixable)} fixable</span>
+          </p>
+          <SeverityBar counts={s.counts} what="findings" />
+          <SeverityLegend counts={s.counts} />
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function PPosture({ repos }: { repos: RepoLake[] }) {
+  const all = usePostures(repos);
+  const rows = all.data ?? [];
+  return (
+    <Panel title="Posture by repository" description={repos.length > HOW_MANY_POSTURES ? `the first ${HOW_MANY_POSTURES}` : undefined} aside={<More href={securityAt(repos)}>Security</More>} pad>
+      {!all.data ? (
+        <Quiet>Reading the postures…</Quiet>
+      ) : (
+        <ul className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
+          {rows.map(({ repo, p, error }) => {
+            const n = postureNumbers(p);
+            const check = findingsCheck(n);
+            const letter = p ? gradeLetter(p.grade) : "";
+            return (
+              <li key={repo}>
+                <a href={lensAt("security", repo)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5" title={error || check.why}>
+                  {letter ? <GradeMark letter={letter} level={check.level} size={30} caption={false} /> : <span className="text-muted-foreground grid size-[30px] shrink-0 place-items-center rounded-full border text-[11px]">—</span>}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-[12.5px] font-medium">{shortName(repo)}</span>
+                    <span className={cn("truncate text-[11.5px]", letter ? LEVEL_TEXT_CLASS[check.level] : "text-muted-foreground")}>
+                      {error ? "Not read" : letter ? LEVEL_TEXT[check.level] : check.answer}
+                    </span>
+                  </span>
+                  {n && letter ? (
+                    <span className="text-muted-foreground shrink-0 text-right font-mono text-[11.5px]">
+                      {num(n.findings)}
+                      {n.kev ? <span className="ml-1.5 text-[var(--sev-high)]">KEV {n.kev}</span> : null}
+                    </span>
+                  ) : null}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PRuns() {
+  const now = useNow();
+  const r = useRuns();
+  const debug = useDebugOn();
+  const runs = r.data?.runs ?? [];
+  return (
+    <Panel title="Agent runs" description={runs.length ? `the latest ${runs.length}` : undefined} aside={debug ? <More href={debuggerAt("runs")}>Debugger</More> : null} pad>
+      {r.error ? (
+        <Quiet>The gateway did not list its agent runs.</Quiet>
+      ) : !r.data ? (
+        <Quiet>Reading the runs…</Quiet>
+      ) : !runs.length ? (
+        <Quiet>No agent has run yet. Ask one from the bar at the top; each answer is a run you can open here.</Quiet>
+      ) : (
+        <ul className="divide-y">
+          {runs.slice(0, 8).map((run) => {
+            const [label, tone] = runStateText(run.state);
+            const at = tsMs(run.ended_at) || tsMs(run.started_at) || tsMs(run.created_at);
+            const row = (
+              <>
+                <AgentMark name={run.agent} size={20} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[12.5px] font-medium">{run.agent}</span>
+                  <span className="text-muted-foreground truncate text-[11.5px]">
+                    <span className="font-mono">{run.id.slice(0, 8)}</span>
+                    {run.error ? ` · ${run.error}` : ""}
+                  </span>
+                </span>
+                <Pill tone={tone}>{label}</Pill>
+                <span className="text-muted-foreground w-16 shrink-0 text-right text-[11.5px]">{at ? agoText(at, now) : ""}</span>
+              </>
+            );
+            return (
+              <li key={run.id}>
+                {debug ? (
+                  <a href={runPageAt(run.id)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-2">
+                    {row}
+                  </a>
+                ) : (
+                  <div className="flex items-center gap-2.5 py-2">{row}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PAgents() {
+  const list = useAgents();
+  const agents = list.data?.agents ?? [];
+  const ready = agents.filter((a) => stateOf(a).ready).length;
+  return (
+    <Panel
+      title="Agents"
+      description={agents.length ? `${ready} of ${agents.length} ready` : undefined}
+      aside={
+        <a href={MANAGE_AGENTS} className="hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Agents are keys in ahto's config file; Settings › Developer shows it">
+          <Settings2 className="size-3.5" /> Manage
+        </a>
+      }
+      pad
+    >
+      {list.error ? (
+        <Quiet>The gateway did not list its agents.</Quiet>
+      ) : !list.data ? (
+        <Quiet>Reading the agents…</Quiet>
+      ) : !agents.length ? (
+        <Quiet>No agents in ahto's config file.</Quiet>
+      ) : (
+        <ul className="grid gap-x-6 @xl:grid-cols-2">
+          {agents.map((a) => {
+            const s = stateOf(a);
+            return (
+              <li key={a.name} className="flex items-center gap-2.5 py-1.5">
+                <AgentMark name={a.name} size={26} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[12.5px] font-medium">
+                    {a.name}
+                    {a.name === list.data?.default_agent ? <span className="text-muted-foreground font-normal"> · default</span> : null}
+                  </span>
+                  <span className="text-muted-foreground truncate text-[11.5px]">{providerOf(a.name)}</span>
+                </span>
+                <span className="text-muted-foreground flex max-w-[45%] min-w-0 items-center gap-1.5 text-[11.5px]" title={s.text}>
+                  <Dot tone={s.ready ? "ok" : "idle"} />
+                  <span className="truncate">{s.ready ? "Ready" : s.text}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PRepos({ repos }: { repos: RepoLake[] }) {
+  const canAdd = useAllowed(RPC.addRepository);
+  const pins = usePins();
+  return (
+    <Panel title="Repositories" description={plural(repos.length, "repository", "repositories")} aside={<More href="#/code">See all</More>} pad>
+      <div className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
+        {homeRepos(repos, pins, canAdd ? 5 : 6).map((r) => (
+          <RepoCard key={r.repo} r={r} pinnable />
+        ))}
+        {canAdd ? (
+          <ReadOnly off={!canAdd}>
+            <button
+              type="button"
+              onClick={() => openAdd()}
+              className="text-muted-foreground hover:border-foreground/30 flex flex-col justify-center gap-2 rounded-xl border border-dashed px-4 py-3.5 text-left transition-colors"
+            >
+              <span className="text-foreground grid size-8 place-items-center rounded-lg border">
+                <Plus className="size-4" />
+              </span>
+              <span className="text-foreground font-semibold">Add a repository</span>
+              <span className="text-[12px] leading-normal">A Git URL or a folder on this machine. ahto reads its whole history into the lake.</span>
+            </button>
+          </ReadOnly>
+        ) : null}
+      </div>
+    </Panel>
+  );
+}
+
+function PLenses() {
+  return (
+    <Panel title="Look at it another way" pad>
+      <div className="grid grid-cols-2 gap-2.5 @xl:grid-cols-3 @4xl:grid-cols-5">
+        {LENS_TILES.map(([id, name, text, icon]) => (
+          <a key={id} href={`#/${id}`} className={cn(CARD, "hover:border-foreground/25 flex flex-col gap-1.5 p-3 transition-colors")}>
+            <span className="bg-muted/50 grid size-7 place-items-center rounded-md border">{icon}</span>
+            <b className="font-semibold">{name}</b>
+            <span className="text-muted-foreground text-[12px] leading-[1.45]">{text}</span>
+          </a>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function PHot({ repos }: { repos: RepoLake[] }) {
+  const hot = hotSpotsOf(repos, 6);
+  return (
+    <Panel title={repos.length > 1 ? "Hot spots across the lake" : "Hot spots"} description="files changed most" pad>
+      {hot.length ? (
+        <ul className="flex flex-col gap-2">
+          {hot.map((f) => {
+            const cut = f.path.lastIndexOf("/") + 1;
+            return (
+              <li key={f.repo + f.path}>
+                <a
+                  href={formatCode({ view: "blob", repo: f.repo, ref: "HEAD", path: f.path })}
+                  title={`${f.path} in ${shortName(f.repo)}: ${plural(f.commits, "change")}${f.authors ? ` by ${plural(f.authors, "person", "people")}` : ""}`}
+                  className="group flex items-center gap-3"
+                >
+                  <span className="w-[45%] truncate font-mono text-[12px] group-hover:underline">
+                    <span className="text-muted-foreground">{f.path.slice(0, cut)}</span>
+                    {f.path.slice(cut)}
+                  </span>
+                  <Fill className="flex-1" value={f.commits / hot[0].commits} />
+                  <span className="w-8 text-right font-mono text-[12px]">{f.commits}</span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <Quiet>No file changed more than once yet.</Quiet>
+      )}
+    </Panel>
+  );
+}
+
+function PLately({ repos }: { repos: RepoLake[] }) {
+  const latest = latestOf(repos, 6);
+  return (
+    <Panel title="Lately" aside={<More href="#/history">History</More>} pad>
+      {latest.length ? (
+        <ul className="flex flex-col gap-3">
+          {latest.map((c) => (
+            <li key={c.repo + c.commit}>
+              <a href={formatCode({ view: "commit", repo: c.repo, id: c.commit })} className="group flex gap-2.5">
+                <Avatar name={c.author} />
+                <span className="flex min-w-0 flex-col gap-px">
+                  <span className="truncate leading-[1.4] group-hover:underline">{c.subject}</span>
+                  <span className="text-muted-foreground truncate text-[11.5px]">
+                    {c.author.trim() || <i>no name in git</i>} · <span className="font-mono">{c.commit.slice(0, 7)}</span> · {dayText(c.time)}
+                    {repos.length > 1 ? ` · ${shortName(c.repo)}` : ""}
+                  </span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Quiet>No changes in the lake yet.</Quiet>
+      )}
+    </Panel>
+  );
+}
+
+function PPeople({ repos }: { repos: RepoLake[] }) {
+  const people = peopleOf(repos);
+  const top = people?.[0]?.commits ?? 1;
+  const at = lakeContext(repos).at;
+  return (
+    <Panel title="People" description={people ? `${num(people.length)} in all` : undefined} pad>
+      {people?.length ? (
+        <ul className="grid gap-x-6 gap-y-2 @2xl:grid-cols-2">
+          {people.slice(0, 8).map((p, i) => (
+            <li key={p.email || p.name || i} className="flex min-w-0 items-center gap-2.5">
+              <Avatar name={p.name} />
+              <PersonName {...p} at={p.repo ?? at} className="w-32 shrink-0" />
+              <Fill className="flex-1" value={p.commits / top} />
+              <span className="text-muted-foreground w-12 text-right font-mono text-[12px]">{num(p.commits)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Quiet>The lake has not listed its people yet.</Quiet>
+      )}
+    </Panel>
+  );
+}
+
+function PAdvisories({ repos }: { repos: RepoLake[] }) {
+  const r = useAdvisories({ pageSize: 6, order: "epss" });
+  const shown = r.data ?? r.last;
+  return (
+    <Panel title="Most likely to be exploited" description="by EPSS, every ecosystem" aside={<More href={advisoriesAt(repos)}>Advisories</More>}>
+      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No advisories synced yet." : "Reading the advisories…"} />}
+    </Panel>
+  );
+}
+
+function PKev({ repos }: { repos: RepoLake[] }) {
+  const r = useAdvisories({ kevOnly: true, pageSize: 6, order: "published" });
+  const shown = r.data ?? r.last;
+  return (
+    <Panel title="Known exploited, newest" aside={<More href={withQuery(advisoriesAt(repos), { kev: "1" })}>All</More>}>
+      {r.error && !shown ? <Quiet>The advisory feeds did not answer.</Quiet> : <AdvisoryRows rows={shown?.advisories ?? []} hash={advisoriesAt(repos)} empty={shown ? "No known-exploited advisories synced yet." : "Reading the advisories…"} />}
+    </Panel>
+  );
+}
+
+function PSources({ repos }: { repos: RepoLake[] }) {
+  const now = useNow(60_000);
+  const { feeds, error } = useFeeds();
+  const check = feeds ? feedsCheck(feeds, now) : null;
+  return (
+    <Panel title="Advisory feeds" description={check?.answer} aside={<More href={advisoriesAt(repos)}>Advisories</More>} pad>
+      {error && !feeds ? (
+        <Quiet>The feeds did not answer.</Quiet>
+      ) : !feeds ? (
+        <Quiet>Reading the feeds…</Quiet>
+      ) : !feeds.length ? (
+        <Quiet>No feed synced yet. Security syncs OSV, KEV and EPSS when you ask it to.</Quiet>
+      ) : (
+        <ul className="divide-y">
+          {feeds.map((f) => (
+            <li key={f.name} className="flex items-center gap-2.5 py-1.5 text-[12.5px]">
+              <Dot tone={f.status === "failed" ? "bad" : "ok"} title={f.status} />
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{f.name}</span>
+              <span className="text-muted-foreground shrink-0 font-mono text-[11.5px]">{num(f.records)}</span>
+              <span className="text-muted-foreground w-20 shrink-0 text-right text-[11.5px]">{f.fetched ? agoText(f.fetched, now) : "never"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PTasks() {
+  const r = useTasks();
+  const tasks = r.data ?? [];
+  const open = tasks.filter((t) => !closed(t.state)).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return (
+    <Panel title="Tasks" description={r.data ? `${num(open.length)} open of ${num(tasks.length)}` : undefined} aside={<More href="#/tasks">Tasks</More>} pad>
+      {r.error ? (
+        <Quiet>The task list did not answer.</Quiet>
+      ) : !r.data ? (
+        <Quiet>Reading the tasks…</Quiet>
+      ) : !tasks.length ? (
+        <Quiet>No tasks yet.</Quiet>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <HBars rows={STATES.map((s) => ({ key: s.k, label: s.name, value: tasks.filter((t) => stateKey(t.state) === s.k).length }))} />
+          <ul className="flex flex-col gap-1">
+            {open.slice(0, 3).map((t) => (
+              <li key={t.id}>
+                <a href={`#/tasks/${encodeURIComponent(t.id)}`} className="hover:text-foreground text-muted-foreground block truncate text-[12px]">
+                  {t.title}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function PFunctions() {
+  const r = useFunctions();
+  const all = r.data ?? [];
+  const added = all.filter((f) => !isBuiltin(f)).sort((a, b) => addedMs(b) - addedMs(a));
+  return (
+    <Panel title="Functions" description={r.data ? `${all.length - added.length} built in · ${added.length} added` : undefined} aside={<More href="#/functions">Functions</More>} pad>
+      {r.error ? (
+        <Quiet>The functions did not answer.</Quiet>
+      ) : !r.data ? (
+        <Quiet>Reading the functions…</Quiet>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {(added.length ? added : all).slice(0, 5).map((f) => (
+            <li key={f.name} className="flex items-center gap-2 text-[12.5px]">
+              <a href={`#/functions/${encodeURIComponent(f.name)}`} className="min-w-0 flex-1 truncate font-mono text-[12px] hover:underline">
+                {f.name}
+              </a>
+              <span className="text-muted-foreground shrink-0 text-[11.5px]">{isBuiltin(f) ? "built in" : addedMs(f) ? dayText(addedMs(f)) : "added"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PCrashes() {
+  const now = useNow();
+  const on = useDebugOn();
+  const r = useCrashes(on);
+  const groups = r.data?.crashes ?? [];
+  return (
+    <Panel title="Crashes" description={groups.length ? plural(groups.length, "kind", "kinds") : undefined} aside={on ? <More href={debuggerAt("crashes")}>Debugger</More> : null} pad>
+      {!on ? (
+        <Quiet>The Debugger is off on this gateway, so its crashes are not shown here.</Quiet>
+      ) : r.error ? (
+        <Quiet>The Debugger did not answer.</Quiet>
+      ) : !r.data ? (
+        <Quiet>Reading the crashes…</Quiet>
+      ) : !groups.length ? (
+        <Quiet>No crash reported.</Quiet>
+      ) : (
+        <ul className="divide-y">
+          {groups.slice(0, 6).map((c) => (
+            <li key={c.id}>
+              <a href={crashAt(c.id)} className="hover:bg-accent/60 -mx-1.5 flex items-center gap-2.5 rounded-lg px-1.5 py-1.5">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-mono text-[12px]">{c.panic || "panic"}</span>
+                  <span className="text-muted-foreground truncate text-[11.5px]">
+                    {c.service}
+                    {c.version ? ` ${c.version}` : ""}
+                    {c.top?.function ? ` · ${c.top.function}` : ""}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[12px]">×{num(c.count)}</span>
+                <span className="text-muted-foreground w-16 shrink-0 text-right text-[11.5px]">{c.last_seen ? agoText(tsMs(c.last_seen), now) : ""}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function PSync({ repos }: { repos: RepoLake[] }) {
+  const now = useNow();
+  const s = useSyncState(repos);
+  return (
+    <Panel
+      title="Sync"
+      description={s.syncing ? `${s.syncing} syncing now` : s.failed ? `${s.failed} failed last time` : "every repository read"}
+      aside={<More href="#/code">Repositories</More>}
+      pad
+    >
+      <ul className="grid gap-x-6 @2xl:grid-cols-2">
+        {s.rows.map(({ r, job }) => (
+          <li key={r.repo} className="flex min-w-0 items-center gap-2.5 border-b py-1.5 last:border-b-0">
+            <a href={overviewOf(r.repo)} className="min-w-0 flex-1 truncate text-[12.5px] font-medium hover:underline">
+              {shortName(r.repo)}
+            </a>
+            <RepoState r={r} job={job} />
+            <span className="text-muted-foreground w-28 shrink-0 truncate text-right text-[11.5px]">
+              {r.sync?.interval ? (r.sync.next ? `next ${untilText(r.sync.next, now)}` : intervalText(r.sync.interval)) : r.sync?.last ? `read ${agoText(r.sync.last, now)}` : "by hand"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+function Ask({ repos }: { repos: RepoLake[] }) {
+  return <LakeSearch lake={repos} ask />;
+}
+
+// ── The boxes and the boards ────────────────────────────────────────────────────────────────────────────
+
+export type BoxKind = "top" | "kpi" | "panel";
+export type BoxDef = { title: string; kind: BoxKind; Body: Body };
+
+export const BOXES: Record<string, BoxDef> = {
+  ask: { title: "Ask bar", kind: "top", Body: Ask },
+  "k:commits": { title: "Commits this month", kind: "kpi", Body: KCommits },
+  "k:authors": { title: "Active people", kind: "kpi", Body: KAuthors },
+  "k:findings": { title: "Graded findings", kind: "kpi", Body: KFindings },
+  "k:kev": { title: "Known exploited", kind: "kpi", Body: KKev },
+  "k:sync": { title: "In sync", kind: "kpi", Body: KSync },
+  "k:lake": { title: "Lake size", kind: "kpi", Body: KLake },
+  "k:repos": { title: "Repositories", kind: "kpi", Body: KRepos },
+  "k:crashes": { title: "Crashes", kind: "kpi", Body: KCrashes },
+  "k:grades": { title: "Lowest grade", kind: "kpi", Body: KGrades },
+  "k:sources": { title: "Advisory feeds", kind: "kpi", Body: KSources },
+  "p:commits": { title: "Commits by month", kind: "panel", Body: PCommits },
+  "p:security": { title: "Findings by severity", kind: "panel", Body: PSecurity },
+  "p:posture": { title: "Posture by repository", kind: "panel", Body: PPosture },
+  "p:runs": { title: "Agent runs", kind: "panel", Body: PRuns },
+  "p:agents": { title: "Agents", kind: "panel", Body: PAgents },
+  "p:repos": { title: "Repositories", kind: "panel", Body: PRepos },
+  "p:lenses": { title: "Look at it another way", kind: "panel", Body: PLenses },
+  "p:hot": { title: "Hot spots", kind: "panel", Body: PHot },
+  "p:lately": { title: "Lately", kind: "panel", Body: PLately },
+  "p:people": { title: "People", kind: "panel", Body: PPeople },
+  "p:adv": { title: "Most likely to be exploited", kind: "panel", Body: PAdvisories },
+  "p:kev": { title: "Known exploited, newest", kind: "panel", Body: PKev },
+  "p:sources": { title: "Advisory feeds", kind: "panel", Body: PSources },
+  "p:tasks": { title: "Tasks", kind: "panel", Body: PTasks },
+  "p:fn": { title: "Functions", kind: "panel", Body: PFunctions },
+  "p:debug": { title: "Crashes", kind: "panel", Body: PCrashes },
+  "p:sync": { title: "Sync", kind: "panel", Body: PSync },
+};
+
+/** A board from [id, width] pairs; a tile or the ask bar has no width. */
+const board = (items: readonly (string | readonly [string, Board["spans"][string]])[]): Board => {
+  const ids: string[] = [];
+  const spans: Record<string, Board["spans"][string]> = {};
+  for (const x of items) {
+    if (typeof x === "string") ids.push(x);
+    else {
+      ids.push(x[0]);
+      spans[x[0]] = x[1];
+    }
+  }
+  return { ids, spans };
+};
+
+export const BOARDS: Record<View, Board> = {
+  command: board([
+    "ask",
+    "k:commits",
+    "k:authors",
+    "k:findings",
+    "k:kev",
+    "k:sync",
+    "k:lake",
+    ["p:commits", 8],
+    ["p:security", 4],
+    ["p:runs", 7],
+    ["p:agents", 5],
+    ["p:repos", 12],
+    ["p:lately", 7],
+    ["p:hot", 5],
+    ["p:adv", 8],
+    ["p:kev", 4],
+    ["p:tasks", 4],
+    ["p:fn", 4],
+    ["p:debug", 4],
+    ["p:people", 7],
+    ["p:sync", 5],
+    ["p:lenses", 12],
+  ]),
+  fleet: board(["ask", "k:repos", "k:sync", "k:lake", "k:commits", "k:authors", "k:crashes", ["p:sync", 7], ["p:agents", 5], ["p:runs", 12], ["p:repos", 12], ["p:commits", 8], ["p:people", 4]]),
+  health: board([
+    "ask",
+    "k:findings",
+    "k:kev",
+    "k:grades",
+    "k:sources",
+    "k:crashes",
+    "k:sync",
+    ["p:posture", 7],
+    ["p:security", 5],
+    ["p:adv", 7],
+    ["p:kev", 5],
+    ["p:sources", 5],
+    ["p:debug", 7],
+    ["p:sync", 12],
+  ]),
+};
+
+/** Each tab's line under its heading. */
+export const INTRO: Record<View, string> = {
+  command: "Everything the lake knows, on one page.",
+  fleet: "The repositories, how they sync, and the agents that work on them.",
+  health: "Posture, findings, known-exploited packages, crashes and sync health.",
+};

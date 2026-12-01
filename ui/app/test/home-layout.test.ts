@@ -10,6 +10,7 @@ import {
   readDefaultView,
   readLayout,
   resetLayout,
+  withinGroup,
   spanOf,
   stepped,
   toggledHidden,
@@ -128,4 +129,13 @@ test("stepping moves among the boxes that show and stops at the ends", () => {
 
 test("Settings' Reset layout knows every key the home writes", () => {
   assert.deepEqual(HOME_KEYS, ["ahto.home.default", "ahto.home.layout.command", "ahto.home.layout.fleet", "ahto.home.layout.health"]);
+});
+
+test("a box moves within its group and the other groups keep their places", () => {
+  const order = ["ask", "k:a", "k:b", "p:x", "p:y", "p:z"];
+  const panel = (id: string) => id.startsWith("p:");
+  // The first panel stepped up stays first among the panels instead of crossing into the tiles.
+  assert.deepEqual(withinGroup(order, panel, (g) => stepped(g, [], "p:x", -1)), order);
+  assert.deepEqual(withinGroup(order, panel, (g) => moved(g, "p:z", 0)), ["ask", "k:a", "k:b", "p:z", "p:x", "p:y"]);
+  assert.deepEqual(withinGroup(order, (id) => id.startsWith("k:"), (g) => stepped(g, [], "k:a", 1)), ["ask", "k:b", "k:a", "p:x", "p:y", "p:z"]);
 });

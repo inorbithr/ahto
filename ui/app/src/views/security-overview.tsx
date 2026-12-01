@@ -21,7 +21,7 @@ import {
   FINDING_KINDS,
   findingsCheck,
   gradeLetter,
-  gradedCount,
+  postureNumbers,
   int,
   kindCounts,
   LEVEL_TEXT,
@@ -46,10 +46,6 @@ const DAY = 86_400_000;
 const go = (href: string) => () => {
   location.hash = href;
 };
-
-/** The posture's numbers for the checks, or null while it is read. */
-const postureNumbers = (p: GetPostureResponse | null) =>
-  p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
 
 /** The safety level's checks this tab answers itself (the repository's flaws, the advisory data), after the
  *  ones the lens passes in (maintenance, ownership, the code scan). */

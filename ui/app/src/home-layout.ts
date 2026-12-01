@@ -136,3 +136,11 @@ export const toggledHidden = (l: Layout, id: string): Layout => ({
 });
 
 export const withSpan = (l: Layout, id: string, n: Span): Layout => ({ ...l, span: { ...l.span, [id]: n } });
+
+/** `order` with only the ids of one group (the ask bar, the tiles or the panels) rearranged by `change`, which
+ *  gets them in order; they go back into the places that group had, so a box never leaves its group. */
+export function withinGroup(order: readonly string[], inGroup: (id: string) => boolean, change: (group: string[]) => string[]): string[] {
+  const next = change(order.filter(inGroup));
+  let i = 0;
+  return order.map((x) => (inGroup(x) ? (next[i++] ?? x) : x));
+}

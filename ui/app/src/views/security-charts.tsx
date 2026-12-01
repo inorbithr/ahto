@@ -311,12 +311,12 @@ export function Scatter({ dots, onPick, height = 240 }: { dots: readonly Dot[]; 
 // ── Grade ────────────────────────────────────────────────────────────────────────────────────
 
 /** The posture's grade letter in a tile of its level's colour, with the level's icon and words. */
-export function GradeMark({ letter, level, size = 76 }: { letter: string; level: Level; size?: number }) {
+export function GradeMark({ letter, level, size = 76, caption = true }: { letter: string; level: Level; size?: number; caption?: boolean }) {
   const Icon = LEVEL_ICON[level];
   return (
     <span className="flex shrink-0 flex-col items-center gap-1.5">
       <span
-        className="flex items-center justify-center rounded-2xl font-semibold"
+        className={cn("flex items-center justify-center font-semibold", size < 40 ? "rounded-md" : "rounded-2xl")}
         style={{
           width: size,
           height: size,
@@ -329,10 +329,12 @@ export function GradeMark({ letter, level, size = 76 }: { letter: string; level:
       >
         {letter || "–"}
       </span>
-      <span className={cn("flex items-center gap-1 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
-        <Icon className="size-3.5" />
-        {LEVEL_TEXT[level]}
-      </span>
+      {caption ? (
+        <span className={cn("flex items-center gap-1 text-[11.5px] font-medium", LEVEL_TEXT_CLASS[level])}>
+          <Icon className="size-3.5" />
+          {LEVEL_TEXT[level]}
+        </span>
+      ) : null}
     </span>
   );
 }

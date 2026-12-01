@@ -481,6 +481,27 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
   };
 }
 
+/** Commits per month across the lake: every month from the first with a commit to `until`'s month, 0 where
+ *  none landed, so a chart's last point is this month (Home's commit tile and panel). */
+export function lakeMonths(repos: RepoLake[], until = Date.now()): { start: number; value: number }[] {
+  const key = (ms: number) => {
+    const d = new Date(ms);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  };
+  const by = new Map<number, number>();
+  for (const r of repos) for (const m of r.months) if (m.start > 0 && m.commits > 0) by.set(key(m.start), (by.get(key(m.start)) ?? 0) + m.commits);
+  if (!by.size) return [];
+  const first = new Date(Math.min(...by.keys()));
+  const end = key(Math.max(until, ...by.keys()));
+  const out: { start: number; value: number }[] = [];
+  for (let i = 0; ; i++) {
+    const start = Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + i, 1);
+    if (start > end) break;
+    out.push({ start, value: by.get(start) ?? 0 });
+  }
+  return out;
+}
+
 /** Where a repository comes from, as the design writes it: its host, or "this Mac" for a folder. */
 export const hostOf = (repo: string) =>
   /^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac";

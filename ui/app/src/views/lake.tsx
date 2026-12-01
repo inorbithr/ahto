@@ -548,7 +548,7 @@ const jobsOf = (all: SyncJob[] | null, repo: string, id = "") =>
   (all ?? []).filter((j) => (id && j.repo === id) || j.repoName === repo);
 
 /** The job running for a repository: from the job list once it is in, else the one the lake listed with it. */
-const activeJob = (
+export const activeJob = (
   all: Jobs,
   r: { repo: string; sync?: RepoSync },
 ): SyncJob | undefined =>

@@ -13,6 +13,12 @@ export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string>
   return `#/debugger${p ? `?${p}` : ""}`;
 };
 
+/** The address of a trace (and a span in it), of a crash group, or of one agent run. Home links to crashes
+ *  and runs too, so they live here beside debuggerAt rather than in the Debugger page. */
+export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
+export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
+export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
+
 /** Whether the Debugger is off on this gateway: on a public server, one open to other machines, or one that
  *  refuses its reads. Every page that offers a Debugger action asks this, so none offers what the gateway hides. */
 export const debugOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rpcs">) =>
