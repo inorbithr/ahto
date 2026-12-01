@@ -120,13 +120,7 @@ func (nd *Node) goDialMembers() {
 	if !nd.dialing.CompareAndSwap(false, true) {
 		return
 	}
-	nd.lifeMu.Lock()
-	defer nd.lifeMu.Unlock()
-	if nd.closed {
-		nd.dialing.Store(false)
-		return
-	}
-	nd.wg.Go(func() {
+	if !nd.goHeld(func() {
 		for {
 			nd.redial.Store(false)
 			nd.dialMembers(nd.ctx)
@@ -136,7 +130,9 @@ func (nd *Node) goDialMembers() {
 				return
 			}
 		}
-	})
+	}) {
+		nd.dialing.Store(false)
+	}
 }
 
 // A member not reached waits memberRetryMin before the next try, twice as long after
