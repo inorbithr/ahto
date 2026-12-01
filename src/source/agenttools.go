@@ -88,9 +88,12 @@ func (s *Server) agentTools() []function.Builtin {
 var sectionCols = []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
 	{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
 
-// sectionLimit is the most rows per section of a sectioned answer, def by default.
+// sectionLimit is limitParam for a sectioned answer: it counts per section, and every
+// section can fill it, so it caps at 500.
 func sectionLimit(def int) function.Param {
-	return function.Param{Name: "limit", Type: function.ParamInt, Default: strconv.Itoa(def), Min: 1, Max: 500, Description: "the most rows per section"}
+	p := limitParam(def)
+	p.Max, p.Description = 500, "the most rows per section"
+	return p
 }
 
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
