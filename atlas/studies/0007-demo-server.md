@@ -976,6 +976,25 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Engine and UI at fb497fd: agent connections and folded helpers (2026-12-01)
+
+- **fb497fd, deployed at 02:20 UTC.** Same path as 3e48f9e: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-72-gfb497fd`.
+- **What it covers since 3e48f9e.** #182 (a p2p dial retries the addresses the DHT lookup
+  learned), #183 (agent connections: custom APIs, DeepSeek, MCP headers and the settings
+  pane) and #179 (duplicate helpers folded into one; the agent tools mask emails).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-CGtUwRVr.js`, this build.
+- **A false hit in the public-safety check, fixed in the check.** The secrets pattern
+  matched the bare prefix `sk-ant-`. #183's settings pane shows `sk-ant-…` as the
+  placeholder of the Claude API key field, so the new bundle hit. No key is in it. The
+  pattern now needs a key body after a prefix (`sk-ant-` and 20 or more key characters, and
+  the same for `ghp_` and `github_pat_`), as `src/secscan/secscan.go` already does. A probe
+  line with a real-shaped key still hits; the placeholder does not.
+- **Public safety.** Clean on both sites after that change: no address, private marker,
+  secret or unmasked email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
