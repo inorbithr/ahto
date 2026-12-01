@@ -250,7 +250,7 @@ func persistedWriteToken() (string, bool) {
 	if lake == "" {
 		return mintToken(), true // no data dir: a fresh token each run
 	}
-	path := filepath.Join(filepath.Dir(lake), "write-token")
+	path := lakedir.WriteToken(lake)
 	if b, err := os.ReadFile(path); err == nil {
 		if t := strings.TrimSpace(string(b)); t != "" {
 			return t, false

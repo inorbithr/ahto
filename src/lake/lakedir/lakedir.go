@@ -6,6 +6,7 @@ package lakedir
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
 )
@@ -24,6 +25,11 @@ const (
 // Default is the lake directory when the config names none: $XDG_DATA_HOME/ahto/lake,
 // else $HOME/.local/share/ahto/lake; "" when neither is set.
 func Default() string { return datadir.Join("lake") }
+
+// WriteToken is the file beside a lake that keeps the write token a loopback gateway
+// without identity requires in the Ahto-Write header (atlas/studies/0036): the gateway
+// mints it, and a client on the same machine, such as the bench, reads it.
+func WriteToken(lake string) string { return filepath.Join(filepath.Dir(lake), "write-token") }
 
 // ManifestName is the file name of the manifest with sequence number seq.
 func ManifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }

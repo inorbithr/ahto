@@ -20,6 +20,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Arms of the bench.
@@ -109,6 +110,28 @@ type RunOptions struct {
 	NewAgent func(servers map[string]agent.MCPServer) (agent.Agent, error)
 	// Quiet leaves out the line per run.
 	Quiet bool
+	// WriteToken is the gateway's write token for the ahto arms; empty is $AHTO_WRITE_TOKEN,
+	// else the token the gateway keeps beside the lake (lakedir.WriteToken).
+	WriteToken string
+}
+
+// writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
+// none is known: then a loopback gateway without identity refuses function_call.
+func writeToken(f RunOptions) string {
+	if f.WriteToken != "" {
+		return f.WriteToken
+	}
+	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
+		return t
+	}
+	if f.Lake == "" {
+		return ""
+	}
+	b, err := os.ReadFile(lakedir.WriteToken(f.Lake))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -250,7 +273,13 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if b.plain, err = newAgent(nil); err != nil {
 		return err
 	}
-	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": {URL: f.MCPURL}}); err != nil {
+	ahto := agent.MCPServer{URL: f.MCPURL}
+	if t := writeToken(f); t != "" {
+		// function_call is a write (it records a run), so a loopback gateway without
+		// identity refuses it unless the call carries the gateway's write token.
+		ahto.Headers = map[string]string{protocol.WriteHeader: t}
+	}
+	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": ahto}); err != nil {
 		return err
 	}
 
