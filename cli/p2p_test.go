@@ -75,8 +75,10 @@ func TestP2PKeyCommands(t *testing.T) {
 	}
 }
 
-// `ahto serve` with p2p on: an enabled peer gets in, and after the config disables it
-// and the process gets SIGHUP, the peer is cut off.
+// `ahto serve` with p2p on and two networks (RFC 0034): each network is its own node with
+// its own peer ID and listen address, and lets in only its own peers. After the config
+// disables c in beta and the process gets SIGHUP, c is cut off and b stays in acme: the
+// reload reaches every network, each with its own list.
 func TestP2PServeReloadsPeers(t *testing.T) {
 	p2pEnv(t)
 	dir := t.TempDir()
@@ -85,33 +87,52 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// b is a client node with its own key.
-	bs := p2p.Settings{Enabled: true, Mode: p2p.ModeClient, Dir: filepath.Join(dir, "b")}
-	bs.NAT = p2p.NAT{PortMap: new(false), AutoNAT: new(false), HolePunching: new(false)}
-	_, bID, err := p2p.LoadKey(filepath.Join(bs.Dir, "acme.key"), true)
+	_, betaID, err := p2p.LoadKey(filepath.Join(keys, "beta.key"), true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if aID == betaID {
+		t.Fatal("the node has one peer ID in both networks")
+	}
+	// b is a client in acme, c a client in beta, each with its own key.
+	client := func(name, network string) (p2p.Settings, fmt.Stringer) {
+		s := p2p.Settings{Enabled: true, Mode: p2p.ModeClient, Dir: filepath.Join(dir, name)}
+		s.NAT = p2p.NAT{PortMap: new(false), AutoNAT: new(false), HolePunching: new(false)}
+		_, id, err := p2p.LoadKey(filepath.Join(s.Dir, network+".key"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, id
+	}
+	bs, bID := client("b", "acme")
+	cs, cID := client("c", "beta")
 
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	freePort := func() int {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		return l.Addr().(*net.TCPAddr).Port
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
+	acmePort, betaPort := freePort(), freePort()
 
 	cfgPath := filepath.Join(dir, "ahto.yaml")
 	config := func(enabled bool) string {
 		return fmt.Sprintf(`p2p:
   enabled: true
   dir: %s
-  listen: [/ip4/127.0.0.1/tcp/%d]
   nat: {port_map: false, autonat: false, hole_punching: false}
   networks:
     - id: acme
+      listen: [/ip4/127.0.0.1/tcp/%d]
       peers:
-        - {id: %s, name: laptop-1, enabled: %t}
-`, keys, port, bID, enabled)
+        - {id: %s, name: laptop-1}
+    - id: beta
+      listen: [/ip4/127.0.0.1/tcp/%d]
+      peers:
+        - {id: %s, name: laptop-2, enabled: %t}
+`, keys, acmePort, bID, betaPort, cID, enabled)
 	}
 	writeConfig(t, cfgPath, config(true))
 
@@ -132,6 +153,16 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 		}
 		t.Fatal(what)
 	}
+	// dial starts a client node of network toward the given port and peer ID.
+	dial := func(ctx context.Context, s p2p.Settings, network string, port int, id fmt.Stringer) (*p2p.Node, error) {
+		s.Networks = []p2p.Network{{ID: network, Bootstrap: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", port, id)}}}
+		s.SetDefaults()
+		nd, err := p2p.New(s, s.Networks[0])
+		if err != nil {
+			return nil, err
+		}
+		return nd, nd.Start(ctx)
+	}
 
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
@@ -144,24 +175,56 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			}
 			defer stop()
 
-			bs.Networks = []p2p.Network{{ID: "acme", Bootstrap: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", port, aID)}}}
-			bs.SetDefaults()
-			b, err := p2p.New(bs, bs.Networks[0])
-			if err != nil {
-				return err
+			// Each peer gets into its own network.
+			b, err := dial(ctx, bs, "acme", acmePort, aID)
+			if b != nil {
+				defer func() { _ = b.Close() }()
 			}
-			defer func() { _ = b.Close() }()
-			if err := b.Start(ctx); err != nil {
-				return fmt.Errorf("the enabled peer did not get in: %w", err)
+			if err != nil {
+				return fmt.Errorf("b did not get into acme: %w", err)
+			}
+			c, err := dial(ctx, cs, "beta", betaPort, betaID)
+			if c != nil {
+				defer func() { _ = c.Close() }()
+			}
+			if err != nil {
+				return fmt.Errorf("c did not get into beta: %w", err)
+			}
+			// And not into the other: b's acme key is not on beta's list, c's not on acme's.
+			for _, x := range []struct {
+				name    string
+				s       p2p.Settings
+				network string
+				port    int
+				id      fmt.Stringer
+			}{{"b into beta", bs, "beta", betaPort, betaID}, {"c into acme", cs, "acme", acmePort, aID}} {
+				x.s.Dir = filepath.Join(dir, "cross-"+x.network)
+				if _, _, err := p2p.LoadKey(filepath.Join(x.s.Dir, x.network+".key"), true); err != nil {
+					return err
+				}
+				nd, err := dial(ctx, x.s, x.network, x.port, x.id)
+				if nd != nil {
+					_ = nd.Close()
+				}
+				if err == nil {
+					return fmt.Errorf("%s: a stranger got in", x.name)
+				}
 			}
 
 			writeConfig(t, cfgPath, config(false))
 			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 				return err
 			}
-			waitFor("b still connected after the reload", func() bool { return !connected(b, aID) })
-			if err := b.Start(ctx); err == nil {
-				return fmt.Errorf("b got back in after it was disabled")
+			waitFor("c still connected after the reload", func() bool { return !connected(c, betaID) })
+			again, err := dial(ctx, cs, "beta", betaPort, betaID)
+			if again != nil {
+				_ = again.Close()
+			}
+			if err == nil {
+				return fmt.Errorf("c got back in after it was disabled")
+			}
+			if !connected(b, aID) {
+				return fmt.Errorf("the reload of beta cut b off acme")
 			}
 			return nil
 		},

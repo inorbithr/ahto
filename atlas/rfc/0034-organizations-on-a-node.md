@@ -103,16 +103,21 @@ p2p:
 
 Validation adds, each naming the field:
 
-- `networks` may hold more than one; with more than one, each sets `listen`, and no address
-  appears in two networks;
+- `networks` may hold more than one; with more than one, each sets `listen` (in server mode)
+  and its own `announce` instead of the global one, and no address appears in two networks
+  (port 0 excepted, since each listener picks its own);
 - at most one network sets `authority.member` (the identity service follows one authority);
-- a `share` entry has a non-empty `repo` glob that `path.Match` accepts, and `access` is
-  `read` or `run`;
-- a glob that matches a data directory path (`settings`, `keys`, `runs`) is refused. These
-  are never repositories, but a mistyped glob must not reach them once file fetch exists.
+- a `share` entry has a `repo` glob that `repoglob.Valid` accepts (non-empty, no URL scheme,
+  a valid pattern), and `access` is `read` or `run`;
+- `Allows` answers only for repository identity keys, the `host/path` form `git.NormalizeURL`
+  gives. An empty repository is refused. Settings, keys and runs are never repositories, so
+  no glob reaches them.
 
 `share` is reloaded on SIGHUP, as `peers` is. Removing an entry stops new reads and runs at
 once. It cannot recall what members already fetched; the docs say so.
+
+The glob check is one package, `src/internal/repoglob`, which `agents.dispatch.repos` now uses
+too, so a glob means the same thing in both lists.
 
 ### The check
 
@@ -187,6 +192,15 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
      - `Allows` for no shares, a glob, `run` implying `read`, an unknown network, and after a
        reload that removes an entry;
      - a benchmark showing `Allows` at 0 allocations.
+   - **Built (2026-12-01):**
+     - `Network.listen`, `announce` and `share`, the validation above, each error naming its
+       field;
+     - `p2p.Shares` with `Allows`: 0 allocations, no lock, swapped whole by `Set`;
+     - `serveP2P` starts one node per network, and one SIGHUP reloads every network's peer
+       list and membership log;
+     - `src/internal/repoglob`, shared with agent dispatch.
+   - **Moved to chunk 2:** compiling `Shares` in `serve` and swapping it on SIGHUP. Nothing
+     reads it before P2PService, so wiring it now would be code with no caller.
 2. **P2PService.** The proto, the service, gateway registration. Tests: `ListNetworks` over REST
    lists both networks and their shares; a member without admin is refused; loopback passes.
    The proto names then go to the UI session.
