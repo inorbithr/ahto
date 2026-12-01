@@ -1076,6 +1076,19 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## UI at a6c3101: the Explorer's probe list matches the repository by name (2026-12-01)
+
+- **a6c3101, deployed at 08:10 UTC.** Same path as 8267286: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-98-ga6c3101`.
+- **What it covers since 8267286.** #212 (the Explorer's probe list matches the repository
+  by name as well as by id, so it fills on pages opened from the repository list) and #211
+  (the 8267286 deploy record). The demo runs in public mode, where the list stays hidden.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-D9qjVFJx.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
