@@ -23,6 +23,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -565,9 +566,6 @@ func unixTime(ts *int64) *timestamppb.Timestamp {
 	return timestamppb.New(time.Unix(*ts, 0))
 }
 
-// maxExact is the largest integer a JSON number holds exactly.
-const maxExact = 1 << 53
-
 // jsonValue is a value DuckDB returned as JSON: a time in RFC 3339, bytes in base64, an
 // integer beyond 2^53 or a float that is not finite as a string, a list or a struct as
 // JSON, and anything else as its text.
@@ -584,12 +582,12 @@ func jsonValue(v any) *structpb.Value {
 	case time.Time:
 		return structpb.NewStringValue(x.UTC().Format(time.RFC3339Nano))
 	case float32:
-		return float(float64(x))
+		return jsonval.Float(float64(x))
 	case float64:
-		return float(x)
+		return jsonval.Float(x)
 	case *big.Int:
 		if x.IsInt64() {
-			return integer(x.Int64())
+			return jsonval.Int(x.Int64())
 		}
 		return structpb.NewStringValue(x.String())
 	case []any:
@@ -608,12 +606,9 @@ func jsonValue(v any) *structpb.Value {
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return integer(rv.Int())
+		return jsonval.Int(rv.Int())
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		if u := rv.Uint(); u <= maxExact {
-			return structpb.NewNumberValue(float64(u))
-		}
-		return structpb.NewStringValue(fmt.Sprint(rv.Uint()))
+		return jsonval.Uint(rv.Uint())
 	case reflect.Map:
 		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, rv.Len())}
 		for it := rv.MapRange(); it.Next(); {
@@ -622,18 +617,4 @@ func jsonValue(v any) *structpb.Value {
 		return structpb.NewStructValue(st)
 	}
 	return structpb.NewStringValue(fmt.Sprint(v))
-}
-
-func integer(n int64) *structpb.Value {
-	if n > maxExact || n < -maxExact {
-		return structpb.NewStringValue(fmt.Sprint(n))
-	}
-	return structpb.NewNumberValue(float64(n))
-}
-
-func float(f float64) *structpb.Value {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return structpb.NewStringValue(fmt.Sprint(f))
-	}
-	return structpb.NewNumberValue(f)
 }

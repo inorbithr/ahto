@@ -67,10 +67,14 @@ type FunctionServiceClient interface {
 	// with a path), introduced_by (the commits that added or removed an exact text, as git
 	// log -S finds them) or hot_files (the most changed files, with since and until for a
 	// window), or one someone added; ListFunctions names them all. It runs over input rows
-	// and returns its output rows, the lines it logged and the run it made. Pass name; add repository and commit_oid, args, and rows or
-	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
-	// function that fails is an answer with error set, not a failed call. A public gateway
-	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
+	// and returns its output rows, the lines it logged and the run it made. Pass name; add
+	// repository and commit_oid, args, and rows or input (not both: INVALID_ARGUMENT). The
+	// call is recorded as a run (see ListRuns). A function that fails is an answer with
+	// error set, not a failed call. A public gateway (GetInfo.public) calls built-ins only:
+	// any other kind is PERMISSION_DENIED. Over MCP the answer has columns (the names) and
+	// rows (each a list of values, as source_run_query answers): an integer is a number up
+	// to 2^53 and a string beyond, a null is null; run has only the id, and the status when
+	// it failed (GetRun gives the whole run).
 	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error)
 	// Lists the last runs of a function, newest first. The server keeps the last 50 runs
 	// of each function in a file under the lake folder, so they survive a restart.
@@ -229,10 +233,14 @@ type FunctionServiceServer interface {
 	// with a path), introduced_by (the commits that added or removed an exact text, as git
 	// log -S finds them) or hot_files (the most changed files, with since and until for a
 	// window), or one someone added; ListFunctions names them all. It runs over input rows
-	// and returns its output rows, the lines it logged and the run it made. Pass name; add repository and commit_oid, args, and rows or
-	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
-	// function that fails is an answer with error set, not a failed call. A public gateway
-	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
+	// and returns its output rows, the lines it logged and the run it made. Pass name; add
+	// repository and commit_oid, args, and rows or input (not both: INVALID_ARGUMENT). The
+	// call is recorded as a run (see ListRuns). A function that fails is an answer with
+	// error set, not a failed call. A public gateway (GetInfo.public) calls built-ins only:
+	// any other kind is PERMISSION_DENIED. Over MCP the answer has columns (the names) and
+	// rows (each a list of values, as source_run_query answers): an integer is a number up
+	// to 2^53 and a string beyond, a null is null; run has only the id, and the status when
+	// it failed (GetRun gives the whole run).
 	Call(context.Context, *CallRequest) (*CallResponse, error)
 	// Lists the last runs of a function, newest first. The server keeps the last 50 runs
 	// of each function in a file under the lake folder, so they survive a restart.

@@ -61,6 +61,9 @@ func (g *Gateway) Call(ctx context.Context, surface string, rpc *transcode.Rpc, 
 		if err != nil {
 			return nil, err
 		}
+		if surface == SurfaceMCP {
+			return mcpJSON(out)
+		}
 		return transcode.ToJSON(out)
 	}
 
