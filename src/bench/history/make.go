@@ -138,14 +138,15 @@ func MakeCross(ctx context.Context, lake string, ps []Pin) ([]Task, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p.Repo, err)
 		}
-		ats = append(ats, RepoAt{Repo: p.Repo, RepoID: p.ID, Commit: p.Commit, Date: strings.TrimSpace(string(out))})
+		_, none := m.git(ctx, "cat-file", "-e", p.Commit+":.mailmap")
+		ats = append(ats, RepoAt{Repo: p.Repo, RepoID: p.ID, Commit: p.Commit, Date: strings.TrimSpace(string(out)), NoMailmap: none != nil})
 		shorts = append(shorts, path.Base(p.Repo))
 	}
 	var ts []Task
 	for n, kind := range CrossKinds {
 		t := Task{
 			ID: fmt.Sprintf("%s-%s-%02d", Cross, strings.Join(shorts, "-"), n+1), Family: Cross, Kind: kind,
-			Repo: ats[0].Repo, RepoID: ats[0].RepoID, Commit: ats[0].Commit, Date: ats[0].Date, With: ats[1:],
+			Repo: ats[0].Repo, RepoID: ats[0].RepoID, Commit: ats[0].Commit, Date: ats[0].Date, NoMailmap: ats[0].NoMailmap, With: ats[1:],
 		}
 		tr, err := crossTruth(ctx, lake, t)
 		if errors.Is(err, ErrNoTruth) {

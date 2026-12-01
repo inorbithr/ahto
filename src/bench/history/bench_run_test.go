@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -214,6 +215,60 @@ func TestWriteToken(t *testing.T) {
 	}
 	if got := writeToken(RunOptions{Lake: lake, WriteToken: "given"}); got != "given" {
 		t.Errorf("the options: %q", got)
+	}
+}
+
+// TestCap stops before a run that could take the runs file past MaxUSD: the first run is
+// priced at the arm's estimate, the later ones at its mean so far, and runs already on file
+// count toward the cap.
+func TestCap(t *testing.T) {
+	ctx := context.Background()
+	r, pin := historytest.Sample(t)
+	lake := t.TempDir()
+	id := "0a0b0c0d-0000-7000-8000-000000000003"
+	r.Mirror(lake, id)
+	ts, err := MakeTasks(ctx, lake, Pin{Repo: "local/sample", ID: id, Commit: pin, Share: 3, Security: 3, Lenient: true}, DefaultSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "runs.jsonl")
+	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.04}
+	o := RunOptions{Lake: lake, Out: out, Arms: []string{FilesGit}, Seeds: 1, Parallel: 1, Model: "sonnet", Quiet: true,
+		MaxUSD: 0.1, NewAgent: func(map[string]agent.MCPServer) (agent.Agent, error) { return plain, nil }}
+	var stderr bytes.Buffer
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) {
+		t.Fatalf("run under a cap: %v\n%s", err, stderr.String())
+	}
+	// 0.023 estimated, then 0.04 + 0.04 = 0.08; a third at 0.12 would cross 0.10.
+	if len(plain.Tasks) != 2 || !strings.Contains(stderr.String(), "past the $0.10 cap") {
+		t.Fatalf("%d runs under the cap:\n%s", len(plain.Tasks), stderr.String())
+	}
+	// The runs on file count: a raised cap leaves room for one more run, not three.
+	o.MaxUSD, o.RunUSD = 0.15, 0.05
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) || len(plain.Tasks) != 3 {
+		t.Fatalf("second run: %v, %d runs", err, len(plain.Tasks))
+	}
+	if b := plain.Tasks[2].BudgetUSD; b != 0.05 {
+		t.Errorf("a run's own budget: %v", b)
+	}
+	recs, _ := ReadRecords(out)
+	usd := 0.0
+	for _, rec := range recs {
+		usd += rec.Usage.CostUSD
+	}
+	if len(recs) != 3 || usd > 0.15 {
+		t.Errorf("runs file: %d runs, $%.2f", len(recs), usd)
+	}
+}
+
+func TestWithGroups(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=source%2Cfunction",
+		"http://127.0.0.1:1/mcp?tools=full": "http://127.0.0.1:1/mcp?tools=full",
+	} {
+		if got, err := withGroups(in); err != nil || got != want {
+			t.Errorf("withGroups(%q) = %q, %v; want %q", in, got, err, want)
+		}
 	}
 }
 

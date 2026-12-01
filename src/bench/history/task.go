@@ -46,6 +46,8 @@ type RepoAt struct {
 	RepoID string `json:"repo_id"`
 	Commit string `json:"commit"`
 	Date   string `json:"date"`
+	// NoMailmap says the pin has no .mailmap, so the prompt does not send an agent to read one.
+	NoMailmap bool `json:"no_mailmap,omitempty"`
 }
 
 // Task is one question, pinned to a commit of one repository; a cross_repo task also names
@@ -59,6 +61,8 @@ type Task struct {
 	RepoID string `json:"repo_id"` // the lake's id: the mirror is git/<id>.git
 	Commit string `json:"commit"`  // the pin
 	Date   string `json:"date"`    // the pin's committer date, RFC 3339
+	// NoMailmap: the pin has no .mailmap (cross_repo, as RepoAt.NoMailmap).
+	NoMailmap bool `json:"no_mailmap,omitempty"`
 
 	Path  string `json:"path,omitempty"`  // the file asked about (lookup: a file or a directory)
 	Text  string `json:"text,omitempty"`  // regression: the line; security_fix: the CVE id; lookup: a name
@@ -71,7 +75,7 @@ type Task struct {
 
 // Pins are every repository of the task, the first being Repo itself.
 func (t Task) Pins() []RepoAt {
-	return append([]RepoAt{{Repo: t.Repo, RepoID: t.RepoID, Commit: t.Commit, Date: t.Date}}, t.With...)
+	return append([]RepoAt{{Repo: t.Repo, RepoID: t.RepoID, Commit: t.Commit, Date: t.Date, NoMailmap: t.NoMailmap}}, t.With...)
 }
 
 // Short is the name a repository's clone goes by in a cross_repo task's folder: the last
@@ -147,8 +151,11 @@ func (t Task) Prompt() string {
 		b.WriteString("Repositories:")
 		for _, p := range t.Pins() {
 			_, _ = fmt.Fprintf(&b, "\n- %s, as of commit %s (committed %s); a clone, if you have one, is the folder %s", p.Repo, p.Commit, p.Date, p.Short())
+			if p.NoMailmap {
+				b.WriteString("; it has no .mailmap")
+			}
 		}
-		b.WriteString("\nCount nothing newer than each commit. Tell people apart by author email, after the repository's own .mailmap.\n\n")
+		b.WriteString("\nCount nothing newer than each commit. Tell people apart by author email, after a repository's own .mailmap where it has one.\n\n")
 	} else {
 		_, _ = fmt.Fprintf(&b, "Repository: %s. Answer as of commit %s (committed %s): count nothing newer than that commit.\n\n", t.Repo, t.Commit, t.Date)
 	}
