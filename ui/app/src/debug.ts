@@ -278,8 +278,34 @@ export function probeOrder(ps: Probe[]): Probe[] {
 export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
   r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);
 
+/** Probes and runs change by the second while open: their lists read again this often. */
+export const LIVE_EVERY = 5_000;
+
 /** The address of one probe's page, on one of its hits (1 is the first hit). */
 export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${encodeURIComponent(id)}${hit ? `?hit=${hit}` : ""}`;
+
+/** One row of "Probes in this repository" under the code page's tree: where the probe is and what it has caught. */
+export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: string; meta: string; href: string; title: string };
+
+/** The open probes (pending or live) whose line maps to `repo` in the lake, in list order, as rows. A probe whose
+ *  build maps to no repository is left out: nothing says which repository it is in. */
+export function repoProbes(ps: Probe[], repo: string): RepoProbe[] {
+  return probeOrder(ps.filter((p) => probeOpen(p) && !!repo && p.code?.repository === repo)).map((p) => {
+    const kind = p.kind === "logpoint" ? "logpoint" : "snapshot";
+    const path = p.code?.path || p.file;
+    const line = p.code?.line || p.line;
+    const n = p.hits || 0;
+    const caught =
+      p.state === "pending"
+        ? "waiting for approval"
+        : kind === "logpoint"
+          ? `${n} ${n === 1 ? "line" : "lines"}`
+          : p.max_hits > 0
+            ? `${n} of ${p.max_hits} hits`
+            : `${n} ${n === 1 ? "hit" : "hits"}`;
+    return { id: p.id, kind, where: `${path.split("/").at(-1)}:${line}`, meta: `${kind} · ${caught}`, href: probePageAt(p.id), title: `${path}:${line} in ${p.service}` };
+  });
+}
 
 /** What the Go probe SDK writes in place of a value (capture.go `redacted` and `cutMark`). */
 export const PROBE_MASKED = "[redacted]";

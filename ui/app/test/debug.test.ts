@@ -45,6 +45,7 @@ import {
   probeProblem,
   probeStateText,
   probeVars,
+  repoProbes,
   eventKindText,
   eventText,
   exitText,
@@ -127,6 +128,33 @@ test("probes list what needs a person first, newest first within a state", () =>
     probe("f", "expired", "2026-11-30T12:00:00Z"),
   ]).map((p) => p.id);
   assert.deepEqual(got, ["d", "c", "b", "a", "f", "e"]);
+});
+
+test("probes in a repository: open ones whose line maps to it, in list order, with where and what they caught", () => {
+  const code = (repository: string, path: string, line: number) => ({ repository, commit: "c1", path, line, function: "", modified: false });
+  const got = repoProbes(
+    [
+      probe("a", "live", "2026-11-30T10:00:00Z", { hits: 12, max_hits: 20, code: code("lake/shop", "pricing/discount.go", 32) }),
+      probe("b", "live", "2026-11-30T11:00:00Z", { kind: "logpoint", hits: 1, max_hits: 100, code: code("lake/shop", "http.go", 141) }),
+      probe("c", "pending", "2026-11-30T09:00:00Z", { code: code("lake/shop", "tax.go", 8) }),
+      probe("d", "done", "2026-11-30T12:00:00Z", { code: code("lake/shop", "tax.go", 9) }),
+      probe("e", "live", "2026-11-30T12:00:00Z", { code: code("lake/other", "tax.go", 9) }),
+      probe("f", "live", "2026-11-30T12:00:00Z", { code: null }),
+      probe("g", "live", "2026-11-30T08:00:00Z", { hits: 3, max_hits: 0, code: code("lake/shop", "a b.go", 0) }),
+    ],
+    "lake/shop",
+  );
+  assert.deepEqual(
+    got.map((r) => [r.id, r.kind, r.where, r.meta, r.href]),
+    [
+      ["c", "snapshot", "tax.go:8", "snapshot · waiting for approval", "#/debugger/probe/c"],
+      ["b", "logpoint", "http.go:141", "logpoint · 1 line", "#/debugger/probe/b"],
+      ["a", "snapshot", "discount.go:32", "snapshot · 12 of 20 hits", "#/debugger/probe/a"],
+      ["g", "snapshot", "a b.go:17", "snapshot · 3 hits", "#/debugger/probe/g"],
+    ],
+  );
+  assert.equal(got[2]!.title, "pricing/discount.go:32 in shop");
+  assert.deepEqual(repoProbes([probe("h", "live", "2026-11-30T12:00:00Z", { code: code("", "x.go", 1) })], ""), []);
 });
 
 test("a hit's values are its var. attributes, in the order sent", () => {

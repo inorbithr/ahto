@@ -98,6 +98,7 @@ import {
   crashAt,
   runPageAt,
   traceAt,
+  LIVE_EVERY,
 } from "../debug.ts";
 import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
@@ -114,8 +115,6 @@ const EVERY = 15_000;
 
 type Tab = DebugTab;
 const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs"];
-/** Probes and runs change by the second while open: those lists read again this often. */
-const LIVE_EVERY = 5_000;
 
 
 /** Milliseconds since the epoch from an RFC 3339 time; NaN when there is none. */
