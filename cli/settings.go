@@ -713,6 +713,11 @@ func MCPToolsCommand() *ucli.Command {
 // with the node key of the default network. It is nil, and the call answers UNAVAILABLE,
 // where there is no such key.
 func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nodestats.Collector {
+	// A gateway with no p2p server (serve --stdio, mcp-tools) has no fingerprint to sign
+	// with, so it answers UNAVAILABLE rather than calling a method on a nil server.
+	if m == nil && net == nil {
+		return nil
+	}
 	k, _, err := nodeKey(cfg)
 	if err != nil {
 		return nil

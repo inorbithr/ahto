@@ -15,6 +15,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // testWriteToken is the write token the package's HTTP helpers send. TestMain pins it
@@ -274,5 +276,19 @@ func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestNodeStatsWithoutP2PServer: a node with a network key whose gateway runs without a p2p
+// server (serve --stdio, mcp-tools) gets no collector, so GetNodeStats answers UNAVAILABLE
+// instead of dereferencing a nil server for the fingerprint.
+func TestNodeStatsWithoutP2PServer(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := p2p.LoadKey(filepath.Join(dir, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
+	if c := nodeStats(&ucli.Command{}, cfg, nil, nil); c != nil {
+		t.Fatalf("collector without a p2p server: %+v", c)
 	}
 }
