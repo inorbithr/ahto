@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -200,5 +201,18 @@ func TestNextLink(t *testing.T) {
 	}
 	if got := nextLink(`<https://a/x?page=1>; rel="prev"`); got != "" {
 		t.Errorf("no next %q", got)
+	}
+}
+
+// TestClipRune: a body cut at 64 KiB ends on a rune boundary, so a message never carries
+// invalid UTF-8.
+func TestClipRune(t *testing.T) {
+	body := strings.Repeat("a", 64<<10-1) + "é" + "tail"
+	got := clip(body)
+	if !utf8.ValidString(got) || len(got) > 64<<10+len("...") {
+		t.Errorf("clip gave %d bytes, valid UTF-8 %v", len(got), utf8.ValidString(got))
+	}
+	if clip("short") != "short" {
+		t.Error("a short body changed")
 	}
 }

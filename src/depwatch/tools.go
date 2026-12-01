@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // Run runs a command and returns its standard output; a test replaces it.
@@ -33,10 +34,7 @@ func run(ctx context.Context, env []string, name string, args ...string) ([]byte
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 300 {
-			msg = msg[:300]
-		}
+		msg := words.Clip(strings.TrimSpace(stderr.String()), 300)
 		return nil, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, msg)
 	}
 	return out, nil

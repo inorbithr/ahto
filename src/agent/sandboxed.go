@@ -23,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/internal/tail"
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
@@ -370,11 +371,7 @@ func (p *sandboxParser) line(b []byte) []Event {
 			if json.Unmarshal(t.Input, &in) == nil && in.Command != "" {
 				p.mu.Lock()
 				if len(p.commands) <= maxCommands { // one more says the list was cut
-					c := in.Command
-					if len(c) > maxCommand {
-						c = c[:maxCommand] + "..."
-					}
-					p.commands = append(p.commands, c)
+					p.commands = append(p.commands, words.Clip(in.Command, maxCommand))
 				}
 				p.mu.Unlock()
 			}
