@@ -20,43 +20,27 @@ import (
 // ServerName is the name the MCP server gives itself.
 const ServerName = "ahto"
 
-// buildMCP puts the tools of a table on the gateway's MCP server: one tool per listed
-// rpc. There is one server for the life of the gateway, so a session that stays open
-// (stdio, SSE) sees the tools of a backend that loads later and is sent
-// notifications/tools/list_changed. The caller holds g.mu.
+// buildMCP lists the tools of a table on the gateway's MCP servers: one tool per listed
+// rpc, on every view (mcpviews.go) that keeps its group. A view's server lasts as long
+// as the gateway, so a session that stays open (stdio, SSE) sees the tools of a backend
+// that loads later and is sent notifications/tools/list_changed. The caller holds g.mu.
 func (g *Gateway) buildMCP(t *table) {
-	if g.mcp == nil {
-		g.mcp, g.brief = g.newMCP(), g.newMCP()
-		g.brief.AddTool(describeTool(), g.describe)
-	}
-	t.mcp, t.brief = g.mcp, g.brief
-	listed := map[string]bool{}
+	var entries []toolEntry
 	for _, rpc := range t.rpcs {
 		if !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(rpc.Name, rpc.Short, rpc.Tool) {
 			continue
 		}
-		tool, call := g.tool(rpc), g.call(rpc)
-		t.mcp.AddTool(tool, call)
-		t.brief.AddTool(briefTool(tool), call)
+		tool := g.tool(rpc)
+		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), call: g.call(rpc)})
 		t.tools = append(t.tools, tool)
-		listed[tool.Name] = true
 	}
-	g.addResources(t, listed)
-	if old := g.table.Load(); old != nil {
-		var gone []string
-		for _, tool := range old.tools {
-			if !listed[tool.Name] {
-				gone = append(gone, tool.Name)
-			}
-		}
-		t.mcp.RemoveTools(gone...)
-		t.brief.RemoveTools(gone...)
-	}
+	g.setEntries(entries)
 	slices.SortFunc(t.tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
 }
 
-// newMCP is one MCP server of the gateway, with its instructions.
-func (g *Gateway) newMCP() *mcp.Server {
+// newMCP is one MCP server of the gateway, with its instructions; a brief one also has
+// describe_tools.
+func (g *Gateway) newMCP(v view) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: instructions})
 	addPrompts(s)
 	// A session that stays open passes the HTTP guard once, or never (stdio), so every
@@ -67,24 +51,10 @@ func (g *Gateway) newMCP() *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
+	if v.brief {
+		s.AddTool(describeTool(), g.describe)
+	}
 	return s
-}
-
-// server is the MCP server a request gets: the brief one with ?tools=brief, or by default
-// (protocol.mcp.brief, true when unset) when the request does not ask for ?tools=full.
-func (t *table) server(brief bool, r *http.Request) *mcp.Server {
-	if r != nil {
-		switch r.URL.Query().Get("tools") {
-		case "brief":
-			brief = true
-		case "full":
-			brief = false
-		}
-	}
-	if brief {
-		return t.brief
-	}
-	return t.mcp
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
@@ -134,10 +104,10 @@ func (g *Gateway) Tools() []*mcp.Tool { return g.table.Load().tools }
 
 // mcpHandler serves MCP over streamable HTTP: stateless, answers as JSON.
 func (g *Gateway) mcpHandler() http.Handler {
-	return mcp.NewStreamableHTTPHandler(
-		func(r *http.Request) *mcp.Server { return g.table.Load().server(g.settings.MCP.brief(), r) },
+	return g.viewHandler(mcp.NewStreamableHTTPHandler(
+		g.requestServer,
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: g.settings.AllowRemote},
-	)
+	))
 }
 
 // sseHandler serves MCP over HTTP with server-sent events, the transport of the
@@ -145,10 +115,10 @@ func (g *Gateway) mcpHandler() http.Handler {
 // that: a GET opens the event stream and names the endpoint the client POSTs its
 // messages to. A session lasts as long as its stream.
 func (g *Gateway) sseHandler() http.Handler {
-	return mcp.NewSSEHandler(
-		func(r *http.Request) *mcp.Server { return g.table.Load().server(g.settings.MCP.brief(), r) },
+	return g.viewHandler(mcp.NewSSEHandler(
+		g.requestServer,
 		&mcp.SSEOptions{DisableLocalhostProtection: g.settings.AllowRemote, MaxRequestBodyBytes: MaxBodyBytes},
-	)
+	))
 }
 
 // ServeMCP serves one MCP session over in and out as the stdio transport of the MCP
@@ -157,7 +127,7 @@ func (g *Gateway) sseHandler() http.Handler {
 // loopback client: every tool that protocol.mcp lists, briefly when protocol.mcp.brief
 // is set.
 func (g *Gateway) ServeMCP(ctx context.Context, in io.Reader, out io.Writer) error {
-	err := g.table.Load().server(g.settings.MCP.brief(), nil).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
+	err := g.server(view{brief: g.settings.MCP.brief()}).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
 	if errors.Is(err, io.EOF) {
 		return nil
 	}

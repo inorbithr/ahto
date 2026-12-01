@@ -1,0 +1,151 @@
+package protocol
+
+import (
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+)
+
+// A view is one tool list the MCP surface serves: brief or full, and the tool groups it
+// keeps. A tool's group is its name up to the first "_": source_get_file is in source,
+// function_call in function. A client that needs only some groups lists only those,
+// with /mcp?tools=source,function (and brief or full beside them), so its model reads a
+// shorter list. The gateway keeps one MCP server per view, and every load of the
+// backends updates each, so a session that stays open is told of the change.
+type view struct {
+	brief  bool
+	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
+}
+
+// maxViews bounds the views the gateway keeps. Past it, a view is built for its
+// request and dropped after: its session works, but hears no list_changed.
+const maxViews = 64
+
+// groupWord is the form of a group name in ?tools=.
+var groupWord = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+// toolEntry is one listed tool: its rpc, its full and brief forms, and its handler.
+type toolEntry struct {
+	rpc         *transcode.Rpc
+	full, brief *mcp.Tool
+	call        mcp.ToolHandler
+}
+
+// toolGroup is the group of a tool: its name up to the first "_".
+func toolGroup(name string) string {
+	g, _, _ := strings.Cut(name, "_")
+	return g
+}
+
+// has says whether the view lists the tool.
+func (v view) has(name string) bool {
+	return v.groups == "" || slices.Contains(strings.Split(v.groups, ","), toolGroup(name))
+}
+
+// requestView is the view a request asks for with ?tools=: a comma list of brief, full
+// and group names, where the last of brief and full wins and no group keeps every
+// tool. brief is the default when neither is named. A group no tool has keeps nothing.
+func requestView(r *http.Request, brief bool) (view, error) {
+	v := view{brief: brief}
+	if r == nil {
+		return v, nil
+	}
+	var groups []string
+	for _, w := range strings.Split(r.URL.Query().Get("tools"), ",") {
+		switch w = strings.ToLower(strings.TrimSpace(w)); {
+		case w == "":
+		case w == "brief":
+			v.brief = true
+		case w == "full":
+			v.brief = false
+		case groupWord.MatchString(w):
+			groups = append(groups, w)
+		default:
+			return v, fmt.Errorf("tools: %q is not brief, full or a tool group (the part of a tool name before the first _, such as source)", w)
+		}
+	}
+	slices.Sort(groups)
+	v.groups = strings.Join(slices.Compact(groups), ",")
+	return v, nil
+}
+
+// server is the MCP server of a view, made and filled on its first request.
+func (g *Gateway) server(v view) *mcp.Server {
+	g.viewsMu.Lock()
+	defer g.viewsMu.Unlock()
+	if s := g.views[v]; s != nil {
+		return s
+	}
+	s := g.newMCP(v)
+	g.fill(s, v, g.entries, nil)
+	if g.views == nil {
+		g.views = map[view]*mcp.Server{}
+	}
+	if len(g.views) < maxViews {
+		g.views[v] = s
+	}
+	return s
+}
+
+// setEntries makes entries the listed tools of every view. The caller holds g.mu.
+func (g *Gateway) setEntries(entries []toolEntry) {
+	g.viewsMu.Lock()
+	defer g.viewsMu.Unlock()
+	old := g.entries
+	g.entries = entries
+	for v, s := range g.views {
+		g.fill(s, v, entries, old)
+	}
+}
+
+// fill puts the entries the view keeps on s, takes off those of old that are gone, and
+// lists the resources whose tools it keeps. The caller holds g.viewsMu.
+func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
+	listed := map[string]*transcode.Rpc{}
+	for _, e := range entries {
+		if !v.has(e.full.Name) {
+			continue
+		}
+		tool := e.full
+		if v.brief {
+			tool = e.brief
+		}
+		s.AddTool(tool, e.call)
+		listed[tool.Name] = e.rpc
+	}
+	var gone []string
+	for _, e := range old {
+		if _, ok := listed[e.full.Name]; !ok && v.has(e.full.Name) {
+			gone = append(gone, e.full.Name)
+		}
+	}
+	s.RemoveTools(gone...)
+	g.addResources(s, listed)
+}
+
+// viewHandler serves an MCP transport, refusing a ?tools= it cannot read with the reason.
+func (g *Gateway) viewHandler(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := requestView(r, g.settings.MCP.brief()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// requestServer is the server of the view a request asks for; nil when ?tools= cannot
+// be read, which viewHandler has refused.
+func (g *Gateway) requestServer(r *http.Request) *mcp.Server {
+	v, err := requestView(r, g.settings.MCP.brief())
+	if err != nil {
+		return nil
+	}
+	return g.server(v)
+}

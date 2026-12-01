@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -408,7 +409,12 @@ func TestMCPToolsChange(t *testing.T) {
 	}
 	addr := reserved.Addr().String()
 	_ = reserved.Close()
-	g, _ := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}})
+	g, url := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}})
+	// A session on a view that keeps only the late group, open before it loads.
+	view := connectTo(t, url+"/mcp?tools=late,full")
+	if names := toolNames(t, view); len(names) != 0 {
+		t.Fatalf("late view before the backend loaded: %v", names)
+	}
 
 	in, out, _ := stdio(t, g)
 	changed := make(chan struct{}, 1)
@@ -453,6 +459,9 @@ func TestMCPToolsChange(t *testing.T) {
 	}
 	if names := strings.Join(toolNames(t, session), ","); !strings.Contains(names, "late_get_info") || !strings.Contains(names, "base_get_info") {
 		t.Errorf("tools after the backend loaded: %s", names)
+	}
+	if names := toolNames(t, view); len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return toolGroup(n) != "late" }) {
+		t.Errorf("late view after the backend loaded: %v", names)
 	}
 	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "late_get_info"})
 	if err != nil || res.IsError || !strings.Contains(text(t, res), `"version":"remote"`) {

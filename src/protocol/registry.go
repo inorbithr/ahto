@@ -101,11 +101,13 @@ type Gateway struct {
 	requests, calls, global *limiter // nil when off (atlas/rfc/0032)
 	idem                    *idempotency
 
-	mu      sync.Mutex // guards the mutable fields of the backends, lastTry and mcp
+	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
 	lastTry time.Time
-	mcp     *mcp.Server // the one MCP server; set by the first load, read through the table
-	brief   *mcp.Server // the same tools, listed briefly (briefTool)
 	table   atomic.Pointer[table]
+
+	viewsMu sync.Mutex           // guards views and entries
+	views   map[view]*mcp.Server // one MCP server per tool list asked for (mcpviews.go)
+	entries []toolEntry          // the listed tools, set by each load
 }
 
 // backend is one gRPC server. name, address, descriptors, timeout and conn are set once.
@@ -128,8 +130,6 @@ type table struct {
 	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
 	failed   bool
-	mcp      *mcp.Server               // the gateway's, the same in every table
-	brief    *mcp.Server               // the gateway's brief one, the same in every table
 	methods  map[string]*transcode.Rpc // by gRPC method path, "/pkg.Service/Method"
 	graphql  *graphql.Schema           // nil when the surface is off or the schema did not build
 }
