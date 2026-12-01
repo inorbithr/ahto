@@ -15,7 +15,7 @@ import (
 
 // TestOwnKeepsAttributes proves Own adds the group and keeps what was set.
 func TestOwnKeepsAttributes(t *testing.T) {
-	cmd := exec.Command("true")
+	cmd := exec.CommandContext(t.Context(), "true")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Noctty: true}
 	Own(cmd)
 	if !cmd.SysProcAttr.Setpgid || !cmd.SysProcAttr.Noctty {
