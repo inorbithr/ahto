@@ -2,11 +2,13 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+	"time"
 )
 
 // APIPrefix is where the web app calls the gateway: a request below it is served as if it
@@ -28,6 +30,15 @@ func (g *Gateway) withUI(mux *http.ServeMux, next http.Handler) http.Handler {
 	if ui == nil {
 		return next
 	}
+	// The gate at Invoke requires the write token in the Ahto-Write header on a loopback
+	// gateway with identity off (atlas/studies/0036, ADR 0027). The app the gateway serves
+	// itself is same-origin and goes through no proxy, so the gateway hands its own page the
+	// token to echo back; the browser's same-origin policy keeps a cross-site attacker from
+	// reading it. The token is injected only when the gate is live (identity off, token set).
+	var token string
+	if g.opts.Authorize == nil {
+		token = g.writeToken
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isGRPC(r) {
 			next.ServeHTTP(w, r)
@@ -37,7 +48,7 @@ func (g *Gateway) withUI(mux *http.ServeMux, next http.Handler) http.Handler {
 			next.ServeHTTP(w, stripAPI(r))
 			return
 		}
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !g.owns(mux, r) && serveUI(ui, w, r) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !g.owns(mux, r) && serveUI(ui, token, w, r) {
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -96,23 +107,23 @@ func firstSegment(p string) string {
 // serveUI writes the web app's answer and reports whether it had one. A missing file under
 // assets/, a missing .md, and a missing path asked for by a client that does not take HTML
 // get no answer here, so the gateway's JSON 404 goes out.
-func serveUI(ui fs.FS, w http.ResponseWriter, r *http.Request) bool {
+func serveUI(ui fs.FS, token string, w http.ResponseWriter, r *http.Request) bool {
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if name == "" {
 		name = "index.html"
 	}
-	if uiFile(ui, name, w, r) {
+	if uiFile(ui, name, token, w, r) {
 		return true
 	}
 	if strings.HasPrefix(name, "assets/") || strings.HasSuffix(name, ".md") || !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return false
 	}
-	return uiFile(ui, "index.html", w, r)
+	return uiFile(ui, "index.html", token, w, r)
 }
 
 // uiFile serves one file of the web app with the caching the demo's Caddy gives it: the
 // hashed files under assets/ are kept for a year, everything else is checked every time.
-func uiFile(ui fs.FS, name string, w http.ResponseWriter, r *http.Request) bool {
+func uiFile(ui fs.FS, name, token string, w http.ResponseWriter, r *http.Request) bool {
 	if !fs.ValidPath(name) {
 		return false
 	}
@@ -125,6 +136,7 @@ func uiFile(ui fs.FS, name string, w http.ResponseWriter, r *http.Request) bool 
 	if err != nil || st.IsDir() {
 		return false
 	}
+	modTime := st.ModTime()
 	body, ok := f.(io.ReadSeeker)
 	if !ok {
 		b, err := io.ReadAll(f)
@@ -132,6 +144,16 @@ func uiFile(ui fs.FS, name string, w http.ResponseWriter, r *http.Request) bool 
 			return false
 		}
 		body = bytes.NewReader(b)
+	}
+	// index.html carries the write token for its own same-origin writes when the gate is
+	// live. Injecting changes the length, so serve the rewritten bytes with the time now.
+	if token != "" && name == "index.html" {
+		b, err := io.ReadAll(body)
+		if err != nil {
+			return false
+		}
+		body = bytes.NewReader(injectWriteToken(b, token))
+		modTime = time.Time{}
 	}
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -143,6 +165,33 @@ func uiFile(ui fs.FS, name string, w http.ResponseWriter, r *http.Request) bool 
 	if strings.HasSuffix(name, ".md") {
 		h.Set("Content-Type", "text/markdown; charset=utf-8")
 	}
-	http.ServeContent(w, r, name, st.ModTime(), body)
+	http.ServeContent(w, r, name, modTime, body)
 	return true
+}
+
+// injectWriteToken puts a small inline script into index.html that adds the Ahto-Write
+// header to the page's own same-origin /api requests, so the app the gateway serves itself
+// passes the write gate (atlas/studies/0036). The browser's same-origin policy keeps a
+// cross-site page from reading this one's HTML, so the token stays out of an attacker's
+// reach. The token is JSON-encoded (HTML-escaped), so it cannot break out of the script.
+func injectWriteToken(html []byte, token string) []byte {
+	enc, err := json.Marshal(token) // default escaping turns < > & into \u00xx: no </script> breakout
+	if err != nil {
+		return html
+	}
+	script := []byte(`<script>(function(){var t=` + string(enc) + `;if(!t)return;` +
+		`var api=location.origin+"/api";var of=window.fetch.bind(window);` +
+		`window.fetch=function(i,o){try{var u=(typeof i==="string"?i:(i&&i.url))||"";` +
+		`var abs=new URL(u,location.href).href;` +
+		`if(abs===api||abs.indexOf(api+"/")===0){o=Object.assign({},o);` +
+		`var src=(o&&o.headers)||(i&&typeof i==="object"?i.headers:null)||{};` +
+		`var h=new Headers(src);if(!h.has("Ahto-Write")){h.set("Ahto-Write",t);o.headers=h;}}}` +
+		`catch(e){}return of(i,o);};})();</script>`)
+	if i := bytes.LastIndex(html, []byte("</head>")); i >= 0 {
+		return append(append(append([]byte{}, html[:i]...), script...), html[i:]...)
+	}
+	if i := bytes.LastIndex(html, []byte("</body>")); i >= 0 {
+		return append(append(append([]byte{}, html[:i]...), script...), html[i:]...)
+	}
+	return append(append([]byte{}, html...), script...)
 }

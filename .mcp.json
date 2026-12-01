@@ -2,7 +2,10 @@
   "mcpServers": {
     "ahto": {
       "type": "http",
-      "url": "${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}"
+      "url": "${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}",
+      "headers": {
+        "Ahto-Write": "${AHTO_WRITE_TOKEN:-}"
+      }
     }
   }
 }
