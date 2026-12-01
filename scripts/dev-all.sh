@@ -16,6 +16,16 @@ done
 
 bin="${TMPDIR:-/tmp}/ahto-dev-gateway"
 
+# A loopback gateway with identity off requires a write token in the Ahto-Write header on
+# every write (atlas/studies/0036). Pin one for this dev session so the gateway and the
+# clients agree, and print it to export in your MCP client's shell (.mcp.json reads
+# $AHTO_WRITE_TOKEN). The UI dev server inherits it from here.
+if [ -z "${AHTO_WRITE_TOKEN:-}" ]; then
+  AHTO_WRITE_TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+fi
+export AHTO_WRITE_TOKEN
+echo "[dev] write token: export AHTO_WRITE_TOKEN=$AHTO_WRITE_TOKEN"
+
 # The UI's dev server is a page on another port, so the gateway accepts its origin only
 # when protocol.origins lists it. An environment variable cannot set a list, so a config
 # file layered after the ones AHTO_CONFIG names does.

@@ -54,6 +54,13 @@ type Settings struct {
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no
 	// authentication: anyone who can reach it can call every backend.
 	AllowRemote bool `yaml:"allow_remote"`
+	// WriteToken, when set, is required in the Ahto-Write header on every write (a
+	// non-read-only rpc) while identity is off, so a loopback gateway without sign-in is
+	// not open to any local process or cross-site page that can reach its port. The CLI
+	// mints one for a loopback gateway without identity; set it here to pin a known value.
+	// With Options.Authorize set (identity on) or AllowRemote set, the write gate is off:
+	// identity authorizes each call, and a remote gateway requires it.
+	WriteToken string `yaml:"write_token"`
 	// Origins are the web origins (scheme://host[:port]) the gateway accepts besides its
 	// own. On loopback that is a page served on another port, such as the UI's dev server:
 	// without it a page on this machine may call the gateway only from the gateway's own

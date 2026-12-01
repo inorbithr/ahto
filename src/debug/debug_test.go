@@ -547,7 +547,7 @@ func TestREST(t *testing.T) {
 	if code, out := call(http.MethodPost, "/v1/debug/probes/"+pid+":approve", "{}"); code != http.StatusForbidden {
 		t.Fatalf("approve with no Origin: %d %v", code, out)
 	}
-	origin = "http://127.0.0.1:8081"
+	origin = hs.URL // the gateway's own origin: a page it served (ownOrigin requires the port match)
 	code, out = call(http.MethodPost, "/v1/debug/probes/"+pid+":approve", "{}")
 	if code != http.StatusOK || out["probe"].(map[string]any)["state"] != "live" {
 		t.Fatalf("approve from a page: %d %v", code, out)
