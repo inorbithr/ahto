@@ -26,7 +26,9 @@ library only and builds without cgo.
 ## Install from a release
 
 `scripts/get.sh` installs a release for this user: it picks the binary for this machine,
-checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
+checks it against `SHA256SUMS` and its build provenance with `gh attestation verify` (when
+gh is installed and signed in; `--attestation require` refuses to go on without it, `skip`
+leaves it out), puts it in `~/.local/bin` without sudo, then runs
 `ahto version` and `ahto doctor`. `--claude` also registers the gateway in Claude Code, as
 `mise run mcp:add` does. `--dry-run` says every step and changes nothing. On a terminal it
 draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour

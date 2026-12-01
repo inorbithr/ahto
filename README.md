@@ -29,7 +29,9 @@ change between releases.
 ## Quick start
 
 One line installs the newest release on Linux and macOS (amd64 and arm64). It checks the
-binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo.
+binary against the release's `SHA256SUMS` and, when the GitHub CLI is installed and signed
+in, checks its build provenance with `gh attestation verify` (`--attestation require` makes
+that check a must). It puts the binary in `~/.local/bin` and never uses sudo.
 Add `-s -- --claude` after `sh` to register ahto in Claude Code as well:
 
 ```sh
@@ -54,7 +56,7 @@ ahto serve      # then open http://127.0.0.1:8080: the web app, with the API als
 ```
 
 `ahto upgrade` later replaces the binary with the newest release, with the same checksum
-check. To build from source you need Git 2.42.0 or newer, a C compiler (ahto uses cgo for
+and provenance checks. To build from source you need Git 2.42.0 or newer, a C compiler (ahto uses cgo for
 DuckDB and the parsers) and [mise](https://mise.jdx.dev):
 
 <!-- private:start -->

@@ -116,7 +116,7 @@ func TestInstall(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != "v9.9.9" || string(now) != string(good) {
+			if got.Version != "v9.9.9" || string(now) != string(good) {
 				t.Errorf("got %q, file %q", got, now)
 			}
 			if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o755 {
@@ -157,7 +157,7 @@ func TestLatestAndInstallHTTP(t *testing.T) {
 		t.Fatalf("release = %+v", rel)
 	}
 	p := target(t)
-	if got, err := c.Install(t.Context(), srv.URL+"/download/v0.1.2", name, p, "v0.1.2"); err != nil || got != "v0.1.2" {
+	if got, err := c.Install(t.Context(), srv.URL+"/download/v0.1.2", name, p, "v0.1.2"); err != nil || got.Version != "v0.1.2" {
 		t.Fatalf("Install = %q, %v", got, err)
 	}
 	if _, err := c.Install(t.Context(), srv.URL+"/download/v0.1.3", name, p, ""); err == nil || !strings.Contains(err.Error(), "404") {
@@ -172,5 +172,76 @@ func TestLatestAndInstallHTTP(t *testing.T) {
 	defer none.Close()
 	if _, err := (Client{API: none.URL}).Latest(t.Context()); err == nil || !strings.Contains(err.Error(), "no ahto release") {
 		t.Errorf("no release: %v", err)
+	}
+}
+
+// fakeGH is a gh that prints a line and exits with code.
+func fakeGH(t *testing.T, code string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "gh")
+	script := "#!/bin/sh\necho \"$1 $2 $4 $5 $6 $7\" >\"$(dirname \"$0\")/args\"\necho 'Error: no attestation for this digest' >&2\nexit " + code + "\n"
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The build provenance check: gh decides, a missing or signed-out gh is said (or refused
+// under require), and a failed check never replaces the old binary.
+func TestAttest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake gh is a shell script")
+	}
+	name := Asset(runtime.GOOS, runtime.GOARCH)
+	good := fakeBinary("v9.9.9")
+	missing := filepath.Join(t.TempDir(), "no-gh")
+	for _, c := range []struct {
+		what, mode, gh, provenance, err string
+	}{
+		{"checked", AttestRequire, fakeGH(t, "0"), "checked", ""},
+		{"fails", AttestRequire, fakeGH(t, "1"), "", "does not check against " + Workflow + " (gh attestation verify: Error: no attestation for this digest)"},
+		{"signed out", AttestRequire, fakeGH(t, "4"), "", "attestation require, but gh is not signed in"},
+		{"no gh", AttestRequire, missing, "", "attestation require, but the GitHub CLI (gh) is not installed"},
+		{"auto off GitHub", AttestAuto, fakeGH(t, "1"), "not checked: not a GitHub release (attestation require checks it)", ""},
+		{"default off GitHub", "", fakeGH(t, "1"), "not checked: not a GitHub release (attestation require checks it)", ""},
+		{"skip", AttestSkip, fakeGH(t, "1"), "not checked (attestation skip)", ""},
+		{"bad mode", "maybe", fakeGH(t, "0"), "", "not auto, require or skip"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			dir := release(t, name, good, sumLine(good, name))
+			p := target(t)
+			got, err := Client{Attestation: c.mode, GH: c.gh}.Install(t.Context(), dir, name, p, "")
+			leftovers(t, p)
+			now, _ := os.ReadFile(p)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want %q", err, c.err)
+				}
+				if string(now) != string(fakeBinary("v0.1.1")) {
+					t.Error("the old binary was replaced after a failure")
+				}
+				return
+			}
+			if err != nil || got.Provenance != c.provenance || string(now) != string(good) {
+				t.Fatalf("got %+v, %v; want provenance %q", got, err, c.provenance)
+			}
+		})
+	}
+	// gh is asked about the downloaded file, by this repository's release workflow; in auto
+	// a missing or signed-out gh only says so.
+	gh := fakeGH(t, "0")
+	if _, err := (Client{GH: gh}).attest(t.Context(), "/x/ahto", false); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := os.ReadFile(filepath.Join(filepath.Dir(gh), "args")); strings.TrimSpace(string(args)) != "attestation verify --repo "+Repo+" --signer-workflow "+Workflow {
+		t.Errorf("gh args %q", args)
+	}
+	for code, why := range map[string]string{"4": "not checked: gh is not signed in (gh auth login)"} {
+		if got, err := (Client{GH: fakeGH(t, code)}).attest(t.Context(), "/x/ahto", false); err != nil || got != why {
+			t.Errorf("exit %s: %q, %v", code, got, err)
+		}
+	}
+	if got, err := (Client{GH: missing}).attest(t.Context(), "/x/ahto", false); err != nil || got != "not checked: the GitHub CLI (gh) is not installed" {
+		t.Errorf("no gh: %q, %v", got, err)
 	}
 }

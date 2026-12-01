@@ -22,6 +22,8 @@ type upgradeResult struct {
 	Upgraded bool   `json:"upgraded"`
 	Version  string `json:"version,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Provenance is "checked", or why the build provenance was not checked.
+	Provenance string `json:"provenance,omitempty"`
 }
 
 // UpgradeCommand returns the "upgrade" command (alias "update"): replace this binary with
@@ -34,7 +36,8 @@ func UpgradeCommand() *ucli.Command {
 		Usage:    "replace this ahto with the newest release",
 		Category: "Setup",
 		Description: "Downloads ahto-<os>-<arch> of the newest GitHub release, checks it against the release's\n" +
-			"SHA256SUMS, runs it once, then moves it over this binary. A gateway that is running keeps\n" +
+			"SHA256SUMS and, when gh is installed and signed in, against its build provenance\n" +
+			"attestation (gh attestation verify), runs it once, then moves it over this binary. A gateway that is running keeps\n" +
 			"its file until it is restarted. It never uses sudo. A build from source is left alone\n" +
 			"unless --force is given; update it with `git pull && mise run build`.",
 		Flags: []ucli.Flag{
@@ -42,6 +45,7 @@ func UpgradeCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "version", Usage: "install this release, such as v0.1.2, also an older one"},
 			&ucli.StringFlag{Name: "from", Usage: "a release URL or directory instead of GitHub, as scripts/get.sh --from", Sources: ucli.EnvVars("AHTO_DOWNLOAD_URL")},
 			&ucli.BoolFlag{Name: "force", Usage: "replace a build from source, or reinstall the same release"},
+			&ucli.StringFlag{Name: "attestation", Value: upgrade.AttestAuto, Usage: "check the build provenance with gh: auto (a GitHub download, when gh can), require (always, or fail), skip", Sources: ucli.EnvVars("AHTO_ATTESTATION")},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -52,7 +56,7 @@ func UpgradeCommand() *ucli.Command {
 			if exe, err = filepath.EvalSymlinks(exe); err != nil {
 				return err
 			}
-			r, err := runUpgrade(ctx, upgrade.Client{}, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
+			r, err := runUpgrade(ctx, upgrade.Client{Attestation: cmd.String("attestation")}, cmd.Root().Version, exe, runtime.GOOS, runtime.GOARCH,
 				cmd.String("version"), cmd.String("from"), cmd.Bool("check"), cmd.Bool("force"))
 			if err != nil {
 				return err
@@ -111,12 +115,12 @@ func runUpgrade(ctx context.Context, c upgrade.Client, current, exe, goos, goarc
 		r.Note = "up to date"
 		return r, nil
 	}
-	got, err := c.Install(ctx, from, name, exe, want)
+	in, err := c.Install(ctx, from, name, exe, want)
 	if err != nil {
 		return r, err
 	}
-	r.Upgraded, r.Version = true, got
-	r.Note = "installed " + got + "; restart a running `ahto serve` to use it"
+	r.Upgraded, r.Version, r.Provenance = true, in.Version, in.Provenance
+	r.Note = "installed " + in.Version + "; build provenance " + in.Provenance + "; restart a running `ahto serve` to use it"
 	return r, nil
 }
 

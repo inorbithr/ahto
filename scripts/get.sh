@@ -11,6 +11,8 @@
 # A release is one binary per target named ahto-<os>-<arch> with SHA256SUMS beside them: on
 # GitHub (.github/workflows/release.yml), or in dist/ from `mise run release`. The binary is
 # checked against SHA256SUMS before it is installed; a release without the sum is refused.
+# A binary from GitHub is also checked for its build provenance with `gh attestation verify`,
+# when the GitHub CLI is installed and signed in; one that does not check is refused.
 #
 # Options (each also has an environment variable):
 #   --version <v>      a release, such as v0.1.0; default the newest (AHTO_VERSION)
@@ -19,6 +21,8 @@
 #   --binary <file>    install this file instead of downloading
 #   --claude           register the gateway in Claude Code for every folder, as `mise run mcp:add`
 #   --mcp-url <url>    the gateway's MCP address, default http://127.0.0.1:8080/mcp (AHTO_MCP_URL)
+#   --attestation <m>  the provenance check: auto (a GitHub download, when gh can), require
+#                      (always, or fail), skip (AHTO_ATTESTATION)
 #   --no-doctor        skip `ahto doctor` after the install
 #   --dry-run          print what would happen and change nothing (AHTO_DRY_RUN=1)
 #
@@ -40,6 +44,7 @@ main() {
 	mcp_url="${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}"
 	doctor=1
 	dry="${AHTO_DRY_RUN:-0}"
+	attestation="${AHTO_ATTESTATION:-auto}"
 
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
@@ -49,13 +54,14 @@ main() {
 		--binary) binary="${2:?--binary needs a file}"; shift ;;
 		--claude) claude=1 ;;
 		--mcp-url) mcp_url="${2:?--mcp-url needs a URL}"; shift ;;
+		--attestation) attestation="${2:?--attestation needs auto, require or skip}"; shift ;;
 		--no-doctor) doctor=0 ;;
 		--dry-run | -n) dry=1 ;;
 		-h | --help)
 			if [ -f "$0" ]; then
-				sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+				sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
 			else
-				say "options: --version <v> --from <url|dir> --bin-dir <dir> --binary <file> --claude --mcp-url <url> --no-doctor --dry-run"
+				say "options: --version <v> --from <url|dir> --bin-dir <dir> --binary <file> --claude --mcp-url <url> --attestation <auto|require|skip> --no-doctor --dry-run"
 			fi
 			return 0
 			;;
@@ -64,13 +70,20 @@ main() {
 		shift
 	done
 
+	case "$attestation" in
+	auto | require | skip) ;;
+	*) fail "--attestation is $attestation, not auto, require or skip" ;;
+	esac
+
 	target="$(detect_target)"
 	name="ahto-$(echo "$target" | tr / -)"
 
 	tmp=""
 	if [ -z "$binary" ]; then
 		release=""
+		github=0
 		if [ -z "$from" ]; then
+			github=1
 			# Pin "the newest" to one tag, so the binary and SHA256SUMS come from the same release.
 			[ -n "$version" ] || version="$(latest_version)"
 			case "$version" in
@@ -85,6 +98,9 @@ main() {
 		if [ "$dry" = 1 ]; then
 			step "would download ${name} and SHA256SUMS"
 			step "would check ${name} against SHA256SUMS"
+			if [ "$attestation" = require ] || { [ "$attestation" = auto ] && [ "$github" = 1 ]; }; then
+				step "would check its build provenance with gh attestation verify ($attestation)"
+			fi
 			binary="(downloaded ${name})"
 		else
 			tmp="$(mktemp -d "${TMPDIR:-/tmp}/ahto-get.XXXXXX")"
@@ -95,6 +111,10 @@ main() {
 			ok "downloaded ${name}, $(size_of "$tmp/$name") in $(($(date +%s) - started)) s"
 			fetch "${from}/SHA256SUMS" "$tmp/SHA256SUMS"
 			verify "$tmp" "$name"
+			case "$attestation" in
+			require) attest "$tmp/$name" 1 ;;
+			auto) if [ "$github" = 1 ]; then attest "$tmp/$name" 0; fi ;;
+			esac
 			binary="$tmp/$name"
 		fi
 	elif [ "$dry" != 1 ] && [ ! -f "$binary" ]; then
@@ -254,6 +274,32 @@ verify() {
 	fi
 	[ "$got" = "$want" ] || fail "$2 does not match SHA256SUMS (got $got, want $want); nothing was installed"
 	ok "checked $2 against SHA256SUMS"
+}
+
+# attest <file> <required> checks the build provenance of <file> with the GitHub CLI: it was
+# built by this repository's release workflow (.github/workflows/release.yml), which signs a
+# provenance attestation for every binary. A failed check refuses the file. When gh is missing
+# or signed out it says so and goes on, unless <required> is 1. src/upgrade does the same.
+attest() {
+	why=""
+	if ! command -v gh >/dev/null 2>&1; then
+		why="the GitHub CLI (gh) is not installed"
+	else
+		if out="$(gh attestation verify "$1" --repo inorbithr/ahto \
+			--signer-workflow inorbithr/ahto/.github/workflows/release.yml 2>&1)"; then
+			ok "checked the build provenance of $(basename "$1") with gh attestation verify"
+			return 0
+		else
+			rc=$?
+		fi
+		if [ "$rc" = 4 ]; then
+			why="gh is not signed in (gh auth login)"
+		else
+			fail "$(basename "$1"): its build provenance does not check against the release workflow (gh attestation verify: $(printf '%s\n' "$out" | awk 'NF { l = $0 } END { print l }')); nothing was installed"
+		fi
+	fi
+	[ "$2" = 1 ] && fail "--attestation require, but $why; nothing was installed"
+	note "build provenance not checked: $why (SHA256SUMS still checked)"
 }
 
 # install_binary <file> <dir> puts <file> at <dir>/ahto without sudo, by a move over the old one.

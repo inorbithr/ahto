@@ -60,9 +60,9 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
 
 - Updating is `ahto upgrade` for anyone who installed with `get.sh`.
 - The sum check guards against a broken or swapped download from a mirror, not against a
-  compromised release; the build attestations (`gh attestation verify`) remain the way to
-  check where a binary came from. Verifying them inside the binary would need Sigstore
-  libraries and is not done.
+  compromised release. Since 2026-12-01 both also check the build attestation with
+  `gh attestation verify` (see the addition below); verifying it inside the binary would
+  need Sigstore libraries and is not done.
 - `get.sh` and `src/upgrade` take the same steps in two languages. They are kept together
   by the release layout (`ahto-<os>-<arch>`, `SHA256SUMS`), which both read; a change to
   that layout changes both.
@@ -86,3 +86,46 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
   - A second `ahto upgrade` was answered by v0.1.2 itself, which has no `upgrade` command
     yet (it was tagged before this change). The first release that carries the command is
     the first one that can upgrade itself; until then `get.sh` installs it.
+
+## Addition: the build provenance is checked (2026-12-01)
+
+- Asked: a security pass on 2026-12-01 found that the install and upgrade paths checked
+  only `SHA256SUMS`. That file comes from the same release as the binary, so whoever can
+  change one can change the other; it proves an intact download, not where the binary was
+  built.
+- Found:
+  - `.github/workflows/release.yml` already signs a build provenance attestation for every
+    `dist/ahto-*` binary with `actions/attest-build-provenance` (not for `get.sh`).
+  - `gh attestation verify <file> --repo inorbithr/ahto --signer-workflow
+    inorbithr/ahto/.github/workflows/release.yml`, run on 2026-12-01 against the real v0.1.3
+    binary for darwin/arm64: exit 0 for the release file and for a copy of it (attestations
+    are found by the file's sha256), exit 1 for a copy with one byte changed (no attestation
+    for that digest), exit 4 when gh is signed out. Each run took about 5 s.
+- Decided:
+  - Both paths ask gh, the same command and the same answers, after the sum check and before
+    anything is replaced. A Go Sigstore verifier would add a large dependency tree to every
+    build; gh is already what GitHub documents for this check.
+  - `--attestation` (env `AHTO_ATTESTATION`) on `ahto upgrade` and `get.sh`:
+    - `auto`, the default: checks a binary downloaded from GitHub releases when gh is
+      installed and signed in. Without gh it says why and goes on with the sum check, so an
+      install on a machine with no gh still works. A check that fails refuses the binary.
+    - `require`: always checks, also a `--from` release, and fails when gh cannot check.
+    - `skip`: the sum check only.
+  - A `--from` release (a mirror or `dist/`) is not checked in `auto`: a build from
+    `mise run release` has no attestation.
+  - `ahto upgrade` reports the outcome in a `provenance` field and in its note.
+- Built: `src/upgrade` (`Client.Attestation`, `Client.GH`, `Installed{Version,
+  Provenance}`, `attest`), `cli/upgrade.go` (the flag), `scripts/get.sh` (`--attestation`,
+  `attest`), README, `docs/commands.md`, `docs/development.md`.
+- Proof on 2026-12-01:
+  - `go test ./src/upgrade ./cli ./src/base`: `TestAttest` runs a fake gh for a pass, a
+    failure, signed out and missing, in `require`, `auto`, `skip` and an unknown mode; a
+    refused binary leaves the old one and no temp file, and gh is asked with this
+    repository and workflow.
+  - `get.sh` with a fake gh and a `--from` release: `require` refused on exit 1 and on exit
+    4 with the messages above, `auto` and `skip` installed without asking gh, an unknown
+    mode failed, and `--dry-run` named the provenance step.
+  - `get.sh --version v0.1.3` from GitHub with the real gh: "checked the build provenance of
+    ahto-darwin-arm64 with gh attestation verify", then installed.
+- Not built: `get.sh` itself is not attested, so a fetched `get.sh` is trusted as served by
+  GitHub over TLS; attesting it means adding it to the `subject-path` in `release.yml`.

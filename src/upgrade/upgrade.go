@@ -1,7 +1,7 @@
 // Package upgrade finds ahto's newest release and puts it in place of a binary, the same
 // steps scripts/get.sh takes: one binary per target named ahto-<os>-<arch>, checked
-// against the release's SHA256SUMS before it is used, and moved over the old file so an
-// ahto that is running keeps its file. `ahto upgrade` and the base service's CheckUpdate
+// against the release's SHA256SUMS and its build provenance attestation before it is used,
+// and moved over the old file so an ahto that is running keeps its file. `ahto upgrade` and the base service's CheckUpdate
 // use it.
 package upgrade
 
@@ -33,6 +33,25 @@ import (
 const (
 	API       = "https://api.github.com/repos/inorbithr/ahto"
 	Downloads = "https://github.com/inorbithr/ahto/releases/download"
+)
+
+// Repo and Workflow sign a release: .github/workflows/release.yml attests every binary's
+// build provenance, and Install checks a binary against it with `gh attestation verify`.
+const (
+	Repo     = "inorbithr/ahto"
+	Workflow = Repo + "/.github/workflows/release.yml"
+)
+
+// How Install checks build provenance (Client.Attestation, --attestation).
+const (
+	// AttestAuto checks a binary from Downloads when gh is installed and signed in, and
+	// says so when it is not; a check that fails refuses the binary.
+	AttestAuto = "auto"
+	// AttestRequire checks every binary, from Downloads or --from, and refuses it when gh
+	// cannot check.
+	AttestRequire = "require"
+	// AttestSkip checks only SHA256SUMS.
+	AttestSkip = "skip"
 )
 
 // Limits: SHA256SUMS is a few lines, a binary is well under the cap.
@@ -74,10 +93,19 @@ func (r Release) Has(name string) bool {
 	return false
 }
 
-// Client asks GitHub and downloads. The zero value uses API and a 15 minute HTTP client.
+// Client asks GitHub and downloads. The zero value uses API, a 15 minute HTTP client, and
+// AttestAuto with gh from PATH.
 type Client struct {
-	HTTP *http.Client
-	API  string
+	HTTP        *http.Client
+	API         string
+	Attestation string // AttestAuto when empty
+	GH          string // the GitHub CLI, "gh" from PATH when empty
+}
+
+// Installed is what Install put in place.
+type Installed struct {
+	Version    string // what the new binary says it is
+	Provenance string // "checked", or why the build provenance was not checked
 }
 
 func (c Client) http() *http.Client {
@@ -121,24 +149,33 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 //  1. read the release's SHA256SUMS; a release without a sum for name is refused
 //  2. download name into a new file beside target, hashing it on the way
 //  3. refuse it when the sum differs
-//  4. run it with --version; when want is set, it must say ahto version <want>
-//  5. move it over target
+//  4. check its build provenance (Attestation): a sum beside the binary only proves the
+//     download whole, the attestation that release.yml in Repo built it
+//  5. run it with --version; when want is set, it must say ahto version <want>
+//  6. move it over target
 //
-// Nothing replaces target until all of that passed. It returns the version the new binary
-// reports.
-func (c Client) Install(ctx context.Context, from, name, target, want string) (string, error) {
+// Nothing replaces target until all of that passed.
+func (c Client) Install(ctx context.Context, from, name, target, want string) (Installed, error) {
+	var in Installed
+	mode := c.Attestation
+	if mode == "" {
+		mode = AttestAuto
+	}
+	if mode != AttestAuto && mode != AttestRequire && mode != AttestSkip {
+		return in, fmt.Errorf("attestation %q is not auto, require or skip", mode)
+	}
 	sums, err := c.read(ctx, from, "SHA256SUMS", maxSums)
 	if err != nil {
-		return "", err
+		return in, err
 	}
 	sum, err := sumFor(sums, name)
 	if err != nil {
-		return "", err
+		return in, err
 	}
 	dir := filepath.Dir(target)
 	f, err := os.CreateTemp(dir, ".ahto-upgrade-*")
 	if err != nil {
-		return "", fmt.Errorf("cannot write in %s (%w); ahto upgrade never uses sudo: install into a directory you own with scripts/get.sh --bin-dir", dir, err)
+		return in, fmt.Errorf("cannot write in %s (%w); ahto upgrade never uses sudo: install into a directory you own with scripts/get.sh --bin-dir", dir, err)
 	}
 	tmp := f.Name()
 	done := false
@@ -153,26 +190,79 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 		err = cerr
 	}
 	if err != nil {
-		return "", err
+		return in, err
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
+		return in, fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
+	}
+	switch {
+	case mode == AttestSkip:
+		in.Provenance = "not checked (attestation skip)"
+	case mode == AttestAuto && !strings.HasPrefix(from, Downloads+"/"):
+		in.Provenance = "not checked: not a GitHub release (attestation require checks it)"
+	default:
+		if in.Provenance, err = c.attest(ctx, tmp, mode == AttestRequire); err != nil {
+			return in, fmt.Errorf("%s: %w; nothing was replaced", name, err)
+		}
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
-		return "", err
+		return in, err
 	}
-	got, err := version(ctx, tmp)
-	if err != nil {
-		return "", fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
+	if in.Version, err = version(ctx, tmp); err != nil {
+		return in, fmt.Errorf("the downloaded %s does not run on this machine: %w; nothing was replaced", name, err)
 	}
-	if want != "" && got != want {
-		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
+	if want != "" && in.Version != want {
+		return in, fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, in.Version, want)
 	}
 	if err := os.Rename(tmp, target); err != nil {
-		return "", err
+		return in, err
 	}
 	done = true
-	return got, nil
+	return in, nil
+}
+
+// ghSignedOut is the exit code of gh for a command that needs a sign-in it does not have.
+const ghSignedOut = 4
+
+// attest checks file's build provenance with `gh attestation verify`: GitHub keeps the
+// attestation by the file's digest, so a copy of a release binary checks as well. When gh
+// is missing or signed out it says why it did not check, or fails when required.
+func (c Client) attest(ctx context.Context, file string, required bool) (string, error) {
+	gh := c.GH
+	if gh == "" {
+		gh = "gh"
+	}
+	why := ""
+	path, err := exec.LookPath(gh)
+	if err != nil {
+		why = "the GitHub CLI (gh) is not installed"
+	} else {
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, path, "attestation", "verify", file, "--repo", Repo, "--signer-workflow", Workflow).CombinedOutput() //nolint:gosec // gh, with fixed arguments and a file Install wrote
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return "checked", nil
+		case errors.As(err, &exit) && exit.ExitCode() == ghSignedOut:
+			why = "gh is not signed in (gh auth login)"
+		default:
+			return "", fmt.Errorf("its build provenance does not check against %s (gh attestation verify: %s)", Workflow, lastLine(out, err))
+		}
+	}
+	if required {
+		return "", fmt.Errorf("attestation require, but %s", why)
+	}
+	return "not checked: " + why, nil
+}
+
+// lastLine is the last line gh printed, or err when it printed nothing.
+func lastLine(out []byte, err error) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
+		return l
+	}
+	return err.Error()
 }
 
 // version runs bin --version and returns the version it prints ("ahto version v0.1.2").
