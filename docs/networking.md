@@ -36,9 +36,9 @@ nothing here depends on them:
   ([RFC 0013](../atlas/rfc/0013-one-content-addressed-store-and-peer-fetch.md);
   see [checks](checks.md#a-go-build-cache));
 - links between two organizations' networks;
-- `ahto p2p status` and a peer-to-peer service on the gateway. Today the `node up` line in
-  the log is the only report of the node, and there is no command that lists the peers
-  connected right now.
+- `ahto p2p status` on the command line. The gateway's read-only P2PService lists the
+  networks, this node's state in each and the peers connected right now
+  ([organizations](p2p.md#the-p2pservice-api)).
 
 ## Set up a network
 
@@ -98,8 +98,9 @@ entry 2: admit 12D3KooWQeoc9DxL5mM3yamNkEhTB9tmazW1tv1XY6Grddr1xSFj (laptop), ro
 `--role` is `member`, `bootstrap`, `relay` or `client` (repeat it for several), and
 `--expires` ends a membership: `720h`, `30d`, `2027-01-31` or an RFC 3339 time.
 
-**5. Point every node at the CA and the bootstrap node.** Add the `ca:` line step 3 printed to
-every node. Every node but the bootstrap one also names where to dial it, an address ending in
+**5. Point every node at the CA and the bootstrap node.** `ahto p2p invite` and `ahto p2p join`
+do this for a joining node ([organizations](p2p.md#invite-and-join)). By hand: add the `ca:` line
+step 3 printed to every node. Every node but the bootstrap one also names where to dial it, an address ending in
 `/p2p/<peer id>`:
 
 ```yaml
@@ -211,11 +212,13 @@ Everything is under `p2p` and is off until `enabled: true`. `ahto config` prints
 | `networks[].peers` | none | the node's own list: who may connect, or who is disabled |
 | `networks[].authority` | off | the node's part in the sign-in group; see [identity](identity.md) |
 | `networks[].audit` | off | a daily copy of audit events for a log shipper; see [identity](identity.md#audit) |
+| `networks[].listen`, `announce` | the global ones | the network's own addresses; each server-mode network needs its own `listen` when there are several |
+| `networks[].share` | none | repository globs with `read` or `run`; see [organizations](p2p.md#share) |
 
-`networks` is a list, so it comes from a YAML file, not from an environment variable. The first
-build takes one network. The NAT keys are set but only the DHT and the admission rules are
-proved by the design's tests; a node behind NAT across the internet is not yet reported by any
-command.
+`networks` is a list, so it comes from a YAML file, not from an environment variable. Several
+networks run side by side ([organizations](p2p.md)). The NAT keys are set, but only the DHT and
+the admission rules are proved by the design's tests; how a node behind NAT reaches the network
+shows in `GET /v1/p2p/networks/{network}/self`.
 
 ## All the commands
 
@@ -229,9 +232,12 @@ command.
 | `p2p network` | print the CA, its fingerprint and the members |
 | `p2p publish` | hand the log to the bootstrap peers, or `--to` |
 | `p2p psk` | make a pre-shared key file |
+| `p2p invite` | print a signed invite and the fingerprint for a new node |
+| `p2p join <invite>` | join a network from an invite; prints the peer ID to admit |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign the network's recovery ([identity](identity.md#recovery)) |
 
-Each takes `--network <id>` when the config holds more than one. `admit`, `revoke` and `ca init`
-take `--ca-key` for a CA key kept somewhere else than `<id>.ca.key` in `p2p.dir`.
+Each takes `--network <id>` when the config holds more than one. `admit`, `revoke`, `ca init` and
+`invite` take `--ca-key` for a CA key kept somewhere else than `<id>.ca.key` in `p2p.dir`.
 
-The design is in [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md).
+The design is in [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md). Organizations
+on a node: [p2p.md](p2p.md) and [RFC 0034](../atlas/rfc/0034-organizations-on-a-node.md).
