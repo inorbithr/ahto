@@ -1119,6 +1119,35 @@ ready pull request, then deploy.
   - Not built: `release.yml` taking a highlights file from the repository, so the notes
     are written in the pull request that precedes the tag.
 
+## UI at 0eba4c0: the Debugger's "Changed since the last good build" (2026-12-01)
+
+- **0eba4c0, deployed at 20:56 UTC.** Same path as a6c3101: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.4-6-g0eba4c0`.
+- **What it covers since the v0.1.4 tag.** #265 (the Debugger shows what changed since the
+  last good build, with read-only per-build counts in `debug.proto`), #266 (`ahto
+  write-token`, MCP clients registered with it), #264 (agent confidence from its
+  probabilities in decisions), #262 (`ahto node stats` and `verify`) and the release records
+  #261 and #263.
+- **Found.** #265 merged at 39390a8, but main's CI run there was cancelled when #266 merged
+  on top (one concurrency group per ref). The deploy waited for the green run at 0eba4c0.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-P6a34pgz.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## UI at 1b9f243: watches on a debugger snapshot hit (2026-12-01)
+
+- **1b9f243, deployed at 21:03 UTC.** Same path as 0eba4c0. The server reports
+  `v0.1.4-7-g1b9f243`.
+- **What it covers since 0eba4c0.** #267 (watches on a debugger snapshot hit).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-Cp4s5CXL.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
+  private marker, secret or unmasked email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
