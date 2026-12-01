@@ -137,3 +137,44 @@ func openRoot(t *testing.T) *os.Root {
 	t.Cleanup(func() { _ = root.Close() })
 	return root
 }
+
+func TestSecret(t *testing.T) {
+	root := openRoot(t)
+	a, err := Secret(root, "k", 32)
+	if err != nil || len(a) != 32 {
+		t.Fatalf("create: %v, %d bytes", err, len(a))
+	}
+	if fi, err := root.Stat("k"); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", fi, err)
+	}
+	b, err := Secret(root, "k", 32)
+	if err != nil || string(a) != string(b) {
+		t.Errorf("reread differs: %v", err)
+	}
+	if _, err := Secret(root, "k", 16); !errors.Is(err, ErrSecretSize) {
+		t.Errorf("wrong size: %v", err)
+	}
+	if got, _ := root.ReadFile("k"); string(got) != string(a) {
+		t.Error("a wrong-size secret was replaced")
+	}
+}
+
+func TestSecretRace(t *testing.T) {
+	root := openRoot(t)
+	const n = 16
+	got := make([][]byte, n)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], _ = Secret(root, "k", 32)
+		}()
+	}
+	wg.Wait()
+	for i := range got {
+		if len(got[i]) != 32 || string(got[i]) != string(got[0]) {
+			t.Fatalf("caller %d got a different secret", i)
+		}
+	}
+}

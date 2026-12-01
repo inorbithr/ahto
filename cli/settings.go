@@ -22,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
+	"github.com/inorbithr/ahto/src/decide"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
@@ -67,6 +68,11 @@ type Settings struct {
 	// AHTO_AGENTS_DEEPSEEK_API_KEY, or AHTO_AGENTS_MY_LLM_API_KEY for agents.custom.my-llm.
 	Agents agent.Settings `yaml:"agents"`
 
+	// Decide is the typed decision service: a state and typed questions in, answers with
+	// probabilities out; see package decide and atlas/rfc/0039. The hosted provider's key
+	// comes from the environment as AHTO_DECIDE_JEV_API_KEY. A change needs a restart.
+	Decide decide.Settings `yaml:"decide"`
+
 	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
 	// `ahto serve` opens its file.
 	Tasks task.Settings `yaml:"tasks"`
@@ -90,6 +96,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Lake.SetDefaults()
 	s.P2P.SetDefaults()
 	s.Agents.SetDefaults()
+	s.Decide.SetDefaults()
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
 	s.Runs.SetDefaults()
@@ -99,7 +106,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -135,6 +142,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	dec := decide.NewServer(cfg.Decide, ags)
+	dec.SetPublic(cfg.Public)
+	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
+	dec.AllowRemote(cfg.Protocol.AllowRemote)
 	set, err := settingsService(ctx, cmd, cfg, agents)
 	if err != nil {
 		closeBack()
@@ -142,7 +153,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
@@ -179,7 +190,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 10)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local, net.Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -306,7 +317,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 // runs that ended more than runs.keep ago, at start and every hour. A table that does not open
 // (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
 // reason, rather than run agents nothing records.
-func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, src *source.Server, m *member, peer string) func() {
+func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, dec *decide.Server, src *source.Server, m *member, peer string) func() {
 	if cmd.Name != "serve" {
 		return func() {}
 	}
@@ -330,6 +341,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 			log.Info().Int64("runs", n).Dur("keep", cfg.Runs.Keep).Msg("pruned old runs")
 		})
 	})
+	dec.SetLog(st, func(err error) { log.Warn().Err(err).Msg("the run table missed a decision") })
 	ags.SetRuns(agent.Runs{
 		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
 		Log: func(id string, err error) {
@@ -347,7 +359,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		}
 		return nil
 	})
-	return func() { src.SetRuns(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
+	return func() { src.SetRuns(nil, nil); dec.SetLog(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
 }
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in
