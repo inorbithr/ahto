@@ -1,6 +1,7 @@
-// The coding agents ahto can run (proto/ahto/agent/v1/agent.proto): the list Home's agent picker shows and
-// the one-shot Ask its ask bar sends. The agents are keys in ahto's config file, so this file only reads them;
-// Settings › Developer is where a person turns one on. The runs an agent made are debug.ts's listRuns.
+// The coding agents ahto can run (proto/ahto/agent/v1/agent.proto): the list Home's agent picker and the
+// Agents pane show, and the one-shot Ask that Home's ask bar and the pane's Test send. The agents are keys in
+// ahto's config file; Settings › Agents (agents-settings.ts) changes them. The runs an agent made are
+// debug.ts's listRuns.
 import { call } from "./api.ts";
 import { localStore, writeSafe } from "./local.ts";
 
@@ -14,7 +15,7 @@ export type Agent = {
   enabled: boolean;
   ready: boolean;
   reason: string;
-  version?: string;
+  version: string;
 };
 export type Agents = { agents: Agent[]; default_agent: string };
 
@@ -23,16 +24,16 @@ const opt = (signal?: AbortSignal) => (signal ? { signal } : undefined);
 export const listAgents = (signal?: AbortSignal) =>
   call<Partial<Agents>>("/v1/agents", opt(signal)).then((r) => ({ agents: r.agents ?? [], default_agent: r.default_agent ?? "" }));
 
-export type AskAnswer = { text: string; run_id: string };
+export type AskAnswer = { text: string; run_id: string; usage?: { input_tokens?: number; output_tokens?: number } };
 
-/** One question to `name`, answered when the agent is done. */
-export const askAgent = (name: string, prompt: string, signal?: AbortSignal) =>
+/** One question to `name`, answered when the agent is done. `max_turns` caps the agent's turns (0: its own). */
+export const askAgent = (name: string, prompt: string, opts: { signal?: AbortSignal; max_turns?: number } = {}) =>
   call<Partial<AskAnswer>>(`/v1/agents/${encodeURIComponent(name)}/ask`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ prompt }),
-    signal,
-  }).then((r) => ({ text: r.text ?? "", run_id: r.run_id ?? "" }));
+    body: JSON.stringify(opts.max_turns ? { prompt, max_turns: opts.max_turns } : { prompt }),
+    signal: opts.signal,
+  }).then((r) => ({ ...r, text: r.text ?? "", run_id: r.run_id ?? "" }));
 
 /** Who makes each agent's model, the only thing the picker says about it beside its name. */
 const PROVIDER: Record<string, string> = {
@@ -82,5 +83,5 @@ export function pickedOf(list: Agents | null, pick: string): string {
   return names[0] ?? "";
 }
 
-/** Where agents are turned on: they are keys in ahto's config file, which Settings › Developer shows. */
-export const MANAGE_AGENTS = "#/settings?pane=developer";
+/** Where agents are turned on, keyed and tested: Settings › Agents. */
+export const MANAGE_AGENTS = "#/settings?pane=agents";

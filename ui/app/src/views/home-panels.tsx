@@ -414,7 +414,7 @@ function PAgents() {
       title="Agents"
       description={agents.length ? `${ready} of ${agents.length} ready` : undefined}
       aside={
-        <a href={MANAGE_AGENTS} className="hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Agents are keys in ahto's config file; Settings › Developer shows it">
+        <a href={MANAGE_AGENTS} className="hover:text-foreground inline-flex shrink-0 items-center gap-1 whitespace-nowrap" title="Settings › Agents turns agents on, keys and tests them">
           <Settings2 className="size-3.5" /> Manage
         </a>
       }

@@ -4,6 +4,7 @@
 //
 // The server owns every rule: what is editable and why not, which secret shows only as a fingerprint,
 // what applies live and what after a restart. This file only groups rows and spells values as YAML.
+import { type Agent, type Agents, askAgent, listAgents } from "./agents.ts";
 import { type Info, call } from "./api.ts";
 
 /** One row of ListSettings, as the gateway writes it (protobuf JSON, snake case, every field). */
@@ -26,12 +27,12 @@ export type Setting = {
 };
 export type SettingsList = { settings: Setting[]; writable: boolean; read_only_reason: string; saved_file: string; restart_needed: boolean };
 export type Saved = { settings: SettingsList; applied: string[]; restart: string[] };
-/** One agent as GET /v1/agents lists it. */
-export type AgentState = { name: string; kind: string; auth: string; model: string; sandbox: string; enabled: boolean; ready: boolean; reason: string; version: string };
-export type AgentsList = { agents: AgentState[]; default_agent: string };
+/** One agent as GET /v1/agents lists it, and the list (agents.ts, which Home's picker reads too). */
+export type AgentState = Agent;
+export type AgentsList = Agents;
+export { listAgents };
 
 export const listSettings = (signal?: AbortSignal) => call<SettingsList>("/v1/settings", { signal });
-export const listAgents = (signal?: AbortSignal) => call<AgentsList>("/v1/agents", { signal });
 /** One save: every value as YAML text, and the keys to take out of the saved file. All or nothing. */
 export const saveSettings = (values: Record<string, string>, unset: string[] = []) =>
   call<Saved>("/v1/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values, unset }) });
@@ -181,12 +182,7 @@ export const pendingOf = (rows: Setting[]) => rows.filter((s) => s.pending && s.
 
 /** A test of a running agent: the existing Ask (POST /v1/agents/{name}/ask) with a one-word prompt and one turn,
  *  so a test is an ordinary run in the run table, not a second code path. */
-export const askTest = (name: string) =>
-  call<{ text: string; usage?: { input_tokens?: number; output_tokens?: number }; run_id: string }>(`/v1/agents/${encodeURIComponent(name)}/ask`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ prompt: "Reply with the single word ok.", max_turns: 1 }),
-  });
+export const askTest = (name: string) => askAgent(name, "Reply with the single word ok.", { max_turns: 1 });
 
 /** Why the pane only shows, or "". Remote callers have no sign-in, so a gateway open to them changes agents
  *  and keys in its config file only; a public gateway and one with no saved file refuse every save. */

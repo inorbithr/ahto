@@ -195,7 +195,7 @@ function AgentRow({ a }: { a: Agent }) {
 
 /**
  * The agent picker: a chip with the picked agent's mark and name, opening the list of agents. Agents are keys
- * in ahto's config file, so the list's foot links to Settings › Developer rather than editing them here.
+ * in ahto's config file, which Settings › Agents edits, so the list's foot links there rather than editing them here.
  */
 export function AgentPicker({ agents, value, onChange, className }: { agents: Agent[]; value: string; onChange: (name: string) => void; className?: string }) {
   const [open, setOpen] = useState(false);
@@ -231,7 +231,7 @@ export function AgentPicker({ agents, value, onChange, className }: { agents: Ag
             href={MANAGE_AGENTS}
             onClick={close}
             className="text-muted-foreground hover:text-foreground hover:bg-accent flex items-center gap-2 rounded-lg px-2 py-2 text-[12.5px]"
-            title="Agents are keys in ahto's config file; Settings › Developer shows it"
+            title="Settings › Agents turns agents on, keys and tests them"
           >
             <Settings2 className="size-4" /> Manage agents…
           </a>
@@ -243,7 +243,7 @@ export function AgentPicker({ agents, value, onChange, className }: { agents: Ag
 
 /**
  * Ask an agent from Home's ask bar: the picker, the question and the answer. Asking needs the agent on
- * (Settings › Developer) and a gateway that lets this browser run agents; otherwise Ask is off and says why.
+ * (Settings › Agents) and a gateway that lets this browser run agents; otherwise Ask is off and says why.
  */
 export function AgentAsk() {
   const list = useAgents();
@@ -314,7 +314,7 @@ export function AgentAsk() {
         <p className="text-muted-foreground text-[12px]">
           {off.replace(/\.?$/, ".")}{" "}
           <a href={MANAGE_AGENTS} className="text-foreground underline-offset-2 hover:underline">
-            Turn it on in Settings › Developer
+            Turn it on in Settings › Agents
           </a>
         </p>
       ) : null}
