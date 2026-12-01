@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
-	"go.yaml.in/yaml/v4"
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -265,14 +263,9 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if len(bytes.TrimSpace(old)) == 0 {
-		old = nil // an empty or blank file holds no document
-	}
 	var tree map[string]any
-	if old != nil {
-		if err := yaml.Load(old, &tree); err != nil {
-			return "", fmt.Errorf("p2p: the saved file does not read: %w", err)
-		}
+	if err := config.LoadDocument(old, &tree); err != nil {
+		return "", fmt.Errorf("p2p: the saved file does not read: %w", err)
 	}
 	var list []any
 	if p, ok := tree["p2p"].(map[string]any); ok {

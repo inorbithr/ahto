@@ -104,6 +104,19 @@ func apply(cfg any, env Environment, data []byte) error {
 	return yaml.Load(data, cfg, yaml.WithKnownFields())
 }
 
+// LoadDocument decodes the first YAML document in data into v. Data that holds no
+// document (empty, blank lines or only comments) leaves v as it is.
+func LoadDocument(data []byte, v any) error {
+	loader, err := yaml.NewLoader(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if err := loader.Load(v); !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
 // Marshal renders settings as YAML, with the same keys the sources use.
 func Marshal(cfg any) ([]byte, error) { return yaml.Dump(cfg) }
 

@@ -106,7 +106,7 @@ func Trace[T any](ctx context.Context, env Environment, sources ...Source) (T, [
 	}
 	trees := make([]map[string]any, len(layers))
 	for i, l := range layers {
-		if err := yaml.Load(l.Data, &trees[i]); err != nil {
+		if err := LoadDocument(l.Data, &trees[i]); err != nil {
 			return zero, nil, fmt.Errorf("config: %s: %w", l.Name, err)
 		}
 	}
@@ -200,13 +200,11 @@ func Optional(path string) Source {
 // Values are untyped, as YAML decodes them. It returns the new document.
 func Edit(data []byte, values map[string]any, reset []string) ([]byte, error) {
 	m := map[string]any{}
-	if len(data) > 0 {
-		if err := yaml.Load(data, &m); err != nil {
-			return nil, err
-		}
-		if m == nil {
-			m = map[string]any{}
-		}
+	if err := LoadDocument(data, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = map[string]any{}
 	}
 	for key, v := range values {
 		set(m, strings.Split(key, "."), v)
