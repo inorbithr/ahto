@@ -124,6 +124,9 @@ func (a *claudeAgent) args(t Task, vm bool) []string {
 	if t.MaxTurns > 0 {
 		args = append(args, "--max-turns", strconv.Itoa(t.MaxTurns))
 	}
+	if t.BudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(t.BudgetUSD, 'f', -1, 64))
+	}
 	if t.Tools != nil {
 		args = append(args, "--tools", strings.Join(t.Tools, ","))
 	}
