@@ -544,7 +544,7 @@ func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 	ai = nd.findAddrs(ctx, ai)
 	ids, ok := nd.h.(interface{ IDService() identify.IDService })
 	if !ok {
-		return nd.h.Connect(ctx, ai)
+		return nd.dial(ctx, ai)
 	}
 	sub, err := nd.h.EventBus().Subscribe(new(event.EvtPeerIdentificationCompleted))
 	if err != nil {
@@ -555,7 +555,7 @@ func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 	for _, c := range nd.h.Network().ConnsToPeer(ai.ID) {
 		old[c] = true
 	}
-	if err := nd.h.Connect(ctx, ai); err != nil {
+	if err := nd.dial(ctx, ai); err != nil {
 		return err
 	}
 	done := map[network.Conn]bool{}
@@ -589,6 +589,30 @@ func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 		}
 	}
 	return errRefused
+}
+
+// dial is the routed host's Connect, tried once more on what its lookup learned. A member
+// that moved stays in the routing table at its old address, so the lookup dials it there,
+// marks it unreachable and reports it not found: kad-dht leaves unreachable peers out of a
+// lookup's result. Another member's answer has by then put the new address in the
+// peerstore, but the routed host returns its first error. A second Connect is made only
+// when the peerstore holds an address the first one did not have.
+func (nd *Node) dial(ctx context.Context, ai peer.AddrInfo) error {
+	tried := append(nd.h.Peerstore().Addrs(ai.ID), ai.Addrs...)
+	err := nd.h.Connect(ctx, ai)
+	if err == nil || nd.dht == nil {
+		return err
+	}
+	var fresh []ma.Multiaddr
+	for _, a := range nd.h.Peerstore().Addrs(ai.ID) {
+		if !slices.ContainsFunc(tried, a.Equal) {
+			fresh = append(fresh, a)
+		}
+	}
+	if len(fresh) == 0 {
+		return err
+	}
+	return nd.h.Connect(ctx, peer.AddrInfo{ID: ai.ID, Addrs: fresh})
 }
 
 // ID is the node's peer ID.
