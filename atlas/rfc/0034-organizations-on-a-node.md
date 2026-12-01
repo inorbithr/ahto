@@ -254,6 +254,13 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
      - the README links the page.
 5. **Enforcement where data leaves.** With RFC 0008 chunk 5: announce, serve, fetch and
    dispatch each call `Allows`. Each path gets a test that an unshared repository is refused.
+   - Built so it cannot be skipped: `Allows` becomes one typed function that returns a
+     grant value, and the code that sends repository bytes, an announcement or a dispatch
+     takes that grant as an argument. A path that forgets the check does not compile.
+   - One end-to-end test on top: with an empty share list, announce, serve, fetch and
+     dispatch all refuse.
+   - Until then `Allows` has no production caller; its doc comment says so (red-team
+     study 0036, 2026-12-01).
 
 ## Risks
 
