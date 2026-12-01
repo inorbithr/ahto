@@ -387,3 +387,10 @@ Chunk 1 is done when all of these hold:
   - The details and the proof are in PRD 0002, chunk 88.
   - **Still missing from the canvas:** watches (the Snapshot and Recording frames), a log of each agent
     session's MCP calls, and recording probes with stepping through a recording.
+- 2026-12-01: watches on a snapshot hit, the second of the four canvas parts.
+  - **Built:** a snapshot hit has a Watches section: Go-like expressions worked out in the browser from the
+    values the hit kept. Nothing runs in the service and no call is made. An answer that reads a masked or cut
+    value, or a name that was not kept, says so. The first three watches are also columns of the Hits table.
+  - Watches are kept per probe in the browser, at most 12. The details and the proof are in PRD 0002, chunk 89.
+  - **Still missing from the canvas:** a log of each agent session's MCP calls, and recording probes with
+    stepping through a recording (whose frame carries the same watches).

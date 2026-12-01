@@ -4065,6 +4065,58 @@ commits: v0.3.0 sent three clean traces, and v0.5.0 sent an index-out-of-range p
 | `go build`, `go test ./src/debug ./src/protocol` | pass |
 | `tsc --noEmit`, `node --test` (465 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
 
+### Chunk 89: watches on a snapshot hit (2026-12-01)
+
+**Asked:** the second of the four missing canvas parts. The canvas Snapshot frame has a Watches section under
+the variables: expressions such as `total.Cents`, `len(c.Coupons)` and `cp.Code`, each with its answer on the hit
+in view ("Worked out from the kept values. Nothing runs in the service."). The Recording frame has the same
+section; it comes with record probes, the fourth part.
+
+**Found** (origin/main 39390a8, 2026-12-01):
+- A snapshot hit is an OTLP log record. Its values are the `var.<name>` attributes, read by `probeVars`. The
+  gateway turns a map or a list into JSON text; a scalar stays plain text.
+- The Go SDK (`sdk/go/probe`) writes nil as the text `nil`, a masked value as `[redacted]` and a value cut for
+  its budget as `[cut]`. It ends a list cut short with the item `[+n more]` and a map cut short with the key `…`.
+- Nothing in the UI read an expression. The gateway has no call to keep watches, and the canvas does not ask for
+  one: a watch belongs to the person looking, not to the probe.
+- `local.ts` already has `localStore` and `writeSafe` for settings kept in this browser.
+
+**Decided:**
+- A watch is worked out in the browser, from the values the hit already kept. Nothing runs in the service, no
+  call is made and no new data leaves the page. So a watch cannot reach a value the probe did not keep.
+- The grammar is a small Go-like one read by hand, never by `eval`: names and paths (`total.Cents`,
+  `c.Coupons[0]`, `m["key"]`), `len(x)`, true, false, nil, numbers and strings, `!` and unary `-`, `+ - *`, the
+  six comparisons, `&&` and `||`.
+- An answer says when it cannot be trusted rather than guess: "masked" (with the lock) when it reads a masked
+  value, "cut" when it reads a value cut short, "not kept" when a name was not kept, and "can't work out" with
+  the reason otherwise (for example a field of nil).
+- Watches are kept per probe in this browser (`ahto.debug.watches.<probe id>`), at most 12, each at most 200
+  characters, no duplicates. They are not sent to the gateway.
+- The first three watches also show as columns of the Hits table, so they can be read across hits.
+
+**Built:**
+- `ui/app/src/debug.ts`: `watchProblem`, `watchValue`, `watchText`, `watchesKey`, `parseWatches`, `WATCH_MAX`
+  and `WATCHES_MAX`. `ui/app/test/debug.test.ts`: the grammar, the answers on masked, cut and missing values,
+  and the stored list.
+- `ui/app/src/views/debugger.tsx`: `useWatches`, `WatchAnswer` and the `Watches` section on a snapshot hit (in
+  the right panel and inline on a phone), with Add, the checks before a watch is kept, and Remove; and the
+  watch columns of the Hits table.
+
+**Proven** (2026-12-01). A scratch gateway built from main with a lake of `github.com/golang/example`, and a
+snapshot probe on `weave` v0.5.0 at `internal/cmd/weave/weave.go:115`, approved, with three hits sent over OTLP
+as the SDK encodes them (`total`, `c`, `cp` and a masked `card`; `cp` is nil on one hit). A scratch dev server
+on 8297 in front of it, opened in headless Chrome with four watches kept in the browser.
+
+| Check | Result |
+|---|---|
+| Hit 2, light, dark, phone | `total.Cents → -499`, `len(c.Coupons) → 2`, `cp.Code → "SAMPLE50"`, `card → masked` |
+| Add `cp.Code` again | "That watch is already on the list."; Add watch is disabled |
+| Add `total.Cents <` | "Expected a value at the end."; Add watch is disabled |
+| Add `total.Cents < 0`, Enter | `total.Cents < 0 → true`; kept in the browser as the fifth watch |
+| Hits table | columns `total.Cents`, `len(c.Coupons)`, `cp.Code`: 0 / 0 / can't work out (cp is nil), -499 / 2 / "SAMPLE50", 1999 / 1 / "WELCOME10"; it scrolls inside its card |
+| Every shot | no local paths, no sideways scroll, no console errors |
+| `tsc --noEmit`, `node --test` (468 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

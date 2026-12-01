@@ -61,6 +61,10 @@ import {
   runUsage,
   usdText,
   seqGaps,
+  parseWatches,
+  watchProblem,
+  watchValue,
+  WATCH_MAX,
   toolParts,
   type AgentRun,
   type Build,
@@ -750,4 +754,86 @@ test("commitsSince: the commits after the good one, or all with found false", ()
   assert.deepEqual(commitsSince(h, "c4aaaaaaaa"), { commits: [], found: true });
   assert.deepEqual(commitsSince(h, "c9"), { commits: h, found: false });
   assert.deepEqual(commitsSince(h, ""), { commits: h, found: false });
+});
+
+// Watches (the canvas's Snapshot frame): worked out in the browser from what one hit kept, the values encoded as the
+// Go SDK writes them (sdk/go/probe/capture.go) and the gateway sends them (src/debug/otlp.go: scalars as text).
+test("watchValue reads the canvas's watches from a snapshot hit", () => {
+  const vars: [string, string][] = [
+    ["total", JSON.stringify({ Cents: -499, Currency: "EUR" })],
+    ["c", JSON.stringify({ ID: "c-1", Coupons: [{ Code: "SAMPLE50" }, { Code: "SAMPLE10" }], Owner: "nil" })],
+    ["cp", JSON.stringify({ Code: "SAMPLE50", Pct: 50 })],
+    ["n", "-499"],
+    ["ok", "true"],
+    ["name", "basket"],
+    ["token", "[redacted]"],
+    ["body", "[cut]"],
+  ];
+  const w = (e: string) => watchValue(e, vars);
+  assert.deepEqual(w("total.Cents"), { kind: "value", text: "-499" });
+  assert.deepEqual(w("len(c.Coupons)"), { kind: "value", text: "2" });
+  assert.deepEqual(w("cp.Code"), { kind: "value", text: '"SAMPLE50"' });
+  assert.deepEqual(w("total.Cents < 0"), { kind: "value", text: "true" });
+  assert.deepEqual(w("c.Coupons[1].Code == \"SAMPLE10\" && cp.Pct * 2 == 100"), { kind: "value", text: "true" });
+  assert.deepEqual(w("c.Owner == nil"), { kind: "value", text: "true" });
+  assert.deepEqual(w("n + 1"), { kind: "value", text: "-498" });
+  assert.deepEqual(w("!ok || name == `basket`"), { kind: "value", text: "true" });
+  assert.deepEqual(w("total"), { kind: "value", text: "{2 fields}" });
+  assert.deepEqual(w("c.Coupons"), { kind: "value", text: "[2 items]" });
+  assert.deepEqual(w("c[\"ID\"] + \"/x\""), { kind: "value", text: '"c-1/x"' });
+  assert.equal(w("token").kind, "masked");
+  assert.equal(w("len(token)").kind, "masked");
+  assert.equal(w("body").kind, "cut");
+  // Short-circuit: the right side is never read.
+  assert.deepEqual(w("false && token == \"x\""), { kind: "value", text: "false" });
+  const unset = w("missing.Field");
+  assert.equal(unset.kind, "unset");
+  assert.match(unset.text, /missing is not among/);
+  assert.match(w("cp.Nope").text, /has no field Nope/);
+  assert.match(w("c.Coupons[5]").text, /out of range: c.Coupons has 2 items/);
+  assert.match(w("name.Len").text, /text, so it has no field Len/);
+  assert.match(w("c.Owner.X").text, /c.Owner is nil/);
+  assert.match(w("total == 1").text, /compared with nil/);
+  assert.match(w("ok + 1").text, /cannot work on/);
+  assert.match(w("!n").text, /needs a bool/);
+});
+
+test("watchValue knows what the SDK cut", () => {
+  const vars: [string, string][] = [
+    ["items", JSON.stringify([1, 2, 3, "[+61 more]"])],
+    ["m", JSON.stringify({ a: 1, "…": "[+9 more]" })],
+    ["s", "abc…"],
+    ["big", "18446744073709551615"],
+    ["f", "1.5"],
+  ];
+  const w = (e: string) => watchValue(e, vars);
+  assert.deepEqual(w("len(items)"), { kind: "value", text: "64" });
+  assert.deepEqual(w("items[2]"), { kind: "value", text: "3" });
+  assert.equal(w("items[10]").kind, "cut");
+  assert.equal(w("items[64]").kind, "error");
+  assert.deepEqual(w("len(m)"), { kind: "value", text: "10" });
+  assert.equal(w("m.zz").kind, "cut");
+  assert.deepEqual(w("items"), { kind: "value", text: "[64 items]" });
+  assert.equal(w("len(s)").kind, "cut");
+  assert.deepEqual(w("big"), { kind: "value", text: "18446744073709551615" });
+  assert.deepEqual(w("big - 1 > 18446744073709551613"), { kind: "value", text: "true" });
+  assert.deepEqual(w("big == 18446744073709551615"), { kind: "value", text: "true" });
+  assert.match(w("big + f").text, /fraction/);
+  assert.deepEqual(w("f * 2"), { kind: "value", text: "3" });
+});
+
+test("watchProblem checks a watch before it is kept, and parseWatches reads what was kept", () => {
+  assert.equal(watchProblem("a.b[0] == \"x\""), "");
+  assert.equal(watchProblem(" "), "Write an expression.");
+  assert.match(watchProblem("a +"), /Expected a value at the end/);
+  assert.match(watchProblem("a b"), /Unexpected at "b" \(column 3\)/);
+  assert.match(watchProblem("a # b"), /"#" at column 3/);
+  assert.match(watchProblem("\"open"), /no closing quote/);
+  assert.match(watchProblem("a."), /field name/);
+  assert.match(watchProblem("x".repeat(WATCH_MAX + 1)), /at most/);
+  assert.equal(watchValue("(".repeat(5000) + "1" + ")".repeat(5000), []).kind, "error");
+  assert.deepEqual(parseWatches(JSON.stringify(["a", " a ", "b", 3, "", "x".repeat(WATCH_MAX + 1)])), ["a", "b"]);
+  assert.deepEqual(parseWatches("{"), []);
+  assert.deepEqual(parseWatches(null), []);
+  assert.deepEqual(parseWatches('{"a":1}'), []);
 });
