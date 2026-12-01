@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,10 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -118,6 +124,13 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 	acmePort, betaPort := freePort(), freePort()
 
 	cfgPath := filepath.Join(dir, "ahto.yaml")
+	// acme gets one share until the reload, which takes it away with c.
+	share := func(on bool) string {
+		if on {
+			return "{repo: github.com/acme/*, access: read}"
+		}
+		return ""
+	}
 	config := func(enabled bool) string {
 		return fmt.Sprintf(`p2p:
   enabled: true
@@ -128,11 +141,12 @@ func TestP2PServeReloadsPeers(t *testing.T) {
       listen: [/ip4/127.0.0.1/tcp/%d]
       peers:
         - {id: %s, name: laptop-1}
+      share: [%s]
     - id: beta
       listen: [/ip4/127.0.0.1/tcp/%d]
       peers:
         - {id: %s, name: laptop-2, enabled: %t}
-`, keys, acmePort, bID, betaPort, cID, enabled)
+`, keys, acmePort, bID, share(enabled), betaPort, cID, enabled)
 	}
 	writeConfig(t, cfgPath, config(true))
 
@@ -166,14 +180,43 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
-		Name: "ahto", Flags: Flags(o), Before: Before[Settings](o),
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
-		Action: func(ctx context.Context, _ *ucli.Command) error {
-			_, stop, err := serveP2P(ctx)
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			_, svc, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
+			// The p2p service on the gateway, read by a loopback caller with identity off.
+			g, _, closeAll, err := gateway(ctx, cmd, nil, svc)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
+			get := func(path string, out proto.Message) int {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1"+path, nil)
+				req.RemoteAddr = "127.0.0.1:1234"
+				rec := httptest.NewRecorder()
+				g.Router().ServeHTTP(rec, req)
+				if out != nil && rec.Code == http.StatusOK {
+					if err := protojson.Unmarshal(rec.Body.Bytes(), out); err != nil {
+						t.Fatalf("%s: %v: %s", path, err, rec.Body)
+					}
+				}
+				return rec.Code
+			}
+			networks := func() map[string]*p2pv1.Network {
+				var res p2pv1.ListNetworksResponse
+				if code := get("/v1/p2p/networks", &res); code != http.StatusOK {
+					t.Fatalf("list networks: %d", code)
+				}
+				out := make(map[string]*p2pv1.Network, len(res.GetNetworks()))
+				for _, n := range res.GetNetworks() {
+					out[n.GetId()] = n
+				}
+				return out
+			}
 
 			// Each peer gets into its own network.
 			b, err := dial(ctx, bs, "acme", acmePort, aID)
@@ -189,6 +232,36 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			}
 			if err != nil {
 				return fmt.Errorf("c did not get into beta: %w", err)
+			}
+			// ListNetworks shows both networks, each with its own peer ID, and acme's share.
+			ns := networks()
+			acme, beta := ns["acme"], ns["beta"]
+			if len(ns) != 2 || acme == nil || beta == nil {
+				return fmt.Errorf("list networks: %v", ns)
+			}
+			if acme.GetPeerId() != aID.String() || beta.GetPeerId() != betaID.String() {
+				return fmt.Errorf("peer IDs: acme %s beta %s", acme.GetPeerId(), beta.GetPeerId())
+			}
+			if sh := acme.GetShares(); len(sh) != 1 || sh[0].GetRepo() != "github.com/acme/*" || sh[0].GetAccess() != "read" {
+				return fmt.Errorf("acme shares: %v", sh)
+			}
+			if len(beta.GetShares()) != 0 {
+				return fmt.Errorf("beta shares what it was not given: %v", beta.GetShares())
+			}
+			// ListPeers shows b in acme, dialed in, under its name from the peer list.
+			var peers p2pv1.ListPeersResponse
+			if code := get("/v1/p2p/networks/acme/peers", &peers); code != http.StatusOK {
+				return fmt.Errorf("list peers: %d", code)
+			}
+			if p := peers.GetPeers(); len(p) != 1 || p[0].GetPeerId() != bID.String() || p[0].GetDirection() != "inbound" || p[0].GetName() != "laptop-1" {
+				return fmt.Errorf("acme peers: %v", p)
+			}
+			var self p2pv1.GetSelfResponse
+			if code := get("/v1/p2p/networks/beta/self", &self); code != http.StatusOK || self.GetPeerId() != betaID.String() || len(self.GetListen()) == 0 {
+				return fmt.Errorf("beta self: %d %v", code, &self)
+			}
+			if code := get("/v1/p2p/networks/nope/self", nil); code != http.StatusNotFound {
+				return fmt.Errorf("a network this node is not in: %d, want 404", code)
 			}
 			// And not into the other: b's acme key is not on beta's list, c's not on acme's.
 			for _, x := range []struct {
@@ -226,10 +299,14 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			if !connected(b, aID) {
 				return fmt.Errorf("the reload of beta cut b off acme")
 			}
+			// The same SIGHUP took acme's share away.
+			if sh := networks()["acme"].GetShares(); len(sh) != 0 {
+				return fmt.Errorf("acme still shares %v after the reload", sh)
+			}
 			return nil
 		},
 	}
-	if err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error"}); err != nil {
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error", "--lake", filepath.Join(dir, "lake")}); err != nil {
 		t.Fatal(err)
 	}
 }

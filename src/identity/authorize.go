@@ -24,8 +24,11 @@ const (
 // service is IdentityService's full name, as a method's parent names it.
 const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 
-// agentService is the agent service, which only an admin may call (adminOnly).
-const agentService protoreflect.FullName = "ahto.agent.v1.AgentService"
+// agentService and p2pService are the services only an admin may call (adminOnly).
+const (
+	agentService protoreflect.FullName = "ahto.agent.v1.AgentService"
+	p2pService   protoreflect.FullName = "ahto.p2p.v1.P2PService"
+)
 
 var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
@@ -148,9 +151,15 @@ func adminRead(name protoreflect.Name) bool {
 
 // adminOnly is the fixed list of services only an admin may call, reads included. The
 // agent service runs models with the server's keys and keeps every prompt, tool call and
-// answer in its run table, so a member may neither start a run nor read one.
+// answer in its run table, so a member may neither start a run nor read one. The p2p
+// service names this node's peer ID, addresses and peers in every network it is in, which
+// links it across organizations (RFC 0034), so a member may not read it either.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
-	return m.Parent().FullName() == agentService
+	switch m.Parent().FullName() {
+	case agentService, p2pService:
+		return true
+	}
+	return false
 }
 
 // open is the fixed list of identity methods a caller without a session may call.

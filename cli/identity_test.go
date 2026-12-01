@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -67,7 +68,7 @@ p2p:
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			m, stop, err := serveP2P(ctx)
+			m, _, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
@@ -75,7 +76,7 @@ p2p:
 			if m == nil {
 				return fmt.Errorf("authority.member set, identity off")
 			}
-			g, _, closeAll, err := gateway(ctx, cmd, m)
+			g, _, closeAll, err := gateway(ctx, cmd, m, nil)
 			if err != nil {
 				return err
 			}
@@ -226,6 +227,12 @@ func TestServeSignIn(t *testing.T) {
 		if code := info(secret); code != http.StatusOK {
 			t.Errorf("a signed-in remote read: %d", code)
 		}
+		// The p2p service links this node across its networks (RFC 0034): a member may
+		// not read it, the owner (a network admin) may.
+		if code := remote(t, h, http.MethodGet, "/v1/p2p/networks", "", secret).code; code != http.StatusForbidden {
+			t.Errorf("a member read the p2p networks: %d, want 403", code)
+		}
+		decode(t, remote(t, h, http.MethodGet, "/v1/p2p/networks", "", owner), &p2pv1.ListNetworksResponse{})
 
 		if _, err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
 			t.Fatal(err)
