@@ -21,6 +21,15 @@ type testSettings struct {
 	Region        string            `yaml:"region"`
 	Token         string            `yaml:"token"`
 	Adapters      map[string]string `yaml:"adapters"`
+	Remotes       map[string]remote `yaml:"remotes"`
+}
+
+// remote is a map entry edited one field at a time (Options.Entries).
+type remote struct {
+	URL     string            `yaml:"url"`
+	APIKey  string            `yaml:"api_key"`
+	Enabled bool              `yaml:"enabled"`
+	Headers map[string]string `yaml:"headers"`
 }
 
 func (t *testSettings) SetDefaults(env config.Environment) {
@@ -35,7 +44,7 @@ func open(t *testing.T, public bool, vars map[string]string) (*Server, string, *
 	t.Helper()
 	dir := t.TempDir()
 	file, saved := filepath.Join(dir, "base.yaml"), filepath.Join(dir, "saved", "settings.yaml")
-	if err := os.WriteFile(file, []byte("token: hunter2\nadapters: {main: postgres://u:p@h/db}\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("token: hunter2\nadapters: {main: postgres://u:p@h/db}\nremotes: {base: {url: https://a.example, api_key: k0-base}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lookup := func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
@@ -63,7 +72,8 @@ func open(t *testing.T, public bool, vars map[string]string) (*Server, string, *
 			}
 			return nil
 		},
-		Locked: map[string]string{"env": "chosen by AHTO_ENV or --env"},
+		Locked:  map[string]string{"env": "chosen by AHTO_ENV or --env"},
+		Entries: []string{"remotes"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,5 +192,100 @@ func TestPublicIsReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Errorf("public gateway wrote the saved file: %v", err)
+	}
+}
+
+func TestEntries(t *testing.T) {
+	ctx := context.Background()
+	s, saved, _ := open(t, false, nil)
+	update := func(values map[string]string, unset ...string) (*settingsv1.UpdateSettingsResponse, error) {
+		return s.UpdateSettings(ctx, &settingsv1.UpdateSettingsRequest{Values: values, Unset: unset})
+	}
+
+	list, err := s.ListSettings(ctx, &settingsv1.ListSettingsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byKey(list)
+	if r := got["remotes"]; r.GetValue() != "{1 entry}" || r.GetEditable() || !strings.Contains(r.GetLockedReason(), "one entry at a time") {
+		t.Errorf("remotes = %+v", r)
+	}
+	if r := got["remotes.base.url"]; r.GetValue() != "https://a.example" || r.GetSource() != "file" || r.GetEditable() || r.GetApply() != "restart" {
+		t.Errorf("a config file's entry = %+v", r)
+	}
+	if r := got["remotes.base.api_key"]; !r.GetSecret() || !strings.HasPrefix(r.GetValue(), "sha256:") {
+		t.Errorf("an entry's key = %+v", r)
+	}
+
+	// Refused, and nothing saved.
+	for _, c := range []struct {
+		values map[string]string
+		unset  []string
+	}{
+		{values: map[string]string{"remotes.base.url": "https://b.example"}}, // a config file's entry
+		{values: map[string]string{"remotes.new": "{url: https://b.example}"}},
+		{values: map[string]string{"remotes": "{}"}},
+		{values: map[string]string{"remotes.new.api_key": "sk-new"}}, // a secret, with WriteSecrets off
+		{values: map[string]string{"remotes.new.bogus": "1"}},
+		{values: map[string]string{"remotes.new.headers.A.b": "1"}},
+		{unset: []string{"remotes.ghost"}},
+		{unset: []string{"remotes.base"}},
+	} {
+		if _, err := update(c.values, c.unset...); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%v %v: %v", c.values, c.unset, err)
+		}
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatalf("a refused entry wrote the saved file: %v", err)
+	}
+
+	// A new entry, field by field, with its secrets: saved, waiting for a restart, and
+	// never shown.
+	s.opts.WriteSecrets = true
+	resp, err := update(map[string]string{
+		"remotes.new.url":                   "https://b.example",
+		"remotes.new.enabled":               "true",
+		"remotes.new.api_key":               "sk-new-1234",
+		"remotes.new.headers.Authorization": "Bearer tok-5678",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetApplied()) != 0 || len(resp.GetRestart()) != 4 || !resp.GetSettings().GetRestartNeeded() {
+		t.Errorf("applied %v restart %v", resp.GetApplied(), resp.GetRestart())
+	}
+	got = byKey(resp.GetSettings())
+	if r := got["remotes.new.url"]; r.GetValue() != "" || r.GetNextValue() != "https://b.example" || !r.GetPending() || r.GetSource() != "saved" || !r.GetEditable() {
+		t.Errorf("a saved entry = %+v", r)
+	}
+	if r := got["remotes.new.headers.Authorization"]; !r.GetSecret() || !strings.HasPrefix(r.GetNextValue(), "sha256:") || !r.GetEditable() {
+		t.Errorf("a header = %+v", r)
+	}
+	list, err = s.ListSettings(ctx, &settingsv1.ListSettingsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*settingsv1.ListSettingsResponse{list, resp.GetSettings()} {
+		if text := r.String(); strings.Contains(text, "sk-new-1234") || strings.Contains(text, "tok-5678") || strings.Contains(text, "k0-base") {
+			t.Errorf("a secret is in the answer: %s", text)
+		}
+	}
+	data, err := os.ReadFile(saved)
+	if err != nil || !strings.Contains(string(data), "sk-new-1234") || !strings.Contains(string(data), "Authorization: Bearer tok-5678") {
+		t.Errorf("saved file: %s, %v", data, err)
+	}
+
+	// Taking the entry out removes it whole.
+	resp, err = update(nil, "remotes.new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key := range byKey(resp.GetSettings()) {
+		if strings.HasPrefix(key, "remotes.new") {
+			t.Errorf("%s left after unset", key)
+		}
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Errorf("saved file left after the last entry went: %v", err)
 	}
 }
