@@ -44,7 +44,7 @@ It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "user", Usage: "the one user who may use the host (not root)", Required: true},
 			str("socket", "the socket to listen on; its folder is made and removed by the host", firecracker.DefaultHostSocket),
-			str("dir", "the host's own folder: checked copies and the sandboxes' jails", firecracker.DefaultHostDir),
+			str("dir", "the host's own folder for checked copies and the sandboxes' jails; made and removed by the host", firecracker.DefaultHostDir),
 			&ucli.StringFlag{Name: "jailer", Usage: "the jailer binary", Required: true},
 			str("jailer-sha256", "the jailer's sha256; the host then runs a checked copy", ""),
 			&ucli.StringFlag{Name: "firecracker", Usage: "the firecracker binary", Required: true},

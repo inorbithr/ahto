@@ -256,15 +256,21 @@ func (h *host) tidy() error {
 		return false
 	}
 	gone(h.cgroups)
-	if gone(h.jails) && h.madeBase {
-		if err := os.Remove(filepath.Join(h.base, ".lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			left = append(left, h.base)
-		} else {
-			gone(h.base)
-		}
+	if gone(h.jails) && h.madeBase && removeEmpty(filepath.Join(h.base, ".lock"), h.base) != nil {
+		left = append(left, h.base)
 	}
 	if len(left) > 0 {
 		return fmt.Errorf("firecracker: left in place, not empty: %s", strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// removeEmpty removes each path in turn, each only when it is a file or an empty folder.
+func removeEmpty(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("firecracker: left in place: %w", err)
+		}
 	}
 	return nil
 }
@@ -305,13 +311,13 @@ func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFun
 	}
 	s, err := resolve(spec)
 	if err != nil {
-		return nil, err
+		return nil, shownError{err}
 	}
 	v := &vm{p: p}
 	v.ctx, v.cancel = context.WithCancel(context.Background())
 	if err := p.h.reserve(v, s); err != nil {
 		v.cancel()
-		return nil, err
+		return nil, shownError{err}
 	}
 	if err := v.boot(ctx, spec.Egress, relay); err != nil {
 		if derr := v.Destroy(context.Background()); derr != nil {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,9 @@ func (b *fakeBackend) create(_ context.Context, spec sandbox.Spec, relay relayFu
 	if b.closed {
 		return nil, errors.New("fake: closed")
 	}
+	if spec.ID == "broken" {
+		return nil, errors.New("jailer: exit status 1: " + brokenDetail)
+	}
 	x := &fakeBox{id: spec.ID, relay: relay}
 	if x.id == "" {
 		x.id = fmt.Sprintf("fake-%d", len(b.boxes))
@@ -69,6 +73,10 @@ func (b *fakeBackend) state() (made, live int, closed bool) {
 	}
 	return len(b.boxes), live, b.closed
 }
+
+// brokenDetail is what the fake backend's error for sandbox "broken" tells: a host path
+// and a log line, as a jailer's or Firecracker's would.
+const brokenDetail = "/srv/host-only/jail/broken/root/firecracker.log: Error parsing JSON"
 
 // fakeBox is a sandbox whose agent answers exec with the command line it was given.
 type fakeBox struct {
@@ -181,10 +189,11 @@ func (th *testHost) ask(t *testing.T, line string) (net.Conn, hostReply, error) 
 	return c, rep, err
 }
 
-// unanswered tells whether err is what reading a connection the host closed without an
-// answer gives: EOF, or a reset when the host closed it with the request unread.
+// unanswered tells whether err is what using a connection the host closed without an
+// answer gives: EOF, a reset when the host closed it with the request unread, or a
+// broken pipe when it closed it before the request was written.
 func unanswered(err error) bool {
-	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 // stopped waits for Serve to return.
@@ -441,8 +450,10 @@ func TestHoldDirRefusesWhatIsNotItsOwn(t *testing.T) {
 	}
 	stale.SetUnlinkOnClose(false)
 	_ = stale.Close()
-	if err := os.WriteFile(filepath.Join(left, "file"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"file", hostMark} {
+		if err := os.WriteFile(filepath.Join(left, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	d, err := holdDir(left, me, "test host")
 	if err != nil {
@@ -470,6 +481,98 @@ func TestHoldDirRefusesWhatIsNotItsOwn(t *testing.T) {
 	_ = lis.Close()
 	if err := d.remove(); err == nil {
 		t.Error("removed a folder that is not empty")
+	}
+	if _, err := os.Lstat(filepath.Join(left, hostMark)); err != nil {
+		t.Errorf("a folder left in place lost its mark: %v", err)
+	}
+}
+
+// A folder that was there before and no host marked (say /run, for a socket at
+// /run/x.sock) is refused and left as it was: its mode and what is in it. A folder the
+// host makes carries the mark and goes entirely when the host lets go of it.
+func TestHoldDirTakesOverOnlyWhatAHostMade(t *testing.T) {
+	me := uint32(os.Getuid())
+	root := privateTempDir(t)
+	for _, c := range []struct {
+		name  string
+		files []string
+		mark  func(dir string) error
+	}{
+		{name: "empty"},
+		{name: "used", files: []string{"data"}},
+		{name: "marklink", mark: func(dir string) error { return os.Symlink("/etc/passwd", filepath.Join(dir, hostMark)) }},
+		{name: "markdir", mark: func(dir string) error { return os.Mkdir(filepath.Join(dir, hostMark), 0o700) }},
+	} {
+		dir := filepath.Join(root, c.name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range c.files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("theirs"), 0o644); err != nil { //nolint:gosec // a test file
+				t.Fatal(err)
+			}
+		}
+		if c.mark != nil {
+			if err := c.mark(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if d, err := holdDir(dir, me, "test host"); err == nil || !strings.Contains(err.Error(), "no sandbox host made it") {
+			if d != nil {
+				_ = d.f.Close()
+			}
+			t.Errorf("%s: held a folder no host made: %v", c.name, err)
+		}
+		if got := perm(dir); got != "0755" {
+			t.Errorf("%s: the refused folder changed: %s, want 0755", c.name, got)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "data")); len(c.files) > 0 && (err != nil || string(b) != "theirs") {
+			t.Errorf("%s: what was in the refused folder changed: %q, %v", c.name, b, err)
+		}
+	}
+
+	made := filepath.Join(root, "made")
+	d, err := holdDir(made, me, "test host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(filepath.Join(made, hostMark)); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("the host did not mark the folder it made: %v", err)
+	}
+	if err := d.remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(made); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the folder the host made was left: %v", err)
+	}
+}
+
+// perm tells path's mode, or why it has none.
+func perm(path string) string {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("%#o", st.Mode().Perm())
+}
+
+// listen opens the folder to 0755 only once the socket is the user's with mode 0600: when
+// giving the socket to the user fails, the folder stays 0700.
+func TestListenOpensTheFolderLast(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may give a socket to any uid")
+	}
+	d, err := holdDir(filepath.Join(privateTempDir(t), "s"), uint32(os.Getuid()), "test host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.remove() }()
+	if lis, err := d.listen("h.sock", 0, 0); err == nil {
+		_ = lis.Close()
+		t.Fatal("gave a socket to root without root")
+	}
+	if got := perm(d.path); got != "0700" {
+		t.Fatalf("the folder was opened before the socket was the user's: %s, want 0700", got)
 	}
 }
 
@@ -523,5 +626,192 @@ func TestStartHostNeedsRootForAnotherUser(t *testing.T) {
 		if _, err := StartHost(HostOptions{UID: 1000}); err == nil || !strings.Contains(err.Error(), "needs root") {
 			t.Fatalf("started a host without root: %v", err)
 		}
+	}
+}
+
+// A copy larger than stageMaxBytes is refused and leaves nothing.
+func TestStageFileRefusesTooLarge(t *testing.T) {
+	old := stageMaxBytes
+	stageMaxBytes = 3
+	t.Cleanup(func() { stageMaxBytes = old })
+	bin := filepath.Join(t.TempDir(), "bin")
+	if err := os.WriteFile(bin, []byte("binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("binary"))
+	dst := t.TempDir()
+	if p, err := stageFile(dst, "big", Binary{Path: bin, SHA256: hex.EncodeToString(sum[:])}, 0o555); err == nil {
+		t.Fatalf("staged %s past the cap", p)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "big")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a copy past the cap was left: %v", err)
+	}
+}
+
+// A create that fails tells the gateway a short error with an id, and the host's log the
+// detail under that id: no host path or log line reaches the user.
+func TestHostKeepsCreateDetailInItsLog(t *testing.T) {
+	th := startTestHost(t, os.Getuid(), 0)
+	_, rep, err := th.ask(t, `{"op":"create","id":"broken"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rep.Error, "/srv/") || strings.Contains(rep.Error, "JSON") {
+		t.Fatalf("the gateway was told the host's detail: %q", rep.Error)
+	}
+	m := regexp.MustCompile(`could not create the sandbox \(error ([A-Z2-7]{8}) in its log\)`).FindStringSubmatch(rep.Error)
+	if m == nil {
+		t.Fatalf("the error has no id: %q", rep.Error)
+	}
+	if !strings.Contains(th.log.String(), `"error_id":"`+m[1]+`"`) || !strings.Contains(th.log.String(), brokenDetail) {
+		t.Fatalf("the log lacks error %s and its detail: %s", m[1], th.log.String())
+	}
+	// What the user can mend is still told as it is.
+	if _, rep, _ := th.ask(t, `{"op":"create","id":"../x"}`); !strings.Contains(rep.Error, "is not 1 to 60") {
+		t.Fatalf("a bad id: %q", rep.Error)
+	}
+}
+
+// A gateway refuses a socket a user who is not root listens on: it never sends that
+// listener a request, so a squatter on the path learns nothing and runs nothing.
+func TestGatewayRefusesASquatter(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("the squatter must not be root")
+	}
+	if hostUID != 0 {
+		t.Fatalf("the gateway expects uid %d, not root", hostUID)
+	}
+	sock := filepath.Join(privateTempDir(t), "h.sock")
+	var lc net.ListenConfig
+	lis, err := lc.Listen(t.Context(), "unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lis.Close() }()
+	got := make(chan []byte, 1)
+	go func() {
+		c, err := lis.Accept()
+		if err != nil {
+			got <- nil
+			return
+		}
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		b, _ := io.ReadAll(c)
+		_ = c.Close()
+		got <- b
+	}()
+	if _, err := NewRemote(t.Context(), sock); err == nil || !strings.Contains(err.Error(), "runs as uid") {
+		t.Fatalf("a gateway used a squatter's socket: %v", err)
+	}
+	if err := StopHost(t.Context(), sock); err == nil || !strings.Contains(err.Error(), "runs as uid") {
+		t.Fatalf("a gateway asked a squatter to stop: %v", err)
+	}
+	if b := <-got; len(b) != 0 {
+		t.Fatalf("the squatter was sent %q", b)
+	}
+}
+
+// withConns sets the connection bounds for one test; set them before startTestHost.
+func withConns(t *testing.T, conns, spare int) {
+	t.Helper()
+	oldMax, oldSpare := hostMaxConns, hostSpareConns
+	hostMaxConns, hostSpareConns = conns, spare
+	t.Cleanup(func() { hostMaxConns, hostSpareConns = oldMax, oldSpare })
+}
+
+// hold opens a connection that sends nothing, so it keeps its slot.
+func (th *testHost) hold(t *testing.T) net.Conn {
+	t.Helper()
+	var d net.Dialer
+	c, err := d.DialContext(t.Context(), "unix", th.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// With every slot taken, the user can still stop the host, and nothing else.
+func TestHostKeepsRoomToStop(t *testing.T) {
+	withConns(t, 2, 1)
+	th := startTestHost(t, os.Getuid(), 0)
+	th.hold(t)
+	th.hold(t)
+	eventually(t, "the slots are taken", func() bool { return len(th.h.slots) == 2 })
+	if _, rep, err := th.ask(t, `{"op":"agent","id":"a"}`); err != nil || !strings.Contains(rep.Error, "takes only a stop request") {
+		t.Fatalf("an agent call on the spare slot: %v %+v", err, rep)
+	}
+	eventually(t, "the spare slot is free", func() bool { return len(th.h.spare) == 0 })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := StopHost(ctx, th.sock); err != nil {
+		t.Fatalf("the user could not stop a full host: %v", err)
+	}
+	if err := th.stopped(t, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wait asks for an egress connection of id and tells whether the host kept it waiting
+// (no reply yet), or the error it replied with.
+func (th *testHost) wait(t *testing.T, id string) (net.Conn, error) {
+	t.Helper()
+	c := th.hold(t)
+	if _, err := io.WriteString(c, `{"op":"egress","id":"`+id+`"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	var rep hostReply
+	err := readLine(c, &rep)
+	_ = c.SetReadDeadline(time.Time{})
+	switch {
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return c, nil
+	case err != nil:
+		return nil, err
+	default:
+		return nil, errors.New(rep.Error)
+	}
+}
+
+// Waiting egress connections are bounded per sandbox and in all, so they never fill the
+// host's slots, and one whose gateway closed it frees its place at once.
+func TestHostBoundsWaitingEgress(t *testing.T) {
+	withConns(t, 4*(hostWaiters+2), 1) // room for hostWaiters+2 waiting in all
+	th := startTestHost(t, os.Getuid(), 0)
+	for _, id := range []string{"a", "b"} {
+		if _, rep, err := th.ask(t, `{"op":"create","id":"`+id+`","egress":true}`); err != nil || rep.Error != "" {
+			t.Fatalf("create %s: %v %+v", id, err, rep)
+		}
+	}
+	var first net.Conn
+	for i := range hostWaiters {
+		c, err := th.wait(t, "a")
+		if err != nil {
+			t.Fatalf("waiter %d of a: %v", i, err)
+		}
+		if first == nil {
+			first = c
+		}
+	}
+	if _, err := th.wait(t, "a"); err == nil || !strings.Contains(err.Error(), "waiting already") {
+		t.Fatalf("a kept more than %d waiting: %v", hostWaiters, err)
+	}
+	for i := range 2 {
+		if _, err := th.wait(t, "b"); err != nil {
+			t.Fatalf("waiter %d of b: %v", i, err)
+		}
+	}
+	if _, err := th.wait(t, "b"); err == nil || !strings.Contains(err.Error(), "the sandbox host keeps") {
+		t.Fatalf("the host kept more than %d waiting: %v", hostWaiters+2, err)
+	}
+	// Two leases and hostWaiters+2 waiters hold slots; the refused ones were let go.
+	held := 2 + hostWaiters + 2
+	eventually(t, "only leases and waiters hold slots", func() bool { return len(th.h.slots) == held })
+	// The gateway closes one of a's waiters: the host drops it and frees its slot.
+	_ = first.Close()
+	eventually(t, "the closed waiter's slot is free", func() bool { return len(th.h.slots) == held-1 })
+	if _, err := th.wait(t, "b"); err != nil {
+		t.Fatalf("a closed waiter kept its place: %v", err)
 	}
 }

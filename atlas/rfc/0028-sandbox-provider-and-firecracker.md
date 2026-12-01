@@ -524,8 +524,9 @@ sudo for anything but starting it.
   locked (`flock`) and checked after the lock to be the same inode at the path (`stillAt`),
   owned by root and not reachable through a folder anyone may write. The socket is made in
   it, chowned to the user and set to 0600, and only then is the folder opened to 0755. A
-  folder the host left when it died is taken over, with a stale socket replaced; anything
-  else at the socket's name is refused.
+  folder the host left when it died (it carries the host's mark) is taken over, with a stale
+  socket replaced; any other folder that was there is refused and left as it is, and
+  anything else at the socket's name is refused.
 - Every connection is checked with `SO_PEERCRED`: a uid other than the user's gets no answer
   and is closed, and the refusal is logged at most once a second with the number held back.
   The gateway checks the other way too: it talks only to a host whose peer uid is 0.
@@ -540,7 +541,7 @@ sudo for anything but starting it.
   exec, copy in and copy out run the guest protocol end to end; `egress` connections wait at
   the host (at most 8 per sandbox) and each guest connection to the gate is spliced to one.
   The gate itself runs in the gateway (`openGate`), as for a local sandbox.
-- Limits: 512 connections at once, creates at 10 a second with a burst of 16, a 10 second
+- Limits: 512 connections at once plus 4 spare ones that take only a stop, creates at 10 a second with a burst of 16, a 10 second
   deadline to read a request and write a reply, the provider's own `max_sandboxes`.
 - The host runs checked copies: with `--jailer-sha256` and the like it copies each binary
   into its own folder (`O_EXCL`, `O_NOFOLLOW`, regular files only), hashes the copy and sets
@@ -564,16 +565,61 @@ sudo for anything but starting it.
 | Risk | Control | Proof |
 |---|---|---|
 | Another local user connects to the host | Socket 0600 owned by the user in a root 0755 folder; `SO_PEERCRED` on every connection; no answer, logged | `TestHostRefusesAnotherUser`; `TestLiveHost` (root's own connection is refused) |
-| A squatter poses as the host to the gateway | The gateway refuses a host whose peer uid is not 0 | `TestHostRefusesAnotherUser` (`NewRemote` against a host of another uid) |
+| A squatter poses as the host to the gateway | The gateway refuses a host whose peer uid is not 0 and sends it nothing | `TestGatewayRefusesASquatter` (a real listener of an ordinary user; `NewRemote` and `StopHost` refused, nothing sent) |
 | The gateway user asks for a path or an id outside its sandboxes | No request carries a path; unknown fields refused; ids only from the host's leases; `stop` and `destroy` only on the lease | `TestHostRefusesWhatIsNotItsUsersSandbox` |
-| A symlink race on the socket folder or the host's folder | Made as root, `O_NOFOLLOW`, `flock`, same inode after the lock, owner and mode checked, no world-writable folder on the way; 0755 only after the socket is 0600 | `TestHoldDirRefusesWhatIsNotItsOwn` |
-| A swapped binary, kernel or image | Copies checked against a sha256, `O_EXCL`, regular files only, 0555 or 0444 | `TestStageFileChecksTheCopy` |
+| A symlink race on the socket folder or the host's folder | Made as root, `O_NOFOLLOW`, `flock`, same inode after the lock, owner and mode checked, no world-writable folder on the way; 0755 only after the socket is 0600 | `TestHoldDirRefusesWhatIsNotItsOwn`, `TestListenOpensTheFolderLast` |
+| A path names a system folder (`--socket /run/x.sock`, `--dir /var/lib`) | A folder that was there is taken over only when it carries the host's mark; any other is refused and never chmodded, emptied or removed | `TestHoldDirTakesOverOnlyWhatAHostMade` |
+| A swapped binary, kernel or image | Copies checked against a sha256, `O_EXCL`, regular files only, 0555 or 0444, at most 8 GiB; the host runs the copies | `TestStageFileChecksTheCopy`, `TestStageFileRefusesTooLarge`; `TestLiveHost` checks the provider runs the copies |
+| The user's own connections fill the host | Waiting egress connections are bounded per sandbox (8) and in all (a quarter of the 512 slots); a waiter whose gateway closed it is dropped at once; 4 spare slots past the 512 take only a stop or info request | `TestHostBoundsWaitingEgress`, `TestHostKeepsRoomToStop` |
+| An error tells the user what only root may see | A failed create, destroy, stop, agent dial or host stop returns a short message with an error id; the detail (jailer and Firecracker log tails, host paths) goes to the host's log under that id. Errors about the request itself are told as they are | `TestHostKeepsCreateDetailInItsLog` |
 | The host is killed with sandboxes live | The next start takes over its own folders (stale socket replaced, copies staged again) and `New` sweeps the jails and cgroups left | `TestHoldDirRefusesWhatIsNotItsOwn` (takeover), `TestSweepSparesASandboxCreatedMeanwhile` and the `Sweep` tests |
 | The gateway is compromised | It can create, use and destroy bounded sandboxes and stop the host, nothing else: no command runs on the host, no path or binary comes from it, and every request is bounded and rate limited | `TestHostRefusesWhatIsNotItsUsersSandbox`, `TestRemoteRunsASandboxThroughTheHost`, `TestLiveHost` |
 | A stop leaves a process, cgroup or folder | Stop answers only after all is removed | `TestStopHostWaitsUntilAllIsRemoved`, `TestHostExitsWhenIdle`; `TestLiveHost` checks `/proc`, the cgroup and both folders |
 
 The uid lock file under `/run` is shared by every provider on a machine and stays, as in the
 section above.
+
+The host serves a uid, not a process. `SO_PEERCRED` tells the user, so any process that user
+runs, not only the gateway, can create sandboxes (within the bounds above), use the ones its
+leases hold and stop the host. The host is as safe as that user's account: run it for a
+service user that runs nothing but the gateway.
+
+### Review follow-up (2026-12-01)
+
+An independent security review of the split found no exploitable hole and four weaknesses,
+fixed before the change leaves draft:
+
+- **Pre-existing folders.** `holdDir` took over any root-owned folder that was there and set
+  it 0700, then 0755, so `--socket /run/x.sock` or `--dir /var/lib` changed the mode of `/run`
+  or `/var/lib` (and the host's stop would have emptied `bin` there). The host now writes a
+  mark (`.ahto-sandbox-host`, a regular file, `openat` with `O_EXCL` and `O_NOFOLLOW`) into
+  each folder it makes, and takes over a folder that was there only when it carries that mark
+  as a regular file of the owner; it chmods nothing before that check. A folder left in place
+  because it is not empty keeps its mark. A host that dies between making the folder and
+  writing the mark leaves an empty unmarked folder, which the next start refuses with a
+  message that names it.
+- **Connection cap.** The 512 slots could all be held by the user's own waiting egress
+  connections (8 for each of 64 sandboxes), and a waiter was not read after it was queued,
+  so one its gateway had closed kept its slot. The user was then shut out of stop and agent
+  calls. Now a read watches each waiter until the relay takes it (the gateway sends nothing
+  before its turn, so a read that returns means it closed): the waiter is closed and its slot
+  freed. All sandboxes together keep at most a quarter of the slots waiting. Four spare slots,
+  taken only when the 512 are, serve only `shutdown` and `info`.
+- **Error detail.** Create errors carried the jailer's and Firecracker's log tails and host
+  paths to the gateway's user. A failure in the host now reaches the user as "the sandbox host
+  could not create the sandbox (error ABCD2345 in its log)", and the host logs the detail with
+  `error_id`. Errors about the request (a bad id, a full host) stay as they are.
+- **Who is served.** The paragraph above states that the host serves a uid.
+
+Small fixes from the same review: a staged copy is capped at 8 GiB (`stageMaxBytes`), so a
+path to a huge file cannot fill the disk before its sha256 is found wrong. The other nit, that
+the provider's `tidy` removes the jails folder when it did not make the base, was checked and
+kept: `New` always makes the jails folder itself, so removing it when empty is right.
+
+Folded while there: `ask` in `remote.go` is the one deadline, write and read of a request
+(used by `open` and the sandbox's `stop` and `destroy`); `tidy` uses `removeEmpty` for the
+base; `writeNew` makes a new file (`O_EXCL`, `O_NOFOLLOW`, mode set last, removed on error)
+for both `stageFile` and the jail's `placeImage`.
 
 ### Proof (2026-12-01)
 
@@ -586,3 +632,13 @@ uid 1000, reaches an allowed host through the gate and is refused another, leave
 sandbox live and stops the host. Root's own connection was refused, and afterwards no
 process, cgroup or folder of the host was left. `TestLive` passes as before. `go vet`,
 `gofmt -l` and `golangci-lint` (Linux and macOS) are clean.
+
+After the review follow-up, on the same host: the new tests, built against the code before
+the fixes (with the three new names stubbed), fail as expected: unmarked folders are held and
+set 0700, the made folder has no mark, a copy past the cap is staged, the create error
+carries the host path, a stop request on a full host is refused (broken pipe), and an eleventh
+waiter is kept. With the fixes, the host, folder, stage and remote tests pass ten runs in a
+row with `-race`, `./src/sandbox/...` and `./src/vsock/` pass, and as root `TestLiveHost` and
+`TestLive` pass, including the check that the provider runs the staged jailer and
+Firecracker. `TestHostRefusesAnotherUser` sometimes saw a broken pipe instead of EOF when the
+host closed the connection before the request was written; `unanswered` now counts that too.

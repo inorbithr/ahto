@@ -66,6 +66,19 @@ func TestLiveHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The host runs its own checked copies of what it was given a sha256 for, never the
+	// paths it was given (the kernel and rootfs here have none: root owns them, so they
+	// are used in place).
+	bin, err := filepath.EvalSymlinks(filepath.Join(o.Dir, "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph := h.be.(providerBackend).p.h
+	for _, p := range []string{ph.jailer, ph.firecracker} {
+		if filepath.Dir(p) != bin {
+			t.Errorf("the host runs %s, not its copy in %s", p, bin)
+		}
+	}
 	log := &syncBuf{}
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(zerolog.New(log).WithContext(context.Background())) }()

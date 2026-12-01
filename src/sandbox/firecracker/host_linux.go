@@ -4,6 +4,7 @@ package firecracker
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -27,6 +29,10 @@ var (
 	// hostMaxConns caps the connections open at once: leases, agent streams and egress
 	// relays together.
 	hostMaxConns = 512
+	// hostSpareConns are taken only once hostMaxConns are, and then serve only a stop
+	// request or an info one: the user can always stop the host, however many
+	// connections the user's gateways hold.
+	hostSpareConns = 4
 	// hostCreateRate and hostCreateBurst bound how fast sandboxes are created.
 	hostCreateRate  = rate.Every(100 * time.Millisecond)
 	hostCreateBurst = 16
@@ -36,7 +42,9 @@ var (
 	hostWriteTimeout = 10 * time.Second
 )
 
-// hostWaiters caps the egress relays a gateway keeps waiting per sandbox.
+// hostWaiters caps the egress relays a gateway keeps waiting per sandbox. All sandboxes
+// together keep at most a quarter of hostMaxConns waiting, so waiting relays never take
+// the room leases and agent streams need.
 const hostWaiters = 8
 
 // backend is what the host runs sandboxes with: the provider, or a fake in tests.
@@ -75,6 +83,7 @@ type Host struct {
 	idle    time.Duration
 	creates *rate.Limiter
 	slots   chan struct{} // one per open connection
+	spare   chan struct{} // one per connection open past hostMaxConns (see hostSpareConns)
 
 	ctx    context.Context // ends when the host stops; sandboxes boot under it
 	cancel context.CancelFunc
@@ -190,6 +199,7 @@ func newHost(uid int, be backend, lis *net.UnixListener, idle time.Duration) *Ho
 		uid: uid, be: be, lis: lis, idle: idle,
 		creates: rate.NewLimiter(hostCreateRate, hostCreateBurst),
 		slots:   make(chan struct{}, hostMaxConns),
+		spare:   make(chan struct{}, hostSpareConns),
 		stop:    make(chan struct{}),
 		leases:  map[string]*lease{},
 		conns:   map[*hostConn]struct{}{},
@@ -231,7 +241,7 @@ func (h *Host) Serve(ctx context.Context) error {
 		}
 	}
 	log.Info().Str("reason", why).Msg("sandbox host: stopping")
-	return h.shutdown()
+	return h.shutdown(log)
 }
 
 // idleSince returns how long the host has run no sandbox and held no connection.
@@ -251,7 +261,7 @@ func (h *Host) requestStop() { h.once.Do(func() { close(h.stop) }) }
 // the backend and removes what StartHost made. Then it answers each shutdown request,
 // with what could not be removed if anything, so `ahto sandbox stop` returns only once
 // the host has stopped.
-func (h *Host) shutdown() error {
+func (h *Host) shutdown(log zerolog.Logger) error {
 	h.mu.Lock()
 	h.stopping = true
 	conns := make([]*hostConn, 0, len(h.conns))
@@ -277,7 +287,7 @@ func (h *Host) shutdown() error {
 	h.mu.Unlock()
 	for _, c := range stoppers {
 		if err != nil {
-			fail(c, err)
+			fail(c, h.shown(log, "stop cleanly", err, ""))
 		} else {
 			_ = reply(c, hostReply{})
 		}
@@ -298,21 +308,18 @@ func (h *Host) accept(log zerolog.Logger) {
 			time.Sleep(10 * time.Millisecond) // e.g. out of file descriptors; the next try may work
 			continue
 		}
-		select {
-		case h.slots <- struct{}{}:
-		default:
+		hc := &hostConn{UnixConn: c, h: h}
+		if !h.takeSlot(hc) {
 			_ = c.Close()
 			if ok, n := h.busyLog.Allow(time.Now()); ok {
-				log.Warn().Int("limit", hostMaxConns).Int("held_back", n).Msg("sandbox host: too many connections; refused one")
+				log.Warn().Int("limit", hostMaxConns+hostSpareConns).Int("held_back", n).Msg("sandbox host: too many connections; refused one")
 			}
 			continue
 		}
-		hc := &hostConn{UnixConn: c, h: h}
 		h.mu.Lock()
 		if h.stopping {
 			h.mu.Unlock()
-			_ = c.Close()
-			<-h.slots
+			_ = hc.Close()
 			return
 		}
 		h.conns[hc] = struct{}{}
@@ -325,11 +332,28 @@ func (h *Host) accept(log zerolog.Logger) {
 	}
 }
 
+// takeSlot takes a slot for c: an ordinary one, or a spare one once those are all taken.
+func (h *Host) takeSlot(c *hostConn) bool {
+	select {
+	case h.slots <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case h.spare <- struct{}{}:
+		c.spare = true
+		return true
+	default:
+		return false
+	}
+}
+
 // hostConn is a connection the host holds; closing it frees its slot.
 type hostConn struct {
 	*net.UnixConn
-	h    *Host
-	once sync.Once
+	h     *Host
+	spare bool // it holds one of the spare slots
+	once  sync.Once
 }
 
 func (c *hostConn) Close() error {
@@ -339,7 +363,11 @@ func (c *hostConn) Close() error {
 		delete(c.h.conns, c)
 		c.h.last = time.Now()
 		c.h.mu.Unlock()
-		<-c.h.slots
+		if c.spare {
+			<-c.h.spare
+		} else {
+			<-c.h.slots
+		}
 	})
 	return err
 }
@@ -378,13 +406,17 @@ func (h *Host) serve(log zerolog.Logger, c *hostConn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	if c.spare && req.Op != hostShutdown && req.Op != hostInfo {
+		fail(c, errors.New("the sandbox host has too many connections open; it takes only a stop request now"))
+		return
+	}
 	switch req.Op {
 	case hostInfo:
 		_ = reply(c, hostReply{Version: hostVersion})
 	case hostCreate:
 		h.create(log, c, req)
 	case hostAgent:
-		h.agent(c, req)
+		h.agent(log, c, req)
 	case hostEgress:
 		kept = h.egress(c, req)
 	case hostShutdown:
@@ -406,7 +438,7 @@ func (h *Host) serve(log zerolog.Logger, c *hostConn) {
 type lease struct {
 	h       *Host
 	sb      hosted
-	waiters chan *hostConn // egress connections the gateway keeps ready
+	waiters chan *waiter // egress connections the gateway keeps ready
 	done    chan struct{}
 	once    sync.Once
 	err     error
@@ -422,14 +454,14 @@ func (h *Host) create(log zerolog.Logger, c *hostConn, req hostRequest) {
 		fail(c, fmt.Errorf("sandbox id %q is not 1 to 60 letters, digits and dashes", req.ID))
 		return
 	}
-	l := &lease{h: h, waiters: make(chan *hostConn, hostWaiters), done: make(chan struct{})}
+	l := &lease{h: h, waiters: make(chan *waiter, hostWaiters), done: make(chan struct{})}
 	var relay relayFunc
 	if req.Egress {
 		relay = l.relay
 	}
 	sb, err := h.be.create(h.ctx, sandbox.Spec{ID: req.ID, MemMiB: req.MemMiB, VCPU: req.VCPU, WorkMiB: req.WorkMiB}, relay)
 	if err != nil {
-		fail(c, err)
+		fail(c, h.shown(log, "create the sandbox", err, req.ID))
 		return
 	}
 	l.sb = sb
@@ -467,7 +499,7 @@ func (h *Host) create(log zerolog.Logger, c *hostConn, req hostRequest) {
 			err = sb.Stop(h.ctx)
 		case hostDestroy:
 			if err := l.end(); err != nil {
-				fail(c, err)
+				fail(c, h.shown(log, "destroy the sandbox", err, sb.ID()))
 			} else {
 				_ = reply(c, hostReply{})
 			}
@@ -476,11 +508,30 @@ func (h *Host) create(log zerolog.Logger, c *hostConn, req hostRequest) {
 			err = fmt.Errorf("unknown op %q on a sandbox", r.Op)
 		}
 		if err != nil {
-			fail(c, err)
+			fail(c, h.shown(log, "stop the sandbox", err, sb.ID()))
 		} else if reply(c, hostReply{}) != nil {
 			return
 		}
 	}
+}
+
+// shownError is an error about the request alone (its id or size, or no slot free),
+// which the host may pass to the gateway as it is.
+type shownError struct{ error }
+
+func (e shownError) Unwrap() error { return e.error }
+
+// shown returns what the gateway may see of an error from the backend. Any other error
+// than a shownError may name the host's paths or carry the jailer's and Firecracker's
+// output: it stays in the host's log, and the gateway gets an id to find it by.
+func (h *Host) shown(log zerolog.Logger, what string, err error, sandboxID string) error {
+	var s shownError
+	if errors.As(err, &s) {
+		return s
+	}
+	id := rand.Text()[:8]
+	log.Warn().Err(err).Str("error_id", id).Str("sandbox", sandboxID).Msg("sandbox host: could not " + what)
+	return fmt.Errorf("the sandbox host could not %s (error %s in its log)", what, id)
 }
 
 // end destroys the sandbox, once, and closes the egress connections still waiting.
@@ -497,7 +548,7 @@ func (l *lease) end() error {
 		for {
 			select {
 			case w := <-l.waiters:
-				_ = w.Close()
+				_ = w.c.Close()
 			default:
 				return
 			}
@@ -516,11 +567,11 @@ func (l *lease) relay(ctx context.Context) (net.Conn, error) {
 		case <-l.done:
 			return nil, errors.New("firecracker: the sandbox ended")
 		case w := <-l.waiters:
-			if reply(w, hostReply{}) != nil {
-				_ = w.Close() // the gateway gave up on it
+			if !w.take() || reply(w.c, hostReply{}) != nil {
+				_ = w.c.Close() // the gateway gave up on it
 				continue
 			}
-			return w, nil
+			return w.c, nil
 		}
 	}
 }
@@ -533,7 +584,7 @@ func (h *Host) lookup(id string) *lease {
 }
 
 // agent makes c a stream to the guest agent of sandbox req.ID.
-func (h *Host) agent(c *hostConn, req hostRequest) {
+func (h *Host) agent(log zerolog.Logger, c *hostConn, req hostRequest) {
 	l := h.lookup(req.ID)
 	if l == nil {
 		fail(c, fmt.Errorf("no sandbox %q here", req.ID))
@@ -543,7 +594,7 @@ func (h *Host) agent(c *hostConn, req hostRequest) {
 	ac, err := l.sb.dialAgent(ctx)
 	cancel()
 	if err != nil {
-		fail(c, err)
+		fail(c, h.shown(log, "reach the sandbox's agent", err, req.ID))
 		return
 	}
 	if reply(c, hostReply{}) != nil {
@@ -555,8 +606,8 @@ func (h *Host) agent(c *hostConn, req hostRequest) {
 	vsock.Splice(c, ac, 0)
 }
 
-// egress keeps c waiting for a guest connection of sandbox req.ID. It reports whether
-// c was kept.
+// egress keeps c waiting for a guest connection of sandbox req.ID, and watches it so a
+// waiter whose gateway closed it frees its place. It reports whether c was kept.
 func (h *Host) egress(c *hostConn, req hostRequest) bool {
 	h.mu.Lock()
 	l := h.leases[req.ID]
@@ -564,10 +615,25 @@ func (h *Host) egress(c *hostConn, req hostRequest) bool {
 	if l == nil {
 		err = fmt.Errorf("no sandbox %q here", req.ID)
 	} else {
-		select {
-		case l.waiters <- c:
+		waiting := 0
+		for _, o := range h.leases {
+			waiting += o.prune()
+		}
+		w := &waiter{c: c, done: make(chan struct{})}
+		switch {
+		case waiting >= max(hostMaxConns/4, 1):
+			err = fmt.Errorf("the sandbox host keeps %d egress connections waiting already", waiting)
 		default:
-			err = fmt.Errorf("sandbox %q has %d egress connections waiting already", req.ID, hostWaiters)
+			select {
+			case l.waiters <- w:
+				h.wg.Add(1) // in serve, which the group counts, so never after shutdown's Wait
+				go func() {
+					defer h.wg.Done()
+					w.watch()
+				}()
+			default:
+				err = fmt.Errorf("sandbox %q has %d egress connections waiting already", req.ID, hostWaiters)
+			}
 		}
 	}
 	h.mu.Unlock()
@@ -578,16 +644,68 @@ func (h *Host) egress(c *hostConn, req hostRequest) bool {
 	return true
 }
 
+// waiter is an egress connection waiting at the host. Until the relay takes it, a read
+// watches it: the gateway sends nothing before its turn, so a read that returns means
+// the gateway closed it (or broke the protocol), and the waiter is closed and dropped.
+type waiter struct {
+	c    *hostConn
+	done chan struct{} // closed when the watch ended
+	gone atomic.Bool   // the watch closed c
+}
+
+func (w *waiter) watch() {
+	defer close(w.done)
+	var b [1]byte
+	if _, err := w.c.Read(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+		w.gone.Store(true)
+		_ = w.c.Close()
+	}
+}
+
+// take ends the watch, for the relay that took w, and reports whether c is still open.
+func (w *waiter) take() bool {
+	_ = w.c.SetReadDeadline(time.Now())
+	<-w.done
+	if w.gone.Load() {
+		return false
+	}
+	_ = w.c.SetReadDeadline(time.Time{})
+	return true
+}
+
+// prune drops the waiters whose watch closed them and returns how many still wait. It
+// runs under h.mu, so no other egress adds one meanwhile, and the relay only takes them:
+// putting the open ones back never blocks.
+func (l *lease) prune() int {
+	n := len(l.waiters)
+	for range n {
+		select {
+		case w := <-l.waiters:
+			if !w.gone.Load() {
+				l.waiters <- w
+			}
+		default:
+		}
+	}
+	return len(l.waiters)
+}
+
 // heldDir is a folder the host made or took over, locked while the host runs.
 type heldDir struct {
 	path string
 	f    *os.File
 }
 
-// holdDir makes dir with mode 0700, or takes over the one a host that died left, and
-// locks it. It refuses a dir whose parents are not root's (or owner's: tests pass their
-// own uid), a symlink, and a dir someone else owns or may write. The checks run on the
-// open directory, so a rename or symlink swapped in after the check is not followed.
+// hostMark is the file a host writes in each folder it makes. A folder that was there
+// before is taken over only when it carries one: it is then one a host that died left.
+// Any other folder (say /run, for a socket at /run/x.sock) is refused, never changed.
+const hostMark = ".ahto-sandbox-host"
+
+// holdDir makes dir with mode 0700 and marks it, or takes over the marked one a host that
+// died left, and locks it. It refuses a dir whose parents are not root's (or owner's:
+// tests pass their own uid), a symlink, a dir someone else owns or may write, and a dir
+// without the mark. The checks run on the open directory, so a rename or symlink swapped
+// in after the check is not followed.
 func holdDir(dir string, owner uint32, holder string) (*heldDir, error) {
 	if base := filepath.Base(dir); base == "/" || base == "." || base == ".." {
 		return nil, fmt.Errorf("firecracker: %q is not a folder the sandbox host can own", dir)
@@ -597,9 +715,11 @@ func holdDir(dir string, owner uint32, holder string) (*heldDir, error) {
 		return nil, err
 	}
 	dir = filepath.Join(parent, filepath.Base(dir))
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	err = os.Mkdir(dir, 0o700)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("firecracker: %w", err)
 	}
+	made := err == nil
 	f, err := lockDir(dir, 0o700, holder)
 	if err != nil {
 		return nil, err
@@ -612,6 +732,18 @@ func holdDir(dir string, owner uint32, holder string) (*heldDir, error) {
 	if st.Uid != owner || st.Mode&0o022 != 0 {
 		_ = f.Close()
 		return nil, fmt.Errorf("firecracker: %s belongs to uid %d with mode %#o; the sandbox host only takes over a folder of its own", dir, st.Uid, st.Mode&0o7777)
+	}
+	fd := int(f.Fd()) //nolint:gosec // a file descriptor fits an int
+	if made {
+		m, err := unix.Openat(fd, hostMark, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		if err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("firecracker: mark %s: %w", dir, err)
+		}
+		_ = unix.Close(m)
+	} else if err := unix.Fstatat(fd, hostMark, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != owner {
+		_ = f.Close()
+		return nil, fmt.Errorf("firecracker: %s was there already and no sandbox host made it (it has no %s); choose a path the host can make", dir, hostMark)
 	}
 	if err := f.Chmod(0o700); err != nil {
 		_ = f.Close()
@@ -652,14 +784,17 @@ func (d *heldDir) listen(name string, uid, gid int) (*net.UnixListener, error) {
 	return lis, nil
 }
 
-// remove removes d, which must be empty by now, while it still holds d's lock (so a new
-// host that opened it meanwhile finds it gone, stillAt), and then lets go of the lock.
+// remove removes d, which must hold only its mark by now, while it still holds d's lock
+// (so a new host that opened it meanwhile finds it gone, stillAt), and then lets go of
+// the lock. A d with more in it keeps its mark, so the next host takes it over.
 func (d *heldDir) remove() error {
-	err := os.Remove(d.path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		err = fmt.Errorf("firecracker: left in place: %w", err)
+	var err error
+	if names, rerr := os.ReadDir(d.path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		err = fmt.Errorf("firecracker: left in place: %w", rerr)
+	} else if len(names) > 1 || len(names) == 1 && names[0].Name() != hostMark {
+		err = fmt.Errorf("firecracker: left in place, not empty: %s", d.path)
 	} else {
-		err = nil
+		err = removeEmpty(filepath.Join(d.path, hostMark), d.path)
 	}
 	return errors.Join(err, d.f.Close())
 }
@@ -668,16 +803,6 @@ func (d *heldDir) remove() error {
 func removeAll(path string) error {
 	if err := os.RemoveAll(path); err != nil {
 		return fmt.Errorf("firecracker: %w", err)
-	}
-	return nil
-}
-
-// removeEmpty removes each path in turn, each only when it is a file or an empty folder.
-func removeEmpty(paths ...string) error {
-	for _, p := range paths {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("firecracker: left in place: %w", err)
-		}
 	}
 	return nil
 }

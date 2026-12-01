@@ -82,23 +82,33 @@ func (r *Remote) open(ctx context.Context, req hostRequest) (net.Conn, hostReply
 		_ = c.Close()
 		return nil, rep, errors.Join(fmt.Errorf("firecracker: the sandbox host at %s runs as uid %d, not %d", r.socket, uid, hostUID), err)
 	}
+	if rep, err = ask(ctx, c, req); err != nil {
+		_ = c.Close()
+		return nil, rep, err
+	}
+	return c, rep, nil
+}
+
+// ask sends req on c and reads the reply, within ctx. A reply that carries an error is
+// returned as one.
+func ask(ctx context.Context, c net.Conn, req hostRequest) (hostReply, error) {
+	var rep hostReply
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
-	err = wire.Write(c, req)
+	err := wire.Write(c, req)
 	if err == nil {
 		err = readLine(c, &rep)
 	}
 	if !stop() {
 		err = ctx.Err()
 	}
+	_ = c.SetDeadline(time.Time{})
 	if err == nil && rep.Error != "" {
 		err = errors.New(rep.Error)
 	}
 	if err != nil {
-		_ = c.Close()
-		return nil, rep, fmt.Errorf("firecracker: sandbox host: %s: %w", req.Op, err)
+		return rep, fmt.Errorf("firecracker: sandbox host: %s: %w", req.Op, err)
 	}
-	_ = c.SetDeadline(time.Time{})
-	return c, rep, nil
+	return rep, nil
 }
 
 // Create asks the host for a sandbox. With egress, the gate starts here and the host
@@ -199,23 +209,8 @@ func (s *remoteSandbox) do(ctx context.Context, op string) error {
 	if s.lease == nil {
 		return fmt.Errorf("firecracker: sandbox %s is destroyed", s.id)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = s.lease.SetDeadline(time.Unix(1, 0)) })
-	var rep hostReply
-	err := wire.Write(s.lease, hostRequest{Op: op})
-	if err == nil {
-		err = readLine(s.lease, &rep)
-	}
-	if !stop() {
-		err = ctx.Err()
-	}
-	_ = s.lease.SetDeadline(time.Time{})
-	if err != nil {
-		return fmt.Errorf("firecracker: sandbox host: %s: %w", op, err)
-	}
-	if rep.Error != "" {
-		return fmt.Errorf("firecracker: sandbox host: %s: %s", op, rep.Error)
-	}
-	return nil
+	_, err := ask(ctx, s.lease, hostRequest{Op: op})
+	return err
 }
 
 // Stop powers the guest off.

@@ -183,8 +183,12 @@ sudo ahto sandbox host --user "$USER" \
 ```
 
 With a `--*-sha256` flag the host runs a copy it checked against that hash; without one the
-file and every folder above it must belong to root and be writable by no one else. Then run
-`ahto serve` as yourself, with the host's socket in its settings:
+file and every folder above it must belong to root and be writable by no one else. The host
+makes the socket's folder and its own folder (`--dir`) and removes them when it stops; it
+refuses a folder that was there already unless a host it replaces made it. It serves a user,
+not a process: any process of that user can create sandboxes or stop the host, so the host is
+as safe as that user's account. Then run `ahto serve` as yourself, with the host's socket in
+its settings:
 
 ```yaml
 protocol:

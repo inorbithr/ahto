@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,15 +116,7 @@ func placeImage(src, dst string) error {
 		return fmt.Errorf("firecracker: %w", err)
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o444) //nolint:gosec // the jail uid reads the image, never writes it
-	if err != nil {
-		return fmt.Errorf("firecracker: %w", err)
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return fmt.Errorf("firecracker: copy %s: %w", src, err)
-	}
-	return out.Close()
+	return writeNew(dst, in, 0o444)
 }
 
 // makeWork makes the jail's work disk at path: a file of mib MiB formatted ext4 with
