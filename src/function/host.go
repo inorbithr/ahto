@@ -181,7 +181,7 @@ func queryRows(ctx context.Context, r *Runtime, sql string, limit int) (*functio
 			for i, c := range b.GetColumns() {
 				o := out.Columns[i]
 				o.Strings, o.Ints, o.Floats = append(o.Strings, c.GetStrings()...), append(o.Ints, c.GetInts()...), append(o.Floats, c.GetFloats()...)
-				o.Bools, o.Blobs = append(o.Bools, c.GetBools()...), append(o.Blobs, c.GetBlobs()...)
+				o.Bools, o.Blobs, o.Uints = append(o.Bools, c.GetBools()...), append(o.Blobs, c.GetBlobs()...), append(o.Uints, c.GetUints()...)
 				if len(c.GetNulls()) > 0 || len(o.GetNulls()) > 0 {
 					if len(o.GetNulls()) == 0 {
 						o.Nulls = make([]bool, out.GetRows())

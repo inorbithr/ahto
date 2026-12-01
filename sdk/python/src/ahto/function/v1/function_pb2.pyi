@@ -25,6 +25,7 @@ class ColumnType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     COLUMN_TYPE_FLOAT64: _ClassVar[ColumnType]
     COLUMN_TYPE_BOOLEAN: _ClassVar[ColumnType]
     COLUMN_TYPE_BLOB: _ClassVar[ColumnType]
+    COLUMN_TYPE_UINT64: _ClassVar[ColumnType]
 TRIGGER_UNSPECIFIED: Trigger
 TRIGGER_COMMIT: Trigger
 TRIGGER_BLOB: Trigger
@@ -38,6 +39,7 @@ COLUMN_TYPE_INT64: ColumnType
 COLUMN_TYPE_FLOAT64: ColumnType
 COLUMN_TYPE_BOOLEAN: ColumnType
 COLUMN_TYPE_BLOB: ColumnType
+COLUMN_TYPE_UINT64: ColumnType
 
 class RunRequest(_message.Message):
     __slots__ = ("function", "version", "trigger", "repository", "commit_oid", "input", "args", "rows")
@@ -99,7 +101,7 @@ class Batch(_message.Message):
     def __init__(self, rows: _Optional[int] = ..., columns: _Optional[_Iterable[_Union[Column, _Mapping]]] = ...) -> None: ...
 
 class Column(_message.Message):
-    __slots__ = ("name", "type", "strings", "ints", "floats", "bools", "blobs", "nulls")
+    __slots__ = ("name", "type", "strings", "ints", "floats", "bools", "blobs", "nulls", "uints")
     NAME_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     STRINGS_FIELD_NUMBER: _ClassVar[int]
@@ -108,6 +110,7 @@ class Column(_message.Message):
     BOOLS_FIELD_NUMBER: _ClassVar[int]
     BLOBS_FIELD_NUMBER: _ClassVar[int]
     NULLS_FIELD_NUMBER: _ClassVar[int]
+    UINTS_FIELD_NUMBER: _ClassVar[int]
     name: str
     type: ColumnType
     strings: _containers.RepeatedScalarFieldContainer[str]
@@ -116,7 +119,8 @@ class Column(_message.Message):
     bools: _containers.RepeatedScalarFieldContainer[bool]
     blobs: _containers.RepeatedScalarFieldContainer[bytes]
     nulls: _containers.RepeatedScalarFieldContainer[bool]
-    def __init__(self, name: _Optional[str] = ..., type: _Optional[_Union[ColumnType, str]] = ..., strings: _Optional[_Iterable[str]] = ..., ints: _Optional[_Iterable[int]] = ..., floats: _Optional[_Iterable[float]] = ..., bools: _Optional[_Iterable[bool]] = ..., blobs: _Optional[_Iterable[bytes]] = ..., nulls: _Optional[_Iterable[bool]] = ...) -> None: ...
+    uints: _containers.RepeatedScalarFieldContainer[int]
+    def __init__(self, name: _Optional[str] = ..., type: _Optional[_Union[ColumnType, str]] = ..., strings: _Optional[_Iterable[str]] = ..., ints: _Optional[_Iterable[int]] = ..., floats: _Optional[_Iterable[float]] = ..., bools: _Optional[_Iterable[bool]] = ..., blobs: _Optional[_Iterable[bytes]] = ..., nulls: _Optional[_Iterable[bool]] = ..., uints: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class ReadBlobRequest(_message.Message):
     __slots__ = ("blob_oid",)

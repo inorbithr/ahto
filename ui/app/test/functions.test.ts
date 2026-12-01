@@ -43,7 +43,7 @@ test("inputBatch: varchar columns, padded as nulls, and its JSON is what the ser
   assert.equal(inputBatch(["blob_oid"], [[]]).rows, 0n);
 });
 
-test("batchTable: the server's answer as rows, int64 whole, nulls kept", () => {
+test("batchTable: the server's answer as rows, int64 and uint64 whole, nulls kept", () => {
   // As POST /v1/functions/todo_count/call answered on 2026-11-24.
   const b = fromJson(BatchSchema, {
     rows: "2",
@@ -52,14 +52,18 @@ test("batchTable: the server's answer as rows, int64 whole, nulls kept", () => {
       { name: "todos", type: "COLUMN_TYPE_INT32", ints: ["0", "3"] },
       { name: "big", type: "COLUMN_TYPE_INT64", ints: ["9007199254740993", "1"], nulls: [false, true] },
       { name: "ok", type: "COLUMN_TYPE_BOOLEAN", bools: [true, false] },
+      { name: "hash", type: "COLUMN_TYPE_UINT64", uints: ["18446744073709551615", "9223372036854775808"] },
     ],
   });
   const t = batchTable(b);
-  assert.deepEqual(t.columns, ["blob_oid", "todos", "big", "ok"]);
+  assert.deepEqual(t.columns, ["blob_oid", "todos", "big", "ok", "hash"]);
   assert.deepEqual(t.rows, [
-    ["aa", "0", "9007199254740993", "true"],
-    ["bb", "3", null, "false"],
+    ["aa", "0", "9007199254740993", "true", "18446744073709551615"],
+    ["bb", "3", null, "false", "9223372036854775808"],
   ]);
+  // And back out as the gateway reads it: uint64 values as exact decimal strings.
+  const out = batchJson(b) as { columns: { name: string; uints?: string[] }[] };
+  assert.deepEqual(out.columns.find((c) => c.name === "hash")?.uints, ["18446744073709551615", "9223372036854775808"]);
   assert.deepEqual(batchTable(null), { columns: [], types: [], rows: [] });
 });
 

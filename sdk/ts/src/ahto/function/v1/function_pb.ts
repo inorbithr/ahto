@@ -27,7 +27,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/function/v1/function.proto.
  */
 export const file_ahto_function_v1_function: GenFile = /*@__PURE__*/
-  fileDesc("Ch9haHRvL2Z1bmN0aW9uL3YxL2Z1bmN0aW9uLnByb3RvEhBhaHRvLmZ1bmN0aW9uLnYxIpwCCgpSdW5SZXF1ZXN0EhAKCGZ1bmN0aW9uGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchISCgpyZXBvc2l0b3J5GAQgASgJEhIKCmNvbW1pdF9vaWQYBSABKAkSDQoFaW5wdXQYBiABKAwSNAoEYXJncxgHIAMoCzImLmFodG8uZnVuY3Rpb24udjEuUnVuUmVxdWVzdC5BcmdzRW50cnkSJQoEcm93cxgIIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuQmF0Y2gaKwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiigEKC1J1blJlc3BvbnNlEg4KBm91dHB1dBgBIAEoDBIMCgRsb2dzGAIgAygJEiYKBWVycm9yGAMgASgLMhcuYWh0by5mdW5jdGlvbi52MS5FcnJvchIlCgRyb3dzGAQgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBIOCgZjYWNoZWQYBSABKAgiOAoFRXJyb3ISDAoEY29kZRgBIAEoCRIPCgdtZXNzYWdlGAIgASgJEhAKCGlucHV0X2lkGAMgASgJIkAKBUJhdGNoEgwKBHJvd3MYASABKAMSKQoHY29sdW1ucxgCIAMoCzIYLmFodG8uZnVuY3Rpb24udjEuQ29sdW1uIp4BCgZDb2x1bW4SDAoEbmFtZRgBIAEoCRIqCgR0eXBlGAIgASgOMhwuYWh0by5mdW5jdGlvbi52MS5Db2x1bW5UeXBlEg8KB3N0cmluZ3MYAyADKAkSDAoEaW50cxgEIAMoAxIOCgZmbG9hdHMYBSADKAESDQoFYm9vbHMYBiADKAgSDQoFYmxvYnMYByADKAwSDQoFbnVsbHMYCCADKAgiIwoPUmVhZEJsb2JSZXF1ZXN0EhAKCGJsb2Jfb2lkGAEgASgJIkgKEFJlYWRCbG9iUmVzcG9uc2USDAoEZGF0YRgBIAEoDBImCgVlcnJvchgCIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3IiLgoMUXVlcnlSZXF1ZXN0EgsKA3NxbBgBIAEoCRIRCglyb3dfbGltaXQYAiABKAUiXgoNUXVlcnlSZXNwb25zZRIlCgRyb3dzGAEgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBImCgVlcnJvchgCIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3IqggEKB1RyaWdnZXISFwoTVFJJR0dFUl9VTlNQRUNJRklFRBAAEhIKDlRSSUdHRVJfQ09NTUlUEAESEAoMVFJJR0dFUl9CTE9CEAISFAoQVFJJR0dFUl9TTkFQU0hPVBADEhAKDFRSSUdHRVJfVklFVxAEEhAKDFRSSUdHRVJfQ0FMTBAFKrgBCgpDb2x1bW5UeXBlEhsKF0NPTFVNTl9UWVBFX1VOU1BFQ0lGSUVEEAASFwoTQ09MVU1OX1RZUEVfVkFSQ0hBUhABEhUKEUNPTFVNTl9UWVBFX0lOVDMyEAISFQoRQ09MVU1OX1RZUEVfSU5UNjQQAxIXChNDT0xVTU5fVFlQRV9GTE9BVDY0EAQSFwoTQ09MVU1OX1RZUEVfQk9PTEVBThAFEhQKEENPTFVNTl9UWVBFX0JMT0IQBkI+WjxnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2Z1bmN0aW9uL3YxO2Z1bmN0aW9udjFiBnByb3RvMw");
+  fileDesc("Ch9haHRvL2Z1bmN0aW9uL3YxL2Z1bmN0aW9uLnByb3RvEhBhaHRvLmZ1bmN0aW9uLnYxIpwCCgpSdW5SZXF1ZXN0EhAKCGZ1bmN0aW9uGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchISCgpyZXBvc2l0b3J5GAQgASgJEhIKCmNvbW1pdF9vaWQYBSABKAkSDQoFaW5wdXQYBiABKAwSNAoEYXJncxgHIAMoCzImLmFodG8uZnVuY3Rpb24udjEuUnVuUmVxdWVzdC5BcmdzRW50cnkSJQoEcm93cxgIIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuQmF0Y2gaKwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiigEKC1J1blJlc3BvbnNlEg4KBm91dHB1dBgBIAEoDBIMCgRsb2dzGAIgAygJEiYKBWVycm9yGAMgASgLMhcuYWh0by5mdW5jdGlvbi52MS5FcnJvchIlCgRyb3dzGAQgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBIOCgZjYWNoZWQYBSABKAgiOAoFRXJyb3ISDAoEY29kZRgBIAEoCRIPCgdtZXNzYWdlGAIgASgJEhAKCGlucHV0X2lkGAMgASgJIkAKBUJhdGNoEgwKBHJvd3MYASABKAMSKQoHY29sdW1ucxgCIAMoCzIYLmFodG8uZnVuY3Rpb24udjEuQ29sdW1uIq0BCgZDb2x1bW4SDAoEbmFtZRgBIAEoCRIqCgR0eXBlGAIgASgOMhwuYWh0by5mdW5jdGlvbi52MS5Db2x1bW5UeXBlEg8KB3N0cmluZ3MYAyADKAkSDAoEaW50cxgEIAMoAxIOCgZmbG9hdHMYBSADKAESDQoFYm9vbHMYBiADKAgSDQoFYmxvYnMYByADKAwSDQoFbnVsbHMYCCADKAgSDQoFdWludHMYCSADKAQiIwoPUmVhZEJsb2JSZXF1ZXN0EhAKCGJsb2Jfb2lkGAEgASgJIkgKEFJlYWRCbG9iUmVzcG9uc2USDAoEZGF0YRgBIAEoDBImCgVlcnJvchgCIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3IiLgoMUXVlcnlSZXF1ZXN0EgsKA3NxbBgBIAEoCRIRCglyb3dfbGltaXQYAiABKAUiXgoNUXVlcnlSZXNwb25zZRIlCgRyb3dzGAEgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBImCgVlcnJvchgCIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3IqggEKB1RyaWdnZXISFwoTVFJJR0dFUl9VTlNQRUNJRklFRBAAEhIKDlRSSUdHRVJfQ09NTUlUEAESEAoMVFJJR0dFUl9CTE9CEAISFAoQVFJJR0dFUl9TTkFQU0hPVBADEhAKDFRSSUdHRVJfVklFVxAEEhAKDFRSSUdHRVJfQ0FMTBAFKtABCgpDb2x1bW5UeXBlEhsKF0NPTFVNTl9UWVBFX1VOU1BFQ0lGSUVEEAASFwoTQ09MVU1OX1RZUEVfVkFSQ0hBUhABEhUKEUNPTFVNTl9UWVBFX0lOVDMyEAISFQoRQ09MVU1OX1RZUEVfSU5UNjQQAxIXChNDT0xVTU5fVFlQRV9GTE9BVDY0EAQSFwoTQ09MVU1OX1RZUEVfQk9PTEVBThAFEhQKEENPTFVNTl9UWVBFX0JMT0IQBhIWChJDT0xVTU5fVFlQRV9VSU5UNjQQB0I+WjxnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2Z1bmN0aW9uL3YxO2Z1bmN0aW9udjFiBnByb3RvMw");
 
 /**
  * RunRequest is one run of a function over one batch of rows.
@@ -278,6 +278,13 @@ export type Column = Message<"ahto.function.v1.Column"> & {
    * @generated from field: repeated bool nulls = 8;
    */
   nulls: boolean[];
+
+  /**
+   * Values of a uint64 column. In proto3 JSON each is a decimal string, as for ints.
+   *
+   * @generated from field: repeated uint64 uints = 9;
+   */
+  uints: bigint[];
 };
 
 /**
@@ -457,7 +464,7 @@ export const TriggerSchema: GenEnum<Trigger> = /*@__PURE__*/
 
 /**
  * ColumnType is the type of a Column. The manifest uses the lower case names after the
- * prefix: varchar, int32, int64, float64, boolean, blob.
+ * prefix: varchar, int32, int64, float64, boolean, blob, uint64.
  *
  * @generated from enum ahto.function.v1.ColumnType
  */
@@ -510,11 +517,19 @@ export const ColumnType = {
    * @generated from enum value: COLUMN_TYPE_BLOB = 6;
    */
   BLOB: 6,
+
+  /**
+   * Unsigned 64-bit integers, in uints: a DuckDB UBIGINT, such as hash(). A reader that
+   * predates this type sees an unknown type with no values, never a wrapped number.
+   *
+   * @generated from enum value: COLUMN_TYPE_UINT64 = 7;
+   */
+  UINT64: 7,
 } as const;
 
 /**
  * ColumnType is the type of a Column. The manifest uses the lower case names after the
- * prefix: varchar, int32, int64, float64, boolean, blob.
+ * prefix: varchar, int32, int64, float64, boolean, blob, uint64.
  *
  * @generated from enum ahto.function.v1.ColumnType
  */

@@ -132,6 +132,9 @@ const (
 	Float64 ColumnType = 4
 	Boolean ColumnType = 5
 	Blob    ColumnType = 6
+	// Uint64 is an unsigned 64-bit integer, in Uints. A module built before it reads such
+	// a column as type column_type(7) with no values: Len is 0, nothing wraps.
+	Uint64 ColumnType = 7
 )
 
 // String is the name the manifest uses.
@@ -149,6 +152,8 @@ func (t ColumnType) String() string {
 		return "boolean"
 	case Blob:
 		return "blob"
+	case Uint64:
+		return "uint64"
 	}
 	return fmt.Sprintf("column_type(%d)", int32(t))
 }
@@ -162,6 +167,7 @@ type Column struct {
 	Floats  []float64
 	Bools   []bool
 	Blobs   [][]byte
+	Uints   []uint64
 	// Nulls says which rows are null; nil when none is.
 	Nulls []bool
 }
@@ -179,6 +185,8 @@ func (c *Column) Len() int {
 		return len(c.Bools)
 	case Blob:
 		return len(c.Blobs)
+	case Uint64:
+		return len(c.Uints)
 	}
 	return 0
 }
@@ -210,7 +218,16 @@ func (c *Column) append(b []byte) []byte {
 		b = protowire.AppendTag(b, 7, protowire.BytesType)
 		b = protowire.AppendBytes(b, v)
 	}
-	return appendBools(b, 8, c.Nulls)
+	b = appendBools(b, 8, c.Nulls)
+	if len(c.Uints) > 0 {
+		b = appendMessage(b, 9, func(b []byte) []byte {
+			for _, v := range c.Uints {
+				b = protowire.AppendVarint(b, v)
+			}
+			return b
+		})
+	}
+	return b
 }
 
 func appendBools(b []byte, num protowire.Number, v []bool) []byte {
@@ -251,6 +268,8 @@ func (c *Column) read(b []byte) error {
 			var bs []bool
 			bs, err = boolsOf(typ, v)
 			c.Nulls = append(c.Nulls, bs...)
+		case 9:
+			err = varints(typ, v, func(x uint64) { c.Uints = append(c.Uints, x) })
 		}
 		return err
 	})

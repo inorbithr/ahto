@@ -152,7 +152,7 @@ export async function getRun(name: string, id: string, signal?: AbortSignal): Pr
 /** The wire name of a column type, as the server's JSON writes it. */
 const typeName = (t: ColumnType) => ColumnTypeSchema.value[t]?.name ?? "COLUMN_TYPE_UNSPECIFIED";
 
-/** A Batch as the gateway's JSON wants it: snake case, int64 as strings, only the value list a type uses. */
+/** A Batch as the gateway's JSON wants it: snake case, int64 and uint64 as strings, only the value list a type uses. */
 export function batchJson(b: Batch): JsonValue {
   return {
     rows: String(b.rows),
@@ -160,6 +160,7 @@ export function batchJson(b: Batch): JsonValue {
       const col: Record<string, JsonValue> = { name: c.name, type: typeName(c.type) };
       if (c.strings.length) col.strings = c.strings;
       if (c.ints.length) col.ints = c.ints.map(String);
+      if (c.uints.length) col.uints = c.uints.map(String);
       if (c.floats.length) col.floats = c.floats;
       if (c.bools.length) col.bools = c.bools;
       if (c.nulls.length) col.nulls = c.nulls;
@@ -184,6 +185,7 @@ export function inputBatch(columns: string[], values: string[][]): Batch {
         type: ColumnType.VARCHAR,
         strings,
         ints: [],
+        uints: [],
         floats: [],
         bools: [],
         blobs: [],
@@ -195,7 +197,7 @@ export function inputBatch(columns: string[], values: string[][]): Batch {
 
 export type Cell = string | null;
 /** A Batch as a table: column names, and rows of display text (null where the row is null). Numbers are
- *  written whole (int64 as its decimal digits), blobs by their size. */
+ *  written whole (int64 and uint64 as their decimal digits), blobs by their size. */
 export function batchTable(b: Batch | undefined | null): { columns: string[]; types: ColumnType[]; rows: Cell[][] } {
   if (!b) return { columns: [], types: [], rows: [] };
   const n = Number(b.rows);
@@ -213,6 +215,8 @@ function cellText(c: Column, r: number): string {
     case ColumnType.INT32:
     case ColumnType.INT64:
       return c.ints[r] === undefined ? "" : String(c.ints[r]);
+    case ColumnType.UINT64:
+      return c.uints[r] === undefined ? "" : String(c.uints[r]);
     case ColumnType.FLOAT64:
       return c.floats[r] === undefined ? "" : String(c.floats[r]);
     case ColumnType.BOOLEAN:
@@ -379,7 +383,7 @@ export function argsFrom(params: Param[], values: Record<string, string>): { arg
 
 export const TRIGGER_WORDS = ["on_blob", "on_commit", "on_snapshot", "on_view", "on_call"] as const;
 export type TriggerWord = (typeof TRIGGER_WORDS)[number];
-export const COLUMN_TYPES = ["varchar", "int32", "int64", "float64", "boolean", "blob"] as const;
+export const COLUMN_TYPES = ["varchar", "int32", "int64", "uint64", "float64", "boolean", "blob"] as const;
 export type ColumnWord = (typeof COLUMN_TYPES)[number];
 export const GRANT_WORDS = ["blobs", "sql"] as const;
 export type GrantWord = (typeof GRANT_WORDS)[number];
@@ -494,6 +498,7 @@ const GO_ADD: Record<ColumnWord, [string, string]> = {
   varchar: ["AddStrings", "[]string"],
   int32: ["AddInt32", "[]int64"],
   int64: ["AddInt64", "[]int64"],
+  uint64: ["AddUint64", "[]uint64"],
   float64: ["AddFloat64", "[]float64"],
   boolean: ["AddBool", "[]bool"],
   blob: ["AddBlob", "[][]byte"],
@@ -513,7 +518,7 @@ export function goStarter(m: ManifestSpec): string {
       body.push("\t\tdata, err := host.ReadBlob(blobOidIn)", "\t\tif err != nil {", "\t\t\treturn nil, err", "\t\t}", "\t\t_ = data // look at the file's bytes here");
     }
     for (const c of outs) {
-      const v = c.name === id ? `${goName(id)}In` : { varchar: `""`, int32: "0", int64: "0", float64: "0", boolean: "false", blob: "nil" }[c.type];
+      const v = c.name === id ? `${goName(id)}In` : { varchar: `""`, int32: "0", int64: "0", uint64: "0", float64: "0", boolean: "false", blob: "nil" }[c.type];
       body.push(`\t\t${goName(c.name)} = append(${goName(c.name)}, ${v})`);
     }
     body.push("\t}");

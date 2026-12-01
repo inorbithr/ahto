@@ -30,8 +30,10 @@ func columnType(t arrow.DataType) functionv1.ColumnType {
 		return functionv1.ColumnType_COLUMN_TYPE_VARCHAR
 	case arrow.INT8, arrow.INT16, arrow.INT32, arrow.UINT8, arrow.UINT16:
 		return functionv1.ColumnType_COLUMN_TYPE_INT32
-	case arrow.INT64, arrow.UINT32, arrow.UINT64:
+	case arrow.INT64, arrow.UINT32:
 		return functionv1.ColumnType_COLUMN_TYPE_INT64
+	case arrow.UINT64:
+		return functionv1.ColumnType_COLUMN_TYPE_UINT64
 	case arrow.FLOAT16, arrow.FLOAT32, arrow.FLOAT64:
 		return functionv1.ColumnType_COLUMN_TYPE_FLOAT64
 	case arrow.BOOL:
@@ -90,6 +92,12 @@ func appendValue(col *functionv1.Column, a arrow.Array, i int) {
 			v = intValue(a, i)
 		}
 		col.Ints = append(col.Ints, v)
+	case functionv1.ColumnType_COLUMN_TYPE_UINT64:
+		var v uint64
+		if u, ok := a.(*array.Uint64); ok && !null {
+			v = u.Value(i)
+		}
+		col.Uints = append(col.Uints, v)
 	case functionv1.ColumnType_COLUMN_TYPE_FLOAT64:
 		var v float64
 		if !null {
@@ -140,8 +148,6 @@ func intValue(a arrow.Array, i int) int64 {
 		return int64(a.Value(i))
 	case *array.Uint32:
 		return int64(a.Value(i))
-	case *array.Uint64:
-		return int64(a.Value(i)) //nolint:gosec // a uint64 above 2^63 wraps, as in the proto
 	}
 	return 0
 }
@@ -190,6 +196,8 @@ func arrowType(t guest.ColumnType) arrow.DataType {
 		return arrow.FixedWidthTypes.Boolean
 	case guest.Blob:
 		return arrow.BinaryTypes.Binary
+	case guest.Uint64:
+		return arrow.PrimitiveTypes.Uint64
 	}
 	return arrow.Null
 }
@@ -235,6 +243,8 @@ func checkShape(b *functionv1.Batch) error {
 			n = len(c.GetBools())
 		case guest.Blob:
 			n = len(c.GetBlobs())
+		case guest.Uint64:
+			n = len(c.GetUints())
 		default:
 			return fmt.Errorf("column %s has no type", c.GetName())
 		}
@@ -287,68 +297,26 @@ func toRecord(schema *arrow.Schema, b *functionv1.Batch, order []int) arrow.Reco
 	mem := memory.DefaultAllocator
 	cols := make([]arrow.Array, len(b.GetColumns()))
 	for j, c := range b.GetColumns() {
-		null := func(i int) bool { return len(c.GetNulls()) > 0 && c.GetNulls()[i] }
+		nulls := c.GetNulls()
 		switch guest.ColumnType(c.GetType()) {
 		case guest.Varchar:
-			bl := array.NewStringBuilder(mem)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(c.GetStrings()[i])
-				}
-			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewStringBuilder(mem), c.GetStrings(), nulls, order)
 		case guest.Int32:
-			bl := array.NewInt32Builder(mem)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(int32(c.GetInts()[i])) //nolint:gosec // checkOutput checked the range
-				}
+			ints := make([]int32, len(c.GetInts()))
+			for i, v := range c.GetInts() {
+				ints[i] = int32(v) //nolint:gosec // checkOutput checked the range
 			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewInt32Builder(mem), ints, nulls, order)
 		case guest.Int64:
-			bl := array.NewInt64Builder(mem)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(c.GetInts()[i])
-				}
-			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewInt64Builder(mem), c.GetInts(), nulls, order)
+		case guest.Uint64:
+			cols[j] = build(array.NewUint64Builder(mem), c.GetUints(), nulls, order)
 		case guest.Float64:
-			bl := array.NewFloat64Builder(mem)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(c.GetFloats()[i])
-				}
-			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewFloat64Builder(mem), c.GetFloats(), nulls, order)
 		case guest.Boolean:
-			bl := array.NewBooleanBuilder(mem)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(c.GetBools()[i])
-				}
-			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewBooleanBuilder(mem), c.GetBools(), nulls, order)
 		case guest.Blob:
-			bl := array.NewBinaryBuilder(mem, arrow.BinaryTypes.Binary)
-			for _, i := range order {
-				if null(i) {
-					bl.AppendNull()
-				} else {
-					bl.Append(c.GetBlobs()[i])
-				}
-			}
-			cols[j] = bl.NewArray()
+			cols[j] = build(array.NewBinaryBuilder(mem, arrow.BinaryTypes.Binary), c.GetBlobs(), nulls, order)
 		}
 	}
 	rec := array.NewRecordBatch(schema, cols, int64(len(order)))
@@ -356,4 +324,26 @@ func toRecord(schema *arrow.Schema, b *functionv1.Batch, order []int) arrow.Reco
 		a.Release()
 	}
 	return rec
+}
+
+// builder is an Arrow array builder of values of type T.
+type builder[T any] interface {
+	Append(T)
+	AppendNull()
+	NewArray() arrow.Array
+	Release()
+}
+
+// build is the Arrow array of values in order, null where nulls says so (an empty nulls
+// has none).
+func build[T any](bl builder[T], values []T, nulls []bool, order []int) arrow.Array {
+	defer bl.Release()
+	for _, i := range order {
+		if len(nulls) > 0 && nulls[i] {
+			bl.AppendNull()
+		} else {
+			bl.Append(values[i])
+		}
+	}
+	return bl.NewArray()
 }

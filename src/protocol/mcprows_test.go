@@ -42,9 +42,10 @@ func TestMCPRowsNumbers(t *testing.T) {
 	got := mcpAnswer(t, &functionv1.CallResponse{Rows: &functionv1.Batch{Rows: 5, Columns: []*functionv1.Column{
 		{Name: "n", Type: functionv1.ColumnType_COLUMN_TYPE_INT64, Ints: []int64{edge, edge + 1, -edge, -edge - 1, 42}},
 		{Name: "f", Type: functionv1.ColumnType_COLUMN_TYPE_FLOAT64, Floats: []float64{0.5, 1e300, -2, 0, 3}},
+		{Name: "u", Type: functionv1.ColumnType_COLUMN_TYPE_UINT64, Uints: []uint64{1 << 53, 1<<53 + 1, 1 << 63, 1<<64 - 1, 0}},
 	}}})
-	want := `{"columns":["n","f"],"rows":[[9007199254740992,0.5],["9007199254740993",1e+300],` +
-		`[-9007199254740992,-2],["-9007199254740993",0],[42,3]],"cached":false}`
+	want := `{"columns":["n","f","u"],"rows":[[9007199254740992,0.5,9007199254740992],["9007199254740993",1e+300,"9007199254740993"],` +
+		`[-9007199254740992,-2,"9223372036854775808"],["-9007199254740993",0,"18446744073709551615"],[42,3,0]],"cached":false}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

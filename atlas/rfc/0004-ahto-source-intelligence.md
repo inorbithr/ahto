@@ -3999,6 +3999,23 @@ Checks:
 
 ### Not built
 
-- The `Batch` layout carries a uint64 column as int64, so a value above 2^63 wraps before
-  it reaches MCP (`src/function/columns.go`). `jsonval.Uint` is ready for a uint column once
-  `Batch` has one. This is a separate change to the function ABI.
+- The `Batch` layout carried a uint64 column as int64, so a value above 2^63 wrapped before
+  it reached MCP (`src/function/columns.go`). Fixed on 2026-12-01; see the note below.
+
+### Note (2026-12-01): uint64 columns arrive exact
+
+- **Bug.** A function column of DuckDB type UBIGINT (such as `hash()`) was put into the
+  `Batch` as int64 under a `nolint`, so 9223372036854775808 came back as
+  -9223372036854775808 and 18446744073709551615 as -1 on REST, gRPC and MCP alike.
+- **Fix.** `Batch` has an unsigned column: `COLUMN_TYPE_UINT64 = 7` with its values in
+  `Column.uints` (field 9; no field was renumbered). MCP rows write each value through
+  `jsonval.Uint`: a JSON number up to 2^53, a decimal string beyond. REST and gRPC write it as
+  proto3 JSON writes a uint64, a decimal string. The function ABI side (old wasm modules,
+  Parquet, the guest helper) is in RFC 0007, "uint64 columns in the Batch".
+- **Proof.** `TestUint64Surfaces` (`src/function/uint64_test.go`) calls a built-in that
+  answers 2^63, 2^64-1, 2^53, 2^53+1 and a null through a served gateway. Before the fix REST
+  and gRPC answered `COLUMN_TYPE_INT64` with `"-9223372036854775808"` and `"-1"`, and MCP
+  `[["-9223372036854775808"],[-1],[9007199254740992],["9007199254740993"],[null]]`. After it
+  MCP answers `[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`,
+  and REST and gRPC answer the same digits as strings in `uints`. `TestMCPRowsNumbers` covers
+  the MCP cell at 2^53, 2^53+1, 2^63 and 2^64-1.

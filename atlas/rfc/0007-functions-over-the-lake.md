@@ -1100,3 +1100,44 @@ where it now allows a little more than the server sends; that is harmless for a 
 brief tool list (`mcpbrief.go`) keeps only each property's top-level type, so a map stays
 `"object"` there and the list size is unchanged; no byte budget test covers the full list.
 Test: `TestSchemaMapScalars`.
+
+## uint64 columns in the Batch (fixed 2026-12-01)
+
+- **Found.** `appendValue` in `src/function/columns.go` put an Arrow `Uint64` column (a DuckDB
+  UBIGINT, such as `hash()`) into `Column.ints` as int64, under a `nolint`. A value above
+  2^63-1 wrapped: 9223372036854775808 became -9223372036854775808 and 18446744073709551615
+  became -1, on every surface and in what a module's `query` read. UINTEGER fits in int64
+  and stays an int64 column.
+- **Layout.** `ColumnType` gains `COLUMN_TYPE_UINT64 = 7` and `Column` gains
+  `repeated uint64 uints = 9`. Both are new numbers; nothing was renumbered, and `buf
+  breaking` against main passes. The manifest type is `uint64`. Every reader of a `Batch`
+  reads the new list: `appendValue`, `toRecord` and `arrowType` (Arrow, so the CLI's table
+  and IPC answers), `checkShape`, `queryRows` (a module's `query` across record batches),
+  the guest codec (`Uints`, `AddUint64`), derive (`schemaOf` writes a Parquet unsigned 64-bit
+  integer, which DuckDB reads as UBIGINT, and `mapRows` fills it), MCP rows (`jsonval.Uint`:
+  a number up to 2^53, a decimal string beyond) and the UI (`batchTable`, `batchJson`, the
+  designer's type list and Go starter). REST and gRPC are protojson and the proto, so a
+  uint64 is a decimal string there, as proto3 JSON says. `function_get_run` answers a run
+  record, not a `Batch`.
+- **Old readers.** No ABI version exists and none was bumped: the change only adds a type
+  and a field, and a module built before it runs as before. Its codec skips a field it does
+  not know (`fields` in `src/function/guest/codec.go`), so a uint64 column reaches it as
+  `column_type(7)` with no values (`Len` 0), never a wrapped number. Such a module that reads a
+  UBIGINT from `query` now gets no values for it instead of wrong ones; it is rebuilt with
+  the current guest package to read `Uints`. Proto SDKs generated before this change keep `7` as an unknown
+  enum value and `uints` as unknown fields; a strict proto3 JSON parser refuses the unknown
+  name `uints`, a lenient one (`DiscardUnknown`) drops it.
+- **Proof.** `TestUint64Surfaces` (`src/function/uint64_test.go`) calls a built-in answering
+  2^63, 2^64-1, 2^53, 2^53+1 and a null through a served gateway on REST, gRPC and MCP. With
+  the built-in's column typed as before (int64) it fails: REST and gRPC answer
+  `COLUMN_TYPE_INT64` with `"-9223372036854775808"` and `"-1"`, MCP
+  `[["-9223372036854775808"],[-1],…]`. With the fix all three read every value back exactly,
+  and MCP keeps 2^53 a JSON number. `TestCodecSkipsUnknownColumn` decodes a batch with a
+  column type and a value field the codec does not know, as a module built before this change
+  sees a uint64 column: the column reads empty and the next column reads whole.
+  `TestCodecMatchesGenerated` carries 2^63 and 2^64-1 through the guest codec, `TestUint64Table`
+  writes them to Parquet as an unsigned 64-bit integer and reads them back, and
+  `TestMCPRowsNumbers` covers the MCP cell.
+- **Duplicates folded.** `toRecord` had one append loop per type; one generic `build` serves
+  them all and now releases its builders, which the loops did not. The manifest's
+  `columnTypes` map is built from `guest.ColumnType.String` instead of a second list of names.

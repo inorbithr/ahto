@@ -103,6 +103,9 @@ pub struct Column {
     /// Which rows are null; empty when none is. A null row still has a zero value above.
     #[prost(bool, repeated, tag="8")]
     pub nulls: ::prost::alloc::vec::Vec<bool>,
+    /// Values of a uint64 column. In proto3 JSON each is a decimal string, as for ints.
+    #[prost(uint64, repeated, tag="9")]
+    pub uints: ::prost::alloc::vec::Vec<u64>,
 }
 /// ReadBlobRequest is the input of the read_blob import. Needs the grant blobs.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -188,7 +191,7 @@ impl Trigger {
     }
 }
 /// ColumnType is the type of a Column. The manifest uses the lower case names after the
-/// prefix: varchar, int32, int64, float64, boolean, blob.
+/// prefix: varchar, int32, int64, float64, boolean, blob, uint64.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum ColumnType {
@@ -206,6 +209,9 @@ pub enum ColumnType {
     Boolean = 5,
     /// Bytes, in blobs.
     Blob = 6,
+    /// Unsigned 64-bit integers, in uints: a DuckDB UBIGINT, such as hash(). A reader that
+    /// predates this type sees an unknown type with no values, never a wrapped number.
+    Uint64 = 7,
 }
 impl ColumnType {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -221,6 +227,7 @@ impl ColumnType {
             Self::Float64 => "COLUMN_TYPE_FLOAT64",
             Self::Boolean => "COLUMN_TYPE_BOOLEAN",
             Self::Blob => "COLUMN_TYPE_BLOB",
+            Self::Uint64 => "COLUMN_TYPE_UINT64",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -233,6 +240,7 @@ impl ColumnType {
             "COLUMN_TYPE_FLOAT64" => Some(Self::Float64),
             "COLUMN_TYPE_BOOLEAN" => Some(Self::Boolean),
             "COLUMN_TYPE_BLOB" => Some(Self::Blob),
+            "COLUMN_TYPE_UINT64" => Some(Self::Uint64),
             _ => None,
         }
     }

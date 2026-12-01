@@ -95,7 +95,7 @@ message Batch {
 }
 
 // ColumnType is the type of a Column. The manifest uses the lower case names after the
-// prefix: varchar, int32, int64, float64, boolean, blob.
+// prefix: varchar, int32, int64, float64, boolean, blob, uint64.
 enum ColumnType {
   // Not set.
   COLUMN_TYPE_UNSPECIFIED = 0;
@@ -111,6 +111,9 @@ enum ColumnType {
   COLUMN_TYPE_BOOLEAN = 5;
   // Bytes, in blobs.
   COLUMN_TYPE_BLOB = 6;
+  // Unsigned 64-bit integers, in uints: a DuckDB UBIGINT, such as hash(). A reader that
+  // predates this type sees an unknown type with no values, never a wrapped number.
+  COLUMN_TYPE_UINT64 = 7;
 }
 
 // Column is one column of a Batch. Exactly one of the value lists is used, as type says.
@@ -131,6 +134,8 @@ message Column {
   repeated bytes blobs = 7;
   // Which rows are null; empty when none is. A null row still has a zero value above.
   repeated bool nulls = 8;
+  // Values of a uint64 column. In proto3 JSON each is a decimal string, as for ints.
+  repeated uint64 uints = 9;
 }
 
 // ReadBlobRequest is the input of the read_blob import. Needs the grant blobs.

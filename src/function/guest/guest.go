@@ -105,6 +105,14 @@ func (t *Batch) Ints(name string) []int64 {
 	return nil
 }
 
+// Uints returns the values of a uint64 column.
+func (t *Batch) Uints(name string) []uint64 {
+	if c := t.Column(name); c != nil {
+		return c.Uints
+	}
+	return nil
+}
+
 // Floats returns the values of a float64 column.
 func (t *Batch) Floats(name string) []float64 {
 	if c := t.Column(name); c != nil {
@@ -142,6 +150,11 @@ func (t *Batch) AddInt32(name string, v []int64) *Batch {
 // AddInt64 adds an int64 column.
 func (t *Batch) AddInt64(name string, v []int64) *Batch {
 	return t.add(Column{Name: name, Type: Int64, Ints: v}, len(v))
+}
+
+// AddUint64 adds a uint64 column.
+func (t *Batch) AddUint64(name string, v []uint64) *Batch {
+	return t.add(Column{Name: name, Type: Uint64, Uints: v}, len(v))
 }
 
 // AddFloat64 adds a float64 column.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -19,6 +20,7 @@ func TestCodecMatchesGenerated(t *testing.T) {
 			{Name: "f", Type: functionv1.ColumnType_COLUMN_TYPE_FLOAT64, Floats: []float64{1.5, -0}},
 			{Name: "b", Type: functionv1.ColumnType_COLUMN_TYPE_BOOLEAN, Bools: []bool{true, false}},
 			{Name: "d", Type: functionv1.ColumnType_COLUMN_TYPE_BLOB, Blobs: [][]byte{{1, 2}, {}}},
+			{Name: "u", Type: functionv1.ColumnType_COLUMN_TYPE_UINT64, Uints: []uint64{1 << 63, 1<<64 - 1}},
 		}},
 	}
 	b, err := proto.Marshal(in)
@@ -34,6 +36,9 @@ func TestCodecMatchesGenerated(t *testing.T) {
 	}
 	if got := req.Rows.Ints("n"); got[0] != -1 || got[1] != 1<<40 {
 		t.Fatalf("ints: %v", got)
+	}
+	if got := req.Rows.Uints("u"); len(got) != 2 || got[0] != 1<<63 || got[1] != 1<<64-1 || req.Rows.Column("u").Len() != 2 || req.Rows.Column("u").Type.String() != "uint64" {
+		t.Fatalf("uints: %v", got)
 	}
 	if got := req.Rows.Column("n").Nulls; !got[1] {
 		t.Fatalf("nulls: %v", got)
@@ -107,5 +112,30 @@ func TestRunHandler(t *testing.T) {
 	}
 	if r := run(map[string]string{"panic": "1"}); r.GetError().GetCode() != "panic" {
 		t.Fatalf("panic: %v", r)
+	}
+}
+
+// A module built before a column type existed reads a column of it as that type's number
+// with no values, and reads every other column as before: the codec skips a field it does
+// not know. Type 8 and field 10 stand in for the uint64 type (7) and its values (9), which
+// a module built before them does not know: the skip is the same code path.
+func TestCodecSkipsUnknownColumn(t *testing.T) {
+	col := (&Column{Name: "n", Type: Int64, Ints: []int64{5}}).append(nil)
+	future := appendString(nil, 1, "h")
+	future = appendVarint(future, 2, 8)
+	future = appendMessage(future, 10, func(b []byte) []byte { return protowire.AppendVarint(b, 1<<64-1) })
+	b := appendVarint(nil, 1, 1)
+	b = appendMessage(b, 2, func(b []byte) []byte { return append(b, future...) })
+	b = appendMessage(b, 2, func(b []byte) []byte { return append(b, col...) })
+	got, err := ReadBatch(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, n := got.Column("h"), got.Column("n")
+	if h == nil || h.Type.String() != "column_type(8)" || h.Len() != 0 || len(h.Ints) != 0 || len(h.Uints) != 0 {
+		t.Fatalf("unknown column: %+v", h)
+	}
+	if n == nil || len(n.Ints) != 1 || n.Ints[0] != 5 || got.Rows != 1 {
+		t.Fatalf("known column: %+v rows %d", n, got.Rows)
 	}
 }
