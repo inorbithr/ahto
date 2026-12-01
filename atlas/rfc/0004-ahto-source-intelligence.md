@@ -1463,6 +1463,25 @@ lake, logs, process lists or the mirror config.
 ahto never checks out a working tree and never runs Git inside a repository it did not
 create: every command uses `--git-dir=<lake mirror>` or a URL.
 
+### Paths in a manifest
+
+A lake manifest is a plain JSON document guarded only by its own SHA-256 checksum. The
+checksum proves the manifest was not corrupted in transit; it does **not** prove who wrote
+it. A hostile lake handed to the gateway can set any file names it likes and recompute a
+matching checksum, so the manifest is integrity-checked, not authenticated.
+
+Every name a manifest lists (each table file's `path`, each `seen` value) is later read by
+the query engine: `absPaths` joins the name onto the lake directory and `read_parquet` opens
+it. The manifest file itself is read through an `os.Root` sandboxed to the lake, but the data
+files `read_parquet` opens are not. So a name of `../../../etc/x.parquet` or `/etc/x.parquet`
+would escape the lake and read any file the ahto user can read — the more so now that the
+gateway reads and joins across several lakes at once ("Reading several lakes", below).
+
+`decodeManifest` therefore rejects any name that is not local — absolute, or climbing out with
+`..` — with `filepath.IsLocal`, before the manifest is used. A non-local name fails the whole
+decode. See study 0037 and ADR 0025; tested in `src/lake/lake_test.go`
+(`TestManifestRejectsNonLocalPaths`, fail-before / pass-after).
+
 ### Minimum Git version
 
 2.42.0. `ahto doctor` runs `git version` and:
@@ -3358,6 +3377,9 @@ between it and a repository of `lake.dir` was impossible.
     views are the union, then one row a key.
 - A repository's mirror is read from the lake that owns it (`Engine.MirrorDir`).
 - The server's state names every lake's id and manifest seq; it reloads when any changes.
+- Each lake stays its own directory: a manifest may name only paths local to its lake
+  (`filepath.IsLocal`, rejected at decode), so one lake cannot read another's or the host's
+  files through `read_parquet` (Security, "Paths in a manifest"; study 0037, ADR 0025).
   Its seq is the sum of the lakes' seqs, so it only grows.
 - The front binary's file-list cache reads one lake; when the settings file names
   `locations:` the front skips the cache and hands the call to the full binary. The cache's
