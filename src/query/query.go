@@ -68,6 +68,9 @@ type Engine struct {
 	owner map[string]int
 	// views are the select of each table's view, by name.
 	views map[string]string
+	// locked is whether LockDown ran: client SQL then calls only the table functions
+	// readOnly allows.
+	locked atomic.Bool
 	// git runs git ls-tree on a mirror, made on first use.
 	gitOnce sync.Once
 	git     *git.Runner
