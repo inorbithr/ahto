@@ -175,7 +175,7 @@ the run is sent is reported as it is today.
 ### Alternatives considered
 
 - **A new `AgentService.GetCapacity` RPC.** Simple, answers at once, and it is where the slot
-  counter lives. Rejected here because the coordinator asked for one way to report node state,
+  counter lives. Rejected here because node state should have one report,
   and a second signed or unsigned report next to 0037 is the duplicate to avoid. It remains the
   fallback if 0037's owner does not want the section.
 - **Add capacity to `ListPeers`.** `ListPeers` is the membership view, with addresses; mixing
