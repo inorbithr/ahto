@@ -9,6 +9,9 @@ import { formatCode, parseCode } from "../src/code-route.ts";
 import {
   attrOf,
   buildsOf,
+  commitsSince,
+  lastGoodBuild,
+  ranClean,
   codeHref,
   focusOf,
   httpStatusOf,
@@ -470,6 +473,36 @@ test("builds: one row per service and commit, the newest first", () => {
   );
 });
 
+test("lastGoodBuild: the newest earlier build of the same repository that ran clean", () => {
+  const b = (commit: string, version: string, first: string, n: Partial<Build> = {}): Build => ({ commit, version, repository: "r1", modified: false, first_seen: first, last_seen: first, ...n });
+  const t: Target = {
+    service: "shop",
+    traces: "0",
+    errors: "0",
+    logs: "0",
+    crashes: "0",
+    last_seen: null,
+    builds: [
+      b("bad", "v4", "2026-11-30T12:00:00Z", { traces: "9", errors: "2", crashes: "1" }),
+      b("later", "v5", "2026-11-30T13:00:00Z", { traces: "4" }),
+      b("fails", "v3", "2026-11-30T11:00:00Z", { traces: "3", errors: "1" }),
+      b("other", "v2b", "2026-11-30T10:30:00Z", { traces: "3", repository: "r2" }),
+      b("silent", "v2a", "2026-11-30T10:15:00Z"),
+      b("good", "v2", "2026-11-30T10:00:00Z", { logs: "5" }),
+      b("good", "v2-pseudo", "2026-11-30T09:00:00Z", { traces: "1" }),
+      b("old", "v1", "2026-11-30T08:00:00Z", { traces: "7" }),
+    ],
+  };
+  const r = lastGoodBuild(t, "v4");
+  assert.equal(r?.bad.build.commit, "bad");
+  assert.equal(r?.good.build.commit, "good", "not a later build, one that failed, another repository's or one that sent nothing");
+  assert.deepEqual([r?.good.versions, r?.good.build.traces, r?.good.build.logs], [2, "1", "5"], "the counts of a commit's versions add up");
+  assert.ok(ranClean(r!.good.build) && !ranClean(r!.bad.build));
+  assert.equal(lastGoodBuild(t, "v1"), null, "nothing before the oldest");
+  assert.equal(lastGoodBuild({ ...t, builds: [b("", "e2e", "2026-11-30T12:00:00Z")] }, "e2e"), null, "a build with no commit has no range");
+  assert.equal(lastGoodBuild(t, "missing"), null);
+});
+
 test("attrOf and httpStatusOf read the first attribute a span carries, new names before old", () => {
   const s = { ...span("a", "", 0, 1), attributes: [{ key: "http.status_code", value: "404" }, { key: "db.system", value: "" }] };
   assert.equal(httpStatusOf(s), "404");
@@ -708,4 +741,13 @@ test("a value on the code line is short: a list or a map by its size, text cut w
   assert.equal(valueShort('{"a":1}'), "{1 field}");
   assert.equal(valueShort("abcdef", 4), "abc…");
   assert.equal(valueShort("abc", 4), "abc");
+});
+
+test("commitsSince: the commits after the good one, or all with found false", () => {
+  const h = ["c4", "c3", "c2", "c1"].map((id) => ({ commit: `${id}aaaaaaaa` }));
+  assert.deepEqual(commitsSince(h, "c2aaaaaaaa"), { commits: h.slice(0, 2), found: true });
+  assert.deepEqual(commitsSince(h, "c2aa"), { commits: h.slice(0, 2), found: true });
+  assert.deepEqual(commitsSince(h, "c4aaaaaaaa"), { commits: [], found: true });
+  assert.deepEqual(commitsSince(h, "c9"), { commits: h, found: false });
+  assert.deepEqual(commitsSince(h, ""), { commits: h, found: false });
 });

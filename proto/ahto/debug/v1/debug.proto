@@ -167,6 +167,15 @@ message Build {
   google.protobuf.Timestamp first_seen = 5;
   // When the store last saw this build.
   google.protobuf.Timestamp last_seen = 6;
+  // How many traces this build sent that the store still has.
+  int64 traces = 7;
+  // Of them, traces with an error span. A build with no errors and no crashes ran clean,
+  // which is how a client finds the last good build before a failing one.
+  int64 errors = 8;
+  // How many log records this build sent that the store still has.
+  int64 logs = 9;
+  // Crash groups of this build.
+  int64 crashes = 10;
 }
 
 // A service that sent anything.

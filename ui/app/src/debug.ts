@@ -26,7 +26,20 @@ export const debugOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rp
 
 /** Where a frame or a span is in the lake. An empty `repository`: the build is not in the lake. */
 export type CodeRef = { repository: string; commit: string; path: string; line: number; function: string; modified: boolean };
-export type Build = { version: string; commit: string; repository: string; modified: boolean; first_seen: string | null; last_seen: string | null };
+/** A build of a service. The counts (int64, so strings, left out when 0) are what it sent: one with no error
+ *  and no crash ran clean. */
+export type Build = {
+  version: string;
+  commit: string;
+  repository: string;
+  modified: boolean;
+  first_seen: string | null;
+  last_seen: string | null;
+  traces?: string;
+  errors?: string;
+  logs?: string;
+  crashes?: string;
+};
 export type Target = {
   service: string;
   builds: Build[];
@@ -59,11 +72,43 @@ export function buildsOf(targets: Target[]): BuildRow[] {
       if (last > usOf(r.build.last_seen) || Number.isNaN(usOf(r.build.last_seen))) r.build.last_seen = b.last_seen;
       r.build.modified ||= b.modified;
       r.build.repository ||= b.repository;
+      for (const k of ["traces", "errors", "logs", "crashes"] as const) r.build[k] = String(int(r.build[k]) + int(b[k]));
     }
     out.push(...[...rows.values()].sort((a, b) => (usOf(b.build.last_seen) || 0) - (usOf(a.build.last_seen) || 0)));
   }
   return out;
 }
+
+/** Whether a build ran clean: it sent something, and no error and no crash. */
+export const ranClean = (b: Build) => int(b.traces) + int(b.logs) > 0 && int(b.errors) === 0 && int(b.crashes) === 0;
+
+/** The last good build before the build that sent `version` of `target`: the newest build first seen before
+ *  it, with a commit in the same repository, that ran clean. Both as rows of buildsOf, so a commit seen under
+ *  two versions counts once; null when the failing build has no commit or no earlier build ran clean. */
+export function lastGoodBuild(target: Target, version: string): { bad: BuildRow; good: BuildRow } | null {
+  const b = target.builds.find((x) => x.version === version);
+  if (!b?.commit) return null;
+  const rows = buildsOf([target]);
+  const bad = rows.find((r) => r.build.commit === b.commit);
+  if (!bad) return null;
+  const since = usOf(bad.build.first_seen);
+  let good: BuildRow | null = null;
+  for (const r of rows) {
+    if (r === bad || !r.build.commit || r.build.repository !== bad.build.repository || !ranClean(r.build)) continue;
+    const at = usOf(r.build.first_seen);
+    if (!(at < since)) continue;
+    if (!good || at > usOf(good.build.first_seen)) good = r;
+  }
+  return good ? { bad, good } : null;
+}
+/** The commits after the last good build up to a failing one, newest first, from the repository's history read
+ *  back from the failing build: `found` is false when `good` is not in that history (it is older than the page,
+ *  or not an ancestor), and then every commit read is given. Ids match on a shared prefix, as a short stamp may. */
+export function commitsSince<C extends { commit: string }>(history: C[], good: string): { commits: C[]; found: boolean } {
+  const i = good ? history.findIndex((c) => !!c.commit && (c.commit.startsWith(good) || good.startsWith(c.commit))) : -1;
+  return i < 0 ? { commits: history, found: false } : { commits: history.slice(0, i), found: true };
+}
+
 export type Attribute = { key: string; value: string };
 export type SpanEvent = { name: string; time: string | null; attributes: Attribute[] };
 export type Span = {

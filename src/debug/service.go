@@ -222,7 +222,7 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	if err != nil {
 		return nil, internal(err)
 	}
-	cs, err := st.counts(ctx)
+	cs, bc, err := st.counts(ctx)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -241,8 +241,12 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 			resp.Targets = append(resp.Targets, t)
 		}
 		repo, commit := s.code.build(ctx, b)
-		t.Builds = append(t.Builds, &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
-			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)})
+		nb := &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
+			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)}
+		if c := bc[buildKey{b.Service, b.Version}]; c != nil {
+			nb.Traces, nb.Errors, nb.Logs, nb.Crashes = c.Traces, c.Errors, c.Logs, c.Crashes
+		}
+		t.Builds = append(t.Builds, nb)
 	}
 	return resp, nil
 }

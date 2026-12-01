@@ -12,7 +12,7 @@ import { ArrowLeft, Lock, Search, ShieldCheck } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
-import { formatCode, shortRef } from "../code-route.ts";
+import { formatCode, isBase, shortRef, type Lines } from "../code-route.ts";
 import { CodeText, Pieces, useLanguage } from "../code.tsx";
 import {
   codeHref,
@@ -46,6 +46,9 @@ import {
   usText,
   waterfall,
   buildsOf,
+  commitsSince,
+  lastGoodBuild,
+  ranClean,
   approveProbe,
   listProbes,
   minutesLeft,
@@ -102,13 +105,16 @@ import {
   traceAt,
   LIVE_EVERY,
 } from "../debug.ts";
+import { hunkNear, type Row } from "../diff.ts";
 import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { getFileLines } from "../source.ts";
+import { getFileLines, listHistory, type CommitSummary } from "../source.ts";
 import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery } from "../parts.tsx";
+import { MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
+import { LineCallers, Why } from "./selection-bar.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
@@ -610,7 +616,7 @@ function Overview({ d }: { d: Targets }) {
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 gap-4">
           <Recent now={now} />
-          {builds.length ? <BuildsTable rows={builds} now={now} /> : null}
+          {builds.length ? <BuildsTable rows={builds} targets={d.targets} now={now} /> : null}
           <Guard d={d} />
         </div>
         <Ingest d={d} />
@@ -764,62 +770,119 @@ function Recent({ now }: { now: number }) {
 }
 
 /** One row per service and build, the newest first, each with the code it ran when the lake holds that commit. */
-function BuildsTable({ rows, now }: { rows: BuildRow[]; now: number }) {
+function BuildsTable({ rows, targets, now }: { rows: BuildRow[]; targets: Target[]; now: number }) {
   const repoName = useRepoName();
   return (
     <section className="grid gap-3" aria-label="Builds running now">
-      <Head title="Builds running now" sub="the commit comes from each build's service.version" />
+      <Head title="Builds running now" sub="the commit comes from each build's version control stamp" />
       <div className={cn(CARD, "relative overflow-x-auto")}>
-        <table className="w-full min-w-[460px] text-left text-[13px]">
+        <table className="w-full min-w-[540px] text-left text-[13px]">
           <thead>
             <tr className="text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py-[7px] [&>th]:font-medium [&>th:first-child]:pl-4 [&>th:last-child]:pr-4">
               <th>Target</th>
               <th>Running</th>
-              <th>Repository</th>
-              <th className="text-right">Last seen</th>
+              <th>Last good build</th>
+              <th>Changed since</th>
+              <th className="text-right">What changed</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ service, build: b, versions }) => (
-              <tr
-                key={`${service}:${b.commit || b.version}`}
-                className="border-b whitespace-nowrap last:border-b-0 [&>td]:px-3 [&>td]:py-[7px] [&>td:first-child]:pl-4 [&>td:last-child]:pr-4"
-              >
-                <td className="font-medium">{service}</td>
-                <td>
-                  <span className="font-mono text-[12px]" title={versions > 1 ? `Reported as ${versions} versions of one commit` : b.version || undefined}>
-                    {buildName(b)}
-                  </span>
-                  <span className="text-muted-foreground text-[12px]">
-                    {" "}
-                    · since <When ts={b.first_seen} now={now} />
-                  </span>
-                  {b.modified ? <span className="text-warning text-[12px]"> · modified</span> : null}
-                </td>
-                <td>
-                  {b.repository && b.commit ? (
-                    <a
-                      href={formatCode({ view: "tree", repo: b.repository, ref: b.commit, path: "" })}
-                      title="Open the code at this commit"
-                      className={cn(LINK, "font-mono text-[12px]")}
-                    >
-                      {repoName(b.repository)}
-                    </a>
-                  ) : b.repository ? (
-                    <span className="font-mono text-[12px]">{repoName(b.repository)}</span>
-                  ) : (
-                    <span className="text-muted-foreground">not in the lake</span>
-                  )}
-                </td>
-                <td className="text-muted-foreground text-right">
-                  <When ts={b.last_seen} now={now} />
-                </td>
-              </tr>
-            ))}
+            {rows.map(({ service, build: b, versions }) => {
+              const t = targets.find((x) => x.service === service);
+              const clean = ranClean(b);
+              const range = t && b.commit && !clean ? lastGoodBuild(t, t.builds.find((x) => x.commit === b.commit)?.version ?? b.version) : null;
+              return (
+                <tr
+                  key={`${service}:${b.commit || b.version}`}
+                  className="border-b align-top whitespace-nowrap last:border-b-0 [&>td]:px-3 [&>td]:py-[7px] [&>td:first-child]:pl-4 [&>td:last-child]:pr-4"
+                >
+                  <td className="font-medium">{service}</td>
+                  <td>
+                    {b.repository && b.commit ? (
+                      <a
+                        href={formatCode({ view: "tree", repo: b.repository, ref: b.commit, path: "" })}
+                        title={`Open ${repoName(b.repository)} at this build${versions > 1 ? ` (reported as ${versions} versions of one commit)` : ""}`}
+                        className={cn(LINK, "font-mono text-[12px]")}
+                      >
+                        {buildName(b)}
+                      </a>
+                    ) : (
+                      <span
+                        className="font-mono text-[12px]"
+                        title={b.repository ? repoName(b.repository) : "This build's repository is not in the lake"}
+                      >
+                        {buildName(b)}
+                      </span>
+                    )}
+                    <div className="text-muted-foreground text-[11.5px]">
+                      since <When ts={b.first_seen} now={now} />
+                      {b.modified ? <span className="text-warning"> · modified</span> : null}
+                    </div>
+                  </td>
+                  <td className="text-muted-foreground font-mono text-[12px]">
+                    {clean ? (
+                      <span className="font-sans">this build</span>
+                    ) : range ? (
+                      <span title={`Ran clean, last seen ${whenText(msOf(range.good.build.last_seen), now)}`}>{buildName(range.good.build)}</span>
+                    ) : (
+                      <span className="font-sans">none</span>
+                    )}
+                  </td>
+                  <SinceCells b={b} range={range} clean={clean} />
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
     </section>
+  );
+}
+
+/** A build row's "Changed since" and "What changed": the commits since the last good build (read from the
+ *  repository's history at this build) with what this build sent that went wrong, and where to read them. */
+function SinceCells({ b, range, clean }: { b: Build; range: { bad: BuildRow; good: BuildRow } | null; clean: boolean }) {
+  const repo = range?.bad.build.repository ?? "";
+  const bad = range?.bad.build.commit ?? "";
+  const good = range?.good.build.commit ?? "";
+  const s = useLoad(() => (range ? loadSince(repo, bad, good, "") : Promise.resolve(null)), sinceKey(repo, bad, good, ""));
+  const errors = int(b.errors);
+  const crashes = int(b.crashes);
+  const count = s.data ? sinceCount(s.data) : null;
+  const one = s.data?.found && s.data.commits.length === 1 ? s.data.commits[0] : null;
+  return (
+    <>
+      <td className="text-[12px]">
+        {clean ? (
+          <span className="text-muted-foreground">ran clean</span>
+        ) : !range ? (
+          <span className="text-muted-foreground" title="No earlier build of this service from the same repository ran clean">
+            no clean build before
+          </span>
+        ) : s.data ? (
+          <span>{count ?? "not in this build's history"}</span>
+        ) : (
+          <span className="text-muted-foreground">{s.error ? "could not be read" : "reading…"}</span>
+        )}
+        {errors || crashes ? (
+          <div className="text-destructive text-[11.5px]">
+            {[errors ? plural(errors, "error") : "", crashes ? plural(crashes, "crash", "crashes") : ""].filter(Boolean).join(" · ")}
+          </div>
+        ) : null}
+      </td>
+      <td className="text-right text-[12px]">
+        {range && s.data && (s.data.commits.length || !s.data.found) ? (
+          <a
+            href={one ? formatCode({ view: "commit", repo, id: one.commit }) : formatCode({ view: "commits", repo, ref: bad, path: "" })}
+            className={LINK}
+          >
+            {one ? "Open the commit" : "Open the commits"}
+          </a>
+        ) : (
+          <span className="text-muted-foreground">none</span>
+        )}
+      </td>
+    </>
   );
 }
 
@@ -1497,13 +1560,13 @@ function ProbeBody({ p, now }: { p: Probe; now: number }) {
       </section>
       {hit ? (
         <section className={cn(CARD, "overflow-hidden xl:hidden")}>
-          <HitDetail hit={hit} n={n} vars={vars} snapshot={snapshot} />
+          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} now={now} />
         </section>
       ) : null}
       {hit ? (
         <RightPanel>
           <InspectorHead sentence title={`Hit ${n} · ${snapshot ? "values" : "log line"}`} />
-          <HitDetail hit={hit} n={n} vars={vars} snapshot={snapshot} />
+          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} now={now} />
         </RightPanel>
       ) : null}
     </>
@@ -1622,7 +1685,7 @@ function HitTable({ hits, n, snapshot, now, go }: { hits: LogRecord[]; n: number
 }
 
 /** The picked hit: its values as a tree (a snapshot) or its log line (a logpoint), then the request it ran in. */
-function HitDetail({ hit, n, vars, snapshot }: { hit: LogRecord; n: number; vars: [string, string][]; snapshot: boolean }) {
+function HitDetail({ p, hit, n, vars, snapshot, now }: { p: Probe; hit: LogRecord; n: number; vars: [string, string][]; snapshot: boolean; now: number }) {
   const all = JSON.stringify(Object.fromEntries(vars.map(([k, v]) => [k, valueTree(v)])), null, 2);
   return (
     <>
@@ -1669,6 +1732,7 @@ function HitDetail({ hit, n, vars, snapshot }: { hit: LogRecord; n: number; vars
           <p className="text-muted-foreground text-[12.5px]">The line ran outside a traced request, so this hit has no trace.</p>
         )}
       </Sec>
+      <ChangedSince service={p.service} version={p.version} code={p.code} now={now} />
     </>
   );
 }
@@ -2895,6 +2959,9 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
         </div>
       </section>
       {top?.code && codeHref(top.code) ? <Excerpt code={top.code} /> : <NotInLake version={s?.version ?? ""} />}
+      <section className={cn(CARD, "overflow-hidden empty:hidden xl:hidden")}>
+        <ChangedSince service={s?.service ?? ""} version={s?.version ?? ""} code={s?.top?.code} now={now} />
+      </section>
       <StackAndRaw c={c} />
     </>
   );
@@ -3129,6 +3196,199 @@ function GoroutinesTab({ c, params, set }: { c: Crash; params: URLSearchParams; 
 }
 
 /** The inspector: the line, what the panic says about it, the build and when it happened. */
+/** How many commits "Changed since the last good build" reads back from a failing build. */
+const SINCE_MAX = 200;
+/** How many rows of a file's change the inspector shows before "The whole change". */
+const SINCE_ROWS = 12;
+const NO_SIDES = { before: null, after: null };
+
+/** What changed between the last build that ran clean and a failing one: the commits after `good` read back
+ *  from `bad` (`read` says how many were read, so a full page means "at least"), the ones of them that touched
+ *  `path`, and the file at both builds. `goodId` is the good build's full id when the history holds it. */
+type Since = {
+  commits: CommitSummary[];
+  found: boolean;
+  read: number;
+  goodId: string;
+  file: CommitSummary[] | null;
+  sides: Sides | null;
+  sidesError: boolean;
+};
+
+async function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
+  const [all, touched, sides] = await Promise.all([
+    listHistory(repo, bad, ".", "", SINCE_MAX),
+    path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => null) : null,
+    path ? readSides(repo, bad, good, path).catch(() => "failed" as const) : null,
+  ]);
+  const { commits, found } = commitsSince(all.commits, good);
+  const ids = new Set(commits.map((c) => c.commit));
+  return {
+    commits,
+    found,
+    read: all.commits.length,
+    goodId: found ? (all.commits[commits.length]?.commit ?? good) : good,
+    file: touched && found ? touched.commits.filter((c) => ids.has(c.commit)) : null,
+    sides: sides === "failed" ? null : sides,
+    sidesError: sides === "failed",
+  };
+}
+
+const sinceKey = (repo: string, bad: string, good: string, path: string) => ["debug:since", repo, bad, good, path].join("\u0000");
+
+/** "3 commits" between two builds, "more than 200 commits" when a full page was read without reaching the good
+ *  build, and null when the history read back is shorter and does not hold it (not an ancestor). */
+const sinceCount = (s: Since) => (s.found ? plural(s.commits.length, "commit") : s.read >= SINCE_MAX ? `more than ${plural(SINCE_MAX, "commit")}` : null);
+
+/** The canvas's "Changed since the last good build" on a crash or a probe hit: the build of the same service
+ *  and repository that last ran clean, the commits between it and this build, and the change to the file
+ *  that broke nearest the line, with the commit, why it was made, and the callers and tests of those lines. */
+function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
+  const t = useLoad((s) => listTargets(s), "debug:targets", EVERY);
+  const target = t.data?.targets.find((x) => x.service === service);
+  const range = target ? lastGoodBuild(target, version) : null;
+  const repo = range?.bad.build.repository ?? "";
+  const bad = range?.bad.build.commit ?? "";
+  const good = range?.good.build.commit ?? "";
+  const path = code?.path && code.repository === repo ? code.path : "";
+  const line = path ? code?.line || 0 : 0;
+  const s = useLoad(() => (range ? loadSince(repo, bad, good, path) : Promise.resolve(null)), sinceKey(repo, bad, good, path));
+  const d = useLineDiff(s.data?.sides ?? NO_SIDES);
+  const [open, setOpen] = useState<"why" | "callers" | null>(null);
+  const title = "Changed since the last good build";
+  const note = (text: ReactNode) => (
+    <Sec sentence title={title}>
+      <p className="text-muted-foreground text-[12.5px]">{text}</p>
+    </Sec>
+  );
+  if (!service || !version) return null;
+  if (!t.data) return t.error ? note("The builds could not be read.") : null;
+  if (!target?.builds.find((b) => b.version === version)?.commit) return note("This build sent no commit, so there is nothing to compare it with.");
+  if (!range) return note(`No earlier build of ${service} from the same repository ran clean, so there is nothing to compare this one with.`);
+  if (s.error && !s.data) return note("The history between the two builds could not be read.");
+  if (!s.data) return note("Reading what changed…");
+
+  const x = s.data;
+  const base = path.split("/").pop() || path;
+  const hunk = d.diff ? hunkNear(d.diff.rows, line || 1, 2) : null;
+  const added = (hunk ?? []).flatMap((r) => (r.kind === "add" && r.b != null ? [r.b] : []));
+  const lo = added.length ? Math.min(...added) : 0;
+  const hi = added.length ? Math.max(...added) : 0;
+  const one = x.file?.length === 1 ? x.file[0] : !path && x.commits.length === 1 ? x.commits[0] : null;
+  const lines: Lines = added.length ? { from: lo, to: hi } : { from: line || 1, to: line || 1 };
+  const count = sinceCount(x);
+  const shown = (hunk ?? []).slice(0, SINCE_ROWS);
+  const unchanged = !!d.diff && d.count === 0;
+  const whole = path && isBase(x.goodId) ? formatCode({ view: "blob", repo, ref: bad, path, vs: x.goodId, lines }) : "";
+  const commitHref = one ? formatCode({ view: "commit", repo, id: one.commit }) : formatCode({ view: "commits", repo, ref: bad, path });
+  const blob = x.sides?.after?.file.entry?.oid ?? "";
+  const crashRow = (r: Row) => !!line && r.b === line && r.kind !== "del";
+
+  let what: ReactNode = null;
+  if (!path) what = code?.path ? "The line that broke is in another repository." : "The build sent no line in its own code.";
+  else if (x.sidesError) what = `${base} could not be read at both builds.`;
+  else if (!x.sides?.before && !x.sides?.after) what = `${base} is not in either build.`;
+  else if (!d.diff) what = `${base} is not text that can be compared here.`;
+  else if (unchanged) what = `${base} did not change since then.`;
+  else if (added.length) {
+    const where = lo === hi ? `Line ${lo} is` : `Lines ${lo} to ${hi} are`;
+    const by = x.file?.length === 1 ? `new in ${shortRef(x.file[0].commit)}` : "new since the last good build";
+    const hit = line >= lo && line <= hi ? ` Line ${line}, where it broke, is ${lo === hi ? "that line" : "one of them"}.` : "";
+    what = `${where} ${by}.${hit}`;
+  } else if (hunk) what = `Lines were removed from ${base} near line ${hunk.find((r) => r.b != null)?.b ?? line}.`;
+
+  return (
+    <Sec sentence title={title}>
+      <p className="text-muted-foreground text-[12.5px] leading-relaxed">
+        <span className="text-foreground font-mono">{buildName(range.good.build)}</span> ran clean, last seen <When ts={range.good.build.last_seen} now={now} />.{" "}
+        {count ? `${count[0].toUpperCase()}${count.slice(1)} since.` : `${shortRef(good)} is not in the history of this build, so no line of commits joins them.`} {what}
+      </p>
+      {shown.length && !unchanged ? (
+        <div className="bg-background mt-2.5 overflow-hidden rounded-md border font-mono text-[11.5px] leading-[1.65]">
+          <div className="text-muted-foreground bg-muted/40 truncate border-b px-2.5 py-1" title={x.file?.length === 1 ? x.file[0].subject : undefined}>
+            {x.file?.length === 1 ? (
+              <>
+                <span className="text-foreground">{shortRef(x.file[0].commit)}</span> {x.file[0].subject}
+              </>
+            ) : x.file?.length ? (
+              `${plural(x.file.length, "commit")} changed ${base}`
+            ) : (
+              `${base} · ${shortRef(good)} to ${shortRef(bad)}`
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            {shown.map((r, i) => (
+              <div
+                key={i}
+                className={cn("flex min-w-max whitespace-pre", crashRow(r) && "shadow-[inset_2px_0_0_var(--tone-red)]")}
+                style={{ background: tint(r.kind) }}
+                title={crashRow(r) ? "The line where it broke" : undefined}
+              >
+                <span className="text-muted-foreground w-9 shrink-0 pr-2 text-right tabular-nums select-none">{r.b ?? r.a}</span>
+                <span className="w-3.5 shrink-0 select-none" style={{ color: TONE[r.kind] }}>
+                  {MARK[r.kind]}
+                </span>
+                <span className="pr-3">{r.kind === "del" ? d.a[(r.a ?? 1) - 1] : d.b[(r.b ?? 1) - 1]}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {(!path || unchanged) && x.commits.length ? (
+        <ul className="mt-2 grid gap-1 text-[12px]">
+          {x.commits.slice(0, 5).map((c) => (
+            <li key={c.commit} className="flex min-w-0 gap-2">
+              <a href={formatCode({ view: "commit", repo, id: c.commit })} className={cn(LINK, "shrink-0 font-mono")}>
+                {shortRef(c.commit)}
+              </a>
+              <span className="truncate">{c.subject}</span>
+            </li>
+          ))}
+          {x.commits.length > 5 ? <li className="text-muted-foreground">and {plural(x.commits.length - 5, "more commit")}</li> : null}
+        </ul>
+      ) : null}
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {x.commits.length || !x.found ? (
+          <a href={commitHref} className={TOOL}>
+            {one ? "Open the commit" : "Open the commits"}
+          </a>
+        ) : null}
+        {path && x.sides?.after ? (
+          <>
+            <button type="button" className={cn(TOOL, open === "why" && "bg-accent")} aria-pressed={open === "why"} onClick={() => setOpen(open === "why" ? null : "why")}>
+              Why
+            </button>
+            <button
+              type="button"
+              className={cn(TOOL, open === "callers" && "bg-accent")}
+              aria-pressed={open === "callers"}
+              disabled={!blob}
+              onClick={() => setOpen(open === "callers" ? null : "callers")}
+            >
+              Callers &amp; tests
+            </button>
+          </>
+        ) : null}
+        {whole && !unchanged && d.diff ? (
+          <a href={whole} className={TOOL}>
+            The whole change
+          </a>
+        ) : null}
+      </div>
+      {open === "why" && path ? (
+        <div className="mt-2.5">
+          <Why repo={repo} commit={bad} path={path} lines={lines} />
+        </div>
+      ) : null}
+      {open === "callers" && path && blob ? (
+        <div className="mt-2.5">
+          <LineCallers repo={repo} at={bad} commit={bad} path={path} blob={blob} lines={lines} />
+        </div>
+      ) : null}
+    </Sec>
+  );
+}
+
 function WhereItBroke({ c, now }: { c: Crash; now: number }) {
   const href = codeHref(c.summary?.top?.code);
   return (
@@ -3136,6 +3396,7 @@ function WhereItBroke({ c, now }: { c: Crash; now: number }) {
       <Sec sentence title="Where it broke">
         <BrokeFacts c={c} now={now} />
       </Sec>
+      <ChangedSince service={c.summary?.service ?? ""} version={c.summary?.version ?? ""} code={c.summary?.top?.code} now={now} />
       <Sec sentence title="Next">
         <ul className="grid gap-1.5 text-[12.5px]">
           {href ? (

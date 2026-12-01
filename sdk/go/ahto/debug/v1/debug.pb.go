@@ -145,7 +145,16 @@ type Build struct {
 	// When the store first saw this build.
 	FirstSeen *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=first_seen,json=firstSeen,proto3" json:"first_seen,omitempty"`
 	// When the store last saw this build.
-	LastSeen      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	LastSeen *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last_seen,json=lastSeen,proto3" json:"last_seen,omitempty"`
+	// How many traces this build sent that the store still has.
+	Traces int64 `protobuf:"varint,7,opt,name=traces,proto3" json:"traces,omitempty"`
+	// Of them, traces with an error span. A build with no errors and no crashes ran clean,
+	// which is how a client finds the last good build before a failing one.
+	Errors int64 `protobuf:"varint,8,opt,name=errors,proto3" json:"errors,omitempty"`
+	// How many log records this build sent that the store still has.
+	Logs int64 `protobuf:"varint,9,opt,name=logs,proto3" json:"logs,omitempty"`
+	// Crash groups of this build.
+	Crashes       int64 `protobuf:"varint,10,opt,name=crashes,proto3" json:"crashes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -220,6 +229,34 @@ func (x *Build) GetLastSeen() *timestamppb.Timestamp {
 		return x.LastSeen
 	}
 	return nil
+}
+
+func (x *Build) GetTraces() int64 {
+	if x != nil {
+		return x.Traces
+	}
+	return 0
+}
+
+func (x *Build) GetErrors() int64 {
+	if x != nil {
+		return x.Errors
+	}
+	return 0
+}
+
+func (x *Build) GetLogs() int64 {
+	if x != nil {
+		return x.Logs
+	}
+	return 0
+}
+
+func (x *Build) GetCrashes() int64 {
+	if x != nil {
+		return x.Crashes
+	}
+	return 0
 }
 
 // A service that sent anything.
@@ -2855,7 +2892,7 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x1a\n" +
 	"\bfunction\x18\x05 \x01(\tR\bfunction\x12\x1a\n" +
-	"\bmodified\x18\x06 \x01(\bR\bmodified\"\xe9\x01\n" +
+	"\bmodified\x18\x06 \x01(\bR\bmodified\"\xc7\x02\n" +
 	"\x05Build\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x1e\n" +
@@ -2865,7 +2902,12 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\bmodified\x18\x04 \x01(\bR\bmodified\x129\n" +
 	"\n" +
 	"first_seen\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
-	"\tlast_seen\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\"\xe7\x01\n" +
+	"\tlast_seen\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12\x16\n" +
+	"\x06traces\x18\a \x01(\x03R\x06traces\x12\x16\n" +
+	"\x06errors\x18\b \x01(\x03R\x06errors\x12\x12\n" +
+	"\x04logs\x18\t \x01(\x03R\x04logs\x12\x18\n" +
+	"\acrashes\x18\n" +
+	" \x01(\x03R\acrashes\"\xe7\x01\n" +
 	"\x06Target\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12,\n" +
 	"\x06builds\x18\x02 \x03(\v2\x14.ahto.debug.v1.BuildR\x06builds\x12\x16\n" +

@@ -4002,6 +4002,69 @@ The scratch servers were stopped by PID afterwards.
 
 The two chunks before this one were first numbered 82 and 83, numbers the status log had already given to the People and trend chart fixes the same day. They are 86 and 87 now.
 
+### Chunk 88: changed since the last good build (2026-12-01)
+
+**Asked:** the Debugger canvas has four parts still missing. The first is "Changed since the last good build":
+- on a crash and on a probe hit, the inspector names the build that last ran clean;
+- it shows the commits since that build and the change to the file that broke, near the line;
+- the Main tab's "Builds running now" table gets the columns Last good build, Changed since and What changed.
+
+**Found** (origin/main 49a6ea8, 2026-12-01):
+- `ListTargets` sent each build's service, version, commit and repository, but nothing on how it ran. So the UI
+  could not tell a clean build from a failing one.
+- The store already counts spans, error spans, logs and crashes per service. A second `GROUP BY` per version
+  would scan the same tables again.
+- The code browser already has all the pieces needed: `readSides` and `useLineDiff` (`views/code-file.tsx`),
+  `Why` and `LineCallers` (`views/selection-bar.tsx`, which calls `explain_symbol`), and `listHistory`.
+- The dev server adds the write token to a call only when its Origin is `127.0.0.1:<AHTO_UI_PORT>` or
+  `localhost:<AHTO_UI_PORT>`. #224 put that on main. A preview started with `--port` but without
+  `AHTO_UI_PORT` sends `explain_symbol` without the token. The gateway then answers 403, and the panel says
+  "this write needs the gateway's write token". That fault was in how the preview was started, not in the app.
+
+**Decided:**
+- `Build` gets `traces`, `errors`, `logs` and `crashes` (fields 7 to 10). The store counts them in the same
+  query as the per-service counts, with `GROUPING SETS ((service), (service, version))`.
+- A build "ran clean" when it sent spans or logs, with no error span and no crash. A build that sent nothing
+  is not called clean.
+- The last good build is the newest earlier build of the same service and repository that ran clean
+  (`lastGoodBuild`). The range is worked out only for a failing build. A clean row says "this build / ran clean".
+- The failures go on a red second line under the version, for example "1 error · 1 crash".
+- The commits come from the failing build's history, up to 200 (`SINCE_MAX`). When 200 are read without
+  reaching the good build, the panel says "more than 200 commits". When the good build is not an ancestor of
+  the failing one, the panel says so and draws no line of commits between them.
+- The inspector shows up to 12 rows of the change around the crash line, with the crash line marked. It has the
+  buttons Open the commit(s), Why, Callers & tests and The whole change.
+- On a phone the inspector is hidden, so the crash page carries the same section inline (`xl:hidden`).
+- The UI only reads data here. No call is made that the gateway does not already serve.
+
+**Built:**
+- `proto/ahto/debug/v1/debug.proto`: the four counts on `Build`, plus the regenerated
+  `sdk/go/ahto/debug/v1/debug.pb.go` and `sdk/go/descriptor.binpb`.
+- `src/debug/store.go` and `src/debug/service.go`: the counts per build. `src/debug/builds_test.go`
+  (`TestBuildCounts`) covers a clean build (one trace, no error) and a failing one (an error span and its crash),
+  and the service totals over both.
+- `ui/app/src/debug.ts`: `ranClean`, `lastGoodBuild` and `commitsSince`. `ui/app/src/diff.ts`: `hunkNear`.
+- `ui/app/src/views/code-file.tsx` and `views/selection-bar.tsx` export the diff and line helpers they already
+  had, so nothing is built twice.
+- `ui/app/src/views/debugger.tsx`: `ChangedSince` in the crash and probe-hit inspectors and inline on a phone,
+  and the three new columns in the builds table.
+- Tests: `ui/app/test/debug.test.ts` and `test/diff.test.ts`.
+
+**Proven** (2026-12-01). The setup was a scratch gateway built from this tree, with its own home and a lake of
+`github.com/golang/example`. It had three test services, sent over OTLP. Two builds of `weave` came from two
+commits: v0.3.0 sent three clean traces, and v0.5.0 sent an index-out-of-range panic at
+`internal/cmd/weave/weave.go:115`. A scratch dev server on 8297 ran in front of it, opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| `GET /v1/debug/targets` | weave v0.5.0: 1 trace, 1 error, 1 crash; v0.3.0: 3 traces, 0 errors |
+| Crash page, light, dark, phone | "ca271338190d ran clean … 2 commits since. Lines 112 to 122 are new since the last good build. Line 115, where it broke, is one of them.", the change with line 115 marked |
+| Callers & tests | `explain_symbol` answers 200 through the dev server; the function, its last change and its owners show |
+| Builds table, dark | "1 commit / 2 commits", "Open the commit(s)", "this build / ran clean", the red "1 error · 1 crash" line |
+| Every shot | no local paths, no sideways scroll, no console errors |
+| `go build`, `go test ./src/debug ./src/protocol` | pass |
+| `tsc --noEmit`, `node --test` (465 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
