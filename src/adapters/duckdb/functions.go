@@ -278,18 +278,24 @@ func (s rawScalar) register(c *sql.Conn) error {
 // Column is a column of a table function, or an argument of one. Type is a DuckDB type
 // that needs nothing more, such as driver.TYPE_BIGINT or driver.TYPE_VARCHAR; Info is a
 // type made with the driver's NewDecimalInfo, NewListInfo and the like, and wins over
-// Type when it is set. An argument has no Name.
+// Type when it is set. List makes the column a list of Type, such as VARCHAR[]. An
+// argument has no Name.
 type Column struct {
 	Name string
 	Type driver.Type
 	Info driver.TypeInfo
+	List bool
 }
 
 func (c Column) info() (driver.TypeInfo, error) {
 	if c.Info != nil {
 		return c.Info, nil
 	}
-	return driver.NewTypeInfo(c.Type)
+	info, err := driver.NewTypeInfo(c.Type)
+	if err != nil || !c.List {
+		return info, err
+	}
+	return driver.NewListInfo(info)
 }
 
 // TableSpec is a table function from a Go iterator.

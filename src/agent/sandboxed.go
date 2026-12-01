@@ -23,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/internal/tail"
+	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
 	"github.com/inorbithr/ahto/src/secscan"
@@ -33,8 +34,9 @@ import (
 const ModelAPIHost = "api.anthropic.com"
 
 // MaxListed is the most entries a patch keeps in its files, hosts and refused hosts (and
-// maxCommands in its commands); past it the list is cut and Patch.ListsCut is set.
-const MaxListed = 1000
+// maxCommands in its commands); past it the list is cut and Patch.ListsCut is set. It is
+// the cap of the run table (runs.MaxListed), which cuts a peer's lists there too.
+const MaxListed = runs.MaxListed
 
 // MaxDiff is the largest diff a dispatched run sends back; a larger one is named by its
 // hash only.
@@ -188,7 +190,7 @@ sha256sum ` + guestPatch
 	}
 	// The lists come from the sandbox: each is cut at MaxListed and scrubbed like the
 	// agent's events, as a file or host name can carry the credential too.
-	p := &Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}
+	p := &Patch{Patch: runs.Patch{BaseCommit: r.commit, DiffSHA256: sum, Commands: commands}}
 	for f := range strings.SplitSeq(string(files), "\x00") {
 		if f == "" {
 			continue

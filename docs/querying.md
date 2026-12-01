@@ -88,6 +88,51 @@ URL (`fetch`: the manifest, an https `module_url` and its `module_sha256`), so a
 does not send the module in base64. The design is in
 [the functions design document](../atlas/rfc/0007-functions-over-the-lake.md).
 
+## Agent runs
+
+`ahto serve` keeps a run table of every agent run it dispatched or ran
+([agents](agents.md)). A network admin of that gateway reads it with SQL as three views,
+through the gateway's query calls: `source_run_query` and `source_stream_query` over MCP,
+or `POST /v1/source/query` and `GET /v1/source/query/stream`. `ahto query sql` reads the
+lake files on this machine, not the gateway, so it does not see them.
+
+| View | One row per |
+|---|---|
+| `runs` | run: agent, provider, repository, peer, state, times, exit code and error |
+| `run_events` | event of a run: a state change, a line of the agent's output, a tool call |
+| `run_changes` | run, with what it changed: the files, the commands it ran, the hosts its sandbox reached or was refused, the base commit and the SHA-256 of its diff |
+
+After `ahto agent run claude --on linux-1 --provider firecracker <repo> "<task>"`, one
+query lists what each run changed:
+
+```sql
+SELECT run_id, state, peer, provider, base_commit, diff_sha256, files, commands, hosts
+FROM run_changes ORDER BY created_at DESC LIMIT 10
+```
+
+```text
+01M8QBPTSDQPMEB2Y91CWF2QGM finished linux firecracker 0123456789abcdef0123456789abcdef01234567 3dc6a6b0c2093bf9ee77c97d7702eefc19255c6186659c14d69a594d62c3df33 [key.txt main.go] [echo [secret] > key.txt go test ./...] [api.anthropic.com]
+```
+
+Every text in the run table was cleaned when it was written: secrets and credentials
+masked (`[secret]`), logins dropped from URLs, control characters removed. A query answer
+also hides email addresses. Anyone else, a gateway without a run table and a public
+gateway are refused with `PERMISSION_DENIED` (HTTP 403). The Arrow query route and the SQL
+of a function never read the run views.
+
+Two built-in functions answer the common questions in a few rows, so an agent does not
+read every event: `run_summary` (one row per run, filtered by `state` and `since`) and
+`run_changes` (one run's fields, files, commands and hosts, each list cut at `limit` with
+a row that says how many were left out). They are for a network admin only, like the
+views, and take no repository:
+
+```sh
+ahto function call run_summary state=failed since=24h
+ahto function call run_changes run_id=01M8QBPTSDQPMEB2Y91CWF2QGM limit=20
+```
+
+The design is [RFC 0033](../atlas/rfc/0033-agent-runs-in-sql.md).
+
 ## The tables
 
 | Table | One row per |

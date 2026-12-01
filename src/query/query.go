@@ -25,6 +25,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // repoTables are the tables with a repo_id column; their views hide removed repositories.
@@ -207,6 +208,11 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	for _, t := range m.Derived() {
 		views[t] = "SELECT * FROM " + readParquet(dir, m.Files(t), false)
 	}
+	// The run views read the live run table through their table functions, and only in a
+	// query the caller was admitted to (runs.go).
+	for _, v := range runs.Views {
+		views[v.Name] = "SELECT * FROM " + v.Name + "()"
+	}
 	own := ""
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
@@ -220,7 +226,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	s.MemoryLimit = l.Settings().Limits.QueryMemory
 	endDB := perf.Span(ctx, "engine.duckdb")
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
-		Functions: functions,
+		Functions: slices.Concat(functions, runFunctions()),
 		ReplacementScan: func(name string) (string, []any, error) {
 			if sel, ok := views[strings.ToLower(name)]; ok {
 				return "query", []any{sel}, nil

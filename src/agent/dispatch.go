@@ -180,7 +180,9 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 		name = s.reg.Default()
 	}
 	lease := s.lease()
-	rec, err := s.begin(ctx, runs.New{Agent: name, BaseCommit: req.GetCommit()}, on, req.GetModel())
+	rec, err := s.begin(ctx, runs.New{
+		Agent: name, BaseCommit: req.GetCommit(), Provider: cmp.Or(req.GetProvider(), DefaultProvider), Repo: req.GetRepoUrl(),
+	}, on, req.GetModel())
 	if err != nil {
 		return nil, "", err
 	}
@@ -403,7 +405,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	defer release()
-	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit()}, s.peer(), run.GetModel())
+	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit(), Provider: pname, Repo: run.GetRepoUrl()}, s.peer(), run.GetModel())
 	if err != nil {
 		return err
 	}

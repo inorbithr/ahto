@@ -107,6 +107,9 @@ type Builtin struct {
 	// Pure says the answer depends only on the repository, the commit and the args, so a
 	// call at a full commit id is cached. An answer that reads advisories is not pure.
 	Pure bool
+	// NoRepository says the built-in reads no repository, such as the agent run table, so
+	// a call names none.
+	NoRepository bool
 	// Run answers the rows. The caller releases the reader.
 	Run func(ctx context.Context, call BuiltinCall) (array.RecordReader, error)
 }
@@ -116,7 +119,7 @@ var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // check fills the defaults of call's args and checks them against b's params.
 func (b *Builtin) check(repository, commit string, args map[string]string) (BuiltinCall, error) {
 	call := BuiltinCall{Repository: repository, Commit: commit, Args: map[string]string{}}
-	if repository == "" {
+	if repository == "" && !b.NoRepository {
 		return call, status.Errorf(codes.InvalidArgument, "%s needs a repository", b.Name)
 	}
 	var err error

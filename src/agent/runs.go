@@ -238,7 +238,9 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			r.add(bg, RunEventAnswer, answer)
 		}
 		if patch != nil {
-			r.add(bg, EventPatch, PatchText(patch))
+			// The event and the run_changes row land together (runs.Store.AddPatch).
+			_, err := r.st.AddPatch(bg, r.id, PatchText(patch), patch.Patch)
+			r.log(err)
 		}
 		if r.held != nil && !r.held() {
 			// The peer stopped answering: it may still run the agent, so the run is not
@@ -347,7 +349,7 @@ const (
 )
 
 func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*agentv1.ListRunsResponse, error) {
-	if err := s.refuse(ctx); err != nil {
+	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -384,7 +386,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 }
 
 func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agentv1.GetRunResponse, error) {
-	if err := s.refuse(ctx); err != nil {
+	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()
@@ -399,7 +401,7 @@ func (s *Server) GetRun(ctx context.Context, req *agentv1.GetRunRequest) (*agent
 }
 
 func (s *Server) ListRunEvents(ctx context.Context, req *agentv1.ListRunEventsRequest) (*agentv1.ListRunEventsResponse, error) {
-	if err := s.refuse(ctx); err != nil {
+	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
 	st, err := s.table()

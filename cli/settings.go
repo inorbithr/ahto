@@ -132,7 +132,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
@@ -231,7 +231,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 // runs that ended more than runs.keep ago, at start and every hour. A table that does not open
 // (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
 // reason, rather than run agents nothing records.
-func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, peer string) func() {
+func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, src *source.Server, m *member, peer string) func() {
 	if cmd.Name != "serve" {
 		return func() {}
 	}
@@ -261,7 +261,18 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 			log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
 		},
 	})
-	return func() { cancel(); wg.Wait(); _ = st.Close() }
+	// A network admin reads the table with SQL and the run built-ins (RFC 0033): the
+	// agent service's own check, and with identity on a fresh admin session.
+	src.SetRuns(st, func(ctx context.Context) error {
+		if err := ags.Refuse(ctx); err != nil {
+			return err
+		}
+		if m != nil {
+			return m.svc.Recheck(ctx)
+		}
+		return nil
+	})
+	return func() { src.SetRuns(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
 }
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in

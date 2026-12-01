@@ -72,6 +72,9 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
+	// runs is the agent run table a network admin's SQL and the run built-ins read
+	// (SetRuns, runs.go); nil on a gateway that keeps none.
+	runs atomic.Pointer[runTable]
 
 	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
 	// that depend on a commit or a snapshot only (code scans, security analyses,
@@ -362,6 +365,8 @@ func grpcError(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, query.ErrInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, query.ErrDenied):
+		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, duckdb.ErrArrowNotBuilt):
 		return status.Error(codes.Unimplemented, err.Error())
 	case errors.Is(err, syncer.ErrInvalid):
