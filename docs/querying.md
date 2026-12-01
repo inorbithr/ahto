@@ -103,7 +103,7 @@ machine, not the gateway, so it does not see them.
 
 | View | One row per |
 |---|---|
-| `runs` | run: agent, provider, repository, peer, state, times, exit code and error |
+| `runs` | run: agent, model, provider, repository, peer, state, times, exit code, error, and its `input_tokens`, `output_tokens`, `cached_tokens`, `cost_usd` and `turns` |
 | `run_events` | event of a run: a state change, a line of the agent's output, a tool call |
 | `run_changes` | run, with what it changed: the files, the commands it ran, the hosts its sandbox reached or was refused, the base commit and the SHA-256 of its diff |
 
@@ -126,7 +126,7 @@ gateway are refused with `PERMISSION_DENIED` (HTTP 403). The Arrow query route a
 of a function never read the run views.
 
 Two built-in functions answer the common questions in a few rows, so an agent does not
-read every event: `run_summary` (one row per run, filtered by `state` and `since`) and
+read every event: `run_summary` (one row per run with its model, tokens and cost, filtered by `state` and `since`) and
 `run_changes` (one run's fields, files, commands and hosts, each list cut at `limit` with
 a row that says how many were left out). They are for a network admin only, like the
 views, take no repository, and run on the gateway: the MCP tool `function_call`, or

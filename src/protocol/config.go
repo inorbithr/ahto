@@ -61,6 +61,13 @@ type Settings struct {
 	// With Options.Authorize set (identity on) or AllowRemote set, the write gate is off:
 	// identity authorizes each call, and a remote gateway requires it.
 	WriteToken string `yaml:"write_token"`
+	// LocalRoots bounds which folders on this machine a local-folder write may reach:
+	// source_add_repository, function_add and the folder picker (source_list_folders).
+	// A folder must lie within one of these roots, resolving symlinks so a link cannot
+	// escape. Empty (the default) allows any absolute path, so behaviour is unchanged
+	// unless set. This is defense in depth behind the write gate and AllowLocalFolders:
+	// it caps the blast radius of a leaked write token to the folders named here.
+	LocalRoots []string `yaml:"local_roots"`
 	// Origins are the web origins (scheme://host[:port]) a gateway open to remote callers
 	// accepts passkeys from, besides loopback ones: a passkey is for the host its origin
 	// names, so that host must be one this node chose, never one a request claims.
@@ -184,6 +191,7 @@ type Tool struct {
 	ReadOnly    *bool  `yaml:"read_only"`
 	Idempotent  *bool  `yaml:"idempotent"`
 	Destructive *bool  `yaml:"destructive"`
+	OpenWorld   *bool  `yaml:"open_world"`
 }
 
 // SetDefaults fills every unset field.

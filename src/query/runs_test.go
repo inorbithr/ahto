@@ -78,6 +78,12 @@ func TestRunViews(t *testing.T) {
 	if len(res.Rows) != 1 || res.Rows[0][1] != "asked "+query.HiddenEmail {
 		t.Errorf("events %v; want the address hidden", res.Rows)
 	}
+	// Text rewritten before the answer is checked hides the address too.
+	res, _, err = e.Select(ctx, `SELECT reverse(text), hex(text) FROM run_events WHERE kind = 'tool'`, 10)
+	if err != nil || len(res.Rows) != 1 || strings.ContainsAny(fmt.Sprint(res.Rows), "@") ||
+		strings.Contains(fmt.Sprint(res.Rows), "elpmaxe") || strings.Contains(strings.ToLower(fmt.Sprint(res.Rows)), "6578616d706c65") {
+		t.Errorf("reversed events %v, %v; want the address hidden", res.Rows, err)
+	}
 	var n int
 	if _, err := e.SelectEach(ctx, "SELECT * FROM run_events", 100, func([]string) error { return nil }, func([]any) error { n++; return nil }); err != nil || n != 6 {
 		t.Errorf("SelectEach: %d events, %v", n, err)
@@ -94,7 +100,6 @@ func TestRunViewsDenied(t *testing.T) {
 		"SELECT * FROM runs",
 		"SELECT count(*) FROM run_events",
 		"SELECT files FROM run_changes",
-		"SELECT * FROM run_changes()",
 		"WITH x AS (SELECT * FROM runs) SELECT id FROM x",
 		"SELECT * FROM (SELECT 1) a, (SELECT count(*) FROM RUN_CHANGES) b",
 		"SELECT 1 WHERE EXISTS (SELECT 1 FROM run_events)",
@@ -108,6 +113,13 @@ func TestRunViewsDenied(t *testing.T) {
 			if !errors.Is(err, query.ErrDenied) {
 				t.Errorf("%s: SelectEach %s: %v, want ErrDenied", name, sql, err)
 			}
+		}
+	}
+	// The table function behind a run view skips the shadow, so client SQL reads only
+	// the view, admitted or not.
+	for name, ctx := range map[string]context.Context{"no gate": t.Context(), "refused": refuse, "admitted": query.WithRuns(t.Context(), admitting(st))} {
+		if _, _, err := e.Select(ctx, "SELECT * FROM run_changes()", 10); !errors.Is(err, query.ErrInvalid) {
+			t.Errorf("%s: run_changes(): %v, want ErrInvalid", name, err)
 		}
 	}
 	if _, _, err := e.Select(refuse, "SELECT * FROM runs", 1); err == nil || !strings.Contains(err.Error(), "not an admin") {

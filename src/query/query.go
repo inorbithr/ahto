@@ -68,6 +68,11 @@ type Engine struct {
 	owner map[string]int
 	// views are the select of each table's view, by name.
 	views map[string]string
+	// shapes are the columns of each view the shadow put in place, by name (columns).
+	shapes sync.Map
+	// locked is whether LockDown ran: client SQL then calls only the table functions
+	// readOnly allows.
+	locked atomic.Bool
 	// git runs git ls-tree on a mirror, made on first use.
 	gitOnce sync.Once
 	git     *git.Runner
@@ -288,8 +293,9 @@ func openViews(ctx context.Context, views map[string]string, memory, spill strin
 	// is global and set once: a per-connection init statement fails after LockDown.
 	// A join whose small side has up to this many rows becomes a filter on the scan of the
 	// big side, so a walk of a tree reads the row groups of its trees only (find.go dirsOf).
-	// The macros come with the first statement that names one (withMacros).
-	if _, err := db.ExecContext(ctx, "SET GLOBAL parquet_metadata_cache = true;\nSET GLOBAL dynamic_or_filter_threshold = 10000"); err != nil {
+	// The macros that read tables come with the first statement that names one
+	// (withMacros); hide_emails reads none, so it costs nothing to make here.
+	if _, err := db.ExecContext(ctx, "SET GLOBAL parquet_metadata_cache = true;\nSET GLOBAL dynamic_or_filter_threshold = 10000;\n"+hideEmailsMacro); err != nil {
 		_ = e.Close()
 		return nil, fmt.Errorf("query: settings: %w", err)
 	}

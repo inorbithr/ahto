@@ -47,6 +47,10 @@ func lockDir(dir string, mode fs.FileMode, holder string) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
+	if err := stillAt(f, dir); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	return f, nil
 }
 

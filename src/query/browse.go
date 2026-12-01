@@ -1154,6 +1154,7 @@ func (e *Engine) LockDown(ctx context.Context) error {
 			return fmt.Errorf("query: %s: %w", stmt, err)
 		}
 	}
+	e.locked.Store(true)
 	return nil
 }
 

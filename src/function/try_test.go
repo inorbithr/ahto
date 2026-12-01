@@ -102,6 +102,17 @@ func TestTryLeavesNothing(t *testing.T) {
 	if out, err := s.Test(ctx, folder); err != nil || out.GetRun().GetRowsIn() != 1 {
 		t.Errorf("a folder with local folders on: %v %v", out.GetRun(), err)
 	}
+	// With local_roots set to a different folder, the same folder is now outside the
+	// boundary and refused; naming its own root lets it through again (studies/0036 #2).
+	s.SetLocalRoots([]string{t.TempDir()})
+	if _, err := s.Test(ctx, folder); code(err) != codes.InvalidArgument {
+		t.Errorf("a folder outside local_roots: %v, want InvalidArgument", err)
+	}
+	s.SetLocalRoots([]string{dir})
+	if out, err := s.Test(ctx, folder); err != nil || out.GetRun().GetRowsIn() != 1 {
+		t.Errorf("a folder within local_roots: %v %v", out.GetRun(), err)
+	}
+	s.SetLocalRoots(nil)
 	if _, err := s.Test(ctx, &functionv1.TestRequest{}); code(err) != codes.InvalidArgument {
 		t.Errorf("no source: %v, want InvalidArgument", err)
 	}

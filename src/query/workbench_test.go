@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +88,14 @@ func TestSelectReadOnly(t *testing.T) {
 		"SELECT count(*) FROM query_table('commits')",
 		"SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT 1'))",
 		`SELECT * FROM "query"('SELECT 1')`,
+		// The shadow is the only way to a table that holds addresses (ADR 0028): no
+		// qualified name past it, no file, no other table function, no own text.
+		"SELECT author_email FROM main.commits", "SELECT author_email FROM memory.main.commits",
+		`SELECT author_email FROM "main"."commits"`, "SELECT 1 FROM lake.commits",
+		"SELECT * FROM read_parquet('x.parquet')", "SELECT * FROM read_csv('x.csv')", "SELECT * FROM 'x.parquet'",
+		"SELECT * FROM glob('*')", "SELECT * FROM duckdb_tables()", "SELECT * FROM main.range(3)",
+		"SELECT current_query()", "SELECT length(current_query()) FROM commits",
+		"SELECT * FROM (SUMMARIZE commits)", "SELECT * FROM (DESCRIBE commits)", "SUMMARIZE commits",
 	} {
 		_, _, err := e.Select(t.Context(), sql, 10)
 		if !errors.Is(err, ErrInvalid) {
@@ -143,9 +152,32 @@ func TestSelectReadOnly(t *testing.T) {
 			t.Errorf("%q answers an address: %s", sql, s)
 		}
 	}
+	// An address reads as its salted hash (ADR 0028): 16 hex characters, the same in
+	// every table, so authors still group and join; nothing that rebuilds the text
+	// before the answer is checked gives the address back.
 	res, _, err := e.Select(t.Context(), "SELECT author_email, length(author_name) AS n FROM commits", 1)
-	if err != nil || res.Rows[0][0] != HiddenEmail || res.Rows[0][1] != int64(len("ahto test")) || res.Columns[0] != "author_email" {
-		t.Errorf("a hidden address: %v %v %v", res.Columns, res.Rows, err)
+	if h, _ := res.Rows[0][0].(string); err != nil || !hexHash.MatchString(h) || res.Rows[0][1] != int64(len("ahto test")) || res.Columns[0] != "author_email" {
+		t.Errorf("a hashed address: %v %v %v", res.Columns, res.Rows, err)
+	}
+	for _, sql := range []string{
+		"SELECT reverse(author_email), hex(author_email), upper(committer_email), author_email || '' FROM commits",
+		"SELECT string_agg(author_email, ',' ORDER BY author_email) FROM path_changes",
+		"SELECT hex(author_raw) AS r, decode(committer_raw) AS c FROM commits",
+		"SELECT author_email FROM commits_of((SELECT repo_id FROM repositories))",
+	} {
+		res, _, err := e.Select(t.Context(), sql, 10)
+		if err != nil {
+			t.Errorf("%q: %v", sql, err)
+			continue
+		}
+		s := strings.ToLower(fmt.Sprint(res.Rows))
+		if strings.Contains(s, "@") || strings.Contains(s, "example") || strings.Contains(s, "moc.") || strings.Contains(s, "6578616d706c65") {
+			t.Errorf("%q gives an address back: %s", sql, s)
+		}
+	}
+	// The same address hashes the same in each column and table, so it still joins.
+	if res, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits a JOIN commits c ON a.author_email = c.committer_email", 1); err != nil || res.Rows[0][0] != int64(4) {
+		t.Errorf("a join on hashed addresses: %v %v", res.Rows, err)
 	}
 	r, err := e.SelectArrow(t.Context(), "SELECT author_email FROM commits", 1)
 	if !duckdb.ArrowBuilt {
@@ -181,6 +213,9 @@ func TestSelectReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// hexHash is an address as client SQL reads it.
+var hexHash = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {

@@ -55,7 +55,7 @@ func agentRun() *ucli.Command {
 			&ucli.StringFlag{Name: "provider", Usage: "the peer's sandbox provider (default " + agent.DefaultProvider + ")"},
 			&ucli.StringFlag{Name: "commit", Usage: "with --on, the full commit hash to check out; default the folder's HEAD"},
 			&ucli.StringSliceFlag{Name: "egress-host", Usage: "with --on, a host the sandbox may reach besides the model API; repeat for more"},
-			&ucli.StringFlag{Name: "model", Usage: "the model; default the agent's"},
+			&ucli.StringFlag{Name: "model", Usage: "a full model id from the agent's models; default the agent's for the job"},
 			&ucli.IntFlag{Name: "max-turns", Usage: "stop after this many rounds; 0 is the agent's default"},
 			&ucli.StringFlag{Name: "patch", Usage: "with --on, write the run's diff to this file"},
 			&ucli.BoolFlag{Name: "apply", Usage: "with --on and a folder, stage the run's diff in it (git diff --cached shows it)"},

@@ -384,6 +384,16 @@ export type AgentRun = {
   seq: string;
   task_id: string;
   base_commit: string;
+  /** The model the run used. Empty for a run made before the gateway kept it; absent on an older gateway. */
+  model?: string;
+  /** What the run used, set when it ends: tokens read, written and served from the model's cache (int64, so
+   *  strings), the cost when the agent reports one (the claude CLI does, chat agents do not) and its turns.
+   *  0 means not reported. */
+  input_tokens?: string | number;
+  output_tokens?: string | number;
+  cached_tokens?: string | number;
+  cost_usd?: number;
+  turns?: number;
 };
 /** One entry of a run's log: a state change (`from` and `to`) or what the agent did (`text`, cut to 8 KiB). */
 export type RunEvent = { run_id: string; seq: string; time: string | null; kind: string; from: string; to: string; peer: string; text: string };
@@ -548,6 +558,17 @@ export const int = (s: string | number | null | undefined) => {
   const n = typeof s === "number" ? s : Number(s ?? 0);
   return Number.isFinite(n) ? n : 0;
 };
+
+/** What a run used, or null when it reported nothing: a run still open, a run made before the gateway kept
+ *  usage, or an agent that sends none. */
+export type RunUsage = { input: number; output: number; cached: number; cost: number; turns: number };
+export const runUsage = (r: AgentRun): RunUsage | null => {
+  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), turns: int(r.turns) };
+  return u.input || u.output || u.cached || u.cost || u.turns ? u : null;
+};
+
+/** A cost in US dollars: cents, or four places under a cent so a cheap run does not read as $0.00. */
+export const usdText = (usd: number) => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
 
 /** An RFC 3339 time in microseconds since the epoch, keeping the fraction Date.parse drops past the
  *  millisecond. NaN when it does not parse. */

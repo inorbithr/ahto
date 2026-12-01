@@ -96,6 +96,7 @@ type Server struct {
 	rt         *Runtime
 	cache      *MemoryCache
 	allowLocal atomic.Bool
+	localRoots atomic.Pointer[[]string]
 	// public is public mode (SetPublic): Call runs built-ins only.
 	public atomic.Bool
 
@@ -150,6 +151,21 @@ func NewServer(opts ServerOptions) (*Server, error) {
 // AllowLocalFolders lets Add take a folder on the server's machine. Turn it off while
 // the gateway accepts remote clients: there is no sign-in.
 func (s *Server) AllowLocalFolders(on bool) { s.allowLocal.Store(on) }
+
+// SetLocalRoots bounds which folders Add may read a function from (protocol.local_roots).
+// Empty (the default) allows any absolute path.
+func (s *Server) SetLocalRoots(roots []string) {
+	cp := append([]string(nil), roots...)
+	s.localRoots.Store(&cp)
+}
+
+// localRootsList is the roots a function folder must lie within; empty means any.
+func (s *Server) localRootsList() []string {
+	if p := s.localRoots.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
 
 // SetPublic turns public mode on or off. In public mode Call runs a built-in (kind
 // builtin), which reads the lake with the server's own queries, and refuses every other
@@ -313,7 +329,7 @@ func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest
 		if !s.allowLocal.Load() {
 			return nil, nil, nil, nil, status.Error(codes.PermissionDenied, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it")
 		}
-		if manifest, module, err = readFolder(*src.folder); err != nil {
+		if manifest, module, err = readFolder(*src.folder, s.localRootsList()); err != nil {
 			return nil, nil, nil, nil, err
 		}
 	case src.upload != nil:
@@ -429,9 +445,10 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 	return &functionv1.AddResponse{Function: info(e), Replaced: old != nil}, nil
 }
 
-// readFolder reads a function's manifest and module from a folder on this machine.
-func readFolder(raw string) (manifest, module []byte, err error) {
-	dir, err := config.LocalFolder(raw)
+// readFolder reads a function's manifest and module from a folder on this machine, within
+// roots when roots is non-empty (protocol.local_roots).
+func readFolder(raw string, roots []string) (manifest, module []byte, err error) {
+	dir, err := config.LocalFolder(raw, roots)
 	if err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}

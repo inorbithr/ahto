@@ -34,6 +34,9 @@ func newClaudeAs(name, kind string, cfg Config, mcp map[string]MCPServer, on boo
 // the CLI and everything it runs see only the run's token, never the real key; the proxy
 // closes with the run.
 func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
+	if a.model(t) == "" { // never leave the model to the CLI's own default
+		return nil, errors.New("agent: claude has no model: set agents.claude.model")
+	}
 	proxy, done, err := a.keyProxy(ctx, a.cfg.APIKey)
 	if err != nil {
 		return nil, err
@@ -105,9 +108,7 @@ func (a *claudeAgent) args(t Task, vm bool) []string {
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
 		"--permission-mode", mode, "--strict-mcp-config"}
-	if m := a.model(t); m != "" {
-		args = append(args, "--model", m)
-	}
+	args = append(args, "--model", a.model(t))
 	if a.cfg.Auth == AuthAPIKey {
 		args = append(args, "--bare")
 	}

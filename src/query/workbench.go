@@ -3,8 +3,10 @@ package query
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -297,16 +299,36 @@ const (
 	MaxSelectTime     = 60 * time.Second
 )
 
-// refused are the functions client SQL may not call, as a regular expression: files_at,
-// whose tree walk is recursive, and the ones that run SQL held in a string (query,
-// query_table, json_execute_serialized_sql), whose text json_serialize_sql never parses,
-// so readOnly would see neither a recursive query nor files_at inside. DuckDB names
-// a function in lower case in the JSON however the SQL spells it.
-const refused = "files_at|query|query_table|json_execute_serialized_sql"
+// sqlInString is why client SQL may not call query, query_table or
+// json_execute_serialized_sql: json_serialize_sql never parses the SQL held in their
+// string, so readOnly would see neither a recursive query nor a refused function inside.
+const sqlInString = "the query calls %s: client SQL does not run SQL held in a string"
+
+// refused are the functions client SQL may not call, by the name DuckDB writes in lower
+// case in the JSON however the SQL spells it, and why: files_at, whose tree walk is
+// recursive, the ones that run SQL held in a string, and current_query, whose text holds
+// the shadow and its salt (atlas/adr/0028).
+var refused = map[string]string{
+	"files_at":                    "the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit",
+	"query":                       sqlInString,
+	"query_table":                 sqlInString,
+	"json_execute_serialized_sql": sqlInString,
+	"current_query":               "the query calls current_query: client SQL does not read the text it runs as",
+}
+
+// lockedFunctions are the table functions client SQL may call on an engine LockDown
+// locked: the macros and the ones that read no file. The others (read_parquet,
+// read_csv, glob, ...) would read the lake's files around the shadow, and a run view's
+// (run_changes()) its rows (atlas/adr/0028).
+var lockedFunctions = map[string]bool{
+	"commits_of": true, "head_files": true,
+	"range": true, "generate_series": true, "unnest": true, "json_each": true, "json_tree": true,
+}
 
 // readOnly is sql when it is one SELECT statement (a WITH, VALUES, set operation or
-// FROM-first query included), without its trailing semicolons. DuckDB's parser decides:
-// json_serialize_sql serializes SELECT statements only. An error never holds the SQL.
+// FROM-first query included), without its trailing semicolons, that reads only the
+// views of the lake and its own CTEs (check). DuckDB's parser decides: json_serialize_sql
+// serializes SELECT statements only. An error never holds the SQL.
 func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
 	c := clientSQL{sent: sql}
 	body := strings.TrimLeftFunc(sql, unicode.IsSpace)
@@ -318,8 +340,7 @@ func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
 	}
 	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
   coalesce(json_array_length(j->'statements'), 0), coalesce(j->>'error_message', ''),
-  coalesce(j->>'position', ''), coalesce(j->>'location', ''),
-  contains(j::VARCHAR, '"RECURSIVE_CTE_NODE"'), regexp_extract(j::VARCHAR, '"function_name":"(`+refused+`)"', 1)
+  coalesce(j->>'position', ''), coalesce(j->>'location', ''), j::VARCHAR
 FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err != nil {
 		return c, err
@@ -334,17 +355,124 @@ FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 		return c, c.err(0, &duckdb.SQLError{Kind: kind, Message: r[3].(string), Position: at, Length: length})
 	case n != 1:
 		return c, invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
-	case r[6].(bool):
+	}
+	d := json.NewDecoder(strings.NewReader(r[6].(string)))
+	d.UseNumber() // "no location" is 2^64-1
+	var tree any
+	if err := d.Decode(&tree); err != nil {
+		return c, fmt.Errorf("query: the parse of client SQL: %w", err)
+	}
+	if err := e.check(c, tree, nil); err != nil {
+		return c, err
+	}
+	c.reads = e.reads(tree)
+	return c, nil
+}
+
+// check is nil when the parse tree node (json_serialize_sql's, decoded with UseNumber)
+// reads only the views of the lake and the CTEs in scope or its own, and calls no refused
+// function; else why not. A JSON string literal is a string here, so text in the SQL
+// never matches a node.
+func (e *Engine) check(c clientSQL, node any, scope map[string]bool) error {
+	switch v := node.(type) {
+	case []any:
+		for _, x := range v {
+			if err := e.check(c, x, scope); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		if m, ok := v["cte_map"].(map[string]any); ok {
+			if items, ok := m["map"].([]any); ok && len(items) > 0 {
+				scope = maps.Clone(scope)
+				if scope == nil {
+					scope = map[string]bool{}
+				}
+				for _, it := range items {
+					if kv, ok := it.(map[string]any); ok {
+						if k, ok := kv["key"].(string); ok {
+							scope[strings.ToLower(k)] = true
+						}
+					}
+				}
+			}
+		}
+		if err := e.refuseNode(c, v, scope); err != nil {
+			return err
+		}
+		for _, x := range v {
+			if err := e.check(c, x, scope); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseNode is why client SQL may not hold the parse tree node v, nil when it may.
+func (e *Engine) refuseNode(c clientSQL, v map[string]any, scope map[string]bool) error {
+	if name, ok := v["function_name"].(string); ok {
+		if why, ok := refused[name]; ok {
+			if strings.Contains(why, "%s") {
+				return invalid(why, name)
+			}
+			return invalid("%s", why)
+		}
+	}
+	switch v["type"] {
+	case "RECURSIVE_CTE_NODE":
 		// DuckDB does not hold a recursive join to memory_limit: files_at's walk took more
 		// than 5 GB in 5 s on a linux v6.0 tree (2026-11-25) and the kernel stopped the
-		// service. A JSON string literal escapes its quotes, so text in sql cannot match.
-		return c, invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
-	case r[7].(string) == "files_at":
-		return c, invalid("the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit")
-	case r[7].(string) != "":
-		return c, invalid("the query calls %s: client SQL does not run SQL held in a string", r[7].(string))
+		// service.
+		return invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
+	case "SHOW_REF":
+		// SUMMARIZE and DESCRIBE read a table around the shadow.
+		return invalid("the query holds SUMMARIZE or DESCRIBE: client SQL reads tables with SELECT; the schema API describes them")
+	case "BASE_TABLE":
+		name, _ := v["table_name"].(string)
+		if jsonText(v, "schema_name") != "" || jsonText(v, "catalog_name") != "" {
+			return invalid("the query reads %s with a schema or catalog: client SQL names the lake's tables alone", duckdb.QuoteName(name))
+		}
+		lower := strings.ToLower(name)
+		if _, ok := e.views[lower]; ok || scope[lower] || !e.locked.Load() {
+			return nil
+		}
+		at, length := -1, 0
+		if p, ok := v["query_location"].(json.Number); ok {
+			if i, err := p.Int64(); err == nil {
+				at, length = int(i), int(number(v["query_location_length"]))
+			}
+		}
+		return c.err(0, &duckdb.SQLError{Kind: "catalog", Message: "Table with name " + name + " does not exist", Position: at, Length: length})
+	case "TABLE_FUNCTION":
+		f, _ := v["function"].(map[string]any)
+		name, _ := f["function_name"].(string)
+		if jsonText(f, "schema") != "" || jsonText(f, "catalog") != "" {
+			return invalid("the query calls %s with a schema or catalog: client SQL names functions alone", duckdb.QuoteName(name))
+		}
+		if _, ok := e.views[name]; ok && e.locked.Load() {
+			// The call reads the run view around its shadow.
+			return invalid("the query calls %s(): client SQL reads it as the table %s", name, name)
+		}
+		if lockedFunctions[name] || !e.locked.Load() {
+			return nil
+		}
+		return invalid("the query calls %s: client SQL reads the lake's tables, not its files", name)
 	}
-	return c, nil
+	return nil
+}
+
+// jsonText is the string at key k of the JSON object v, "" when it is none.
+func jsonText(v map[string]any, k string) string {
+	s, _ := v[k].(string)
+	return s
+}
+
+// number is the integer in the JSON number x, 0 when it is none.
+func number(x any) int64 {
+	n, _ := x.(json.Number)
+	i, _ := n.Int64()
+	return i
 }
 
 // body is the client's SQL without its leading space and trailing semicolons.
@@ -355,6 +483,8 @@ func (c clientSQL) body() string { return c.sent[c.lead : c.lead+c.n] }
 type clientSQL struct {
 	sent    string
 	lead, n int
+	// reads are the views it reads, which limited puts the shadow of in their place.
+	reads []string
 }
 
 // QueryError is DuckDB's error for SQL a client sent: its kind ("parser", "binder",
@@ -411,17 +541,22 @@ func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
 	return rows, timeout, nil
 }
 
-// limited is the read-only sql cut to its first rows rows, with email addresses hidden
-// (masked), and at, where the body of sql
+// limited is the read-only sql over the shadow of the lake (shadow) cut to its first rows
+// rows, with email addresses hidden (masked), and at, where the body of sql
 // starts in it. Select, SelectArrow and every SQL a client sends go through it.
 func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, clientSQL, int, error) {
 	c, err := e.readOnly(ctx, sql)
 	if err != nil {
 		return "", c, 0, err
 	}
-	// The newline ends a trailing line comment of sql.
+	// The newline ends a trailing line comment of sql. shadow puts the shadow of each
+	// view sql reads in its place (atlas/adr/0028).
 	from := fmt.Sprintf("FROM (\n%s\n)", c.body())
-	describe := "DESCRIBE SELECT * "
+	shadow, err := e.shadow(ctx, c.reads)
+	if err != nil {
+		return "", c, 0, err
+	}
+	describe := "DESCRIBE " + shadow + "SELECT * "
 	// DESCRIBE binds every table sql reads, so a run view it may not read fails here.
 	pctx, gate := probe(ctx)
 	cols, err := e.SQL(pctx, describe+from)
@@ -440,7 +575,7 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, cli
 	if len(sel) == 0 {
 		sel = []string{"*"}
 	}
-	head := fmt.Sprintf("SELECT %s ", strings.Join(sel, ", "))
+	head := fmt.Sprintf("%sSELECT %s ", shadow, strings.Join(sel, ", "))
 	return fmt.Sprintf("%s%s LIMIT %d", head, from, rows), c, len(head + "FROM (\n"), nil
 }
 
@@ -450,12 +585,18 @@ const HiddenEmail = "[email hidden]"
 // emailPattern is an email address, the RE2 form of the UI's mask. emailRE is it as a
 // SQL string literal for client SQL; HideEmails applies it in Go. Neither part holds a
 // '/', and the local part holds something other than '*', so the redacted userinfo of a
-// URL ("https://***@example.com/r.git") keeps its host and path.
-const emailPattern = `[^\s<>()"',;:@/]*[^\s<>()"',;:@/*][^\s<>()"',;:@/]*@[^\s<>()"',;:@/]+\.[A-Za-z]{2,}`
+// URL ("https://***@example.com/r.git") keeps its host and path. emailDomain is its
+// part from the '@': text it does not match holds no address, and RE2 finds it fast,
+// from the '@'.
+const (
+	emailDomain  = `@[^\s<>()"',;:@/]+\.[A-Za-z]{2,}`
+	emailPattern = `[^\s<>()"',;:@/]*[^\s<>()"',;:@/*][^\s<>()"',;:@/]*` + emailDomain
+)
 
 var (
-	emailRE = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"
-	emailGo = regexp.MustCompile(emailPattern)
+	emailRE       = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"
+	emailDomainRE = "'" + strings.ReplaceAll(emailDomain, "'", "''") + "'"
+	emailGo       = regexp.MustCompile(emailPattern)
 )
 
 // HideEmails is s with every email address replaced by HiddenEmail, as client SQL gets
@@ -469,10 +610,15 @@ func HideEmails(s string) string {
 
 // HideEmailsSQL is the SQL of text expression col with every email address replaced by
 // HiddenEmail: HideEmails in SQL, for client SQL and for every built-in and agent tool
-// that answers text.
-func HideEmailsSQL(col string) string {
-	return "regexp_replace(" + col + ", " + emailRE + ", '" + HiddenEmail + "', 'g')"
-}
+// that answers text. It calls the engine's macro hide_emails (hideEmailsMacro).
+func HideEmailsSQL(col string) string { return "hide_emails(" + col + ")" }
+
+// hideEmailsMacro makes hide_emails(s), HideEmails in SQL. Its slow regular expression
+// runs only on text that holds an '@' with a domain after it (emailDomain, which RE2
+// finds fast from the '@'): most file contents, paths and names hold no '@', and a
+// decorator or an npm scope holds no domain.
+var hideEmailsMacro = fmt.Sprintf("CREATE MACRO hide_emails(s) AS CASE WHEN regexp_matches(s, %s) THEN regexp_replace(s, %s, '%s', 'g') ELSE s END",
+	emailDomainRE, emailRE, HiddenEmail)
 
 // plainType holds the DuckDB types that cannot hold an email address.
 var plainType = regexp.MustCompile(`^(BOOLEAN|U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL\(.*\)|DATE|` +
@@ -491,8 +637,9 @@ func masked(c, typ string) string {
 	case typ == "VARCHAR[]":
 		return fmt.Sprintf("list_transform(%s, lambda x: %s) AS %s", c, HideEmailsSQL("x"), c)
 	case typ == "BLOB":
-		// hex pairs keep the bytes apart: 40 is '@' only at an even offset.
-		return fmt.Sprintf("CASE WHEN regexp_matches(hex(%s), '^(..)*?40') THEN NULL ELSE %s END AS %s", c, c, c)
+		// A blob as text keeps each printable byte and writes the others \xNN, so it
+		// holds '@' when the blob holds the byte 0x40.
+		return fmt.Sprintf("CASE WHEN contains(CAST(%s AS VARCHAR), '@') THEN NULL ELSE %s END AS %s", c, c, c)
 	}
 	return fmt.Sprintf("CASE WHEN regexp_matches(CAST(%s AS VARCHAR), %s) THEN NULL ELSE %s END AS %s", c, emailRE, c, c)
 }
