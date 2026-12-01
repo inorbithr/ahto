@@ -79,11 +79,11 @@ func OpenLakes(ctx context.Context, ls []*lake.Lake) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, ls[0], views, "")
+	e, err := openViews(ctx, views, ls[0].Settings().Limits.QueryMemory, "")
 	if err != nil {
 		return nil, err
 	}
-	e.m, e.dir, e.others, e.owner = parts[0].m, parts[0].dir, parts[1:], owner
+	e.m, e.dir, e.others, e.owner, e.l = parts[0].m, parts[0].dir, parts[1:], owner, ls[0]
 	e.m.Repos = repos
 	e.derived = true
 	for _, p := range parts {
@@ -247,9 +247,13 @@ func (e *Engine) Derived() []string {
 	return slices.Compact(names)
 }
 
-// dirs are the directories of the engine's lakes, absolute.
+// dirs are the directories of the engine's lakes, absolute. An engine with no lake
+// (OpenRuns) has none, so LockDown lets it read no file: "/" would allow every one.
 func (e *Engine) dirs() []string {
-	out := []string{e.dir}
+	var out []string
+	if e.dir != "" {
+		out = append(out, e.dir)
+	}
 	for _, p := range e.others {
 		out = append(out, p.dir)
 	}
