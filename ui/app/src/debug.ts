@@ -278,6 +278,50 @@ export function probeOrder(ps: Probe[]): Probe[] {
 export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
   r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);
 
+/** The address of one probe's page, on one of its hits (1 is the first hit). */
+export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${encodeURIComponent(id)}${hit ? `?hit=${hit}` : ""}`;
+
+/** What the Go probe SDK writes in place of a value (capture.go `redacted` and `cutMark`). */
+export const PROBE_MASKED = "[redacted]";
+export const PROBE_CUT = "[cut]";
+
+/** A captured value as a tree: the gateway writes a list or a map as JSON (src/debug/otlp.go `jsonValue`) and
+ *  a scalar as text, so a value that parses as a JSON array or object is a tree and anything else is a leaf. */
+export function valueTree(v: string): unknown {
+  const t = v.trimStart();
+  if (t[0] !== "[" && t[0] !== "{") return v;
+  if (t === PROBE_MASKED || t === PROBE_CUT) return v;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return v;
+  }
+}
+
+/** How many of a hit's values, at any depth, the SDK masked as secret or cut for the byte budget. */
+export function hitMarks(vars: [string, string][]): { masked: number; cut: number } {
+  const n = { masked: 0, cut: 0 };
+  const walk = (x: unknown) => {
+    if (x === PROBE_MASKED) n.masked++;
+    else if (x === PROBE_CUT) n.cut++;
+    else if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") Object.values(x).forEach(walk);
+  };
+  for (const [, v] of vars) walk(valueTree(v));
+  return n;
+}
+
+/** A value on one line, as the snapshot page writes it beside the code: a list or a map by its size. */
+export function valueShort(v: string, max = 48): string {
+  const x = valueTree(v);
+  if (Array.isArray(x)) return `[${x.length} ${x.length === 1 ? "item" : "items"}]`;
+  if (x && typeof x === "object") {
+    const k = Object.keys(x).length;
+    return `{${k} ${k === 1 ? "field" : "fields"}}`;
+  }
+  return v.length > max ? `${v.slice(0, max - 1)}…` : v;
+}
+
 /** Why a new probe cannot be asked for yet, or "" when it can: a logpoint needs a message, and a message has a
  *  byte limit. */
 export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | "version" | "line">): string {
