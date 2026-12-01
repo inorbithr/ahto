@@ -211,6 +211,11 @@ through its tool, so it is listed only while `protocol.mcp` lists that tool. A f
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
 says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
 `max_bytes` or says `_truncated`, and the input schema and description say the fields.
+`function_call` and `function_test` answer their rows as `source_run_query` does, `columns`
+and then `rows` as lists of values, where REST and gRPC keep the column layout of `Batch`;
+an integer is a JSON number up to 2^53 and a string beyond, and a null is null. Their
+`run` keeps the id, and the status when it failed; `function_get_run` gives the whole run.
+A cut answer drops whole rows and says how many in `_truncated`.
 
 The server's `instructions` say which tool to call when: `source_list_repositories` first, since
 the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
