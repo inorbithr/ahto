@@ -1103,6 +1103,21 @@ ready pull request, then deploy.
   `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
 - **Not done here.** The demo server was not redeployed for the tag: it already serves
   main's builds, and the site's hourly release job picks up the new tag on its own.
+- **Highlights (owner ask, 2026-12-01).** v0.1.4 holds 147 commits since v0.1.3 (tagged
+  2026-11-30 13:09 UTC). `release.yml` writes only GitHub's generated list of pull requests
+  (`gh release create --generate-notes`), so a reader cannot tell what is new. A "Highlights"
+  section now sits above that list on the release page. It names five changes and why they
+  matter: the agent sandbox (#140, #151, #246, #114, #112, #113), the run record (#137,
+  #165, #162, #244, #236), more agent providers (#183, #252), the History bench on your own
+  repository (#155, #217, #232) and networks with live sync (#144, #196, #203, #207).
+  - Decided: every release from now on gets three to five highlights, written from its pull
+    requests, before it is reported done.
+  - Found on ahto.dev: five labels still say "on main" for work that is now in v0.1.4
+    (DeepSeek and custom agents, agent microVMs, the Firecracker agent run twice, and the
+    Claude Code card). Sent to the site's owner on 2026-12-01; this session deploys the
+    fix from ahto-site `main`.
+  - Not built: `release.yml` taking a highlights file from the repository, so the notes
+    are written in the pull request that precedes the tag.
 
 ## Not done
 
