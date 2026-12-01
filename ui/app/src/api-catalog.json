@@ -117,6 +117,13 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentSession",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions/{id}",
+    "description": "One MCP session with the tool calls the log still keeps, oldest first. Arguments and\nresults are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys\nmasked; identity tools keep neither. NOT_FOUND for an unknown or dropped session."
+  },
+  {
+    "tag": "debug",
     "name": "GetCrash",
     "method": "GET",
     "path": "/v1/debug/crashes/{id}",
@@ -135,6 +142,13 @@
     "method": "GET",
     "path": "/v1/debug/traces/{trace_id}",
     "description": "Returns one trace: every span with its attributes, events and code, and the logs that\ncarry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);\nNOT_FOUND when the store no longer has it."
+  },
+  {
+    "tag": "debug",
+    "name": "ListAgentSessions",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions",
+    "description": "Lists the MCP sessions this gateway has served since it started, newest call first,\nwithout their calls. The log is kept in memory on a loopback gateway only: a public\ngateway or one that allows remote callers keeps none. MCP clients never see this rpc.\nSSE and stdio sessions are the MCP session; stateless HTTP calls from one client are\ngrouped into a session until 30 minutes pass with no call."
   },
   {
     "tag": "debug",

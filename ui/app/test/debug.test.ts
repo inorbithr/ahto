@@ -7,6 +7,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
+  agentFailure,
+  agentSessionAt,
+  indentJSON,
+  maskedCount,
   attrOf,
   buildsOf,
   commitsSince,
@@ -836,4 +840,24 @@ test("watchProblem checks a watch before it is kept, and parseWatches reads what
   assert.deepEqual(parseWatches("{"), []);
   assert.deepEqual(parseWatches(null), []);
   assert.deepEqual(parseWatches('{"a":1}'), []);
+});
+
+test("agent session log helpers", () => {
+  assert.equal(agentSessionAt("7ca1 x"), "#/debugger/agent/7ca1%20x");
+  assert.equal(agentSessionAt("7ca1", 3), "#/debugger/agent/7ca1?call=3");
+  assert.equal(maskedCount('{"token":"[masked]","a":{"password":"[masked]"},"b":"[masked] text"}'), 2);
+  assert.equal(maskedCount(""), 0);
+  // Every token stays as it was: 1.50 and a 20-digit number are not re-read.
+  assert.equal(indentJSON('{"n":1.50,"big":12345678901234567890,"s":"a, {b}: \\"c\\"","e":{},"l":[ ],"x":[1,{"y":null}]}'),
+    '{\n  "n": 1.50,\n  "big": 12345678901234567890,\n  "s": "a, {b}: \\"c\\"",\n  "e": {},\n  "l": [],\n  "x": [\n    1,\n    {\n      "y": null\n    }\n  ]\n}');
+  assert.equal(indentJSON('{"a":1}', true), '{"a":1}');
+  assert.equal(indentJSON('{"a":'), '{"a":');
+  assert.equal(indentJSON("not json"), "not json");
+  assert.equal(indentJSON(""), "");
+  assert.equal(JSON.stringify(JSON.parse(indentJSON('[{"k":"v w"},2]'))), '[{"k":"v w"},2]');
+  assert.equal(agentFailure("no route matches GET /v1/debug/agent/sessions").title, "This gateway keeps no agent log");
+  assert.equal(agentFailure("the agent session log is kept on a loopback gateway only; this gateway is public").title, "The agent log is off on a public gateway");
+  assert.equal(agentFailure("the agent session log is off while the gateway accepts remote clients (protocol.allow_remote)").title, "The agent log is off while remote clients are allowed");
+  assert.equal(agentFailure('agent session "nope" is not in the log: the gateway restarted or dropped it').title, "This session is no longer in the log");
+  assert.equal(agentFailure("boom").title, "Could not read the agent log");
 });

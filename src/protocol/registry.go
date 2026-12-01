@@ -69,6 +69,9 @@ type Options struct {
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
 	// Nil serves the gateway alone.
 	UI fs.FS
+	// Calls, when set, keeps the MCP tool calls per session for the Debugger
+	// (calllog.go). Nil keeps none; a public or remote gateway passes nil.
+	Calls *CallLog
 }
 
 // Local is one gRPC service that runs in this process, with no port.

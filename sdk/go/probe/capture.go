@@ -87,15 +87,23 @@ type capture struct {
 	redact func(string) bool
 }
 
-// secret says whether name looks like it holds a secret.
+// secret says whether name looks like it holds a secret, or the probe's redact says so.
 func (c *capture) secret(name string) bool {
+	return Secret(name) || c.redact != nil && c.redact(name)
+}
+
+// Secret says whether a field or key name looks like it holds a secret: it contains,
+// in any case, one of password, passwd, pwd, secret, token, apikey, api_key,
+// authorization, bearer, cookie, session, private or credential. A hit masks such
+// values, and the gateway's MCP call log masks them the same way.
+func Secret(name string) bool {
 	n := strings.ToLower(name)
 	for _, w := range secrets {
 		if strings.Contains(n, w) {
 			return true
 		}
 	}
-	return c.redact != nil && c.redact(name)
+	return false
 }
 
 // value is v as an OTLP value.

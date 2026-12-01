@@ -7,7 +7,7 @@ import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
-export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs";
+export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
 export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
   const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
   return `#/debugger${p ? `?${p}` : ""}`;
@@ -18,6 +18,7 @@ export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string>
 export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
 export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
+export const agentSessionAt = (id: string, call?: number) => `#/debugger/agent/${encodeURIComponent(id)}${call ? `?call=${call}` : ""}`;
 
 /** Whether the Debugger is off on this gateway: on a public server, one open to other machines, or one that
  *  refuses its reads. Every page that offers a Debugger action asks this, so none offers what the gateway hides. */
@@ -850,6 +851,81 @@ export const getRun = (id: string, signal?: AbortSignal) => call<{ run: AgentRun
 export const listRunEvents = (id: string, after: number, signal?: AbortSignal, limit = RUN_EVENTS_MAX) =>
   call<{ events: RunEvent[] }>(`${runAt(id)}/events?after_seq=${after}&limit=${limit}`, opt(signal)).then((r) => r.events ?? []);
 
+/** One MCP session the gateway logged: a stdio or SSE session, or a stateless HTTP client's calls until it
+ *  rests for AGENT_LIMITS.restMinutes (src/protocol/calllog.go). */
+export type AgentSession = { id: string; transport: string; client: string; start_time: string | null; last_time: string | null; calls: number; errors: number };
+/** One tools/call of a session. `arguments` and `result` are kept cut, with secret-looking keys masked; an
+ *  identity tool keeps neither. `result_bytes` is the whole answer's size. */
+export type AgentCall = {
+  seq: number;
+  time: string | null;
+  tool: string;
+  duration_ms: string | number;
+  error: string;
+  arguments: string;
+  arguments_cut: boolean;
+  result: string;
+  result_cut: boolean;
+  result_bytes: string | number;
+};
+/** What the log keeps (src/protocol/calllog.go: maxLog*, httpSessionGap). */
+export const AGENT_LIMITS = { sessions: 100, calls: 1000, argumentBytes: 2048, resultBytes: 4096, restMinutes: 30 } as const;
+/** The text a masked value is kept as. */
+export const MASKED = "[masked]";
+
+export const listAgentSessions = (signal?: AbortSignal) =>
+  call<{ sessions: AgentSession[]; enabled: boolean }>("/v1/debug/agent/sessions", opt(signal)).then((r) => ({ sessions: r.sessions ?? [], enabled: !!r.enabled }));
+export const getAgentSession = (id: string, signal?: AbortSignal) =>
+  call<{ session: AgentSession; calls: AgentCall[] }>(`/v1/debug/agent/sessions/${encodeURIComponent(id)}`, opt(signal)).then((r) => ({ session: r.session, calls: r.calls ?? [] }));
+
+/** How many values the log masked in kept text. */
+export const maskedCount = (s: string) => s.split(`"${MASKED}"`).length - 1;
+
+/** Kept JSON laid out two spaces deep, every token as it was (no number is re-read, so none loses digits).
+ *  Text that is cut or is not one JSON value comes back as it was. */
+export function indentJSON(s: string, cut = false): string {
+  if (cut || !s) return s;
+  try {
+    JSON.parse(s);
+  } catch {
+    return s;
+  }
+  let out = "";
+  let depth = 0;
+  let str = false;
+  const nl = () => `\n${"  ".repeat(depth)}`;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (str) {
+      out += c;
+      if (c === "\\") out += s[++i];
+      else if (c === '"') str = false;
+      continue;
+    }
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") continue;
+    if (c === '"') {
+      str = true;
+      out += c;
+    } else if (c === "{" || c === "[") {
+      let j = i + 1;
+      while (" \n\t\r".includes(s[j] ?? "x")) j++;
+      if (s[j] === (c === "{" ? "}" : "]")) {
+        out += c + s[j];
+        i = j;
+      } else {
+        depth++;
+        out += c + nl();
+      }
+    } else if (c === "}" || c === "]") {
+      depth--;
+      out += nl() + c;
+    } else if (c === ",") out += c + nl();
+    else if (c === ":") out += ": ";
+    else out += c;
+  }
+  return out;
+}
+
 /** Whether a run can still change: queued, assigned or running. */
 export const runOpen = (r: Pick<AgentRun, "state">) => r.state === "queued" || r.state === "assigned" || r.state === "running";
 
@@ -1214,6 +1290,19 @@ export function runFailure(error: string): { title: string; text: string; detail
   if (/no grant of yours allows this call/i.test(error))
     return { title: "Runs are for admins", text: "Only an admin of this gateway can read agent runs. Sign in as one.", detail };
   return { title: "Could not read the runs", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+}
+
+/** A failed read of the agent session log, in readFailure's shape. The cases follow src/debug/agent.go. */
+export function agentFailure(error: string): { title: string; text: string; detail: string } {
+  const detail = serverText(error);
+  if (unserved(error)) return { title: "This gateway keeps no agent log", text: "Start it from a build of ahto that logs agent calls.", detail };
+  if (/this gateway is public/i.test(error))
+    return { title: "The agent log is off on a public gateway", text: "It is kept only on a gateway that listens on this machine.", detail };
+  if (/accepts remote clients/i.test(error))
+    return { title: "The agent log is off while remote clients are allowed", text: "Turn off protocol.allow_remote to keep it.", detail };
+  if (/is not in the log|keeps no agent sessions/i.test(error))
+    return { title: "This session is no longer in the log", text: "The log is kept in memory: a restart, or newer sessions past the limit, drop it.", detail };
+  return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
 
 /** The lines to show around a crashing line: `around` before and after, from line 1. */
