@@ -71,7 +71,7 @@ AHTO_AGENTS_CLAUDE_API_KEY. A run costs money: it prints the number of runs and
 a rough price first, and asks, unless --yes.`,
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "repo", Usage: "a URL, a local repository, or a repository of the lake by name or id", Required: true},
-			&ucli.StringFlag{Name: "families", Value: strings.Join(bench.Families, ","), Usage: "the families of questions, comma separated"},
+			&ucli.StringFlag{Name: "families", Value: strings.Join(bench.PickedFamilies, ","), Usage: "the families of questions, comma separated"},
 			&ucli.IntFlag{Name: "questions", Value: 3, Usage: "questions per family"},
 			&ucli.IntFlag{Name: "seeds", Value: 1, Usage: "runs of each question on each arm"},
 			&ucli.StringFlag{Name: "arms", Value: bench.FilesGit + "," + bench.AhtoOnly, Usage: "the arms, comma separated: " + strings.Join(bench.Arms, ", ")},
@@ -104,8 +104,8 @@ func parseBenchFlags(cmd *ucli.Command) (benchFlags, error) {
 		return f, errors.New("--families: no family given")
 	}
 	for _, fam := range f.families {
-		if !slices.Contains(bench.Families, fam) {
-			return f, fmt.Errorf("--families: unknown family %q; the families are %s", fam, strings.Join(bench.Families, ", "))
+		if !slices.Contains(bench.PickedFamilies, fam) {
+			return f, fmt.Errorf("--families: unknown family %q; the families are %s", fam, strings.Join(bench.PickedFamilies, ", "))
 		}
 	}
 	if f.questions < 1 {
