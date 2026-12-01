@@ -8,7 +8,7 @@
 // refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Lock, Search, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Lock, Search, ShieldCheck, X } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
@@ -104,7 +104,15 @@ import {
   runPageAt,
   traceAt,
   LIVE_EVERY,
+  parseWatches,
+  watchesKey,
+  watchProblem,
+  watchValue,
+  WATCH_MAX,
+  WATCHES_MAX,
+  type WatchResult,
 } from "../debug.ts";
+import { localStore, writeSafe } from "../local.ts";
 import { hunkNear, type Row } from "../diff.ts";
 import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
@@ -1468,6 +1476,7 @@ function ProbeBody({ p, now }: { p: Probe; now: number }) {
   const n = Number.isInteger(asked) && asked >= 1 && asked <= hits.length ? asked : hits.length;
   const hit = n ? hits[n - 1] : undefined;
   const vars = hit ? probeVars(hit) : [];
+  const [watches, saveWatches] = useWatches(p.id);
   const [label, tone] = probeStateText(p.state);
   const go = (k: number) => set({ hit: String(k) });
   const snapshot = p.kind !== "logpoint";
@@ -1555,18 +1564,18 @@ function ProbeBody({ p, now }: { p: Probe; now: number }) {
                 : "The line did not run while the probe was on."}
           </Note>
         ) : (
-          <HitTable hits={hits} n={n} snapshot={snapshot} now={now} go={go} />
+          <HitTable hits={hits} n={n} snapshot={snapshot} watches={watches} now={now} go={go} />
         )}
       </section>
       {hit ? (
         <section className={cn(CARD, "overflow-hidden xl:hidden")}>
-          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} now={now} />
+          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} watches={watches} saveWatches={saveWatches} now={now} />
         </section>
       ) : null}
       {hit ? (
         <RightPanel>
           <InspectorHead sentence title={`Hit ${n} · ${snapshot ? "values" : "log line"}`} />
-          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} now={now} />
+          <HitDetail p={p} hit={hit} n={n} vars={vars} snapshot={snapshot} watches={watches} saveWatches={saveWatches} now={now} />
         </RightPanel>
       ) : null}
     </>
@@ -1630,13 +1639,15 @@ function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | un
   );
 }
 
-/** Every hit, oldest first, with the first values (a snapshot) or the log line (a logpoint); a row picks it. */
-function HitTable({ hits, n, snapshot, now, go }: { hits: LogRecord[]; n: number; snapshot: boolean; now: number; go: (n: number) => void }) {
+/** Every hit, oldest first, with the first values and the first watches (a snapshot) or the log line (a logpoint);
+ *  a row picks it. A watch's column shows it across the hits. */
+function HitTable({ hits, n, snapshot, watches, now, go }: { hits: LogRecord[]; n: number; snapshot: boolean; watches: string[]; now: number; go: (n: number) => void }) {
   const cols = useMemo(() => {
     const seen: string[] = [];
     for (const h of hits) for (const [k] of probeVars(h)) if (!seen.includes(k)) seen.push(k);
     return seen.slice(0, 3);
   }, [hits]);
+  const shown = snapshot ? watches.slice(0, 3) : [];
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-[12.5px]">
@@ -1646,6 +1657,11 @@ function HitTable({ hits, n, snapshot, now, go }: { hits: LogRecord[]; n: number
             <th>Time</th>
             <th>Trace</th>
             {snapshot ? cols.map((k) => <th key={k} className="normal-case tracking-normal">{k}</th>) : <th>Log line</th>}
+            {shown.map((e) => (
+              <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
+                {e}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -1675,6 +1691,14 @@ function HitTable({ hits, n, snapshot, now, go }: { hits: LogRecord[]; n: number
                 ) : (
                   <td className="font-mono break-words whitespace-pre-wrap">{h.body}</td>
                 )}
+                {shown.map((e) => {
+                  const r = watchValue(e, [...vars]);
+                  return (
+                    <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={r.text}>
+                      <WatchAnswer r={r} />
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}
@@ -1684,8 +1708,151 @@ function HitTable({ hits, n, snapshot, now, go }: { hits: LogRecord[]; n: number
   );
 }
 
-/** The picked hit: its values as a tree (a snapshot) or its log line (a logpoint), then the request it ran in. */
-function HitDetail({ p, hit, n, vars, snapshot, now }: { p: Probe; hit: LogRecord; n: number; vars: [string, string][]; snapshot: boolean; now: number }) {
+/** The watches kept for one probe in this browser (`watchesKey`). Without storage they hold for this page only. */
+function readWatches(probe: string): string[] {
+  try {
+    return parseWatches(localStore()?.getItem(watchesKey(probe)) ?? null);
+  } catch {
+    return [];
+  }
+}
+
+function useWatches(probe: string): [string[], (next: string[]) => void] {
+  const [s, set] = useState(() => ({ probe, list: readWatches(probe) }));
+  const list = s.probe === probe ? s.list : readWatches(probe);
+  const save = (next: string[]) => {
+    set({ probe, list: next });
+    const st = localStore();
+    if (st) writeSafe(st, watchesKey(probe), JSON.stringify(next));
+  };
+  return [list, save];
+}
+
+/** A watch's answer, short: the value, or why there is none. */
+function WatchAnswer({ r }: { r: WatchResult }) {
+  if (r.kind === "value") return <span className="break-all whitespace-pre-wrap">{r.text}</span>;
+  if (r.kind === "masked")
+    return (
+      <span className="text-muted-foreground inline-flex items-center gap-1 italic">
+        <Lock className="size-3" aria-hidden /> masked
+      </span>
+    );
+  return <span className="text-muted-foreground italic">{r.kind === "cut" ? "cut" : r.kind === "unset" ? "not kept" : "can't work out"}</span>;
+}
+
+/** The canvas's Watches: expressions worked out from this hit's kept values (`watchValue`), kept per probe. */
+function Watches({ vars, watches, save }: { vars: [string, string][]; watches: string[]; save: (next: string[]) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft?.trim() ?? "";
+  const problem = !text ? "" : watches.includes(text) ? "That watch is already on the list." : watchProblem(text);
+  const full = watches.length >= WATCHES_MAX;
+  const add = () => {
+    if (!text || problem || full) return;
+    save([...watches, text]);
+    setDraft(null);
+  };
+  return (
+    <Sec
+      title="Watches"
+      aside={
+        draft === null && !full ? (
+          <button type="button" onClick={() => setDraft("")} className={cn(BTN, COPY_SMALL)}>
+            Add
+          </button>
+        ) : null
+      }
+    >
+      {watches.length ? (
+        <ul className="font-mono text-[12px] leading-[1.7]">
+          {watches.map((e) => {
+            const r = watchValue(e, vars);
+            return (
+              <li key={e} className="group flex items-start gap-1.5">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[var(--tone-blue)] break-all">{e}</span>
+                  <span className="text-muted-foreground"> → </span>
+                  <WatchAnswer r={r} />
+                  {r.kind !== "value" && r.kind !== "masked" ? <p className="text-muted-foreground font-sans text-[11.5px] leading-[1.45]">{r.text}</p> : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => save(watches.filter((x) => x !== e))}
+                  aria-label={`Remove the watch ${e}`}
+                  title="Remove"
+                  className="text-muted-foreground hover:text-foreground hover:bg-accent mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded"
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : draft === null ? (
+        <p className="text-muted-foreground text-[12.5px]">
+          No watches yet. A watch is an expression on the kept values, like <span className="text-foreground font-mono">{vars[0] ? `len(${vars[0][0]})` : "len(items)"}</span> or{" "}
+          <span className="text-foreground font-mono">total.Cents &lt; 0</span>.
+        </p>
+      ) : null}
+      {draft !== null ? (
+        <form
+          className="mt-2 flex flex-col gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <input
+            autoFocus
+            value={draft}
+            maxLength={WATCH_MAX}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="total.Cents < 0"
+            aria-label="Watch expression"
+            aria-invalid={!!problem}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setDraft(null);
+            }}
+            className={cn(FIELD_LG, "h-8 font-mono text-[12px]")}
+          />
+          {problem ? <p className="text-destructive text-[11.5px]">{problem}</p> : null}
+          <div className="flex items-center gap-2">
+            <button type="submit" disabled={!text || !!problem} className={cn(BTN_PRI, "h-7! px-2.5! text-[12px]!")}>
+              Add watch
+            </button>
+            <button type="button" onClick={() => setDraft(null)} className={TOOL}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+      <p className="text-muted-foreground mt-2 text-[11.5px]">Worked out from the kept values. Nothing runs in the service.</p>
+    </Sec>
+  );
+}
+
+/** The picked hit: its values as a tree (a snapshot) or its log line (a logpoint), its watches (a snapshot), then
+ *  the request it ran in. */
+function HitDetail({
+  p,
+  hit,
+  n,
+  vars,
+  snapshot,
+  watches,
+  saveWatches,
+  now,
+}: {
+  p: Probe;
+  hit: LogRecord;
+  n: number;
+  vars: [string, string][];
+  snapshot: boolean;
+  watches: string[];
+  saveWatches: (next: string[]) => void;
+  now: number;
+}) {
   const all = JSON.stringify(Object.fromEntries(vars.map(([k, v]) => [k, valueTree(v)])), null, 2);
   return (
     <>
@@ -1706,6 +1873,7 @@ function HitDetail({ p, hit, n, vars, snapshot, now }: { p: Probe; hit: LogRecor
           <p className="font-mono text-[12px] break-words whitespace-pre-wrap">{hit.body}</p>
         </Sec>
       )}
+      {snapshot ? <Watches vars={vars} watches={watches} save={saveWatches} /> : null}
       <Sec title="Request">
         {hit.trace_id ? (
           <Facts
