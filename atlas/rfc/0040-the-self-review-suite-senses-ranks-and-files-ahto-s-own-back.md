@@ -1,0 +1,121 @@
+---
+kind: rfc
+number: 40
+title: The self-review suite senses, ranks and files ahto's own backlog
+status: draft
+date: 2026-12-01
+public: false
+summary: "A read-only self-review runs four sensing passes over a target repository through ahto's existing built-ins and lake (hotspots, duplicate code, weak tests, security/perf), normalizes and weights them into one ranked list keyed by signal+file+symbol, and upserts the top items as evidenced tasks in the PRD 0004 task tree — so re-runs update in place and a landed fix drops its item when the signal clears. No new analysis engine, no new MCP surface, no code changes made by the engine."
+---
+
+## Problem
+
+PRD 0010 asks for one standing, ranked, evidenced answer to "what should ahto improve next,"
+built from signals ahto already produces, filed as trackable work, and re-measured after a fix.
+This RFC specifies the engine (sensing + ranking + filing) only. The build arm is out of scope.
+
+## Design
+
+### Shape: built-in sensing, orchestrated by one command
+
+The four passes read the lake and the security service, which the **Go built-ins** already reach
+(`hot_files`, `impact`, `explain_symbol`, the DuckDB engine, `security_list_findings`). A WASM
+guest function sees only `read_blob`/`query`/`log_line`, so it could compute the SQL signals but
+not the security pass. Decision: implement sensing as **built-in Go**, in a new `src/selfreview`
+package, composed from the existing built-ins rather than re-deriving them (ADR to follow). The
+suite is exercised two ways, both the same code path:
+
+- `ahto self-review [--repo <id>] [--write-tasks] [--top N]` — prints the ranked list; with
+  `--write-tasks` it files/updates tasks. Default repo is ahto's own.
+- a scheduled run (nightly) calls the identical path with `--write-tasks`.
+
+No new MCP tool: the backlog is read back through the existing `task_*` tools.
+
+### The four sensing passes
+
+Each pass returns `[]Finding{ Signal, File, Line, Symbol, Score float64 (raw), Evidence []Row,
+Query string }`. Every Finding carries the exact built-in call (name + args) that produced it — an
+item without evidence rows is dropped, the same discipline as the compare-evidence rule. The
+passes **compose ahto's existing built-ins** (`src/source/builtins.go`, `agenttools.go`); none
+re-derives a signal the lake already answers (owner's unify rule).
+
+1. **Hotspots (churn × complexity).** Compose `hot_files` (columns `path, commits, authors,
+   lines, last_time`; the churn axis) with `largest_functions` (`path, name, lines`; the
+   complexity axis), joined per file. `raw = z(commits) * z(max_function_lines)` so a file that
+   is both busy and intricate sorts first. Neither built-in is reimplemented; the pass runs both
+   and multiplies the normalized columns.
+2. **Duplicate / parallel code.** Compose `duplicate_functions` (columns `body_hash, copies,
+   lines, places`; exact body-hash collisions, already `ORDER BY copies*lines DESC`) as the
+   primary signal, and confirm/centre each cluster with `similar_code`/`impact` on its first
+   place. `raw = copies * lines` scaled by the cluster's centrality. Exact-signal only in this
+   cut — near-duplicate is a noted later pass — so it never cries wolf.
+3. **Weak / missing tests.** Take `exported_api` (columns `path, kind, name, container, line,
+   documented`; every exported symbol) and, for each, read `explain_symbol`'s "tests that reach
+   it" section: a symbol with an empty tests section is untested. `raw = z(impact)` (callers /
+   dependents) so the untested code the most things rely on sorts first. Composes two agent
+   tools, writes no new coverage SQL.
+4. **Security + perf regressions.** `security_list_findings` + `security_get_posture` mapped to
+   findings with their own severity as `raw`; `todo_comments` and `parse_errors` fold in as
+   low-weight hygiene signals. Perf: if a bench-regression table is present in the lake it is read
+   the same way; if not, the pass yields only the security/hygiene findings and says so (honest
+   about the thin signal rather than inventing one).
+
+### Ranking
+
+Per signal, min-max normalize `raw` to `0..1`, multiply by a per-signal weight (configurable;
+defaults sum to 1: hotspots 0.3, tests 0.3, security/perf 0.25, duplicate 0.15). **Dedupe and
+stack by `file:line`**: a line that is both a hotspot and untested gets both contributions, so
+compounding problems rise. Output is one ordered `[]Ranked` with the component scores shown, so a
+human can see *why* an item is where it is.
+
+### Filing into the PRD 0004 task tree
+
+A stable **key** per finding = `selfreview:<signal>:<file>:<symbol>`. On a `--write-tasks` run:
+
+- ensure a `self-review` project/epic exists (created once);
+- for each top-N ranked item, **upsert** a task under it keyed by the stable key — create if
+  absent, else update score/evidence/body in place (no duplicate on re-run); evidence rows and the
+  query string attach as the task's evidence;
+- **reconcile**: any open `self-review:*` task whose key did not reappear in this run has had its
+  signal clear — mark it done with evidence "signal cleared on <date>, was <old score>". This is
+  the close-the-loop mechanism: a landed fix that removes the signal retires its own task.
+
+Tasks are filed `ready` with no dependency, so `task_list_next` surfaces the top of the backlog
+with zero new code on the read side.
+
+### Why this is safe
+
+- **Read-only.** The engine calls only read tools plus task writes; it never edits source or opens
+  a PR. The only writes are into the task tree, which already refuses a bad write (PRD 0004).
+- **No new attack surface.** It adds a command and a package, not a network surface; it runs as the
+  operator, over the operator's own lake.
+- **No parallel store, no parallel analyzer.** Backlog = the task tree; signals = existing
+  built-ins. Extending a signal means adding one pass, not forking a monolith.
+
+## Alternatives considered
+
+- **WASM guest function for the whole suite** — maximal dogfood, but can't reach `security_*`;
+  rejected for the full suite, kept open for the three SQL passes later if we want them sandboxed.
+- **A fresh findings store** — rejected; duplicates PRD 0004 and splits "what to do" across two
+  places, against the owner's unify rule.
+- **Let the engine open PRs now** — that is the build arm; deferred to its own PRD so the sensing
+  engine can land and be trusted read-only first.
+
+## Rollout
+
+1. `src/selfreview` with the four passes + ranking + a `--write-tasks`-less dry run; unit tests on
+   ranking and on each pass's query against a tiny fixture lake (fail-before/pass-after).
+2. Task filing + reconcile against the task store; test the upsert-no-duplicate and
+   signal-cleared-closes-task paths.
+3. `ahto self-review` command; verify against the running gateway over ahto's own lake (owner
+   spot-checks the top five). Then wire the nightly schedule.
+
+## Status log
+
+- 2026-12-01: drafted from PRD 0010 after owner intake (engine first; four signals).
+- 2026-12-01: refined the four passes to compose the existing built-ins (`hot_files` x
+  `largest_functions`; `duplicate_functions`/`similar_code`; `exported_api` + `explain_symbol`
+  tests section; `security_list_findings` + `todo_comments`/`parse_errors`) after reading
+  `src/source/builtins.go` and `agenttools.go` — the signals already exist, so the engine is a
+  thin composing orchestrator, not a new analyzer (ADR 0036). Study 0044 to follow once the
+  engine runs over ahto's own lake.
