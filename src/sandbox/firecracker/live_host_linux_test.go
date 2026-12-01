@@ -73,7 +73,9 @@ func TestLiveHost(t *testing.T) {
 	t.Cleanup(func() {
 		if !served {
 			h.requestStop()
-			<-done
+			if err := <-done; err != nil {
+				t.Errorf("the host stopped with: %v", err)
+			}
 		}
 	})
 

@@ -151,7 +151,10 @@ func startTestHost(t *testing.T, uid int, idle time.Duration) *testHost {
 	t.Cleanup(func() {
 		th.h.requestStop()
 		select {
-		case <-th.done:
+		case err := <-th.done:
+			if err != nil {
+				t.Errorf("the host stopped with: %v", err)
+			}
 		case <-time.After(10 * time.Second):
 			t.Error("the host did not stop")
 		}
@@ -222,8 +225,8 @@ func TestHostRefusesAnotherUser(t *testing.T) {
 		t.Fatalf("made %d sandboxes for another user", made)
 	}
 	select {
-	case <-th.done:
-		t.Fatal("another user stopped the host")
+	case err := <-th.done:
+		t.Fatalf("another user stopped the host: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	if !strings.Contains(th.log.String(), "refused a connection from another user") {
@@ -370,8 +373,8 @@ func TestHostExitsWhenIdle(t *testing.T) {
 		t.Fatalf("create: %v %+v", err, rep)
 	}
 	select {
-	case <-th.done:
-		t.Fatal("the host stopped with a sandbox alive")
+	case err := <-th.done:
+		t.Fatalf("the host stopped with a sandbox alive: %v", err)
 	case <-time.After(500 * time.Millisecond):
 	}
 	_ = lease.Close()
