@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# public-safety.sh checks the live public demo and ahto.dev for what must never be public.
+# It fetches each site's page, the scripts and styles it links, the sitemap's pages,
+# robots.txt, the llms files and the demo's repositories API, read-only, and runs
+# `ahto security scan --public` over them: secscan's secret rules, home paths, IPv4
+# addresses, email addresses and private markers, plus the private patterns below.
+#
+# Each finding is a line:
+#   HIT <check>: <file>:<line> <masked excerpt>                        a problem; the run fails
+#   ok? <check>: <file>:<line> <masked excerpt> (dismissed: <reason>)  a likely false positive
+#
+# The private patterns (the owner-name check, the private repositories, the demo server's
+# address) are never in this repository. They are "label<TAB>regular expression" lines in
+# $AHTO_PUBLIC_SAFETY_PATTERNS, or else ${XDG_CONFIG_HOME:-~/.config}/ahto/public-safety.patterns;
+# a match prints its label only.
+#
+# Usage: scripts/public-safety.sh [site...]   (default: https://demo.ahto.dev https://ahto.dev)
+# AHTO names the ahto binary (default: ahto on PATH). Exit 0 clean, 1 on a HIT, 2 when it
+# cannot check.
+set -euo pipefail
+
+AHTO=${AHTO:-ahto}
+PATTERNS=${AHTO_PUBLIC_SAFETY_PATTERNS:-${XDG_CONFIG_HOME:-$HOME/.config}/ahto/public-safety.patterns}
+if [[ ! -r $PATTERNS ]]; then
+	echo "public-safety: no private patterns at $PATTERNS; write label<TAB>regex lines there or set AHTO_PUBLIC_SAFETY_PATTERNS" >&2
+	exit 2
+fi
+if ! "$AHTO" security scan --help >/dev/null 2>&1; then
+	echo "public-safety: $AHTO has no 'security scan'; build a newer ahto or set AHTO" >&2
+	exit 2
+fi
+(($#)) || set -- https://demo.ahto.dev https://ahto.dev
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# fetch <site> <dir>: the files a visitor or a crawler reads.
+fetch() {
+	local site=$1 dir=$2 i=0 u a
+	mkdir -p "$dir"
+	get() { curl -fs --max-time 20 -o "$dir/$2" "$site$1" || rm -f "$dir/$2"; } # a site may lack any but the page
+	get / index.html
+	get /sitemap.xml sitemap.xml
+	get /robots.txt robots.txt
+	get /llms.txt llms.txt
+	get /llms-full.txt llms-full.txt
+	get /api/v1/source/repositories repos.json
+	[[ -s $dir/index.html ]] || { echo "public-safety: $site: no page" >&2; return 1; }
+	while read -r u; do
+		i=$((i + 1))
+		curl -fsS --max-time 20 -o "$dir/page-$i.html" "$u" || rm -f "$dir/page-$i.html"
+	done < <(grep -o '<loc>[^<]*</loc>' "$dir/sitemap.xml" 2>/dev/null | sed 's/<[^>]*>//g')
+	while read -r a; do
+		curl -fsS --max-time 20 -o "$dir/$(basename "$a")" "$site$a" || true
+	done < <(grep -oE '/assets/[^"]+\.(js|css)' "$dir/index.html" | sort -u)
+	echo "== $site: $(find "$dir" -type f | wc -l | tr -d ' ') files ($i sitemap pages)"
+}
+
+status=0
+for site in "$@"; do
+	dir=$work/${site#*://}
+	fetch "$site" "$dir" || { status=2; continue; }
+	set +e
+	(cd "$dir" && "$AHTO" --log-level error security scan --public --patterns "$PATTERNS" .)
+	code=$?
+	set -e
+	case $code in
+	0) ;;
+	1) ((status == 2)) || status=1 ;;
+	*) status=2 ;;
+	esac
+done
+exit $status

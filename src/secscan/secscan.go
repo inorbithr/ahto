@@ -7,6 +7,7 @@ package secscan
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"path"
 	"regexp"
@@ -66,6 +67,10 @@ type secretRule struct {
 	// pair is the second half a hit needs near it (group 1 of the expression); the
 	// fingerprint covers both, and the generic rule counts neither again.
 	pair *regexp.Regexp
+	// prefix is how a secret of the rule starts, case and all. Candidates lists a prefix
+	// that re did not match, such as the "sk-ant-…" of a form's placeholder, so a check of
+	// published pages shows it with the reason it is not a secret. Nil for the generic rule.
+	prefix *regexp.Regexp
 }
 
 // awsSecretKey is an AWS secret access key: exactly 40 base64 characters.
@@ -110,29 +115,29 @@ var secretRules = []secretRule{
 	// fixtures and SDK samples by the thousand, so a hit needs its secret access key (40
 	// base64 characters) within awsPairLines lines of it.
 	{id: "aws-access-key", title: "AWS access key with its secret key", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"a3t", "akia", "asia", "abia", "acca"}, entropy: 3, pair: awsSecretKey,
+		keywords: []string{"a3t", "akia", "asia", "abia", "acca"}, entropy: 3, pair: awsSecretKey, prefix: regexp.MustCompile(`\bAKIA`),
 		re: regexp.MustCompile(`\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`)},
 	// gitleaks github-pat, github-oauth, github-app-token and github-fine-grained-pat.
 	{id: "github-pat", title: "GitHub personal access token", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"ghp_"}, entropy: 3, re: regexp.MustCompile(`ghp_[0-9a-zA-Z]{36}`)},
+		keywords: []string{"ghp_"}, entropy: 3, prefix: regexp.MustCompile(`\bghp_`), re: regexp.MustCompile(`ghp_[0-9a-zA-Z]{36}`)},
 	{id: "github-oauth", title: "GitHub OAuth access token", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"gho_"}, entropy: 3, re: regexp.MustCompile(`gho_[0-9a-zA-Z]{36}`)},
+		keywords: []string{"gho_"}, entropy: 3, prefix: regexp.MustCompile(`\bgho_`), re: regexp.MustCompile(`gho_[0-9a-zA-Z]{36}`)},
 	{id: "github-app-token", title: "GitHub App token", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"ghu_", "ghs_"}, entropy: 3, re: regexp.MustCompile(`(?:ghu|ghs)_[0-9a-zA-Z]{36}`)},
+		keywords: []string{"ghu_", "ghs_"}, entropy: 3, prefix: regexp.MustCompile(`\bgh[us]_`), re: regexp.MustCompile(`(?:ghu|ghs)_[0-9a-zA-Z]{36}`)},
 	{id: "github-fine-grained-pat", title: "GitHub fine-grained personal access token", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"github_pat_"}, entropy: 3, re: regexp.MustCompile(`github_pat_\w{82}`)},
+		keywords: []string{"github_pat_"}, entropy: 3, prefix: regexp.MustCompile(`\bgithub_pat_`), re: regexp.MustCompile(`github_pat_\w{82}`)},
 	// gitleaks private-key: the header, at least 64 bytes of body, and the footer, so a
 	// header quoted in code or docs is not a key.
 	{id: "private-key", title: "Private key", cwe: cweHardCodedKey, severity: "critical",
-		keywords: []string{"-----begin"},
-		re:       regexp.MustCompile(`(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----`)},
+		keywords: []string{"-----begin"}, prefix: regexp.MustCompile(`-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY`),
+		re: regexp.MustCompile(`(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\s\S-]{64,}?KEY(?: BLOCK)?-----`)},
 	// gitleaks slack-bot-token, slack-user-token, slack-app-token and slack-webhook-url.
 	{id: "slack-bot-token", title: "Slack bot token", cwe: cweHardCoded, severity: "high",
-		keywords: []string{"xoxb"}, entropy: 3, re: regexp.MustCompile(`xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*`)},
+		keywords: []string{"xoxb"}, entropy: 3, prefix: regexp.MustCompile(`\bxoxb-`), re: regexp.MustCompile(`xoxb-[0-9]{10,13}-[0-9]{10,13}[a-zA-Z0-9-]*`)},
 	{id: "slack-user-token", title: "Slack user token", cwe: cweHardCoded, severity: "high",
-		keywords: []string{"xoxp-", "xoxe-"}, entropy: 2, re: regexp.MustCompile(`xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}`)},
+		keywords: []string{"xoxp-", "xoxe-"}, entropy: 2, prefix: regexp.MustCompile(`\bxox[pe]-`), re: regexp.MustCompile(`xox[pe](?:-[0-9]{10,13}){3}-[a-zA-Z0-9-]{28,34}`)},
 	{id: "slack-app-token", title: "Slack app-level token", cwe: cweHardCoded, severity: "high",
-		keywords: []string{"xapp"}, entropy: 2, re: regexp.MustCompile(`(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+`)},
+		keywords: []string{"xapp"}, entropy: 2, prefix: regexp.MustCompile(`\bxapp-`), re: regexp.MustCompile(`(?i)xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+`)},
 	{id: "slack-webhook-url", title: "Slack incoming webhook URL", cwe: cweHardCoded, severity: "medium",
 		keywords: []string{"hooks.slack.com"},
 		re:       regexp.MustCompile(`(?:https?://)?hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9+/]{43,56}`)},
@@ -140,10 +145,10 @@ var secretRules = []secretRule{
 	// and refresh tokens of a Claude subscription (sk-ant-oat01-, sk-ant-ort01-): an agent
 	// run holds one of them in its environment.
 	{id: "anthropic-key", title: "Anthropic API key or OAuth token", cwe: cweHardCoded, severity: "critical",
-		keywords: []string{"sk-ant-"}, entropy: 3, re: regexp.MustCompile(`\bsk-ant-(?:api|admin|oat|ort)\d{2}-[\w-]{80,120}`)},
+		keywords: []string{"sk-ant-"}, entropy: 3, prefix: regexp.MustCompile(`\bsk-ant-`), re: regexp.MustCompile(`\bsk-ant-(?:api|admin|oat|ort)\d{2}-[\w-]{80,120}`)},
 	// gitleaks gcp-api-key: Google API keys (Maps, Firebase, Cloud).
 	{id: "google-api-key", title: "Google API key", cwe: cweHardCoded, severity: "high",
-		keywords: []string{"aiza"}, entropy: 4, re: regexp.MustCompile("\\b(AIza[\\w-]{35})(?:[`'\"\\s;]|\\\\[nr]|$)")},
+		keywords: []string{"aiza"}, entropy: 4, prefix: regexp.MustCompile(`\bAIza`), re: regexp.MustCompile("\\b(AIza[\\w-]{35})(?:[`'\"\\s;]|\\\\[nr]|$)")},
 	// After gitleaks generic-api-key (entropy 3.5), narrower: a quoted value assigned to a
 	// name that says password, secret, token or API key.
 	{id: "generic-secret", title: "Secret assigned in code", cwe: cweHardCoded, severity: "medium",
@@ -195,16 +200,25 @@ func configFile(p string) bool {
 
 // placeholder says whether a matched value is a stand-in, not a secret: AWS' documented
 // example keys end in EXAMPLE (gitleaks allows them too), and templates and docs fill
-// values with x, *, <name>, ${VAR} or {{ var }}, or say they are fake.
-func placeholder(v string) bool {
+// values with x, *, an ellipsis, <name>, ${VAR} or {{ var }}, or say they are fake.
+func placeholder(v string) bool { return placeholderMark(v) != "" }
+
+// placeholderMark is the part of v that makes it a stand-in, such as "example" or "…",
+// or "" when nothing does.
+func placeholderMark(v string) string {
 	l := strings.ToLower(v)
-	for _, s := range []string{"example", "xxxx", "****", "<", "${", "{{", "%s", "your", "changeme", "placeholder", "dummy", "redacted",
+	for _, s := range []string{"example", "xxxx", "****", "…", "...", "<", "${", "{{", "%s", "your", "changeme", "placeholder", "dummy", "redacted",
 		"fake", "sample", "mock", "notreal"} {
 		if strings.Contains(l, s) {
-			return true
+			return s
 		}
 	}
-	return strings.HasPrefix(l, "http") || strings.HasPrefix(l, "/") || strings.HasPrefix(l, "$")
+	for _, s := range []string{"http", "/", "$"} {
+		if strings.HasPrefix(l, s) {
+			return s
+		}
+	}
+	return ""
 }
 
 // Entropy is the Shannon entropy of s in bits per byte.
@@ -402,8 +416,9 @@ type found struct {
 
 // secrets calls f for each secret of data, rule by rule, until f returns false. Scan
 // reports them and Redact masks them, so both see the same secrets. lower is data in lower
-// case and index builds the line index once.
-func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found) bool) {
+// case and index builds the line index once. skip, when not nil, gets each match that is
+// not a secret with the reason (Candidates).
+func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found) bool, skip func(found, string)) {
 	var spans [][2]int // the secrets of the specific rules, which the generic rule does not count again
 	for i := range secretRules {
 		r := &secretRules[i]
@@ -418,8 +433,10 @@ func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found
 			if r.byName && len(m) >= 6 && m[4] >= 0 {
 				hit.name, hit.value = string(data[hit.value[0]:hit.value[1]]), [2]int{m[4], m[5]}
 			}
-			v := string(data[hit.value[0]:hit.value[1]])
-			if placeholder(v) || (r.entropy > 0 && Entropy(v) < r.entropy) || (r.byName && (!mixed(v) || notSecretName(hit.name))) {
+			if why := dismissal(r, string(data[hit.value[0]:hit.value[1]]), hit.name); why != "" {
+				if skip != nil {
+					skip(hit, why)
+				}
 				continue
 			}
 			if r.byName && overlaps(spans, m[4], m[5]) {
@@ -429,6 +446,9 @@ func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found
 				lines := index()
 				second, ok := pairNear(r.pair, data, lines.line(m[0]), lines)
 				if !ok {
+					if skip != nil {
+						skip(hit, fmt.Sprintf("no secret key within %d lines", awsPairLines))
+					}
 					continue
 				}
 				spans = append(spans, second)
@@ -442,6 +462,49 @@ func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found
 			}
 		}
 	}
+}
+
+// fingerprint is the secret's Hit.Fingerprint: of its value, of both halves of a pair, or
+// of the name and file of a value a person may have chosen.
+func (f found) fingerprint(p string, data []byte) string {
+	switch {
+	case f.rule.byName:
+		return fingerprint(f.rule.id, p, strings.ToLower(f.name))
+	case f.rule.pair != nil:
+		return fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]), string(data[f.second[0]:f.second[1]]))
+	}
+	return fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]))
+}
+
+// dismissal says why the value v a rule r matched (assigned to name, for the generic rule)
+// is not a secret, or "" when it is one.
+func dismissal(r *secretRule, v, name string) string {
+	switch {
+	case placeholderMark(v) != "":
+		return fmt.Sprintf("placeholder %q", placeholderMark(v))
+	case r.entropy > 0 && repeated(v):
+		return "repeated characters"
+	case r.entropy > 0 && Entropy(v) < r.entropy:
+		return fmt.Sprintf("low entropy, %.1f bits per byte below %.1f", Entropy(v), r.entropy)
+	case r.byName && !mixed(v):
+		return "a word, not a made value"
+	case r.byName && notSecretName(name):
+		return "its name says it is not the secret"
+	}
+	return ""
+}
+
+// repeated says whether v is one or two characters over and over, such as "0000" or "abab".
+func repeated(v string) bool {
+	var seen [256]bool
+	n := 0
+	for i := range len(v) {
+		if !seen[v[i]] {
+			seen[v[i]] = true
+			n++
+		}
+	}
+	return len(v) >= 4 && n <= 2
 }
 
 // Mask is what Redact writes in place of a secret.
@@ -467,7 +530,7 @@ func Redact(text string) string {
 			cut = append(cut, f.second)
 		}
 		return true
-	})
+	}, nil)
 	if len(cut) == 0 {
 		return text
 	}
@@ -514,17 +577,10 @@ func Scan(p string, data []byte) []Hit {
 	}
 
 	secrets(p, data, lower, index, func(f found) bool {
-		fp := fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]))
-		switch {
-		case f.rule.byName:
-			fp = fingerprint(f.rule.id, p, strings.ToLower(f.name))
-		case f.rule.pair != nil:
-			fp = fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]), string(data[f.second[0]:f.second[1]]))
-		}
 		add(Hit{Kind: KindSecret, RuleID: f.rule.id, Title: f.rule.title, CWE: f.rule.cwe, Severity: f.rule.severity,
-			Line: lineOf(f.match[0]), Fingerprint: fp})
+			Line: lineOf(f.match[0]), Fingerprint: f.fingerprint(p, data)})
 		return !full()
-	})
+	}, nil)
 	if path.Base(p) == ".npmrc" {
 		if m := npmToken.FindSubmatchIndex(data); m != nil {
 			hits = append(hits, Hit{Kind: KindSensitive, RuleID: "npmrc-auth-token", Title: "npm credentials with an auth token",
