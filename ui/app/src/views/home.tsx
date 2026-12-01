@@ -7,6 +7,8 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Lock, Play, Plus } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { AhtoMark } from "../brand.tsx";
+import { Fill } from "../charts.tsx";
 import { formatCode } from "../code-route.ts";
 import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { Avatar, EYEBROW, PersonName, ReadFailed, Seg } from "../parts.tsx";
@@ -53,7 +55,7 @@ function Welcome() {
   return (
     <div className="min-h-full bg-[radial-gradient(900px_420px_at_50%_-80px,color-mix(in_oklab,var(--tone-blue)_22%,transparent)_0%,transparent_70%)]">
       <div className="mx-auto flex max-w-[860px] flex-col items-center gap-[22px] px-6 pt-16 pb-8 text-center">
-        <Logo />
+        <AhtoMark className="size-14" />
         <div>
           <h1 className="text-[30px] leading-[1.15] font-semibold tracking-[-0.025em] text-balance sm:text-[34px]">Read a Git repository into a local data lake you can query with SQL</h1>
           <p className="text-muted-foreground mx-auto mt-3 max-w-[620px] text-[15px] leading-[1.55] text-pretty">
@@ -119,17 +121,6 @@ function Welcome() {
         </p>
       </div>
     </div>
-  );
-}
-
-/** The ahto mark, as the top bar draws it. */
-function Logo() {
-  return (
-    <svg width="56" height="56" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <circle cx="18.8" cy="17.3" r="8.7" stroke="currentColor" strokeWidth="2.2" />
-      <rect x="3.7" y="9.8" width="2.8" height="17.5" rx="1.4" fill="currentColor" />
-      <circle cx="5.1" cy="6.8" r="1.9" fill="#FF9E1B" />
-    </svg>
   );
 }
 
@@ -246,7 +237,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
                           <span className="text-muted-foreground">{f.path.slice(0, cut)}</span>
                           {f.path.slice(cut)}
                         </span>
-                        <Bar value={f.commits / hot[0].commits} />
+                        <Fill className="flex-1" value={f.commits / hot[0].commits} />
                         <span className="w-7 text-right font-mono text-[12px]">{f.commits}</span>
                         <span className="text-muted-foreground w-16 text-right font-mono text-[11px]">{f.authors ? plural(f.authors, "person", "people") : ""}</span>
                       </a>
@@ -298,7 +289,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
                   <li key={p.email || p.name || i} className="flex items-center gap-2.5">
                     <Avatar name={p.name} />
                     <PersonName {...p} at={p.repo ?? at} className="w-36" />
-                    <Bar value={p.commits / top} />
+                    <Fill className="flex-1" value={p.commits / top} />
                     <span className="text-muted-foreground w-14 text-right font-mono text-[12px]">{p.commits.toLocaleString("en")}</span>
                   </li>
                 ))}
@@ -310,14 +301,5 @@ function Filled({ repos }: { repos: RepoLake[] }) {
         </div>
       </div>
     </div>
-  );
-}
-
-/** A share of the largest, as the design's thin bar. */
-function Bar({ value }: { value: number }) {
-  return (
-    <span className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
-      <span className="block h-full rounded-full bg-[var(--tone-blue)]" style={{ width: `${Math.max(2, Math.min(1, value) * 100)}%` }} />
-    </span>
   );
 }

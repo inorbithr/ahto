@@ -38,7 +38,7 @@ import { groupUnder, stepsBetween, upkeep, upkeepState, UPKEEP_TEXT, type Month,
 import { plural } from "./lake.tsx";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useSources } from "./security-advisories.tsx";
-import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "./security-charts.tsx";
+import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "../charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
 import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";

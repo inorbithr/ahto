@@ -36,26 +36,8 @@ import {
 import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import {
-  Columns,
-  GradeMark,
-  HBars,
-  Kpi,
-  LEVEL_COLOR,
-  LEVEL_ICON,
-  LEVEL_TEXT_CLASS,
-  Epss,
-  RiskMatrix,
-  SafetyRing,
-  Scatter,
-  Scope,
-  SevBadge,
-  SeverityBar,
-  SeverityLegend,
-  ShareBar,
-  ShareRow,
-  type HBar,
-} from "./security-charts.tsx";
+import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
+import { GradeMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
 import { type At } from "./workbench.tsx";

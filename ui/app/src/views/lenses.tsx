@@ -20,7 +20,7 @@ import {
 import { useLoad } from "../api.ts";
 import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
-import { Kpi, Trend } from "./security-charts.tsx";
+import { Kpi, Trend } from "../charts.tsx";
 import City from "./city.tsx";
 import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
 import { bytesText, dayText, num } from "../format.ts";

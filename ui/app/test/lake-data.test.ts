@@ -1,7 +1,7 @@
 // The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiest, cardMonths, hostOf, hotSpotsOf, latestOf, mergePeople, monthlyLine, nameKey, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
+import { busiest, cardMonths, hostOf, hotSpotsOf, latestOf, mergePeople, monthlyLine, monthPoints, nameKey, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -151,14 +151,16 @@ test("troubleOf: an older ahto is a gentle note with what to do; any other failu
 
 test("monthlyLine drops the month still running, so a row's line does not dive (2026-12-01)", () => {
   const dec1 = Date.UTC(2026, 11, 1, 3);
+  const values = (l: { points: { value: number }[]; partial: boolean }) => ({ values: l.points.map((p) => p.value), partial: l.partial });
   // 36 months from 2023-12 end with 2026-11 here: all whole, nothing dropped.
-  assert.deepEqual(monthlyLine([5, 6, 7], "2026-09", dec1), { values: [5, 6, 7], partial: false });
+  assert.deepEqual(values(monthlyLine([5, 6, 7], "2026-09", dec1)), { values: [5, 6, 7], partial: false });
   // Ending with 2026-12, the running month: it goes.
-  assert.deepEqual(monthlyLine([5, 6, 7, 1], "2026-09", dec1), { values: [5, 6, 7], partial: false });
+  assert.deepEqual(values(monthlyLine([5, 6, 7, 1], "2026-09", dec1)), { values: [5, 6, 7], partial: false });
   // Fewer than two whole months keep the running one, marked partial (drawn dashed).
-  assert.deepEqual(monthlyLine([5, 1], "2026-11", dec1), { values: [5, 1], partial: true });
-  // No first month: left as sent.
-  assert.deepEqual(monthlyLine([5, 6, 1], "", dec1), { values: [5, 6, 1], partial: false });
+  assert.deepEqual(values(monthlyLine([5, 1], "2026-11", dec1)), { values: [5, 1], partial: true });
+  assert.equal(monthlyLine([5, 1], "2026-11", dec1).points[1].start, Date.UTC(2026, 11, 1));
+  // No first month: the months cannot be placed on a time axis, so no line.
+  assert.deepEqual(monthlyLine([5, 6, 1], "", dec1), { points: [], partial: false });
 });
 
 test("cardMonths gives the last 36 whole months", () => {
@@ -172,4 +174,13 @@ test("cardMonths gives the last 36 whole months", () => {
   // A repository started 2026-11: one whole month, so the running one stays, partial (dashed, "so far").
   const young = { months: months.slice(-2).map((m, i) => ({ ...m, start: Date.UTC(2026, 10 + i, 1) })) } as unknown as RepoLake;
   assert.deepEqual(cardMonths(young, now).partial, true);
+});
+
+test("monthPoints dates each month from the first, across a year end", () => {
+  assert.deepEqual(monthPoints("2023-11", [1, 2, 3]), [
+    { start: Date.UTC(2023, 10, 1), value: 1 },
+    { start: Date.UTC(2023, 11, 1), value: 2 },
+    { start: Date.UTC(2024, 0, 1), value: 3 },
+  ]);
+  assert.deepEqual(monthPoints("", [1]), []);
 });

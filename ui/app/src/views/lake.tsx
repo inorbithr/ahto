@@ -40,6 +40,7 @@ import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { dayText, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
+import { Fill, Trend } from "../charts.tsx";
 import {
   addRepository,
   connectSyncJobs,
@@ -291,25 +292,6 @@ function StepMark({
   );
 }
 
-/** A thin bar, `value` 0 to 1. */
-function LoadBar({ value, className }: { value: number; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "bg-muted block h-1 overflow-hidden rounded-full",
-        className,
-      )}
-    >
-      <span
-        className="block h-full rounded-full bg-[var(--tone-blue)] transition-[width] duration-300"
-        style={{
-          width: `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`,
-        }}
-      />
-    </span>
-  );
-}
-
 /** One repository as it loads: each read with its mark and time, and what the repository holds once it is read. */
 function RepoLoadRow({ r, now }: { r: RepoLoad; now: number }) {
   const left = r.end
@@ -339,7 +321,7 @@ function RepoLoadRow({ r, now }: { r: RepoLoad; now: number }) {
           )}
         </span>
       </div>
-      <LoadBar value={repoDone(r)} />
+      <Fill value={repoDone(r)} className="h-1" />
       <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] sm:grid-cols-5">
         {STEPS.map((s) => {
           const st = r.steps[s];
@@ -427,7 +409,7 @@ export function LakeLoading() {
           </div>
         </div>
       </div>
-      <LoadBar value={v.listed ? share : 0} className="h-1.5" />
+      <Fill value={v.listed ? share : 0} />
       <ul className="bg-card divide-y overflow-hidden rounded-xl border">
         {v.listed ? (
           v.repos.map((r) => <RepoLoadRow key={r.repo} r={r} now={now} />)
@@ -1091,55 +1073,6 @@ function AddRepositoryDialog({ start }: { start: string }) {
 
 // ── Pieces Home and Repositories share ──────────────────────────────────────
 
-/** The design's sparkline: commits per month as one line, scaled to the busiest month. `partial`: the last
- *  value is a month still running, so its step is drawn dashed, like the lens charts (wholeMonths). */
-export function Spark({
-  values,
-  partial,
-  className,
-}: {
-  values: number[];
-  partial?: boolean;
-  className?: string;
-}) {
-  const max = Math.max(1, ...values);
-  const step = values.length > 1 ? 100 / (values.length - 1) : 100;
-  const xy = values.map(
-    (v, i) => `${(i * step).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`,
-  );
-  const dashed = partial && xy.length > 1;
-  const line = {
-    fill: "none",
-    stroke: "var(--tone-blue)",
-    strokeWidth: 1.5,
-    strokeLinejoin: "round" as const,
-    vectorEffect: "non-scaling-stroke" as const,
-  };
-  return (
-    <svg
-      viewBox="0 0 100 24"
-      preserveAspectRatio="none"
-      className={cn("h-6 w-full", className)}
-      role="img"
-      aria-label={
-        dashed
-          ? "Commits per month, the last month so far"
-          : "Commits per month"
-      }
-    >
-      <polyline points={(dashed ? xy.slice(0, -1) : xy).join(" ")} {...line} />
-      {dashed ? (
-        <polyline
-          points={xy.slice(-2).join(" ")}
-          {...line}
-          strokeDasharray="3 3"
-          opacity={0.6}
-        />
-      ) : null}
-    </svg>
-  );
-}
-
 /** A few faces, overlapping, and how many people in all. */
 export function Faces({
   names,
@@ -1539,7 +1472,7 @@ function RepoRow({
           {whereText(r)}
         </div>
       </td>
-      <td>{r.monthly.length ? <Spark {...monthlyLine(r.monthly, r.firstMonth, now)} /> : null}</td>
+      <td>{r.monthly.length ? <Trend bare height={24} what="Commits" {...monthlyLine(r.monthly, r.firstMonth, now)} /> : null}</td>
       <td className="text-right font-mono">
         {read ? r.changes.toLocaleString("en") : "–"}
       </td>
@@ -2013,11 +1946,7 @@ export function RepoCard({
       </span>
       {months.length ? (
         <>
-          <Spark
-            values={months.map((m) => m.commits)}
-            partial={partial}
-            className="h-8"
-          />
+          <Trend bare height={32} what="Commits" partial={partial} points={months.map((m) => ({ start: m.start, value: m.commits }))} />
           <span className="text-muted-foreground flex justify-between font-mono text-[11px]">
             <span>{monthShort(months[0].start)}</span>
             <span>last {months.length} months</span>
