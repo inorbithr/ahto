@@ -4525,3 +4525,9 @@ move into Settings.
       - 1440 px light and dark: State 1123+176, table 1102;
       - 390 px phone: State 765+176, table 860.
     - Rows stay 72 px, there is no sideways scroll, and the console shows no errors.
+  - **Deployed.** The demo serves main e5caa02 (`v0.1.3-77-ge5caa02`, with #176), shipped by the ahto session with `UI=1` from a clean `git archive` export on 2026-12-01. Checked against https://demo.ahto.dev/ at 03:00–03:05Z:
+    - the page and `/api/v1/base/info` answer 200, and `public` is true;
+    - Repositories in headless Chrome, idle and with every newest job faked to running/crawling: every header holds the same left and width, State 1123+176 and table 1102 at 1440 px, State 783+176 at 390 px; no sideways scroll and no console errors;
+    - the page, its main bundle and the 13 files it loads hold no repository link and no `pages.dev` host; the only address is the docs' `git@github.com` example, and the only IP-like text is 127.0.0.1, the 203.0.113 documentation range and SVG path numbers;
+    - About and Settings show no update button and send no `base/update` request.
+    - The demo lake indexes `github.com/inorbithr/ahto` as one of its seven repositories, so a sync notice can name it. The repository is public, so this is expected.
