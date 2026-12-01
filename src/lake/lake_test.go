@@ -297,3 +297,34 @@ func TestManifestChecksum(t *testing.T) {
 		t.Error("a lake with only a corrupt manifest opened")
 	}
 }
+
+// A manifest's checksum proves integrity, not authorship: a hostile lake can recompute it.
+// So every file name a manifest lists must stay inside the lake — the query engine reads
+// those names directly (absPaths + read_parquet), outside the os.Root the manifest is read
+// through. A name that is absolute or climbs out with ".." is refused (atlas/rfc/0004).
+func TestManifestRejectsNonLocalPaths(t *testing.T) {
+	for _, bad := range []Manifest{
+		{Format: Format, LakeID: "lake1", Tables: map[string][]File{"commits": {{Path: "../../etc/passwd.parquet", Rows: 1}}}},
+		{Format: Format, LakeID: "lake1", Tables: map[string][]File{"commits": {{Path: "/etc/passwd.parquet", Rows: 1}}}},
+		{Format: Format, LakeID: "lake1", Seen: map[string]string{"commit-sha1": "../../../x.parquet"}},
+	} {
+		b, err := bad.encode() // fills a correct checksum, so the gate under test is reached
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeManifest(strings.NewReader(string(b)), "lake1"); err == nil {
+			t.Errorf("a manifest naming %v was accepted", bad.names())
+		}
+	}
+	// A manifest that names only local paths still decodes.
+	good := Manifest{Format: Format, LakeID: "lake1",
+		Tables: map[string][]File{"commits": {{Path: "data/commits/part-0.parquet", Rows: 1}}},
+		Seen:   map[string]string{"commit-sha1": "seen/commit-sha1.parquet"}}
+	b, err := good.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeManifest(strings.NewReader(string(b)), "lake1"); err != nil {
+		t.Errorf("a local-path manifest was rejected: %v", err)
+	}
+}

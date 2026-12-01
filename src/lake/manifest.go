@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,6 +179,16 @@ func decodeManifest(r io.Reader, lakeID string) (Manifest, error) {
 		return m, fmt.Errorf("format %d is not %d", m.Format, Format)
 	case lakeID != "" && m.LakeID != lakeID:
 		return m, fmt.Errorf("lake id %q is not this lake's %q", m.LakeID, lakeID)
+	}
+	// A manifest is integrity-checked by its own checksum, not signed: a hostile lake can
+	// recompute the checksum. Every file name it lists is later read by the query engine
+	// (absPaths joins it onto the lake dir, read_parquet opens it outside the os.Root the
+	// manifest file itself is read through), so a name must stay inside the lake. Reject any
+	// path that is absolute or climbs out with ".." (atlas/rfc/0004, Security).
+	for _, name := range m.names() {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return m, fmt.Errorf("manifest names a non-local path %q", name)
+		}
 	}
 	return m, nil
 }
