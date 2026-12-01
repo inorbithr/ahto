@@ -5,6 +5,7 @@
 #
 #   OUT=/srv/ahto-site/speed/server.json scripts/speed-publish.sh       # on the demo server
 #   DEST=root@<host>:/srv/ahto-site/speed/mac.json scripts/speed-publish.sh   # on the Mac
+#   KIND=linux DEST=root@<host>:/srv/ahto-site/speed/linux.json scripts/speed-publish.sh   # on a Linux box
 #
 # Settings (environment), besides speed.sh's own (LAKE, AHTO, SOURCE, RUNS, CRAWL, ...):
 #   HOME_DIR  where the scratch lake lives (default ${XDG_CACHE_HOME:-~/.cache}/ahto-speed);
@@ -50,7 +51,7 @@ python3 - "$tmp" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
 assert d["schema"] == "ahto.speed/v1", "schema"
-assert d["machine"]["kind"] in ("mac", "server"), "machine.kind"
+assert d["machine"]["kind"] in ("mac", "server", "linux"), "machine.kind"
 for k, r in d["rows"].items():
     if r is None:
         assert k == "crawl_first", f"row {k} is null"
