@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Ten gaps (G1 to G10) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings) and G5 (tool groups with /mcp?tools=; measured, they do not cut cost) are fixed; the rest are planned here."
+summary: "Eleven gaps (G1 to G11) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) and G5 (tool groups with /mcp?tools=; measured, they do not cut cost) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -32,6 +32,7 @@ unless a line says otherwise.
 | G8 | History questions cost more than git | History bench (RFC 0031), first full run: the most changed files cost $0.074 a run with ahto alone, $0.020 with git; files that change together $0.078 against $0.033; the commit that added a text $0.082 against $0.022 | no built-in answers them, so agents read the whole lake schema (about 36 KB) and wrote SQL, over more turns |
 | G9 | Enum names | an agent's `source_search` with kinds `["commits"]` was refused and retried | an enum was read only by its full name (`SEARCH_KIND_COMMIT`) or its number |
 | G10 | Size arguments as strings | on the History bench (ownership, 12 tasks, 2026-12-01) ahto alone sent `max_bytes` as `"400000"`; 6 calls were refused and retried | `max_bytes` and `skip` were read only as JSON numbers, while models often quote them, and protojson itself reads quoted integers in the request |
+| G11 | Answer size | History bench, full run of 2026-12-01: a hot spot run with ahto alone in one call took about 5,700 uncached input tokens against git's 3,600; the `hot_files` answer was 5,827 bytes, git's five lines a few hundred | the MCP answer wrote every empty list (`ints`, `floats`, `bools`, `blobs`, `nulls` on each column, `logs`) and null, and agents left `limit` at its default of 50 rows when the question asked for five |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -87,6 +88,10 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   refused with the list of names, so the next call can be right.
 - G10: `max_bytes` and `skip` are read as a JSON number or as a string that holds a whole number (spaces
   around it allowed). The range checks stay: a string under 1024, a fraction or a word is refused as before.
+- G11: an MCP answer leaves out object fields that hold nothing (null, `[]`, `{}`), at any depth. Lists keep
+  every item, since a place in a list means something (a column's values and its nulls), and zeros, false and
+  empty strings stay, so a count of 0 still reads 0. REST answers keep every field, so their shape stays fixed.
+  The server instructions say that a built-in that ranks takes `args.limit`, to set to the number asked for.
 - G5: tools come in groups, a tool's group being its name up to the first `_` (`source`, `function`,
   `security`, `task`, `agent` and so on). `/mcp?tools=source,function` lists only those groups; `brief` and
   `full` sit in the same list, and no group keeps every tool, so today's clients see no change. The gateway
@@ -112,6 +117,9 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G9: src/protocol/transcode/enum.go, used by `FromJSON`, `Bind` and the query string. `TestEnumNames`.
 - G10: `intArg` in src/protocol/mcpsize.go; `TestSizeOptions` takes `"400000"` and `" 20"` and refuses `"10"`,
   `"big"`, `"4096.5"`, `"-1"` and `true`.
+- G11: `prune` in src/protocol/mcpsize.go, called on every tool answer in src/protocol/mcp.go before `fit`;
+  the `limit` sentence in the instructions. `TestPrune` covers nested empties, list places, zeros, escaped
+  text and numbers kept as written.
 - G5: src/protocol/mcpviews.go (the view, `requestView`, one server per view), the instructions sentence in
   src/protocol/mcpsize.go, docs/gateway.md. `TestMCPToolGroups` lists and calls through views and refuses a word that is no group;
   `TestMCPToolsChange` opens a view of one group before its backend loads and sees its tools after;
@@ -134,6 +142,16 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   instructions name the three built-ins.
 - G10 on the History bench, ownership tasks, 12 tasks, one seed, 2026-12-01: ahto alone passes 12 of 12 at
   $0.029 a run in 2.0 turns with no refused call, against $0.031, 2.5 turns and 6 refused calls before.
+- Full History bench, all 60 tasks, five seeds, 900 runs, 2026-12-01, with G8 to G10 in: pass@1 is 0.993
+  for git alone, 1.000 for git with ahto and 0.997 for ahto alone (pass^5 0.967, 1.000 and 0.983). The cost
+  a run is $0.024, $0.029 and $0.030, and the time 13 s, 13 s and 9 s. Ahto alone answers as often as git and
+  faster, but still costs about a quarter more. By family it wins on blast radius and loses on hot spot
+  ($0.036 against $0.019), ownership ($0.032 against $0.020) and security fix ($0.030 against $0.022).
+- G11 on the History bench, hot spot, ownership and security fix, 36 tasks, seed 1, 2026-12-01, ahto alone:
+  36 of 36 pass. The mean cost a run falls from $0.036 to $0.029 on hot spot (uncached input from 6,814 to
+  4,522 tokens), from $0.032 to $0.030 on ownership and from $0.029 to $0.027 on security fix, against the
+  same seed of the full run. Git alone is $0.019, $0.020 and $0.022 there, so the gap narrows but stays.
+  `go test -tags duckdb_arrow ./src/protocol/...` passes (`TestPrune`).
 - G5 on the History bench, all five families, 60 tasks, one seed, 2026-12-01, ahto alone, the brief list: the
   whole list (98 tools) passes 60 of 60 at $0.029 a run (median $0.026) in 1.4 calls; `?tools=source,function,security`
   (52 tools) passes 60 of 60 at $0.030 (median $0.026) in 1.7 calls. Groups do not make these tasks cheaper:

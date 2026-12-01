@@ -52,7 +52,8 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+
 	`tools take the repository id it answers. The most changed files (in a window: since, until), the files `+
 	`that change with a path, and the commits that added or removed a text are the built-ins hot_files, `+
-	`co_changes and introduced_by, through function_call. Any other count, ranking or question across many `+
+	`co_changes and introduced_by, through function_call; a built-in that ranks takes args.limit, the most `+
+	`rows it answers, so set it to the number the question asks for. Any other count, ranking or question across many `+
 	`commits or files is source_run_query (DuckDB SQL, read only) after source_get_schema with table set to `+
 	`each table it needs. One symbol's definition, callers, tests `+
 	`and history is function_call with name explain_symbol; function_list names the other built-ins. Reading `+
@@ -267,4 +268,65 @@ func objectMembers(raw []byte) ([]member, bool) {
 		out = append(out, member{key, v})
 	}
 	return out, true
+}
+
+// prune leaves out of an MCP answer the object fields that hold nothing: null, [] and
+// {}, at any depth, and so an object left with no fields. A list keeps every item, since
+// a place in a list means something (a column's values, its nulls). ToJSON writes every
+// field so a REST answer keeps one shape; a model reads every byte of an MCP answer, and
+// in a short rows answer the empty lists were about a quarter of it. Zeros, false and
+// empty strings stay, so a count of 0 still reads as 0.
+func prune(raw []byte) []byte {
+	out, _ := pruneValue(raw)
+	return out
+}
+
+// pruneValue is raw pruned, and whether it holds nothing.
+func pruneValue(raw []byte) ([]byte, bool) {
+	raw = bytes.TrimSpace(raw)
+	switch {
+	case string(raw) == "null":
+		return raw, true
+	case len(raw) > 0 && raw[0] == '{':
+		members, ok := objectMembers(raw)
+		if !ok {
+			return raw, false
+		}
+		var b bytes.Buffer
+		b.WriteByte('{')
+		n := 0
+		for _, m := range members {
+			v, empty := pruneValue(m.raw)
+			if empty {
+				continue
+			}
+			if n > 0 {
+				b.WriteByte(',')
+			}
+			key, _ := json.Marshal(m.key)
+			b.Write(key)
+			b.WriteByte(':')
+			b.Write(v)
+			n++
+		}
+		b.WriteByte('}')
+		return b.Bytes(), n == 0
+	case len(raw) > 0 && raw[0] == '[':
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil {
+			return raw, false
+		}
+		var b bytes.Buffer
+		b.WriteByte('[')
+		for i, item := range items {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			v, _ := pruneValue(item)
+			b.Write(v)
+		}
+		b.WriteByte(']')
+		return b.Bytes(), len(items) == 0
+	}
+	return raw, false
 }
