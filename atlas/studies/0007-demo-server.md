@@ -1009,6 +1009,19 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Engine and UI at d56e0f5: no module compile per built-in call, canvas-like inspectors (2026-12-01)
+
+- **d56e0f5, deployed at 03:16 UTC.** Same path as e5caa02: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-81-gd56e0f5`.
+- **What it covers since e5caa02.** #189 (a built-in function call compiles no module;
+  compiled modules stay in the lake cache), #191 (the Debugger inspectors read like the
+  canvas and hide build folders) and the deploy records #192 and #194.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-DuWSSoqC.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
