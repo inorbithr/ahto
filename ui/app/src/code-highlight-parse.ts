@@ -1,6 +1,5 @@
-// Copied from eye (ui/app/src/code-highlight-parse.ts, 2026-11-23) for the ahto code browser (atlas/prd/0002-ahto-ui-code-browser.md).
-// The heavy half of the highlighter (code-highlight.ts), copied on 2026-11-11 from the Mac app (iohr-mac
-// origin/main src/lib/code-highlight-parse.ts and the matching cases of src/components/code-packs.ts): the
+// For the ahto code browser (atlas/prd/0002-ahto-ui-code-browser.md), added 2026-11-23.
+// The heavy half of the highlighter (code-highlight.ts): the
 // CodeMirror language for a Lang, and @lezer/highlight cutting a text into pieces tagged with RULE_LOOK's ids.
 // Only loaded by `import()` (code-highlight.ts loadLanguage), so no page pulls CodeMirror in up front.
 import { Language, LanguageSupport, StreamLanguage, type StreamParser } from "@codemirror/language";

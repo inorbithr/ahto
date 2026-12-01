@@ -1,6 +1,6 @@
 // The code browser's file page (atlas/prd/0002-ahto-ui-code-browser.md, "A file page"), laid out as the
 // design's File screen: a strip of the files opened in this repository, a row with where the file is and its
-// size, then the text full height, highlighted read-only with eye's highlighter (code.tsx). Line numbers
+// size, then the text full height, highlighted read-only with the shared highlighter (code.tsx). Line numbers
 // select `#L10` or `#L10-L20`. The file's facts, life and co-changes are in the workbench's Inspector, its
 // outline in the left panel. Written for ahto on 2026-11-23.
 //

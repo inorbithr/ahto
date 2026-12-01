@@ -1,6 +1,6 @@
-/* Copied from eye (ui/app/src/styles.css, 2026-11-23): the sdk's frame tokens and base layer (sdk
-   ui/src/styles.css), so ahto looks like the InOrbit Mac app. Left out: eye's mesh fabric, its mark's
-   orbit and its Findings hover card. */
+/* The sdk's frame tokens and base layer (sdk
+   ui/src/styles.css), so ahto looks like the other InOrbit apps. Left out: the mesh fabric, the mark's
+   orbit and the Findings hover card. */
 @import "tailwindcss";
 @import "@inorbithr/ui/frame/tokens.css";
 @source "../node_modules/@inorbithr/ui/lib/frame";
@@ -104,8 +104,7 @@ html.dark,
   }
 }
 
-/* The one context menu (@inorbithr/ui/frame/context-menu leaves its surface to the app), copied from the Mac's
-   index.css by way of eye: a blurred translucent surface on the theme's tokens, a soft shadow, a short open and close. */
+/* The one context menu (@inorbithr/ui/frame/context-menu leaves its surface to the app), a blurred translucent surface on the theme's tokens, a soft shadow, a short open and close. */
 .iohr-ctx {
   background: color-mix(in oklab, var(--popover) 84%, transparent);
   -webkit-backdrop-filter: blur(22px) saturate(1.5);

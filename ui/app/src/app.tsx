@@ -1,9 +1,9 @@
 // The app shell: the hash router, the page table, Simple mode's top bar and Developer mode's window.
-// Copied from eye (ui/app/src/app.tsx, 2026-11-23) and cut to the shell: useRoute, PAGES with fit (self,
-// wide, full), NAV, DevSwitch, DevPill and the Simple top bar. Left out: eye's pages, Welcome, the InOrbit
+// Cut to the shell on 2026-11-23: useRoute, PAGES with fit (self,
+// wide, full), NAV, DevSwitch, DevPill and the Simple top bar. Left out: the other apps' pages, Welcome, the InOrbit
 // banner and sign-in, the live stream, Discover's folded addresses and UNDER.
 // Added for ahto on 2026-11-23: the code browser's page (`#/code/...`), which gets the rest of the address.
-// Changed on 2026-11-24 (atlas/prd/0002, chunk 10): eye's Frame and sidebar are gone. In Developer mode a
+// Changed on 2026-11-24 (atlas/prd/0002, chunk 10): the Frame and sidebar are gone. In Developer mode a
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
@@ -176,7 +176,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
     </PageBoundary>
   );
   const body = fit === "full" ? <div className="h-full">{content}</div> : content;
-  // A new page mounts afresh. Add the params that should remount a page here, as eye does.
+  // A new page mounts afresh. Add the params that should remount a page here.
   const bodyKey = inDocs ? "docs" : page;
 
   // The top right, in both modes: the bell (what waits on you), then one menu with the gateway's state, the

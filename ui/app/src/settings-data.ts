@@ -1,6 +1,5 @@
 // The settings Settings shows, as data, with the search and the file view. No JSX, so node --test can
-// load it (test/settings.test.ts). The layout follows eye's settings (ui/app/src/views/settings.tsx,
-// 2026-11-23); the rows are ahto's own config keys (src/config/config.go, src/protocol/config.go,
+// load it (test/settings.test.ts). The layout is in views/settings.tsx (2026-11-23); the rows are ahto's own config keys (src/config/config.go, src/protocol/config.go,
 // src/adapters/*). The gateway has no config endpoint: GET /v1/base/info reports env, listen,
 // allow_remote, TLS on or off and the surfaces that are on, and every other row shows its default.
 import type { Info } from "./api.ts";

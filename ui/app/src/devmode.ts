@@ -1,5 +1,4 @@
-// Developer mode, one switch for the whole app. Copied from eye (ui/app/src/devmode.ts, 2026-11-23),
-// which copied it from the Mac app's devmode.ts. Off, the default, is Simple: a top bar with the
+// Developer mode, one switch for the whole app. Off, the default, is Simple: a top bar with the
 // everyday pages. On is the full Frame with the sidebar. Kept in this browser only.
 import { useSyncExternalStore } from "react";
 

@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 import { docMdUrl, llmsFull, llmsTxt, splitDocs, type DocPage } from "./src/docs-data.ts";
 import { headHtml, home, seoFiles } from "./src/seo.ts";
 
-// Copied from eye (ui/app/vite.config.ts, 2026-11-23). The ahto gateway (`mise run dev`) listens on
+// The ahto gateway (`mise run dev`) listens on
 // 127.0.0.1:8080 and has no /api prefix: REST owns "/". The dev server forwards /api to it with the
 // prefix taken off, so /api/healthz reaches /healthz. WebSocket too (/api/ws reaches /ws).
 const api = process.env.AHTO_API ?? "http://127.0.0.1:8080";

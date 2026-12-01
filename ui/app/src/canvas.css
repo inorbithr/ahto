@@ -1,5 +1,4 @@
-/* The Canvas lens (src/views/canvas.tsx): the Mac app's Explore → Code palette (iohr-mac
-   src/components/explore/palette.ts, origin/main f2c70ed93, read 2026-11-24) and React Flow themed on the
+/* The Canvas lens (src/views/canvas.tsx): an Explore → Code palette and React Flow themed on the
    site's tokens. Written for ahto on 2026-11-24. */
 
 .code-canvas {

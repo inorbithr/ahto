@@ -1,9 +1,8 @@
-// Copied from eye (ui/app/src/markdown.tsx, 2026-11-23) for the ahto code browser: the renderer and
-// Markdown only; Mermaid, the table of contents and the editor are left out.
-// Markdown as eye shows it. `Markdown` renders a file in InOrbit's prose style, its front matter as facts.
+// For the ahto code browser, added 2026-11-23: the renderer and
+// Markdown only; there is no Mermaid, table of contents or editor.
+// Markdown as the code browser shows it. `Markdown` renders a file in InOrbit's prose style, its front matter as facts.
 //
-// The renderer is iohr-mac src/lib/lab-markdown.ts (itself core's console LabMarkdown) ported on 2026-11-11
-// without the Decisions parts (mentions, redactions). The text may come from a repository, so nothing in it
+// The renderer has no Decisions parts (mentions, redactions). The text may come from a repository, so nothing in it
 // may run or load anything:
 //
 // - raw HTML is kept only as GitHub's safe subset (markdown-render.ts `Raw`): layout and text tags (div, p

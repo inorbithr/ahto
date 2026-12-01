@@ -1,6 +1,5 @@
-/* Copied from eye (ui/app/src/markdown.css, 2026-11-23) for the ahto code browser; the Mermaid rules are left out. */
-/* Prose for every Markdown file eye shows (markdown.tsx). Ported from iohr-mac src/components/lab/lab.css
-   (.lab-prose, .lab-code, .lab-table) on 2026-11-11, sized to eye's 13.5px body. Tokens only: it reads the
+/* For the ahto code browser, added 2026-11-23; there are no Mermaid rules. */
+/* Prose for every Markdown file the code browser shows (markdown.tsx), sized to a 13.5px body. Tokens only: it reads the
    frame tokens, so light, dark and the themes all follow. */
 
 .md-prose {
