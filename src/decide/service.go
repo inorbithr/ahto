@@ -1,0 +1,251 @@
+package decide
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/sdk/go"
+	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/runs"
+)
+
+// Name is the backend name of the decide service in the gateway.
+const Name = "decide"
+
+// Log is where a decision is recorded: the run table's decisions table (runs.Store).
+type Log interface {
+	AddDecision(ctx context.Context, d runs.Decision) (runs.Decision, error)
+}
+
+// Server is the decide service (proto/ahto/decide/v1).
+type Server struct {
+	decidev1.UnimplementedDecideServiceServer
+
+	cfg       Settings
+	providers map[string]Provider
+	// public is public mode, which refuses every call. remote is protocol.allow_remote:
+	// it refuses a call with no signed-in person.
+	public, remote atomic.Bool
+	log            atomic.Pointer[Log]
+	// onLogError is told when a decision could not be recorded.
+	onLogError func(error)
+}
+
+// NewServer serves decisions with the providers cfg sets up. asker is the agent service;
+// nil leaves the agent provider off. The hosted provider is on only with a key.
+func NewServer(cfg Settings, asker Asker) *Server {
+	s := &Server{cfg: cfg, providers: map[string]Provider{Local: NewLocal(cfg.BaseURL)}}
+	if cfg.Jev.APIKey != "" {
+		s.providers[Jev] = NewJev(cfg.Jev.BaseURL, cfg.Jev.Model, cfg.Jev.APIKey)
+	}
+	if asker != nil {
+		s.providers[Agent] = NewAgent(asker, cfg.Agent.Name)
+	}
+	return s
+}
+
+// SetPublic turns public mode on or off.
+func (s *Server) SetPublic(on bool) { s.public.Store(on) }
+
+// AllowRemote says whether the gateway takes clients from other machines.
+func (s *Server) AllowRemote(on bool) { s.remote.Store(on) }
+
+// SetLog records every decision in l; nil records none. onError is told of a write that
+// failed.
+func (s *Server) SetLog(l Log, onError func(error)) {
+	if l == nil {
+		s.log.Store(nil)
+		return
+	}
+	s.onLogError = onError
+	s.log.Store(&l)
+}
+
+// Local is the service for the gateway.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &decidev1.DecideService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// Refuse says whether the service answers the call of ctx: the rule of the agent
+// service, as a decision can send the state to a hosted model and spends the owner's key.
+func (s *Server) Refuse(ctx context.Context) error {
+	switch {
+	case s.public.Load():
+		return status.Error(codes.PermissionDenied, "decisions run on the owner's machine only; this gateway is public")
+	case s.remote.Load() && protocol.FromGateway(ctx, protocol.MDPerson) == "":
+		return status.Error(codes.PermissionDenied, "decisions need a signed-in admin while the gateway accepts remote clients (protocol.allow_remote); turn identity on")
+	}
+	return nil
+}
+
+// Decide answers the questions about the state.
+func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*decidev1.DecideResponse, error) {
+	if err := s.Refuse(ctx); err != nil {
+		return nil, err
+	}
+	r, err := requestFrom(req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	threshold := s.cfg.Threshold
+	if req.Threshold != nil {
+		threshold = req.GetThreshold()
+	}
+	if threshold < 0 || threshold > 1 {
+		return nil, status.Errorf(codes.InvalidArgument, "threshold %v is not between 0 and 1", threshold)
+	}
+	name := req.GetProvider()
+	if name == "" {
+		name = s.cfg.Provider
+	}
+	p, err := s.provider(name)
+	if err != nil {
+		return nil, err
+	}
+
+	start := time.Now()
+	res, p, err := s.ask(ctx, p, r)
+	if err != nil {
+		return nil, err
+	}
+	latency := time.Since(start)
+	answers, err := Settle(r, res, threshold)
+	if err != nil {
+		return nil, status.Errorf(codes.Aborted, "%s: %v", p.Name(), err)
+	}
+
+	resp := &decidev1.DecideResponse{
+		Answers: answersPB(answers), Provider: p.Name(), Model: res.Model, LatencyMs: latency.Milliseconds(),
+	}
+	if l := s.log.Load(); l != nil {
+		d, err := (*l).AddDecision(ctx, decisionRow(r, caller(ctx), p.Name(), res.Model, latency, answers))
+		if err != nil && s.onLogError != nil {
+			s.onLogError(err)
+		}
+		resp.DecisionId = d.ID
+	}
+	return resp, nil
+}
+
+// provider is the provider called name, or the error that says why it cannot be used.
+func (s *Server) provider(name string) (Provider, error) {
+	if p, ok := s.providers[name]; ok {
+		return p, nil
+	}
+	switch name {
+	case Jev:
+		return nil, status.Error(codes.FailedPrecondition, "the hosted provider is off: set decide.jev.api_key (AHTO_DECIDE_JEV_API_KEY) to turn it on; the state leaves this machine")
+	case Agent:
+		return nil, status.Error(codes.FailedPrecondition, errNoAgent.Error())
+	}
+	return nil, status.Errorf(codes.InvalidArgument, "provider %q: want local, jev or agent", name)
+}
+
+// ask calls p within the timeout. When the local sidecar cannot answer and
+// decide.fallback is agent, it asks the agent provider, and returns the one that
+// answered.
+func (s *Server) ask(ctx context.Context, p Provider, r Request) (Result, Provider, error) {
+	one := func(p Provider) (Result, error) {
+		ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+		defer cancel()
+		res, err := p.Decide(ctx, r)
+		return res, s.statusOf(ctx, p, err)
+	}
+	res, err := one(p)
+	if err == nil {
+		return res, p, nil
+	}
+	if fb, ok := s.providers[Agent]; ok && p.Name() == Local && s.cfg.Fallback == Agent && ctx.Err() == nil && !isCancel(err) {
+		if res, ferr := one(fb); ferr == nil {
+			return res, fb, nil
+		}
+	}
+	return Result{}, p, err
+}
+
+func isCancel(err error) bool { return status.Code(err) == codes.Canceled }
+
+// statusOf gives a provider's error the status the caller sees. The message names the
+// provider and the cause, never the state or a key.
+func (s *Server) statusOf(ctx context.Context, p Provider, err error) error {
+	if err == nil {
+		return nil
+	}
+	var se *StatusError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return status.Errorf(codes.DeadlineExceeded, "%s did not answer within decide.timeout (%s)", p.Name(), s.cfg.Timeout)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return status.Error(codes.Canceled, "the call was cancelled")
+	case errors.Is(err, ErrMismatch):
+		return status.Errorf(codes.Aborted, "%s: %v", p.Name(), err)
+	case errors.As(err, &se) && (se.Code == http.StatusUnauthorized || se.Code == http.StatusForbidden):
+		return status.Errorf(codes.FailedPrecondition, "%s refused the key (HTTP %d)", p.Name(), se.Code)
+	case status.Code(err) != codes.Unknown:
+		return err // the agent service's own status
+	}
+	return status.Errorf(codes.Unavailable, "%s: %v", p.Name(), err)
+}
+
+// caller names who asked: the person the gateway signed in, else loopback.
+func caller(ctx context.Context) string {
+	if p := protocol.FromGateway(ctx, protocol.MDPerson); p != "" {
+		return p
+	}
+	if protocol.FromGateway(ctx, protocol.MDLoopback) == "1" {
+		return "loopback"
+	}
+	return "unknown"
+}
+
+// requestFrom reads the proto request and checks it.
+func requestFrom(req *decidev1.DecideRequest) (Request, error) {
+	r := Request{State: req.GetState(), Questions: make(map[string]Question, len(req.GetQuestions()))}
+	for name, q := range req.GetQuestions() {
+		k := Kind("")
+		switch q.GetType() {
+		case decidev1.QuestionType_QUESTION_TYPE_CHOICE:
+			k = Choice
+		case decidev1.QuestionType_QUESTION_TYPE_SCORE:
+			k = Score
+		case decidev1.QuestionType_QUESTION_TYPE_BOOL:
+			k = Bool
+		default:
+			k = Kind(q.GetType().String()) // unknown: Validate names it
+		}
+		opts := q.GetOptions()
+		if k == Score {
+			if len(opts) > 0 {
+				return Request{}, errors.New("question " + name + ": a score takes levels, not options")
+			}
+			opts = q.GetLevels()
+		} else if len(q.GetLevels()) > 0 {
+			return Request{}, errors.New("question " + name + ": only a score takes levels")
+		}
+		r.Questions[name] = Question{Kind: k, Instructions: q.GetInstructions(), Options: slices.Clone(opts)}
+	}
+	return r, r.Validate()
+}
+
+func answersPB(in map[string]Answer) map[string]*decidev1.Answer {
+	out := make(map[string]*decidev1.Answer, len(in))
+	for n, a := range in {
+		out[n] = &decidev1.Answer{
+			Choice: a.Choice, Score: int32(a.Score), Value: a.Value, Probability: a.Probability,
+			Probabilities: a.Probabilities, Confidence: a.Confidence, Abstained: a.Abstained,
+		}
+	}
+	return out
+}

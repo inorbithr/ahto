@@ -76,6 +76,18 @@ func (s *Server) Refuse(ctx context.Context) error {
 	return nil
 }
 
+// AskModel is the model an Ask of the named agent ("" or "default" for the default agent)
+// uses when it names none: the agent's ask_model. It is "" when the agent is unknown or
+// the CLI picks its own.
+func (s *Server) AskModel(name string) string {
+	a, err := s.reg.Get(name)
+	if err != nil {
+		return ""
+	}
+	m, _ := a.Info().ResolveModel(JobAsk, "")
+	return m
+}
+
 func (s *Server) ListAgents(ctx context.Context, _ *agentv1.ListAgentsRequest) (*agentv1.ListAgentsResponse, error) {
 	if err := s.Refuse(ctx); err != nil {
 		return nil, err

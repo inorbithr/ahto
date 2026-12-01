@@ -61,6 +61,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
 | `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch ([agents](agents.md#use-it)) |
 | `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
+| `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains ([configuration](configuration.md#decisions)) |
 | `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
 
 ## Global flags
