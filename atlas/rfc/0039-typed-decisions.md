@@ -103,7 +103,10 @@ did so would be a bug.
 | A provider returns a malformed or hostile answer | `Settle` rejects it (ABORTED); a body over 1 MiB is cut off; errors never echo the body |
 | The key leaks | Bearer only; redirects are not followed so it is not forwarded; https required unless loopback; the key never appears in an error, log row or settings listing |
 | A sidecar URL points off the machine | `decide.base_url` must be loopback; a URL with credentials is refused |
-| The log leaks the state | Hash only. Residual risk: a guessable, low-entropy state can be confirmed against the hash; the runs file is private (0600) |
+| The log leaks the state | Hash only, and the hash is HMAC-SHA256 under a node-local 32-byte key (`decisions.key`, 0600, beside the runs file), so a guessable state cannot be confirmed without the key. Test: `TestStateHashIsKeyed` |
+| A model's stated probability is trusted as a measured one | Each response and row carries `calibrated`: false for the agent provider, true for local and jev. The agent abstains only when the caller sets a threshold |
+| A caller rewrites outcomes of other decisions | `RecordOutcome` is admin-only like `Decide`, validates each value against the logged type, and answers NOT_FOUND for an unknown id |
+| The alpha hosted shape changes silently | The jev adapter pins the request and response shape (`TestJevShapeIsPinned`), fails closed (ABORTED on a type or shape mismatch, UNAVAILABLE on a missing answer) and logs unknown field names only |
 | A remote or public client spends the owner's key | Refused on a public gateway; with `protocol.allow_remote`, a signed-in person is required, as for agents |
 | A slow provider stalls the gateway | Per-call `decide.timeout`; DEADLINE_EXCEEDED |
 
@@ -121,14 +124,15 @@ did so would be a bug.
 
 A hash makes a decision auditable but not replayable. Rounding Eden's weighted score loses the
 spread, which stays in the probabilities. The agent baseline costs a model call and its
-self-reported probabilities are weak, which is why it benchmarks the others and is not the
-default.
+self-reported probabilities are not calibrated (`calibrated` is false), so it abstains on
+confidence only when the caller asks for a threshold. It is the default because it was the most
+accurate of the candidates on the labelled check, and `RecordOutcome` lets a caller store what
+happened so the calibration can be measured later.
 
 ## Open questions
 
-- The hosted endpoint is alpha; its shape may change.
+- The hosted endpoint is alpha and experimental; its shape may change. The adapter fails closed rather than guess.
 - Whether `local` should offer a batch call once a caller needs many states at once.
-- A keyed hash (HMAC) for the state hash, if low-entropy states matter.
 
 ## Decision
 
@@ -142,4 +146,9 @@ decision informs and never authorizes.
   provider mapping for local and jev, abstain, validation, a log row without raw state, jev
   refused without a key, timeout, agent fallback, and the decisions table with prune. They
   fail before (the package does not exist) and pass after.
-- Not built: a batch call, a keyed state hash, a decision cache, any caller inside ahto.
+- 2026-12-01: added the keyed state hash, `calibrated` (false for the agent, which abstains only
+  on a caller threshold), `RecordOutcome` (REST `POST /v1/decide/{decision_id}/outcome`, MCP
+  `decide_record_outcome`, `ahto decide --outcome`), migration 00009 (`calibrated`, `outcomes`,
+  `outcome_at`) and the pinned, fail-closed jev adapter. Tests: keyed hash, agent not
+  calibrated, outcome round trip and validation, jev shape with a fake server.
+- Not built: a batch call, a decision cache, any caller inside ahto.
