@@ -342,7 +342,9 @@ cache that fails, returns a Go error instead of a code.
   handle; todo_count skips `too_large` and `not_found` blobs and logs them.
 - **One wazero runtime per memory limit.** wazero caps memory per runtime
   (`WithMemoryLimitPages`), not per module. The runtimes share one `CompilationCache`, so a
-  module compiles once per process (or once per machine with `Options.CompileDir`).
+  module compiles once per process (or once per machine with `Options.CompileDir`). The CLI
+  sets it to `<lake>/cache/wasm`, since each `ahto function` command is its own process, and
+  `function call` on a built-in skips loading the functions folder: it runs no module.
 - **A fresh instance per batch, no pool.** Measured: the fixed cost of a batch (instantiate,
   the Go runtime's `_initialize`, one call) is 1.4 ms on an Apple M4 Pro. At 4,096 rows per
   batch that is under 0.5% of a todo_count batch. A pool would save that and lose two

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -510,13 +512,16 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	if lakeDir == "" {
 		lakeDir = lake.DefaultDir()
 	}
+	// Compiled modules stay in the lake's cache, so a later process (each `ahto function`
+	// command is one) loads them instead of compiling every module again.
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:      function.Dir(lakeDir),
-		Blobs:    src.FunctionBlobs(),
-		SQL:      src.FunctionSQL(),
-		Resolve:  src.FunctionResolve(),
-		Builtins: src.Builtins(),
-		Logger:   log.Logger,
+		Dir:        function.Dir(lakeDir),
+		CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm"),
+		Blobs:      src.FunctionBlobs(),
+		SQL:        src.FunctionSQL(),
+		Resolve:    src.FunctionResolve(),
+		Builtins:   src.Builtins(),
+		Logger:     log.Logger,
 	})
 	if err != nil {
 		_ = src.Close()

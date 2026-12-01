@@ -417,3 +417,14 @@ func TestRunsOutlastRestart(t *testing.T) {
 		t.Errorf("a run after a broken file: %v %v", out.GetRun(), err)
 	}
 }
+
+// IsBuiltin names only the built-ins, so the CLI can skip loading the functions folder
+// (and compiling its modules) when a call needs none of it.
+func TestIsBuiltin(t *testing.T) {
+	s := builtinServer(t)
+	for name, want := range map[string]bool{"other": true, "nope": false, "": false} {
+		if got := s.IsBuiltin(name); got != want {
+			t.Errorf("IsBuiltin(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

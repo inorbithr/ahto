@@ -755,6 +755,46 @@ tree-sitter languages and the `fn_` tables.
 Nothing in code. The scripts and lakes lived on the bench server only and were deleted
 after the run.
 
+## `ahto function call` compiled every module first (2026-12-01)
+
+### Asked
+
+Built-in history functions (co_changes, hot_files, security_fix_commits) took 2 to 4 s
+from the CLI, while `ahto query sql` on the same lake answered in 0.2 s. Why, and make
+them as fast as the query under them.
+
+### Found
+
+`--profile report` on `function call security_fix_commits` against a nine-repository lake
+showed `engine.open` starting at 2,141 ms of a 3,255 ms run. The CPU profile put the gap in
+`function.Server.Start`, which compiled every WASM module in the lake's functions folder
+with wazero. Nothing kept the compiled code: `ServerOptions.CompileDir` was unset in the
+CLI, so the cache lived in memory and died with the process. Every command paid the
+compile again, and a built-in runs no module at all.
+
+### Decided
+
+- `function call <built-in>` does not start the functions folder.
+  `function.Server.IsBuiltin` says which names are built-ins.
+- The CLI sets `CompileDir` to `<lake>/cache/wasm`. The lake layout already says `cache`
+  holds files any ahto may rebuild from the lake, so deleting it is safe.
+
+### Built
+
+`cli/function.go` (`openBackends`), `cli/settings.go`, `src/function/service.go`
+(`IsBuiltin`) and `TestIsBuiltin`.
+
+### Proof
+
+Same lake, same machine, a busy Mac (load average 100 to 230, so single runs vary):
+
+| Call | Before | After |
+|---|---|---|
+| security_fix_commits, profiled | 3.25 s (`engine.open` at 2,141 ms) | 0.94 s (`engine.open` at 115 ms) |
+| hot_files | 1.5 to 1.6 s | 0.7 to 0.9 s |
+| co_changes | 1.2 to 1.3 s | 0.7 to 1.0 s |
+| todo_count (a WASM module), after the first run | 1.1 to 1.9 s | 0.17 s |
+
 ## Next
 
 - **`extractor.nodes` allocations (ours).** 117 GB per golang/go crawl: intern the kind
