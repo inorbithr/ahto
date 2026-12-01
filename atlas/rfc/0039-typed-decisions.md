@@ -107,7 +107,7 @@ did so would be a bug.
 | A model's stated probability is trusted as a measured one | Each response and row carries `calibrated`: false for the agent provider, true for local and jev. The agent abstains only when the caller sets a threshold |
 | A caller rewrites outcomes of other decisions | `RecordOutcome` is admin-only like `Decide`, validates each value against the logged type, and answers NOT_FOUND for an unknown id |
 | The alpha hosted shape changes silently | The jev adapter pins the request and response shape (`TestJevShapeIsPinned`), fails closed (ABORTED on a type or shape mismatch, UNAVAILABLE on a missing answer) and logs unknown field names only |
-| A remote or public client spends the owner's key | Refused on a public gateway; with `protocol.allow_remote`, a signed-in person is required, as for agents |
+| A remote or public client spends the owner's key | Refused on a public gateway; with `protocol.allow_remote`, a signed-in person is required, and on a members network identity admits admins only (`decideService` in `adminOnly`, tested for a member and an admin), as for agents |
 | A slow provider stalls the gateway | Per-call `decide.timeout`; DEADLINE_EXCEEDED |
 
 ## Alternatives considered
