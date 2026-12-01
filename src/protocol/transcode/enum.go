@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -94,8 +95,9 @@ func unmarshal(raw []byte, m proto.Message) error {
 	return protojson.Unmarshal(raw, m)
 }
 
-// fixEnums rewrites, in place, the enum names in a decoded JSON object of message md.
-// It leaves alone what it does not know, so protojson says what is wrong with it.
+// fixEnums rewrites, in place, the enum names in a decoded JSON object of message md,
+// and the numbers and booleans given as values of a map of strings (mapStrings). It
+// leaves alone what it does not know, so protojson says what is wrong with it.
 func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
@@ -107,7 +109,11 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 		if fd == nil {
 			fd = md.Fields().ByName(protoreflect.Name(k))
 		}
-		if fd == nil || fd.IsMap() {
+		if fd == nil {
+			continue
+		}
+		if fd.IsMap() {
+			changed = mapStrings(fd, fv) || changed
 			continue
 		}
 		items := []any{fv}
@@ -143,4 +149,26 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// mapStrings writes a number or a boolean given as a value of a map<string, string>
+// as its text: {"limit": 5} is {"limit": "5"}. Callers, models most of all, write a
+// built-in's args as JSON values, and the text of each is what the map holds.
+func mapStrings(fd protoreflect.FieldDescriptor, v any) bool {
+	obj, ok := v.(map[string]any)
+	if !ok || fd.MapValue().Kind() != protoreflect.StringKind {
+		return false
+	}
+	changed := false
+	for k, item := range obj {
+		switch x := item.(type) {
+		case json.Number:
+			obj[k] = x.String()
+			changed = true
+		case bool:
+			obj[k] = strconv.FormatBool(x)
+			changed = true
+		}
+	}
+	return changed
 }

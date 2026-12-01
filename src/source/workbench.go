@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -147,15 +148,62 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
 	}
 	whole := proto.CloneOf(req)
-	whole.StartLine, whole.EndLine = 0, 0
+	whole.StartLine, whole.EndLine, whole.AuthorsOnly = 0, 0, false
 	out, err := s.blame(ctx, whole)
-	if err != nil || (start <= 1 && end == 0) {
-		return out, err
+	if err != nil {
+		return nil, err
 	}
-	if start > int(out.GetTotalLines()) {
-		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
+	if start > 1 || end != 0 {
+		if start > int(out.GetTotalLines()) {
+			return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
+		}
+		out = blameLines(out, max(start, 1), end)
 	}
-	return blameLines(out, max(start, 1), end), nil
+	if req.GetAuthorsOnly() {
+		return blameAuthors(out), nil
+	}
+	return out, nil
+}
+
+// blameAuthors sums a blame up by author: the lines each one last changed and the
+// commits they come from, most lines first, then by name. An author is their email, or
+// their name where the email is hidden.
+func blameAuthors(b *sourcev1.GetBlameResponse) *sourcev1.GetBlameResponse {
+	by := map[string]*sourcev1.BlameCommit{}
+	for _, c := range b.GetCommits() {
+		by[c.GetCommit()] = c
+	}
+	type tally struct {
+		a       *sourcev1.BlameAuthor
+		commits map[string]bool
+	}
+	authors := map[string]*tally{}
+	for _, h := range b.GetHunks() {
+		c := by[h.GetCommit()]
+		key := c.GetEmail()
+		if key == "" {
+			key = c.GetAuthor()
+		}
+		t := authors[key]
+		if t == nil {
+			t = &tally{a: &sourcev1.BlameAuthor{Author: c.GetAuthor(), Email: c.GetEmail()}, commits: map[string]bool{}}
+			authors[key] = t
+		}
+		t.a.Lines += h.GetLines()
+		t.commits[h.GetCommit()] = true
+	}
+	out := &sourcev1.GetBlameResponse{TotalLines: b.GetTotalLines(), Authors: make([]*sourcev1.BlameAuthor, 0, len(authors))}
+	for _, t := range authors {
+		t.a.Commits = lake.Int32(len(t.commits))
+		out.Authors = append(out.Authors, t.a)
+	}
+	slices.SortFunc(out.Authors, func(x, y *sourcev1.BlameAuthor) int {
+		if c := cmp.Compare(y.GetLines(), x.GetLines()); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.GetAuthor(), y.GetAuthor())
+	})
+	return out
 }
 
 // blameLines is the part of a whole blame from line start to end (0 for the last): the

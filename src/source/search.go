@@ -229,6 +229,10 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
 		hit.Repo, hit.Commit = name, commit
+		if c := hit.GetCommitHit(); c != nil {
+			// A commit hit names its own commit: one id, not the head beside it.
+			hit.Commit = c.GetOid()
+		}
 		p.hits = append(p.hits, found{rank: rank, pos: pos, repo: p.repo, hit: hit})
 	}
 	switch p.kind {

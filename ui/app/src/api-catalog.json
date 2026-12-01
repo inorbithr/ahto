@@ -551,7 +551,7 @@
     "name": "GetBlame",
     "method": "GET",
     "path": "/v1/source/blame",
-    "description": "Says which commit last changed each line of a file at a commit, as\n`git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in\nfile order and each commit they name once. Lines carried across a rename keep the path\nthey had then."
+    "description": "Says which commit last changed each line of a file at a commit, as\n`git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in\nfile order and each commit they name once. Lines carried across a rename keep the path\nthey had then. With authors_only it answers only how many lines each author last\nchanged, most first: who owns a file, in a few lines."
   },
   {
     "tag": "source",
