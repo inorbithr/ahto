@@ -303,6 +303,18 @@ func (st *state) retire() {
 	}
 }
 
+// hold takes a user on st while st is still the current state, so swap cannot retire it
+// until the user is done; false once a newer manifest replaced it.
+func (s *Server) hold(st *state) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cur != st {
+		return false
+	}
+	st.users.Add(1)
+	return true
+}
+
 // acquire returns the current state for one call; release gives it back. It fails with
 // Unavailable while there is no lake to read.
 func (s *Server) acquire(ctx context.Context) (*state, func(), error) {
