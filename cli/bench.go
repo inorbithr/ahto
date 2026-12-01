@@ -374,7 +374,7 @@ func benchHead(ctx context.Context, s lake.Settings, row lake.RepositoryRow) (st
 // serveLocal serves ahto's MCP, as ahto serve does, on a free loopback port of this
 // process, and returns its URL and how to stop it.
 func serveLocal(ctx context.Context, cmd *ucli.Command) (url string, stop func(), err error) {
-	g, start, closeAll, err := gateway(ctx, cmd, nil)
+	g, start, closeAll, err := gateway(ctx, cmd, nil, nil)
 	if err != nil {
 		return "", nil, err
 	}
