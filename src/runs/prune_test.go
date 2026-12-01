@@ -79,3 +79,41 @@ func TestKeepIsValidated(t *testing.T) {
 		t.Fatalf("keep 1m: %v", err)
 	}
 }
+
+// A decision is a row of the decisions view, with hashes and no state, and Prune
+// deletes the decisions older than its cut-off with the runs.
+func TestDecisions(t *testing.T) {
+	st, c := openStore(t)
+	ctx := t.Context()
+	old := must[Decision](t)(st.AddDecision(ctx, Decision{
+		Caller: "loopback", Provider: "local", Model: "m", QuestionsHash: QuestionsHash([]string{"b", "a"}),
+		StateHash: Hash("state"), Answers: `{"a":{"choice":"x"}}`, LatencyMS: 12,
+	}))
+	if old.ID == "" || old.At.IsZero() {
+		t.Fatalf("id and time are set: %+v", old)
+	}
+	if QuestionsHash([]string{"a", "b"}) != QuestionsHash([]string{"b", "a"}) {
+		t.Error("the questions hash depends on order")
+	}
+	if _, err := st.AddDecision(ctx, Decision{Provider: "local"}); err == nil {
+		t.Error("a decision without hashes was written")
+	}
+	c.Add(48 * time.Hour)
+	must[Decision](t)(st.AddDecision(ctx, Decision{Caller: "loopback", Provider: "agent", QuestionsHash: "q", StateHash: "s", Answers: "{}", Abstained: true}))
+
+	count := func() (n int) {
+		if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM decisions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count() != 2 {
+		t.Fatalf("decisions: %d", count())
+	}
+	if _, err := st.Prune(ctx, c.Now().Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if count() != 1 {
+		t.Errorf("after prune: %d", count())
+	}
+}
