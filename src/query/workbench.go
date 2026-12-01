@@ -439,8 +439,10 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, cli
 const HiddenEmail = "[email hidden]"
 
 // emailPattern is an email address, the RE2 form of the UI's mask. emailRE is it as a
-// SQL string literal for client SQL; HideEmails applies it in Go.
-const emailPattern = `[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[A-Za-z]{2,}`
+// SQL string literal for client SQL; HideEmails applies it in Go. Neither part holds a
+// '/', and the local part holds a letter, digit or '_', so the redacted userinfo of a URL
+// ("https://***@example.com/r.git") keeps its host and path.
+const emailPattern = `[^\s<>()"',;:@/]*[A-Za-z0-9_][^\s<>()"',;:@/]*@[^\s<>()"',;:@/]+\.[A-Za-z]{2,}`
 
 var (
 	emailRE = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"

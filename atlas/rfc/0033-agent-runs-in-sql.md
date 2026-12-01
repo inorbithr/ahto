@@ -257,6 +257,16 @@ and the two clip fixes below.
   `<email>`. It now calls `query.HideEmailsSQL`, the helper behind the workbench's
   masked columns. Every answer writes `query.HiddenEmail` (`[email hidden]`), and the
   pattern is the broader one the workbench already used.
+- Email pattern fix. The broader pattern also took the redacted login of a repository
+  URL for an address: `https://***@example.com/r.git` became `https:[email hidden]`,
+  and the repository's host and path were lost. CI caught it in `TestRunBuiltins`. Only
+  excluding `/` from the domain is not enough, because the local part then matches
+  `//***` and the host is still eaten. The pattern now excludes `/` from both parts and
+  needs a letter, digit or `_` in the local part, so `***` is never an address.
+  `a.b@example.com` and `git@github.com` are still hidden, and a real login such as
+  `https://user@example.com/r.git` still is too, with its scheme and path kept. The UI
+  mask in `ui/app/src/query-data.ts` changed the same way. `TestHideEmails` (Go and
+  SQL) and the `maskRows` UI test hold the same cases and failed before the fix.
 - Test helpers. `querytest.Engine` (`src/query/querytest`) opens a read-only query
   engine over a fresh lake. The query and agent tests both use it. The source tests call
   built-ins through one `callBuiltin`, which holds the lookup, defaults and row loop.
