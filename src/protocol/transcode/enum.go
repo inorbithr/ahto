@@ -73,9 +73,11 @@ func enumNames(ed protoreflect.EnumDescriptor) string {
 	return strings.Join(names, ", ")
 }
 
-// unmarshal reads JSON into a message as protojson does, after it rewrites each enum it
-// finds by name to the name enumValue resolves. A name no value fits is an error that
-// lists the names, so a caller can fix it in one more call.
+// unmarshal reads JSON into a message as protojson does, after fixFields rewrites what
+// callers write loosely: each enum by name to the name enumValue resolves, and each
+// number or boolean in a map of strings to its text. A name no value fits is an error
+// that lists the names, so a caller can fix it in one more call. Every JSON surface
+// (REST, MCP, JSON-RPC, GraphQL, WebSocket, MQTT) reads its request here.
 func unmarshal(raw []byte, m proto.Message) error {
 	var v any
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -83,7 +85,7 @@ func unmarshal(raw []byte, m proto.Message) error {
 	if err := d.Decode(&v); err != nil {
 		return protojson.Unmarshal(raw, m)
 	}
-	changed, err := fixEnums(m.ProtoReflect().Descriptor(), v)
+	changed, err := fixFields(m.ProtoReflect().Descriptor(), v)
 	if err != nil {
 		return err
 	}
@@ -95,10 +97,10 @@ func unmarshal(raw []byte, m proto.Message) error {
 	return protojson.Unmarshal(raw, m)
 }
 
-// fixEnums rewrites, in place, the enum names in a decoded JSON object of message md,
+// fixFields rewrites, in place, the enum names in a decoded JSON object of message md,
 // and the numbers and booleans given as values of a map of strings (mapStrings). It
 // leaves alone what it does not know, so protojson says what is wrong with it.
-func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
+func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
 		return false, nil
@@ -113,7 +115,11 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 			continue
 		}
 		if fd.IsMap() {
-			changed = mapStrings(fd, fv) || changed
+			c, err := mapStrings(fd, fv)
+			if err != nil {
+				return false, err
+			}
+			changed = changed || c
 			continue
 		}
 		items := []any{fv}
@@ -137,7 +143,7 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 					changed = true
 				}
 			case fd.Kind() == protoreflect.MessageKind:
-				c, err := fixEnums(fd.Message(), item)
+				c, err := fixFields(fd.Message(), item)
 				if err != nil {
 					return false, err
 				}
@@ -153,11 +159,13 @@ func fixEnums(md protoreflect.MessageDescriptor, v any) (bool, error) {
 
 // mapStrings writes a number or a boolean given as a value of a map<string, string>
 // as its text: {"limit": 5} is {"limit": "5"}. Callers, models most of all, write a
-// built-in's args as JSON values, and the text of each is what the map holds.
-func mapStrings(fd protoreflect.FieldDescriptor, v any) bool {
+// built-in's args as JSON values, and the text of each is what the map holds. An
+// object, a list or null is an error that names the field and the key, where protojson
+// would name neither.
+func mapStrings(fd protoreflect.FieldDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok || fd.MapValue().Kind() != protoreflect.StringKind {
-		return false
+		return false, nil
 	}
 	changed := false
 	for k, item := range obj {
@@ -168,7 +176,23 @@ func mapStrings(fd protoreflect.FieldDescriptor, v any) bool {
 		case bool:
 			obj[k] = strconv.FormatBool(x)
 			changed = true
+		case string:
+		default:
+			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", fd.Name(), k, jsonKind(item))
 		}
 	}
-	return changed
+	return changed, nil
+}
+
+// jsonKind names the JSON type of a decoded value, for an error.
+func jsonKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case map[string]any:
+		return "an object"
+	case []any:
+		return "a list"
+	}
+	return fmt.Sprintf("%T", v)
 }

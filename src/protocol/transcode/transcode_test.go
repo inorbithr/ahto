@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/inorbithr/ahto/sdk/go"
@@ -237,21 +238,49 @@ func TestEnumNames(t *testing.T) {
 	}
 }
 
+// TestMapStrings checks that a number or boolean in a map<string, string> reaches the
+// request as its text, as written, through the MCP path (FromJSON) and the REST path
+// (Bind), and that an object, a list or null is refused with the key named.
 func TestMapStrings(t *testing.T) {
 	md := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
-	msg, err := FromJSON(md, []byte(`{"name":"hot_files","args":{"limit":5,"since":"2021-06-01","merges":false,"ratio":0.5}}`))
+	in := []byte(`{"name":"hot_files","args":{"limit":5,"all":true,"merges":false,"ratio":1.50,"big":12345678901234567890,"since":"2021-06-01"}}`)
+	want := map[string]string{"limit": "5", "all": "true", "merges": "false", "ratio": "1.50", "big": "12345678901234567890", "since": "2021-06-01"}
+	fromJSON, err := FromJSON(md, in)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("FromJSON: %v", err)
 	}
-	out, _ := ToJSON(msg)
-	for _, want := range []string{`"limit":"5"`, `"since":"2021-06-01"`, `"merges":"false"`, `"ratio":"0.5"`} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("want %s in %s", want, out)
+	bound, err := Bind(md, Binding{Verb: "POST", Body: "*"}, map[string]string{"name": "hot_files"}, nil, in)
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	for surface, msg := range map[string]protoreflect.ProtoMessage{"FromJSON": fromJSON, "Bind": bound} {
+		var req functionv1.CallRequest
+		raw, err := proto.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(raw, &req); err != nil {
+			t.Fatal(err)
+		}
+		if got := req.GetArgs(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s args = %v, want %v", surface, got, want)
 		}
 	}
-	for _, bad := range []string{`{"args":{"limit":[5]}}`, `{"args":{"limit":{"n":5}}}`, `{"name":5}`} {
-		if _, err := FromJSON(md, []byte(bad)); err == nil {
-			t.Errorf("%s: want an error", bad)
+	for _, bad := range []struct{ in, kind string }{
+		{`{"args":{"limit":{"n":5}}}`, "an object"},
+		{`{"args":{"limit":[5]}}`, "a list"},
+		{`{"args":{"limit":null}}`, "null"},
+	} {
+		_, err := FromJSON(md, []byte(bad.in))
+		if err == nil || !strings.Contains(err.Error(), `key "limit"`) || !strings.Contains(err.Error(), bad.kind) {
+			t.Errorf("FromJSON %s: %v, want an error naming the key and %s", bad.in, err, bad.kind)
 		}
+		_, err = Bind(md, Binding{Verb: "POST", Body: "*"}, nil, nil, []byte(bad.in))
+		if err == nil || !strings.Contains(err.Error(), `key "limit"`) {
+			t.Errorf("Bind %s: %v, want an error naming the key", bad.in, err)
+		}
+	}
+	if _, err := FromJSON(md, []byte(`{"name":5}`)); err == nil {
+		t.Error(`{"name":5}: want an error`)
 	}
 }
