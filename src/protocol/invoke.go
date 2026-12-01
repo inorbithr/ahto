@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"io"
 	"sync"
@@ -42,6 +43,22 @@ type Stream struct {
 // call runs only when it passes. Either way the backend reads its caller (the browser's
 // Origin, the client, and the person when sign-in is on) from the metadata in
 // principal.go.
+// allowWrite gates one write (a non-read-only rpc) when the gateway has no identity to
+// authorize it. With Options.Authorize set, identity has already decided every call, so
+// the gate is off. Without it, a loopback gateway still carries a write token (the CLI
+// mints one): the write must present it in the Ahto-Write header, which a cross-site page
+// or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
+// program's own (a self-call, MQTT) and passes. The comparison is constant time.
+func (g *Gateway) allowWrite(c *Caller) error {
+	if g.opts.Authorize != nil || g.writeToken == "" || c == nil {
+		return nil
+	}
+	if subtle.ConstantTimeCompare([]byte(c.WriteToken), []byte(g.writeToken)) == 1 {
+		return nil
+	}
+	return status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway")
+}
+
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
 	var b *backend
 	for _, c := range g.backends {
@@ -55,6 +72,11 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	v := visitOf(ctx)
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
+	}
+	if !ReadOnly(rpc) {
+		if err := g.allowWrite(CallerOf(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {

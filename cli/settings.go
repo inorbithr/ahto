@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -198,6 +201,15 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}
+	// Without identity a loopback gateway has no caller to authorize, so it mints a write
+	// token: every write (a non-read-only rpc, on every surface) must carry it in the
+	// Ahto-Write header. This closes the loopback write gap (atlas/studies/0036).
+	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
+		cfg.Protocol.WriteToken = token
+		if minted {
+			log.Info().Msgf("identity is off: minted a write token for this loopback gateway; a write needs it in the Ahto-Write header. Export it for your clients: AHTO_WRITE_TOKEN=%s", token)
+		}
+	}
 	opts.Local = local
 	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
@@ -206,6 +218,54 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// resolveWriteToken returns the write token a loopback gateway without identity requires in
+// the Ahto-Write header, and whether this call minted it. It is empty (the gate stays off)
+// when identity is on, when the gateway allows remote callers, or when no data dir is known
+// to persist one. Order: the config's own value, then $AHTO_WRITE_TOKEN, then a token
+// minted once and kept at 0600 under the data dir.
+func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
+	if cfg.Protocol.WriteToken != "" {
+		return cfg.Protocol.WriteToken, false
+	}
+	if identity || cfg.Protocol.AllowRemote {
+		return "", false
+	}
+	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
+		return t, false
+	}
+	return persistedWriteToken()
+}
+
+// persistedWriteToken reads the write token kept beside the lake under the data dir,
+// minting and writing one (0600) the first time. With no data dir it mints an in-memory
+// token that lasts the run.
+func persistedWriteToken() (string, bool) {
+	lake := lakedir.Default()
+	if lake == "" {
+		return mintToken(), true // no data dir: a fresh token each run
+	}
+	path := filepath.Join(filepath.Dir(lake), "write-token")
+	if b, err := os.ReadFile(path); err == nil {
+		if t := strings.TrimSpace(string(b)); t != "" {
+			return t, false
+		}
+	}
+	t := mintToken()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {
+			log.Warn().Err(err).Msg("could not persist the gateway write token; minting a fresh one each run")
+		}
+	}
+	return t, true
+}
+
+// mintToken is 32 random bytes as hex.
+func mintToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // taskService is the task service. Of the commands that build the gateway only `ahto

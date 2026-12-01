@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // get sends a GET with the headers and returns the response with its body read.
@@ -97,6 +101,48 @@ func TestWebApp(t *testing.T) {
 	// Only GET and HEAD reach the app.
 	if code, _ := do(t, "POST", url+"/", ""); code == 200 {
 		t.Errorf("POST /: %d", code)
+	}
+}
+
+// On a loopback gateway with identity off the gateway hands its own served page the write
+// token so the embedded app's same-origin writes pass the gate at Invoke (atlas/studies/0036,
+// ADR 0027). The token is injected only into index.html, only when the gate is live, and the
+// same-origin policy keeps a cross-site page from reading it. Assets and other files never
+// carry it, and a token with HTML-special characters cannot break out of the script.
+func TestWebAppWriteToken(t *testing.T) {
+	app := fstest.MapFS{
+		"index.html":          {Data: []byte("<!doctype html><head><title>app</title></head><body></body>")},
+		"assets/index-ab1.js": {Data: []byte("console.log(1)")},
+	}
+	const token = `tok</script><x>&"'`
+
+	// Identity off with a write token: index.html carries it, assets do not.
+	_, url := serveWith(t, Settings{WriteToken: token}, Options{UI: app})
+	idx := get(t, url+"/")
+	if !strings.Contains(idx.body, "Ahto-Write") || !strings.Contains(idx.body, `window.fetch`) {
+		t.Errorf("served index.html has no write-token shim:\n%.400s", idx.body)
+	}
+	if strings.Contains(idx.body, token) || strings.Contains(idx.body, "</script><x>") {
+		t.Errorf("the token is not HTML-escaped in the page:\n%.400s", idx.body)
+	}
+	if strings.Contains(idx.body, `\u003c/script\u003e`) == false {
+		t.Errorf("expected the token's < > escaped as \\u00xx:\n%.400s", idx.body)
+	}
+	if js := get(t, url+"/assets/index-ab1.js"); strings.Contains(js.body, "Ahto-Write") {
+		t.Errorf("an asset carries the write token: %.200s", js.body)
+	}
+
+	// No write token: the page is served untouched.
+	_, plain := serveWith(t, Settings{}, Options{UI: app})
+	if b := get(t, plain+"/").body; strings.Contains(b, "Ahto-Write") {
+		t.Errorf("index.html carries a token with none set:\n%.200s", b)
+	}
+
+	// Identity on (Authorize set): identity decides every call, so no token is injected.
+	auth := func(*Caller, *transcode.Rpc, proto.Message) (string, error) { return "someone", nil }
+	_, ident := serveWith(t, Settings{WriteToken: token}, Options{UI: app, Authorize: auth})
+	if b := get(t, ident+"/").body; strings.Contains(b, "Ahto-Write") {
+		t.Errorf("index.html carries a token while identity is on:\n%.200s", b)
 	}
 }
 

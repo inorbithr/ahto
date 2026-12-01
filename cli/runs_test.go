@@ -26,6 +26,7 @@ func loopback(t *testing.T, h http.Handler, method, path, body string) reply {
 	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1"+path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234" // httptest's default 192.0.2.1 is not loopback
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Ahto-Write", testWriteToken) // a write needs the token; harmless on reads
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	res := rec.Result()

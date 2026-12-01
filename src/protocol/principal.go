@@ -30,6 +30,12 @@ const (
 const (
 	SessionCookie = "ahto_session"
 	SessionHeader = "ahto-session"
+	// WriteHeader carries the gateway's write token. On a loopback gateway with identity
+	// off, a write (a non-read-only rpc) must send it, and the gateway checks it here and
+	// never forwards it to a backend. A page from another origin, or a DNS-rebinding
+	// attacker, can reach the loopback port but cannot set this custom header or read the
+	// token cross-origin, so it cannot forge a write.
+	WriteHeader = "ahto-write"
 	// sessionService is the one service whose answers may set a caller's session.
 	sessionService = "ahto.identity.v1.IdentityService"
 	// cookieAge is the cookie's own limit; the node ends an idle session itself.
@@ -43,6 +49,7 @@ type Caller struct {
 	HasSession bool
 	Origin     string // the Origin header, empty for clients that are not browsers
 	Client     string // the User-Agent
+	WriteToken string // the Ahto-Write header, checked against the gateway's when identity is off
 	Loopback   bool   // the socket, the Host and any Origin are this machine
 	TLS        bool
 	grpc       bool
@@ -70,8 +77,8 @@ func CallerOf(ctx context.Context) *Caller {
 // callerOf reads the Caller of a request the guard let in.
 func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 	c := &Caller{
-		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), Loopback: loopback,
-		TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
+		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), WriteToken: r.Header.Get(WriteHeader),
+		Loopback: loopback, TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
 	}
 	if !loopback && LoopbackOrigin(c.Origin) {
 		c.Origin = "" // a remote caller does not speak for this machine's pages, or their passkeys
