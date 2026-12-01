@@ -54,8 +54,19 @@ const localAnswer = `{"model":"jev-local","answers":{
 func cfg(base string) Settings {
 	var s Settings
 	s.SetDefaults()
-	s.BaseURL = base
+	s.Provider, s.BaseURL = Local, base
 	return s
+}
+
+func TestDefaultProviderIsAgent(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	if s.Provider != Agent || s.Fallback != "" || s.Jev.APIKey != "" {
+		t.Fatalf("defaults: provider %q fallback %q", s.Provider, s.Fallback)
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type memLog struct {

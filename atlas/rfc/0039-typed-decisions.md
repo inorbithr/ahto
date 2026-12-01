@@ -65,6 +65,8 @@ answered, nothing is unasked). A provider that breaks this is ABORTED, never tru
   fallback and the benchmark baseline. Its probabilities are the model's own words and are less
   calibrated than a classifier's.
 
+**Default.** The default provider is `agent` (haiku): on a 60-item labelled check it was the most accurate of the three candidates (0.87 against 0.58 and 0.40 for two local models), so `local` is opt-in through config and `jev` stays off unless configured. A local model may later serve as a first pass for bool decisions, with low-confidence answers escalated to the agent provider.
+
 **Confidence.** Choice and score confidence is the provider's, or the probability of the pick
 when it gives none. A bool has no confidence from Eden, so it is `max(p, 1-p)`: the default
 threshold therefore abstains on a near 50/50 bool.

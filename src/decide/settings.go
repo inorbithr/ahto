@@ -27,9 +27,9 @@ const (
 
 // Settings are the decide section of the config.
 type Settings struct {
-	// Provider answers a decision that names none: local (default), jev or agent.
+	// Provider answers a decision that names none: agent (default), local or jev.
 	Provider string `yaml:"provider"`
-	// BaseURL is the local sidecar's address. It must be on this machine. Default
+	// BaseURL is the local sidecar's address, used only when provider is local. It must be on this machine. Default
 	// DefaultBaseURL.
 	BaseURL string `yaml:"base_url"`
 	// Threshold is the confidence under which an answer abstains, 0 to 1. Default
@@ -67,7 +67,7 @@ type AgentSettings struct {
 
 // SetDefaults fills the defaults.
 func (s *Settings) SetDefaults() {
-	s.Provider, s.BaseURL, s.Threshold, s.Timeout = Local, DefaultBaseURL, DefaultThreshold, DefaultTimeout
+	s.Provider, s.BaseURL, s.Threshold, s.Timeout = Agent, DefaultBaseURL, DefaultThreshold, DefaultTimeout
 	s.Jev.BaseURL, s.Jev.Model = DefaultJevURL, DefaultJevModel
 	s.Agent.Name = "default"
 }
