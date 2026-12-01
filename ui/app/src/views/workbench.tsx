@@ -260,28 +260,30 @@ function lensHref(
 type Side = "left" | "right";
 const Slots = createContext<{
   el: Record<Side, HTMLElement | null>;
-  claim: (side: Side, by: number) => void;
+  claim: (side: Side, by: number, open?: boolean) => void;
 } | null>(null);
 
 /** Puts a lens's own panel where the folder tree (left) or the inspector (right) is, as the design does:
  *  City's Layers and Building, Overview's Repositories and Lately. The default panel comes back when the
  *  lens goes. */
-function SidePanel({ side, children }: { side: Side; children: ReactNode }) {
+function SidePanel({ side, open, children }: { side: Side; open?: boolean; children: ReactNode }) {
   const slots = useContext(Slots);
   const claim = slots?.claim;
   useEffect(() => {
     if (!claim) return;
-    claim(side, 1);
-    return () => claim(side, -1);
-  }, [claim, side]);
+    claim(side, 1, open);
+    return () => claim(side, -1, open);
+  }, [claim, side, open]);
   const el = slots?.el[side];
   return el ? createPortal(children, el) : null;
 }
 export const LeftPanel = ({ children }: { children: ReactNode }) => (
   <SidePanel side="left">{children}</SidePanel>
 );
-export const RightPanel = ({ children }: { children: ReactNode }) => (
-  <SidePanel side="right">{children}</SidePanel>
+/** `open`: shown even when the person closed the inspector, without its Inspector head (the panel brings
+ *  its own head and X), as a form the person just asked for (Add probe) must be seen. */
+export const RightPanel = ({ open, children }: { open?: boolean; children: ReactNode }) => (
+  <SidePanel side="right" open={open}>{children}</SidePanel>
 );
 
 /** The workbench at a repository, the whole window as on the design (artifact project/*.dc.html): the top
@@ -588,15 +590,16 @@ export function Shell({
 }) {
   const [leftEl, setLeft] = useState<HTMLElement | null>(null);
   const [rightEl, setRight] = useState<HTMLElement | null>(null);
-  const [claims, setClaims] = useState({ left: 0, right: 0 });
+  const [claims, setClaims] = useState({ left: 0, right: 0, opened: 0 });
   const claim = useCallback(
-    (side: Side, by: number) => setClaims((c) => ({ ...c, [side]: c[side] + by })),
+    (side: Side, by: number, open?: boolean) =>
+      setClaims((c) => ({ ...c, [side]: c[side] + by, opened: c.opened + (open && side === "right" ? by : 0) })),
     [],
   );
   const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
   const hasLeft = !!left || claims.left > 0;
   const showLeft = (explorer?.open ?? true) && hasLeft;
-  const showRight = inspector ? inspector.open : claims.right > 0;
+  const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
   const tip = useRailTip();
   // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
   const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
@@ -665,7 +668,7 @@ export function Shell({
             aria-label="Inspector"
             className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", showRight && "xl:flex")}
           >
-            {inspector ? (
+            {inspector && !claims.opened ? (
               <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
                 <span className={EYEBROW}>Inspector</span>
                 <button
