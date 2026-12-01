@@ -339,3 +339,13 @@ Chunk 1 is done when all of these hold:
   - **Verified (2026-12-01):** vite on the change, headless Chrome with the probes and logs calls answered by a test probe on `shop-api` with four hits (one with no trace) pointing at a real lake commit's `src/debug/probes.go` line 126 (nothing of it ships).
     - 1440 px light and dark: "Snapshot at probes.go:126", four rows, hit 4 picked, the values after line 126, both side panes. 1100 px: the inspector folds below the code. 390 px: both panes fold into cards. `?hit=2` picks hit 2 and its trace reads "—". A logpoint reads "Logpoint at …" with the log line in the inspector. No console errors, no sideways scroll, and the page text holds no `/home/`, `/Users/`, `/root/` or `file://`.
     - `npx tsc -b` clean; `node --test test/*.test.ts` 460 pass, 0 fail, 1 skipped; `vite build` output holds no repository link, `0x19` or `pages.dev`, and only the `git@github.com` email.
+  - **Deployed:** f01bf08 on the demo at 04:07 UTC; the server reports `v0.1.3-91-gf01bf08`. The deploy is recorded in study 0007. Checked on the live demo on 2026-12-01:
+    - `https://demo.ahto.dev/`, `/api/healthz` and `https://ahto.dev/` answer 200.
+    - The page, its entry script `/assets/index-bP6t4QjL.js` and the 116 scripts and one stylesheet they load hold no `0x19` or `pages.dev`, and no link to the repository. The only email is `git@github.com`, a docs example. The only local paths are the `/Users/you/…` and `/home/you/…` examples in the add-repository form and the docs.
+    - In headless Chrome, About and Settings show no update button and send no `base/update` request. `#/debugger` and `#/debugger/probe/x` show the public intro. None of the four pages logs a console error.
+- 2026-12-01: two canvas frames are left unbuilt until the gateway has their data.
+  - **Asked:** that the Debugger's pages look like the canvas, with real data only.
+  - **Found (main at 6e8cbb6, 2026-12-01):**
+    - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes.
+    - **Agent session** lists the MCP calls an agent made in one session. The gateway keeps no such list: its MCP middleware in `src/protocol/mcp.go` only calls `refreshSoon`, and nothing under `src/protocol` stores or audits a tool call.
+  - **Decided:** neither page is built. A page with no data behind it would show made-up rows. Each page is built when its data exists: record probes for the first, a stored log of each session's MCP calls for the second. Both are gateway work.
