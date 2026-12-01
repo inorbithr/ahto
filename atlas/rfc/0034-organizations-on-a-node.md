@@ -1,0 +1,217 @@
+---
+kind: rfc
+number: 34
+title: Organizations on a node, and what a node shares with each
+status: draft
+date: 2026-12-01
+public: false
+summary: "An organization is an RFC 0008 network; nothing new is named. A node may now be in several networks at once, each with its own key, host and listen addresses, so the organizations cannot link it. What a node shares with a network is a list in that network's settings, `share`, with repository globs and read or run access. Nothing is shared by default, and settings, keys and local runs are never shareable. A read-only P2PService lists the networks and what this node shares in each, so a client can show Personal next to each organization; the client keeps the chosen network in its URL, never on the server. A node joins with a CA-signed invite whose fingerprint is checked out of band, then the existing admit. The demo gets an organization network that ahto deploys."
+---
+
+# Organizations on a node, and what a node shares with each
+
+## Asked (owner, 2026-12-01)
+
+"btw the demo p2p is bootstrap and I am thinking how can we create on that demo itself actual
+ahto network and then have it connected to my local mac but (a) mac has some data I don't want
+to share like some repos [...] that is private repos and things so when connected to ahto
+network I should get some other view where I can switch between networks or pesonal stuff."
+
+Then: "so basically like introducing organizations", and the screens go to the UI and site
+session while this session builds the backend.
+
+## What exists (read 2026-12-01, main at 3e48f9e)
+
+- **An organization is already a network** (RFC 0008, Words): its own CA, membership log,
+  protocols under `/ahto/<id>/`, and private DHT. `p2p.Network` in `src/p2p/settings.go` holds
+  `id`, `ca`, `admission`, `key_file`, `psk_file`, `bootstrap`, `peers`, `authority` and
+  `audit`.
+- **One network per process.** `Settings.Validate` refuses a second one ("one network for
+  now"), and `serveP2P` (`cli/p2p.go`) starts `Network("")`. The listen addresses are global
+  (`p2p.listen`).
+- **Keys are already per network** (`<id>.key`), so a node in two networks has two peer IDs.
+- **Nothing but membership crosses the network yet.** The stream handlers are members, lease
+  and cosign. Lake files, snapshot announcements and forwarded rpcs are RFC 0008 chunk 5,
+  not built. The `rpcs.allow` list in RFC 0008's example config is not in the code.
+- **No P2PService.** RFC 0008 planned `GetSelf`, `ListPeers`, `WatchPeers`, `ListMembers`
+  and `GetNetwork`; none is in `proto/`.
+- **Invites join a person, not a node.** `IdentityService.CreateInvite` and `AcceptInvite`
+  add a person with a role to the identity log. They carry no CA, bootstrap or network id,
+  and there is no `ahto p2p join`.
+- **Per-repository rules today:**
+  - `GrantRole` scopes a role to repository globs (`Grant.scoped`, checked in
+    `identity.Service.Authorize` with `protocol.Policy`);
+  - `agents.dispatch.repos` globs (RFC 0030) say which repositories a peer may run agents on.
+  Both are about people and runs on this node, not about what leaves it.
+- **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`).
+  `lake.locations` says where a repository's files live; it is not an access list.
+- **The demo server runs `public: true`** with no `p2p` section (`scripts/demo-server.sh`).
+  Public mode lets anyone read through the gateway without a session.
+
+## Decision
+
+1. **No new entity.** An organization is an RFC 0008 network. "Personal" is this node with no
+   network chosen: everything on it, shared with nobody.
+2. **Several networks per process.** Each network gets its own libp2p host, key and listen
+   addresses. One process keeps one config, one gateway and one data directory. The two
+   organizations still see two unrelated peer IDs.
+3. **What a node shares is its own settings, per network.** A `share` list names repository
+   globs and `read` or `run`. The default is empty: nothing is shared. The organization's CA
+   cannot widen it; the log admits nodes, it does not reach into them.
+4. **One check, used by every path that lets data out.** `p2p.Shares.Allows(network, repo,
+   access)` is the only way announce, serve, fetch and dispatch decide. It takes no lock and
+   allocates nothing.
+5. **A read-only P2PService** reports networks, self and peers, and this node's shares per
+   network. The chosen network is client state, carried in the URL. The server keeps no
+   "current network".
+6. **Joining is a signed invite plus the existing admit.** The invite carries the network id,
+   CA public key, bootstrap addresses, admission and an expiry, signed by the CA. `ahto p2p
+   join` refuses it unless the CA fingerprint given on the command line matches.
+
+Why per-node settings and not the log: what leaves a laptop is the laptop owner's decision.
+A share in the organization's log would let whoever holds the CA key publish someone else's
+private repository. The log may later narrow what members accept; it never widens what a node
+gives.
+
+Why several hosts and not one host in several networks: one host means one peer ID, which
+links the node across organizations (RFC 0008, Identity). Separate processes would also work,
+but they need a config, gateway and data directory each, and the Personal view would then
+have to merge several gateways.
+
+## Design
+
+### Settings
+
+```yaml
+p2p:
+  enabled: true
+  networks:
+    - id: ahto-demo
+      ca: ed25519:BASE64...
+      admission: members
+      listen:                       # its own, required when there is more than one network
+        - /ip4/0.0.0.0/udp/4101/quic-v1
+        - /ip4/0.0.0.0/tcp/4101
+      bootstrap:
+        - /dns4/boot.example/udp/4100/quic-v1/p2p/12D3KooW...
+      share:                        # nothing by default
+        - repo: github.com/acme/*   # protocol.Policy glob, as in agents.dispatch.repos
+          access: read              # read: list and fetch; run: also dispatch agents to it
+    - id: acme
+      ...
+```
+
+Validation adds, each naming the field:
+
+- `networks` may hold more than one; with more than one, each sets `listen`, and no address
+  appears in two networks;
+- at most one network sets `authority.member` (the identity service follows one authority);
+- a `share` entry has a non-empty `repo` glob that `path.Match` accepts, and `access` is
+  `read` or `run`;
+- a glob that matches a data directory path (`settings`, `keys`, `runs`) is refused. These
+  are never repositories, but a mistyped glob must not reach them once file fetch exists.
+
+`share` is reloaded on SIGHUP, as `peers` is. Removing an entry stops new reads and runs at
+once. It cannot recall what members already fetched; the docs say so.
+
+### The check
+
+```go
+// Shares is what this node gives each network: compiled from settings, swapped on reload.
+type Shares struct{ ... }
+
+// Allows reports whether network may have access to repo. Unknown network: false.
+func (s *Shares) Allows(network, repo string, a Access) bool
+```
+
+- `run` implies `read`.
+- A repository must also pass `agents.dispatch.repos` to run; a share does not bypass it.
+- A node with `public: true` never returns through its public gateway anything it received
+  from a network (chunk 5 tags such data with its network). This is the demo's rule: a member
+  sharing into the demo organization does not make it public.
+
+### API: `ahto.p2p.v1.P2PService`
+
+Read-only, registered in the gateway like the others, so REST, gRPC and MCP all get it. Only
+a network admin or a loopback caller may call it while identity is on.
+
+| rpc | Returns |
+|---|---|
+| `ListNetworks` | per network: id, CA fingerprint, admission, this node's peer ID, mode, reachability, members, connected peers, and this node's shares |
+| `GetSelf(network)` | peer ID, listen, observed and announced addresses, reachability, NAT state |
+| `ListPeers(network)` | connected members with addresses, direction and latency |
+
+`WatchPeers` and `ListMembers` from RFC 0008 come later. Members' repositories appear in a
+network view only once chunk 5 serves them; until then the view shows members and this node's
+own shares, and says that members' repositories are not available yet.
+
+### Join
+
+1. An admin with the CA key runs `ahto p2p invite --network acme --ttl 24h`. The invite is a
+   base64 blob, signed by the CA:
+   - network id, admission, CA public key;
+   - bootstrap addresses;
+   - expiry.
+   It holds no private key. A network with a `psk_file` cannot be joined this way; the
+   command says to copy the file out of band.
+2. The joiner runs `ahto p2p join <invite> --fingerprint <hex>`. It checks the signature, the
+   expiry and that the fingerprint matches the CA. It then adds the network to the settings
+   file with `share: []`, makes the network's key, and prints the peer ID.
+3. The admin runs the existing `ahto p2p admit <peer id>`, which signs the member into the
+   log. The joiner's node finds the log from the bootstrap and connects.
+
+The fingerprint is what makes it safe: anyone can sign an invite with some key, so the
+joiner checks the key by a channel the invite did not come through. A second step stays
+because admission needs the CA key, which RFC 0008 keeps offline.
+
+### The demo organization
+
+ahto deploys it; this session never touches the demo. The runbook goes in `docs/p2p.md`:
+
+- make the CA offline with `ahto p2p ca init`, then `admit` the demo node;
+- set the demo node to `mode: server`, `relay_service: true`, a public `announce`, and the
+  network's `listen`;
+- keep `public: true` for the site; the public-gateway rule above keeps shared data out of it;
+- a Mac joins with the invite and fingerprint, behind NAT, through the relay or a punched
+  hole.
+
+## Chunks, each with its grouped tests
+
+1. **Several networks and the share list.**
+   - Build: `listen` and `share` per network, the validation above, `Shares` and its reload,
+     `serveP2P` starting one node per network.
+   - Tests:
+     - two networks in one process, each reached by its own peer and not by the other's;
+     - a node's two peer IDs differ;
+     - each validation error names its field;
+     - `Allows` for no shares, a glob, `run` implying `read`, an unknown network, and after a
+       reload that removes an entry;
+     - a benchmark showing `Allows` at 0 allocations.
+2. **P2PService.** The proto, the service, gateway registration. Tests: `ListNetworks` over REST
+   lists both networks and their shares; a member without admin is refused; loopback passes.
+   The proto names then go to the UI session.
+3. **Join.** `ahto p2p invite` and `ahto p2p join`. Tests: a good invite joins; a wrong
+   fingerprint, a changed byte, an expired invite and a psk network are each refused; the
+   settings file keeps its other contents and comments.
+4. **Docs and the demo runbook.** `docs/p2p.md`, and `docs/networking.md`, which still
+   describes joining as if invites added nodes.
+5. **Enforcement where data leaves.** With RFC 0008 chunk 5: announce, serve, fetch and
+   dispatch each call `Allows`. Each path gets a test that an unshared repository is refused.
+
+## Risks
+
+- **A glob shares more than meant.** `ahto p2p status` lists, per network, the repositories
+  each glob matches today, so the owner sees what a glob covers before a member asks.
+- **Shared once is shared.** Stopping a share does not delete members' copies. The docs and
+  the API say so.
+- **Several hosts cost ports and memory.** Each network costs one listener pair and its
+  resource manager's share. Fine for a handful; `limits` stay per network.
+- **The invite reveals bootstrap addresses.** It is not a secret, but it should travel like a
+  private address list. It expires, and `join` does not log it.
+
+## Not in this plan
+
+- Members' repositories in a network view, and fetching them (RFC 0008 chunk 5).
+- Links between organizations (RFC 0008 chunk 6).
+- Organization-wide policy that narrows what members accept.
+- Recalling shared copies.

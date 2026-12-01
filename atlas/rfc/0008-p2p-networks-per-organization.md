@@ -1037,3 +1037,9 @@ Proof (darwin/arm64, Go 1.27.4, `GOMAXPROCS=1`, `-cpu 1`, `-p 1`, `nice -n 10`):
 - User accounts or authentication on the gateway.
 - Sharing the lake or rpcs between nodes (chunk 5) and links between organizations (chunk 6),
   beyond the design above.
+
+## Next: several networks per node (2026-12-01)
+
+RFC 0034 lifts "one network for now": a node may be in several organizations at once, each
+with its own host, key and listen addresses, and says per network what it shares (`share`,
+default nothing).
