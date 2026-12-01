@@ -31,6 +31,10 @@ const (
 	p2pService    protoreflect.FullName = "ahto.p2p.v1.P2PService"
 )
 
+// nodeStats is the one debug method only an admin may call: it names the machine's size
+// and use, and the key of the node (atlas/rfc/0037).
+const nodeStats protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
+
 var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
 	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
@@ -156,13 +160,14 @@ func adminRead(name protoreflect.Name) bool {
 // service spends the same keys, may send a state to a hosted model and keeps a log of every
 // call, so it is admin only too. The p2p
 // service names this node's peer ID, addresses and peers in every network it is in, which
-// links it across organizations (RFC 0034), so a member may not read it either.
+// links it across organizations (RFC 0034), so a member may not read it either. So is
+// the debug service's GetNodeStats, the signed snapshot of what this node uses.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
 	switch m.Parent().FullName() {
 	case agentService, decideService, p2pService:
 		return true
 	}
-	return false
+	return m.FullName() == nodeStats
 }
 
 // open is the fixed list of identity methods a caller without a session may call.

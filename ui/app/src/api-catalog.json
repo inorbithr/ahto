@@ -124,6 +124,13 @@
   },
   {
     "tag": "debug",
+    "name": "GetNodeStats",
+    "method": "GET",
+    "path": "/v1/debug/node/stats",
+    "description": "Answers a signed snapshot of what this node uses: build, CPU, memory and what its\nstores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls\nmade during one wait share it). The body is a JSON string, signed with the node key\n(atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a\nfigure the system cannot measure is left out. Unlike the other calls it follows the\np2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with\nsign-in off, loopback only; a public or remote gateway without sign-in does not serve\nit and names it in denied_rpcs. UNAVAILABLE when no node key is loaded."
+  },
+  {
+    "tag": "debug",
     "name": "GetTrace",
     "method": "GET",
     "path": "/v1/debug/traces/{trace_id}",

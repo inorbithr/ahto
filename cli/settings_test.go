@@ -15,6 +15,9 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // testWriteToken is the write token the package's HTTP helpers send. TestMain pins it
@@ -229,5 +232,72 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", path, "--log-level", "error", "serve", "--stdio", "--otlp-listen", "127.0.0.1:0"); err == nil || !strings.Contains(err.Error(), "otlp-listen") {
 		t.Errorf("public --otlp-listen: %v", err)
+	}
+}
+
+// Without a sign-in the node's stats are served to loopback only, and never when the
+// gateway is public or allows remote callers: it follows the p2p service's rules
+// (RFC 0037). GetInfo names the refusal in denied_rpcs.
+func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	t.Setenv(EnvPrefix+"ENV", "development")
+	stats := func(h http.Handler, addr, path string) (int, string) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1"+path, nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	const path = "/v1/debug/node/stats?window_seconds=1"
+	for _, tc := range []struct {
+		name, public, remote string
+		loopback             bool // a loopback caller reaches the handler
+		denied               bool // GetInfo lists it in denied_rpcs
+	}{
+		{name: "loopback", loopback: true},
+		{name: "public", public: "true", denied: true},
+		{name: "remote", remote: "true", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
+			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			serveSettings(t, nil, func(h http.Handler) {
+				code, body := stats(h, "127.0.0.1:1234", path)
+				// This node has no p2p network, so a call that reaches the handler is
+				// answered 503 (no key to sign with); a refused one never gets that far.
+				if (code == http.StatusServiceUnavailable) != tc.loopback {
+					t.Errorf("loopback caller: %d %s", code, body)
+				}
+				if code, body := stats(h, "192.0.2.1:1234", path); code == http.StatusOK || code == http.StatusServiceUnavailable {
+					t.Errorf("a remote caller reached the handler: %d %s", code, body)
+				}
+				_, info := stats(h, "127.0.0.1:1234", "/v1/base/info")
+				if got := strings.Contains(info, "GetNodeStats"); got != tc.denied {
+					t.Errorf("denied_rpcs names GetNodeStats = %v, want %v: %s", got, tc.denied, info)
+				}
+			})
+		})
+	}
+}
+
+// TestNodeStatsWithoutP2PServer: a node with a network key whose gateway runs without a p2p
+// server (serve --stdio, mcp-tools) gets no collector, so GetNodeStats answers UNAVAILABLE
+// instead of dereferencing a nil server for the fingerprint.
+func TestNodeStatsWithoutP2PServer(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := p2p.LoadKey(filepath.Join(dir, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
+	if c := nodeStats(&ucli.Command{}, cfg, nil, nil); c != nil {
+		t.Fatalf("collector without a p2p server: %+v", c)
+	}
+}
+
+// TestDebugDenyListCoversStreams: with sign-in on, a public or remote gateway denies
+// DebugService by listing its unary methods; a streaming method would escape that list.
+func TestDebugDenyListCoversStreams(t *testing.T) {
+	if s := debugv1.DebugService_ServiceDesc.Streams; len(s) != 0 {
+		t.Fatalf("DebugService has streaming methods the deny list does not name: %v", s)
 	}
 }

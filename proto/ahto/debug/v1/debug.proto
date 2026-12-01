@@ -12,7 +12,8 @@ syntax = "proto3";
 // There is no sign-in yet, and traces and logs carry anything a service logged, so the
 // service follows the agent service: a public gateway (public: true) and one that takes
 // remote clients (protocol.allow_remote) refuse every call, do not list the tools, and
-// name the rpcs in GetInfo's denied_rpcs. Lists page as ADR 0004 says.
+// name the rpcs in GetInfo's denied_rpcs. GetNodeStats is the exception: it follows the p2p
+// service's rules (admin with sign-in, loopback without). Lists page as ADR 0004 says.
 package ahto.debug.v1;
 
 import "ahto/base/v1/options.proto";
@@ -30,6 +31,18 @@ service DebugService {
   rpc ListTargets(ListTargetsRequest) returns (ListTargetsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/targets"};
+  }
+  // Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+  // stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+  // made during one wait share it). The body is a JSON string, signed with the node key
+  // (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+  // figure the system cannot measure is left out. Unlike the other calls it follows the
+  // p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+  // sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+  // it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+  rpc GetNodeStats(GetNodeStatsRequest) returns (GetNodeStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/node/stats"};
   }
   // Finds traces, newest first, each with its root span, duration, span count and first
   // error. All filters are optional and combine; page_size 0 is 50, at most 500, and
@@ -567,4 +580,26 @@ message RemoveProbeRequest {
 message RemoveProbeResponse {
   // The probe as it is now.
   Probe probe = 1;
+}
+
+// GetNodeStatsRequest is the input of GetNodeStats.
+message GetNodeStatsRequest {
+  // How long to measure the CPU over, in seconds. 0 is 10; anything else is clamped to
+  // 1..60.
+  int32 window_seconds = 1;
+}
+
+// GetNodeStatsResponse is the signed document of GetNodeStats. It carries no network name
+// and no peer ID.
+message GetNodeStatsResponse {
+  // The document's version: "ahto.node.stats/v1".
+  string schema = 1;
+  // The measurements as a JSON string. The signature covers exactly these bytes.
+  string body = 2;
+  // The network's public fingerprint, in hex (what `--fingerprint` takes).
+  string fingerprint = 3;
+  // The node's log key in hex, the key the signature checks against.
+  string key = 4;
+  // The base64 ed25519 signature over SHA-256 of "ahto/node-stats/v1\n" followed by body.
+  string signature = 5;
 }
