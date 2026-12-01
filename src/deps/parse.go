@@ -192,18 +192,22 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 	if err := yaml.Unmarshal(data, &lock); err != nil {
 		return nil, err
 	}
-	direct := map[string]bool{}
-	for n := range lock.Dependencies {
-		direct[n] = true
+	// direct is the version each project names, by package: a package the project names at
+	// one version can also sit in the lockfile at another, only through a dependency.
+	direct := map[string]map[string]bool{}
+	names := func(group map[string]yaml.Node) {
+		for n, node := range group {
+			if direct[n] == nil {
+				direct[n] = map[string]bool{}
+			}
+			direct[n][pnpmVersion(node)] = true
+		}
 	}
-	for n := range lock.DevDependencies {
-		direct[n] = true
-	}
+	names(lock.Dependencies)
+	names(lock.DevDependencies)
 	for _, imp := range lock.Importers {
 		for _, group := range []string{"dependencies", "devDependencies", "optionalDependencies"} {
-			for n := range imp[group] {
-				direct[n] = true
-			}
+			names(imp[group])
 		}
 	}
 	var out []Dependency
@@ -224,9 +228,28 @@ func parsePnpmLock(data []byte, _ Sibling) ([]Dependency, error) {
 		if strings.ContainsAny(v, ":/") { // a link, a file or a tarball URL, not a registry version
 			continue
 		}
-		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name]})
+		out = append(out, Dependency{Name: name, Version: v, Direct: direct[name][v] || direct[name][""]})
 	}
 	return out, nil
+}
+
+// pnpmVersion is the version an importer entry resolves to, without its peer suffix:
+// "version: 1.0.0(react@18.0.0)" in lockfile 6 and later, a bare "1.0.0" in 5. It is ""
+// when the entry has none.
+func pnpmVersion(n yaml.Node) string {
+	v := n.Value
+	if n.Kind == yaml.MappingNode {
+		v = ""
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == "version" {
+				v = n.Content[i+1].Value
+			}
+		}
+	}
+	if i := strings.IndexByte(v, '('); i > 0 {
+		v = v[:i]
+	}
+	return v
 }
 
 // parseCargoLock reads Cargo.lock. Packages without a source are the workspace's own

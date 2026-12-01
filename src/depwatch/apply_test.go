@@ -226,3 +226,22 @@ func TestCleanEnv(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// TestManifestDir finds the folder of an npm update the planner names by its lockfile
+// alone, and keeps a path that leads out of the export at the root.
+func TestManifestDir(t *testing.T) {
+	tr := &trainer{dir: filepath.FromSlash("/x")}
+	for _, c := range []struct {
+		paths []string
+		want  string
+	}{
+		{[]string{"ui/app/pnpm-lock.yaml"}, "/x/ui/app"},
+		{[]string{"pnpm-lock.yaml"}, "/x"},
+		{[]string{"../out/pnpm-lock.yaml"}, "/x"},
+		{[]string{"ui/package.json", "ui/app/pnpm-lock.yaml"}, "/x/ui"},
+	} {
+		if got := tr.manifestDir(upd(deps.NPM, "p", "1", "2", Patch, c.paths...), "package.json", "pnpm-lock.yaml"); got != filepath.FromSlash(c.want) {
+			t.Errorf("%q: %s, want %s", c.paths, got, c.want)
+		}
+	}
+}

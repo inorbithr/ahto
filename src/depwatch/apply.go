@@ -460,11 +460,11 @@ func (t *trainer) applyOne(ctx context.Context, u Update) ([]string, error) {
 	return names, nil
 }
 
-// manifestDir is the export folder of the first of u's files named base, else the root.
-// A path that leads out of the export is skipped.
-func (t *trainer) manifestDir(u Update, base string) string {
+// manifestDir is the export folder of the first of u's files named one of bases, else the
+// root. A path that leads out of the export is skipped.
+func (t *trainer) manifestDir(u Update, bases ...string) string {
 	for _, p := range u.Paths {
-		if path.Base(p) == base && filepath.IsLocal(filepath.FromSlash(path.Dir(p))) {
+		if slices.Contains(bases, path.Base(p)) && filepath.IsLocal(filepath.FromSlash(path.Dir(p))) {
 			return filepath.Join(t.dir, filepath.FromSlash(path.Dir(p)))
 		}
 	}
@@ -474,7 +474,7 @@ func (t *trainer) manifestDir(u Update, base string) string {
 // applyNPM moves u in the pnpm lockfile and package.json next to its manifest, without
 // installing anything and with no install script run.
 func (t *trainer) applyNPM(ctx context.Context, u Update) error {
-	dir := t.manifestDir(u, "package.json")
+	dir := t.manifestDir(u, "package.json", "pnpm-lock.yaml") // the planner names the lockfile
 	for d := dir; ; d = filepath.Dir(d) {
 		if _, err := os.Stat(filepath.Join(d, "pnpm-lock.yaml")); err == nil {
 			break
