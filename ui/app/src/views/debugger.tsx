@@ -94,7 +94,7 @@ import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery } from "../parts.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -120,9 +120,10 @@ const clockText = (ts: string | null | undefined) => {
   return Number.isNaN(ms) ? "" : new Date(ms).toISOString().slice(11, 23);
 };
 
-const TABLE = "w-full min-w-[820px] text-left text-[13px]";
-const HEAD = "text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium [&>th:first-child]:pl-4";
-const ROW = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2.5 [&>td]:align-top [&>td:first-child]:pl-4";
+const TABLE = "w-full min-w-[820px] text-left text-[12.5px]";
+const HEAD =
+  "bg-muted/40 text-muted-foreground border-b font-mono text-[10.5px] tracking-[0.06em] uppercase [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium [&>th:first-child]:pl-3.5";
+const ROW = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2 [&>td]:align-top [&>td:first-child]:pl-3.5";
 const LINK = "text-[var(--tone-blue)] hover:underline";
 
 /** The lake's repositories by id, as the lake names them: builds and frames carry the id. */
@@ -362,26 +363,190 @@ function Lists() {
     text: k[0].toUpperCase() + k.slice(1),
     count: k === "overview" || k === "probes" || k === "runs" || !t.data ? undefined : total(ts, k),
   }));
+  if (tab === "overview")
+    return (
+      <Frame action={<ConnectButton />}>
+        <TabNav label="Debugger" tabs={tabs} current={tab} />
+        <Loaded r={t}>{(d) => <Overview d={d} />}</Loaded>
+      </Frame>
+    );
+  const service = params.get("service") ?? "";
+  // A list's own address, with the service (or agent) swapped: the side panel's links keep every other filter.
+  const swap = (k: "service" | "agent") => (v: string) => {
+    const q = new URLSearchParams(params);
+    q.delete("tab");
+    q.delete("probe");
+    if (v) q.set(k, v);
+    else q.delete(k);
+    return debuggerAt(tab, Object.fromEntries(q));
+  };
+  const timed = tab === "traces" || tab === "logs" || tab === "crashes";
+  const title = tab === "runs" ? "Agent runs" : `${TAB_TITLES[tab]}${service ? ` from ${service}` : ""}`;
   return (
-    <Frame action={<ConnectButton />}>
-      <TabNav label="Debugger" tabs={tabs} current={tab} />
+    <Workspace
+      title={title}
+      sub={tab === "runs" ? "newest first · admins only" : statusText(t.data)}
+      aside={timed ? <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} /> : null}
+      tabs={<TabNav label="Debugger" tabs={tabs} current={tab} className="px-4" />}
+    >
       {tab === "runs" ? (
         // Runs come from the run table, not the debug store: they show even when the store does not answer.
-        <Runs params={params} set={set} />
-      ) : t.error && !t.data ? (
-        <Failed error={t.error} retry={t.reload} />
-      ) : tab === "overview" ? (
-        <Loaded r={t}>{(d) => <Overview d={d} />}</Loaded>
-      ) : tab === "traces" ? (
-        <Traces targets={ts} params={params} set={set} />
-      ) : tab === "logs" ? (
-        <Logs targets={ts} params={params} set={set} />
-      ) : tab === "probes" ? (
-        <Probes targets={ts} params={params} set={set} />
+        <>
+          <LeftPanel>
+            <SideList
+              title="Agents"
+              aside="agent"
+              all="Every agent"
+              current={RUN_AGENTS.includes(params.get("agent") as (typeof RUN_AGENTS)[number]) ? (params.get("agent") as string) : ""}
+              href={swap("agent")}
+              rows={RUN_AGENTS.map((a) => ({ key: a, text: a }))}
+            />
+          </LeftPanel>
+          <Runs params={params} set={set} />
+        </>
       ) : (
-        <Crashes targets={ts} params={params} set={set} />
+        <>
+          <DebugSide d={t.data} current={service} href={swap("service")} rows={targetRows(ts, Date.now())} all />
+          {t.error && !t.data ? (
+            <Failed error={t.error} retry={t.reload} />
+          ) : tab === "traces" ? (
+            <Traces targets={ts} params={params} set={set} />
+          ) : tab === "logs" ? (
+            <Logs targets={ts} params={params} set={set} />
+          ) : tab === "probes" ? (
+            <Probes targets={ts} params={params} set={set} />
+          ) : (
+            <Crashes targets={ts} params={params} set={set} />
+          )}
+        </>
       )}
-    </Frame>
+    </Workspace>
+  );
+}
+
+const TAB_TITLES: Record<Exclude<Tab, "overview" | "runs">, string> = { traces: "Traces", logs: "Logs", crashes: "Crashes", probes: "Probes" };
+
+/** The mono line under a list's title: how many services report, where OTLP comes in, how long it is kept. */
+const statusText = (d: Targets | null) =>
+  d ? [plural(d.targets.length, "service"), d.ingest_on ? `OTLP/HTTP on ${d.ingest_address}` : "OTLP intake off", `kept ${plural(d.retention_days, "day")}`].join(" · ") : "";
+
+/** A list tab as the canvas's boards draw it: a slim head (the title, a mono line of what is true now, the time
+ *  range on the right), the tabs, then the view, full width between the side panels. */
+function Workspace({ title, sub, aside, tabs, children }: { title: string; sub?: string; aside?: ReactNode; tabs: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex w-full min-w-0 flex-col">
+      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 pt-3.5 pb-2.5">
+        <div className="min-w-0">
+          <h1 className="truncate text-[15px] font-semibold">{title}</h1>
+          {sub ? <p className="text-muted-foreground mt-0.5 font-mono text-[11px] break-words">{sub}</p> : null}
+        </div>
+        {aside}
+      </header>
+      {tabs}
+      <div className="flex min-w-0 flex-col gap-3 px-4 py-4">{children}</div>
+    </div>
+  );
+}
+
+type SideRow = { key: string; text: string; tone?: Tone; aside?: string; title?: string };
+
+/** A list in a side panel: a head, then rows that link to the view they pick, the current one marked. */
+function SideList({ title, aside, rows, current, href, all }: { title: string; aside?: string; rows: SideRow[]; current: string; href: (key: string) => string; all?: string }) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
+        <h3 className="text-[13px] font-semibold">{title}</h3>
+        {aside ? <span className="text-muted-foreground font-mono text-[11px]">{aside}</span> : null}
+      </div>
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+        {all ? (
+          <li>
+            <a href={href("")} aria-current={!current ? "true" : undefined} className={SIDE_ROW}>
+              <span className="min-w-0 flex-1 truncate text-[12.5px]">{all}</span>
+            </a>
+          </li>
+        ) : null}
+        {rows.map((v) => (
+          <li key={v.key}>
+            <a href={href(v.key)} aria-current={v.key === current ? "true" : undefined} title={v.title} className={SIDE_ROW}>
+              {v.tone ? <Dot tone={v.tone} /> : null}
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{v.text}</span>
+              {v.aside ? <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{v.aside}</span> : null}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+const SIDE_ROW = "hover:bg-accent/60 aria-[current=true]:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5";
+
+/** The services as side rows: green when one sent something in the last five minutes, and the build it runs. */
+const targetRows = (ts: Target[], now: number): SideRow[] =>
+  ts.map((t) => {
+    const b = buildsOf([t])[0]?.build;
+    const live = now - msOf(t.last_seen) < LIVE;
+    return { key: t.service, text: t.service, tone: live ? "ok" : "idle", aside: b ? buildName(b) : undefined, title: `${t.service}: ${live ? "reporting now" : "quiet for five minutes or more"}${b ? `, build ${buildName(b)}` : ""}` };
+  });
+
+/** The left panel of every list and of a trace: where data comes in, the services (each opens its view), and how
+ *  long ahto keeps what it is sent. */
+function DebugSide({ d, rows, current, href, all }: { d: Targets | null; rows: SideRow[]; current: string; href: (service: string) => string; all?: boolean }) {
+  const now = Date.now();
+  const receiving = !!d?.ingest_on && d.targets.some((t) => now - msOf(t.last_seen) < LIVE);
+  return (
+    <LeftPanel>
+      {d ? (
+        <>
+          <div className="flex items-baseline justify-between gap-2 border-b px-3.5 pt-3.5 pb-2.5">
+            <h3 className="text-[13px] font-semibold">Sources</h3>
+            <a href={debuggerAt("overview", { connect: "1" })} className={cn(LINK, "text-[12px]")}>
+              Connect
+            </a>
+          </div>
+          <SourceRow
+            name="OTLP/HTTP"
+            tone={receiving ? "ok" : "idle"}
+            state={<Pill tone={receiving ? "live" : "muted"}>{!d.ingest_on ? "off" : receiving ? "receiving" : "listening"}</Pill>}
+            address={d.ingest_on ? d.ingest_address : undefined}
+            text={d.ingest_on ? "traces and logs from any OpenTelemetry SDK, and the panics their spans record" : "not taking OTLP now; what it kept is still listed"}
+          />
+          <SourceRow name="Crash reports" tone="idle" address="POST /v1/debug/crashes" text="a Go panic's text, or the debug_report_crash tool" />
+        </>
+      ) : null}
+      <SideList title="Services" aside="service.name" all={all ? "Every service" : undefined} rows={rows} current={current} href={href} />
+      {d ? (
+        <div className="border-t px-3.5 py-3">
+          <h3 className="text-[13px] font-semibold">Kept for</h3>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[12px]">
+            {["Traces", "Logs", "Crashes"].map((k) => (
+              <Fragment key={k}>
+                <dt className="text-muted-foreground">{k}</dt>
+                <dd className="font-mono">{plural(d.retention_days, "day")}</dd>
+              </Fragment>
+            ))}
+          </dl>
+          <p className="text-muted-foreground mt-2 text-[11.5px] leading-[1.45]">
+            Then deleted. <span className="text-foreground font-mono">debug.retention_days</span> in the gateway&apos;s config sets it, 1 to 90.
+          </p>
+        </div>
+      ) : null}
+    </LeftPanel>
+  );
+}
+
+/** One way data comes in, as the canvas's Sources list draws it: name and state, the address, what it takes. */
+function SourceRow({ name, tone, state, address, text }: { name: string; tone: Tone; state?: ReactNode; address?: string; text: string }) {
+  return (
+    <div className="border-b px-3.5 py-2.5">
+      <div className="flex items-center gap-2">
+        <Dot tone={tone} />
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{name}</span>
+        {state}
+      </div>
+      {address ? <div className="mt-1 truncate font-mono text-[12px]">{address}</div> : null}
+      <p className="text-muted-foreground mt-0.5 text-[11.5px] leading-[1.45]">{text}</p>
+    </div>
   );
 }
 
@@ -757,16 +922,16 @@ type ListProps = { targets: Target[]; params: URLSearchParams; set: (patch: Reco
 /** The time range a list asks for, from the address. */
 const rangeIn = (params: URLSearchParams): Range => rangeOf(params.get("range"));
 
-/** The filter row: a service, the time range (unless `timed` is false), the tab's own controls, and a search when
- *  the tab takes one. */
-function Filters({ targets, params, set, children, placeholder, timed = true }: ListProps & { children?: ReactNode; placeholder?: string; timed?: boolean }) {
+/** The filter row: a service (below lg, where the left panel that lists them is hidden), the tab's own controls,
+ *  and a search when the tab takes one. The time range sits in the page's head. */
+function Filters({ targets, params, set, children, placeholder }: ListProps & { children?: ReactNode; placeholder?: string }) {
   const service = params.get("service") ?? "";
   const names = targets.map((t) => t.service);
   if (service && !names.includes(service)) names.unshift(service);
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       {/* FIELD_LG is w-full and cn does not merge classes: the wrapper sets the width. */}
-      <span className="w-52 max-w-full flex-none">
+      <span className="w-52 max-w-full flex-none lg:hidden">
         <select aria-label="Service" value={service} onChange={(e) => set({ service: e.target.value || null })} className={FIELD_LG}>
           <option value="">Every service</option>
           {names.map((n) => (
@@ -776,9 +941,6 @@ function Filters({ targets, params, set, children, placeholder, timed = true }: 
           ))}
         </select>
       </span>
-      {timed ? (
-        <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} />
-      ) : null}
       {children}
       {placeholder ? <SearchBox params={params} set={set} placeholder={placeholder} /> : null}
     </div>
@@ -988,7 +1150,7 @@ function Probes(p: ListProps) {
   const L = PROBE_LIMITS;
   return (
     <>
-      <Filters {...p} timed={false}>
+      <Filters {...p}>
         <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
       </Filters>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
@@ -1294,7 +1456,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2.5">
-        <span className="w-52 max-w-full flex-none">
+        <span className="w-52 max-w-full flex-none lg:hidden">
           <select aria-label="Agent" value={agent} onChange={(e) => set({ agent: e.target.value || null })} className={FIELD_LG}>
             <option value="">Every agent</option>
             {RUN_AGENTS.map((a) => (
@@ -1404,7 +1566,7 @@ function RunView({ id }: { id: string }) {
     if (x) setOpen(runOpen(x));
   }, [x]);
   return (
-    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+    <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("runs")} text="Agent runs" />
       {r.error && !x ? (
         <Failed error={r.error} retry={r.reload} read={runFailure} />
@@ -1659,9 +1821,22 @@ function TraceView({ id }: { id: string }) {
   const choose = (sid: string) => set({ span: sid === pick ? "none" : sid });
   const close = () => set({ span: "none" });
   return (
-    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+    <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("traces", s?.service ? { service: s.service } : {})} text={s?.service ? `Traces from ${s.service}` : "Traces"} />
-      {r.data ? <TraceSide spans={spans} current={s?.service ?? ""} targets={t.data} /> : null}
+      {r.data ? (
+        <DebugSide
+          d={t.data}
+          current={s?.service ?? ""}
+          href={(v) => debuggerAt("traces", { service: v })}
+          rows={servicesOf(spans).map((v) => ({
+            key: v.service,
+            text: v.service,
+            tone: v.errors ? "bad" : "ok",
+            aside: plural(v.spans, "span"),
+            title: `${plural(v.spans, "span")} in this trace${v.errors ? `, ${num(v.errors)} failed` : ""}. Open the traces from ${v.service}.`,
+          }))}
+        />
+      ) : null}
       {r.error && !r.data ? (
         <Failed error={r.error} retry={r.reload} />
       ) : !r.data || !s ? (
@@ -1714,44 +1889,6 @@ function TraceView({ id }: { id: string }) {
         </>
       )}
     </div>
-  );
-}
-
-/** The left panel: the services that sent spans to this trace, and how long ahto keeps what it is sent. */
-function TraceSide({ spans, current, targets }: { spans: Span[]; current: string; targets: Targets | null }) {
-  const rows = servicesOf(spans);
-  return (
-    <LeftPanel>
-      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
-        <h3 className="text-[13px] font-semibold">Services</h3>
-        <span className="text-muted-foreground font-mono text-[11px]">service.name</span>
-      </div>
-      <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
-        {rows.map((v) => (
-          <li key={v.service}>
-            <a
-              href={debuggerAt("traces", { service: v.service })}
-              aria-current={v.service === current ? "true" : undefined}
-              title={`${plural(v.spans, "span")} in this trace${v.errors ? `, ${num(v.errors)} failed` : ""}. Open the traces from ${v.service}.`}
-              className="hover:bg-accent/60 aria-[current=true]:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5"
-            >
-              <Dot tone={v.errors ? "bad" : "ok"} />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{v.service}</span>
-              <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{plural(v.spans, "span")}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      {targets ? (
-        <div className="border-t px-3.5 py-3">
-          <h3 className="text-[13px] font-semibold">Kept for</h3>
-          <p className="text-muted-foreground mt-1 text-[12px] leading-[1.5]">
-            Traces, logs and crashes: <span className="text-foreground">{plural(targets.retention_days, "day")}</span>, then deleted. Change it with{" "}
-            <span className="text-foreground font-mono">debug.retention_days</span> in the gateway's config, 1 to 90.
-          </p>
-        </div>
-      ) : null}
-    </LeftPanel>
   );
 }
 
@@ -1898,7 +2035,8 @@ function TraceLogs({ logs, names, pick, onPick }: { logs: LogRecord[]; names: Ma
 function Intake({ d }: { d: Targets | null }) {
   if (!d) return null;
   return (
-    <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px]">
+    // From lg up the left panel's Sources and Kept for say this.
+    <p className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11.5px] lg:hidden">
       <Dot tone={d.ingest_on ? "ok" : "idle"} />
       <span>{d.ingest_on ? `OTLP/HTTP receiving on ${d.ingest_address}` : "OTLP intake is off"}</span>
       <span>·</span>
@@ -2033,7 +2171,7 @@ function CrashView({ id }: { id: string }) {
   const s = c?.summary ?? null;
   const total = c ? c.groups.reduce((n, g) => n + g.count, 0) : 0;
   return (
-    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+    <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
       {s?.service ? <CrashList service={s.service} current={s} now={now} /> : null}
       {r.error && !c ? (
