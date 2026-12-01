@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -67,6 +68,27 @@ func TestBlameMatchGit(t *testing.T) {
 			}
 			if int(got.GetTotalLines()) != len(want) {
 				t.Errorf("blame %s at %s: %d lines, want %d", p, c, got.GetTotalLines(), len(want))
+			}
+			// authors_only counts the lines each author last changed, most first, with no hunks.
+			var sum sourcev1.GetBlameResponse
+			f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {c}, "path": {p}, "authors_only": {"true"}}, &sum)
+			wantBy := map[string]int{}
+			for _, l := range want {
+				wantBy[gittest.Git(t, w, "log", "-1", "--format=%ae", strings.Fields(l)[0])]++
+			}
+			gotBy, total := map[string]int{}, 0
+			for i, a := range sum.GetAuthors() {
+				gotBy[a.GetEmail()] = int(a.GetLines())
+				total += int(a.GetLines())
+				if i > 0 && a.GetLines() > sum.GetAuthors()[i-1].GetLines() {
+					t.Errorf("blame %s at %s: authors not by most lines first: %v", p, c, sum.GetAuthors())
+				}
+				if a.GetCommits() < 1 || a.GetAuthor() == "" {
+					t.Errorf("blame %s at %s: author %v", p, c, a)
+				}
+			}
+			if !maps.Equal(gotBy, wantBy) || total != len(want) || len(sum.GetHunks()) > 0 || len(sum.GetCommits()) > 0 {
+				t.Errorf("blame %s at %s authors_only: %v (%d hunks), want %v", p, c, gotBy, len(sum.GetHunks()), wantBy)
 			}
 			// A range is the same lines, cut at both ends, with only the commits it names.
 			if len(want) >= 3 {

@@ -166,7 +166,8 @@ type SourceServiceClient interface {
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
 	// file order and each commit they name once. Lines carried across a rename keep the path
-	// they had then.
+	// they had then. With authors_only it answers only how many lines each author last
+	// changed, most first: who owns a file, in a few lines.
 	GetBlame(ctx context.Context, in *GetBlameRequest, opts ...grpc.CallOption) (*GetBlameResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
@@ -752,7 +753,8 @@ type SourceServiceServer interface {
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
 	// file order and each commit they name once. Lines carried across a rename keep the path
-	// they had then.
+	// they had then. With authors_only it answers only how many lines each author last
+	// changed, most first: who owns a file, in a few lines.
 	GetBlame(context.Context, *GetBlameRequest) (*GetBlameResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.

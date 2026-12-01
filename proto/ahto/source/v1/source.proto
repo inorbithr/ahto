@@ -174,7 +174,8 @@ service SourceService {
   // Says which commit last changed each line of a file at a commit, as
   // `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
   // file order and each commit they name once. Lines carried across a rename keep the path
-  // they had then.
+  // they had then. With authors_only it answers only how many lines each author last
+  // changed, most first: who owns a file, in a few lines.
   rpc GetBlame(GetBlameRequest) returns (GetBlameResponse) {
     option (google.api.http) = {get: "/v1/source/blame"};
   }
@@ -1621,7 +1622,8 @@ message SearchGroup {
 message SearchHit {
   // The repository's display name, such as "github.com/golang/go".
   string repo = 1;
-  // The commit searched: the head of the default branch, a full id.
+  // The commit searched: the head of the default branch, a full id. For a commit hit it
+  // is the hit's own commit, the same id as commit_hit.oid.
   string commit = 2;
   oneof hit {
     // Set when the hit is a file.
@@ -1815,6 +1817,9 @@ message GetBlameRequest {
   // The last line to blame, included; 0 means the last line. A hunk across either end is
   // cut to the range.
   int32 end_line = 5;
+  // Answer only authors: the lines of the range each author last changed, most first,
+  // without hunks or commits.
+  bool authors_only = 6;
 }
 
 // GetBlameResponse is the output of GetBlame.
@@ -1829,6 +1834,20 @@ message GetBlameResponse {
   bool truncated = 4;
   // With truncated: the start_line that reads on from where the hunks stopped.
   int32 next_start_line = 5;
+  // With authors_only: each author of the range once, by most lines first.
+  repeated BlameAuthor authors = 6;
+}
+
+// BlameAuthor is how many lines of a blame one author last changed.
+message BlameAuthor {
+  // The author's name.
+  string author = 1;
+  // The author's email; empty in public mode, where authors are told apart by name.
+  string email = 2;
+  // How many lines of the range the author last changed.
+  int32 lines = 3;
+  // How many commits of the author those lines come from.
+  int32 commits = 4;
 }
 
 // BlameHunk is a run of lines of the file that one commit last changed.
