@@ -18,6 +18,7 @@ import (
 
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/pnet"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
@@ -219,8 +220,12 @@ func TestMembers(t *testing.T) {
 
 	// D is no member, E's membership ran out: A refuses both.
 	for _, s := range []Settings{sd, se} {
-		if err := start(t, s, onA).Start(t.Context()); err == nil {
+		nd := start(t, s, onA)
+		if err := nd.Start(t.Context()); err == nil {
 			t.Errorf("%s got in", keyFor(t, s))
+		}
+		if n := nd.Log().Len(); n != 0 {
+			t.Errorf("%s holds %d entries of a log it was refused", keyFor(t, s), n)
 		}
 	}
 	if connected(na, d) || connected(na, e) {
@@ -276,6 +281,30 @@ func TestMembers(t *testing.T) {
 }
 
 // writePSK gives every node's directory the same acme.psk.
+type resetStream struct {
+	network.Stream
+	reset bool
+}
+
+func (s *resetStream) Reset() error { s.reset = true; return nil }
+
+// A sync that arrives as the node closes is reset, not answered, so nothing is saved
+// after Close returns.
+func TestNoSyncAfterClose(t *testing.T) {
+	s := testSettings(t, ModeClient)
+	keyFor(t, s)
+	_, ca, _ := testCA(t)
+	nd := start(t, s, Network{ID: "acme", CA: ca})
+	if err := nd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st := &resetStream{}
+	nd.handleSync(st)
+	if !st.reset {
+		t.Error("a closed node answered a sync")
+	}
+}
+
 func writePSK(t *testing.T, ss ...Settings) {
 	t.Helper()
 	psk := "/key/swarm/psk/1.0.0/\n/base16/\n" + hex.EncodeToString(make([]byte, 32)) + "\n"

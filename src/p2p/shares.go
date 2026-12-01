@@ -51,7 +51,9 @@ type rule struct {
 }
 
 // Shares is what this node gives each network, compiled from settings and swapped whole on
-// reload. Allows is the one check every path that lets data out of the node asks.
+// reload. Allows is the check each path that lets data out of the node will ask. No such
+// path exists yet: today only membership, leases and cosigns cross a network, and the
+// paths that carry repositories (RFC 0008 chunk 5) call it when they are built.
 type Shares struct {
 	rules atomic.Pointer[map[string][]rule]
 }

@@ -3906,3 +3906,99 @@ then the history, still one parse at a time within the memory budget.
   order. A newest-first order inside the history would need commit dates per blob.
 - The parse that runs on the demo server now. It keeps its one run; the change applies to
   the next parse after a deploy.
+
+## Compact function_call answers on MCP (2026-12-01)
+
+### Asked
+
+A built-in function sends an agent 2 to 6.5 times fewer request bytes than the hand-written
+SQL it replaces, but on 2026-12-01 its MCP answer was 2 to 4.6 times larger than the
+`source_run_query` answer with the same rows. The ask: on MCP only, make `function_call`
+answer rows the way `source_run_query` does. Integers should be JSON numbers up to 2^53 and
+nulls should be null. The run record should shrink to what an agent needs to follow up.
+`max_bytes` and `skip` must keep cutting by whole rows.
+
+### Found
+
+- `function_call` and `function_test` answer a `Batch`: one object per column with a typed
+  value list. protojson writes int64 as JSON strings (`"ints":["393","930"]`), and every
+  column repeats its `type`.
+- Each answer also carries the whole `FunctionRun` (function, version, status, rows in and
+  out, cached, started_at, duration_ms, repository), about 210 bytes, though
+  `function_get_run` gives the same record by id.
+- `source_run_query` already answers `{"columns":[...],"rows":[[...]]}`. Its values come
+  from `src/source/workbench.go` `jsonValue`, which held the rule of a number up to 2^53
+  and a decimal string beyond it (`maxExact`, `integer`, `float`).
+- `prune` and `fit` (`src/protocol/mcpsize.go`) work on any top-level list. `fit` cuts the
+  largest list by whole items, so a `rows` list of row lists is cut by whole rows with no
+  change.
+- Nothing reads the full run from an MCP `function_call` answer apart from one check in
+  `src/source/function_test.go`. `bench/history` does not parse answers. The ahto-mcp
+  skill and `docs/gateway.md` did not describe the shape.
+
+### Decided
+
+- `Gateway.Call` on `SurfaceMCP` writes an answer that has a singular `rows` field of type
+  `ahto.function.v1.Batch` through `mcpJSON`. `rows` becomes `columns` plus `rows`, in
+  the `source_run_query` shape. `run` becomes `{"id"}`, with `status` added only when it is
+  not `ok`; the answer's `error` already says why. A run with neither field is left out.
+  Every other field keeps its ToJSON form and order. REST, gRPC and every other answer are
+  unchanged.
+- The 2^53 rule is folded into one package, `src/internal/jsonval`, used by both
+  `run_query` and `function_call`. It writes NaN and ±Inf as strings, as before.
+- Values: varchar becomes a string, int32 and int64 follow the 2^53 rule, float64 becomes
+  a number, a boolean stays a boolean, and a blob becomes standard base64. A null, or a
+  value a column lacks, becomes null.
+- The `Call` rpc comment (which becomes the tool description), the ahto-mcp skill and
+  `docs/gateway.md` describe the shape. Only the full tool list carries the added text; the
+  brief list keeps the first sentence.
+
+### Built
+
+- `src/internal/jsonval/jsonval.go`: `Int`, `Uint`, `Float` and `MaxExact`.
+  `src/source/workbench.go` uses them in place of its own copy.
+- `src/protocol/mcprows.go`: `mcpJSON`, `batchRows`, `cell` and `shortRun`, called from
+  `src/protocol/catalog.go` for the MCP surface.
+- `proto/ahto/function/v1/service.proto`: the `Call` comment, regenerated with
+  `mise run proto`.
+- Tests in `src/protocol/mcprows_test.go`:
+  - `TestMCPRowsNumbers`: ±2^53 are numbers and ±(2^53+1) are strings.
+  - `TestMCPRowsNulls`: column nulls, missing values, booleans, blobs and `<` unescaped.
+  - `TestMCPRowsRun`: an ok run keeps only its id, a failed one keeps its status, a test
+    run with no id is dropped, and REST and `function_get_run` keep the whole run.
+  - `TestMCPRowsFit`: 200 rows at `max_bytes` 2048 are paged with `skip` in whole rows,
+    with `_truncated` counts, until every row is read.
+- `TestBuiltinArgTypes` now reads the MCP rows and a run with only the id.
+
+### Proof
+
+The measurement used a gateway built from the branch and one built from main, run in turn
+on 127.0.0.1 over the same lake, which held one small public Go repository.
+Bytes are those of the MCP tool text.
+
+| call | main | branch | ratio |
+| --- | ---: | ---: | ---: |
+| function_call hot_files (limit 10) | 1,194 | 576 | 2.07 |
+| function_call activity (bucket year) | 2,070 | 1,491 | 1.39 |
+| function_call releases | 1,305 | 933 | 1.40 |
+| function_call explain_symbol (name Parse) | 7,381 | 6,149 | 1.20 |
+| source_run_query, the same 10 rows as hot_files | 562 | 562 | 1.00 |
+
+The `source_run_query` SQL counted path changes over `fp_chain` and gave the same ten rows
+and values as hot_files. hot_files is now 14 bytes over it: `"run":{"id":"3"}` in place of
+`"truncated":false`. The answers with long text cells (explain_symbol) gain the least,
+because the text itself dominates them.
+
+A live `max_bytes` 1024 on hot_files limit 40 answered 17 of 33 rows with
+`next_skip` 17; `skip` 12 answered rows 13 to 27.
+
+Checks:
+- `go test -race` on `src/protocol/...`, `src/internal/jsonval`, `src/function/...` and
+  `src/source` (with `duckdb_arrow`): ok.
+- `go vet`, `gofmt -l` and `golangci-lint` (0 issues) on the touched packages.
+
+### Not built
+
+- The `Batch` layout carries a uint64 column as int64, so a value above 2^63 wraps before
+  it reaches MCP (`src/function/columns.go`). `jsonval.Uint` is ready for a uint column once
+  `Batch` has one. This is a separate change to the function ABI.

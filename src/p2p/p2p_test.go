@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,10 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/host"
+	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
 )
 
 func off() *bool { f := false; return &f }
@@ -362,5 +366,81 @@ func TestStartRefused(t *testing.T) {
 			_ = nc.Close()
 			_ = nb.Close()
 		}
+	}
+}
+
+// staleHost shows a connection the peer already closed as still open, as a QUIC
+// connection does for a moment after the peer closed it: its Connect finds the peer
+// connected and dials nothing, and identify on the connection is long over.
+type staleHost struct {
+	host.Host
+	c network.Conn
+}
+
+type staleNet struct {
+	network.Network
+	c network.Conn
+}
+
+type staleConn struct{ network.Conn }
+
+type doneIDs struct{ identify.IDService }
+
+func (h staleHost) Network() network.Network                     { return staleNet{h.Host.Network(), h.c} }
+func (h staleHost) Connect(context.Context, peer.AddrInfo) error { return nil }
+func (h staleHost) IDService() identify.IDService {
+	return doneIDs{h.Host.(interface{ IDService() identify.IDService }).IDService()}
+}
+func (n staleNet) ConnsToPeer(id peer.ID) []network.Conn {
+	if id != n.c.RemotePeer() {
+		return n.Network.ConnsToPeer(id)
+	}
+	return []network.Conn{staleConn{n.c}}
+}
+func (staleConn) IsClosed() bool { return false }
+func (doneIDs) IdentifyWait(network.Conn) <-chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+
+// A connection that was open before connect, such as the routing table's first dial to a
+// bootstrap peer, counts only once the peer answers on it. A peer that refused this node
+// closed it, though the connection may still report itself open, and a peer that admits
+// this node answers.
+func TestConnectOldConnection(t *testing.T) {
+	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeClient), testSettings(t, ModeClient)
+	b := keyFor(t, sb)
+	keyFor(t, sa)
+	keyFor(t, sc)
+	a := start(t, sa, Network{ID: "acme", Peers: []Peer{{ID: b.String()}}})
+	ai, err := peer.AddrInfoFromString(addr(t, a, "quic-v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyA := Network{ID: "acme", Peers: []Peer{{ID: ai.ID.String()}}} // no bootstrap: nothing dials early
+	open := func(nd *Node) network.Conn {
+		t.Helper()
+		nd.h.Peerstore().AddAddrs(ai.ID, ai.Addrs, time.Hour)
+		c, err := nd.h.Network().DialPeer(t.Context(), ai.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-nd.h.(interface{ IDService() identify.IDService }).IDService().IdentifyWait(c)
+		return c
+	}
+
+	nb := start(t, sb, onlyA)
+	open(nb)
+	if err := nb.connect(t.Context(), *ai); err != nil {
+		t.Errorf("the admitted peer's open connection was refused: %v", err)
+	}
+
+	nc := start(t, sc, onlyA)
+	c := open(nc)
+	eventually(t, "a closes the stranger's connection", c.IsClosed)
+	nc.h = staleHost{nc.h, c}
+	if err := nc.connect(t.Context(), *ai); !errors.Is(err, errRefused) {
+		t.Errorf("connect over a connection the peer closed returned %v, want a refusal", err)
 	}
 }

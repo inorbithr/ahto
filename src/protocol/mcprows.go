@@ -1,0 +1,173 @@
+package protocol
+
+import (
+	"encoding/base64"
+	"encoding/json"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/internal/jsonval"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+)
+
+// The messages an MCP answer gives in a shorter form than ToJSON.
+var (
+	batchMessage = (&functionv1.Batch{}).ProtoReflect().Descriptor().FullName()
+	runMessage   = (&functionv1.FunctionRun{}).ProtoReflect().Descriptor().FullName()
+)
+
+// mcpJSON is an answer as an MCP tool gives it. An answer with rows in a Batch (the
+// answer of function_call and function_test) gives them as source_run_query does: the
+// column names in "columns" and each row as a list in "rows", with the values of
+// jsonval and a null as null. Its run keeps the id, and the status only when it is not
+// "ok"; the whole run is on function_get_run. A model reads every byte of an MCP answer:
+// in columns, with int64 values as strings and the whole run, a short answer was two to
+// four times the size of the same rows from source_run_query. Any other answer, and every
+// answer on the other surfaces, is ToJSON.
+func mcpJSON(out proto.Message) ([]byte, error) {
+	m := out.ProtoReflect()
+	fields := m.Descriptor().Fields()
+	rowsField, runField := fields.ByName("rows"), fields.ByName("run")
+	if !isMessage(rowsField, batchMessage) {
+		return transcode.ToJSON(out)
+	}
+	if !isMessage(runField, runMessage) {
+		runField = nil
+	}
+	var batch functionv1.Batch
+	if err := convert(m.Get(rowsField).Message(), &batch); err != nil {
+		return nil, err
+	}
+	var run *functionv1.FunctionRun
+	if runField != nil && m.Has(runField) {
+		run = &functionv1.FunctionRun{}
+		if err := convert(m.Get(runField).Message(), run); err != nil {
+			return nil, err
+		}
+	}
+
+	// The other fields keep their order and their ToJSON form; rows and run are written
+	// in their places.
+	rest := proto.Clone(out)
+	rest.ProtoReflect().Clear(rowsField)
+	if runField != nil {
+		rest.ProtoReflect().Clear(runField)
+	}
+	raw, err := transcode.ToJSON(rest)
+	if err != nil {
+		return nil, err
+	}
+	members, ok := objectMembers(raw)
+	if !ok {
+		return raw, nil
+	}
+	columns, rows, err := batchRows(&batch)
+	if err != nil {
+		return nil, err
+	}
+	answer := make([]member, 0, len(members)+1)
+	for _, f := range members {
+		switch {
+		case f.key == string(rowsField.Name()): // ToJSON writes proto names
+			answer = append(answer, member{"columns", columns}, member{f.key, rows})
+		case runField != nil && f.key == string(runField.Name()):
+			if r := shortRun(run); r != nil {
+				answer = append(answer, member{f.key, r})
+			}
+		default:
+			answer = append(answer, f)
+		}
+	}
+	return writeMembers(answer), nil
+}
+
+// isMessage reports whether f is a singular field of the message type name.
+func isMessage(f protoreflect.FieldDescriptor, name protoreflect.FullName) bool {
+	return f != nil && f.Cardinality() != protoreflect.Repeated && f.Message() != nil && f.Message().FullName() == name
+}
+
+// convert copies m, a dynamic or generated message, into to, a generated one of the
+// same type.
+func convert(m protoreflect.Message, to proto.Message) error {
+	b, err := proto.Marshal(m.Interface())
+	if err != nil {
+		return err
+	}
+	return proto.Unmarshal(b, to)
+}
+
+// batchRows is a Batch as source_run_query answers rows: the column names, and each
+// row as a list of JSON values. A null, and a value a column lacks, is null.
+func batchRows(b *functionv1.Batch) (columns, rows []byte, err error) {
+	names := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
+	for i, c := range b.GetColumns() {
+		names.Values[i] = structpb.NewStringValue(c.GetName())
+	}
+	n := int(b.GetRows())
+	list := &structpb.ListValue{Values: make([]*structpb.Value, n)}
+	for r := range n {
+		row := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
+		for i, c := range b.GetColumns() {
+			row.Values[i] = cell(c, r)
+		}
+		list.Values[r] = structpb.NewListValue(row)
+	}
+	if columns, err = transcode.ToJSON(names); err != nil {
+		return nil, nil, err
+	}
+	rows, err = transcode.ToJSON(list)
+	return columns, rows, err
+}
+
+// cell is the value of column c in row r.
+func cell(c *functionv1.Column, r int) *structpb.Value {
+	if nulls := c.GetNulls(); r < len(nulls) && nulls[r] {
+		return structpb.NewNullValue()
+	}
+	switch c.GetType() {
+	case functionv1.ColumnType_COLUMN_TYPE_VARCHAR:
+		if v := c.GetStrings(); r < len(v) {
+			return structpb.NewStringValue(v[r])
+		}
+	case functionv1.ColumnType_COLUMN_TYPE_INT32, functionv1.ColumnType_COLUMN_TYPE_INT64:
+		if v := c.GetInts(); r < len(v) {
+			return jsonval.Int(v[r])
+		}
+	case functionv1.ColumnType_COLUMN_TYPE_FLOAT64:
+		if v := c.GetFloats(); r < len(v) {
+			return jsonval.Float(v[r])
+		}
+	case functionv1.ColumnType_COLUMN_TYPE_BOOLEAN:
+		if v := c.GetBools(); r < len(v) {
+			return structpb.NewBoolValue(v[r])
+		}
+	case functionv1.ColumnType_COLUMN_TYPE_BLOB:
+		if v := c.GetBlobs(); r < len(v) {
+			return structpb.NewStringValue(base64.StdEncoding.EncodeToString(v[r]))
+		}
+	}
+	return structpb.NewNullValue()
+}
+
+// shortRun is what an agent needs of a run to follow it up: its id, and its status
+// when it is not "ok" (the answer's error says why). Nil when that is nothing.
+func shortRun(run *functionv1.FunctionRun) []byte {
+	if run == nil {
+		return nil
+	}
+	short := struct {
+		ID     string `json:"id,omitempty"`
+		Status string `json:"status,omitempty"`
+	}{ID: run.GetId()}
+	if run.GetStatus() != "ok" {
+		short.Status = run.GetStatus()
+	}
+	if short.ID == "" && short.Status == "" {
+		return nil
+	}
+	b, _ := json.Marshal(short) // two strings: it cannot fail
+	return b
+}
