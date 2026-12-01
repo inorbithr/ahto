@@ -85,7 +85,8 @@ func TestRunViews(t *testing.T) {
 }
 
 // A query that is not admitted cannot read a run view whatever the SQL around it, and
-// fails with ErrDenied, not a query error.
+// fails with ErrDenied, not a query error. query_table('run_events') is refused earlier,
+// for any table, as SQL held in a string (TestSelectReadOnly).
 func TestRunViewsDenied(t *testing.T) {
 	e, st, _ := runEngine(t)
 	refuse := query.WithRuns(t.Context(), func(context.Context) (query.RunSource, error) { return nil, errors.New("not an admin") })
@@ -95,7 +96,6 @@ func TestRunViewsDenied(t *testing.T) {
 		"SELECT files FROM run_changes",
 		"SELECT * FROM run_changes()",
 		"WITH x AS (SELECT * FROM runs) SELECT id FROM x",
-		"SELECT * FROM query_table('run_events')",
 		"SELECT * FROM (SELECT 1) a, (SELECT count(*) FROM RUN_CHANGES) b",
 		"SELECT 1 WHERE EXISTS (SELECT 1 FROM run_events)",
 	} {

@@ -81,6 +81,12 @@ func TestSelectReadOnly(t *testing.T) {
 		"SELECT * FROM (WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w) SELECT x FROM w) LIMIT 1",
 		"SELECT * FROM files_at((SELECT tree_oid FROM commits LIMIT 1))",
 		"SELECT count(*) FROM commits WHERE EXISTS (SELECT 1 FROM FILES_AT(tree_oid))",
+		// SQL inside a string runs unchecked, so no function that runs SQL text is called.
+		"SELECT * FROM query('WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w) SELECT x FROM w') LIMIT 1",
+		"SELECT * FROM QUERY('SELECT * FROM files_at((SELECT tree_oid FROM commits LIMIT 1))')",
+		"SELECT count(*) FROM query_table('commits')",
+		"SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT 1'))",
+		`SELECT * FROM "query"('SELECT 1')`,
 	} {
 		_, _, err := e.Select(t.Context(), sql, 10)
 		if !errors.Is(err, ErrInvalid) {

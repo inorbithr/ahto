@@ -297,6 +297,13 @@ const (
 	MaxSelectTime     = 60 * time.Second
 )
 
+// refused are the functions client SQL may not call, as a regular expression: files_at,
+// whose tree walk is recursive, and the ones that run SQL held in a string (query,
+// query_table, json_execute_serialized_sql), whose text json_serialize_sql never parses,
+// so readOnly would see neither a recursive query nor files_at inside. DuckDB names
+// a function in lower case in the JSON however the SQL spells it.
+const refused = "files_at|query|query_table|json_execute_serialized_sql"
+
 // readOnly is sql when it is one SELECT statement (a WITH, VALUES, set operation or
 // FROM-first query included), without its trailing semicolons. DuckDB's parser decides:
 // json_serialize_sql serializes SELECT statements only. An error never holds the SQL.
@@ -312,7 +319,7 @@ func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
 	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
   coalesce(json_array_length(j->'statements'), 0), coalesce(j->>'error_message', ''),
   coalesce(j->>'position', ''), coalesce(j->>'location', ''),
-  contains(j::VARCHAR, '"RECURSIVE_CTE_NODE"'), contains(j::VARCHAR, '"function_name":"files_at"')
+  contains(j::VARCHAR, '"RECURSIVE_CTE_NODE"'), regexp_extract(j::VARCHAR, '"function_name":"(`+refused+`)"', 1)
 FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err != nil {
 		return c, err
@@ -332,8 +339,10 @@ FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 		// than 5 GB in 5 s on a linux v6.0 tree (2026-11-25) and the kernel stopped the
 		// service. A JSON string literal escapes its quotes, so text in sql cannot match.
 		return c, invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
-	case r[7].(bool):
+	case r[7].(string) == "files_at":
 		return c, invalid("the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit")
+	case r[7].(string) != "":
+		return c, invalid("the query calls %s: client SQL does not run SQL held in a string", r[7].(string))
 	}
 	return c, nil
 }
