@@ -172,6 +172,13 @@
     "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
   },
   {
+    "tag": "decide",
+    "name": "Decide",
+    "method": "POST",
+    "path": "/v1/decide",
+    "description": "Answers every question in the request about the state, in one call. A choice picks\none of its options, a score picks a position among ordered levels, a bool says yes or\nno. Each answer carries the probabilities behind it and a confidence; an answer whose\nconfidence is under the threshold is marked abstained and carries no pick, so the\ncaller falls back to its own rule. Errors: INVALID_ARGUMENT for an empty state, no\nquestion, a bad question name, an unknown type, a choice with no option or more than\n255, a score with fewer than 2 or more than 10 levels, or a threshold outside 0 to 1;\nFAILED_PRECONDITION when the chosen provider is not set up (the hosted provider needs\nits key); DEADLINE_EXCEEDED when it did not answer within decide.timeout; UNAVAILABLE\nwhen it cannot be reached; ABORTED when it answered something that does not match the\nquestions; PERMISSION_DENIED on a public gateway."
+  },
+  {
     "tag": "deps",
     "name": "ListOutdated",
     "method": "GET",
