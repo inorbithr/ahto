@@ -1,5 +1,5 @@
-// The top bar's right end for a page that draws its own top bar, and a ticking clock. Copied from eye
-// (ui/app/src/pages.tsx, 2026-11-23); the rest of that file is eye's own pages and was left out. The
+// The top bar's right end for a page that draws its own top bar, and a ticking clock. Added on
+// 2026-11-23. The
 // Reload button that lived here was removed on 2026-11-30: the lake reads itself again when it moves,
 // and the Debugger's lists are read again every 15 seconds.
 import { createContext, type ReactNode, useEffect, useState } from "react";

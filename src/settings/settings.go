@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -70,6 +72,14 @@ type Options struct {
 	Apply func(ctx context.Context, traced []config.Traced) error
 	// Locked are keys never changed here, with the reason shown for each.
 	Locked map[string]string
+	// Entries are maps edited one entry at a time, for example agents.custom: each field
+	// of an entry is its own row, <map>.<entry>.<field>, and a field that is a map
+	// (headers, env) gives a row per key. An entry is saved only while the saved file
+	// holds it whole; one a config file sets is edited there.
+	Entries []string
+	// WriteSecrets lets a secret be saved. It is still never shown: the answers give its
+	// fingerprint only. Off, a secret is set in the config file or its variable.
+	WriteSecrets bool
 }
 
 // Server implements settingsv1.SettingsServiceServer.
@@ -90,6 +100,11 @@ func New(opts Options) (*Server, error) {
 	s := &Server{opts: opts, running: map[string]string{}}
 	for _, t := range opts.Running {
 		s.running[t.Key()] = config.Text(t.Value)
+		if s.isEntries(t.Key()) {
+			for _, r := range entryRows(t) {
+				s.running[r.key] = r.text()
+			}
+		}
 	}
 	return s, nil
 }
@@ -122,7 +137,11 @@ func (s *Server) ListSettings(ctx context.Context, _ *settingsv1.ListSettingsReq
 	if err != nil {
 		return nil, s.failed(err)
 	}
-	return s.list(traced), nil
+	saved, err := s.readSaved()
+	if err != nil {
+		return nil, s.failed(err)
+	}
+	return s.list(traced, saved), nil
 }
 
 // UpdateSettings checks every value together, writes the saved file and applies the live
@@ -145,15 +164,20 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 	for _, t := range before {
 		byKey[t.Key()] = t
 	}
+	old, err := os.ReadFile(s.opts.SavedFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, s.failed(err)
+	}
+	saved, err := tree(old)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
+	}
 	values := map[string]any{}
 	var changed []string
 	for key, text := range req.GetValues() {
-		t, ok := byKey[key]
-		if !ok {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: no such setting", key)
-		}
-		if why := s.locked(t); why != "" {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: %s", key, why)
+		t, err := s.writable(byKey, saved, key, false)
+		if err != nil {
+			return nil, err
 		}
 		var v any
 		if err := yaml.Load([]byte(text), &v); err != nil {
@@ -166,20 +190,12 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 		changed = append(changed, key)
 	}
 	for _, key := range req.GetUnset() {
-		t, ok := byKey[key]
-		if !ok {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: no such setting", key)
-		}
-		if why := s.locked(t); why != "" {
-			return nil, status.Errorf(codes.InvalidArgument, "settings: %s: %s", key, why)
+		if _, err := s.writable(byKey, saved, key, true); err != nil {
+			return nil, err
 		}
 		changed = append(changed, key)
 	}
 
-	old, err := os.ReadFile(s.opts.SavedFile)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, s.failed(err)
-	}
 	next, err := config.Edit(old, values, req.GetUnset())
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "settings: the saved file does not read: %v", err)
@@ -215,7 +231,10 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 			}
 		}
 	}
-	resp.Settings = s.list(after)
+	if saved, err = tree(next); err != nil {
+		return nil, s.failed(err)
+	}
+	resp.Settings = s.list(after, saved)
 	return resp, nil
 }
 
@@ -227,7 +246,36 @@ func (s *Server) failed(err error) error {
 	return status.Errorf(codes.Internal, "settings: %v", err)
 }
 
-func (s *Server) list(traced []config.Traced) *settingsv1.ListSettingsResponse {
+// writable answers the setting a change to key falls under, or why it cannot change. A
+// key of an entry (Options.Entries) answers its map's setting.
+func (s *Server) writable(byKey map[string]config.Traced, saved map[string]any, key string, unset bool) (config.Traced, error) {
+	if t, ok := byKey[key]; ok {
+		if why := s.locked(t); why != "" {
+			return t, status.Errorf(codes.InvalidArgument, "settings: %s: %s", key, why)
+		}
+		return t, nil
+	}
+	mapKey, entry, ok := s.entryOf(key)
+	if !ok {
+		return config.Traced{}, status.Errorf(codes.InvalidArgument, "settings: %s: no such setting", key)
+	}
+	t := byKey[mapKey]
+	if key == entry && !unset {
+		return t, status.Errorf(codes.InvalidArgument, "settings: %s: set its fields one by one, for example %s.enabled", key, key)
+	}
+	if strings.Count(key, ".") > strings.Count(entry, ".")+2 {
+		return t, status.Errorf(codes.InvalidArgument, "settings: %s: no such setting", key)
+	}
+	if unset && !holds(t, entry) && !inTree(saved, entry) {
+		return t, status.Errorf(codes.InvalidArgument, "settings: %s: no such entry", entry)
+	}
+	if why := s.entryLocked(t, saved, entry, key); why != "" {
+		return t, status.Errorf(codes.InvalidArgument, "settings: %s: %s", key, why)
+	}
+	return config.Traced{Field: config.Field{Path: strings.Split(key, "."), Type: reflect.TypeFor[any]()}}, nil
+}
+
+func (s *Server) list(traced []config.Traced, saved map[string]any) *settingsv1.ListSettingsResponse {
 	out := &settingsv1.ListSettingsResponse{ReadOnlyReason: s.readOnly()}
 	out.Writable = out.ReadOnlyReason == ""
 	if !s.opts.Public {
@@ -258,19 +306,164 @@ func (s *Server) list(traced []config.Traced) *settingsv1.ListSettingsResponse {
 		one.Value, one.NextValue, one.DefaultValue = s.show(t, running), s.show(t, next), s.show(t, config.Text(t.Default))
 		if t.Kind() == config.Map {
 			one.Value, one.NextValue, one.DefaultValue = entries(t.Value), entries(t.Value), entries(t.Default)
-			one.Pending = false
+			one.Pending = s.isEntries(key) && one.Pending // a saved entry waits for a restart
 		}
 		one.LockedReason = s.locked(t)
 		one.Editable = one.LockedReason == ""
 		out.RestartNeeded = out.RestartNeeded || one.Pending
 		out.Settings = append(out.Settings, one)
+		if s.isEntries(key) {
+			out.Settings = append(out.Settings, s.entryList(t, saved)...)
+		}
 	}
 	return out
 }
 
+// entryList lists the rows of the entries of the map t (Options.Entries). Each applies
+// after a restart.
+func (s *Server) entryList(t config.Traced, saved map[string]any) []*settingsv1.Setting {
+	var out []*settingsv1.Setting
+	for _, r := range entryRows(t) {
+		one := &settingsv1.Setting{
+			Key:    r.key,
+			Source: s.source(t.Layer),
+			Apply:  ApplyRestart,
+			Kind:   string(config.Scalar),
+			Secret: secret(r.key),
+		}
+		if _, list := r.value.([]any); list {
+			one.Kind = string(config.List)
+		}
+		switch {
+		case inTree(saved, r.entry):
+			one.Source = SourceSaved
+			if !s.opts.Public {
+				one.SourceFile = s.opts.SavedFile
+			}
+		case one.Source == SourceSaved || one.Source == SourceDefault:
+			one.Source = SourceFile // an earlier config file holds the entry
+		}
+		next := r.text()
+		running, ok := s.running[r.key]
+		one.Pending = !ok || running != next
+		one.Value, one.NextValue = s.showKey(r.key, running), s.showKey(r.key, next)
+		one.LockedReason = s.entryLocked(t, saved, r.entry, r.key)
+		one.Editable = one.LockedReason == ""
+		out = append(out, one)
+	}
+	return out
+}
+
+// entryRow is one field of an entry, or one key of a field that is a map.
+type entryRow struct {
+	key, entry string
+	value      any
+}
+
+func (r entryRow) text() string {
+	if r.value == nil {
+		return ""
+	}
+	return config.Text(r.value)
+}
+
+// entryRows lists the fields of every entry of the map t, sorted.
+func entryRows(t config.Traced) []entryRow {
+	m, _ := t.Value.(map[string]any)
+	var out []entryRow
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		entry := t.Key() + "." + name
+		fields, _ := m[name].(map[string]any)
+		for _, f := range slices.Sorted(maps.Keys(fields)) {
+			sub, isMap := fields[f].(map[string]any)
+			if !isMap {
+				out = append(out, entryRow{key: entry + "." + f, entry: entry, value: fields[f]})
+				continue
+			}
+			for _, k := range slices.Sorted(maps.Keys(sub)) {
+				out = append(out, entryRow{key: entry + "." + f + "." + k, entry: entry, value: sub[k]})
+			}
+		}
+	}
+	return out
+}
+
+// isEntries reports a map of Options.Entries.
+func (s *Server) isEntries(key string) bool { return slices.Contains(s.opts.Entries, key) }
+
+// entryOf finds the map of Options.Entries key falls under and the entry's own key.
+func (s *Server) entryOf(key string) (mapKey, entry string, ok bool) {
+	for _, m := range s.opts.Entries {
+		rest, found := strings.CutPrefix(key, m+".")
+		if !found {
+			continue
+		}
+		if name, _, _ := strings.Cut(rest, "."); name != "" {
+			return m, m + "." + name, true
+		}
+	}
+	return "", "", false
+}
+
+// entryLocked says why key, a field of entry in the map t, cannot change, or "".
+func (s *Server) entryLocked(t config.Traced, saved map[string]any, entry, key string) string {
+	if why := s.fixed(t); why != "" {
+		return why
+	}
+	if holds(t, entry) && !inTree(saved, entry) {
+		return "set in a config file: edit it there"
+	}
+	if secret(key) && !s.opts.WriteSecrets {
+		return "a secret: set it in the config file"
+	}
+	return ""
+}
+
+// holds reports an entry of the map t that the loaded settings hold.
+func holds(t config.Traced, entry string) bool {
+	m, _ := t.Value.(map[string]any)
+	_, ok := m[entry[len(t.Key())+1:]]
+	return ok
+}
+
+// readSaved reads the saved file as a tree; nothing when it is absent.
+func (s *Server) readSaved() (map[string]any, error) {
+	if s.opts.SavedFile == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(s.opts.SavedFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return tree(data)
+}
+
+// tree reads a YAML document as nested maps.
+func tree(data []byte) (map[string]any, error) {
+	m := map[string]any{}
+	if len(data) == 0 {
+		return m, nil
+	}
+	if err := yaml.Load(data, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// inTree reports whether the dotted key is in the tree.
+func inTree(m map[string]any, key string) bool {
+	_, ok := config.At(m, strings.Split(key, "."))
+	return ok
+}
+
 // show prints a value, or its fingerprint when it is a secret.
-func (s *Server) show(t config.Traced, text string) string {
-	if !secret(t.Key()) || text == "" || text == "''" || text == `""` {
+func (s *Server) show(t config.Traced, text string) string { return s.showKey(t.Key(), text) }
+
+func (s *Server) showKey(key, text string) string {
+	if !secret(key) || text == "" || text == "''" || text == `""` {
 		return text
 	}
 	return digest.Tagged(6, []byte(text))
@@ -291,6 +484,24 @@ func entries(v any) string {
 
 func (s *Server) locked(t config.Traced) string {
 	key := t.Key()
+	if why := s.fixed(t); why != "" {
+		return why
+	}
+	switch {
+	case s.isEntries(key):
+		return "change one entry at a time: " + key + ".<name>.<field>"
+	case secret(key) && !s.opts.WriteSecrets:
+		return "a secret: set it in the config file or " + s.env(key)
+	case !t.Plain():
+		return "edit it in the config file"
+	}
+	return ""
+}
+
+// fixed says why a key is never changed here: Options.Locked, or a variable or a flag
+// sets it.
+func (s *Server) fixed(t config.Traced) string {
+	key := t.Key()
 	if why, ok := s.opts.Locked[key]; ok {
 		return why
 	}
@@ -299,12 +510,6 @@ func (s *Server) locked(t config.Traced) string {
 		return s.env(key) + " is set"
 	case SourceFlag:
 		return "set by a command line flag"
-	}
-	switch {
-	case secret(key):
-		return "a secret: set it in the config file or " + s.env(key)
-	case !t.Plain():
-		return "edit it in the config file"
 	}
 	return ""
 }
@@ -327,9 +532,16 @@ func (s *Server) env(key string) string {
 	return s.opts.EnvPrefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key))
 }
 
-// secret reports a key whose value must never be shown.
+// secret reports a key whose value must never be shown: one whose name ends like a
+// secret, or headers or env below the top level, which carry tokens.
 func secret(key string) bool {
-	last := key[strings.LastIndex(key, ".")+1:]
+	parts := strings.Split(key, ".")
+	for _, p := range parts[1:] {
+		if p == "headers" || p == "env" {
+			return true
+		}
+	}
+	last := parts[len(parts)-1]
 	for _, end := range []string{"password", "secret", "token", "dsn", "ssh_command", "api_key"} {
 		if strings.HasSuffix(last, end) {
 			return true

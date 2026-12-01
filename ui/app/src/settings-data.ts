@@ -1,17 +1,17 @@
 // The settings Settings shows, as data, with the search and the file view. No JSX, so node --test can
-// load it (test/settings.test.ts). The layout follows eye's settings (ui/app/src/views/settings.tsx,
-// 2026-11-23); the rows are ahto's own config keys (src/config/config.go, src/protocol/config.go,
+// load it (test/settings.test.ts). The layout is in views/settings.tsx (2026-11-23); the rows are ahto's own config keys (src/config/config.go, src/protocol/config.go,
 // src/adapters/*). The gateway has no config endpoint: GET /v1/base/info reports env, listen,
 // allow_remote, TLS on or off and the surfaces that are on, and every other row shows its default.
 import type { Info } from "./api.ts";
 
-export type PaneId = "lake" | "interface" | "mode" | "general" | "gateway" | "backends" | "developer" | "about";
+export type PaneId = "lake" | "agents" | "interface" | "mode" | "general" | "gateway" | "backends" | "developer" | "about";
 /** `group` places the pane in the nav as the design's Settings board does (2026-11-24): ahto's own panes, the
  *  ones for developers, and About and system at the foot. */
 export type Pane = { id: PaneId; label: string; blurb: string; group: "ahto" | "dev" | "foot" };
 
 export const ALL: Pane[] = [
   { id: "lake", label: "Lake and repositories", blurb: "Where ahto keeps what it read, and how it stays current.", group: "ahto" },
+  { id: "agents", label: "Agents and connections", blurb: "Who answers the ask bar, and the tools every agent gets.", group: "ahto" },
   { id: "interface", label: "Appearance", blurb: "This browser only: the layout.", group: "ahto" },
   { id: "mode", label: "Developer mode", blurb: "Every setting's key and Info panel, and the pages for developers.", group: "dev" },
   { id: "general", label: "Environment and log", blurb: "The environment and the log.", group: "dev" },
@@ -24,6 +24,8 @@ export const ALL: Pane[] = [
 /** Words a pane answers to beyond its rows, so the search finds panes made of panels. */
 export const EXTRA: Record<PaneId, string> = {
   lake: "lake repositories sync interval crawl depth branches database file holds",
+  agents:
+    "agents claude codex grok mistral ollama deepseek subscription api key sign in model sandbox default custom api protocol anthropic openai base url mcp servers tools headers environment test",
   interface: "appearance layout sidebar reset local storage browser inspector",
   mode: "developer mode simple keys info",
   general: "",

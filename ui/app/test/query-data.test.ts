@@ -54,6 +54,19 @@ test("maskRows hides private columns and emails inside text", () => {
   assert.deepEqual(out, [["hidden", "Signed-off-by: A <[email hidden]>", 3], [null, "no mail", 4]]);
 });
 
+test("maskRows keeps the host and path of a URL with redacted userinfo", () => {
+  // The same cases as TestHideEmails in src/query.
+  const cases: [string, string][] = [
+    ["https://***@example.com/r.git", "https://***@example.com/r.git"],
+    ["https://x-access-token:***@example.com/r.git", "https://x-access-token:***@example.com/r.git"],
+    ["mail a.b@example.com now", "mail [email hidden] now"],
+    ["git@github.com:o/r.git", "[email hidden]:o/r.git"],
+    ["https://user@example.com/r.git", "https://[email hidden]/r.git"],
+    ["by 名前@example.jp", "by [email hidden]"],
+  ];
+  for (const [in_, want] of cases) assert.equal(maskRows(["t"], [[in_]])[0][0], want, in_);
+});
+
 test("toSql: a single table stays unqualified; aggregates group by the plain columns", () => {
   const d = STARTERS[0].design;
   assert.equal(

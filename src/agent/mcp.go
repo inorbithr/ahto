@@ -31,6 +31,22 @@ type tool struct {
 	session                    *mcp.ClientSession
 }
 
+// headerTransport adds an MCP server's headers (often its token) to every request.
+type headerTransport struct {
+	headers map[string]string
+	next    http.RoundTripper
+}
+
+func (h headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if len(h.headers) > 0 {
+		req = req.Clone(req.Context())
+		for k, v := range h.headers {
+			req.Header.Set(k, v)
+		}
+	}
+	return h.next.RoundTrip(req)
+}
+
 // openTools connects to every server and lists its tools. A server that cannot be
 // reached fails the run: an agent silently missing its tools would answer worse
 // without saying why.
@@ -41,7 +57,8 @@ func openTools(ctx context.Context, servers map[string]MCPServer, version string
 		s := servers[n]
 		var t mcp.Transport
 		if s.URL != "" {
-			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Timeout: 2 * time.Minute}}
+			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Timeout: 2 * time.Minute,
+				Transport: headerTransport{headers: s.Headers, next: http.DefaultTransport}}}
 		} else {
 			cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // G204: the operator names the MCP server command in the config
 			cmd.Env = childEnv(nil, s.Env)

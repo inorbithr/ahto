@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -16,9 +17,11 @@ import (
 )
 
 // chatAgent talks to an OpenAI-style /chat/completions API with streaming and tool calls.
-// Grok (xAI), Mistral and Ollama all speak it; quirks holds where they differ.
+// Grok (xAI), Mistral, Ollama and the agents with protocol openai speak it; quirks holds
+// where they differ.
 type chatAgent struct {
 	name    string
+	kind    string // KindChat when empty
 	cfg     Config
 	mcp     map[string]MCPServer
 	on      bool
@@ -49,12 +52,12 @@ func newChat(name string, cfg Config, mcp map[string]MCPServer, on bool, client 
 }
 
 func (a *chatAgent) Info() Info {
-	return Info{Name: a.name, Kind: KindChat, Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on}
+	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on}
 }
 
 func (a *chatAgent) Check(ctx context.Context) Status {
 	if a.cfg.Auth == AuthAPIKey && a.cfg.APIKey == "" {
-		return Status{Reason: fmt.Sprintf("auth is api_key but agents.%s.api_key is empty", a.name)}
+		return Status{Reason: fmt.Sprintf("auth is api_key but agents.%s.api_key is empty", settingKey(a.name, a.kind))}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -204,7 +207,7 @@ func (a *chatAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 		return nil, ErrDisabled
 	}
 	if a.cfg.Auth == AuthAPIKey && a.cfg.APIKey == "" {
-		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, a.name)
+		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, settingKey(a.name, a.kind))
 	}
 	em := newEmitter(ctx)
 	go func() {

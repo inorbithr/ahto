@@ -88,9 +88,12 @@ func (s *Server) agentTools() []function.Builtin {
 var sectionCols = []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
 	{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
 
-// sectionLimit is the most rows per section of a sectioned answer, def by default.
+// sectionLimit is limitParam for a sectioned answer: it counts per section, and every
+// section can fill it, so it caps at 500.
 func sectionLimit(def int) function.Param {
-	return function.Param{Name: "limit", Type: function.ParamInt, Default: strconv.Itoa(def), Min: 1, Max: 500, Description: "the most rows per section"}
+	p := limitParam(def)
+	p.Max, p.Description = 500, "the most rows per section"
+	return p
 }
 
 // parts are the named queries of an agent tool, as the CTEs of one query in order, with
@@ -161,11 +164,6 @@ func dirOf(col string) string { return `regexp_replace(` + col + `, '/?[^/]*$', 
 
 // extOf is the SQL of the extension of a path column, so a match stays in one language.
 func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
-
-// masked is the SQL of a text column with any email address masked.
-func masked(col string) string {
-	return `regexp_replace(` + col + `, '` + emailPattern + `', '<email>', 'g')`
-}
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
@@ -289,7 +287,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	p.add("h", h)
 	addHistory(p, call, false)
-	return `SELECT commit_oid, author_ts::BIGINT AS time, ` + masked("author_name") + ` AS author, left(` + masked("subject") + `, 200) AS subject,
+	return `SELECT commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
   path, kind, container, change, signature, start_line AS line, (end_line - start_line + 1)::BIGINT AS lines
 FROM x WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
 ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"]}, nil
@@ -314,7 +312,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
     row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d
   UNION ALL
-  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(`+masked("doc")+`, 500),
+  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(`+query.HideEmailsSQL("doc")+`, 500),
     row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
   UNION ALL
   SELECT 3, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
@@ -333,11 +331,11 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   FROM (SELECT path, line, caller AS test, near FROM callers UNION ALL SELECT path, line, "user", 0 FROM refs)
   WHERE `+isTest("path")+` GROUP BY path, test
   UNION ALL
-  SELECT 7, 'history', path, start_line, `+masked("author_name")+`,
-    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(`+masked("subject")+`, 120),
+  SELECT 7, 'history', path, start_line, `+query.HideEmailsSQL("author_name")+`,
+    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
     row_number() OVER (ORDER BY pos, path) FROM x WHERE change IS NOT NULL AND change <> 'touched'
   UNION ALL
-  SELECT 8, 'owner', NULL, NULL, `+masked("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
+  SELECT 8, 'owner', NULL, NULL, `+query.HideEmailsSQL("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
   FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`, call.Args["name"])
 	return cut(call), nil, nil

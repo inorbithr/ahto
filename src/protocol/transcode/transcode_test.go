@@ -238,13 +238,13 @@ func TestEnumNames(t *testing.T) {
 	}
 }
 
-// TestStringMapValues checks that a number or boolean in a map<string, string> reaches
-// the request as its text, through the MCP path (FromJSON) and the REST path (Bind), and
-// that an object, a list or null is refused with the key named.
-func TestStringMapValues(t *testing.T) {
+// TestMapStrings checks that a number or boolean in a map<string, string> reaches the
+// request as its text, as written, through the MCP path (FromJSON) and the REST path
+// (Bind), and that an object, a list or null is refused with the key named.
+func TestMapStrings(t *testing.T) {
 	md := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
-	in := []byte(`{"name":"hot_files","args":{"limit":5,"all":true,"none":false,"ratio":1.50,"big":12345678901234567890,"since":"2026-11-01"}}`)
-	want := map[string]string{"limit": "5", "all": "true", "none": "false", "ratio": "1.50", "big": "12345678901234567890", "since": "2026-11-01"}
+	in := []byte(`{"name":"hot_files","args":{"limit":5,"all":true,"merges":false,"ratio":1.50,"big":12345678901234567890,"since":"2021-06-01"}}`)
+	want := map[string]string{"limit": "5", "all": "true", "merges": "false", "ratio": "1.50", "big": "12345678901234567890", "since": "2021-06-01"}
 	fromJSON, err := FromJSON(md, in)
 	if err != nil {
 		t.Fatalf("FromJSON: %v", err)
@@ -267,17 +267,20 @@ func TestStringMapValues(t *testing.T) {
 		}
 	}
 	for _, bad := range []struct{ in, kind string }{
-		{`{"args":{"opts":{"a":1}}}`, "an object"},
-		{`{"args":{"opts":[1,2]}}`, "a list"},
-		{`{"args":{"opts":null}}`, "null"},
+		{`{"args":{"limit":{"n":5}}}`, "an object"},
+		{`{"args":{"limit":[5]}}`, "a list"},
+		{`{"args":{"limit":null}}`, "null"},
 	} {
 		_, err := FromJSON(md, []byte(bad.in))
-		if err == nil || !strings.Contains(err.Error(), `key "opts"`) || !strings.Contains(err.Error(), bad.kind) {
+		if err == nil || !strings.Contains(err.Error(), `key "limit"`) || !strings.Contains(err.Error(), bad.kind) {
 			t.Errorf("FromJSON %s: %v, want an error naming the key and %s", bad.in, err, bad.kind)
 		}
 		_, err = Bind(md, Binding{Verb: "POST", Body: "*"}, nil, nil, []byte(bad.in))
-		if err == nil || !strings.Contains(err.Error(), `key "opts"`) {
+		if err == nil || !strings.Contains(err.Error(), `key "limit"`) {
 			t.Errorf("Bind %s: %v, want an error naming the key", bad.in, err)
 		}
+	}
+	if _, err := FromJSON(md, []byte(`{"name":5}`)); err == nil {
+		t.Error(`{"name":5}: want an error`)
 	}
 }

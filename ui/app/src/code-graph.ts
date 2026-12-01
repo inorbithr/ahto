@@ -2,7 +2,7 @@
 // 2026-11-24. Pure, so test/code-graph.test.ts checks it on its own: the SQL the lens sends through RunQuery
 // over the lake's parse tables (src/lake/parse.go: tree_files, symbols, calls, imports, blob_contents), the
 // rules that resolve a call to the symbol it names, the board document, how edges roll up to the nodes on
-// the board, and the layout (dagre, as the Mac app's Canvas uses, folders and files laid out inside their
+// the board, and the layout (dagre, folders and files laid out inside their
 // frames).
 //
 // Resolving calls. The lake says how each call was resolved; the graph follows only what it can name:
@@ -379,8 +379,8 @@ export type BoardItem = {
   line?: number;
 };
 
-/** The board, in the shape of the Mac app's Canvas documents (`iohr.canvas` version 3: items, links, threads).
- *  Its code items (p:, f:, s: ids) are this lens's own until iohr-mac's schema takes them. */
+/** The board, in the shape of the Canvas documents (`iohr.canvas` version 3: items, links, threads).
+ *  Its code items (p:, f:, s: ids) are this lens's own until the document schema takes them. */
 export type Board = {
   schema: "iohr.canvas";
   version: 3;

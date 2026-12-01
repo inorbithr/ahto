@@ -95,22 +95,30 @@ func TestDHTFindsMembers(t *testing.T) {
 	eventually(t, "c fetches the new entry", func() bool { return nc.Log().Len() == l.Len() })
 	eventually(t, "c dials b again", func() bool { return connected(nc, b) })
 
-	// A member that moved before its peerstore address expired: the dial to the stale
-	// address fails, and the routed host's one DHT lookup finds where B is now. B forgets
-	// C's address so it does not redial; if anything reconnects the two first, the case
-	// starts over.
+	// A member that moved before its peerstore address expired, and is still in C's
+	// routing table: the dial to the stale address fails, the DHT lookup dials B there
+	// too and leaves it out as unreachable, and A's answer tells C where B is now. B is
+	// put back in the table each time, as a failed query takes it out, and the first
+	// attempt with B apart must reach it. B forgets C's address
+	// so it does not redial; if anything reconnects the two first, the case starts over.
 	stale := ma.StringCast("/ip4/127.0.0.1/tcp/1")
 	eventually(t, "c reaches b through the dht after a stale address", func() bool {
 		_ = nc.h.Network().ClosePeer(b)
 		nb.h.Peerstore().ClearAddrs(nc.h.ID())
 		nc.h.Peerstore().ClearAddrs(b)
 		nc.h.Peerstore().AddAddr(b, stale, peerstore.TempAddrTTL)
+		if _, err := nc.dht.RoutingTable().TryAddPeer(b, true, false); err != nil {
+			t.Fatal(err)
+		}
 		if connected(nc, b) {
 			return false
 		}
 		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return nc.connect(dctx, peer.AddrInfo{ID: b}) == nil
+		if err := nc.connect(dctx, peer.AddrInfo{ID: b}); err != nil {
+			t.Fatalf("c does not reach b after a stale address: %v", err)
+		}
+		return true
 	})
 
 	// The DHT routes peers only: it stores no values and no provider records.

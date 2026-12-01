@@ -97,9 +97,9 @@ func unmarshal(raw []byte, m proto.Message) error {
 	return protojson.Unmarshal(raw, m)
 }
 
-// fixFields rewrites, in place, a decoded JSON object of message md: the enum names, and
-// the values of a map of strings (see stringMap). It leaves alone what it does not know,
-// so protojson says what is wrong with it.
+// fixFields rewrites, in place, the enum names in a decoded JSON object of message md,
+// and the numbers and booleans given as values of a map of strings (mapStrings). It
+// leaves alone what it does not know, so protojson says what is wrong with it.
 func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok {
@@ -115,7 +115,7 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 			continue
 		}
 		if fd.IsMap() {
-			c, err := stringMap(fd, fv)
+			c, err := mapStrings(fd, fv)
 			if err != nil {
 				return false, err
 			}
@@ -157,13 +157,12 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	return changed, nil
 }
 
-// stringMap turns each number or boolean value of a map<string, string> field into its
-// text: {"limit": 5} is {"limit": "5"} and {"all": true} is {"all": "true"}, the number
-// as the caller wrote it. Agents send a function's arguments with the JSON types they
-// mean, and protojson refuses all but strings (local gateway, 2026-12-01: function_call
-// with args {"limit":5} was refused). An object, a list or null is an error that names
-// the key. Any other map, and a value that is not an object, is left to protojson.
-func stringMap(fd protoreflect.FieldDescriptor, v any) (bool, error) {
+// mapStrings writes a number or a boolean given as a value of a map<string, string>
+// as its text: {"limit": 5} is {"limit": "5"}. Callers, models most of all, write a
+// built-in's args as JSON values, and the text of each is what the map holds. An
+// object, a list or null is an error that names the field and the key, where protojson
+// would name neither.
+func mapStrings(fd protoreflect.FieldDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok || fd.MapValue().Kind() != protoreflect.StringKind {
 		return false, nil
@@ -171,13 +170,13 @@ func stringMap(fd protoreflect.FieldDescriptor, v any) (bool, error) {
 	changed := false
 	for k, item := range obj {
 		switch x := item.(type) {
-		case string:
 		case json.Number:
 			obj[k] = x.String()
 			changed = true
 		case bool:
 			obj[k] = strconv.FormatBool(x)
 			changed = true
+		case string:
 		default:
 			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", fd.Name(), k, jsonKind(item))
 		}

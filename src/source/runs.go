@@ -175,7 +175,7 @@ u0 AS (
   UNION ALL ` + items(4, "hosts", "refused_hosts", `NULL, NULL, unnest(refused_hosts), 'refused'`, " + len(hosts)") + `
   UNION ALL SELECT 0, 'not_found', NULL, NULL, ?::VARCHAR, ?::VARCHAR, 1 WHERE NOT EXISTS (SELECT 1 FROM c)
 ),
-u AS (SELECT o, section, ` + masked("path") + ` AS path, line, ` + masked("name") + ` AS name, ` + masked("detail") + ` AS detail, rn
+u AS (SELECT o, section, ` + query.HideEmailsSQL("path") + ` AS path, line, ` + query.HideEmailsSQL("name") + ` AS name, ` + query.HideEmailsSQL("detail") + ` AS detail, rn
   FROM u0 WHERE section <> 'commit' OR (detail IS NOT NULL AND detail <> ''))
 ` + cut(call)
 	missing := "no run has this id"
@@ -203,9 +203,9 @@ func runSummary(call function.BuiltinCall) (string, []any, error) {
 	if len(where) > 0 {
 		cond = "WHERE " + strings.Join(where, " AND ")
 	}
-	return `SELECT c.run_id, c.state, ` + masked("c.peer") + ` AS peer, c.provider, c.agent, ` + masked("c.repo") + ` AS repo, c.base_commit, c.diff_sha256,
+	return `SELECT c.run_id, c.state, ` + query.HideEmailsSQL("c.peer") + ` AS peer, c.provider, c.agent, ` + query.HideEmailsSQL("c.repo") + ` AS repo, c.base_commit, c.diff_sha256,
   ` + epochSQL("c.created_at") + ` AS created_at, ` + epochSQL("c.started_at") + ` AS started_at, ` + epochSQL("c.ended_at") + ` AS ended_at,
-  ` + masked("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts
+  ` + query.HideEmailsSQL("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts
 FROM run_changes c JOIN runs r ON r.id = c.run_id ` + cond + `
 ORDER BY c.created_at DESC, c.run_id LIMIT ` + limit(call), args, nil
 }

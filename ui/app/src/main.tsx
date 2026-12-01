@@ -1,4 +1,4 @@
-// Copied from eye (ui/app/src/main.tsx, 2026-11-23).
+// The app entry point.
 import { lazy, StrictMode, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";

@@ -1,6 +1,7 @@
 // Package agent runs coding agents behind one contract. A CLI agent (Claude, Codex) runs
-// its own command line on the user's subscription or a key; a chat agent (Grok, Mistral,
-// Ollama) talks to an OpenAI-style chat API and calls MCP tools. Every agent streams the
+// its own command line on the user's subscription or a key; an API agent (Grok, Mistral,
+// Ollama, DeepSeek and the custom ones) talks to an Anthropic-compatible API through the
+// claude CLI, or to an OpenAI-style chat API that calls MCP tools. Every agent streams the
 // same events. See atlas/rfc/0016.
 package agent
 
@@ -27,8 +28,13 @@ type Agent interface {
 
 // Kinds of agent.
 const (
-	KindCLI  = "cli"
+	// KindCLI is claude or codex on a subscription or a key.
+	KindCLI = "cli"
+	// KindChat is a built-in API agent (grok, mistral, ollama, deepseek), whichever its
+	// protocol.
 	KindChat = "chat"
+	// KindCustom is an API agent a person added under agents.custom.
+	KindCustom = "custom"
 )
 
 // Ways of signing in. An agent uses exactly one, never a fallback to another.

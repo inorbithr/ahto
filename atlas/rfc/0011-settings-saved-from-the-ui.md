@@ -125,12 +125,28 @@ and its help text is too long. "Used by", "As the running gateway reports it" an
 - Restarting the gateway from the UI.
 - Watching the files for changes.
 - Setting a list through a variable.
-- Editing maps from the UI.
+- Editing maps from the UI, other than the two below.
 - The UI side: the ahto-ui session does it. It fetches `GET /v1/settings`, joins rows by
   key, regroups and shortens the panes, puts "Used by / Source / Change it" in a closed
   note, and adds edit and save controls that are turned off with `read_only_reason`, plus
   a restart badge.
 
+## Note: map entries and write-only secrets (2026-12-01)
+
+RFC 0016's connections amendment needs two maps and their secrets saved from the UI.
+
+- `Options.Entries` names maps edited one entry at a time: `agents.custom` and
+  `agents.mcp.servers`. Each field of an entry is a row (`agents.custom.kimi.model`), and a
+  header or variable is a row of its own (`agents.mcp.servers.gh.headers.Authorization`).
+  The map's own row stays locked ("change one entry at a time"). Unsetting an entry's key
+  removes the entry. A saved entry applies after a restart.
+- `Options.WriteSecrets` lets a secret be saved. It is never shown: the value is
+  `sha256:` and 12 hex characters, and an unset secret is `""`. The agents turn it on only
+  while `protocol.allow_remote` is off, because remote callers have no sign-in to check.
+- Nothing else changed: one bad value still saves nothing, and a public gateway refuses
+  every save. ADR 0022 records why headers are secrets.
+
 ## Status log
 
 - 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.
+- 2026-12-01: map entries and write-only secrets for the agents (note above, RFC 0016).

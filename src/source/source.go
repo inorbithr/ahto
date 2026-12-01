@@ -27,6 +27,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
@@ -172,16 +173,7 @@ func (s *Server) Start() {
 	s.poll.Add(1)
 	go func() {
 		defer s.poll.Done()
-		t := time.NewTicker(PollInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-t.C:
-				_ = s.refresh(s.ctx)
-			}
-		}
+		tick.Every(s.ctx, PollInterval, func(ctx context.Context) { _ = s.refresh(ctx) })
 	}()
 }
 

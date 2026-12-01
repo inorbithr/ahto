@@ -1,9 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,8 +20,14 @@ import (
 type claudeAgent struct{ cliAgentBase }
 
 func newClaude(cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
-	return &claudeAgent{cliAgentBase{name: Claude, cfg: cfg, mcp: mcp, on: on,
-		api: egress.Route{Upstream: "https://api.anthropic.com", Header: "x-api-key", Prefix: "/v1/"}}}
+	return newClaudeAs(Claude, "", cfg, mcp, on)
+}
+
+// newClaudeAs is the claude driver under another name and kind: an agent with protocol
+// anthropic runs the claude CLI in API key mode against its base_url (RFC 0016).
+func newClaudeAs(name, kind string, cfg Config, mcp map[string]MCPServer, on bool) *claudeAgent {
+	return &claudeAgent{cliAgentBase{name: name, kind: kind, cfg: cfg, mcp: mcp, on: on,
+		api: egress.Route{Upstream: cmp.Or(cfg.BaseURL, "https://api.anthropic.com"), Header: "x-api-key", Prefix: "/v1/"}}}
 }
 
 // Run starts the CLI. In API key mode it first starts a credential proxy for the run, so
@@ -27,7 +38,47 @@ func (a *claudeAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.start(ctx, t, a.args(t, false), a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
+	args, done, err := privateMCPConfig(a.args(t, false), a.mcp, done)
+	if err != nil {
+		return nil, err
+	}
+	return a.start(ctx, t, args, a.env(proxy), t.Prompt, &claudeParser{names: map[string]string{}}, done)
+}
+
+// privateMCPConfig moves the --mcp-config JSON into a file only the user can read when a
+// server has headers or env, which are secrets that must not show on the command line.
+// The file is removed when the run ends, through the done it returns.
+func privateMCPConfig(args []string, servers map[string]MCPServer, done func()) ([]string, func(), error) {
+	i := slices.Index(args, "--mcp-config")
+	if i < 0 || !slices.ContainsFunc(slices.Collect(maps.Values(servers)), func(s MCPServer) bool {
+		return len(s.Headers) > 0 || len(s.Env) > 0
+	}) {
+		return args, done, nil
+	}
+	f, err := os.CreateTemp("", "ahto-mcp-*.json") // mode 0600
+	if err == nil {
+		_, err = f.WriteString(args[i+1])
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(f.Name())
+		}
+	}
+	if err != nil {
+		if done != nil {
+			done()
+		}
+		return nil, nil, fmt.Errorf("agent: mcp config: %w", err)
+	}
+	args = slices.Clone(args)
+	args[i+1] = f.Name()
+	return args, func() {
+		_ = os.Remove(f.Name())
+		if done != nil {
+			done()
+		}
+	}, nil
 }
 
 // sandboxSettings turn on the CLI's sandbox for Task.Sandboxed.
@@ -111,11 +162,12 @@ func claudeMCP(servers map[string]MCPServer) string {
 		Args    []string          `json:"args,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		URL     string            `json:"url,omitempty"`
+		Headers map[string]string `json:"headers,omitempty"`
 	}
 	all := map[string]server{}
 	for n, s := range servers {
 		if s.URL != "" {
-			all[n] = server{Type: "http", URL: s.URL}
+			all[n] = server{Type: "http", URL: s.URL, Headers: s.Headers}
 			continue
 		}
 		all[n] = server{Command: s.Command[0], Args: s.Command[1:], Env: s.Env}

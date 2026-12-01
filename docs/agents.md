@@ -28,12 +28,49 @@ others are off until you set them.
 | `grok` | off | an HTTP API (`base_url`, `model` `grok-4`), needs `api_key` |
 | `mistral` | off | an HTTP API (model `devstral-medium-latest`), needs `api_key` |
 | `ollama` | off | a model on this machine (`http://127.0.0.1:11434/v1`, model `qwen2.5-coder:7b`), needs no key |
+| `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
 `enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `binary`, `base_url`,
-`api_key`, `sandbox` and `timeout` (10 minutes when unset). `sandbox` is `read_only` or
-`workspace_write`: the second lets the agent change files. `agents.mcp.servers` lists MCP
-servers, each a `command` (spoken to over stdio) or a `url`, with an `env` map.
+`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset). `sandbox` is
+`read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
+lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`.
+
+`claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
+host. The key still never enters the program: ahto's key proxy sets it on the way out.
+
+`protocol` says how an API agent is spoken to: `anthropic` (it runs through the `claude`
+program, with its tools) or `openai` (an OpenAI-style chat endpoint, with ahto's tool loop).
+`deepseek` and custom agents prefer `anthropic`; `grok`, `mistral` and `ollama` use `openai`.
+
+### Custom agents
+
+`agents.custom` adds your own API agents, one entry each. The name is 1 to 60 letters, digits
+and dashes, and may not be a built-in agent's name:
+
+```yaml
+agents:
+  custom:
+    kimi:
+      enabled: true
+      protocol: anthropic            # or openai
+      base_url: https://api.example.com/anthropic
+      model: example-model
+      api_key: "..."                 # or AHTO_AGENTS_KIMI_API_KEY
+```
+
+A custom agent's `auth` is `api_key` (the default) or `none`, for a local server with no key.
+
+### In the app
+
+Settings, Agents and connections (`#/settings?pane=agents`) changes all of this: the agents
+switch, each agent's sign-in, protocol, key, base URL, sandbox and model, the default agent,
+custom agents and MCP servers. Switches, models and the default apply at once; the rest
+applies after `ahto serve` starts again. Keys and MCP headers can be saved, never read back:
+the page shows a fingerprint. Test asks a custom agent for one word through the ordinary ask,
+so the test is a run like any other. A gateway that remote clients or the public can reach
+shows the page read only; change its config file there.
 
 ## Use it
 

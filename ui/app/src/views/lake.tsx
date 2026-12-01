@@ -92,6 +92,8 @@ import {
   type RepoLake,
   repoLineOf,
   type RepoLine,
+  cardMonths,
+  monthlyLine,
 } from "../lake-data.ts";
 import {
   listRepositoriesPage,
@@ -1089,37 +1091,51 @@ function AddRepositoryDialog({ start }: { start: string }) {
 
 // ── Pieces Home and Repositories share ──────────────────────────────────────
 
-/** The design's sparkline: commits per month as one line, scaled to the busiest month. */
+/** The design's sparkline: commits per month as one line, scaled to the busiest month. `partial`: the last
+ *  value is a month still running, so its step is drawn dashed, like the lens charts (wholeMonths). */
 export function Spark({
   values,
+  partial,
   className,
 }: {
   values: number[];
+  partial?: boolean;
   className?: string;
 }) {
   const max = Math.max(1, ...values);
   const step = values.length > 1 ? 100 / (values.length - 1) : 100;
-  const points = values
-    .map(
-      (v, i) => `${(i * step).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`,
-    )
-    .join(" ");
+  const xy = values.map(
+    (v, i) => `${(i * step).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`,
+  );
+  const dashed = partial && xy.length > 1;
+  const line = {
+    fill: "none",
+    stroke: "var(--tone-blue)",
+    strokeWidth: 1.5,
+    strokeLinejoin: "round" as const,
+    vectorEffect: "non-scaling-stroke" as const,
+  };
   return (
     <svg
       viewBox="0 0 100 24"
       preserveAspectRatio="none"
       className={cn("h-6 w-full", className)}
       role="img"
-      aria-label="Commits per month"
+      aria-label={
+        dashed
+          ? "Commits per month, the last month so far"
+          : "Commits per month"
+      }
     >
-      <polyline
-        points={points}
-        fill="none"
-        stroke="var(--tone-blue)"
-        strokeWidth={1.5}
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
+      <polyline points={(dashed ? xy.slice(0, -1) : xy).join(" ")} {...line} />
+      {dashed ? (
+        <polyline
+          points={xy.slice(-2).join(" ")}
+          {...line}
+          strokeDasharray="3 3"
+          opacity={0.6}
+        />
+      ) : null}
     </svg>
   );
 }
@@ -1226,6 +1242,7 @@ export const REPO_PAGE = 50;
  *  inspector for the one picked. */
 export function LakeRepos() {
   const canAdd = useAllowed(RPC.addRepository);
+  const now = useNow(60_000);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("last");
   const [picked, setPicked] = useState<string | null>(null);
@@ -1397,6 +1414,7 @@ export function LakeRepos() {
                   job={activeJob(jobs, r)}
                   selected={r.repo === picked}
                   onPick={() => pick(r.repo)}
+                  now={now}
                 />
               ))}
               {!rows.length ? (
@@ -1475,11 +1493,13 @@ function RepoRow({
   job,
   selected,
   onPick,
+  now,
 }: {
   r: RepoLine;
   job?: SyncJob;
   selected: boolean;
   onPick: () => void;
+  now: number;
 }) {
   const read = !r.error;
   return (
@@ -1503,7 +1523,7 @@ function RepoRow({
           {whereText(r)}
         </div>
       </td>
-      <td>{r.monthly.length ? <Spark values={r.monthly} /> : null}</td>
+      <td>{r.monthly.length ? <Spark {...monthlyLine(r.monthly, r.firstMonth, now)} /> : null}</td>
       <td className="text-right font-mono">
         {read ? r.changes.toLocaleString("en") : "–"}
       </td>
@@ -1951,7 +1971,8 @@ export function RepoCard({
   /** Home's cards: a pin in the corner keeps the repository on Home. */
   pinnable?: boolean;
 }) {
-  const months = r.months.slice(-36);
+  const now = useNow(60_000);
+  const { months, partial } = cardMonths(r, now);
   const people = r.people ?? [];
   const card = (
     <a
@@ -1972,11 +1993,18 @@ export function RepoCard({
       </span>
       {months.length ? (
         <>
-          <Spark values={months.map((m) => m.commits)} className="h-8" />
+          <Spark
+            values={months.map((m) => m.commits)}
+            partial={partial}
+            className="h-8"
+          />
           <span className="text-muted-foreground flex justify-between font-mono text-[11px]">
             <span>{monthShort(months[0].start)}</span>
             <span>last {months.length} months</span>
-            <span>{monthShort(months[months.length - 1].start)}</span>
+            <span>
+              {monthShort(months[months.length - 1].start)}
+              {partial ? " so far" : ""}
+            </span>
           </span>
         </>
       ) : null}

@@ -1,6 +1,6 @@
-// Small pieces shared by the pages. Copied from eye (ui/app/src/parts.tsx, 2026-11-23): EYEBROW,
+// Small pieces shared by the pages. Added 2026-11-23: EYEBROW,
 // Pill, Switch, Note, PageHead, Card, PageBoundary, GLASS, FIELD, Dot and Facts, unchanged except that PageBoundary's
-// button is a plain one (eye's Button lives in its brand file, which ahto does not copy).
+// button is a plain one (the sdk's Button is not used here).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, TriangleAlert, X } from "lucide-react";
@@ -280,10 +280,10 @@ export function SwitchField({ on, label, text, onChange }: { on: boolean; label:
   );
 }
 
-/** A glass panel on the canvas. Copied from eye (ui/app/src/charts.tsx, 2026-11-23). */
+/** A glass panel on the canvas. */
 export const GLASS = "bg-card/80! backdrop-blur-md shadow-sm";
 
-/** The look of a text or number field. Copied from eye (ui/app/src/parts.tsx, 2026-11-23), as are Dot and Facts. */
+/** The look of a text or number field. */
 export const FIELD =
   "bg-background/70 focus-visible:ring-ring/50 h-8 w-full rounded-md border px-2.5 text-[13px] outline-none focus-visible:ring-[3px]";
 
@@ -393,7 +393,7 @@ export function Card({
 
 /** The workbench's dense panel, the design canvas's `.card` (v19, 2026-11-23): no shadow, the title and a
  *  short line about it on one baseline, the body flush so a table runs edge to edge. Card stays for the
- *  pages copied from eye. `pad` puts the body's padding back for content that is not a table. */
+ *  the older pages. `pad` puts the body's padding back for content that is not a table. */
 export function Panel({
   title,
   description,
@@ -743,7 +743,7 @@ export function Seg<T extends string>({
   small?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("bg-muted/40 inline-flex shrink-0 border", small ? "rounded-md p-px" : "rounded-lg p-0.5")}>
+    <div role="radiogroup" aria-label={label} className={cn("bg-muted/40 inline-flex max-w-full shrink-0 flex-wrap border", small ? "rounded-md p-px" : "rounded-lg p-0.5")}>
       {options.map(([v, text, more]) => (
         <button
           key={v}
@@ -772,7 +772,7 @@ export function Seg<T extends string>({
 export const PICKED = "border-[var(--tone-blue)]/40 bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]";
 
 /**
- * A written shortcut drawn the Mac app's way: keys as the SDK's keycaps (`Keys`, the context menu's caps: "⇧⌘Z" is
+ * A written shortcut drawn the InOrbit way: keys as the SDK's keycaps (`Keys`, the context menu's caps: "⇧⌘Z" is
  * three caps), a mouse or trackpad gesture as a dashed pill, joining words ("or", "·") as quiet text. The whole hint
  * is read once by a screen reader, since the caps are hidden from it. `wide` shows it from sm up only (`cn` does not
  * merge classes, so a hidden one cannot come in through className). Every key hint in ahto goes through this.

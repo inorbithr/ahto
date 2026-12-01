@@ -1,16 +1,15 @@
-// Copied from eye (ui/app/src/code-highlight.ts, 2026-11-23) for the ahto code browser (atlas/prd/0002-ahto-ui-code-browser.md).
-// The one code highlighter in eye, copied on 2026-11-11 from the Mac app (iohr-mac origin/main
-// src/lib/code-highlight.ts, code-editor.ts TAG_COLORS and editor-theme.ts SYNTAX_SOURCE). A CodeMirror 6
+// For the ahto code browser (atlas/prd/0002-ahto-ui-code-browser.md), added 2026-11-23.
+// The one code highlighter. A CodeMirror 6
 // language parses the text and @lezer/highlight cuts it into pieces, each drawn in a syntax colour made from
 // the SDK frame's tone tokens, so light and dark repaint it at once. This half is light: the parser half
 // (code-highlight-parse.ts) and each language load on first use, so a view draws plain text first and
-// coloured once `loadLanguage` resolves. Differences from the Mac: only the languages eye shows, no
+// coloured once `loadLanguage` resolves. Left out: languages the code browser does not show, and the
 // editor palette (`--ed-*`), `meta` is teal because amber is never a text colour, and numbers, constants and
 // TOML section headers are violet because red means a failure: only a diff's removed lines are red.
 // Since 2026-11-17 (ADR 0003) it also colours the languages pages in Discover show most, and `guessLang`
 // names the language of a block that came without one, so a crawled page's code is coloured too.
 
-/** The languages eye colours. */
+/** The languages the code browser colours. */
 export const LANGS = [
   "toml", "json", "yaml", "markdown", "shell", "rust", "python", "javascript", "typescript", "go", "java",
   "c", "cpp", "csharp", "kotlin", "scala", "sql", "css", "scss", "html", "xml", "diff", "dockerfile", "ruby",
@@ -113,7 +112,7 @@ const ALIAS: Record<string, Lang> = {
   rb: "ruby", ruby: "ruby", swift: "swift", lua: "lua", nginx: "nginx", proto: "protobuf", protobuf: "protobuf",
   ps1: "powershell", powershell: "powershell", pwsh: "powershell",
   env: "shell", dotenv: "shell", ini: "toml", cfg: "toml", conf: "toml",
-  // ahto, 2026-11-23: the names and extensions a repository holds beyond eye's fences.
+  // ahto, 2026-11-23: the names and extensions a repository holds beyond the common fenced ones.
   "go.mod": "gomod", "go.work": "gomod", gomod: "gomod", "go.sum": "gosum", "go.work.sum": "gosum", gosum: "gosum",
   tmpl: "gotmpl", gotmpl: "gotmpl", gohtml: "gotmpl", tpl: "gotmpl",
   makefile: "makefile", gnumakefile: "makefile", make: "makefile", mk: "makefile", mak: "makefile",

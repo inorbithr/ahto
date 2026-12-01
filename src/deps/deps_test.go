@@ -85,6 +85,9 @@ importers:
       lodash:
         specifier: ^4
         version: 4.17.21
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
 packages:
   lodash@4.17.21:
     resolution: {integrity: x}
@@ -92,7 +95,11 @@ packages:
     resolution: {integrity: x}
   local@file:../x:
     resolution: {directory: ../x}
-`, "@babel/core@7.24.0 lodash@4.17.21*"},
+  typescript@5.4.5:
+    resolution: {integrity: x}
+  typescript@7.0.2:
+    resolution: {integrity: x}
+`, "@babel/core@7.24.0 lodash@4.17.21* typescript@5.4.5 typescript@7.0.2*"},
 		{"pnpm-lock.yaml", `lockfileVersion: 5.4
 dependencies:
   lodash: 4.17.21

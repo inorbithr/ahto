@@ -873,6 +873,9 @@ Found:
   (`p2p/host/routed/routed.go`, lines 111-140) dials the peerstore's addresses, and when
   that dial fails it calls `FindPeer` and redials once if the lookup returns an address it
   did not try. A second retry in our dial loop would duplicate it, so none was added.
+  (Corrected on 2026-12-01: that lookup fails while the member is still in the routing
+  table, so the node now makes the second dial itself. See "Built: the stale-address retry,
+  second dial on what the lookup learned".)
 
 Built, in `src/p2p/dht.go`:
 
@@ -964,6 +967,48 @@ Mutations, each caught and passing again once restored:
 Left as is: when the file is deleted while the node runs and the addresses do not change, it
 is written again only at the next change. The next restart then starts from the bootstrap
 peers, as before this change.
+
+## Built: the stale-address retry, second dial on what the lookup learned (2026-12-01)
+
+Asked: `TestDHTFindsMembers` failed now and then in full runs of `./src/p2p/` on one core
+under load. Make it pass every time.
+
+Found, with the lookup instrumented (go-libp2p v0.52.0, go-libp2p-kad-dht v0.43.1):
+
+- **The routed host's retry misses the case the test covers.** In 129 failed attempts, C
+  still had B in its routing table (two peers in it), and the lookup returned
+  `routing: not found`. Every attempt that passed had B already gone from the table.
+- **Why the lookup says not found.** C's lookup for B asks the peers closest to B, and B is
+  one of them, so the lookup dials B at its stale address. That dial fails, the query marks B
+  unreachable, and `peerStoppedDHT` takes B out of the routing table (`query.go`, lines 431
+  and 442). `constructLookupResult` (`query.go`, line 256) returns only peers that were heard
+  from, waited on or queried, never unreachable ones, so `FindPeer`'s check for B in the
+  result (`routing.go`, line 703) cannot match, and it returns `routing.ErrNotFound`.
+- **The address was already there.** A's answer to the same lookup named B with its real
+  address, and the query added it to C's peerstore (`maybeAddAddrs`, `query.go`, line 490,
+  `TempAddrTTL`). `RoutedHost.Connect` only redials when `FindPeer` succeeds, so it returned
+  its first error with the right address sitting in the peerstore.
+- **Why the test passed most of the time.** A failed attempt takes B out of the table, and
+  the next attempt's lookup then reaches A first. The test's 10 s retry window usually
+  covered a second attempt; under load it did not.
+
+Built, in `src/p2p/node.go`: `dial` wraps the routed host's `Connect`. It notes the
+addresses the peerstore held before the dial and, when `Connect` fails and the node runs a
+DHT, dials once more on the addresses the peerstore gained in the meantime. With none, it
+returns the first error unchanged. `connect` uses `dial` on both of its paths.
+
+Tests: the stale-address case of `TestDHTFindsMembers` now puts B back in C's routing table
+before each attempt (a failed query takes it out) and requires the first attempt to reach B,
+instead of retrying until one does.
+
+Proof (darwin/arm64, Go 1.27.4, `GOMAXPROCS=1`, `-cpu 1`, `-p 1`, `nice -n 10`):
+
+| Run | Result |
+|---|---|
+| `-count 30 -run 'TestDHTFindsMembers$'` | 30 of 30 pass, 6.4 s in all (about 0.2 s each; 0.3 to 1.4 s before, with an occasional timeout) |
+| the same with `-race -count 10` | 10 of 10 pass, 5.0 s |
+| `-count 2 ./src/p2p/...` | `p2p` ok in 28.4 s, `authority` ok in 129.5 s |
+| mutation: `dial` returns the first error | 10 of 10 fail at once: "c does not reach b after a stale address: failed to dial" |
 
 ## Risks
 

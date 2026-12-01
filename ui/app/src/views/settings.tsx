@@ -1,15 +1,14 @@
-// Settings: every ahto setting in one place, searchable. The layout is eye's (ui/app/src/views/settings.tsx,
-// 2026-11-23), ported for the owner's ask of 2026-11-23 ("settings are not quite nicely ported as they are on
-// the eye the layout itself"): the command-bar search through every pane, the "Needs attention" strip, the
+// Settings: every ahto setting in one place, searchable. The layout (2026-11-23): the command-bar search through every pane, the "Needs attention" strip, the
 // panes on the left (one scrolling row on a phone), rows of label, help and control, the Info panel per
-// setting, the file view and one amber dot for a changed value. The class strings are eye's.
+// setting, the file view and one amber dot for a changed value. The class strings follow the SDK frame.
 //
-// What differs: ahto has no settings API, so nothing here writes. The gateway reports env, listen,
-// allow_remote, TLS on or off and the surfaces that are on (GET /v1/base/info); those rows are live and
-// the amber dot marks one that differs from its default. Every other row shows its default, and its
-// Info panel says where to change it. The rows themselves are in settings-data.ts.
+// What differs: the rows here only show. The gateway reports env, listen, allow_remote, TLS on or off and the
+// surfaces that are on (GET /v1/base/info); those rows are live and the amber dot marks one that differs from
+// its default. Every other row shows its default, and its Info panel says where to change it. The rows
+// themselves are in settings-data.ts. The one pane that writes is Agents and connections (views/agents-pane.tsx,
+// RFC 0016), through the settings API (GET and POST /v1/settings, RFC 0011).
 import { cn } from "@inorbithr/ui/frame/cn";
-import { CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
+import { Bot, CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
@@ -26,6 +25,7 @@ import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rows
 import { PINS_KEY } from "../pins.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
+import { AgentsPane } from "./agents-pane.tsx";
 import { IntervalSelect, openAdd, plural, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
@@ -36,6 +36,7 @@ const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
 const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
   lake: Layers,
+  agents: Bot,
   interface: Monitor,
   mode: Code,
   general: SlidersHorizontal,
@@ -76,7 +77,7 @@ export function SettingsPage({ pane }: { pane: string }) {
   const { needs: bell, gateway } = useNotifications();
   const info = gateway.data?.info ?? null;
 
-  // "/" opens the search from anywhere on the page, as in eye.
+  // "/" opens the search from anywhere on the page.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey) return;
@@ -131,7 +132,7 @@ export function SettingsPage({ pane }: { pane: string }) {
       <PageHead
         eyebrow="System · settings"
         title="Settings"
-        lede="Every setting in one place, searchable. Each says what it does, its default and what uses it. They are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway."
+        lede="Every setting in one place, searchable. Each says what it does, its default and what uses it. Most are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway. Agents and connections are changed here."
         aside={
           <span className="text-muted-foreground flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
             <Dot tone={gateway.error ? "warn" : "running"} className={cn(!gateway.error && "animate-pulse")} />
@@ -325,6 +326,7 @@ function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: stri
 /** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
 function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows: SettingRow[]; g: Gateway | null; error: string | null }) {
   if (id === "lake") return <LakePane rows={rows} />;
+  if (id === "agents") return <AgentsPane info={g?.info ?? null} />;
   if (id === "interface") return <InterfacePane />;
   if (id === "mode") return <ModePane dev={dev} />;
   if (id === "developer") return <DeveloperPane rows={rows} />;
@@ -520,7 +522,7 @@ function DeveloperPane({ rows }: { rows: SettingRow[] }) {
   );
 }
 
-// ------------------------------------------------------------------ rows (eye's Rows, Row and Tag)
+// ------------------------------------------------------------------ rows (Rows, Row and Tag)
 
 function Rows({ items, focus, dev }: { items: SettingRow[]; focus: string | null; dev: boolean }) {
   return (
@@ -606,7 +608,7 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
   );
 }
 
-/** The value, read only, in the look of eye's controls: a switch, or a field dimmed while it is the default. */
+/** The value, read only, in the look of the shell's controls: a switch, or a field dimmed while it is the default. */
 function Control({ s }: { s: SettingRow }) {
   if (s.kind === "bool") return <Switch on={s.value === true} label={s.label} />;
   return (

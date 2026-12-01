@@ -99,8 +99,12 @@ func TestSearch(t *testing.T) {
 		f.rest(t, "/v1/source/search", q, &got)
 		for _, g := range got.GetGroups() {
 			for _, h := range g.GetHits() {
-				if h.GetCommit() != head || h.GetRepo() == "" {
-					t.Errorf("%s: hit of %q at %s, want the head %s", q.Encode(), h.GetRepo(), h.GetCommit(), head)
+				want := head
+				if c := h.GetCommitHit(); c != nil {
+					want = c.GetOid()
+				}
+				if h.GetCommit() != want || h.GetRepo() == "" {
+					t.Errorf("%s: hit of %q at %s, want %s", q.Encode(), h.GetRepo(), h.GetCommit(), want)
 				}
 			}
 		}

@@ -1,5 +1,5 @@
 // ahto's mark and logo: an "A" for a gateway with the InOrbit amber dot where traffic crosses it.
-// Written for ahto on 2026-11-23 in place of eye's mark (eye ui/app/src/brand/brand.tsx, not copied).
+// Written for ahto on 2026-11-23 with a mark of its own.
 // The same drawing is public/favicon.svg.
 import { cn } from "@inorbithr/ui/frame/cn";
 

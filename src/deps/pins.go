@@ -130,3 +130,92 @@ func miseVersion(v any) string {
 // IsVersion says whether s reads as a version (v1, 1.2.3, v4.2.1-rc.1), not a branch,
 // a commit or a word such as latest.
 func IsVersion(s string) bool { return versionish.MatchString(s) }
+
+// IsCommit says whether ref is a full commit id, as a pinned `uses:` spells it.
+func IsCommit(ref string) bool { return commitRef.MatchString(ref) }
+
+var commitRef = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// RewriteUses moves every `uses:` of the action name (owner/repo, any path under it) at
+// version from, as ParsePins reads it, to version to, and returns the file and how many
+// lines changed. A tag pin becomes to; a commit pin becomes the commit sha returns, with its
+// comment set to to. sha is called once, and only when a commit pin is found.
+func RewriteUses(data []byte, name, from, to string, sha func() (string, error)) ([]byte, int, error) {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	var commit string
+	n := 0
+	for i, line := range lines {
+		m := uses.FindSubmatchIndex(line)
+		if m == nil {
+			continue
+		}
+		parts := strings.Split(string(line[m[2]:m[3]]), "/")
+		if len(parts) < 2 || path.Join(parts[0], parts[1]) != name {
+			continue
+		}
+		ref, comment := string(line[m[4]:m[5]]), ""
+		if m[6] >= 0 {
+			comment = string(line[m[6]:m[7]])
+		}
+		v := ref
+		if comment != "" && versionish.MatchString(comment) {
+			v = comment
+		}
+		if v != from {
+			continue
+		}
+		var out []byte
+		switch {
+		case IsCommit(ref) && m[6] >= 0:
+			if commit == "" {
+				s, err := sha()
+				if err != nil {
+					return nil, 0, err
+				}
+				if !IsCommit(s) {
+					return nil, 0, fmt.Errorf("%s %s: %q is not a commit id", name, to, s)
+				}
+				commit = s
+			}
+			out = slices.Concat(line[:m[4]], []byte(commit), line[m[5]:m[6]], []byte(to), line[m[7]:])
+		case IsCommit(ref):
+			return nil, 0, fmt.Errorf("%s@%s has no version comment to move", name, ref)
+		default:
+			out = slices.Concat(line[:m[4]], []byte(to), line[m[5]:])
+		}
+		lines[i] = out
+		n++
+	}
+	return bytes.Join(lines, nil), n, nil
+}
+
+// SetMise moves the tool name in the [tools] table of a mise.toml from version from to
+// to, keeping the rest of the file as it is: a string, the first of a list or the version
+// key of a table, on the tool's line. It says whether it found the tool at from.
+func SetMise(data []byte, name, from, to string) ([]byte, bool) {
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	tools := false
+	for i, line := range lines {
+		t := strings.TrimSpace(string(line))
+		if strings.HasPrefix(t, "[") {
+			tools = t == "[tools]"
+			continue
+		}
+		if !tools {
+			continue
+		}
+		key, rest, ok := strings.Cut(t, "=")
+		if !ok || strings.Trim(strings.TrimSpace(key), `"'`) != name {
+			continue
+		}
+		for _, q := range []string{`"`, `'`} {
+			old := q + from + q
+			if j := strings.Index(rest, old); j >= 0 {
+				at := len(line) - len(strings.TrimLeft(string(line), " \t")) + len(key) + 1 + j
+				lines[i] = slices.Concat(line[:at], []byte(q+to+q), line[at+len(old):])
+				return bytes.Join(lines, nil), true
+			}
+		}
+	}
+	return data, false
+}

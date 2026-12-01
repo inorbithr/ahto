@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/procgroup"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
 )
@@ -280,7 +281,7 @@ func (s *Server) exec(r *bufio.Reader, w *events, req wire.Request) {
 		return
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Own(cmd)
 	if er.UID != 0 || er.GID != 0 {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: er.UID, Gid: er.GID, Groups: []uint32{}}
 	}
@@ -371,7 +372,7 @@ type group interface {
 // pgroup is the command's process group.
 type pgroup struct{ pid int }
 
-func (g pgroup) kill()    { _ = syscall.Kill(-g.pid, syscall.SIGKILL) }
+func (g pgroup) kill()    { _ = procgroup.Signal(g.pid, syscall.SIGKILL) }
 func (g pgroup) release() {}
 
 // start starts cmd in a group of its own.

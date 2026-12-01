@@ -57,6 +57,7 @@ import {
   liveMonths,
   periodsOf,
   startOf,
+  wholeMonths,
   yearRows,
   groupUnder,
   languageMix,
@@ -419,20 +420,31 @@ function Overview({ here }: { here: At }) {
     const y = month !== null ? yearOf(month) : year;
     return y === null ? live.months : months.filter((m) => yearOf(m.start) === y);
   }, [months, live, year, month]);
+  // Whole months as of now or Play's frame, like periodsOf's numbers (wholeMonths).
+  const plot = useMemo(() => (shown ? wholeMonths(shown, asOf) : null), [shown, asOf]);
   const spark = (pick: (m: Month) => number) =>
-    shown && shown.length > 1 ? <Trend bare height={36} what="" points={shown.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} /> : undefined;
+    plot && plot.months.length > 1 ? (
+      <Trend bare height={36} what="" partial={plot.partial} points={plot.months.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} />
+    ) : undefined;
   const trends =
-    shown && shown.length > 1 ? (
+    shown && plot && plot.months.length > 1 ? (
       <>
         <div className="grid gap-3.5 @3xl:grid-cols-2">
           <Panel title="Changes per month" description={`${plural(shown.reduce((n, m) => n + m.commits, 0), "commit")} · click a month`} pad>
-            <Trend what="Changes" points={shown.map((m) => ({ start: m.start, value: m.commits }))} picked={month} onPick={pickMonth} />
+            <Trend
+              what="Changes"
+              partial={plot.partial}
+              points={plot.months.map((m) => ({ start: m.start, value: m.commits }))}
+              picked={month}
+              onPick={pickMonth}
+            />
           </Panel>
           <Panel title="People per month" description="merges left out" pad>
             <Trend
               what="People"
               color="var(--tone-violet)"
-              points={shown.map((m) => ({ start: m.start, value: m.authors }))}
+              partial={plot.partial}
+              points={plot.months.map((m) => ({ start: m.start, value: m.authors }))}
               picked={month}
               onPick={pickMonth}
             />

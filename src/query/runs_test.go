@@ -1,4 +1,4 @@
-package query
+package query_test
 
 import (
 	"context"
@@ -9,35 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/query/querytest"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
 // runEngine is a locked-down engine over an empty lake, and a run table with one run
 // that ended with a patch.
-func runEngine(t *testing.T) (*Engine, *runs.Store, string) {
+func runEngine(t *testing.T) (*query.Engine, *runs.Store, string) {
 	t.Helper()
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	e, err := Open(t.Context(), l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.Close() })
-	if err := e.LockDown(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	e := querytest.Engine(t)
 	st, err := runs.Open(t.Context(), runs.Settings{Path: filepath.Join(t.TempDir(), "runs", "runs.duckdb")}, runs.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -68,15 +49,15 @@ func runEngine(t *testing.T) (*Engine, *runs.Store, string) {
 	return e, st, r.ID
 }
 
-func admitting(st *runs.Store) Admit {
-	return func(context.Context) (RunSource, error) { return st, nil }
+func admitting(st *runs.Store) query.Admit {
+	return func(context.Context) (query.RunSource, error) { return st, nil }
 }
 
 // An admitted query reads the run views by their bare names, joins them, and gets its
 // text masked like any client SQL.
 func TestRunViews(t *testing.T) {
 	e, st, id := runEngine(t)
-	ctx := WithRuns(t.Context(), admitting(st))
+	ctx := query.WithRuns(t.Context(), admitting(st))
 	res, _, err := e.Select(ctx, `SELECT run_id, peer, provider, agent, repo, base_commit, diff_sha256, files, commands, hosts, state
 		FROM run_changes ORDER BY ended_at DESC`, 10)
 	if err != nil {
@@ -94,7 +75,7 @@ func TestRunViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Rows) != 1 || res.Rows[0][1] != "asked "+HiddenEmail {
+	if len(res.Rows) != 1 || res.Rows[0][1] != "asked "+query.HiddenEmail {
 		t.Errorf("events %v; want the address hidden", res.Rows)
 	}
 	var n int
@@ -107,7 +88,7 @@ func TestRunViews(t *testing.T) {
 // fails with ErrDenied, not a query error.
 func TestRunViewsDenied(t *testing.T) {
 	e, st, _ := runEngine(t)
-	refuse := WithRuns(t.Context(), func(context.Context) (RunSource, error) { return nil, errors.New("not an admin") })
+	refuse := query.WithRuns(t.Context(), func(context.Context) (query.RunSource, error) { return nil, errors.New("not an admin") })
 	for _, sql := range []string{
 		"SELECT * FROM runs",
 		"SELECT count(*) FROM run_events",
@@ -120,11 +101,11 @@ func TestRunViewsDenied(t *testing.T) {
 	} {
 		for name, ctx := range map[string]context.Context{"no gate": t.Context(), "refused": refuse} {
 			_, _, err := e.Select(ctx, sql, 10)
-			if !errors.Is(err, ErrDenied) {
+			if !errors.Is(err, query.ErrDenied) {
 				t.Errorf("%s: %s: %v, want ErrDenied", name, sql, err)
 			}
 			_, err = e.SelectEach(ctx, sql, 10, func([]string) error { return nil }, func([]any) error { return nil })
-			if !errors.Is(err, ErrDenied) {
+			if !errors.Is(err, query.ErrDenied) {
 				t.Errorf("%s: SelectEach %s: %v, want ErrDenied", name, sql, err)
 			}
 		}
@@ -134,7 +115,7 @@ func TestRunViewsDenied(t *testing.T) {
 	}
 	// A query that reads no run view does not ask: admit is not called.
 	asked := false
-	ctx := WithRuns(t.Context(), func(context.Context) (RunSource, error) { asked = true; return st, nil })
+	ctx := query.WithRuns(t.Context(), func(context.Context) (query.RunSource, error) { asked = true; return st, nil })
 	if _, _, err := e.Select(ctx, "SELECT 1", 1); err != nil || asked {
 		t.Errorf("SELECT 1: %v, asked %v", err, asked)
 	}

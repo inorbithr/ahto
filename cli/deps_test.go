@@ -29,4 +29,20 @@ func TestDepsOutdated(t *testing.T) {
 	if _, err := runCLI(t, "", "--lake", lakeDir, "deps", "outdated", "--at", "HEAD"); err == nil || !strings.Contains(err.Error(), "--at needs one repository") {
 		t.Fatalf("--at with no repository: %v", err)
 	}
+
+	// apply builds only with --dry-run; before a sync the train is empty and the export
+	// of the mirror is made and removed.
+	if _, err := runCLI(t, "", "--lake", lakeDir, "deps", "apply"); err == nil || !strings.Contains(err.Error(), "only --dry-run") {
+		t.Fatalf("apply without --dry-run: %v", err)
+	}
+	var rep struct {
+		Base  string
+		Train []any
+	}
+	if err := json.Unmarshal([]byte(ahto("deps", "apply", "--dry-run", "-o", "json")), &rep); err != nil || len(rep.Train) != 0 || len(rep.Base) != 40 {
+		t.Fatalf("apply before a sync = %+v, %v", rep, err)
+	}
+	if out := ahto("deps", "apply", "--dry-run"); !strings.Contains(out, "train of 0 updates") || !strings.Contains(out, "nothing to commit") {
+		t.Fatalf("apply before a sync says %q", out)
+	}
 }

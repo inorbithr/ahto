@@ -59,7 +59,7 @@ type Settings struct {
 
 	// Agents are the coding agents the gateway runs for loopback clients; see package
 	// agent and atlas/rfc/0016. A key comes from the environment, for example
-	// AHTO_AGENTS_GROK_API_KEY.
+	// AHTO_AGENTS_DEEPSEEK_API_KEY, or AHTO_AGENTS_MY_LLM_API_KEY for agents.custom.my-llm.
 	Agents agent.Settings `yaml:"agents"`
 
 	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
@@ -442,7 +442,9 @@ var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys().
 
 // settingsService lists the settings the gateway runs with and saves changes to the
 // saved file (src/settings). A public gateway lists them read only. A saved agents key
-// reloads agents.
+// reloads agents. Custom agents and MCP servers are saved one entry at a time, and a
+// secret (a key, an MCP header) may be saved, never read back, while no remote client
+// can reach the gateway.
 func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
@@ -486,6 +488,8 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agent
 			agents.Reload(ag)
 			return logger.Setup(o)
 		},
+		Entries:      []string{"agents.custom", "agents.mcp.servers"},
+		WriteSecrets: !cfg.Protocol.AllowRemote,
 		Locked: map[string]string{
 			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
 			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",

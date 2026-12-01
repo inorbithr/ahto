@@ -7,16 +7,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // writeEvents replaces dir/cgroup.events whole, as the kernel presents it: a read sees the
 // old content or the new, never a truncated file.
 func writeEvents(dir, s string) error {
-	tmp := filepath.Join(dir, ".cgroup.events.new")
-	if err := os.WriteFile(tmp, []byte(s), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, "cgroup.events"))
+	return atomicfile.Write(filepath.Join(dir, "cgroup.events"), []byte(s))
 }
 
 func events(t *testing.T, dir, s string) {
