@@ -22,6 +22,12 @@ host=${1:?usage: scripts/speed-mac-install.sh <user@host> | --remove}
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/ahto-speed
 mkdir -p "$cache" "$HOME/Library/Logs"
+# A partial clone (--filter) cannot serve every object, so the crawl's fetch from it fails:
+# set it aside and seed a full mirror.
+if [[ -d $cache/go.git ]] && git -C "$cache/go.git" config --get remote.origin.promisor >/dev/null; then
+	echo "note: $cache/go.git is a partial clone; setting it aside" >&2
+	mv "$cache/go.git" "$cache/go.git.partial.$$"
+fi
 [[ -d $cache/go.git ]] || git clone --quiet --mirror https://github.com/golang/go "$cache/go.git"
 [[ -x $root/dist/ahto ]] || echo "note: no dist/ahto yet; mise run build before the first run" >&2
 
