@@ -4470,3 +4470,19 @@ move into Settings.
 - 2026-11-30, chunk 79: the commit page has two tabs, Overview and Files changed (`?tab=files`), so the diff is one click away; Security and the commit page share one tab bar.
 - 2026-11-30, chunk 80: one `ReadFailed` card for a failed read on 18 places in 11 views: a title that says what did not answer, Try again that re-reads only that part, and the gateway's words under Details.
 - 2026-11-30, chunk 81: the task board (`#/tasks/<id>`): six state columns that scroll inside themselves, guarded moves by drag, Alt+arrows or the inspector, a dialog that names the refusing guard, and the task log's watch so a CLI move shows in about 0.2 s with no reload (RFC 0020).
+- 2026-12-01, chunk 82: one person whose git name is spelled two ways is one row in People.
+  - **Asked.** ahto's People lens listed the repository's owner twice: once with a plain name (293 commits) and once with the same name with "ć" (152 commits, the row with the GitHub profile).
+  - **Found** (gateway `ListAuthors` for ahto at 78d6c28, 2026-12-01):
+    - The two rows have different emails: one is a work address, the other a GitHub noreply address.
+    - The names differ only by "ć". `mergePeople` compared names after `trim().toLowerCase()`, so neither the email nor the name joined them, and the lens showed 4 people.
+    - `aboutPerson` asked the lake with `author_name = '<name>'`, so a merged person's "Ask the lake" questions missed every commit made under the other spelling.
+  - **Decided.**
+    - Names are compared by `nameKey`: Unicode NFKD, combining marks removed, runs of spaces collapsed, lowercased. A name with and without an accent is one person.
+    - The shown name is still the first one seen (the most commits). Each merged person keeps every spelling in `Person.names`. `aboutPerson(name, names)` asks with `author_name IN (...)`, and `PersonName` and search's person hit pass the names through.
+    - The UI only: the gateway's per-folder and per-file author counts (`authorKey` in src/query/people.go) still count by email. A `.mailmap` in the repository unifies them everywhere, and the server already reads one.
+  - **Built.** `nameKey` and `names` in lake-data.ts; `aboutPerson` in search.ts; `PersonFacts.names` and `PersonName` in parts.tsx; the lake panel and search's person hit pass `names`.
+  - **Tested.**
+    - tsc 0. UI tests: 427, 426 pass, 0 fail (one skipped). New tests:
+      - in test/lake-data.test.ts, an accented and a plain spelling merge, with both spellings and the profile kept;
+      - in test/search.test.ts, a merged person's questions use `IN` with each name once.
+    - Headless Chrome, a preview of this change against the owner's gateway, `#/code/ahto`: the People lens reads 3 (was 4). The owner is one row with 445 commits (293 + 152). No console errors and no sideways scroll.

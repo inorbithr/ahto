@@ -673,6 +673,38 @@ func TestEngineSwap(t *testing.T) {
 	}
 }
 
+// A state held by warm outlives a newer manifest until warm lets it go, and warm stops
+// once a newer manifest replaced its state: before, a scheduled sync that published a
+// manifest during warm closed the engine under the stats read ("sql: database is closed").
+func TestWarmHoldsState(t *testing.T) {
+	f := serve(t, fixture(t))
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !f.srv.hold(st) {
+		t.Fatal("hold refused the current state")
+	}
+	gittest.Commit(t, f.w, "new.txt", "new\n", "new")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.srv.peek() == st {
+		t.Fatal("the crawl made no new manifest")
+	}
+	time.Sleep(200 * time.Millisecond) // time for swap to retire a state nobody holds
+	if _, err := st.engine.SQL(t.Context(), "SELECT 1"); err != nil {
+		t.Errorf("the held state's engine after the swap: %v", err)
+	}
+	if f.srv.hold(st) {
+		t.Error("hold took a state a newer manifest replaced")
+	}
+	st.users.Done()
+	f.srv.warm(st) // must return at once, without reading the retired state
+}
+
 // Without a lake the calls answer Unavailable, and the server picks the lake up once a
 // crawl makes it.
 func TestNoLake(t *testing.T) {

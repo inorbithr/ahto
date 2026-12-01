@@ -29,33 +29,25 @@ const (
 	fileTool   = "source_get_file"
 )
 
-// addResources puts the resources whose tools are listed on the table's MCP servers and
-// takes the others off. The caller holds g.mu.
-func (g *Gateway) addResources(t *table, listed map[string]bool) {
-	rpcs := map[string]*transcode.Rpc{}
-	for _, rpc := range t.rpcs {
-		if listed[rpc.Tool] {
-			rpcs[rpc.Tool] = rpc
-		}
+// addResources puts the resources whose tools s lists on s and takes the others off, so
+// a view without the source tools has no source resources. The caller holds g.viewsMu.
+func (g *Gateway) addResources(s *mcp.Server, rpcs map[string]*transcode.Rpc) {
+	if rpc := rpcs[schemaTool]; rpc != nil {
+		s.AddResource(&mcp.Resource{
+			URI: SchemaURI, Name: "schema", Title: "Lake schema", MIMEType: "application/json",
+			Description: "Every table of the lake with its columns, types and descriptions, for writing source_run_query SQL.",
+		}, g.readSchema(rpc))
+	} else {
+		s.RemoveResources(SchemaURI)
 	}
-	for _, s := range []*mcp.Server{t.mcp, t.brief} {
-		if rpc := rpcs[schemaTool]; rpc != nil {
-			s.AddResource(&mcp.Resource{
-				URI: SchemaURI, Name: "schema", Title: "Lake schema", MIMEType: "application/json",
-				Description: "Every table of the lake with its columns, types and descriptions, for writing source_run_query SQL.",
-			}, g.readSchema(rpc))
-		} else {
-			s.RemoveResources(SchemaURI)
-		}
-		if rpc := rpcs[fileTool]; rpc != nil {
-			s.AddResourceTemplate(&mcp.ResourceTemplate{
-				URITemplate: FileTemplate, Name: "file", Title: "File at a commit", MIMEType: "text/plain",
-				Description: "The text of a file at a commit: repo is the repository id, commit an id, branch or tag, or HEAD or - for the head. " +
-					"A long file answers its first part; _meta says truncated and next_start_line, and source_get_file with start_line reads on.",
-			}, g.readFile(rpc))
-		} else {
-			s.RemoveResourceTemplates(FileTemplate)
-		}
+	if rpc := rpcs[fileTool]; rpc != nil {
+		s.AddResourceTemplate(&mcp.ResourceTemplate{
+			URITemplate: FileTemplate, Name: "file", Title: "File at a commit", MIMEType: "text/plain",
+			Description: "The text of a file at a commit: repo is the repository id, commit an id, branch or tag, or HEAD or - for the head. " +
+				"A long file answers its first part; _meta says truncated and next_start_line, and source_get_file with start_line reads on.",
+		}, g.readFile(rpc))
+	} else {
+		s.RemoveResourceTemplates(FileTemplate)
 	}
 }
 

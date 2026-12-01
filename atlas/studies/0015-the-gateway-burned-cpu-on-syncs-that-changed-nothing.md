@@ -83,6 +83,19 @@ a warm-up. What is left:
   match the lake. Before this, a scheduled sync of golang/go re-ran derive, link and parse
   every 300 s (an MCP play on 2026-11-27). `TestJobs` checks that a sync with nothing new runs
   neither derive nor parse. See RFC 0004, "Heavy MCP play fixes (2026-11-27)".
+- Fixed 2026-12-01: `warm` read stats on a state it did not hold.
+  - The symptom: a development gateway logged
+    `source: repository stats error="sql: database is closed"` right after each
+    "serving a new manifest". Scheduled syncs published manifests about a second apart.
+  - The cause: the stats loop of `warm` checked `st.gone` and then read without taking a
+    user on `st`. When a newer manifest arrived during the read, `swap` retired `st` and
+    closed its engine. The analysis and code-scan loop was already safe: `analyse` and
+    `codeScan` acquire the current state themselves.
+  - The fix: `Server.hold` (`src/source/source.go`) takes a user on a state only while it is
+    still current, under the same lock `swap` uses. `warm` holds `st` around each stats read
+    and stops once `hold` says a newer manifest replaced it.
+  - The proof: `TestWarmHoldsState` holds a state, publishes a newer manifest, and reads
+    the held engine. The test fails without the hold, with "sql: database is closed".
 
 ## Redis
 

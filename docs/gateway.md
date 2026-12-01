@@ -192,6 +192,16 @@ session would read before its first call. `/mcp?tools=full` lists them in full;
 `protocol.mcp.brief: false` makes full the default, and then `/mcp?tools=brief` gives the
 brief list. stdio follows `protocol.mcp.brief`. Every tool can be called either way.
 
+A tool's name starts with its group, the part before the first `_`: `source`, `function`,
+`security`, `task`, `debug`, `agent`, `base`, `settings`, `deps`. A client that needs only
+some groups names them in the same parameter, `/mcp?tools=source,function` (or
+`/mcp?tools=full,source`), and lists only those tools, so its model reads a shorter list.
+The resources follow the `source` tools. A group no tool has lists nothing, and a word that
+is not `brief`, `full` or a group name (lower case letters and digits) is refused with
+400. A session calls only the tools its list has; `describe_tools` still describes every
+tool. The gateway keeps one MCP server per list asked for, up to 64, and updates each when
+a backend loads.
+
 Two resources let a client attach context by URI. `ahto://schema` is the schema of every
 lake table (what `source_get_schema` answers), and the template
 `ahto://{repo}/{commit}/{+path}` is the text of one file: `repo` is the repository id,

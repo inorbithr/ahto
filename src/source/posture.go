@@ -139,7 +139,13 @@ func (s *Server) warm(st *state) {
 			return
 		default:
 		}
+		// warm runs beside the calls, not in one: it must hold st, or a newer manifest
+		// retires st and closes its engine in the middle of the read.
+		if !s.hold(st) {
+			return
+		}
 		s.repoStats(s.ctx, st, row.RepoID)
+		st.users.Done()
 	}
 	x := &Security{s: s}
 	for _, row := range st.live {

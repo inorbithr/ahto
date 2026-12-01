@@ -44,7 +44,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`file (start_line and end_line) takes no skip: its answer holds the whole lines that fit, truncated and `+
 	`next_start_line, the start_line to read on from. The tool list may be brief `+
 	`(one sentence and the argument types per tool): describe_tools gives the full description and schema of `+
-	`the tools it names. A commit argument takes a commit id (full or short), a branch, a tag or HEAD, and `+
+	`the tools it names. A tool's name starts with its group (source, function, security, task, debug, `+
+	`agent, base, settings, deps): a client that needs only some groups can ask for /mcp?tools=source,function. `+
+	`A commit argument takes a commit id (full or short), a branch, a tag or HEAD, and `+
 	`empty for the default branch head: it is optional on purpose, so a call reads the head unless it names `+
 	`another commit. Resources: ahto://schema is the lake schema, and ahto://{repo}/{commit}/{+path} a file `+
 	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+

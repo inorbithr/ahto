@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Eleven gaps (G1 to G11) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window) and G9 (enum names as callers say them) , G10 (size arguments given as strings) and G11 (MCP answers without empty fields) are fixed; the rest are planned here."
+summary: "Eleven gaps (G1 to G11) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) and G5 (tool groups with /mcp?tools=; measured, they do not cut cost) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -92,6 +92,14 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   every item, since a place in a list means something (a column's values and its nulls), and zeros, false and
   empty strings stay, so a count of 0 still reads 0. REST answers keep every field, so their shape stays fixed.
   The server instructions say that a built-in that ranks takes `args.limit`, to set to the number asked for.
+- G5: tools come in groups, a tool's group being its name up to the first `_` (`source`, `function`,
+  `security`, `task`, `agent` and so on). `/mcp?tools=source,function` lists only those groups; `brief` and
+  `full` sit in the same list, and no group keeps every tool, so today's clients see no change. The gateway
+  keeps one MCP server per view (up to 64) and updates each when the backends load, so a session that stays
+  open hears `list_changed`. A word that is neither `brief`, `full` nor a group name is refused with the reason.
+  Measured on 2026-12-01: the whole list is 98 tools and 44,617 bytes; `source,function,security` is 52 tools
+  and 25,182 bytes; `source,function` 44 tools and 20,808 bytes. The server instructions name the parameter.
+  Not taken here: D1 (list and stream pairs), which groups do not remove; it stays open.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -112,6 +120,10 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G11: `prune` in src/protocol/mcpsize.go, called on every tool answer in src/protocol/mcp.go before `fit`;
   the `limit` sentence in the instructions. `TestPrune` covers nested empties, list places, zeros, escaped
   text and numbers kept as written.
+- G5: src/protocol/mcpviews.go (the view, `requestView`, one server per view), the instructions sentence in
+  src/protocol/mcpsize.go, docs/gateway.md. `TestMCPToolGroups` lists and calls through views and refuses a word that is no group;
+  `TestMCPToolsChange` opens a view of one group before its backend loads and sees its tools after;
+  `TestRequestView` covers the order of brief and full, case and repeats.
 
 ## Proof
 
@@ -140,5 +152,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   4,522 tokens), from $0.032 to $0.030 on ownership and from $0.029 to $0.027 on security fix, against the
   same seed of the full run. Git alone is $0.019, $0.020 and $0.022 there, so the gap narrows but stays.
   `go test -tags duckdb_arrow ./src/protocol/...` passes (`TestPrune`).
+- G5 on the History bench, all five families, 60 tasks, one seed, 2026-12-01, ahto alone, the brief list: the
+  whole list (98 tools) passes 60 of 60 at $0.029 a run (median $0.026) in 1.4 calls; `?tools=source,function,security`
+  (52 tools) passes 60 of 60 at $0.030 (median $0.026) in 1.7 calls. Groups do not make these tasks cheaper:
+  with the brief list and the instructions naming the built-ins, agents already reach the right tool in one or
+  two calls, so the 15 turns G5 recorded no longer show. Groups stay as an option for a client that wants a
+  shorter list; they are not a cost fix. `go test -tags duckdb_arrow ./src/protocol/...` passes.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
