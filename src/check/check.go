@@ -143,6 +143,8 @@ type Repo struct {
 	Store *cas.Store
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Env is the environment a check runs in; nil is the process's.
+	Env []string
 }
 
 func (r *Repo) now() time.Time {

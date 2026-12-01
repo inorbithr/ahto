@@ -314,3 +314,38 @@ Each chunk ships with its tests and a study of its measurements.
   cooldown. Surfaces: `ahto deps outdated [repo]`, `ahto deps sync [repo...]` and `DepsService`
   (`ListOutdated`, `SyncVersions`) over REST, gRPC and MCP. A sync is refused in public mode.
   Nothing is written to a repository yet.
+- 2026-12-01: chunk 2 built (apply and prove, dry run). `ahto deps apply --dry-run [repo]` takes
+  the planner's updates past their cooldown, holds majors as their own items, and builds the
+  train in a scratch export of the repository's head, one commit per update. Go uses `go get`
+  and `go mod tidy`. npm uses `pnpm update --lockfile-only --ignore-scripts` in the lockfile's
+  folder. mise sets the version in `mise.toml` and runs `mise lock`. Actions move the `uses:`
+  SHA pin to the new tag's commit and rewrite its version comment. Then `ahto check` runs only
+  the checks whose inputs changed, and a failing batch is split in halves until the update that
+  breaks it is found. `--each` tries every update alone first, `--keep` keeps the export,
+  `--diff` prints the train. Nothing is pushed and no pull request is opened. Measured in study
+  0034. Changes from section C:
+  - **An alternates export, not `git archive`.** `workspace.Export` makes a Git repository that
+    borrows the mirror's objects through `objects/info/alternates`, checked out at the head. It
+    copies no objects and none of the mirror's config, and the train needs a repository to
+    commit to, which an archive is not.
+  - **`mise lock` only, not `mise upgrade`.** `mise upgrade` installs the tool and runs the
+    repository's install hooks. `mise lock` resolves the new version's checksums and URLs
+    without installing it. The version in `mise.toml` is set by ahto first.
+  - **No regeneration step yet.** Nothing in ahto's checks needed one for this train. It comes
+    when a buf plugin update needs `mise run proto`.
+  - **Provenance checks are not in this chunk.** Go's checksum database is consulted by
+    `go get` itself. npm attestations come with chunk 4.
+
+  The tools run through `mise exec` with an environment from which every variable that looks
+  like a token, secret, password or key is removed, plus `CI=true`, `GIT_TERMINAL_PROMPT=0` and
+  `MISE_YES=1`. Git runs there without the global or system config. File edits are confined to
+  the export with `os.OpenRoot`. It stays CLI only in this chunk: it runs for many minutes on
+  every core, writes only a scratch folder, and has no job model yet for progress or cancel.
+  An RPC that the public gateway must never serve would be one more surface to guard for no
+  user. The RPC comes in chunk 3, when the `ahto-deps` unit runs the train on its own timer.
+
+  Two chunk 1 bugs were found and fixed: `httpcache.Fetch` panicked on a nil client (`deps
+  sync` without one), and the pnpm parser called a package direct by name only, so a transitive
+  `typescript` 5.4.5 beside the project's own 7.0.2 was planned as an update, which pnpm would
+  have applied as a downgrade. Open: the Go reader plans `go-libp2p` to `v6.0.23+incompatible`,
+  an old pre-modules tag. It should skip `+incompatible` versions for a module with a `go.mod`.

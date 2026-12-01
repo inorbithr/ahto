@@ -27,9 +27,18 @@ func run(ctx context.Context, env []string, name string, args ...string) ([]byte
 	defer func() { _ = os.RemoveAll(dir) }()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: git or the mise binary ahto picks, and a name checked not to be a flag
+	return runIn(ctx, dir, append(os.Environ(), env...), name, args...)
+}
+
+// Exec runs a command in dir with exactly the environment env and returns its standard
+// output; a test replaces it.
+type Exec func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
+
+// runIn is the Exec ahto uses: the error carries the start of the command's stderr.
+func runIn(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: git, mise or a tool the repository pins, with arguments ahto builds
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

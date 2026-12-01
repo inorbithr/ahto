@@ -69,6 +69,38 @@ or when its message names a CVE or GHSA id; the `found_by` column says which. Th
 same answers to the web app and to agents. The design is in
 [the security service design document](../atlas/rfc/0009-security-service-and-function-catalogue.md).
 
+## Keeping dependencies current
+
+`ahto deps` keeps a repository's direct dependencies current without Dependabot
+(`atlas/rfc/0027`). It covers Go modules, npm packages, GitHub Actions and the tools in
+`mise.toml`.
+
+- `ahto deps sync [repo...]` reads what the registries list for the packages the lake already
+  knows: the Go module proxy, the npm registry, `git ls-remote --tags` for actions and
+  `mise ls-remote` for tools.
+- `ahto deps outdated [repo]` lists the update it would propose for each one: the newest
+  version past its cooldown. The cooldown comes from `.ahto/deps.yaml`, else
+  `.github/dependabot.yml`, else 7 days. A version that fixes an advisory affecting the one in
+  use skips it.
+- `ahto deps apply --dry-run [repo]` builds the train: the updates past their cooldown, one
+  commit each, in a scratch export of the repository's head. A major is held as its own item.
+  Each update is applied with the ecosystem's own tool:
+  - `go get` and `go mod tidy`
+  - `pnpm update --lockfile-only --ignore-scripts`
+  - the version in `mise.toml`, then `mise lock`
+  - the `uses:` pins of the workflows, moved to the new tag's commit with its comment
+  Then it runs the checks of `ci/checks.json` whose inputs changed. When the batch fails, it
+  is split in halves until the update that breaks it is found. The rest stay in the train.
+  `--each` first tries every update alone, `--keep` keeps the export and `--diff` prints the
+  train's diff. Nothing is pushed and no pull request is opened yet.
+
+The export borrows the mirror's objects through Git alternates. It takes none of the mirror's
+config and copies no objects. The tools and the checks run with `CI=true`, so the repository's
+install hooks stay off, and with an environment from which every variable that looks like a
+token, secret, password or key is removed. Git runs there without the global or system
+config, so no credential helper is asked. Files under your home folder stay readable to the
+tools, as they are to any build you run.
+
 ## How ahto keeps itself safe
 
 - ahto runs `git` with a cleaned environment: no hooks, and no global or system Git config.

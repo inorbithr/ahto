@@ -256,7 +256,8 @@ func TestNPM(t *testing.T) {
 			"versions":{"1.0.0":{"deprecated":"use 1.1"},"1.1.0":{"deprecated":false}}}`)
 	}))
 	defer srv.Close()
-	n := &NPM{Client: srv.Client(), Registry: srv.URL, Dir: filepath.Join(t.TempDir(), "npm"), Now: func() time.Time { return now }}
+	// No Client, as DefaultReaders builds it when a sync names none: http.DefaultClient.
+	n := &NPM{Registry: srv.URL, Dir: filepath.Join(t.TempDir(), "npm"), Now: func() time.Time { return now }}
 	for range 2 {
 		rels, err := n.Releases(t.Context(), Query{Name: "@scope/pkg"})
 		if err != nil {
