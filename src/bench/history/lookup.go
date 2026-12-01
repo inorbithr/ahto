@@ -1,0 +1,333 @@
+package history
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// The lookup family is Study 0009's first test: eight kinds of question a grep or a git log
+// answers in a step or two, asked of the demo's small Go repositories. Its tasks are picked
+// by hand (lookup.json), each with one clear answer at its pin, and checked with plain git
+// like every other family.
+
+// Kinds of lookup task, in Study 0009's order (T1 to T8).
+const (
+	Definition  = "definition"   // T1: the file and line that define a function
+	RecentHot   = "recent_hot"   // T2: the file most of the last N commits change
+	DirAuthor   = "dir_author"   // T3: who wrote most commits under a directory
+	Methods     = "methods"      // T4: how many exported methods a type has
+	FirstAdded  = "first_added"  // T5: the commit that first added a file
+	PackageSize = "package_size" // T6: how many Go files and lines a directory holds
+	CallSites   = "call_sites"   // T7: how many times a function is called
+	Requires    = "requires"     // T8: a go.mod's direct requirements and one version
+)
+
+// LookupKinds in report order.
+var LookupKinds = []string{Definition, RecentHot, DirAuthor, Methods, FirstAdded, PackageSize, CallSites, Requires}
+
+func lookupFields(kind string) []string {
+	switch kind {
+	case Definition:
+		return []string{"file", "line"}
+	case RecentHot:
+		return []string{"file"}
+	case DirAuthor:
+		return []string{"author"}
+	case FirstAdded:
+		return []string{"commit"}
+	case PackageSize:
+		return []string{"files", "lines"}
+	case Requires:
+		return []string{"count", "version"}
+	}
+	return []string{"count"} // methods, call_sites
+}
+
+func lookupQuestion(t Task) string {
+	switch t.Kind {
+	case Definition:
+		return fmt.Sprintf("Where is the function %s defined (a func with no receiver)?\n"+
+			"Give the file's path from the repository root and the line number of its func line.\n", t.Text)
+	case RecentHot:
+		return fmt.Sprintf("Of the last %d non-merge commits up to that commit, which file is changed by the most of them?\n"+
+			"Give its path from the repository root.\n", t.Last)
+	case DirAuthor:
+		return fmt.Sprintf("Who authored the most non-merge commits that change files under the directory %s?\n"+
+			"Give the author's name or email.\n", t.Path)
+	case Methods:
+		return fmt.Sprintf("How many exported methods (name starting with a capital letter) does the type %s declare in the "+
+			"package directory %s? Count the methods on %s or *%s in that directory's .go files, not its _test.go files "+
+			"and not its subdirectories.\nGive the number.\n", t.Text, t.Path, t.Text, t.Text)
+	case FirstAdded:
+		return fmt.Sprintf("Which commit first added the file %s?\nGive the commit id.\n", t.Path)
+	case PackageSize:
+		return fmt.Sprintf("How many .go files (tests included) are under the directory %s, at any depth, and how many "+
+			"lines do they hold together?\nGive both numbers.\n", t.Path)
+	case CallSites:
+		return fmt.Sprintf("How many calls to the function %s are there in the repository's .go files, tests included? "+
+			"Count each call once; its definition and comments do not count.\nGive the number.\n", t.Text)
+	case Requires:
+		return fmt.Sprintf("How many direct requirements (not marked // indirect) does %s list, and which version of %s "+
+			"does it require?\nGive the number and the version.\n", t.Path, t.Text)
+	}
+	return ""
+}
+
+func (m mirror) lookup(ctx context.Context, t Task) (Truth, error) {
+	switch t.Kind {
+	case Definition:
+		return m.definition(ctx, t.Text)
+	case RecentHot:
+		return m.recentHot(ctx, t.Last)
+	case DirAuthor:
+		return m.ownership(ctx, t.Path, ByCommits)
+	case Methods:
+		return m.methods(ctx, t.Path, t.Text)
+	case FirstAdded:
+		return m.firstAdded(ctx, t.Path)
+	case PackageSize:
+		return m.packageSize(ctx, t.Path)
+	case CallSites:
+		return m.callSites(ctx, t.Text)
+	case Requires:
+		return m.requires(ctx, t.Path, t.Text)
+	}
+	return Truth{}, fmt.Errorf("unknown lookup kind %q", t.Kind)
+}
+
+// grepLine is one line git grep -n found: its path, line number and text.
+type grepLine struct {
+	path string
+	line int
+	text string
+}
+
+// grep runs git grep -n for a fixed text in the pin's .go files.
+func (m mirror) grep(ctx context.Context, text string) ([]grepLine, error) {
+	out, err := m.git(ctx, "grep", "-n", "-F", "-e", text, m.commit, "--", "*.go")
+	if err != nil {
+		if bytes.Contains([]byte(err.Error()), []byte("exit status 1")) {
+			return nil, nil // no match
+		}
+		return nil, err
+	}
+	var hits []grepLine
+	for _, l := range lines(out) {
+		rest, ok := strings.CutPrefix(l, m.commit+":")
+		if !ok {
+			continue
+		}
+		f := strings.SplitN(rest, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		n, err := strconv.Atoi(f[1])
+		if err != nil {
+			continue
+		}
+		hits = append(hits, grepLine{path: f[0], line: n, text: f[2]})
+	}
+	return hits, nil
+}
+
+func (m mirror) definition(ctx context.Context, name string) (Truth, error) {
+	hits, err := m.grep(ctx, "func "+name)
+	if err != nil {
+		return Truth{}, err
+	}
+	re := regexp.MustCompile(`^func ` + regexp.QuoteMeta(name) + `\s*[\[(]`)
+	var found []grepLine
+	for _, h := range hits {
+		if re.MatchString(h.text) {
+			found = append(found, h)
+		}
+	}
+	if len(found) != 1 {
+		return Truth{}, fmt.Errorf("%w: %d definitions of %s", ErrNoTruth, len(found), name)
+	}
+	n := strconv.Itoa(found[0].line)
+	return Truth{Accept: []string{found[0].path}, Count: found[0].line, Also: map[string][]string{"line": {n}}}, nil
+}
+
+func (m mirror) recentHot(ctx context.Context, last int) (Truth, error) {
+	if last <= 0 {
+		return Truth{}, fmt.Errorf("%w: last is %d", ErrNoTruth, last)
+	}
+	out, err := m.git(ctx, "log", "--no-merges", "-n", strconv.Itoa(last), "--name-only", "--format=", m.commit)
+	if err != nil {
+		return Truth{}, err
+	}
+	counts := map[string]int{}
+	for _, line := range lines(out) {
+		counts[line]++
+	}
+	return pathTruth(counts)
+}
+
+func (m mirror) methods(ctx context.Context, dir, typ string) (Truth, error) {
+	out, err := m.git(ctx, "grep", "-h", "-e", "^func (", m.commit, "--",
+		":(glob)"+dir+"/*.go", ":(exclude,glob)"+dir+"/*_test.go")
+	if err != nil {
+		return Truth{}, err
+	}
+	re := regexp.MustCompile(`^func \(\s*\w*\s*\*?\s*` + regexp.QuoteMeta(typ) + `(\[[^\]]*\])?\s*\)\s*([A-Z]\w*)\s*[\[(]`)
+	names := map[string]bool{}
+	for _, l := range lines(out) {
+		if s := re.FindStringSubmatch(l); s != nil {
+			names[s[2]] = true
+		}
+	}
+	if len(names) == 0 {
+		return Truth{}, fmt.Errorf("%w: no exported methods of %s in %s", ErrNoTruth, typ, dir)
+	}
+	return Truth{Accept: []string{strconv.Itoa(len(names))}, Count: len(names)}, nil
+}
+
+func (m mirror) firstAdded(ctx context.Context, path string) (Truth, error) {
+	out, err := m.git(ctx, "log", "--diff-filter=A", "--format=%H", m.commit, "--", path)
+	if err != nil {
+		return Truth{}, err
+	}
+	ids := lines(out)
+	if len(ids) == 0 {
+		return Truth{}, ErrNoTruth
+	}
+	return Truth{Accept: ids[len(ids)-1:], Count: len(ids)}, nil
+}
+
+// packageSize counts the .go files under a directory and their lines. A last line with no
+// newline counts as a line (as wc -l does not), so both totals pass.
+func (m mirror) packageSize(ctx context.Context, dir string) (Truth, error) {
+	out, err := m.git(ctx, "ls-tree", "-r", "--name-only", m.commit, "--", dir+"/")
+	if err != nil {
+		return Truth{}, err
+	}
+	var specs []string
+	for _, p := range lines(out) {
+		if strings.HasSuffix(p, ".go") {
+			specs = append(specs, m.commit+":"+p)
+		}
+	}
+	if len(specs) == 0 {
+		return Truth{}, fmt.Errorf("%w: no .go files under %s", ErrNoTruth, dir)
+	}
+	blobs, err := m.gitIn(ctx, strings.Join(specs, "\n")+"\n", "cat-file", "--batch")
+	if err != nil {
+		return Truth{}, err
+	}
+	newlines, unterminated := 0, 0
+	for rest := blobs; len(rest) > 0; {
+		head, body, ok := bytes.Cut(rest, []byte("\n"))
+		if !ok {
+			break
+		}
+		f := strings.Fields(string(head))
+		if len(f) != 3 {
+			return Truth{}, fmt.Errorf("cat-file: %q", head)
+		}
+		size, err := strconv.Atoi(f[2])
+		if err != nil || size > len(body) {
+			return Truth{}, fmt.Errorf("cat-file: %q", head)
+		}
+		blob := body[:size]
+		newlines += bytes.Count(blob, []byte("\n"))
+		if size > 0 && blob[size-1] != '\n' {
+			unterminated++
+		}
+		rest = body[min(size+1, len(body)):]
+	}
+	accept := []string{strconv.Itoa(newlines + unterminated)}
+	if unterminated > 0 {
+		accept = append(accept, strconv.Itoa(newlines))
+	}
+	n := strconv.Itoa(len(specs))
+	return Truth{Accept: []string{n}, Count: len(specs), Next: newlines + unterminated,
+		Also: map[string][]string{"lines": accept}}, nil
+}
+
+// callSites counts the calls to a function in .go files: name( not after func, outside a
+// // comment, qualified (pkg.Name) or not.
+func (m mirror) callSites(ctx context.Context, name string) (Truth, error) {
+	hits, err := m.grep(ctx, name+"(")
+	if err != nil {
+		return Truth{}, err
+	}
+	re := regexp.MustCompile(`(^|[^\w])` + regexp.QuoteMeta(name) + `\(`)
+	n := 0
+	for _, h := range hits {
+		code, _, _ := strings.Cut(h.text, "//")
+		for _, loc := range re.FindAllStringIndex(code, -1) {
+			if !strings.HasSuffix(strings.TrimRight(code[:loc[0]+1], " \t("), "func") {
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return Truth{}, fmt.Errorf("%w: no calls to %s", ErrNoTruth, name)
+	}
+	return Truth{Accept: []string{strconv.Itoa(n)}, Count: n}, nil
+}
+
+// requires reads a go.mod: its direct requirements, and the version of one module.
+func (m mirror) requires(ctx context.Context, path, module string) (Truth, error) {
+	out, err := m.git(ctx, "show", m.commit+":"+path)
+	if err != nil {
+		return Truth{}, err
+	}
+	direct, version, block := 0, "", false
+	for _, l := range strings.Split(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		var req string
+		switch {
+		case block && l == ")":
+			block = false
+			continue
+		case block:
+			req = l
+		case l == "require (":
+			block = true
+			continue
+		case strings.HasPrefix(l, "require "):
+			req = strings.TrimPrefix(l, "require ")
+		default:
+			continue
+		}
+		code, comment, _ := strings.Cut(req, "//")
+		f := strings.Fields(code)
+		if len(f) != 2 {
+			continue
+		}
+		if !strings.Contains(comment, "indirect") {
+			direct++
+		}
+		if f[0] == module {
+			version = strings.TrimPrefix(f[1], "v")
+		}
+	}
+	if direct == 0 || version == "" {
+		return Truth{}, fmt.Errorf("%w: %s requires %d directly, %s at %q", ErrNoTruth, path, direct, module, version)
+	}
+	return Truth{Accept: []string{strconv.Itoa(direct)}, Count: direct,
+		Also: map[string][]string{"version": {strings.ToLower(version)}}}, nil
+}
+
+// acceptLine is what a truth accepts, for check and grade to print: the accepted answers
+// joined by |, and for a task with several fields each field's name before its answers.
+func acceptLine(t Task, tr Truth) string {
+	fields := t.Fields()
+	if len(fields) == 1 {
+		return strings.Join(tr.Accept, " | ")
+	}
+	var parts []string
+	for _, f := range fields {
+		v := append([]string(nil), tr.accepts(t, f)...)
+		sort.Strings(v)
+		parts = append(parts, f+"="+strings.Join(v, "|"))
+	}
+	return strings.Join(parts, " ")
+}

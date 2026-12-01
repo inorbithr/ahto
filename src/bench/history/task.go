@@ -16,10 +16,11 @@ const (
 	Regression  = "regression"   // which commit first added a line
 	SecurityFix = "security_fix" // which commit names a CVE
 	HotSpot     = "hot_spot"     // which file changed most in a window
+	Lookup      = "lookup"       // Study 0009's first test: one fact a grep or a git log finds
 )
 
 // Families in report order.
-var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot}
+var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup}
 
 // Kinds of ownership task.
 const (
@@ -31,21 +32,32 @@ const (
 type Task struct {
 	ID     string `json:"id"`
 	Family string `json:"family"`
-	Kind   string `json:"kind,omitempty"` // ownership: commits or lines
+	Kind   string `json:"kind,omitempty"` // ownership: commits or lines; lookup: the question (lookup.go)
 
 	Repo   string `json:"repo"`    // owner/name, as the prompt says it
 	RepoID string `json:"repo_id"` // the lake's id: the mirror is git/<id>.git
 	Commit string `json:"commit"`  // the pin
 	Date   string `json:"date"`    // the pin's committer date, RFC 3339
 
-	Path  string `json:"path,omitempty"`  // the file asked about
-	Text  string `json:"text,omitempty"`  // regression: the line; security_fix: the CVE id
+	Path  string `json:"path,omitempty"`  // the file asked about (lookup: a file or a directory)
+	Text  string `json:"text,omitempty"`  // regression: the line; security_fix: the CVE id; lookup: a name
 	Since string `json:"since,omitempty"` // hot_spot: the window, committer dates, RFC 3339
 	Until string `json:"until,omitempty"`
+	Last  int    `json:"last,omitempty"` // lookup recent_hot: the last N non-merge commits
 }
 
-// Field is the answer's JSON field for the task's family.
-func (t Task) Field() string {
+// Field is the answer's JSON field for the task's family: the first of Fields.
+func (t Task) Field() string { return t.Fields()[0] }
+
+// Fields are the answer's JSON fields; a lookup task may ask for two.
+func (t Task) Fields() []string {
+	if t.Family == Lookup {
+		return lookupFields(t.Kind)
+	}
+	return []string{t.field()}
+}
+
+func (t Task) field() string {
 	switch t.Family {
 	case Ownership:
 		return "author"
@@ -73,6 +85,9 @@ func (t Task) Question() string {
 		return fmt.Sprintf("Which commit fixed %s?", t.Text)
 	case HotSpot:
 		return fmt.Sprintf("Which file was changed by the most non-merge commits committed from %s up to %s?", t.Since, t.Until)
+	case Lookup:
+		q, _, _ := strings.Cut(lookupQuestion(t), "\n")
+		return q
 	}
 	return ""
 }
@@ -92,28 +107,46 @@ func (t Task) Prompt() string {
 		_, _ = fmt.Fprintf(&b, "\nThe line, exactly as it is in the file:\n\n    %s\n\nGive the commit id.\n", t.Text)
 	case SecurityFix:
 		_, _ = fmt.Fprintf(&b, " Any commit in that history whose message names %s counts.\nGive the commit id.\n", t.Text)
+	case Lookup:
+		_, rest, _ := strings.Cut(lookupQuestion(t), "\n")
+		b.WriteString("\n" + rest)
 	}
-	_, _ = fmt.Fprintf(&b, "\nEnd your reply with one line and nothing after it:\nANSWER: {%q: \"...\"}\n", t.Field())
+	keys := make([]string, 0, len(t.Fields()))
+	for _, f := range t.Fields() {
+		keys = append(keys, fmt.Sprintf("%q: \"...\"", f))
+	}
+	_, _ = fmt.Fprintf(&b, "\nEnd your reply with one line and nothing after it:\nANSWER: {%s}\n", strings.Join(keys, ", "))
 	return b.String()
 }
 
+// tasks.json is what make writes; lookup.json is picked by hand (lookup.go) and kept
+// apart, so a new make does not drop it.
+//
 //go:embed tasks.json
 var embedded []byte
 
-// LoadTasks reads tasks from a file, or the embedded set when path is empty.
+//go:embed lookup.json
+var embeddedLookup []byte
+
+// LoadTasks reads tasks from a file, or the embedded sets when path is empty.
 func LoadTasks(path string) ([]Task, error) {
-	raw := embedded
+	raws := [][]byte{embedded, embeddedLookup}
 	if path != "" {
-		var err error
-		if raw, err = os.ReadFile(path); err != nil {
+		raw, err := os.ReadFile(path)
+		if err != nil {
 			return nil, err
 		}
+		raws = [][]byte{raw}
 	}
 	var ts []Task
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&ts); err != nil {
-		return nil, fmt.Errorf("tasks: %w", err)
+	for _, raw := range raws {
+		var part []Task
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&part); err != nil {
+			return nil, fmt.Errorf("tasks: %w", err)
+		}
+		ts = append(ts, part...)
 	}
 	seen := map[string]bool{}
 	for _, t := range ts {
