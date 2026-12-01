@@ -1,6 +1,8 @@
 package lake
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -24,5 +26,26 @@ func TestOpenRelativeDir(t *testing.T) {
 	}
 	if !filepath.IsAbs(l.Dir()) || got != want {
 		t.Errorf("Dir() = %q, want %q", l.Dir(), want)
+	}
+}
+
+// TestOpenNotMadeYet: read, a lake folder that has only the cache a gateway makes before
+// the first crawl is no lake yet (ErrNoLake), like a missing one; with data and no LAKE
+// marker it is a broken lake, which Write refuses to start over.
+func TestOpenNotMadeYet(t *testing.T) {
+	s := settings(t)
+	if err := os.MkdirAll(filepath.Join(s.Dir, "cache", "wasm"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), s, Read); !errors.Is(err, ErrNoLake) {
+		t.Fatalf("Open(Read) of a folder with only cache/: %v, want ErrNoLake", err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.Dir, "data", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{Read, Write} {
+		if _, err := Open(t.Context(), s, mode); err == nil || errors.Is(err, ErrNoLake) {
+			t.Errorf("Open(%v) of data/ with no LAKE marker: %v, want a broken lake", mode, err)
+		}
 	}
 }

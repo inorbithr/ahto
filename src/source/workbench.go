@@ -334,7 +334,8 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 	return out, nil
 }
 
-// RunQuery runs one read-only SELECT over the views of the lake. It is never cached, and
+// RunQuery runs one read-only SELECT over the views of the lake, or over the run views
+// alone while there is no lake yet (queryEngine). It is never cached, and
 // neither it nor the gateway logs the SQL.
 func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*sourcev1.RunQueryResponse, error) {
 	rows, timeout, err := selectArgs(req.GetLimit(), req.GetTimeout())
@@ -347,12 +348,12 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	defer done()
 	ctx = s.withRuns(ctx)
-	st, release, err := s.acquire(ctx)
+	engine, release, err := s.queryEngine(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	res, truncated, err := st.engine.Select(ctx, req.GetSql(), rows)
+	res, truncated, err := engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
 		return nil, s.queryError(ctx, err)
 	}
@@ -380,14 +381,14 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	}
 	defer done()
 	ctx = s.withRuns(ctx)
-	st, release, err := s.acquire(ctx)
+	engine, release, err := s.queryEngine(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
 	msg := &sourcev1.StreamQueryResponse{}
 	var sendErr error
-	truncated, err := st.engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
+	truncated, err := engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
 		msg.Columns = cols
 		return nil
 	}, func(row []any) error {

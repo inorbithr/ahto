@@ -201,11 +201,11 @@ an egress host is not in `egress_hosts`, `max_runs` runs are running, or the sam
 is running there already. While a run goes on the peer checks the laptop again at each
 heartbeat, and stops the run once its session ends, its credential is revoked or it is no
 longer admin.
-The credential goes into the agent's process only (with `auth: subscription`, set
-`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the peer's environment instead). It is
-never written to the microVM's disks and is masked in every event and in the diff. The agent,
-and any code of the repository it runs, can still read it, so list in `egress_hosts` only hosts
-you would trust with it.
+The credential stays on the peer (with `auth: subscription`, set `CLAUDE_CODE_OAUTH_TOKEN`
+from `claude setup-token` in the peer's environment instead): the agent holds only the run's
+token, which is good for nothing once the run ends, and the peer adds the real credential to
+the model API calls on the way out. Every event and the diff are still scrubbed of the
+credential.
 
 The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 

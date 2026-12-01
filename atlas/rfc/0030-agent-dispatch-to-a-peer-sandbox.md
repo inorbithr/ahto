@@ -494,3 +494,100 @@ before the fix and passes after.
   request and the model API answered for the key the route set.
 - How `--setting-sources user` and `--strict-mcp-config` treat a repository's `.mcp.json`:
   checked by hand with Claude Code 2.1.332 on 2026-11-30, as above.
+
+## Live milestone from a second machine (2026-12-01)
+
+### Asked
+
+Run the first milestone with the two ends on two machines: from a Mac, one
+`ahto agent run claude --on <peer> --provider firecracker <repo> <commit> "<prompt>"` runs
+claude in a microVM on nevio-server and brings back a patch, then one SQL query through the
+Mac's gateway shows that run's files, commands, hosts and commit. Fix any ahto bug on the
+way.
+
+### Setup
+
+- origin/main 69c5efa. The Mac ran a darwin build; nevio-server built its own linux build,
+  the guest and the test binary there (cgo cross builds fail, see Limits), and the image
+  from `mise run sandbox:image`.
+- The Mac gateway ran on its own loopback port and data folder. The Mac founded network
+  `ms` (`ahto p2p ca init`), admitted both nodes (`ahto p2p admit <id> --network ms
+  --role bootstrap`, both authority voters) and invited nevio-server with
+  `ahto p2p invite`. The peer ran in the foreground under sudo (for the jailer only), with
+  every file in temporary folders, its binaries and image root-owned and the jail base on
+  `/var/tmp` (the jailer refuses a `nodev` mount).
+- The Mac reached the peer's gateway at `http://127.0.0.1:<port>` through an SSH forward,
+  as `agents.dispatch.peers.box`; the p2p links ran over TCP on the LAN.
+- No model credential was available to the peer, so the claude run used a made-up key.
+
+### Ran
+
+```sh
+ahto agent run --on box --provider firecracker \
+  --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d --patch stub.patch \
+  claude https://github.com/octocat/Hello-World.git "add a one-line comment to the README"
+```
+
+The same command with the claude image on the peer. Then, signed in to the Mac's gateway
+with the node key (`source_run_query`):
+
+```sql
+SELECT run_id, state, peer, provider, base_commit, diff_sha256, files, commands, hosts
+FROM run_changes ORDER BY created_at DESC LIMIT 10
+```
+
+| run | state | files | commands | hosts | base | diff sha256 |
+|---|---|---|---|---|---|---|
+| 01M8RTSVE6FSNTJHY931FREBAJ (stub, fix branch, no lake) | finished | `README` | `echo comment >> README` | none (`example.org` refused) | 7fd1a60b | 9ef7ef3b…2afb |
+| 01M8RT2TS8CYZJB86JS4NK76HP (claude, made-up key) | failed, "Invalid API key" | none | none | `api.anthropic.com` | 7fd1a60b | e3b0c442…b855 (empty) |
+| 01M8RSWMRDMYVY2KRBG8JPKKGW (stub, main) | finished | `README` | `echo comment >> README` | none (`example.org` refused) | 7fd1a60b | 9ef7ef3b…2afb |
+
+### Timings
+
+| | stub | claude (made-up key) |
+|---|---|---|
+| queued to first agent event | 1.98 to 2.01 s | 3.69 s |
+| queued to finished | 2.40 s | 3.43 s on the peer |
+| the CLI, end to end | 2.47 to 2.48 s | 3.83 s |
+
+The times include the GitHub fetch on the peer. `TestLive` on nevio-server: boot (jailer
+start to agent hello) 199 ms at the median, 198 to 205 ms over 5 boots.
+
+### Found
+
+- **The run views needed a lake.** RunQuery, StreamQuery and the `run_changes` and
+  `run_summary` built-ins took the lake engine, so a gateway that only dispatches and has
+  crawled nothing answered `503 lake: … is not a lake: it has no LAKE marker`. Two causes:
+  the run views lived only in the lake engine, and a fresh gateway makes `lake/cache/` at
+  start, so the missing marker read as a damaged lake instead of "no lake yet". The run
+  table is outside the lake on purpose (RFC 0033), so this was a bug. Fixed: with no lake,
+  the gateway opens an engine that holds the run views only, locked down with no readable
+  folder; a folder with no marker and no `data/` reads as "no lake yet" in read mode. The
+  same admin check applies. `TestRunsWithoutLake` and `TestOpenNotMadeYet` fail before and
+  pass after. Proven live: the gateway answered the query above with no lake folder.
+- **Docs showed a command that could not work.** `docs/querying.md` listed
+  `ahto function call run_changes`. That command runs over the local lake, which has no run
+  table. The page now names the gateway routes.
+- **`docs/agents.md` said two things about the credential.** One passage said the credential
+  never enters the microVM, a later one that the agent's process holds it. The code
+  (`src/agent/sandboxed.go`, `agentRun`) gives the agent only the run's token; the later
+  passage is folded into the first.
+- After a peer restart, the first p2p connect from the Mac was refused ("this node is not
+  on its list") and the retry worked. Not looked into.
+
+### Cleanup on nevio-server
+
+After the runs: no `ahto`, `firecracker` or `jailer` process, no tmux session, and no cgroup
+named `ahto*` or `*firecracker*`. The temporary folders are removed. The empty
+parent cgroup `ahto-sandbox` that the peer's provider made was removed by hand: `Close`
+leaves the parent, which an operator may create for delegation. `/run/ahto-sandbox.ids`
+is from the runs on 2026-11-30.
+
+### Still open
+
+- A real claude run needs a model credential in the peer gateway's environment on
+  nevio-server: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) with
+  `agents.claude.auth: subscription`, or `AHTO_AGENTS_CLAUDE_API_KEY` with
+  `auth: api_key`.
+- The peer URL was loopback over an SSH forward, so the TLS path for a remote caller was
+  not exercised from the second machine.

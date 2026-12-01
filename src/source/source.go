@@ -76,6 +76,10 @@ type Server struct {
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
+	// runsOnly is the engine with the run views only that queryEngine opens while there is
+	// no lake yet (runs.go); nil until then.
+	runsMu   sync.Mutex
+	runsOnly *state
 
 	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
 	// that depend on a commit or a snapshot only (code scans, security analyses,
@@ -191,6 +195,12 @@ func (s *Server) Close() error {
 		close(old.gone)
 		old.retire()
 	}
+	s.runsMu.Lock()
+	if s.runsOnly != nil {
+		s.runsOnly.retire()
+		s.runsOnly = nil
+	}
+	s.runsMu.Unlock()
 	s.blobs.reset()
 	return nil
 }

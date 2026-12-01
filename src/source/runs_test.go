@@ -25,6 +25,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -51,7 +52,13 @@ func newRunFixture(t *testing.T) *runFixture {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.go", "package a\n", "add a")
 	gittest.Git(t, w, "tag", "v1") // crawlInto asks for every tag
-	f := &runFixture{fixtureServer: serve(t, w), path: filepath.Join(t.TempDir(), "runs", "runs.duckdb")}
+	return runFixtureOn(t, serve(t, w))
+}
+
+// runFixtureOn is newRunFixture on the server fs.
+func runFixtureOn(t *testing.T, fs *fixtureServer) *runFixture {
+	t.Helper()
+	f := &runFixture{fixtureServer: fs, path: filepath.Join(t.TempDir(), "runs", "runs.duckdb")}
 
 	var mu sync.Mutex
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
@@ -176,6 +183,45 @@ func TestRunTablePermissions(t *testing.T) {
 			rr.Release()
 		}
 		t.Errorf("a function's SQL read the run table: %v", err)
+	}
+}
+
+// A gateway with no lake yet, as one that only dispatches agents, still answers an admin's
+// SQL over the run views and the run built-ins, since the run table is not in the lake
+// (atlas/rfc/0033). Nothing else answers: the lake tables are missing, the engine reads no
+// file, and the run views stay an admin's only.
+func TestRunsWithoutLake(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	// ahto serve makes the cache folder before a first crawl makes the lake.
+	if err := os.MkdirAll(filepath.Join(s.Dir, "cache", "wasm"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := runFixtureOn(t, serveSettings(t, "", s))
+
+	ans, resp, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT run_id, state, files FROM run_changes ORDER BY created_at", Limit: 10})
+	if got := fmt.Sprint(resp.GetRows()); ans.StatusCode != http.StatusOK || !strings.Contains(got, f.done) || !strings.Contains(got, "pkg/m0/m.go") {
+		t.Fatalf("RunQuery over run_changes with no lake: %d %s", ans.StatusCode, body)
+	}
+	ans, body = f.get(t, "/v1/source/query/stream?"+url.Values{"sql": {"SELECT id FROM runs"}}.Encode())
+	if ans.StatusCode != http.StatusOK || !strings.Contains(string(body), f.failed) {
+		t.Errorf("StreamQuery over runs with no lake: %d %s", ans.StatusCode, body)
+	}
+	for _, sql := range []string{"SELECT * FROM repositories", "SELECT * FROM read_text('/etc/hosts')"} {
+		if ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: sql, Limit: 10}); ans.StatusCode == http.StatusOK {
+			t.Errorf("RunQuery %s with no lake: %d %s; want a refusal", sql, ans.StatusCode, body)
+		}
+	}
+	f.deny.Store(true)
+	if ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT * FROM runs", Limit: 10}); ans.StatusCode != http.StatusForbidden {
+		t.Errorf("a non-admin's RunQuery with no lake: %d %s; want 403", ans.StatusCode, body)
+	}
+	f.deny.Store(false)
+	if duckdb.ArrowBuilt {
+		if rows, err := f.call(t, "run_changes", nil); err != nil || !strings.Contains(fmt.Sprint(rows), f.failed) {
+			t.Errorf("run_changes with no lake: %v %v", rows, err)
+		}
 	}
 }
 
