@@ -60,7 +60,20 @@ installing anything, how exact is it, and what does it cost?
 - `speed-mac-install.sh` sets a partial-clone mirror aside and seeds a full one.
 - The Mac's mirror was re-seeded as a full mirror on 2026-12-01.
 
+## The Mac run (2026-12-01)
+
+The Mac (Apple M4 Pro, 14 cores, 48 GB, macOS 27.0.1, git 2.56.1) ran golang/go with the
+new script and ahto v0.1.3-130:
+
+- First crawl: 174 s, 68,999 rows, 84 samples. CPU 649 s user and 27 s system, peak
+  memory 2.29 GB, lake 6.8 GB, mirror 0.5 GB.
+- Shared authors: 20 rows, the same as git's 20. ahto took 0.11 s and git 0.48 s (medians
+  of 5).
+- The load average was about 13 during the run, because other work was running. These are
+  busy-machine numbers; a quiet run should be faster.
+- An earlier run with an ahto build older than #225 gave 0 shared authors. The scheduled
+  Mac job must use a build at or after #225.
+
 ## Open
 
-- A Mac run of golang/go with the new script, published as `mac.json`, then the site
-  charts for the three machines.
+- The site charts for the three machines from the samples.
