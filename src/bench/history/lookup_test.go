@@ -65,7 +65,7 @@ func lookupLake(t *testing.T) (lake, pin string) {
 
 func TestLookupTruth(t *testing.T) {
 	lake, pin := lookupLake(t)
-	first, err := exec.Command("git", "-C", filepath.Join(lake, "git", "id.git"), "rev-list", "--max-parents=0", pin).Output()
+	first, err := exec.CommandContext(context.Background(), "git","-C", filepath.Join(lake, "git", "id.git"), "rev-list", "--max-parents=0", pin).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
