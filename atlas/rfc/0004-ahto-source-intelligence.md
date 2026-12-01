@@ -1587,7 +1587,7 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
 Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to
 the group, waits 10 s (`exec.Cmd.WaitDelay`), then SIGKILL, so `ssh` and helpers die too.
 
-### Client SQL (guard extended 2026-12-01)
+### Client SQL (guard extended and emails hashed 2026-12-01)
 
 SQL a client sends (`query sql`, `source_run_query`, a stored function's query, the Arrow
 stream) runs only after `readOnly` in `src/query/workbench.go` has read DuckDB's own parse
@@ -1606,6 +1606,15 @@ holds each form; all five failed before the change. The decision is ADR 0026.
 Not built: running each client query in its own process with an OS memory and CPU cap.
 Today the time limit, the row limit and the memory limit are DuckDB's own, inside the
 server process.
+
+Email addresses (2026-12-01): client SQL runs over a shadow of `commits`, `tags`,
+`path_changes` and `author_logins`, in which each email column is the first 16 hex
+characters of a salted SHA-256 of the address (`src/query/shadow.go`; the salt is
+`private/email-salt` in the data folder). Hiding addresses only in the answer let
+`reverse()`, `hex()` or `string_agg()` carry them out. On the server's locked engine, client
+SQL reads only the lake's views and a short list of table functions; files, qualified
+names, `SUMMARIZE`, `DESCRIBE` and `current_query()` are refused. The decision is ADR 0028;
+the finding is Study 0039.
 
 ### Paths from repositories
 

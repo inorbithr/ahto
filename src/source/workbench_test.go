@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -367,9 +368,10 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			if resp, body := f.get(t, "/v1/source/query/stream?"+url.Values{"sql": {"SELECT 1"}, "chunk": {"5001"}}.Encode()); resp.StatusCode != http.StatusBadRequest {
 				t.Errorf("StreamQuery chunk 5001: %d %s", resp.StatusCode, body)
 			}
-			// No email address leaves the server, by column, alias or SELECT *.
+			// No email address leaves the server, by column, alias or SELECT *: each reads
+			// as its salted hash (atlas/adr/0028).
 			resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT author_email AS a, list(committer_email) OVER () AS l, author_raw, * FROM commits"})
-			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !bytes.Contains(body, []byte("[email hidden]")) {
+			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !emailHash.Match(body) {
 				t.Errorf("RunQuery emails: %d %s", resp.StatusCode, body)
 			}
 			for _, req := range []*sourcev1.RunQueryRequest{
@@ -578,3 +580,6 @@ func TestListAuthorsMailmapAndFallbacks(t *testing.T) {
 		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
 	}
 }
+
+// emailHash is an email address as client SQL reads it, in a JSON answer.
+var emailHash = regexp.MustCompile(`"[0-9a-f]{16}"`)
