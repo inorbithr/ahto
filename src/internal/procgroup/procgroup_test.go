@@ -3,11 +3,11 @@
 package procgroup
 
 import (
+	"bufio"
 	"context"
-	"errors"
+	"io"
+	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -23,31 +23,35 @@ func TestOwnKeepsAttributes(t *testing.T) {
 	}
 }
 
-// TestCancelWithKillsTheGroup proves cancelling reaches a child the command started.
+// TestCancelWithKillsTheGroup proves cancelling reaches a child the command started. The
+// shell and its child share the write end of a pipe; the read end sees EOF only when both
+// are dead. A dead process closes its files even while nothing reaps it, so a zombie in a
+// container without an init does not count as alive.
 func TestCancelWithKillsTheGroup(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 30 & echo $!; wait")
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 30 & echo ready; wait")
+	cmd.Stdout = w
 	CancelWith(cmd, syscall.SIGKILL)
-	out, err := cmd.StdoutPipe()
+	err = cmd.Start()
+	_ = w.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, 32)
-	n, _ := out.Read(buf)
-	child, err := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
-	if err != nil {
-		t.Fatalf("child pid %q: %v", buf[:n], err)
+	line, err := bufio.NewReader(r).ReadString('\n')
+	if line != "ready\n" {
+		t.Fatalf("first line %q: %v", line, err)
 	}
 	cancel()
 	_ = cmd.Wait()
-	deadline := time.Now().Add(5 * time.Second)
-	for !errors.Is(syscall.Kill(child, 0), syscall.ESRCH) {
-		if time.Now().After(deadline) {
-			t.Fatalf("child %d outlived the group", child)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := r.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Fatalf("the child outlived the group: %v", err)
 	}
 }
