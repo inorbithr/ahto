@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"os/user"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/rs/zerolog/log"
+	ucli "github.com/urfave/cli/v3"
+
+	"github.com/inorbithr/ahto/src/sandbox/firecracker"
+)
+
+// SandboxCommand returns the "sandbox" command: the sandbox host, the one process that
+// runs as root so that `ahto serve` can run Firecracker sandboxes as an ordinary user,
+// and the request that stops it (RFC 0028).
+func SandboxCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "sandbox",
+		Usage:    "run the root sandbox host that a gateway runs its sandboxes in, or stop it",
+		Category: "Tools",
+		Commands: []*ucli.Command{sandboxHostCommand(), sandboxStopCommand()},
+	}
+}
+
+// sandboxHostCommand returns "sandbox host".
+func sandboxHostCommand() *ucli.Command {
+	str := func(name, usage, value string) ucli.Flag {
+		return &ucli.StringFlag{Name: name, Usage: usage, Value: value}
+	}
+	return &ucli.Command{
+		Name:  "host",
+		Usage: "run Firecracker sandboxes as root for one user's gateway, until stopped",
+		Description: `Run it once with sudo, then run ahto serve as yourself with
+agents.dispatch.firecracker.host_socket set to --socket. Only --user may connect.
+It stops on "ahto sandbox stop" from that user, on SIGTERM or SIGINT, or after
+--exit-when-idle, and then destroys its sandboxes and removes everything it made.`,
+		Flags: []ucli.Flag{
+			&ucli.StringFlag{Name: "user", Usage: "the one user who may use the host (not root)", Required: true},
+			str("socket", "the socket to listen on; its folder is made and removed by the host", firecracker.DefaultHostSocket),
+			str("dir", "the host's own folder: checked copies and the sandboxes' jails", firecracker.DefaultHostDir),
+			&ucli.StringFlag{Name: "jailer", Usage: "the jailer binary", Required: true},
+			str("jailer-sha256", "the jailer's sha256; the host then runs a checked copy", ""),
+			&ucli.StringFlag{Name: "firecracker", Usage: "the firecracker binary", Required: true},
+			str("firecracker-sha256", "firecracker's sha256; the host then runs a checked copy", ""),
+			&ucli.StringFlag{Name: "kernel", Usage: "the guest kernel (vmlinux)", Required: true},
+			str("kernel-sha256", "the kernel's sha256; the host then boots a checked copy", ""),
+			&ucli.StringFlag{Name: "rootfs", Usage: "the guest root image (ext4)", Required: true},
+			str("rootfs-sha256", "the root image's sha256; the host then boots a checked copy", ""),
+			str("mkfs", "mkfs.ext4 for the work disks (default: /usr/sbin/mkfs.ext4, then /sbin/mkfs.ext4)", ""),
+			str("parent-cgroup", "the cgroup v2 group that holds the sandboxes' groups (default: ahto-sandbox)", ""),
+			&ucli.IntFlag{Name: "uid-base", Usage: "the first uid the jails run as (default: 900000)"},
+			&ucli.IntFlag{Name: "max-sandboxes", Usage: "the most sandboxes alive at once (default: 64)"},
+			&ucli.DurationFlag{Name: "boot-timeout", Usage: "how long a sandbox may take to boot (default: 30s)"},
+			&ucli.DurationFlag{Name: "exit-when-idle", Usage: "stop after running no sandbox and holding no connection this long"},
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			u, err := user.Lookup(cmd.String("user"))
+			if err != nil {
+				return err
+			}
+			uid, err := strconv.Atoi(u.Uid)
+			if err != nil {
+				return fmt.Errorf("user %s has uid %q", u.Username, u.Uid)
+			}
+			gid, err := strconv.Atoi(u.Gid)
+			if err != nil {
+				return fmt.Errorf("user %s has gid %q", u.Username, u.Gid)
+			}
+			if uid == 0 {
+				return errors.New("--user is the user whose gateway uses the host, never root")
+			}
+			if os.Geteuid() != 0 {
+				return errors.New("the sandbox host needs root: run it with sudo")
+			}
+			bin := func(name string) firecracker.Binary {
+				return firecracker.Binary{Path: cmd.String(name), SHA256: cmd.String(name + "-sha256")}
+			}
+			h, err := firecracker.StartHost(firecracker.HostOptions{
+				Socket: cmd.String("socket"), Dir: cmd.String("dir"), UID: uid, GID: gid,
+				Jailer: bin("jailer"), Firecracker: bin("firecracker"), Kernel: bin("kernel"), Rootfs: bin("rootfs"),
+				Provider: firecracker.Config{
+					Mkfs: cmd.String("mkfs"), ParentCgroup: cmd.String("parent-cgroup"),
+					UIDBase: cmd.Int("uid-base"), MaxSandboxes: cmd.Int("max-sandboxes"),
+					BootTimeout: cmd.Duration("boot-timeout"),
+				},
+				ExitWhenIdle: cmd.Duration("exit-when-idle"),
+			})
+			if err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
+			defer stop()
+			log.Info().Str("socket", cmd.String("socket")).Str("user", u.Username).Msg("sandbox host: listening")
+			return h.Serve(log.Logger.WithContext(ctx))
+		},
+	}
+}
+
+// sandboxStopCommand returns "sandbox stop".
+func sandboxStopCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:  "stop",
+		Usage: "stop the sandbox host, as its user, and wait until it has removed everything",
+		Flags: []ucli.Flag{
+			&ucli.StringFlag{Name: "socket", Usage: "the host's socket", Value: firecracker.DefaultHostSocket},
+			&ucli.DurationFlag{Name: "timeout", Usage: "how long to wait for the host to stop", Value: 2 * time.Minute},
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			ctx, cancel := context.WithTimeout(ctx, cmd.Duration("timeout"))
+			defer cancel()
+			if err := firecracker.StopHost(ctx, cmd.String("socket")); err != nil {
+				return err
+			}
+			log.Info().Msg("sandbox host: stopped")
+			return nil
+		},
+	}
+}

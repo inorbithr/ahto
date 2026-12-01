@@ -4,6 +4,7 @@ package firecracker
 
 import (
 	"context"
+	"net"
 
 	"github.com/inorbithr/ahto/src/sandbox"
 )
@@ -24,3 +25,15 @@ func (p *Provider) Sweep(context.Context) error { return sandbox.ErrUnsupported 
 
 // Close does nothing.
 func (p *Provider) Close() error { return nil }
+
+// Host is a sandbox host, on Linux only.
+type Host struct{}
+
+// StartHost returns sandbox.ErrUnsupported: the sandbox host runs on Linux only.
+func StartHost(HostOptions) (*Host, error) { return nil, sandbox.ErrUnsupported }
+
+// Serve returns sandbox.ErrUnsupported.
+func (h *Host) Serve(context.Context) error { return sandbox.ErrUnsupported }
+
+// peerCred returns sandbox.ErrUnsupported: peer credentials are read on Linux only.
+func peerCred(*net.UnixConn) (uid, pid int, err error) { return -1, 0, sandbox.ErrUnsupported }

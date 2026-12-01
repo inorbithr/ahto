@@ -172,7 +172,19 @@ is `https`, or plain `http` to a loopback host; `ca_file` is the CA of the peer'
 only to a challenge that names the peer's network fingerprint and its `peer_id`. The signature
 names that peer, so no other gateway can sign in with it.
 
-On the peer (Linux, `ahto serve` run as root, because the jailer needs it):
+On the peer (Linux), start the sandbox host once with sudo. It is the only process that runs
+as root, because the jailer needs root, and it serves only the user named by `--user`:
+
+```sh
+sudo ahto sandbox host --user "$USER" \
+  --jailer /usr/local/bin/jailer --jailer-sha256 <sha256> \
+  --firecracker /usr/local/bin/firecracker --firecracker-sha256 <sha256> \
+  --kernel /var/lib/ahto/vmlinux --rootfs /var/lib/ahto/rootfs.ext4
+```
+
+With a `--*-sha256` flag the host runs a copy it checked against that hash; without one the
+file and every folder above it must belong to root and be writable by no one else. Then run
+`ahto serve` as yourself, with the host's socket in its settings:
 
 ```yaml
 protocol:
@@ -186,12 +198,22 @@ agents:
     egress_hosts: ["proxy.golang.org"]   # hosts a run may add; empty allows the model API only
     max_runs: 2                          # dispatched runs at once; 0 means 2
     firecracker:
-      jailer: /usr/local/bin/jailer
-      firecracker: /usr/local/bin/firecracker
-      kernel: /var/lib/ahto/vmlinux
-      rootfs: /var/lib/ahto/rootfs.ext4  # with claude in it (the sandbox:image task)
-      base_dir: /srv/jailer
+      host_socket: /run/ahto-sandbox/host.sock   # the sandbox host's default socket
 ```
+
+Start the host before `ahto serve`: a gateway that finds no host at its start takes no
+dispatched run until it is restarted. To stop the host, as yourself and without sudo:
+
+```sh
+ahto sandbox stop
+```
+
+It destroys every sandbox it runs, removes its cgroup, jails, checked copies and folders, and
+only then answers, so when the command returns nothing of the host is left.
+`--exit-when-idle 30m` stops it by itself after half an hour without a sandbox or a
+connection; SIGTERM and SIGINT stop it the same way. Only `--user` may connect: the host
+answers no other uid, and the gateway talks only to a host that runs as root. The rootfs
+needs claude in it (the `sandbox:image` task).
 
 The peer answers a laptop whose node is a live admin credential in the membership log, and only
 while it holds the authority lease. It refuses a run when `accept` is off, the repo is not in
@@ -215,8 +237,8 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
   answers a signed-in admin of the network only, so identity must be on. An admin on another
   machine may only send a run to a peer (`--on`); an agent outside a sandbox starts for a
   caller on this machine only.
-- A run on a peer runs `claude` in Firecracker only, on Linux. The peer's `ahto serve` needs
-  root for the jailer.
+- A run on a peer runs `claude` in Firecracker only, on Linux. The jailer needs root, so the
+  peer runs `ahto sandbox host` as root and `ahto serve` as its user.
 - The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
   no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).

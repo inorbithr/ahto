@@ -69,6 +69,11 @@ type Config struct {
 	IdleTimeout time.Duration
 	// DialTimeout bounds the dial to the target. Zero means 10 seconds.
 	DialTimeout time.Duration
+	// Dial, when set, opens the host end of a guest connection instead of a TCP dial:
+	// target is the port's Ports value, which is then a name of the caller's choice and
+	// need not be an address. A sandbox host uses it to hand the guest's egress to the
+	// gateway that asked for the sandbox, over a connection the gateway opened.
+	Dial func(ctx context.Context, target string) (net.Conn, error)
 }
 
 // Forwarder is a running Config.
@@ -84,8 +89,8 @@ type Forwarder struct {
 	slots chan struct{} // one per connection open or being dialed
 	stop  chan struct{} // closed on Close; ends dials in flight
 
-	refusedLog throttle // "too many connections"
-	dialLog    throttle // "target unreachable"
+	refusedLog Throttle // "too many connections"
+	dialLog    Throttle // "target unreachable"
 
 	mu      sync.Mutex
 	closed  bool
@@ -208,12 +213,8 @@ func check(cfg Config) error {
 		if port >= reservedFrom && port < reservedTo || port == portAny {
 			return fmt.Errorf("vsock: port %d is reserved by Firecracker", port)
 		}
-		host, p, err := net.SplitHostPort(target)
-		if err != nil || !loopback.Host(host) {
-			return fmt.Errorf("vsock: port %d: target %q is not a loopback host:port", port, target)
-		}
-		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
-			return fmt.Errorf("vsock: port %d: target %q has no valid port", port, target)
+		if err := checkTarget(cfg, port, target); err != nil {
+			return err
 		}
 		// Firecracker connects to the port's path as the host names it, or inside the jail
 		// as "/" + base(dir) + "/" + name. The path the forwarder binds is measured in listen.
@@ -230,6 +231,25 @@ func check(cfg Config) error {
 		return fmt.Errorf("vsock: group %d is not a gid", cfg.Group)
 	case cfg.Chroot != "" && cfg.Group == 0:
 		return errors.New("vsock: Chroot needs Group, the jail's gid")
+	}
+	return nil
+}
+
+// checkTarget refuses a target that is not a loopback host:port, or, with Dial, an empty
+// one.
+func checkTarget(cfg Config, port uint32, target string) error {
+	if cfg.Dial != nil {
+		if target == "" {
+			return fmt.Errorf("vsock: port %d has no target", port)
+		}
+		return nil
+	}
+	host, p, err := net.SplitHostPort(target)
+	if err != nil || !loopback.Host(host) {
+		return fmt.Errorf("vsock: port %d: target %q is not a loopback host:port", port, target)
+	}
+	if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
+		return fmt.Errorf("vsock: port %d: target %q has no valid port", port, target)
 	}
 	return nil
 }
@@ -541,7 +561,7 @@ func (f *Forwarder) accept(log zerolog.Logger, lis *net.UnixListener, target str
 		select {
 		case f.slots <- struct{}{}:
 		default:
-			if ok, n := f.refusedLog.allow(time.Now()); ok {
+			if ok, n := f.refusedLog.Allow(time.Now()); ok {
 				log.Warn().Str("decision", "refused").Int("max_conns", f.cfg.MaxConns).Int("suppressed", n).
 					Msg("vsock: too many connections")
 			}
@@ -574,16 +594,10 @@ func (f *Forwarder) forward(log zerolog.Logger, guest net.Conn, target string) {
 		case <-ctx.Done():
 		}
 	}()
-	d := net.Dialer{ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
-		if !loopback.Addr(address) {
-			return fmt.Errorf("vsock: %s is not a loopback address", address)
-		}
-		return nil
-	}}
-	host, err := d.DialContext(ctx, "tcp", target)
+	host, err := f.dial(ctx, target)
 	cancel()
 	if err != nil {
-		if ok, n := f.dialLog.allow(time.Now()); ok {
+		if ok, n := f.dialLog.Allow(time.Now()); ok {
 			log.Warn().Str("decision", "dial_failed").Err(err).Int("suppressed", n).Msg("vsock: target unreachable")
 		}
 		_ = guest.Close()
@@ -599,6 +613,21 @@ func (f *Forwarder) forward(log zerolog.Logger, guest net.Conn, target string) {
 	up, down := Splice(guest, host, f.cfg.IdleTimeout)
 	log.Info().Str("decision", "forwarded").Int64("bytes_up", up).Int64("bytes_down", down).
 		Dur("took", time.Since(start)).Msg("vsock: connection closed")
+}
+
+// dial opens the host end: Config.Dial when set, else a TCP connection that may only
+// reach a loopback address.
+func (f *Forwarder) dial(ctx context.Context, target string) (net.Conn, error) {
+	if f.cfg.Dial != nil {
+		return f.cfg.Dial(ctx, target)
+	}
+	d := net.Dialer{ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
+		if !loopback.Addr(address) {
+			return fmt.Errorf("vsock: %s is not a loopback address", address)
+		}
+		return nil
+	}}
+	return d.DialContext(ctx, "tcp", target)
 }
 
 // track records c so Close can end it. It reports false once the forwarder is closed.

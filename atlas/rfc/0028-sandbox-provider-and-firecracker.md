@@ -489,3 +489,100 @@ On the Linux test host, with `Close` and the lock checks as on `main`,
 `TestCloseLeavesWhatIsNotEmpty` failed (Close returned nil). With the fix both pass, and the
 `firecracker` and `cgroup2` packages pass with `-race`. `go vet`, `gofmt -l` and
 `golangci-lint` (Linux) are clean.
+
+## The sandbox host runs alone as root (2026-12-01)
+
+### Asked
+
+A peer that runs dispatched runs in Firecracker needed `ahto serve` as root, because the
+jailer needs root. The whole gateway (HTTP, the membership log, the model proxy, every
+parser) then ran as root for the sake of one provider. Split it: one small root process owns
+the provider, the gateway runs as its user and reaches the provider through a local socket,
+and the root process stops and cleans up on a request from that user, so no operator needs
+sudo for anything but starting it.
+
+### Found
+
+- No remote provider, no `SO_PEERCRED` check and no privileged helper existed in the code.
+  The guest protocol (`src/sandbox/wire`) already carried exec, copy in and copy out as a
+  stream of JSON lines, with unknown fields refused and every line bounded.
+- The gate (`src/egress`) ran in the provider's process, and the vsock forwarder dialled it
+  directly. Exec, copy and the proxy env were written once for the local sandbox.
+- `Provider.New` already sweeps jails and cgroups a dead provider left (`Sweep`), and
+  `Close` removes what it made (section above).
+
+### Decided and built
+
+- `ahto sandbox host --user <name> --jailer ... --firecracker ... --kernel ... --rootfs ...`
+  runs as root and serves one user. It refuses to start when not root, and refuses a
+  `--user` that is root. `ahto sandbox stop` (as that user, no sudo) asks it to stop and
+  waits until it has. SIGTERM or SIGINT stop it too, and `--exit-when-idle` stops it after it
+  ran no sandbox and held no connection for that long. Every stop destroys the sandboxes,
+  closes the provider (its cgroup, jails and base go), removes the staged copies, the host's
+  folder and the socket folder, and only then answers the stop request; the process exits 0.
+- The socket's folder is made by the host as root with mode 0700, opened with `O_NOFOLLOW`,
+  locked (`flock`) and checked after the lock to be the same inode at the path (`stillAt`),
+  owned by root and not reachable through a folder anyone may write. The socket is made in
+  it, chowned to the user and set to 0600, and only then is the folder opened to 0755. A
+  folder the host left when it died is taken over, with a stale socket replaced; anything
+  else at the socket's name is refused.
+- Every connection is checked with `SO_PEERCRED`: a uid other than the user's gets no answer
+  and is closed, and the refusal is logged at most once a second with the number held back.
+  The gateway checks the other way too: it talks only to a host whose peer uid is 0.
+- The protocol is the host's own five ops (`info`, `create`, `agent`, `egress` and
+  `shutdown`) in the same JSON lines, version "1", each line at most 4 KiB with unknown
+  fields refused. No request names a path. `create` takes an id (checked by `ValidID`), memory,
+  vCPUs, work disk size (bounded as for a local sandbox) and whether egress is on, and its
+  connection becomes the sandbox's lease: `stop` and `destroy` go on the lease only, and the
+  sandbox is destroyed when the lease closes. `agent` and `egress` name an id the host made
+  for a lease it holds; anything else is refused.
+- Streams stay streams: `agent` splices the connection to the guest agent's vsock port, so
+  exec, copy in and copy out run the guest protocol end to end; `egress` connections wait at
+  the host (at most 8 per sandbox) and each guest connection to the gate is spliced to one.
+  The gate itself runs in the gateway (`openGate`), as for a local sandbox.
+- Limits: 512 connections at once, creates at 10 a second with a burst of 16, a 10 second
+  deadline to read a request and write a reply, the provider's own `max_sandboxes`.
+- The host runs checked copies: with `--jailer-sha256` and the like it copies each binary
+  into its own folder (`O_EXCL`, `O_NOFOLLOW`, regular files only), hashes the copy and sets
+  it 0555 (binaries) or 0444 (kernel and root image); a mismatch removes the copy and stops
+  the start. Without a hash the path must pass `trustedPath` as before.
+- The gateway uses it with `agents.dispatch.firecracker.host_socket`; `src/agent` only
+  chooses that provider. `firecracker.Remote` implements `sandbox.Provider` over the socket.
+- The all-root mode is gone: `ahto serve` no longer opens the provider itself. Nothing needs
+  it, since starting the host takes the same one sudo that the old mode took, and keeping it
+  would keep a way to run the whole gateway as root. Settings that still name the jailer's
+  files get a warning that points to `ahto sandbox host`. The provider itself stays: the host
+  runs it, and the live tests use it directly.
+- A gateway that finds no host at its start takes no dispatched run until it restarts, so the
+  host is started first (docs/agents.md says so).
+- Shared code: `guest` holds exec, copy and the proxy env for both the local and the remote
+  sandbox; `openGate` starts the gate for both; `lockCgroup` became `lockDir`, which the host
+  also uses for its folders; `vsock.Splice` and `vsock.Throttle` are exported and reused.
+
+### Threat model of the split
+
+| Risk | Control | Proof |
+|---|---|---|
+| Another local user connects to the host | Socket 0600 owned by the user in a root 0755 folder; `SO_PEERCRED` on every connection; no answer, logged | `TestHostRefusesAnotherUser`; `TestLiveHost` (root's own connection is refused) |
+| A squatter poses as the host to the gateway | The gateway refuses a host whose peer uid is not 0 | `TestHostRefusesAnotherUser` (`NewRemote` against a host of another uid) |
+| The gateway user asks for a path or an id outside its sandboxes | No request carries a path; unknown fields refused; ids only from the host's leases; `stop` and `destroy` only on the lease | `TestHostRefusesWhatIsNotItsUsersSandbox` |
+| A symlink race on the socket folder or the host's folder | Made as root, `O_NOFOLLOW`, `flock`, same inode after the lock, owner and mode checked, no world-writable folder on the way; 0755 only after the socket is 0600 | `TestHoldDirRefusesWhatIsNotItsOwn` |
+| A swapped binary, kernel or image | Copies checked against a sha256, `O_EXCL`, regular files only, 0555 or 0444 | `TestStageFileChecksTheCopy` |
+| The host is killed with sandboxes live | The next start takes over its own folders (stale socket replaced, copies staged again) and `New` sweeps the jails and cgroups left | `TestHoldDirRefusesWhatIsNotItsOwn` (takeover), `TestSweepSparesASandboxCreatedMeanwhile` and the `Sweep` tests |
+| The gateway is compromised | It can create, use and destroy bounded sandboxes and stop the host, nothing else: no command runs on the host, no path or binary comes from it, and every request is bounded and rate limited | `TestHostRefusesWhatIsNotItsUsersSandbox`, `TestRemoteRunsASandboxThroughTheHost`, `TestLiveHost` |
+| A stop leaves a process, cgroup or folder | Stop answers only after all is removed | `TestStopHostWaitsUntilAllIsRemoved`, `TestHostExitsWhenIdle`; `TestLiveHost` checks `/proc`, the cgroup and both folders |
+
+The uid lock file under `/run` is shared by every provider on a machine and stays, as in the
+section above.
+
+### Proof (2026-12-01)
+
+On a Linux test host (Go 1.27.4): at the base commit the new tests do not build (there is no
+host, `relayFunc` is undefined). With the change, `go test -race` passes for
+`./src/sandbox/...` and `./src/vsock/` as an ordinary user, three runs in a row. As root,
+`TestLiveHost` passes: the host runs as root, a copy of the test binary runs as the user who
+ran sudo and boots a sandbox through the host, copies a file in and out, runs a command as
+uid 1000, reaches an allowed host through the gate and is refused another, leaves a second
+sandbox live and stops the host. Root's own connection was refused, and afterwards no
+process, cgroup or folder of the host was left. `TestLive` passes as before. `go vet`,
+`gofmt -l` and `golangci-lint` (Linux and macOS) are clean.

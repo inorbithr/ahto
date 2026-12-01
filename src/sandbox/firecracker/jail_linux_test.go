@@ -19,10 +19,7 @@ import (
 // before the check existed.
 func TestTrustedPath(t *testing.T) {
 	me := uint32(os.Getuid())
-	d := t.TempDir()
-	if err := os.Chmod(d, 0o700); err != nil { // whatever the umask made it
-		t.Fatal(err)
-	}
+	d := privateTempDir(t)
 	ok := filepath.Join(d, "ok")
 	mustMkdir(t, ok, 0o755)
 	bin := filepath.Join(ok, "firecracker")
@@ -219,4 +216,15 @@ func TestDevicesAllowed(t *testing.T) {
 	if err := devicesAllowed("/"); err != nil {
 		t.Logf("the root file system is nodev here: %v", err)
 	}
+}
+
+// privateTempDir returns a test folder that only the test's user may use, whatever the
+// umask made it, since the checks refuse a folder others may write.
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return d
 }

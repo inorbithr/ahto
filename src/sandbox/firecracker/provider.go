@@ -52,6 +52,10 @@ type Config struct {
 	// BootTimeout bounds Create from the jailer's start to the agent's hello. Zero means
 	// 30 seconds.
 	BootTimeout time.Duration `yaml:"boot_timeout"`
+	// HostSocket, when set, is the socket of a sandbox host (`ahto sandbox host`) that
+	// runs the sandboxes as root, so the gateway runs as an ordinary user and the other
+	// fields are the host's business (NewRemote).
+	HostSocket string `yaml:"host_socket"`
 }
 
 var _ sandbox.Provider = (*Provider)(nil)
@@ -61,7 +65,10 @@ func (p *Provider) Name() string { return "firecracker" }
 
 // Capabilities says what the provider's sandboxes isolate with: a microVM whose only
 // way out is the egress gate.
-func (p *Provider) Capabilities() sandbox.Capabilities {
+func (p *Provider) Capabilities() sandbox.Capabilities { return capabilities() }
+
+// capabilities is what a Firecracker sandbox offers, run here or through a sandbox host.
+func capabilities() sandbox.Capabilities {
 	return sandbox.Capabilities{
 		Isolation: "microvm", Network: "egress-gate",
 		MaxMemMiB: MaxMemMiB, MaxVCPU: MaxVCPU, MaxWorkMiB: MaxWorkMiB,
