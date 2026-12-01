@@ -16,7 +16,8 @@
 // There is no sign-in yet, and traces and logs carry anything a service logged, so the
 // service follows the agent service: a public gateway (public: true) and one that takes
 // remote clients (protocol.allow_remote) refuse every call, do not list the tools, and
-// name the rpcs in GetInfo's denied_rpcs. Lists page as ADR 0004 says.
+// name the rpcs in GetInfo's denied_rpcs. GetNodeStats is the exception: it follows the p2p
+// service's rules (admin with sign-in, loopback without). Lists page as ADR 0004 says.
 
 package debugv1
 
@@ -2711,6 +2712,136 @@ func (x *RemoveProbeResponse) GetProbe() *Probe {
 	return nil
 }
 
+// GetNodeStatsRequest is the input of GetNodeStats.
+type GetNodeStatsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How long to measure the CPU over, in seconds. 0 is 10; anything else is clamped to
+	// 1..60.
+	WindowSeconds int32 `protobuf:"varint,1,opt,name=window_seconds,json=windowSeconds,proto3" json:"window_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetNodeStatsRequest) Reset() {
+	*x = GetNodeStatsRequest{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetNodeStatsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetNodeStatsRequest) ProtoMessage() {}
+
+func (x *GetNodeStatsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetNodeStatsRequest.ProtoReflect.Descriptor instead.
+func (*GetNodeStatsRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *GetNodeStatsRequest) GetWindowSeconds() int32 {
+	if x != nil {
+		return x.WindowSeconds
+	}
+	return 0
+}
+
+// GetNodeStatsResponse is the signed document of GetNodeStats. It carries no network name
+// and no peer ID.
+type GetNodeStatsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The document's version: "ahto.node.stats/v1".
+	Schema string `protobuf:"bytes,1,opt,name=schema,proto3" json:"schema,omitempty"`
+	// The measurements as a JSON string. The signature covers exactly these bytes.
+	Body string `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	// The network's public fingerprint, in hex (what `--fingerprint` takes).
+	Fingerprint string `protobuf:"bytes,3,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	// The node's log key in hex, the key the signature checks against.
+	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	// The base64 ed25519 signature over SHA-256 of "ahto/node-stats/v1\n" followed by body.
+	Signature     string `protobuf:"bytes,5,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetNodeStatsResponse) Reset() {
+	*x = GetNodeStatsResponse{}
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetNodeStatsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetNodeStatsResponse) ProtoMessage() {}
+
+func (x *GetNodeStatsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_debug_v1_debug_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetNodeStatsResponse.ProtoReflect.Descriptor instead.
+func (*GetNodeStatsResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_debug_v1_debug_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *GetNodeStatsResponse) GetSchema() string {
+	if x != nil {
+		return x.Schema
+	}
+	return ""
+}
+
+func (x *GetNodeStatsResponse) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *GetNodeStatsResponse) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *GetNodeStatsResponse) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *GetNodeStatsResponse) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
 var File_ahto_debug_v1_debug_proto protoreflect.FileDescriptor
 
 const file_ahto_debug_v1_debug_proto_rawDesc = "" +
@@ -2928,10 +3059,18 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x12RemoveProbeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"A\n" +
 	"\x13RemoveProbeResponse\x12*\n" +
-	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe2\x9d\n" +
-	"\n" +
+	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"<\n" +
+	"\x13GetNodeStatsRequest\x12%\n" +
+	"\x0ewindow_seconds\x18\x01 \x01(\x05R\rwindowSeconds\"\x94\x01\n" +
+	"\x14GetNodeStatsResponse\x12\x16\n" +
+	"\x06schema\x18\x01 \x01(\tR\x06schema\x12\x12\n" +
+	"\x04body\x18\x02 \x01(\tR\x04body\x12 \n" +
+	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x1c\n" +
+	"\tsignature\x18\x05 \x01(\tR\tsignature2\x97\v\n" +
 	"\fDebugService\x12r\n" +
-	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12n\n" +
+	"\vListTargets\x12!.ahto.debug.v1.ListTargetsRequest\x1a\".ahto.debug.v1.ListTargetsResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/debug/targets\x90\x02\x01\x12x\n" +
+	"\fGetNodeStats\x12\".ahto.debug.v1.GetNodeStatsRequest\x1a#.ahto.debug.v1.GetNodeStatsResponse\"\x1f\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/debug/node/stats\x90\x02\x01\x12n\n" +
 	"\n" +
 	"FindTraces\x12 .ahto.debug.v1.FindTracesRequest\x1a!.ahto.debug.v1.FindTracesResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/debug/traces\x90\x02\x01\x12s\n" +
 	"\bGetTrace\x12\x1e.ahto.debug.v1.GetTraceRequest\x1a\x1f.ahto.debug.v1.GetTraceResponse\"&\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/debug/traces/{trace_id}\x90\x02\x01\x12f\n" +
@@ -2957,7 +3096,7 @@ func file_ahto_debug_v1_debug_proto_rawDescGZIP() []byte {
 	return file_ahto_debug_v1_debug_proto_rawDescData
 }
 
-var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_ahto_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_ahto_debug_v1_debug_proto_goTypes = []any{
 	(*CodeRef)(nil),               // 0: ahto.debug.v1.CodeRef
 	(*Build)(nil),                 // 1: ahto.debug.v1.Build
@@ -2994,76 +3133,80 @@ var file_ahto_debug_v1_debug_proto_goTypes = []any{
 	(*ListProbesResponse)(nil),    // 32: ahto.debug.v1.ListProbesResponse
 	(*RemoveProbeRequest)(nil),    // 33: ahto.debug.v1.RemoveProbeRequest
 	(*RemoveProbeResponse)(nil),   // 34: ahto.debug.v1.RemoveProbeResponse
-	(*timestamppb.Timestamp)(nil), // 35: google.protobuf.Timestamp
+	(*GetNodeStatsRequest)(nil),   // 35: ahto.debug.v1.GetNodeStatsRequest
+	(*GetNodeStatsResponse)(nil),  // 36: ahto.debug.v1.GetNodeStatsResponse
+	(*timestamppb.Timestamp)(nil), // 37: google.protobuf.Timestamp
 }
 var file_ahto_debug_v1_debug_proto_depIdxs = []int32{
-	35, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
-	35, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
+	37, // 0: ahto.debug.v1.Build.first_seen:type_name -> google.protobuf.Timestamp
+	37, // 1: ahto.debug.v1.Build.last_seen:type_name -> google.protobuf.Timestamp
 	1,  // 2: ahto.debug.v1.Target.builds:type_name -> ahto.debug.v1.Build
-	35, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
+	37, // 3: ahto.debug.v1.Target.last_seen:type_name -> google.protobuf.Timestamp
 	2,  // 4: ahto.debug.v1.ListTargetsResponse.targets:type_name -> ahto.debug.v1.Target
-	35, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
+	37, // 5: ahto.debug.v1.SpanEvent.time:type_name -> google.protobuf.Timestamp
 	5,  // 6: ahto.debug.v1.SpanEvent.attributes:type_name -> ahto.debug.v1.Attribute
-	35, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
+	37, // 7: ahto.debug.v1.Span.start:type_name -> google.protobuf.Timestamp
 	5,  // 8: ahto.debug.v1.Span.attributes:type_name -> ahto.debug.v1.Attribute
 	6,  // 9: ahto.debug.v1.Span.events:type_name -> ahto.debug.v1.SpanEvent
 	0,  // 10: ahto.debug.v1.Span.code:type_name -> ahto.debug.v1.CodeRef
-	35, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
-	35, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
+	37, // 11: ahto.debug.v1.TraceSummary.start:type_name -> google.protobuf.Timestamp
+	37, // 12: ahto.debug.v1.FindTracesRequest.since:type_name -> google.protobuf.Timestamp
 	8,  // 13: ahto.debug.v1.FindTracesResponse.traces:type_name -> ahto.debug.v1.TraceSummary
 	8,  // 14: ahto.debug.v1.GetTraceResponse.summary:type_name -> ahto.debug.v1.TraceSummary
 	7,  // 15: ahto.debug.v1.GetTraceResponse.spans:type_name -> ahto.debug.v1.Span
 	13, // 16: ahto.debug.v1.GetTraceResponse.logs:type_name -> ahto.debug.v1.LogRecord
-	35, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
+	37, // 17: ahto.debug.v1.LogRecord.time:type_name -> google.protobuf.Timestamp
 	5,  // 18: ahto.debug.v1.LogRecord.attributes:type_name -> ahto.debug.v1.Attribute
 	0,  // 19: ahto.debug.v1.LogRecord.code:type_name -> ahto.debug.v1.CodeRef
-	35, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
+	37, // 20: ahto.debug.v1.ListLogsRequest.since:type_name -> google.protobuf.Timestamp
 	13, // 21: ahto.debug.v1.ListLogsResponse.logs:type_name -> ahto.debug.v1.LogRecord
 	0,  // 22: ahto.debug.v1.Frame.code:type_name -> ahto.debug.v1.CodeRef
 	16, // 23: ahto.debug.v1.Goroutine.frames:type_name -> ahto.debug.v1.Frame
 	16, // 24: ahto.debug.v1.GoroutineGroup.frames:type_name -> ahto.debug.v1.Frame
 	16, // 25: ahto.debug.v1.CrashSummary.top:type_name -> ahto.debug.v1.Frame
-	35, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
-	35, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
+	37, // 26: ahto.debug.v1.CrashSummary.first_seen:type_name -> google.protobuf.Timestamp
+	37, // 27: ahto.debug.v1.CrashSummary.last_seen:type_name -> google.protobuf.Timestamp
 	19, // 28: ahto.debug.v1.ReportCrashResponse.crash:type_name -> ahto.debug.v1.CrashSummary
-	35, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
+	37, // 29: ahto.debug.v1.ListCrashesRequest.since:type_name -> google.protobuf.Timestamp
 	19, // 30: ahto.debug.v1.ListCrashesResponse.crashes:type_name -> ahto.debug.v1.CrashSummary
 	19, // 31: ahto.debug.v1.GetCrashResponse.summary:type_name -> ahto.debug.v1.CrashSummary
 	17, // 32: ahto.debug.v1.GetCrashResponse.crashing:type_name -> ahto.debug.v1.Goroutine
 	18, // 33: ahto.debug.v1.GetCrashResponse.groups:type_name -> ahto.debug.v1.GoroutineGroup
-	35, // 34: ahto.debug.v1.Probe.create_time:type_name -> google.protobuf.Timestamp
-	35, // 35: ahto.debug.v1.Probe.approve_time:type_name -> google.protobuf.Timestamp
-	35, // 36: ahto.debug.v1.Probe.end_time:type_name -> google.protobuf.Timestamp
-	35, // 37: ahto.debug.v1.Probe.expire_time:type_name -> google.protobuf.Timestamp
+	37, // 34: ahto.debug.v1.Probe.create_time:type_name -> google.protobuf.Timestamp
+	37, // 35: ahto.debug.v1.Probe.approve_time:type_name -> google.protobuf.Timestamp
+	37, // 36: ahto.debug.v1.Probe.end_time:type_name -> google.protobuf.Timestamp
+	37, // 37: ahto.debug.v1.Probe.expire_time:type_name -> google.protobuf.Timestamp
 	0,  // 38: ahto.debug.v1.Probe.code:type_name -> ahto.debug.v1.CodeRef
 	26, // 39: ahto.debug.v1.CreateProbeResponse.probe:type_name -> ahto.debug.v1.Probe
 	26, // 40: ahto.debug.v1.ApproveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
 	26, // 41: ahto.debug.v1.ListProbesResponse.probes:type_name -> ahto.debug.v1.Probe
 	26, // 42: ahto.debug.v1.RemoveProbeResponse.probe:type_name -> ahto.debug.v1.Probe
 	3,  // 43: ahto.debug.v1.DebugService.ListTargets:input_type -> ahto.debug.v1.ListTargetsRequest
-	9,  // 44: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
-	11, // 45: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
-	14, // 46: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
-	20, // 47: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
-	22, // 48: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
-	24, // 49: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
-	27, // 50: ahto.debug.v1.DebugService.CreateProbe:input_type -> ahto.debug.v1.CreateProbeRequest
-	29, // 51: ahto.debug.v1.DebugService.ApproveProbe:input_type -> ahto.debug.v1.ApproveProbeRequest
-	31, // 52: ahto.debug.v1.DebugService.ListProbes:input_type -> ahto.debug.v1.ListProbesRequest
-	33, // 53: ahto.debug.v1.DebugService.RemoveProbe:input_type -> ahto.debug.v1.RemoveProbeRequest
-	4,  // 54: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
-	10, // 55: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
-	12, // 56: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
-	15, // 57: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
-	21, // 58: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
-	23, // 59: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
-	25, // 60: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
-	28, // 61: ahto.debug.v1.DebugService.CreateProbe:output_type -> ahto.debug.v1.CreateProbeResponse
-	30, // 62: ahto.debug.v1.DebugService.ApproveProbe:output_type -> ahto.debug.v1.ApproveProbeResponse
-	32, // 63: ahto.debug.v1.DebugService.ListProbes:output_type -> ahto.debug.v1.ListProbesResponse
-	34, // 64: ahto.debug.v1.DebugService.RemoveProbe:output_type -> ahto.debug.v1.RemoveProbeResponse
-	54, // [54:65] is the sub-list for method output_type
-	43, // [43:54] is the sub-list for method input_type
+	35, // 44: ahto.debug.v1.DebugService.GetNodeStats:input_type -> ahto.debug.v1.GetNodeStatsRequest
+	9,  // 45: ahto.debug.v1.DebugService.FindTraces:input_type -> ahto.debug.v1.FindTracesRequest
+	11, // 46: ahto.debug.v1.DebugService.GetTrace:input_type -> ahto.debug.v1.GetTraceRequest
+	14, // 47: ahto.debug.v1.DebugService.ListLogs:input_type -> ahto.debug.v1.ListLogsRequest
+	20, // 48: ahto.debug.v1.DebugService.ReportCrash:input_type -> ahto.debug.v1.ReportCrashRequest
+	22, // 49: ahto.debug.v1.DebugService.ListCrashes:input_type -> ahto.debug.v1.ListCrashesRequest
+	24, // 50: ahto.debug.v1.DebugService.GetCrash:input_type -> ahto.debug.v1.GetCrashRequest
+	27, // 51: ahto.debug.v1.DebugService.CreateProbe:input_type -> ahto.debug.v1.CreateProbeRequest
+	29, // 52: ahto.debug.v1.DebugService.ApproveProbe:input_type -> ahto.debug.v1.ApproveProbeRequest
+	31, // 53: ahto.debug.v1.DebugService.ListProbes:input_type -> ahto.debug.v1.ListProbesRequest
+	33, // 54: ahto.debug.v1.DebugService.RemoveProbe:input_type -> ahto.debug.v1.RemoveProbeRequest
+	4,  // 55: ahto.debug.v1.DebugService.ListTargets:output_type -> ahto.debug.v1.ListTargetsResponse
+	36, // 56: ahto.debug.v1.DebugService.GetNodeStats:output_type -> ahto.debug.v1.GetNodeStatsResponse
+	10, // 57: ahto.debug.v1.DebugService.FindTraces:output_type -> ahto.debug.v1.FindTracesResponse
+	12, // 58: ahto.debug.v1.DebugService.GetTrace:output_type -> ahto.debug.v1.GetTraceResponse
+	15, // 59: ahto.debug.v1.DebugService.ListLogs:output_type -> ahto.debug.v1.ListLogsResponse
+	21, // 60: ahto.debug.v1.DebugService.ReportCrash:output_type -> ahto.debug.v1.ReportCrashResponse
+	23, // 61: ahto.debug.v1.DebugService.ListCrashes:output_type -> ahto.debug.v1.ListCrashesResponse
+	25, // 62: ahto.debug.v1.DebugService.GetCrash:output_type -> ahto.debug.v1.GetCrashResponse
+	28, // 63: ahto.debug.v1.DebugService.CreateProbe:output_type -> ahto.debug.v1.CreateProbeResponse
+	30, // 64: ahto.debug.v1.DebugService.ApproveProbe:output_type -> ahto.debug.v1.ApproveProbeResponse
+	32, // 65: ahto.debug.v1.DebugService.ListProbes:output_type -> ahto.debug.v1.ListProbesResponse
+	34, // 66: ahto.debug.v1.DebugService.RemoveProbe:output_type -> ahto.debug.v1.RemoveProbeResponse
+	55, // [55:67] is the sub-list for method output_type
+	43, // [43:55] is the sub-list for method input_type
 	43, // [43:43] is the sub-list for extension type_name
 	43, // [43:43] is the sub-list for extension extendee
 	0,  // [0:43] is the sub-list for field type_name
@@ -3080,7 +3223,7 @@ func file_ahto_debug_v1_debug_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_debug_v1_debug_proto_rawDesc), len(file_ahto_debug_v1_debug_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   35,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

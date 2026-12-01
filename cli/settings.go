@@ -18,6 +18,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
 
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
@@ -28,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
@@ -165,8 +167,20 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// The debugger has no sign-in: a public gateway, or one remote clients reach, leaves
 	// its rpcs out of the catalog (base.Info lists them in denied_rpcs), and the service
 	// refuses them as well in case a policy lets them back in.
+	// GetNodeStats is the exception (atlas/rfc/0037): with sign-in on an admin may still
+	// read it, so there only the other rpcs are denied, by name; without sign-in it is
+	// denied with the rest.
 	if cfg.Public || cfg.Protocol.AllowRemote {
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
+		deny := []string{"debug.*"}
+		if m != nil {
+			deny = deny[:0]
+			for _, d := range debugv1.DebugService_ServiceDesc.Methods {
+				if d.MethodName != "GetNodeStats" {
+					deny = append(deny, "debug."+d.MethodName)
+				}
+			}
+		}
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), deny...)
 	}
 	// The P2PService names this node's peer IDs, addresses and members in each network:
 	// without identity to say who is an admin, only a loopback caller may read it.
@@ -187,6 +201,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			log.Info().Str("action", action).Str("person", person).Str("probe", target).AnErr("error", err).Msg("debugger")
 		})
 	}
+	dbg.SetNodeStats(nodeStats(cmd, cfg, m, net))
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 10)
@@ -703,5 +718,34 @@ func MCPToolsCommand() *ucli.Command {
 			_, err = cmd.Root().Writer.Write(append(out, '\n'))
 			return err
 		},
+	}
+}
+
+// nodeStats is the collector behind DebugService.GetNodeStats (atlas/rfc/0037), signing
+// with the node key of the default network. It is nil, and the call answers UNAVAILABLE,
+// where there is no such key.
+func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nodestats.Collector {
+	// A gateway with no p2p server (serve --stdio, mcp-tools) has no fingerprint to sign
+	// with, so it answers UNAVAILABLE rather than calling a method on a nil server.
+	if m == nil && net == nil {
+		return nil
+	}
+	k, _, err := nodeKey(cfg)
+	if err != nil {
+		return nil
+	}
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return nil
+	}
+	fp := func() (string, error) { return net.Fingerprint(n.ID) }
+	if m != nil {
+		fp = m.svc.Fingerprint
+	}
+	return &nodestats.Collector{
+		Version: cmd.Root().Version, Started: time.Now(),
+		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
+		FilesystemDir: cfg.Lake.Dir,
+		Signer:        k, Fingerprint: fp,
 	}
 }

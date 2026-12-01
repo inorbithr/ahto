@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/sdk/go"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -41,6 +42,8 @@ type Server struct {
 	public, remote atomic.Bool
 	// signIn is RequireSignIn: approving a probe needs a signed-in person.
 	signIn atomic.Bool
+	// stats is SetNodeStats.
+	stats atomic.Pointer[nodestats.Collector]
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off

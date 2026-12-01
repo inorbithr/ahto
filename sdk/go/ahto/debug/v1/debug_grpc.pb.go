@@ -16,7 +16,8 @@
 // There is no sign-in yet, and traces and logs carry anything a service logged, so the
 // service follows the agent service: a public gateway (public: true) and one that takes
 // remote clients (protocol.allow_remote) refuse every call, do not list the tools, and
-// name the rpcs in GetInfo's denied_rpcs. Lists page as ADR 0004 says.
+// name the rpcs in GetInfo's denied_rpcs. GetNodeStats is the exception: it follows the p2p
+// service's rules (admin with sign-in, loopback without). Lists page as ADR 0004 says.
 
 package debugv1
 
@@ -34,6 +35,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	DebugService_ListTargets_FullMethodName  = "/ahto.debug.v1.DebugService/ListTargets"
+	DebugService_GetNodeStats_FullMethodName = "/ahto.debug.v1.DebugService/GetNodeStats"
 	DebugService_FindTraces_FullMethodName   = "/ahto.debug.v1.DebugService/FindTraces"
 	DebugService_GetTrace_FullMethodName     = "/ahto.debug.v1.DebugService/GetTrace"
 	DebugService_ListLogs_FullMethodName     = "/ahto.debug.v1.DebugService/ListLogs"
@@ -57,6 +59,15 @@ type DebugServiceClient interface {
 	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
 	// how many days the store keeps what it got.
 	ListTargets(ctx context.Context, in *ListTargetsRequest, opts ...grpc.CallOption) (*ListTargetsResponse, error)
+	// Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+	// stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+	// made during one wait share it). The body is a JSON string, signed with the node key
+	// (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+	// figure the system cannot measure is left out. Unlike the other calls it follows the
+	// p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+	// sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+	// it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+	GetNodeStats(ctx context.Context, in *GetNodeStatsRequest, opts ...grpc.CallOption) (*GetNodeStatsResponse, error)
 	// Finds traces, newest first, each with its root span, duration, span count and first
 	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
 	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
@@ -119,6 +130,16 @@ func (c *debugServiceClient) ListTargets(ctx context.Context, in *ListTargetsReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListTargetsResponse)
 	err := c.cc.Invoke(ctx, DebugService_ListTargets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) GetNodeStats(ctx context.Context, in *GetNodeStatsRequest, opts ...grpc.CallOption) (*GetNodeStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNodeStatsResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetNodeStats_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +257,15 @@ type DebugServiceServer interface {
 	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
 	// how many days the store keeps what it got.
 	ListTargets(context.Context, *ListTargetsRequest) (*ListTargetsResponse, error)
+	// Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+	// stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+	// made during one wait share it). The body is a JSON string, signed with the node key
+	// (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+	// figure the system cannot measure is left out. Unlike the other calls it follows the
+	// p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+	// sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+	// it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+	GetNodeStats(context.Context, *GetNodeStatsRequest) (*GetNodeStatsResponse, error)
 	// Finds traces, newest first, each with its root span, duration, span count and first
 	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
 	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
@@ -296,6 +326,9 @@ type UnimplementedDebugServiceServer struct{}
 
 func (UnimplementedDebugServiceServer) ListTargets(context.Context, *ListTargetsRequest) (*ListTargetsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTargets not implemented")
+}
+func (UnimplementedDebugServiceServer) GetNodeStats(context.Context, *GetNodeStatsRequest) (*GetNodeStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNodeStats not implemented")
 }
 func (UnimplementedDebugServiceServer) FindTraces(context.Context, *FindTracesRequest) (*FindTracesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindTraces not implemented")
@@ -362,6 +395,24 @@ func _DebugService_ListTargets_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DebugServiceServer).ListTargets(ctx, req.(*ListTargetsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_GetNodeStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNodeStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetNodeStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetNodeStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetNodeStats(ctx, req.(*GetNodeStatsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -556,6 +607,10 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListTargets",
 			Handler:    _DebugService_ListTargets_Handler,
+		},
+		{
+			MethodName: "GetNodeStats",
+			Handler:    _DebugService_GetNodeStats_Handler,
 		},
 		{
 			MethodName: "FindTraces",
