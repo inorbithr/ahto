@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { axisOf, clampFrom, commitsIn, deltaText, liveMonths, periodsOf, slotCount, slotOf, slotStart, yearRows } from "../src/workbench-data.ts";
+import { axisOf, clampFrom, commitsIn, deltaText, liveMonths, periodsOf, slotCount, slotOf, slotStart, wholeMonths, yearRows } from "../src/workbench-data.ts";
 import { add, baseFor, bucketStop, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, startAfter, startAt, stopStarts, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
@@ -348,4 +348,13 @@ test("periodsOf compares whole months only", () => {
   const months = fillMonths([{ start: at("2026-01-01T00:00:00Z"), commits: 3, authors: 1 }, { start: at("2026-03-01T00:00:00Z"), commits: 4, authors: 1 }]);
   assert.equal(commitsIn(months, at("2026-01-01T00:00:00Z"), at("2026-03-01T00:00:00Z")), 3);
   assert.deepEqual([deltaText(12, 10), deltaText(9, 10), deltaText(5, 5), deltaText(3, 0), deltaText(0, 0)], ["↑ 20%", "↓ 10%", "no change", "new", ""]);
+});
+
+test("wholeMonths plots the months before the running one, or marks the running one partial", () => {
+  const m = (y: number, mo: number) => ({ start: Date.UTC(y, mo - 1, 1), commits: 1 });
+  const asOf = Date.UTC(2026, 11, 1, 2);
+  assert.deepEqual(wholeMonths([m(2026, 10), m(2026, 11), m(2026, 12)], asOf), { months: [m(2026, 10), m(2026, 11)], partial: false });
+  assert.deepEqual(wholeMonths([m(2026, 11), m(2026, 12)], asOf), { months: [m(2026, 11), m(2026, 12)], partial: true });
+  assert.deepEqual(wholeMonths([m(2026, 10), m(2026, 11)], asOf), { months: [m(2026, 10), m(2026, 11)], partial: false });
+  assert.deepEqual(wholeMonths([], asOf), { months: [], partial: false });
 });

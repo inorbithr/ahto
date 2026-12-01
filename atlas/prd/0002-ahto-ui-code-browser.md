@@ -4495,3 +4495,17 @@ move into Settings.
     - The Changes panel's description still sums every month, the running one included, so it matches the tiles.
   - **Built.** `plot` in lenses.tsx (the shown months cut at `startOf(asOf, "month")`); a `partial` prop on `Trend` in security-charts.tsx for the dashed tail. Nothing else changed.
   - **Tested.** `pnpm build` (tsc and vite) is clean and `pnpm test` passes 427 of 427. Headless Chrome against the demo API, golang/go overview at 1440: both charts and both sparklines end at November 2026 with no drop; Changes reads 65,344 commits as before.
+- 2026-12-01, chunk 84: the repository sparklines plot whole months too, through one shared helper.
+  - **Asked.** The owner, after chunk 83 shipped: on Repositories (`#/code`) and Home, every repository's line still fell at its right end.
+  - **Found.** Chunk 83 fixed the lens charts only. The rows and cards have their own data paths:
+    - a Repositories row draws the server's `monthlyCommits` (36 months ending with the running month, `firstMonth` says where they start);
+    - a card on Home or Repositories draws `fillMonths(activity, now)`, also ending with the running month.
+    - So on 2026-12-01 each line's last point was a few hours of December.
+  - **Decided.**
+    - One helper, `wholeMonths(months, asOf)` in workbench-data.ts, says which months a per-month line plots: the ones before `asOf`'s month. With fewer than two whole months it keeps the running one and returns `partial`. The lens overview (chunk 83), the rows and the cards all go through it, so the three can no longer disagree.
+    - `Spark` takes `partial` and draws that last step dashed, and a card's right label reads "Dec 2026 so far". A repository started in November 2026 (ahto itself) shows Nov solid to Dec dashed, not a drop.
+    - Bar charts (the path pulse, the time bar) keep the running month: there it is a month you can pick, not the end of a trend.
+  - **Built.** `wholeMonths` in workbench-data.ts; `monthlyLine` and `cardMonths` in lake-data.ts; `Spark`'s `partial`, `RepoRow` and `RepoCard` in lake.tsx; lenses.tsx's `plot` now calls `wholeMonths`.
+  - **Tested.**
+    - `pnpm build` (tsc and vite) is clean and `pnpm test` passes 430 of 430. New tests: `wholeMonths` in test/workbench-data.test.ts; `monthlyLine` (whole months, a trailing December dropped, one whole month kept partial, no `firstMonth`) and `cardMonths` (last 36 whole months; a young repository partial) in test/lake-data.test.ts.
+    - Headless Chrome against the demo API at 1440, 2026-12-01: on `#/code` no row ends in a drop (golang/go, rust-lang/rust, torvalds/linux, nodejs/node, php/php-src end at November); on Home the golang/go and captain-claw cards end at Nov 2026, and the ahto card reads "Nov 2026 ... Dec 2026 so far" with a dashed line.
