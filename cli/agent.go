@@ -359,6 +359,13 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	if protocol.LoopbackAddr(addr) {
+		// A loopback gateway with identity off asks a write for its write token; with
+		// identity on it is ignored and never forwarded.
+		if t, _ := resolveWriteToken(cfg, false); t != "" {
+			ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
+		}
+	}
 	ctx, err = signInLocal(ctx, cfg, conn, addr)
 	if err == nil {
 		err = fn(ctx, newClient(conn))
