@@ -349,3 +349,18 @@ Chunk 1 is done when all of these hold:
     - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes.
     - **Agent session** lists the MCP calls an agent made in one session. The gateway keeps no such list: its MCP middleware in `src/protocol/mcp.go` only calls `refreshSoon`, and nothing under `src/protocol` stores or audits a tool call.
   - **Decided:** neither page is built. A page with no data behind it would show made-up rows. Each page is built when its data exists: record probes for the first, a stored log of each session's MCP calls for the second. Both are gateway work.
+- 2026-12-01: the code browser's Explorer lists the open probes in the repository, as the canvas Probe frame does.
+  - **Asked:** that the Debugger's pages look like the canvas, with real data only.
+  - **Found (the canvas Probe frame against the running UI, 2026-12-01):**
+    - The canvas puts a "Probes in this repository" list under the file tree: per probe, a kind mark (a dot for a snapshot, a diamond for a logpoint), the file and line in monospace, and a line saying the kind and what it caught ("snapshot · 12 of 20 hits", "logpoint · 38 lines"). The code browser showed no probes at all outside the Debugger.
+    - `ListProbes` fills each probe's `code` with the lake repository its build maps to (`src/debug/service_probes.go`); `code.repository` is the same id the code browser's address carries, so the list needs no new call.
+    - The Debugger reads its probes and runs lists again every 5 seconds, from a constant local to `views/debugger.tsx`; the Explorer list needs the same interval.
+  - **Decided:**
+    - Show only open probes (waiting for approval or live) whose line maps to the repository on the page, in the probes page's order. A probe waiting for approval says so instead of a count. Each row links to the probe's page, `#/debugger/probe/<id>`, with the full path and the service in its title.
+    - Hide the list when there are none, on a public gateway, when debugging is off (`debugOff`), and when `ListProbes` is among the denied calls, so the browser never asks for what the server refuses.
+    - Move `LIVE_EVERY` to `debug.ts`, so the Debugger and the Explorer share one refresh interval.
+  - **Built:** `repoProbes` and `LIVE_EVERY` in `debug.ts`, with a test in `test/debug.test.ts`; `RepoProbes` and `RepoProbeList` in `views/workbench.tsx`, under the tree in the Explorer; `views/debugger.tsx` imports `LIVE_EVERY` instead of its own copy.
+  - **Verified (2026-12-01):** vite on the change against a local gateway over a copy of the lake, headless Chrome with `ListProbes` answered by test probes (nothing of it ships): three open probes in `github.com/golang/example` (one waiting, one logpoint, one live snapshot), one ended, and one in another repository.
+    - 1440 px light and dark, overview and file pages, and 1100 px: the list shows the three open probes under the tree, "main.go:61 / snapshot · waiting for approval", "reverse.go:9 / logpoint · 38 lines" and "hello.go:24 / snapshot · 12 of 20 hits", each linking to its probe page. 390 px: the Explorer folds away with the tree, as before.
+    - No list with no probes, on a gateway answering `public`, or with `ListProbes` denied. No console errors, no sideways scroll, and the page text holds no `/home/`, `/Users/`, `/root/` or `file://`.
+    - `npx tsc -b` clean; `node --test test/*.test.ts` 461 pass, 0 fail, 1 skipped; `vite build` output holds no repository link, `0x19` or `pages.dev`, and only the `git@github.com` email.
