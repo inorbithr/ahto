@@ -17,7 +17,8 @@
 #   --from <url|dir>   where the release is, instead of GitHub (AHTO_DOWNLOAD_URL)
 #   --bin-dir <dir>    where ahto goes, default ~/.local/bin (AHTO_BIN_DIR)
 #   --binary <file>    install this file instead of downloading
-#   --claude           register the gateway in Claude Code for every folder, as `mise run mcp:add`
+#   --claude           register the gateway in Claude Code for every folder with its write
+#                      token, as `mise run mcp:add`
 #   --mcp-url <url>    the gateway's MCP address, default http://127.0.0.1:8080/mcp (AHTO_MCP_URL)
 #   --no-doctor        skip `ahto doctor` after the install
 #   --dry-run          print what would happen and change nothing (AHTO_DRY_RUN=1)
@@ -121,7 +122,7 @@ main() {
 		fi
 	fi
 
-	[ "$claude" = 1 ] && setup_claude "$mcp_url"
+	[ "$claude" = 1 ] && setup_claude "$mcp_url" "$ahto"
 
 	say ""
 	if [ "$dry" = 1 ]; then
@@ -290,7 +291,9 @@ path_hint() {
 	esac
 }
 
-# setup_claude <mcp-url> registers the gateway in Claude Code for every folder, once.
+# setup_claude <mcp-url> <ahto> registers the gateway in Claude Code for every folder, once,
+# with the write token a loopback gateway without identity asks of every write. The token
+# goes straight from `ahto write-token` to Claude Code's config and is never printed.
 setup_claude() {
 	if ! command -v claude >/dev/null 2>&1; then
 		note "Claude Code (claude) is not installed; skipped --claude"
@@ -298,14 +301,22 @@ setup_claude() {
 	fi
 	if claude mcp get ahto >/dev/null 2>&1; then
 		ok "Claude Code already has an MCP server named ahto; left it as it is"
+		note "if its writes are refused, run: claude mcp remove --scope user ahto, then this with --claude again"
 		return 0
 	fi
 	if [ "$dry" = 1 ]; then
-		step "would run: claude mcp add --scope user --transport http ahto $1"
+		step "would run: claude mcp add --scope user --transport http --header \"Ahto-Write: \$(ahto write-token)\" ahto $1"
+		return 0
+	fi
+	token="$(AHTO_LOG_LEVEL=error "$2" write-token 2>/dev/null)" || token=""
+	if [ -n "$token" ]; then
+		claude mcp add --scope user --transport http --header "Ahto-Write: $token" ahto "$1" >/dev/null
+		ok "registered ahto in Claude Code with its write token; it answers while 'ahto serve' runs"
 	else
 		claude mcp add --scope user --transport http ahto "$1" >/dev/null
-		ok "registered ahto in Claude Code; it answers while 'ahto serve' runs"
+		note "registered ahto in Claude Code without a write token: ahto write-token printed none, so the gateway's writes may be refused"
 	fi
+	token=""
 }
 
 main "$@"

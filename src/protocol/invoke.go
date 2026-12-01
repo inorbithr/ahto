@@ -56,7 +56,7 @@ func (g *Gateway) allowWrite(c *Caller) error {
 	if subtle.ConstantTimeCompare([]byte(c.WriteToken), []byte(g.writeToken)) == 1 {
 		return nil
 	}
-	return status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway")
+	return status.Error(codes.PermissionDenied, "this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway. `ahto write-token` prints it; register your MCP client with that header, for example claude mcp add --transport http --header \"Ahto-Write: $(ahto write-token)\" ahto <url>")
 }
 
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {

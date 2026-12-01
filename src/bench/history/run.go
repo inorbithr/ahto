@@ -127,11 +127,7 @@ func writeToken(f RunOptions) string {
 	if f.Lake == "" {
 		return ""
 	}
-	b, err := os.ReadFile(lakedir.WriteToken(f.Lake))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
+	return lakedir.ReadWriteToken(f.Lake)
 }
 
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
