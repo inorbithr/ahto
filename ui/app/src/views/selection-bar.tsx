@@ -1,10 +1,11 @@
 // The code view's selection toolbar (study 0025, step 3): select lines (with the mouse, or by their numbers) and
 // a bar under them offers Blame (who wrote these lines), Why (the newest of those commits, its message and its
 // pull request), History (symbol_history of the definition that encloses them), Callers & tests (its name card)
-// and Copy link (the lines' address pinned to the commit). The logic without React is `../selection-bar.ts`.
+// and Copy link (the lines' address pinned to the commit), and on a Go file's single line Add probe (the
+// Debugger's probe form). The logic without React is `../selection-bar.ts`.
 // Names only, never an email.
 // Written for ahto on 2026-11-29.
-import { Check, Link2 } from "lucide-react";
+import { Check, Crosshair, Link2 } from "lucide-react";
 import { useEffect, useMemo, useState, type MouseEvent, type RefObject } from "react";
 import { RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameRange, blameTime } from "../blame.ts";
@@ -92,7 +93,18 @@ const TITLE: Record<Act, string> = { blame: "Blame", why: "Why", history: "Histo
 const BAR_BTN =
   "hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12.5px] font-medium whitespace-nowrap outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
 
-export type SelectionWhere = { repo: string; at: string; commit: string; path: string; blob?: string; lines?: Lines; box: RefObject<HTMLDivElement | null> };
+export type SelectionWhere = {
+  repo: string;
+  at: string;
+  commit: string;
+  path: string;
+  blob?: string;
+  lines?: Lines;
+  box: RefObject<HTMLDivElement | null>;
+  /** Opens the Debugger's probe form on one line; given only where a probe can be asked for (a Go file, a
+   *  gateway that is not public). The bar offers it for a single line. */
+  probe?: (line: number) => void;
+};
 
 /**
  * The toolbar for the code in `box`: shown under the selected lines (the page's selection, else the address's
@@ -222,6 +234,23 @@ export function useSelectionBar(w: SelectionWhere) {
           {copied ? <Check /> : <Link2 />}
           {copied ? "Copied" : "Copy link"}
         </button>
+        {w.probe && lines.from === lines.to ? (
+          <>
+            <span aria-hidden className="bg-border mx-0.5 h-4 w-px" />
+            <button
+              type="button"
+              className={BAR_BTN}
+              title={`Ask for a probe on line ${lines.from} of a running build`}
+              onClick={() => {
+                panel.close();
+                w.probe!(lines.from);
+              }}
+            >
+              <Crosshair />
+              Add probe
+            </button>
+          </>
+        ) : null}
       </div>
       {panel.open && open ? (
         <div role="dialog" aria-label={TITLE[open.act]} className={HOVER_PANEL} style={panel.style}>

@@ -1022,6 +1022,73 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Engine and UI at f460a66: Home tabs, several P2P networks, canvas-like run and probe (2026-12-01)
+
+- **f460a66, deployed at 03:50 UTC.** Same path as d56e0f5: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-88-gf460a66`.
+- **What it covers since d56e0f5.** #196 (several networks per node, a share list per
+  network, RFC 0034), #195 (Home in three tabs with an agent picker), #193 (five more
+  history questions timed for the Wins table), #190 (public-safety hits carry a reason),
+  #199 (the agent run page reads like the canvas Run frame), #200 (adding a probe reads
+  like the canvas Probe frame) and the deploy record #197.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-C6JiiznC.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## UI at f01bf08: a page for a probe's hits, like the canvas Snapshot frame (2026-12-01)
+
+- **f01bf08, deployed at 04:07 UTC.** Same path as f460a66: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-91-gf01bf08`.
+- **What it covers since f460a66.** #204 (the Debugger Snapshot page,
+  `#/debugger/probe/<id>?hit=n`), and the documents #201 (study 0031) and #202 (the
+  f460a66 deploy record).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-bP6t4QjL.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## Gateway at c95cced: number and boolean values in map schemas (2026-12-01)
+
+- **c95cced, deployed at 07:42 UTC.** Same path as f01bf08: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-94-gc95cced`.
+- **What it covers since f01bf08.** #208 (tool schemas publish number and boolean values of
+  a `map<string,string>` field), and the documents #205 (the f01bf08 deploy record) and
+  #206 (PRD 0005's live check of f01bf08).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-LosP77d6.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## UI at 8267286: the Explorer lists a repository's open probes (2026-12-01)
+
+- **8267286, deployed at 07:52 UTC.** Same path as c95cced: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-96-g8267286`.
+- **What it covers since c95cced.** #210 (the code browser's Explorer lists the repository's
+  open probes, as the canvas Probe frame does) and #209 (the c95cced deploy record). The
+  demo runs in public mode, where the probe list stays hidden.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-CbA4NLol.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## UI at a6c3101: the Explorer's probe list matches the repository by name (2026-12-01)
+
+- **a6c3101, deployed at 08:10 UTC.** Same path as 8267286: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-98-ga6c3101`.
+- **What it covers since 8267286.** #212 (the Explorer's probe list matches the repository
+  by name as well as by id, so it fills on pages opened from the repository list) and #211
+  (the 8267286 deploy record). The demo runs in public mode, where the list stays hidden.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-D9qjVFJx.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

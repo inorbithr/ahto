@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/inorbithr/ahto/sdk/go"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
@@ -282,5 +284,43 @@ func TestMapStrings(t *testing.T) {
 	}
 	if _, err := FromJSON(md, []byte(`{"name":5}`)); err == nil {
 		t.Error(`{"name":5}: want an error`)
+	}
+}
+
+// The schema of a map<string, string> says what mapStrings reads: a string, a number or a
+// boolean as a value. A map of another value kind keeps the schema of its value.
+func TestSchemaMapScalars(t *testing.T) {
+	args := Schema((&functionv1.CallRequest{}).ProtoReflect().Descriptor())["properties"].(map[string]any)["args"].(map[string]any)
+	if want := []any{"string", "number", "boolean"}; args["type"] != "object" ||
+		!reflect.DeepEqual(args["additionalProperties"], map[string]any{"type": want}) {
+		t.Errorf("args schema: %v", args)
+	}
+
+	str, i32, opt := descriptorpb.FieldDescriptorProto_TYPE_STRING, descriptorpb.FieldDescriptorProto_TYPE_INT32, descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+	rep, msg := descriptorpb.FieldDescriptorProto_LABEL_REPEATED, descriptorpb.FieldDescriptorProto_TYPE_MESSAGE
+	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name: proto.String("maps.proto"), Package: proto.String("maps"), Syntax: proto.String("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{{
+			Name: proto.String("M"),
+			Field: []*descriptorpb.FieldDescriptorProto{{
+				Name: proto.String("counts"), Number: proto.Int32(1), Label: &rep, Type: &msg,
+				TypeName: proto.String(".maps.M.CountsEntry"), JsonName: proto.String("counts"),
+			}},
+			NestedType: []*descriptorpb.DescriptorProto{{
+				Name:    proto.String("CountsEntry"),
+				Options: &descriptorpb.MessageOptions{MapEntry: proto.Bool(true)},
+				Field: []*descriptorpb.FieldDescriptorProto{
+					{Name: proto.String("key"), Number: proto.Int32(1), Label: &opt, Type: &str},
+					{Name: proto.String("value"), Number: proto.Int32(2), Label: &opt, Type: &i32},
+				},
+			}},
+		}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := Schema(file.Messages().Get(0))["properties"].(map[string]any)["counts"].(map[string]any)
+	if !reflect.DeepEqual(counts["additionalProperties"], map[string]any{"type": "integer"}) {
+		t.Errorf("map<string, int32> schema: %v", counts)
 	}
 }

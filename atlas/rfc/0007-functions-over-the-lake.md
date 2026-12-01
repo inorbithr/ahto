@@ -1065,9 +1065,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
   `src/protocol/mcpsize.go` (#167, G10) reads the MCP size arguments `max_bytes` and `skip`
   as numbers or strings; it is a separate check on two tool arguments, not a second
   transcoder, so it stays.
-- **Schema.** The tool schema still says a map's values are strings
-  (`additionalProperties: {"type":"string"}`), because the same schema code also describes
-  answers, where they are strings. Callers that send a number are now read, not refused.
+- **Schema.** See the schema note below: the tool schema now says what the walk reads.
 - **Instructions.** The MCP server instructions in `src/protocol/mcpsize.go` gain one
   sentence: "For agent runs, call run_summary for one line per run and run_changes for what
   one run changed, rather than SQL over run_events." The two built-ins are from RFC 0033.
@@ -1086,3 +1084,19 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     files) and `{"limit":2}` 2 rows; `run_summary` with `{"limit":5}` succeeded with 0 rows (no
     runs yet). REST `hot_files` with `{"limit":2}` returned 2 rows, and an object value was a
     400 naming the key. `initialize` returned the new instructions sentence.
+
+### Note (2026-12-01): the schema says what `mapStrings` reads
+
+After #176 and #177 the transcoder accepted a JSON number or boolean as a value of any
+`map<string, string>` field, but the published tool schema still said
+`additionalProperties: {"type":"string"}`. A client that checks arguments against the schema
+refused `function_call` with `{"name":"run_summary","args":{"limit":5}}` before it reached the
+server. `field` in `src/protocol/transcode/schema.go` now publishes
+`additionalProperties: {"type":["string","number","boolean"]}` for a map whose value kind is
+string; objects, arrays and null stay refused, as in `mapStrings`. Maps of another value kind
+keep the schema of their value (no such map exists in the protos today; a test builds one).
+This replaces the earlier "Schema" bullet above. The same function also describes answers,
+where it now allows a little more than the server sends; that is harmless for a check. The
+brief tool list (`mcpbrief.go`) keeps only each property's top-level type, so a map stays
+`"object"` there and the list size is unchanged; no byte budget test covers the full list.
+Test: `TestSchemaMapScalars`.

@@ -134,6 +134,8 @@ import {
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
 import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
+import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
+import { useNotifications } from "../notifications.tsx";
 import { LineBlame } from "./selection-bar.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
@@ -260,28 +262,30 @@ function lensHref(
 type Side = "left" | "right";
 const Slots = createContext<{
   el: Record<Side, HTMLElement | null>;
-  claim: (side: Side, by: number) => void;
+  claim: (side: Side, by: number, open?: boolean) => void;
 } | null>(null);
 
 /** Puts a lens's own panel where the folder tree (left) or the inspector (right) is, as the design does:
  *  City's Layers and Building, Overview's Repositories and Lately. The default panel comes back when the
  *  lens goes. */
-function SidePanel({ side, children }: { side: Side; children: ReactNode }) {
+function SidePanel({ side, open, children }: { side: Side; open?: boolean; children: ReactNode }) {
   const slots = useContext(Slots);
   const claim = slots?.claim;
   useEffect(() => {
     if (!claim) return;
-    claim(side, 1);
-    return () => claim(side, -1);
-  }, [claim, side]);
+    claim(side, 1, open);
+    return () => claim(side, -1, open);
+  }, [claim, side, open]);
   const el = slots?.el[side];
   return el ? createPortal(children, el) : null;
 }
 export const LeftPanel = ({ children }: { children: ReactNode }) => (
   <SidePanel side="left">{children}</SidePanel>
 );
-export const RightPanel = ({ children }: { children: ReactNode }) => (
-  <SidePanel side="right">{children}</SidePanel>
+/** `open`: shown even when the person closed the inspector, without its Inspector head (the panel brings
+ *  its own head and X), as a form the person just asked for (Add probe) must be seen. */
+export const RightPanel = ({ open, children }: { open?: boolean; children: ReactNode }) => (
+  <SidePanel side="right" open={open}>{children}</SidePanel>
 );
 
 /** The workbench at a repository, the whole window as on the design (artifact project/*.dc.html): the top
@@ -381,7 +385,10 @@ function Workbench({
           </div>
           <div className="min-h-0 flex-1 overflow-auto pb-2">
             {commit ? (
-              <TreePanel here={here} route={route} lens={lens} />
+              <>
+                <TreePanel here={here} route={route} lens={lens} />
+                <RepoProbes repo={[repo, info?.id]} />
+              </>
             ) : head.error ? (
               <Note>{head.error}</Note>
             ) : null}
@@ -588,15 +595,16 @@ export function Shell({
 }) {
   const [leftEl, setLeft] = useState<HTMLElement | null>(null);
   const [rightEl, setRight] = useState<HTMLElement | null>(null);
-  const [claims, setClaims] = useState({ left: 0, right: 0 });
+  const [claims, setClaims] = useState({ left: 0, right: 0, opened: 0 });
   const claim = useCallback(
-    (side: Side, by: number) => setClaims((c) => ({ ...c, [side]: c[side] + by })),
+    (side: Side, by: number, open?: boolean) =>
+      setClaims((c) => ({ ...c, [side]: c[side] + by, opened: c.opened + (open && side === "right" ? by : 0) })),
     [],
   );
   const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
   const hasLeft = !!left || claims.left > 0;
   const showLeft = (explorer?.open ?? true) && hasLeft;
-  const showRight = inspector ? inspector.open : claims.right > 0;
+  const showRight = claims.opened > 0 || (inspector ? inspector.open : claims.right > 0);
   const tip = useRailTip();
   // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
   const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
@@ -665,7 +673,7 @@ export function Shell({
             aria-label="Inspector"
             className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", showRight && "xl:flex")}
           >
-            {inspector ? (
+            {inspector && !claims.opened ? (
               <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
                 <span className={EYEBROW}>Inspector</span>
                 <button
@@ -949,6 +957,45 @@ function TreePanel({
         canvas={lens === "canvas"}
       />
     </>
+  );
+}
+
+/** "Probes in this repository", under the tree, as the canvas Probe frame has it: the open probes whose line is in
+ *  this repository, each linking to its page. Shown only where the Debugger is (not on a public or remote gateway,
+ *  nor when the caller may not list probes), and only when there is one. */
+function RepoProbes({ repo }: { repo: readonly (string | undefined)[] }) {
+  const info = useNotifications().gateway.data?.info;
+  if (!info || debugOff(info) || info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListProbes")) return null;
+  return <RepoProbeList repo={repo} />;
+}
+
+function RepoProbeList({ repo }: { repo: readonly (string | undefined)[] }) {
+  const list = useLoad((s) => listProbes({ page_size: 500 }, s), "repo-probes", LIVE_EVERY);
+  const rows = list.data ? repoProbes(list.data.probes, repo) : [];
+  if (!rows.length) return null;
+  return (
+    <section aria-label="Probes in this repository" className="border-border mt-3 border-t pt-3 pb-1">
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-3.5">
+        <span className={EYEBROW}>Probes in this repository</span>
+        <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{rows.length}</span>
+      </div>
+      {rows.map((r) => (
+        <a key={r.id} href={r.href} title={r.title} className="hover:bg-accent/60 flex items-center gap-2.5 px-3.5 py-1.5">
+          <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
+            <span
+              className={cn(
+                "block bg-[var(--brand-amber)]",
+                r.kind === "logpoint" ? "size-[7px] rotate-45 rounded-[2px]" : "size-[9px] rounded-full",
+              )}
+            />
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate font-mono text-[12.5px]">{r.where}</span>
+            <span className="text-muted-foreground truncate text-[11px]">{r.meta}</span>
+          </span>
+        </a>
+      ))}
+    </section>
   );
 }
 

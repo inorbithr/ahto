@@ -206,6 +206,12 @@ export type ProbeFilter = { service?: string; state?: string; page_size?: number
 export const PROBE_STATES = ["pending", "live", "done", "expired", "removed"] as const;
 /** The gateway's limits (src/debug/probes.go), shown before a person asks. */
 export const PROBE_LIMITS = { perBuild: 2, hits: 5, minutes: 30, message: 256 } as const;
+/** What the Go probe SDK copies of one hit (sdk/go/probe/capture.go: MaxDepth, MaxBytes, MaxString). */
+export const PROBE_CAPTURE = { depth: 3, bytes: 16 << 10, string: 256 } as const;
+/** The parts of a name that make a value "[redacted]" in the Go probe SDK (capture.go `secrets`, matched
+ *  without case). A service names more with `Config.Redact`. */
+export const PROBE_SECRETS = ["password", "passwd", "pwd", "secret", "token", "apikey", "api_key", "authorization",
+  "bearer", "cookie", "session", "private", "credential"] as const;
 
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
@@ -271,6 +277,79 @@ export function probeOrder(ps: Probe[]): Probe[] {
 /** The captured values of a probe hit: its `var.` attributes as [name, value], in the order sent. */
 export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
   r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);
+
+/** Probes and runs change by the second while open: their lists read again this often. */
+export const LIVE_EVERY = 5_000;
+
+/** The address of one probe's page, on one of its hits (1 is the first hit). */
+export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${encodeURIComponent(id)}${hit ? `?hit=${hit}` : ""}`;
+
+/** One row of "Probes in this repository" under the code page's tree: where the probe is and what it has caught. */
+export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: string; meta: string; href: string; title: string };
+
+/** The open probes (pending or live) whose line maps to the page's repository, in list order, as rows. `repo` is
+ *  every key the page's repository goes by: a probe carries the lake's repository id, while the code browser's
+ *  address usually holds its name (the Debugger's links hold the id). A probe whose build maps to no repository is
+ *  left out: nothing says which repository it is in. */
+export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): RepoProbe[] {
+  const keys = new Set(repo.filter((k): k is string => !!k));
+  return probeOrder(ps.filter((p) => probeOpen(p) && !!p.code?.repository && keys.has(p.code.repository))).map((p) => {
+    const kind = p.kind === "logpoint" ? "logpoint" : "snapshot";
+    const path = p.code?.path || p.file;
+    const line = p.code?.line || p.line;
+    const n = p.hits || 0;
+    const caught =
+      p.state === "pending"
+        ? "waiting for approval"
+        : kind === "logpoint"
+          ? `${n} ${n === 1 ? "line" : "lines"}`
+          : p.max_hits > 0
+            ? `${n} of ${p.max_hits} hits`
+            : `${n} ${n === 1 ? "hit" : "hits"}`;
+    return { id: p.id, kind, where: `${path.split("/").at(-1)}:${line}`, meta: `${kind} · ${caught}`, href: probePageAt(p.id), title: `${path}:${line} in ${p.service}` };
+  });
+}
+
+/** What the Go probe SDK writes in place of a value (capture.go `redacted` and `cutMark`). */
+export const PROBE_MASKED = "[redacted]";
+export const PROBE_CUT = "[cut]";
+
+/** A captured value as a tree: the gateway writes a list or a map as JSON (src/debug/otlp.go `jsonValue`) and
+ *  a scalar as text, so a value that parses as a JSON array or object is a tree and anything else is a leaf. */
+export function valueTree(v: string): unknown {
+  const t = v.trimStart();
+  if (t[0] !== "[" && t[0] !== "{") return v;
+  if (t === PROBE_MASKED || t === PROBE_CUT) return v;
+  try {
+    return JSON.parse(t);
+  } catch {
+    return v;
+  }
+}
+
+/** How many of a hit's values, at any depth, the SDK masked as secret or cut for the byte budget. */
+export function hitMarks(vars: [string, string][]): { masked: number; cut: number } {
+  const n = { masked: 0, cut: 0 };
+  const walk = (x: unknown) => {
+    if (x === PROBE_MASKED) n.masked++;
+    else if (x === PROBE_CUT) n.cut++;
+    else if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === "object") Object.values(x).forEach(walk);
+  };
+  for (const [, v] of vars) walk(valueTree(v));
+  return n;
+}
+
+/** A value on one line, as the snapshot page writes it beside the code: a list or a map by its size. */
+export function valueShort(v: string, max = 48): string {
+  const x = valueTree(v);
+  if (Array.isArray(x)) return `[${x.length} ${x.length === 1 ? "item" : "items"}]`;
+  if (x && typeof x === "object") {
+    const k = Object.keys(x).length;
+    return `{${k} ${k === 1 ? "field" : "fields"}}`;
+  }
+  return v.length > max ? `${v.slice(0, max - 1)}…` : v;
+}
 
 /** Why a new probe cannot be asked for yet, or "" when it can: a logpoint needs a message, and a message has a
  *  byte limit. */
