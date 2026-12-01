@@ -120,7 +120,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&arms, "arms", strings.Join(Arms, ","), "the arms")
 	fs.IntVar(&o.Seeds, "seeds", 5, "runs per task and arm")
 	fs.StringVar(&only, "only", "", "task ids or families to run")
-	fs.StringVar(&o.Model, "model", "sonnet", "the claude model")
+	fs.StringVar(&o.Model, "model", agent.ClaudeSonnet, "the claude model, a full id")
 	fs.IntVar(&o.MaxTurns, "max-turns", 25, "tool rounds per run")
 	fs.DurationVar(&o.Timeout, "timeout", 10*time.Minute, "per run")
 	fs.StringVar(&o.Work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")

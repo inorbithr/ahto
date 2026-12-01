@@ -157,14 +157,16 @@ class Patch(_message.Message):
     def __init__(self, files: _Optional[_Iterable[str]] = ..., commands: _Optional[_Iterable[str]] = ..., hosts: _Optional[_Iterable[str]] = ..., base_commit: _Optional[str] = ..., diff_sha256: _Optional[str] = ..., diff: _Optional[bytes] = ..., truncated: _Optional[bool] = ..., refused_hosts: _Optional[_Iterable[str]] = ..., lists_cut: _Optional[bool] = ...) -> None: ...
 
 class DispatchRequest(_message.Message):
-    __slots__ = ("run", "lease_until", "caller_run_id")
+    __slots__ = ("run", "lease_until", "caller_run_id", "job")
     RUN_FIELD_NUMBER: _ClassVar[int]
     LEASE_UNTIL_FIELD_NUMBER: _ClassVar[int]
     CALLER_RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    JOB_FIELD_NUMBER: _ClassVar[int]
     run: RunRequest
     lease_until: _timestamp_pb2.Timestamp
     caller_run_id: str
-    def __init__(self, run: _Optional[_Union[RunRequest, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., caller_run_id: _Optional[str] = ...) -> None: ...
+    job: str
+    def __init__(self, run: _Optional[_Union[RunRequest, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., caller_run_id: _Optional[str] = ..., job: _Optional[str] = ...) -> None: ...
 
 class DispatchResponse(_message.Message):
     __slots__ = ("accepted", "run_id", "peer", "event")
@@ -207,7 +209,7 @@ class Usage(_message.Message):
     def __init__(self, input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cached_tokens: _Optional[int] = ..., cost_usd: _Optional[float] = ..., turns: _Optional[int] = ...) -> None: ...
 
 class Run(_message.Message):
-    __slots__ = ("id", "agent", "peer", "state", "created_at", "queued_at", "assigned_at", "started_at", "ended_at", "lease_until", "exit_code", "error", "seq", "task_id", "base_commit")
+    __slots__ = ("id", "agent", "peer", "state", "created_at", "queued_at", "assigned_at", "started_at", "ended_at", "lease_until", "exit_code", "error", "seq", "task_id", "base_commit", "model", "input_tokens", "output_tokens", "cached_tokens", "cost_usd", "turns")
     ID_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
     PEER_FIELD_NUMBER: _ClassVar[int]
@@ -223,6 +225,12 @@ class Run(_message.Message):
     SEQ_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     BASE_COMMIT_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
+    INPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    CACHED_TOKENS_FIELD_NUMBER: _ClassVar[int]
+    COST_USD_FIELD_NUMBER: _ClassVar[int]
+    TURNS_FIELD_NUMBER: _ClassVar[int]
     id: str
     agent: str
     peer: str
@@ -238,7 +246,13 @@ class Run(_message.Message):
     seq: int
     task_id: str
     base_commit: str
-    def __init__(self, id: _Optional[str] = ..., agent: _Optional[str] = ..., peer: _Optional[str] = ..., state: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., queued_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assigned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., error: _Optional[str] = ..., seq: _Optional[int] = ..., task_id: _Optional[str] = ..., base_commit: _Optional[str] = ...) -> None: ...
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cost_usd: float
+    turns: int
+    def __init__(self, id: _Optional[str] = ..., agent: _Optional[str] = ..., peer: _Optional[str] = ..., state: _Optional[str] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., queued_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., assigned_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., exit_code: _Optional[int] = ..., error: _Optional[str] = ..., seq: _Optional[int] = ..., task_id: _Optional[str] = ..., base_commit: _Optional[str] = ..., model: _Optional[str] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cached_tokens: _Optional[int] = ..., cost_usd: _Optional[float] = ..., turns: _Optional[int] = ...) -> None: ...
 
 class RunEvent(_message.Message):
     __slots__ = ("run_id", "seq", "time", "kind", "to", "peer", "text")

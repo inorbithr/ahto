@@ -146,7 +146,7 @@ agents:
 				}
 				kinds = append(kinds, k)
 			}
-			if got, want := strings.Join(kinds, ","), "state:queued,state:assigned,state:running,prompt,usage,answer,state:finished"; got != want {
+			if got, want := strings.Join(kinds, ","), "state:queued,state:assigned,state:running,prompt,answer,state:finished"; got != want {
 				t.Errorf("events\n got %s\nwant %s", got, want)
 			}
 

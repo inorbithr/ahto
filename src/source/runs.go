@@ -149,7 +149,7 @@ func (s *Server) runTools() []function.Builtin {
 		s.runBuiltin(function.Builtin{
 			Name: "run_summary", Title: "Agent runs", Category: function.CategoryObservability,
 			Description: "One row per agent run, newest first: its state, peer, provider, agent, repository, base commit, diff hash, times (Unix seconds), " +
-				"the error of a run that failed, and how many files it changed, commands it ran and hosts it reached. Call run_changes with a run_id for the lists. " +
+				"the error of a run that failed, the model it used with its tokens, cost in US dollars and turns, and how many files it changed, commands it ran and hosts it reached. Call run_changes with a run_id for the lists. " +
 				"For a network admin of ahto serve only; it reads no repository.",
 			Tags: []string{"agent", "run", "status", "history"},
 			Params: []function.Param{
@@ -162,7 +162,10 @@ func (s *Server) runTools() []function.Builtin {
 				{Name: "created_at", Type: function.Int, Description: "Unix seconds"}, {Name: "started_at", Type: function.Int, Description: "Unix seconds"},
 				{Name: "ended_at", Type: function.Int, Description: "Unix seconds"}, {Name: "error", Type: function.Text},
 				{Name: "files", Type: function.Int, Description: "files changed"}, {Name: "commands", Type: function.Int, Description: "commands run"},
-				{Name: "hosts", Type: function.Int, Description: "hosts reached"}},
+				{Name: "hosts", Type: function.Int, Description: "hosts reached"},
+				{Name: "model", Type: function.Text}, {Name: "input_tokens", Type: function.Int}, {Name: "output_tokens", Type: function.Int},
+				{Name: "cached_tokens", Type: function.Int}, {Name: "cost_usd", Type: function.Float, Description: "US dollars, 0 when the agent reported none"},
+				{Name: "turns", Type: function.Int}},
 		}, runSummary),
 	}
 }
@@ -237,7 +240,8 @@ func runSummary(call function.BuiltinCall) (string, []any, error) {
 	}
 	return `SELECT c.run_id, c.state, ` + query.HideEmailsSQL("c.peer") + ` AS peer, c.provider, c.agent, ` + query.HideEmailsSQL("c.repo") + ` AS repo, c.base_commit, c.diff_sha256,
   ` + epochSQL("c.created_at") + ` AS created_at, ` + epochSQL("c.started_at") + ` AS started_at, ` + epochSQL("c.ended_at") + ` AS ended_at,
-  ` + query.HideEmailsSQL("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts
+  ` + query.HideEmailsSQL("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts,
+  c.model, c.input_tokens, c.output_tokens, c.cached_tokens, c.cost_usd, c.turns::BIGINT AS turns
 FROM run_changes c JOIN runs r ON r.id = c.run_id ` + cond + `
 ORDER BY c.created_at DESC, c.run_id LIMIT ` + limit(call), args, nil
 }

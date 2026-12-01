@@ -219,6 +219,11 @@ pub struct DispatchRequest {
     /// The run's id in the caller's run table, for the peer's log.
     #[prost(string, tag="3")]
     pub caller_run_id: ::prost::alloc::string::String,
+    /// The kind of job: ask or run; empty is run. With no model in the run, the peer uses
+    /// its default model for the kind. The peer refuses a model outside its own list of
+    /// allowed models for the agent (PERMISSION_DENIED).
+    #[prost(string, tag="4")]
+    pub job: ::prost::alloc::string::String,
 }
 /// DispatchResponse is one message of the Dispatch stream. A message with no field set is
 /// a heartbeat.
@@ -275,7 +280,7 @@ pub struct Usage {
     pub turns: i32,
 }
 /// Run is one row of the run table: one agent run, from queued to its end.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Run {
     /// The run's id, a ULID: runs sort by it in the order they were made.
     #[prost(string, tag="1")]
@@ -325,6 +330,24 @@ pub struct Run {
     /// The commit it started from; empty when it did not start from one.
     #[prost(string, tag="15")]
     pub base_commit: ::prost::alloc::string::String,
+    /// The model the run used: one of the agent's allowed models. Empty for a run made
+    /// before the table kept it.
+    #[prost(string, tag="16")]
+    pub model: ::prost::alloc::string::String,
+    /// What the run used, set when it ends; 0 before, and for a run that reported none.
+    #[prost(int64, tag="17")]
+    pub input_tokens: i64,
+    #[prost(int64, tag="18")]
+    pub output_tokens: i64,
+    /// Input tokens the model served from its cache.
+    #[prost(int64, tag="19")]
+    pub cached_tokens: i64,
+    /// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
+    #[prost(double, tag="20")]
+    pub cost_usd: f64,
+    /// How many rounds the agent took.
+    #[prost(int32, tag="21")]
+    pub turns: i32,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -389,7 +412,7 @@ pub struct GetRunRequest {
     pub id: ::prost::alloc::string::String,
 }
 /// GetRunResponse is the output of GetRun.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetRunResponse {
     /// The run.
     #[prost(message, optional, tag="1")]

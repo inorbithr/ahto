@@ -108,7 +108,7 @@ type task interface {
 // start checks the request, makes the run's row and starts the agent, here or, with on
 // set, on that peer. The channel ends after the row does; the string is the run's id, ""
 // when the server keeps no table.
-func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, error) {
+func (s *Server) start(ctx context.Context, req task, job string) (<-chan Event, string, error) {
 	if err := s.Refuse(ctx); err != nil {
 		return nil, "", err
 	}
@@ -121,7 +121,7 @@ func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, err
 		return nil, "", status.Error(codes.InvalidArgument, "give a prompt")
 	}
 	if req.GetOn() != "" {
-		return s.dispatchTo(ctx, req)
+		return s.dispatchTo(ctx, req, job)
 	}
 	if req.GetProvider() != "" || req.GetRepoUrl() != "" || req.GetCommit() != "" || len(req.GetEgressHosts()) > 0 {
 		return nil, "", status.Error(codes.InvalidArgument, "provider, repo_url, commit and egress_hosts are for a run on another peer: set on")
@@ -136,13 +136,18 @@ func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, err
 	if err != nil {
 		return nil, "", status.Errorf(codes.NotFound, "no agent %q", req.GetName())
 	}
-	name := a.Info().Name
-	rec, err := s.begin(ctx, runs.New{Agent: name}, s.peer(), req.GetModel())
+	info := a.Info()
+	name := info.Name
+	model, ok := info.ResolveModel(job, req.GetModel())
+	if !ok {
+		return nil, "", status.Errorf(codes.InvalidArgument, "model %s is not one of agent %s's models %v", req.GetModel(), name, info.allowed())
+	}
+	rec, err := s.begin(ctx, runs.New{Agent: name}, s.peer(), model)
 	if err != nil {
 		return nil, "", err
 	}
 	t := Task{
-		Prompt: req.GetPrompt(), Model: req.GetModel(), System: req.GetSystem(),
+		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(),
 		Dir: req.GetDir(), MaxTurns: int(req.GetMaxTurns()),
 	}
 	ch, err := a.Run(ctx, t)
@@ -164,7 +169,7 @@ func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, err
 func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	ch, id, err := s.start(ctx, req)
+	ch, id, err := s.start(ctx, req, JobRun)
 	if err != nil {
 		return err
 	}
@@ -180,7 +185,7 @@ func (s *Server) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[
 }
 
 func (s *Server) Ask(ctx context.Context, req *agentv1.AskRequest) (*agentv1.AskResponse, error) {
-	ch, id, err := s.start(ctx, req)
+	ch, id, err := s.start(ctx, req, JobAsk)
 	if err != nil {
 		return nil, err
 	}

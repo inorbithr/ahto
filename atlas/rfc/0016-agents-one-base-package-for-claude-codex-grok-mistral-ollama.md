@@ -129,7 +129,7 @@ Grep), or `acceptEdits` for workspace_write. For Codex it is `-s read-only` or
 agents:
   enabled: false          # the master switch; off by default
   default: claude         # the agent a run without a name uses
-  claude:  {enabled: true, auth: subscription, model: "", sandbox: read_only, timeout: 10m}
+  claude:  {enabled: true, auth: subscription, model: claude-sonnet-5-5, ask_model: claude-haiku-5-5, models: [claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5], sandbox: read_only, timeout: 10m}
   codex:   {enabled: true, auth: subscription, model: "", sandbox: read_only, timeout: 10m}
   grok:    {enabled: false, auth: api_key, model: grok-4, api_key: ""}
   mistral: {enabled: false, auth: api_key, model: devstral-medium-latest, api_key: ""}
@@ -312,6 +312,48 @@ page. Grok, Mistral and Ollama stay as they are.
   screenshots at 1280 and 390 pixels, light and dark, of each tab. A save of a custom agent
   and an MCP server with a header showed the fingerprint and the restart note.
 
+## Pinned models per job kind (2026-12-01)
+
+**Problem.** `agents.claude.model` was empty, so the claude program chose its own model and
+could drift. A caller's `--model` was a free string that a peer used unchecked, so any caller
+could ask a peer for the dearest model. The run row had no model, and tokens and cost lived
+only as text in an event, so cost per run could not be queried.
+
+**Rule.** The cheapest model that does the job well, always a full id, never a floating alias:
+`claude-haiku-5-5` for `ask` (read-only questions), `claude-sonnet-5-5` for `run` (edits code,
+local or dispatched), `claude-opus-5-5` only when asked for. Evidence for the cheaper model:
+study 0009 and RFC 0031 scored haiku the same as sonnet (8 of 8, about $0.05 a run) on the
+tasks measured.
+
+**Config shape.** `models` (the allowed ids) and `ask_model` sit next to `model` (the default,
+used for `run`). Smallest shape that fits `Config`: two keys, no map. The allowed list is
+`models`, or `[model]` when it is empty, so the other agents keep their defaults with a
+one-entry list. Validation refuses a default or `ask_model` outside the list, a blank or
+repeated entry, and a claude with no model. `ask_model` applies at once when saved.
+
+**Checks.** One path: the service's `start`, shared by the CLI, REST, gRPC and MCP `agent_run`
+and `agent_ask`. A model outside the list is `InvalidArgument` before any row. An empty
+model resolves to the default for the kind. The `claude` program always gets `--model`; an
+empty resolved model is an error. Dispatch is in RFC 0030. Codex is the exception: it has no
+pinned model, the CLI picks its own, and `-m` is passed only when one is set.
+
+**Recorded.** The runs table has `model`, `input_tokens`, `output_tokens`, `cached_tokens`,
+`cost_usd` and `turns` (migration 00007), set when the run ends; the Run message has the same
+fields (16 to 21). The `runs` and `run_changes` views and the `run_summary` function expose
+them, so `SELECT model, sum(cost_usd) FROM runs GROUP BY model` works with no lake. The
+free-text usage event and the model in the started text are gone; the live stream still
+carries usage for the CLI.
+
+**Proof.** Tests: an unlisted model is `InvalidArgument`; an empty model resolves to haiku
+for ask and sonnet for run and the claude argv carries `--model`; a finished run's model,
+tokens and cost read back over SQL.
+
+**Limits.** `run_summary` is a function, not a view; the SQL form queries `runs`. The
+caller's own row of a dispatched run keeps the requested model (empty when the peer's default
+was used); the peer's row has the resolved one. Whether the pinned claude CLI (2.1.332)
+accepts these full ids was not run: it ships its binary in a platform package, and no live
+run was made, so it is unverified.
+
 ## Status log
 
 - 2026-11-27: opened, design shown to the owner as a page, then built.
@@ -329,3 +371,4 @@ page. Grok, Mistral and Ollama stay as they are.
 - 2026-12-01: connections: custom API agents, a protocol per API agent, DeepSeek, `base_url`
   for the CLIs, MCP headers and `enabled`, and the Agents and connections settings page
   (above, and ADR 0022).
+- 2026-12-01: pinned models per job kind, checked on dispatch and recorded per run (above).

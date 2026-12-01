@@ -254,6 +254,10 @@ message DispatchRequest {
   google.protobuf.Timestamp lease_until = 2;
   // The run's id in the caller's run table, for the peer's log.
   string caller_run_id = 3;
+  // The kind of job: ask or run; empty is run. With no model in the run, the peer uses
+  // its default model for the kind. The peer refuses a model outside its own list of
+  // allowed models for the agent (PERMISSION_DENIED).
+  string job = 4;
 }
 
 // DispatchResponse is one message of the Dispatch stream. A message with no field set is
@@ -331,6 +335,18 @@ message Run {
   string task_id = 14;
   // The commit it started from; empty when it did not start from one.
   string base_commit = 15;
+  // The model the run used: one of the agent's allowed models. Empty for a run made
+  // before the table kept it.
+  string model = 16;
+  // What the run used, set when it ends; 0 before, and for a run that reported none.
+  int64 input_tokens = 17;
+  int64 output_tokens = 18;
+  // Input tokens the model served from its cache.
+  int64 cached_tokens = 19;
+  // What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
+  double cost_usd = 20;
+  // How many rounds the agent took.
+  int32 turns = 21;
 }
 
 // RunEvent is one entry of a run's log.

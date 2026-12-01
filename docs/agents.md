@@ -31,8 +31,18 @@ others are off until you set them.
 | `deepseek` | on, ready once a key is set | the DeepSeek API through its Anthropic-compatible endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-flash`), run by the `claude` program; needs `api_key` or `AHTO_AGENTS_DEEPSEEK_API_KEY` |
 
 Every agent takes the same keys, and a key that does nothing for an agent is refused at start:
-`enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `binary`, `base_url`,
-`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset). `sandbox` is
+`enabled`, `auth` (`subscription`, `api_key` or `none`), `model`, `models`, `ask_model`, `binary`, `base_url`,
+`api_key`, `protocol`, `sandbox` and `timeout` (10 minutes when unset).
+
+**Pinned models.** `model` is the default and `models` the allowed ids; the default must be in
+the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opus-5-5`, with
+`ask_model` `claude-haiku-5-5` for `ask` (read-only questions) and `model` `claude-sonnet-5-5` for `run`.
+Opus only on request, never a floating alias. A model outside the list is refused with
+`INVALID_ARGUMENT`; on a dispatched run the peer checks its own list and answers
+`PERMISSION_DENIED` naming the model. An empty model uses the default for the kind. The `claude`
+program always gets `--model`; a claude with no model is an error. `codex` keeps no pinned
+model (the CLI picks its own, and `-m` is passed only when set). Each run records its model,
+tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
 (streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`.
@@ -83,7 +93,7 @@ ahto agent runs 01JD...                                # one run and its events
 ```
 
 `ahto agent run` prints the agent's tool calls as they happen and its answer at the end.
-`--model` and `--max-turns` pass through. `--gateway host:port` calls another gateway than the
+`--model` (a full id from the agent's `models`) and `--max-turns` pass through. `--gateway host:port` calls another gateway than the
 one at `protocol.listen`. On this machine the command signs in with the node's key, so it works
 with identity on.
 

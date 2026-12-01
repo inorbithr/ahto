@@ -79,10 +79,9 @@ func (s *Server) table() (*runs.Store, error) {
 // recorder writes one run to the run table. A nil recorder writes nothing: the server
 // has no run table (a library user or a test).
 type recorder struct {
-	st    *runs.Store
-	cfg   *Runs
-	id    string
-	model string
+	st  *runs.Store
+	cfg *Runs
+	id  string
 	// peer holds the run: this server, or the peer a dispatched run went to.
 	peer string
 	// held, when set, says whether peer still holds the run: the lease is renewed only
@@ -101,11 +100,12 @@ func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*re
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
+	n.Model = model
 	r, err := st.Create(ctx, n)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)
 	}
-	rec := &recorder{st: st, cfg: s.runs, id: r.ID, model: model, peer: peer}
+	rec := &recorder{st: st, cfg: s.runs, id: r.ID, peer: peer}
 	if _, err := st.Assign(ctx, r.ID, peer, s.runs.Lease); err != nil {
 		// No peer will take it later: end the row rather than leave it queued for ever.
 		_, ferr := st.Transition(ctx, r.ID, runs.Change{
@@ -231,9 +231,6 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 		}
 		close(stop)
 		renew.Wait()
-		if usage != nil {
-			r.add(bg, EventUsage, usageText(usage))
-		}
 		if answer != "" {
 			r.add(bg, RunEventAnswer, answer)
 		}
@@ -251,6 +248,10 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			return
 		}
 		c := runs.Change{From: runs.Running, To: runs.Finished, Peer: peer}
+		if usage != nil { // the row keeps what the run used, in columns a query can sum
+			c.Usage = &runs.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
+				CachedTokens: usage.CachedTokens, CostUSD: usage.CostUSD, Turns: usage.Turns}
+		}
 		switch {
 		case errText != "":
 			c.To, c.Error, c.ExitCode = runs.Failed, errText, runs.NoExitCode
@@ -322,9 +323,6 @@ func (r *recorder) add(ctx context.Context, kind, text string) {
 func started(agent string, t Task) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "agent %s", agent)
-	if t.Model != "" {
-		fmt.Fprintf(&b, ", model %s", t.Model)
-	}
 	if t.Dir != "" {
 		fmt.Fprintf(&b, ", dir %s", t.Dir)
 	}
@@ -332,14 +330,6 @@ func started(agent string, t Task) string {
 		fmt.Fprintf(&b, ", max_turns %d", t.MaxTurns)
 	}
 	return b.String()
-}
-
-func usageText(u *Usage) string {
-	s := fmt.Sprintf("input %d, output %d, cached %d tokens; %d turns", u.InputTokens, u.OutputTokens, u.CachedTokens, u.Turns)
-	if u.CostUSD > 0 {
-		s += fmt.Sprintf("; $%.4f", u.CostUSD)
-	}
-	return s
 }
 
 // The page sizes of ListRuns.
@@ -435,7 +425,8 @@ func runErr(id string, err error) error {
 func runPB(r runs.Run) *agentv1.Run {
 	out := &agentv1.Run{
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
-		TaskId: r.TaskID, BaseCommit: r.BaseCommit,
+		TaskId: r.TaskID, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
+		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, Turns: int32(r.Usage.Turns),
 		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),
 		StartedAt: protocol.Stamp(r.StartedAt), EndedAt: protocol.Stamp(r.EndedAt), LeaseUntil: protocol.Stamp(r.LeaseUntil),
 	}

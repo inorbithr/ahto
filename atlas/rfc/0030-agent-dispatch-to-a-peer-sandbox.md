@@ -583,6 +583,14 @@ parent cgroup `ahto-sandbox` that the peer's provider made was removed by hand: 
 leaves the parent, which an operator may create for delegation. `/run/ahto-sandbox.ids`
 is from the runs on 2026-11-30.
 
+### Pinned models (2026-12-01)
+
+A `DispatchRequest` carries the job kind (`ask` or `run`; empty is `run`). The peer checks
+the requested model against its own `agents.claude.models` after the accept check and
+before it holds or starts anything, and refuses with `PermissionDenied` naming the model,
+as it does for an egress host. An empty model uses the peer's default for the kind. The
+peer's row records the resolved model. See RFC 0016, "Pinned models per job kind".
+
 ### Still open
 
 - A real claude run needs a model credential in the peer gateway's environment on

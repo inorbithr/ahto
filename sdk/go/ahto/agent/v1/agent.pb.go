@@ -881,7 +881,11 @@ type DispatchRequest struct {
 	// Until when the caller holds the run; the peer refuses one that has passed.
 	LeaseUntil *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=lease_until,json=leaseUntil,proto3" json:"lease_until,omitempty"`
 	// The run's id in the caller's run table, for the peer's log.
-	CallerRunId   string `protobuf:"bytes,3,opt,name=caller_run_id,json=callerRunId,proto3" json:"caller_run_id,omitempty"`
+	CallerRunId string `protobuf:"bytes,3,opt,name=caller_run_id,json=callerRunId,proto3" json:"caller_run_id,omitempty"`
+	// The kind of job: ask or run; empty is run. With no model in the run, the peer uses
+	// its default model for the kind. The peer refuses a model outside its own list of
+	// allowed models for the agent (PERMISSION_DENIED).
+	Job           string `protobuf:"bytes,4,opt,name=job,proto3" json:"job,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -933,6 +937,13 @@ func (x *DispatchRequest) GetLeaseUntil() *timestamppb.Timestamp {
 func (x *DispatchRequest) GetCallerRunId() string {
 	if x != nil {
 		return x.CallerRunId
+	}
+	return ""
+}
+
+func (x *DispatchRequest) GetJob() string {
+	if x != nil {
+		return x.Job
 	}
 	return ""
 }
@@ -1209,7 +1220,19 @@ type Run struct {
 	// The task it serves; empty for a run started by Run or Ask.
 	TaskId string `protobuf:"bytes,14,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	// The commit it started from; empty when it did not start from one.
-	BaseCommit    string `protobuf:"bytes,15,opt,name=base_commit,json=baseCommit,proto3" json:"base_commit,omitempty"`
+	BaseCommit string `protobuf:"bytes,15,opt,name=base_commit,json=baseCommit,proto3" json:"base_commit,omitempty"`
+	// The model the run used: one of the agent's allowed models. Empty for a run made
+	// before the table kept it.
+	Model string `protobuf:"bytes,16,opt,name=model,proto3" json:"model,omitempty"`
+	// What the run used, set when it ends; 0 before, and for a run that reported none.
+	InputTokens  int64 `protobuf:"varint,17,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
+	OutputTokens int64 `protobuf:"varint,18,opt,name=output_tokens,json=outputTokens,proto3" json:"output_tokens,omitempty"`
+	// Input tokens the model served from its cache.
+	CachedTokens int64 `protobuf:"varint,19,opt,name=cached_tokens,json=cachedTokens,proto3" json:"cached_tokens,omitempty"`
+	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
+	CostUsd float64 `protobuf:"fixed64,20,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
+	// How many rounds the agent took.
+	Turns         int32 `protobuf:"varint,21,opt,name=turns,proto3" json:"turns,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1347,6 +1370,48 @@ func (x *Run) GetBaseCommit() string {
 		return x.BaseCommit
 	}
 	return ""
+}
+
+func (x *Run) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *Run) GetInputTokens() int64 {
+	if x != nil {
+		return x.InputTokens
+	}
+	return 0
+}
+
+func (x *Run) GetOutputTokens() int64 {
+	if x != nil {
+		return x.OutputTokens
+	}
+	return 0
+}
+
+func (x *Run) GetCachedTokens() int64 {
+	if x != nil {
+		return x.CachedTokens
+	}
+	return 0
+}
+
+func (x *Run) GetCostUsd() float64 {
+	if x != nil {
+		return x.CostUsd
+	}
+	return 0
+}
+
+func (x *Run) GetTurns() int32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
 }
 
 // RunEvent is one entry of a run's log.
@@ -1865,12 +1930,13 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x04diff\x18\x06 \x01(\fR\x04diff\x12\x1c\n" +
 	"\ttruncated\x18\a \x01(\bR\ttruncated\x12#\n" +
 	"\rrefused_hosts\x18\b \x03(\tR\frefusedHosts\x12\x1b\n" +
-	"\tlists_cut\x18\t \x01(\bR\blistsCut\"\x9f\x01\n" +
+	"\tlists_cut\x18\t \x01(\bR\blistsCut\"\xb1\x01\n" +
 	"\x0fDispatchRequest\x12+\n" +
 	"\x03run\x18\x01 \x01(\v2\x19.ahto.agent.v1.RunRequestR\x03run\x12;\n" +
 	"\vlease_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"leaseUntil\x12\"\n" +
-	"\rcaller_run_id\x18\x03 \x01(\tR\vcallerRunId\"\x85\x01\n" +
+	"\rcaller_run_id\x18\x03 \x01(\tR\vcallerRunId\x12\x10\n" +
+	"\x03job\x18\x04 \x01(\tR\x03job\"\x85\x01\n" +
 	"\x10DispatchResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x12\n" +
@@ -1888,7 +1954,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc7\x04\n" +
+	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xfb\x05\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -1910,7 +1976,13 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x03seq\x18\r \x01(\x03R\x03seq\x12\x17\n" +
 	"\atask_id\x18\x0e \x01(\tR\x06taskId\x12\x1f\n" +
 	"\vbase_commit\x18\x0f \x01(\tR\n" +
-	"baseCommitB\f\n" +
+	"baseCommit\x12\x14\n" +
+	"\x05model\x18\x10 \x01(\tR\x05model\x12!\n" +
+	"\finput_tokens\x18\x11 \x01(\x03R\vinputTokens\x12#\n" +
+	"\routput_tokens\x18\x12 \x01(\x03R\foutputTokens\x12#\n" +
+	"\rcached_tokens\x18\x13 \x01(\x03R\fcachedTokens\x12\x19\n" +
+	"\bcost_usd\x18\x14 \x01(\x01R\acostUsd\x12\x14\n" +
+	"\x05turns\x18\x15 \x01(\x05R\x05turnsB\f\n" +
 	"\n" +
 	"_exit_code\"\xc3\x01\n" +
 	"\bRunEvent\x12\x15\n" +

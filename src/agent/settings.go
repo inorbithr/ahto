@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,8 +137,17 @@ type Config struct {
 	Enabled bool `yaml:"enabled"`
 	// Auth is subscription (the signed-in CLI), api_key, or none.
 	Auth string `yaml:"auth"`
-	// Model is the model to ask for; empty lets a CLI pick its own.
+	// Model is the default model of a run (a job that edits code): one of Models. Claude
+	// ships pinned to a full id; empty on codex lets the CLI pick its own, the one
+	// agent with no id ahto can check.
 	Model string `yaml:"model"`
+	// AskModel is the default model of an ask (a read-only question), one of Models.
+	// Empty uses Model.
+	AskModel string `yaml:"ask_model"`
+	// Models are the models a run of this agent may use, by full id, never a floating
+	// alias. A model outside the list is refused, here and on a peer. Empty allows
+	// Model alone.
+	Models []string `yaml:"models"`
 	// Binary is the CLI to run (claude and codex). Default: the name, from PATH.
 	Binary string `yaml:"binary"`
 	// Protocol is anthropic or openai, for an API agent: the API base_url speaks.
@@ -192,9 +202,54 @@ func activeMCP(servers map[string]MCPServer) map[string]MCPServer {
 // DefaultTimeout bounds one run when no timeout is set.
 const DefaultTimeout = 10 * time.Minute
 
+// The pinned claude models (RFC 0016): full ids, never the floating aliases, so a CLI
+// update cannot change the model of a run. ClaudeSonnet is the default of a run and the
+// one the bench uses, ClaudeHaiku the default of an ask.
+const (
+	ClaudeHaiku  = "claude-haiku-5-5"
+	ClaudeSonnet = "claude-sonnet-5-5"
+	ClaudeOpus   = "claude-opus-5-5"
+)
+
+// The kinds of job a model is chosen for: an ask is a read-only question, a run edits
+// code, here or on a peer.
+const (
+	JobAsk = "ask"
+	JobRun = "run"
+)
+
+// DefaultModel is the model a job of that kind uses when the caller names none.
+func (c Config) DefaultModel(job string) string {
+	if job == JobAsk && c.AskModel != "" {
+		return c.AskModel
+	}
+	return c.Model
+}
+
+// allowedModels are the models the agent may use: Models, else Model alone.
+func (c Config) allowedModels() []string {
+	if len(c.Models) > 0 {
+		return c.Models
+	}
+	if c.Model != "" {
+		return []string{c.Model}
+	}
+	return nil
+}
+
+// ResolveModel is the model of a job of that kind: requested, or the kind's default when
+// it is empty. ok is false when requested is not one of the allowed models, or when
+// the agent has no default to fall back on and the CLI picks its own: model is then "".
+func (c Config) ResolveModel(job, requested string) (model string, ok bool) {
+	if requested == "" {
+		return c.DefaultModel(job), true
+	}
+	return requested, slices.Contains(c.allowedModels(), requested)
+}
+
 // Defaults of the agents.
 var defaults = map[string]Config{
-	Claude:  {Enabled: true, Auth: AuthSubscription, Binary: "claude", Sandbox: SandboxReadOnly},
+	Claude:  {Enabled: true, Auth: AuthSubscription, Binary: "claude", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, AskModel: ClaudeHaiku, Models: []string{ClaudeHaiku, ClaudeSonnet, ClaudeOpus}},
 	Codex:   {Enabled: true, Auth: AuthSubscription, Binary: "codex", Sandbox: SandboxReadOnly},
 	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: "https://api.x.ai/v1"},
 	Mistral: {Auth: AuthAPIKey, Model: "devstral-medium-latest", BaseURL: "https://api.mistral.ai/v1"},
@@ -213,8 +268,18 @@ func (s *Settings) SetDefaults() {
 	}
 	for _, n := range Names {
 		c, d := s.Get(n), defaults[n]
-		if *c == (Config{}) {
+		if reflect.ValueOf(*c).IsZero() {
 			*c = d
+			c.Models = slices.Clone(d.Models)
+		}
+		if c.Model == "" {
+			c.Model = d.Model
+		}
+		if c.AskModel == "" {
+			c.AskModel = d.AskModel
+		}
+		if len(c.Models) == 0 {
+			c.Models = slices.Clone(d.Models)
 		}
 		if c.Auth == "" {
 			c.Auth = d.Auth
@@ -334,6 +399,10 @@ func (s *Settings) Validate() error {
 			if c.Binary == "" {
 				bad("%s.binary: empty", n)
 			}
+			if n == Claude && c.Model == "" {
+				bad("%s.model: claude is pinned to a model; set model and models", n)
+			}
+			errs = append(errs, checkModels(n, *c)...)
 			continue
 		}
 		errs = append(errs, apiAgent(n, *c)...)
@@ -410,6 +479,28 @@ func apiAgent(key string, c Config) []error {
 	if c.Model == "" {
 		bad("model: an API agent needs a model")
 	}
+	return append(errs, checkModels(key, c)...)
+}
+
+// checkModels refuses a default, or an ask default, that is not one of the allowed
+// models, and a blank or repeated entry of the list. key is the agent's path under agents.
+func checkModels(key string, c Config) []error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf("agents."+key+"."+format, a...)) }
+	allowed := c.allowedModels()
+	for i, m := range c.Models {
+		if strings.TrimSpace(m) == "" {
+			bad("models[%d]: empty", i)
+		} else if slices.Index(c.Models, m) != i {
+			bad("models[%d]: %q is listed twice", i, m)
+		}
+	}
+	if c.Model != "" && !slices.Contains(allowed, c.Model) {
+		bad("model: %q is not in models %v", c.Model, allowed)
+	}
+	if c.AskModel != "" && !slices.Contains(allowed, c.AskModel) {
+		bad("ask_model: %q is not in models %v", c.AskModel, allowed)
+	}
 	return errs
 }
 
@@ -457,6 +548,8 @@ func (s *Settings) SetLive(key string, v any) bool {
 		c.Auth = str
 	case "model":
 		c.Model = str
+	case "ask_model":
+		c.AskModel = str
 	case "sandbox":
 		c.Sandbox = str
 	default:
@@ -469,7 +562,7 @@ func (s *Settings) SetLive(key string, v any) bool {
 func LiveKeys() []string {
 	keys := []string{"agents.enabled", "agents.default"}
 	for _, n := range Names {
-		for _, k := range []string{"enabled", "auth", "model", "sandbox"} {
+		for _, k := range []string{"enabled", "auth", "model", "ask_model", "sandbox"} {
 			keys = append(keys, "agents."+n+"."+k)
 		}
 	}

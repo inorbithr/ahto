@@ -31,7 +31,7 @@ run flags:
   -arms LIST      files_git,files_git_ahto,ahto_only
   -seeds N        runs per task and arm (default 5)
   -only LIST      task ids or families to run (default all)
-  -model NAME     the claude model (default sonnet)
+  -model NAME     the claude model, a full id (default claude-sonnet-5-5)
   -max-turns N    tool rounds per run (default 25)
   -timeout D      per run (default 10m)
   -work DIR       where the plain git clones go (default a temporary folder)
