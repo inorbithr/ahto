@@ -79,7 +79,11 @@ func Local(dir string, s Source) (Copy, bool) {
 // copy (Unchanged); any failure keeps it too (Failed, with the error), so a sync never
 // loses a document it read before. Only a canceled context returns an error. When URL
 // fails and s has a Mirror, the mirror is asked next; the copy records which one answered.
+// A nil client is http.DefaultClient.
 func Fetch(ctx context.Context, client *http.Client, dir string, s Source, now time.Time) (Copy, error) {
+	if client == nil {
+		client = http.DefaultClient
+	}
 	old, have := Local(dir, s)
 	got, err := download(ctx, client, dir, s, s.URL, etagFor(old, have, s.URL), have, now)
 	if err == nil {

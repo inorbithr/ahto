@@ -24,6 +24,8 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |
 | `security search`, `security show` | search the advisories, and one advisory with the lake commits it names |
 | `security posture`, `security deps`, `security findings` | a repository's grade, its pinned packages, and what puts it at risk at a commit |
+| `deps sync`, `deps outdated` | read the versions the registries list for the packages, actions and mise tools a repository uses, and the updates ahto would propose past their cooldown ([security](security.md#keeping-dependencies-current)) |
+| `deps apply --dry-run` | apply those updates one commit each in a scratch export of the repository's head, run the checks whose inputs changed, and split a failing batch in halves to find the update that breaks it; nothing is pushed ([security](security.md#keeping-dependencies-current)) |
 | `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |
 | `function new`, `function test` | start a new function in a folder, and compile and call it once without adding it |
 | `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |

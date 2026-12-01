@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -14,11 +17,13 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/workspace"
 )
 
 // DepsCommand returns the "deps" command group: the versions the registries list and the
-// updates ahto would propose (atlas/rfc/0027), the same data as the DepsService. It reads
-// and plans only; nothing is written to a repository.
+// updates ahto would propose (atlas/rfc/0027), the same data as the DepsService, and the
+// train those updates make, built and checked in a scratch export (apply --dry-run).
+// Nothing is written to a repository or pushed.
 func DepsCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "deps",
@@ -40,6 +45,23 @@ func DepsCommand() *ucli.Command {
 					&ucli.BoolFlag{Name: "pending", Usage: "also the updates still in their cooldown"},
 				},
 				Action: depsOutdated,
+			},
+			{
+				Name: "apply", Usage: "build the update train in a scratch export and check it", ArgsUsage: "[repo]",
+				Description: "Takes the updates past their cooldown (majors are held, each is its own item), applies each with the ecosystem's tool " +
+					"(go get and go mod tidy, pnpm update --lockfile-only --ignore-scripts, mise.toml and mise lock, the workflows' uses: pins), " +
+					"one commit each, in an export of the repository's head, and runs the checks of ci/checks.json whose inputs changed. " +
+					"A failing batch is split in halves until the update that breaks it is found. " +
+					"The tools and checks run with CI set and no token in their environment. Only --dry-run is built: nothing is pushed.",
+				Flags: []ucli.Flag{outputFlag(),
+					&ucli.BoolFlag{Name: "dry-run", Usage: "build and check the train locally; required (the push and the pull request are not built yet)"},
+					&ucli.BoolFlag{Name: "each", Usage: "also try every update alone first, to measure each"},
+					&ucli.BoolFlag{Name: "keep", Usage: "keep the export and print its path"},
+					&ucli.BoolFlag{Name: "diff", Usage: "print the train's diff"},
+					&ucli.StringFlag{Name: "checks", Usage: "the checks file in the repository", Value: "ci/checks.json"},
+					&ucli.IntFlag{Name: "jobs", Aliases: []string{"j"}, Usage: "checks to run at once", Value: runtime.NumCPU()},
+				},
+				Action: depsApply,
 			},
 		},
 	}
@@ -202,4 +224,112 @@ func depsOutdated(ctx context.Context, cmd *ucli.Command) error {
 		}
 		return printRecords(cmd, recs, nil, t)
 	})
+}
+
+// depsApply builds the train of one repository (RFC 0027, chunk 2): it plans from the
+// lake, then closes it and works in an export that borrows the mirror's objects.
+func depsApply(ctx context.Context, cmd *ucli.Command) error {
+	if !cmd.Bool("dry-run") {
+		return errors.New("only --dry-run is built: ahto does not push the train or open its pull request yet (RFC 0027, chunk 3)")
+	}
+	if cmd.Args().Len() > 1 {
+		return errors.New("apply takes one repository")
+	}
+	o := depwatch.ApplyOptions{Checks: cmd.String("checks"), Jobs: cmd.Int("jobs"), Each: cmd.Bool("each"), Out: cmd.Root().ErrWriter}
+	err := withEngine(ctx, func(l *lake.Lake, e *query.Engine) error {
+		c, err := crawl.LoadCatalog(l)
+		if err != nil {
+			return err
+		}
+		row, err := c.Select(cmd.Args().First(), "repository")
+		if err != nil {
+			return err
+		}
+		tg, _, err := depsTarget(ctx, l, e, row, "")
+		if err != nil {
+			return err
+		}
+		rows, err := e.PackageVersions(ctx)
+		if err != nil {
+			return err
+		}
+		res := depwatch.Plan(tg, depwatch.NewIndex(rows), time.Now())
+		if len(res.Unknown) > 0 {
+			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%d dependencies not read by a sync yet; run `ahto deps sync`\n", len(res.Unknown))
+		}
+		o.Repo, o.Commit, o.Updates = tg.Repo, git.OID(tg.Commit), res.Updates
+		if o.Source, err = l.MirrorDir(row.RepoID); err != nil {
+			return err
+		}
+		runner, err := git.NewRunner(l.Settings().Git, git.Target{})
+		if err != nil {
+			return err
+		}
+		o.Workspace = workspace.New(runner, 0)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "ahto-deps-")
+	if err != nil {
+		return err
+	}
+	o.Dir = filepath.Join(tmp, "export")
+	if cmd.Bool("keep") {
+		_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "export: %s\n", o.Dir)
+	} else {
+		defer func() { _ = os.RemoveAll(tmp) }()
+	}
+	rep, err := depwatch.Apply(ctx, o)
+	if err != nil {
+		return err
+	}
+	t := table{Header: []string{"ECOSYSTEM", "NAME", "FROM", "TO", "KIND"}}
+	for _, u := range rep.Train {
+		t.Rows = append(t.Rows, []string{u.Ecosystem, u.Name, u.From, u.To, u.Kind})
+	}
+	if !textOutput(cmd) {
+		return printRecords(cmd, rep.Train, rep, t)
+	}
+	w := cmd.Root().Writer
+	head := "nothing to commit"
+	if rep.Head != "" {
+		head = "head " + short(rep.Head)
+	}
+	_, _ = fmt.Fprintf(w, "%s: train of %d updates on %s, %s (%.1fs)\n", rep.Repo, len(rep.Train), short(rep.Base), head, rep.Seconds)
+	if err := printRecords(cmd, rep.Train, rep, t); err != nil {
+		return err
+	}
+	for _, b := range rep.Breakers {
+		_, _ = fmt.Fprintf(w, "breaker  %s: %s\n", b.Label(), b.Reason)
+	}
+	for _, u := range rep.Held {
+		_, _ = fmt.Fprintf(w, "held     %s: a major, its own item\n", u.Label())
+	}
+	if rep.Pending > 0 {
+		_, _ = fmt.Fprintf(w, "pending  %d updates still in their cooldown\n", rep.Pending)
+	}
+	for i, tr := range rep.Trials {
+		var failed []string
+		for _, c := range tr.Checks {
+			if c.Outcome == "fail" {
+				failed = append(failed, c.Name)
+			}
+		}
+		verdict := "pass"
+		if !tr.Pass {
+			verdict = "fail " + strings.Join(failed, ", ")
+		}
+		what := fmt.Sprintf("%d updates", len(tr.Updates))
+		if len(tr.Updates) == 1 {
+			what = tr.Updates[0]
+		}
+		_, _ = fmt.Fprintf(w, "trial %-3d %s: applied in %.1fs, %d checks in %.1fs, %d unchanged: %s\n",
+			i+1, what, tr.ApplySeconds, len(tr.Checks), tr.CheckSeconds, tr.Unchanged, verdict)
+	}
+	if cmd.Bool("diff") {
+		_, err = fmt.Fprint(w, rep.Diff)
+	}
+	return err
 }
