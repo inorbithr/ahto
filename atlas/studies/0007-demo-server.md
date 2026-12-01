@@ -939,6 +939,26 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no home path, owner name, address, private
   marker, secret or unmasked email.
 
+## Engine and UI at af0199f: Debugger canvas layout, MCP answers, warm race (2026-12-01)
+
+- **af0199f, deployed at about 00:59 UTC.** `UI=1 scripts/deploy.sh` with the UI built
+  from a clean `git archive` export of `main` (`pnpm build` in `ui/app`). It went out after
+  main's CI passed on af0199f. The served version is `v0.1.3-61-gaf0199f`.
+- **What it covers since ed69732.** The UI was last built at 71d5f67, so this ships both
+  sides:
+  - UI: #162 (agent runs in the Debugger), #169 (one person for a name spelled with and
+    without an accent) and #172 (the Debugger's lists and pages take the canvas layout).
+  - Engine: #151 (a run dispatched to a peer's sandbox), #164 and #166 (history
+    built-ins), #165 (agent runs through SQL and functions), #167 (`max_bytes` and `skip`
+    given as strings), #168 (`/mcp?tools=`), #170 (the background warm holds its state
+    while it reads stats, so no more "database is closed") and #171 (MCP answers leave out
+    empty lists and nulls).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script, `/assets/index-BiptcNft.js`, is this build. The
+  releases function answered 200.
+- **Public safety.** Clean on both sites (37 files on the demo, 9 on ahto.dev): no
+  internal link, home path, owner name, address, private marker, secret or unmasked email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
