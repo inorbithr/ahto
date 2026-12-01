@@ -240,6 +240,9 @@ func (s *Server) get(name string) (*entry, error) {
 	return e, nil
 }
 
+// IsBuiltin reports whether name is one of the server's built-ins, which need no Start.
+func (s *Server) IsBuiltin(name string) bool { return s.builtinNamed(name) }
+
 // builtinNamed says whether a built-in has the name.
 func (s *Server) builtinNamed(name string) bool {
 	return slices.ContainsFunc(s.opts.Builtins, func(b Builtin) bool { return b.Name == name })

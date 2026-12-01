@@ -87,7 +87,7 @@ func FunctionCommand() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				return withFunctions(ctx, cmd, func(fns *function.Server) error {
+				return openBackends(ctx, cmd, name, func(_ *source.Server, fns *function.Server) error {
 					rr, err := callRows(ctx, fns, name, repo, cmd.String("at"), args)
 					if err != nil {
 						return plain(err)
@@ -262,6 +262,13 @@ func withFunctions(ctx context.Context, cmd *ucli.Command, fn func(*function.Ser
 
 // withBackends is withFunctions with the source service too.
 func withBackends(ctx context.Context, cmd *ucli.Command, fn func(*source.Server, *function.Server) error) error {
+	return openBackends(ctx, cmd, "", fn)
+}
+
+// openBackends opens both services and loads the functions folder, unless only is the
+// name of a built-in: a built-in runs no module, so compiling the folder's modules would
+// only slow the command down.
+func openBackends(ctx context.Context, cmd *ucli.Command, only string, fn func(*source.Server, *function.Server) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
@@ -269,7 +276,9 @@ func withBackends(ctx context.Context, cmd *ucli.Command, fn func(*source.Server
 	}
 	defer closeBack()
 	fns.AllowLocalFolders(true)
-	fns.Start(ctx)
+	if only == "" || !fns.IsBuiltin(only) {
+		fns.Start(ctx)
+	}
 	return fn(src, fns)
 }
 
