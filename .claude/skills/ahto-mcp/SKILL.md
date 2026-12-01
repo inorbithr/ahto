@@ -34,6 +34,9 @@ running: start it with `mise run dev:all`, or ask the person to.
   `next_start_line` instead.
 - The tool list may be brief, with one sentence per tool. `describe_tools` with `names`
   gives the full description and schema.
+- `source_run_query` and `function_call` answer rows the same way: `columns` (the names)
+  and `rows` (each a list of values). An integer beyond 2^53 is a string; a null is null.
+  `function_call` gives the run id only; `function_get_run` gives the whole run.
 - Time columns in the lake are author time, in Unix seconds.
 
 ## Do not

@@ -525,12 +525,25 @@ func TestBuiltinArgTypes(t *testing.T) {
 		if !duckdb.ArrowBuilt {
 			continue // a built-in runs over Arrow
 		}
-		// A number: one row of the three files.
+		// A number: one row of the three files. REST answers a Batch and the whole run; MCP
+		// answers the rows as source_run_query does and the run's id.
 		code, text := call(`{"limit":1}`)
-		var got functionv1.CallResponse
-		if code != http.StatusOK || (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(text), &got) != nil ||
-			got.GetError() != nil || got.GetRows().GetRows() != 1 {
-			t.Errorf("%s limit 1: %d %s", name, code, text)
+		if name == "REST" {
+			var got functionv1.CallResponse
+			if code != http.StatusOK || (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(text), &got) != nil ||
+				got.GetError() != nil || got.GetRows().GetRows() != 1 || got.GetRun().GetStatus() != "ok" {
+				t.Errorf("%s limit 1: %d %s", name, code, text)
+			}
+		} else {
+			var got struct {
+				Columns []string          `json:"columns"`
+				Rows    [][]any           `json:"rows"`
+				Run     map[string]string `json:"run"`
+			}
+			if code != http.StatusOK || json.Unmarshal([]byte(text), &got) != nil || len(got.Rows) != 1 ||
+				len(got.Rows[0]) != len(got.Columns) || len(got.Run) != 1 || got.Run["id"] == "" {
+				t.Errorf("%s limit 1: %d %s", name, code, text)
+			}
 		}
 		// A boolean reaches the built-in as "true", which limit refuses as not a number.
 		if _, text := call(`{"limit":true}`); !strings.Contains(text, `not \"true\"`) && !strings.Contains(text, `not "true"`) {

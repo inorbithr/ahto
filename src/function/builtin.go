@@ -402,9 +402,12 @@ func mergeAcross(repos []string, outs []*functionv1.CallResponse, limit int) (*f
 	out := &functionv1.Batch{}
 	repo := &functionv1.Column{Name: "repository", Type: Text}
 	var cols []*functionv1.Column
+	if len(outs) != len(repos) {
+		return nil, false, fmt.Errorf("%d answers for %d repositories", len(outs), len(repos))
+	}
 	cut := false
-	for i, o := range outs {
-		b := o.GetRows()
+	for i, name := range repos {
+		b := outs[i].GetRows()
 		if cols == nil {
 			for _, c := range b.GetColumns() {
 				if c.GetName() == "repository" {
@@ -413,7 +416,7 @@ func mergeAcross(repos []string, outs []*functionv1.CallResponse, limit int) (*f
 				cols = append(cols, &functionv1.Column{Name: c.GetName(), Type: c.GetType()})
 			}
 		} else if len(b.GetColumns()) != len(cols) {
-			return nil, false, fmt.Errorf("%s answers %d columns, %s %d", repos[i], len(b.GetColumns()), repos[0], len(cols))
+			return nil, false, fmt.Errorf("%s answers %d columns, %s %d", name, len(b.GetColumns()), repos[0], len(cols))
 		}
 		n := int(b.GetRows())
 		if room := limit - int(out.Rows); n > room {
@@ -424,12 +427,12 @@ func mergeAcross(repos []string, outs []*functionv1.CallResponse, limit int) (*f
 		}
 		for j, c := range b.GetColumns() {
 			if c.GetName() != cols[j].Name || c.GetType() != cols[j].Type {
-				return nil, false, fmt.Errorf("%s answers column %d as %s %s, the others as %s %s", repos[i], j, c.GetName(), c.GetType(), cols[j].Name, cols[j].Type)
+				return nil, false, fmt.Errorf("%s answers column %d as %s %s, the others as %s %s", name, j, c.GetName(), c.GetType(), cols[j].Name, cols[j].Type)
 			}
 			appendRows(cols[j], c, int(out.Rows), n)
 		}
 		for range n {
-			repo.Strings = append(repo.Strings, repos[i])
+			repo.Strings = append(repo.Strings, name)
 		}
 		out.Rows += int64(n)
 	}
