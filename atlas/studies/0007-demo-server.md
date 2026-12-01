@@ -1093,6 +1093,17 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Release v0.1.4 at 70b5fd5 (2026-12-01)
+
+- **Asked (owner, 2026-12-01):** build the next release as 0.1.4.
+- **Built.** `ahto-release.sh v0.1.4` waited for main's CI at 70b5fd5 (#260, the Go cache
+  fix), tagged v0.1.4 there and waited for `release.yml`. The release was published at
+  18:44:27 UTC: not a draft, not a prerelease, and the repository's latest release.
+- **Assets (6).** `ahto-darwin-amd64`, `ahto-darwin-arm64`, `ahto-linux-amd64`,
+  `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
+- **Not done here.** The demo server was not redeployed for the tag: it already serves
+  main's builds, and the site's hourly release job picks up the new tag on its own.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
