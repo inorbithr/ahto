@@ -15,8 +15,8 @@ syntax = "proto3";
 // beside it later. A public gateway refuses the service.
 //
 // Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
-// 10). A language model's own are not: the response says which with `calibrated`, and the
-// agent provider abstains on confidence only when the caller sets a threshold.
+// 10). A language model's own are not: the response says which with `calibrated`. Every
+// provider abstains under the threshold, and the agent's confidence comes from its probabilities.
 package ahto.decide.v1;
 
 import "google/api/annotations.proto";
@@ -79,8 +79,7 @@ message DecideRequest {
   map<string, Question> questions = 2;
   // The provider for this call: local, jev or agent. Empty uses decide.provider.
   string provider = 3;
-  // Abstain below this confidence, 0 to 1. Unset uses decide.threshold for a calibrated
-  // provider and never abstains for the agent provider, whose confidence is not calibrated;
+  // Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
   // 0 never abstains.
   optional double threshold = 4;
 }
