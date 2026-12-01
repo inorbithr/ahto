@@ -201,6 +201,7 @@ What wazero sees (the ABI under the proto):
 guest exports  memory
                ahto_alloc(len u32) -> ptr u32
                ahto_run(ptr u32, len u32) -> u64          (ptr << 32 | len) of RunResponse
+               ahto_reads_uint64() -> u32                 optional, see "uint64 columns"
 host imports   "ahto" read_blob(ptr u32, len u32) -> u64  proto in, proto out, same packing
                "ahto" query(ptr u32, len u32) -> u64
                "ahto" log(ptr u32, len u32)
@@ -1119,14 +1120,19 @@ Test: `TestSchemaMapScalars`.
   designer's type list and Go starter). REST and gRPC are protojson and the proto, so a
   uint64 is a decimal string there, as proto3 JSON says. `function_get_run` answers a run
   record, not a `Batch`.
-- **Old readers.** No ABI version exists and none was bumped: the change only adds a type
-  and a field, and a module built before it runs as before. Its codec skips a field it does
-  not know (`fields` in `src/function/guest/codec.go`), so a uint64 column reaches it as
-  `column_type(7)` with no values (`Len` 0), never a wrapped number. Such a module that reads a
-  UBIGINT from `query` now gets no values for it instead of wrong ones; it is rebuilt with
-  the current guest package to read `Uints`. Proto SDKs generated before this change keep `7` as an unknown
-  enum value and `uints` as unknown fields; a strict proto3 JSON parser refuses the unknown
-  name `uints`, a lenient one (`DiscardUnknown`) drops it.
+- **Old readers.** A module built before this change skips a field it does not know
+  (`fields` in `src/function/guest/codec.go`), so it would read a uint64 column as
+  `column_type(7)` with no values: quiet data loss, so a hole, not a limit. The guest
+  package now exports `ahto_reads_uint64() -> i32` (`src/function/guest/abi_wasip1.go`);
+  exports are how a module already tells the host what it has, and `Compile` records it.
+  For a module without it, the `query` import sends each uint64 column as INT64 when every
+  value fits (`narrowUint64` in `src/function/host.go`) and otherwise answers `too_large`
+  naming the column and the value, and the batch fails with that error even if the module
+  ignores it (`call.failed`). Never a wrapped number, never an empty column. Such a module
+  cannot declare a uint64 input or output column: `Compile` refuses it, naming the column.
+  Proto SDKs generated before this change keep `7` as an unknown enum value and `uints` as
+  unknown fields; a strict proto3 JSON parser refuses the unknown name `uints`, a lenient
+  one (`DiscardUnknown`) drops it.
 - **Proof.** `TestUint64Surfaces` (`src/function/uint64_test.go`) calls a built-in answering
   2^63, 2^64-1, 2^53, 2^53+1 and a null through a served gateway on REST, gRPC and MCP. With
   the built-in's column typed as before (int64) it fails: REST and gRPC answer
@@ -1135,6 +1141,11 @@ Test: `TestSchemaMapScalars`.
   and MCP keeps 2^53 a JSON number. `TestCodecSkipsUnknownColumn` decodes a batch with a
   column type and a value field the codec does not know, as a module built before this change
   sees a uint64 column: the column reads empty and the next column reads whole.
+  `TestOldModuleUint64` runs the probe with its `ahto_reads_uint64` export renamed, as an
+  old module: a query of 1, 2 and 2^63-4 read as int64 sums to 2^63-1, a query holding 2^63
+  fails the run with `too_large` naming column `u` although the module ignores the error,
+  and an old module with a uint64 column does not compile. Without `narrowUint64` both runs
+  answered `n=0` and no error.
   `TestCodecMatchesGenerated` carries 2^63 and 2^64-1 through the guest codec, `TestUint64Table`
   writes them to Parquet as an unsigned 64-bit integer and reads them back, and
   `TestMCPRowsNumbers` covers the MCP cell.

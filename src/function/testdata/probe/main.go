@@ -45,6 +45,18 @@ func run(req *guest.Request, host guest.Host) (*guest.Batch, error) {
 		for i := range n {
 			n[i] = int64(b.Rows)
 		}
+	case "sum":
+		// What a module built before uint64 columns does: it reads column u as int64 and,
+		// carelessly, goes on when the query fails.
+		var sum int64
+		if b, err := host.Query(req.Args["sql"], 10); err == nil {
+			for _, v := range b.Ints("u") {
+				sum += v
+			}
+		}
+		for i := range n {
+			n[i] = sum
+		}
 	case "clock":
 		// The time and the random bytes a module sees: fixed by the host, so equal in
 		// every run.

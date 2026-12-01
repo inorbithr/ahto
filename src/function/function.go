@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/tetratelabs/wazero"
@@ -19,6 +20,7 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/function/guest"
 )
 
 // BlobReader reads a blob's bytes for the read_blob import.
@@ -151,6 +153,9 @@ type Function struct {
 	rt       wazero.Runtime
 	compiled wazero.CompiledModule
 	wasi     bool
+	// readsUint64 is true for a module built from a guest package that reads uint64
+	// columns; see readsUint64Export.
+	readsUint64 bool
 	// dry is a function Test compiled: its runs neither read nor fill the cache.
 	dry bool
 }
@@ -229,6 +234,15 @@ func (r *Runtime) Compile(ctx context.Context, m *Manifest, module []byte) (*Fun
 			return nil, errors.Join(fmt.Errorf("function %s: the module must export %s%s", m.Name, want[0], want[1]), compiled.Close(ctx))
 		}
 	}
+	if def, ok := exports[readsUint64Export]; ok && signature(def) == "() -> i32" {
+		fn.readsUint64 = true
+	} else {
+		for _, c := range append(slices.Clone(m.Input.Columns), m.Output.Columns...) {
+			if c.Type == guest.Uint64 {
+				return nil, errors.Join(fmt.Errorf("function %s: column %s is uint64, but the module was built with a guest package that does not read uint64 columns; rebuild it with the current one", m.Name, c.Name), compiled.Close(ctx))
+			}
+		}
+	}
 	if len(compiled.ExportedMemories()) == 0 {
 		return nil, errors.Join(fmt.Errorf("function %s: the module exports no memory", m.Name), compiled.Close(ctx))
 	}
@@ -244,6 +258,11 @@ func (r *Runtime) Compile(ctx context.Context, m *Manifest, module []byte) (*Fun
 	}
 	return fn, nil
 }
+
+// readsUint64Export is the export a module built from the current guest package has.
+// An older module skips a uint64 column's values and would read the column as empty, so
+// the host gives it uint64 query columns as int64, or an error when a value does not fit.
+const readsUint64Export = "ahto_reads_uint64"
 
 // Close frees the compiled module.
 func (fn *Function) Close(ctx context.Context) error { return fn.compiled.Close(ctx) }

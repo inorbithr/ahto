@@ -286,6 +286,9 @@ func (r *Runtime) runBatch(ctx context.Context, fn *Function, tmpl *functionv1.R
 		e, err := classify(ctx, bctx, err, mod, m, logs)
 		return nil, e, err
 	}
+	if c.failed != nil {
+		return nil, c.failed, nil
+	}
 	b, ok := mod.Memory().Read(uint32(res[0]>>32), uint32(res[0])) //nolint:gosec // the packed halves are i32
 	if !ok {
 		return nil, &functionv1.Error{Code: CodeBadOutput, Message: "ahto_run returned bytes outside the module's memory"}, nil

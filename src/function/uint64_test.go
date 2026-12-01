@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/function/guest"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -192,4 +194,95 @@ func TestUint64Surfaces(t *testing.T) {
 	if n, ok := rows.Rows[2][0].(json.Number); !ok || n.String() != "9007199254740992" {
 		t.Errorf("MCP 2^53: %#v, want a number", rows.Rows[2][0])
 	}
+}
+
+// uintSQL answers every query with its values in one uint64 column u, as DuckDB answers a
+// UBIGINT.
+type uintSQL []uint64
+
+func (s uintSQL) QueryArrow(context.Context, string, ...any) (array.RecordReader, error) {
+	schema := arrow.NewSchema([]arrow.Field{{Name: "u", Type: arrow.PrimitiveTypes.Uint64}}, nil)
+	b := array.NewRecordBuilder(memory.DefaultAllocator, schema)
+	defer b.Release()
+	b.Field(0).(*array.Uint64Builder).AppendValues(s, nil) //nolint:forcetypeassert // the schema's builder
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+	return array.NewRecordReader(schema, []arrow.RecordBatch{rec})
+}
+
+// TestOldModuleUint64 runs a module built before the guest package read uint64 columns,
+// the probe with its ahto_reads_uint64 export renamed. Such a module skips a uint64
+// column's values, so it used to read a UBIGINT query column as empty. It now gets the
+// column as int64 when every value fits, and its run fails naming the column when one
+// does not, even though the module ignores the query's error.
+func TestOldModuleUint64(t *testing.T) {
+	ctx := context.Background()
+	current := module(t, "./testdata/probe")
+	old := bytes.ReplaceAll(current, []byte(readsUint64Export), []byte("ahto_reads_uint6x"))
+	if bytes.Equal(old, current) {
+		t.Fatal("the probe has no " + readsUint64Export + " export")
+	}
+	for _, tc := range []struct {
+		name     string
+		values   []uint64
+		wantRow  string
+		wantCode string
+	}{
+		{"fits in int64", []uint64{1, 2, math.MaxInt64 - 3}, "blob_oid=a n=" + strconv.FormatInt(math.MaxInt64, 10), ""},
+		{"above 2^63-1", []uint64{1, 1 << 63}, "", CodeTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := NewMemoryCache()
+			defer cache.Close()
+			r, err := New(Options{Blobs: &blobs{m: map[string][]byte{"a": nil}}, Cache: cache, SQL: uintSQL(tc.values)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close(ctx) }()
+			m := manifest(t, probeManifest, nil)
+			fn, err := r.Compile(ctx, m, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = fn.Close(ctx) }()
+			if fn.readsUint64 {
+				t.Fatal("the renamed export still counts as reading uint64")
+			}
+			resp, err := r.Run(ctx, fn, &functionv1.RunRequest{Input: input(t, "a"), Args: map[string]string{"mode": "sum", "sql": "select u"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantCode == "" {
+				if resp.GetError() != nil || rows(t, resp.GetOutput())[0] != tc.wantRow {
+					t.Fatalf("got %v %q, want %q", resp.GetError(), rows(t, resp.GetOutput()), tc.wantRow)
+				}
+				return
+			}
+			if e := resp.GetError(); e.GetCode() != tc.wantCode || !strings.Contains(e.GetMessage(), "column u holds 9223372036854775808") {
+				t.Fatalf("got error %v and rows %q, want %s naming column u", e, rows(t, resp.GetOutput()), tc.wantCode)
+			}
+		})
+	}
+
+	t.Run("compile", func(t *testing.T) {
+		r, err := New(Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close(ctx) }()
+		fn, err := r.Compile(ctx, manifest(t, probeManifest, nil), current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = fn.Close(ctx) }()
+		if !fn.readsUint64 {
+			t.Error("a module from the current guest package does not count as reading uint64")
+		}
+		// A uint64 input or output column needs a module that reads it.
+		withUint := func(m *Manifest) { m.Output.Columns[1].Type = guest.Uint64 }
+		_, err = r.Compile(ctx, manifest(t, probeManifest, withUint), old)
+		if err == nil || !strings.Contains(err.Error(), "column n is uint64") {
+			t.Errorf("an old module with a uint64 column compiled: %v", err)
+		}
+	})
 }

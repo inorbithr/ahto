@@ -14,9 +14,13 @@
 //   guest exports  memory
 //                  ahto_alloc(len u32) -> ptr u32
 //                  ahto_run(ptr u32, len u32) -> u64       (ptr << 32 | len) of a RunResponse
+//                  ahto_reads_uint64() -> u32              optional: reads uint64 columns
 //   host imports   "ahto" read_blob(ptr u32, len u32) -> u64  ReadBlobRequest in, ReadBlobResponse out
 //                  "ahto" query(ptr u32, len u32) -> u64      QueryRequest in, QueryResponse out
 //                  "ahto" log(ptr u32, len u32)               UTF-8 text
+//
+// A module without ahto_reads_uint64 gets a uint64 query column as int64, and its run
+// fails when a value is above 2^63-1.
 //
 // The host imports are plain WebAssembly imports, not an rpc service, so this file
 // declares no service: the gateway would otherwise offer them as tools.
