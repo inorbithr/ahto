@@ -107,7 +107,7 @@ func TestReportJSON(t *testing.T) {
 			run("own-1", Ownership, AhtoOnly, 1, true, 7.0, 0.01, 1000, 100, 5000, 1, at),
 		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:03:10Z","model":"sonnet","runs":1,"tasks":1,"seeds":1,
 			"arms":[{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_median":7,"calls_mean":1,"tokens_in_mean":1000,"tokens_out_mean":100,"tokens_cached_mean":5000}],
-			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}},{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},{"family":"hot_spot"}],
+			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}},{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},{"family":"hot_spot"},{"family":"lookup"}],
 			"questions":[{"id":"own-1","family":"ownership","repo":"o/r","commit":"0123456789ab","question":"Who is the author of the most lines of the file src/make.bat as it is at that commit, by git blame?",
 				"ahto_only":{"passed":1,"runs":1,"usd_per_run":0.01,"seconds_mean":7}}]}`},
 		{"two arms, an unknown task, rounding", []Record{
@@ -123,7 +123,7 @@ func TestReportJSON(t *testing.T) {
 			"families":[
 				{"family":"ownership","files_git":{"pass_at_1":0.5,"usd_per_run":0.025,"seconds_mean":10.5},"ahto_only":{"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8}},
 				{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},
-				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}}],
+				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}},{"family":"lookup"}],
 			"questions":[
 				{"id":"hot-1","family":"hot_spot","repo":"o/r","commit":"0123456789ab","question":"Which file was changed by the most non-merge commits committed from 2025-01-01T00:00:00Z up to 2025-02-01T00:00:00Z?",
 					"files_git":{"passed":1,"runs":1,"usd_per_run":0.04,"seconds_mean":20}},
@@ -160,7 +160,7 @@ func TestPromptAsksQuestion(t *testing.T) {
 		}
 		seen[task.Family+task.Kind] = true
 	}
-	if len(seen) != len(Families)+1 { // ownership has two kinds
+	if len(seen) != len(Families)+1+len(LookupKinds)-1 { // ownership has two kinds, lookup one per LookupKinds
 		t.Errorf("the embedded tasks cover %v", seen)
 	}
 }
