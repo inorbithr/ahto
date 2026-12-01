@@ -148,8 +148,12 @@ tools, as they are to any build you run.
 - Email addresses are hidden from the gateway's query answers. Client SQL reads views
   in which an email column is a keyed hash and the raw person bytes are NULL, so no
   expression over a column can bring an address back (docs/querying.md, "Email addresses").
-- The gateway listens only on 127.0.0.1 unless you set `protocol.allow_remote`. Do not set
-  it on a network you do not trust; for a gateway other people reach, set `public: true` as
+- The gateway listens only on 127.0.0.1 unless you set `protocol.allow_remote`. A loopback
+  gateway answers a browser page only when the page is its own (the same port) or listed in
+  `protocol.origins`: a browser counts every port of localhost as the same site and sends the
+  gateway's session cookie to them all, so a page another program serves on this machine
+  is refused. Callers that send no `Origin` (curl, MCP clients, the CLI) are not affected.
+- Do not set `protocol.allow_remote` on a network you do not trust; for a gateway other people reach, set `public: true` as
   well ([configuration](configuration.md#public-mode)). Passkeys then work only from the
   web origins listed in `protocol.origins`, besides loopback ones: a passkey is for the host
   its origin names, and that host is one you choose, never one a request names.

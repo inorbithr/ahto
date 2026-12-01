@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -172,7 +173,7 @@ func TestREST(t *testing.T) {
 		{"POST", "/v1/base/watch", `{`, nil, 400, `"invalid_argument"`},
 		// Not from this machine: a foreign page, or a rebound DNS name.
 		{"GET", "/healthz", "", []string{"Origin", "https://evil.example"}, 403, `"permission_denied"`},
-		{"GET", "/healthz", "", []string{"Origin", "http://localhost:3000"}, 200, `"ok"`},
+		{"GET", "/healthz", "", []string{"Origin", "http://localhost:3000"}, 403, `"permission_denied"`},
 	} {
 		code, body := do(t, tc.method, url+tc.path, tc.body, tc.header...)
 		if code != tc.code || !strings.Contains(body, tc.want) {
@@ -206,6 +207,33 @@ func TestREST(t *testing.T) {
 	}
 	if ct := res.Header.Get("Content-Type"); ct != "text/event-stream" || strings.Join(events, ",") != "message,message,end" {
 		t.Errorf("stream: %s %v", ct, events)
+	}
+}
+
+// A page on this machine calls a loopback gateway only from the gateway's own port, or
+// from an origin protocol.origins lists: another program's page on another port is not
+// the gateway's, though a browser sends it the gateway's cookie.
+func TestOrigin(t *testing.T) {
+	_, base := serve(t, Settings{Origins: []string{"http://127.0.0.1:5173"}})
+	u, err := neturl.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := u.Port()
+	for origin, code := range map[string]int{
+		base:                           200, // the gateway's own page
+		"http://localhost:" + port:     200,
+		"http://[::1]:" + port:         200,
+		"http://127.0.0.1:5173":        200, // listed
+		"http://127.0.0.1:5174":        403,
+		"http://localhost:3000":        403,
+		"http://127.0.0.1":             403,
+		"https://evil.example:" + port: 403,
+		"null":                         403,
+	} {
+		if got, body := do(t, "GET", base+"/healthz", "", "Origin", origin); got != code {
+			t.Errorf("Origin %s: %d %s; want %d", origin, got, body, code)
+		}
 	}
 }
 

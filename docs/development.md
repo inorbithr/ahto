@@ -83,6 +83,17 @@ mise run ui:build       # build it into ui/app/dist
 mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
 ```
 
+The gateway answers a browser page only from its own port or from an origin
+`protocol.origins` lists. `mise run dev:all` lists the UI's origin for you (a config file
+it writes, layered after the ones `AHTO_CONFIG` names). With `mise run ui:dev` against a
+gateway you started yourself, list it in that gateway's config, or every `/api` call
+answers 403:
+
+```yaml
+protocol:
+  origins: ["http://127.0.0.1:8081"]
+```
+
 The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
 change here shows up there.
 

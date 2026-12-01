@@ -712,3 +712,68 @@ tools that write turned on by the person who runs the gateway.
 
 - An MCP client that added repositories, synced, changed settings, ran agents or wrote tasks
   needs `protocol.mcp.writes` naming those tools, or uses REST or the web app.
+
+## Addition: a loopback gateway answers only its own pages (2026-12-01)
+
+### Asked
+
+A security pass on 2026-12-01 asked whether the loopback guard (decision 4) keeps other
+pages on this machine out.
+
+### Found
+
+- `src/protocol/http.go` accepted a request when its address and `Host` were loopback and its
+  `Origin` was empty or any loopback origin (`LoopbackOrigin`), whatever the port. The test
+  table said so on purpose: `Origin: http://localhost:3000` answered 200.
+- A browser counts every port of `localhost` as the same site, so a `SameSite` session cookie
+  goes with a request from a page on another loopback port. With identity on, a page that
+  another program serves on this machine (a dev server, a tool's local UI) could call the
+  gateway as the signed-in person. The gateway sets no CORS headers, so the page cannot read
+  the answer, but a POST that changes something still runs.
+- The gateway's own pages come from its own port: `ahto serve` serves the web app at `/` and
+  the API below `/api` (the addition of 2026-11-28). The only page on another port is the
+  UI's Vite dev server (`mise run dev:all`, `mise run ui:dev`, 127.0.0.1:8081), whose proxy
+  rewrites `Host` but forwards the browser's `Origin`.
+- The demo runs with `protocol.allow_remote: true` behind its proxy, which turns the guard off,
+  so it is not affected.
+- An environment variable cannot set a list (`AHTO_PROTOCOL_ORIGINS` fails to load), so a
+  script that needs to add an origin uses a config file.
+
+### Decided
+
+- A loopback gateway accepts an `Origin` only when it is a loopback origin on the port the
+  request came to (`Host`'s port; the scheme's port when the origin names none), or when
+  `protocol.origins` lists it. No `Origin` (curl, MCP clients, the CLI) passes as before.
+- `protocol.origins` now means "the web origins the gateway accepts besides its own": on
+  loopback a page on another port, with `allow_remote` the passkey origins as before.
+  `LoopbackOrigin` stays for the caller's origin (`principal.go`) and for passkeys
+  (`src/identity/webauthn.go`).
+- `scripts/dev-all.sh` writes a config file that lists the dev server's origin
+  (`http://127.0.0.1:<AHTO_UI_PORT>` and `http://localhost:<AHTO_UI_PORT>`) and passes it with
+  `--config` after the paths `AHTO_CONFIG` names, so `mise run dev:all` works as before. With
+  `mise run ui:dev` against a gateway started by hand, its config lists the origin
+  (docs/development.md).
+- Not done: the dev server's proxy could rewrite `Origin` to the gateway's own, which would
+  need no config. That is a change in `ui/app/vite.config.ts`, left to the UI's owners.
+
+### Built
+
+- `src/protocol/http.go`: `ownOrigin` and `originPort`; the guard calls `ownOrigin`.
+- `src/protocol/config.go`: the `Origins` comment.
+- `src/protocol/protocol_test.go`: `localhost:3000` now answers 403, and `TestOrigin` checks
+  the gateway's own origin by `127.0.0.1`, `localhost` and `[::1]`, a listed origin, another
+  loopback port, a loopback origin with no port, a foreign host on the same port and `null`.
+- `scripts/dev-all.sh`, docs/gateway.md, docs/security.md and docs/development.md.
+
+### Proof
+
+- `go test -tags=duckdb_arrow` passes for `src/protocol`, `src/identity` and `cli`.
+- `scripts/dev-all.sh --listen 127.0.0.1:18480` with `AHTO_UI_PORT=18481` and its own data
+  directory: `/api/v1/base/info` through the dev server with the dev server's `Origin`
+  answered 200; straight to the gateway, its own origin 200, `Origin: http://localhost:3000`
+  403, and no `Origin` 200.
+
+### Changed for callers
+
+- A page on another loopback port that called the gateway from a browser gets 403 until
+  `protocol.origins` lists its origin.

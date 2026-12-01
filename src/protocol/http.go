@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -70,7 +73,7 @@ func (g *Gateway) Router() http.Handler {
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		local := loopback.Addr(r.RemoteAddr) && loopback.Addr(r.Host) && (origin == "" || LoopbackOrigin(origin))
+		local := loopback.Addr(r.RemoteAddr) && loopback.Addr(r.Host) && (origin == "" || g.ownOrigin(origin, r.Host))
 		if !g.settings.AllowRemote && !local {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return
@@ -87,6 +90,40 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 		ctx := WithCaller(withVisit(r.Context(), v), callerOf(w, r, local))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// ownOrigin reports whether a page at origin may call the gateway at host: a page the
+// gateway served itself (a loopback name on the port the request came to), or one of
+// protocol.origins. Another program's page on this machine (another loopback port) is not
+// the gateway's: a browser counts every port of localhost as the same site, so it would
+// send the gateway's session cookie along.
+func (g *Gateway) ownOrigin(origin, host string) bool {
+	if slices.Contains(g.settings.Origins, origin) {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || !loopback.Host(u.Hostname()) {
+		return false
+	}
+	_, port, err := net.SplitHostPort(host)
+	if err != nil {
+		port = ""
+	}
+	return originPort(u) == port
+}
+
+// originPort is the port of an origin, the scheme's own when it names none.
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch u.Scheme {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {

@@ -15,6 +15,19 @@ for a in "$@"; do
 done
 
 bin="${TMPDIR:-/tmp}/ahto-dev-gateway"
+
+# The UI's dev server is a page on another port, so the gateway accepts its origin only
+# when protocol.origins lists it. An environment variable cannot set a list, so a config
+# file layered after the ones AHTO_CONFIG names does.
+ui_port="${AHTO_UI_PORT:-8081}"
+origins="${TMPDIR:-/tmp}/ahto-dev-origins.yaml"
+printf 'protocol:\n  origins: ["http://127.0.0.1:%s", "http://localhost:%s"]\n' "$ui_port" "$ui_port" >"$origins"
+config=()
+IFS=: read -r -a given <<<"${AHTO_CONFIG:-}"
+for c in ${given[@]+"${given[@]}"}; do
+  [ -n "$c" ] && config+=(--config "$c")
+done
+config+=(--config "$origins")
 echo "[dev] building the gateway"
 # No DWARF: the link takes half as long, as with go run (atlas/studies/0019, backlog 0009).
 go build -ldflags=-w -o "$bin" ./entrypoint
@@ -28,7 +41,7 @@ stop() {
 }
 trap stop EXIT INT TERM
 
-"$bin" --env development --log-level debug serve "$@" &
+"$bin" "${config[@]}" --env development --log-level debug serve "$@" &
 gw=$!
 
 echo "[dev] waiting for http://$listen/healthz"
@@ -39,7 +52,7 @@ done
 
 # vite itself, not `pnpm dev`: pnpm reports the TERM that stop() sends as
 # "ELIFECYCLE Command failed with signal SIGTERM".
-(cd ui/app && AHTO_API="http://$listen" exec node_modules/.bin/vite) &
+(cd ui/app && AHTO_API="http://$listen" AHTO_UI_PORT="$ui_port" exec node_modules/.bin/vite) &
 ui=$!
 
 while kill -0 "$gw" 2>/dev/null && kill -0 "$ui" 2>/dev/null; do

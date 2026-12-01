@@ -54,9 +54,12 @@ type Settings struct {
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no
 	// authentication: anyone who can reach it can call every backend.
 	AllowRemote bool `yaml:"allow_remote"`
-	// Origins are the web origins (scheme://host[:port]) a gateway open to remote callers
-	// accepts passkeys from, besides loopback ones: a passkey is for the host its origin
-	// names, so that host must be one this node chose, never one a request claims.
+	// Origins are the web origins (scheme://host[:port]) the gateway accepts besides its
+	// own. On loopback that is a page served on another port, such as the UI's dev server:
+	// without it a page on this machine may call the gateway only from the gateway's own
+	// port, since a browser sends the session cookie to every port of localhost. A gateway
+	// open to remote callers accepts passkeys from them: a passkey is for the host its
+	// origin names, so that host must be one this node chose, never one a request claims.
 	Origins []string `yaml:"origins"`
 	// Services are the gRPC backends, by name. The name starts every tool of the backend.
 	Services map[string]Service `yaml:"services"`
