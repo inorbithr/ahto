@@ -10,7 +10,9 @@ package atomicfile
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -138,4 +140,31 @@ func SyncDir(root *os.Root, dir string) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// ErrSecretSize means a secret file holds a different number of bytes than asked for.
+var ErrSecretSize = errors.New("secret file has the wrong size")
+
+// Secret reads the size random bytes kept in name, or makes them there once. Two
+// callers that race on a new file end up with the same bytes: the loser reads the
+// winner's copy. A file of another size is not touched: the error wraps ErrSecretSize,
+// and a caller that may replace it removes the file and asks again.
+func Secret(root *os.Root, name string, size int) ([]byte, error) {
+	b, err := root.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		b = make([]byte, size)
+		if _, err = rand.Read(b); err != nil {
+			return nil, err
+		}
+		if err = WriteOnce(root, name, b); errors.Is(err, fs.ErrExist) {
+			b, err = root.ReadFile(name)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(b) != size {
+		return nil, fmt.Errorf("%s is %d bytes, want %d: %w", name, len(b), size, ErrSecretSize)
+	}
+	return b, nil
 }

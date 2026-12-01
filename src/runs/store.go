@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +96,8 @@ type Options struct {
 type Store struct {
 	db      *duckdb.DB
 	nowFunc func() time.Time
+	key     []byte // the state-hash key (decision.go)
+	keyPath string
 	changed broadcast.Signal
 	mu      sync.Mutex // serialises writes
 }
@@ -109,7 +112,12 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, nowFunc: o.Now}, nil
+	key, err := loadKey(filepath.Dir(s.Path))
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Store{db: db, nowFunc: o.Now, key: key, keyPath: filepath.Join(filepath.Dir(s.Path), keyName)}, nil
 }
 
 // Close closes the file.

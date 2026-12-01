@@ -86,8 +86,8 @@ const (
 	vBool = driver.TYPE_BOOLEAN
 )
 
-// Views are the run table as SQL reads it: every run, every event, and one row per run
-// with what it changed. Each select reads the live store, so a query sees a running
+// Views are the run table as SQL reads it: every run, every event, one row per run
+// with what it changed, and every decision of the decide service. Each select reads the live store, so a query sees a running
 // run and its events so far.
 var Views = []View{
 	{
@@ -128,6 +128,16 @@ var Views = []View{
 			COALESCE(p.refused_hosts, []), COALESCE(p.diff_truncated, false), COALESCE(p.lists_cut, false),
 			r.created_at, r.started_at, r.ended_at, r.model, r.input_tokens, r.output_tokens, r.cached_tokens, r.cost_usd, r.turns
 			FROM runs r LEFT JOIN run_patches p ON p.run_id = r.id`,
+	},
+	{
+		Name: "decisions",
+		Columns: []duckdb.Column{
+			col("id", vText), col("decided_at", vTime), col("caller", vText), col("provider", vText), col("model", vText),
+			col("questions_hash", vText), col("state_hash", vText), col("answers", vText), col("latency_ms", vInt),
+			col("abstained", vBool), col("calibrated", vBool), col("outcomes", vText), col("outcome_at", vTime),
+		},
+		sel: `SELECT id, decided_at, caller, provider, model, questions_hash, state_hash, answers, latency_ms, abstained,
+			COALESCE(calibrated, false), COALESCE(outcomes, ''), outcome_at FROM decisions`,
 	},
 }
 

@@ -2,7 +2,6 @@ package authority
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -42,14 +41,14 @@ type marker struct {
 // marker from another node, another node id or another verifier version fails its MAC.
 // When no secret can be kept, there is no marker and every start checks in full.
 func newMarker(root *os.Root, network, node string, log *slog.Logger) *marker {
-	key, err := root.ReadFile(secretFile)
-	if err != nil || len(key) != secretSize {
-		key = make([]byte, secretSize)
-		_, _ = rand.Read(key) // never fails
-		if err := atomicfile.WriteIn(root, secretFile, key); err != nil {
-			log.Warn("authority: verified marker off, every start checks every signature", "reason", err)
-			return nil
-		}
+	key, err := atomicfile.Secret(root, secretFile, secretSize)
+	if errors.Is(err, atomicfile.ErrSecretSize) {
+		_ = root.Remove(secretFile) // not a secret: make a new one
+		key, err = atomicfile.Secret(root, secretFile, secretSize)
+	}
+	if err != nil {
+		log.Warn("authority: verified marker off, every start checks every signature", "reason", err)
+		return nil
 	}
 	return &marker{root: root, key: key, version: p2p.VerifyVersion, network: network, node: node, log: log}
 }

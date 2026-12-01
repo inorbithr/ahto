@@ -15,6 +15,7 @@ import (
 	"time"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -91,6 +92,7 @@ func TestAuthorize(t *testing.T) {
 	f := newFixture(t)
 	g, _ := f.gateway(t)
 	agents := agentv1.File_ahto_agent_v1_agent_proto.Services().ByName("AgentService")
+	decides := decidev1.File_ahto_decide_v1_decide_proto.Services().ByName("DecideService")
 	rpc := func(name string) *transcode.Rpc {
 		// The test gateway serves identity and base only; an agent rpc is built from its
 		// descriptor with the GET binding its read has in the proto.
@@ -104,6 +106,13 @@ func TestAuthorize(t *testing.T) {
 				verb = http.MethodGet
 			}
 			return &transcode.Rpc{Backend: "agent", Method: md, Bindings: []transcode.Binding{{Verb: verb}}}
+		}
+		if method, ok := strings.CutPrefix(name, "decide."); ok {
+			md := decides.Methods().ByName(protoreflect.Name(method))
+			if md == nil {
+				t.Fatalf("no rpc %s", name)
+			}
+			return &transcode.Rpc{Backend: "decide", Method: md, Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
 		}
 		r, ok := g.Lookup(name)
 		if !ok {
@@ -175,6 +184,10 @@ func TestAuthorize(t *testing.T) {
 		{"member run events", m, "agent.ListRunEvents", nil, "", codes.PermissionDenied},
 		{"member list agents", m, "agent.ListAgents", nil, "", codes.PermissionDenied},
 		{"member ask", m, "agent.Ask", nil, "", codes.PermissionDenied},
+		{"member decide", m, "decide.Decide", nil, "", codes.PermissionDenied},
+		{"member record outcome", m, "decide.RecordOutcome", nil, "", codes.PermissionDenied},
+		{"admin decide", a, "decide.Decide", nil, "p2", codes.OK},
+		{"admin record outcome", a, "decide.RecordOutcome", nil, "p2", codes.OK},
 		{"admin list runs", a, "agent.ListRuns", nil, "p2", codes.OK},
 		{"admin run events", a, "agent.ListRunEvents", nil, "p2", codes.OK},
 		{"admin ask", a, "agent.Ask", nil, "p2", codes.OK},
