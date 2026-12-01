@@ -242,6 +242,76 @@ service, live checks.
 - No Grok CLI is installed here, so `grok` runs through the xAI API with a key, as the table
   says. It was not run live because no key is set.
 
+## Amendment: connections (2026-12-01)
+
+### Asked
+
+People connect agents three ways: a subscription (the `claude` or `codex` program, the
+default), an Anthropic or OpenAI API key, or a custom API. They also add their own MCP
+servers, with headers, and turn each on or off. All of it is managed on the app's settings
+page. Grok, Mistral and Ollama stay as they are.
+
+### Found
+
+- Agents were set in the config file only. The settings API (RFC 0011) listed them but
+  locked every map and every secret, so the UI could not add an agent or a key.
+- `base_url` was refused for `claude` and `codex`, so a key could not go to another host.
+- An MCP server took `command`, `url` and `env`; a URL server could not send a header, so a
+  server behind a token could not be used. It could not be turned off without removing it.
+- The UI had no settings client: the Settings view read `GET /v1/settings` for display only.
+- DeepSeek (checked 2026-12-01, api-docs.deepseek.com, "Anthropic API" guide) serves an
+  Anthropic-compatible endpoint at `https://api.deepseek.com/anthropic` that takes tool
+  use, so the `claude` program can run against it. Its current models are `deepseek-flash`
+  and `deepseek-v4-pro`.
+
+### Decided
+
+- One code path per protocol, no second driver. An API agent has a `protocol`:
+  - `anthropic`: the claude driver, with the agent's `base_url`, model and key through the
+    key proxy (RFC 0022). The run gets the `claude` program's tools and MCP.
+  - `openai`: the existing chat driver and its tool loop.
+- `deepseek` is a built-in, on by default and ready as soon as a key is set
+  (`AHTO_AGENTS_DEEPSEEK_API_KEY`), `anthropic` by default.
+- `agents.custom.<name>` adds an API agent with the same keys. It prefers `anthropic`.
+- Grok, Mistral and Ollama keep `openai` and their drivers. Their `protocol` row exists and
+  stays at the `openai` default.
+- `claude` and `codex` take `base_url` in `api_key` mode, through the same key proxy.
+- An MCP server takes `headers` (URL servers) and `enabled` (unset means on). Header values
+  are secrets, like keys.
+- The settings API edits `agents.custom` and `agents.mcp.servers` one entry at a time, and
+  saves secrets write-only: never logged, never in an answer, shown as a fingerprint. It
+  does this only while no remote client can reach the gateway (ADR 0022, RFC 0011).
+- The page is Settings, Agents and connections (`#/settings?pane=agents`), as in the
+  approved home mock: tabs for agents, custom APIs and MCP servers.
+- Test reuses the ordinary ask (`POST /v1/agents/{name}/ask`) with a one-word prompt, so a
+  test is a run in the run table, not a new endpoint. There is no restart button: the page
+  says which changes wait for `ahto serve` to start again.
+
+### Built
+
+- `src/agent`: the `protocol` key, `agents.custom`, the DeepSeek built-in, `base_url` for the
+  CLIs in key mode, MCP `headers` and `enabled`, and the registry building custom agents.
+  An `anthropic` agent reports the `claude` program's version; an `openai` custom agent
+  reports its base URL.
+- `src/settings`: `Options.Entries` (maps edited one entry at a time; unsetting an entry's
+  key removes it) and `Options.WriteSecrets`. `config.At` is exported for it.
+- `cli/settings.go` turns both on for agents, and `WriteSecrets` only when
+  `protocol.allow_remote` is off.
+- `ui/app/src/agents-settings.ts` (the rows, grouped, and the saves) and
+  `ui/app/src/views/agents-pane.tsx` (the pane), routed from `views/settings.tsx`.
+
+### Proof (2026-12-01)
+
+- `go test -tags duckdb_arrow ./src/agent/... ./src/settings/...` and golangci-lint pass.
+  `src/agent/connections_test.go` covers the protocols, custom agents, DeepSeek, `base_url`
+  through the proxy, MCP headers in both CLIs' formats and `enabled`. The settings tests
+  cover entries, removal, write-only secrets and the refusal when remote clients can call.
+- The UI: typecheck, build and `test/agents-settings.test.ts` (grouping, protocols, YAML
+  spelling, names, pending rows, the read-only reasons) pass.
+- The pane ran against a gateway built from this branch with a demo config and fake keys:
+  screenshots at 1280 and 390 pixels, light and dark, of each tab. A save of a custom agent
+  and an MCP server with a header showed the fingerprint and the restart note.
+
 ## Status log
 
 - 2026-11-27: opened, design shown to the owner as a page, then built.
@@ -256,3 +326,6 @@ service, live checks.
 - 2026-11-30: in API key mode the CLI holds the run's token in place of the placeholder, and
   the credential proxy serves only that token. Codex also gets `-c model_provider="openai"`
   and is refused in API key mode below codex-cli 0.167.0 (RFC 0022).
+- 2026-12-01: connections: custom API agents, a protocol per API agent, DeepSeek, `base_url`
+  for the CLIs, MCP headers and `enabled`, and the Agents and connections settings page
+  (above, and ADR 0022).
