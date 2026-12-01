@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 const (
@@ -181,11 +183,7 @@ func (m *mirror) write(day string, b []byte, net, node uint64) error {
 		return err
 	}
 	m.day = day
-	tmp := mirrorPos + ".tmp"
-	if err := m.root.WriteFile(tmp, fmt.Appendf(nil, "%d %d\n", net, node), 0o600); err != nil {
-		return err
-	}
-	if err := m.root.Rename(tmp, mirrorPos); err != nil {
+	if err := atomicfile.WriteIn(m.root, mirrorPos, fmt.Appendf(nil, "%d %d\n", net, node)); err != nil {
 		return err
 	}
 	m.net, m.node = net, node

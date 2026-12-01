@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // GitHubAPI is GitHub's REST API.
@@ -162,11 +164,5 @@ func nextLink(h string) string {
 	return ""
 }
 
-// clip keeps a body to 64 KiB.
-func clip(s string) string {
-	const most = 64 << 10
-	if len(s) <= most {
-		return s
-	}
-	return s[:most] + "\n…"
-}
+// clip keeps a body to 64 KiB, cut at a rune boundary.
+func clip(s string) string { return words.Clip(s, 64<<10) }

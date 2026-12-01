@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -197,16 +198,8 @@ func (y *Syncer) Start() {
 	}()
 	go func() {
 		defer y.wg.Done()
-		t := time.NewTicker(y.opt.Tick)
-		defer t.Stop()
-		for {
-			y.tick(time.Now())
-			select {
-			case <-y.ctx.Done():
-				return
-			case <-t.C:
-			}
-		}
+		y.tick(time.Now())
+		tick.Every(y.ctx, y.opt.Tick, func(context.Context) { y.tick(time.Now()) })
 	}()
 	if y.opt.Watch > 0 {
 		y.wg.Add(1)

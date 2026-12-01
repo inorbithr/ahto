@@ -135,9 +135,10 @@ Every text that reaches the store, from the caller or the peer, goes through `cl
 This PR adds `words.Printable` to `clean()`, so control characters from a peer are gone
 before they are stored, not only when printed. Each item of the patch lists is cleaned on
 its own. The query output then also passes the existing masked columns of `limited`, which
-hide an email address as `[email hidden]`. The built-ins mask their text with the agent
-tools' `masked`, which writes `<email>`. A login in a repository URL shows as `***`
-(`git.Redact`).
+hide an email address as `[email hidden]`. The built-ins and agent tools mask their text
+with the same `query.HideEmailsSQL`, so every answer writes `[email hidden]`. This is one
+placeholder since 2026-12-01; before, the agent tools wrote `<email>`. A login in a
+repository URL shows as `***` (`git.Redact`).
 
 The `running` event text names the run's work directory. It is a host path, but it stays
 in the private run store, which only an admin can read. It is not new.
@@ -244,6 +245,46 @@ FROM run_changes ORDER BY created_at DESC LIMIT 10
 <run id> finished linux firecracker <base commit> <sha256 of the diff> [key.txt main.go] [echo [secret] > key.txt go test ./...] [api.anthropic.com]
 ```
 
+## Folded duplicates (2026-12-01)
+
+A cleanup after this RFC folded code that existed twice into one implementation. Each
+fold is its own commit. None changes what a query returns, except the email placeholder
+and the two clip fixes below.
+
+- Limits. `sectionLimit` in `src/source/agenttools.go` is now `limitParam` with a cap
+  of 500 rows per section, not a second copy of the parameter.
+- Email masking. The source package had its own `masked` and email pattern, which wrote
+  `<email>`. It now calls `query.HideEmailsSQL`, the helper behind the workbench's
+  masked columns. Every answer writes `query.HiddenEmail` (`[email hidden]`), and the
+  pattern is the broader one the workbench already used.
+- Email pattern fix. The broader pattern also took the redacted login of a repository
+  URL for an address: `https://***@example.com/r.git` became `https:[email hidden]`,
+  and the repository's host and path were lost. CI caught it in `TestRunBuiltins`. Only
+  excluding `/` from the domain is not enough, because the local part then matches
+  `//***` and the host is still eaten. The pattern now excludes `/` from both parts and
+  needs one character other than `*` in the local part, so `***` is never an address.
+  A first version needed an ASCII letter, digit or `_` there instead, which let an
+  all non-ASCII local part such as `名前@example.jp` through; that is hidden again.
+  `a.b@example.com` and `git@github.com` are still hidden, and a real login such as
+  `https://user@example.com/r.git` still is too, with its scheme and path kept. The UI
+  mask in `ui/app/src/query-data.ts` changed the same way. `TestHideEmails` (Go and
+  SQL) and the `maskRows` UI test hold the same cases and failed before the fix.
+- Test helpers. `querytest.Engine` (`src/query/querytest`) opens a read-only query
+  engine over a fresh lake. The query and agent tests both use it. The source tests call
+  built-ins through one `callBuiltin`, which holds the lookup, defaults and row loop.
+- Tickers. The source poll and the sync scheduler tick run on `tick.Every`.
+- Atomic writes. The audit mirror's watermark and the cgroup test events are written
+  with `atomicfile`, not a fixed temp file and a rename.
+- Process groups. `src/internal/procgroup` (`Own`, `Signal`, `CancelWith`) replaces the
+  hand-written `Setpgid` and `Kill(-pid)` code in `src/agent`, `src/git` and the
+  sandbox guest.
+- Clipping. The sandboxed run's command list, forge message bodies and depwatch tool
+  errors cut text by bytes and could split a UTF-8 rune. They now use `words.Clip`,
+  which cuts at a rune boundary. A command list with invalid UTF-8 cannot be sent as a
+  protobuf string, so this one is a fix, with a test that failed before.
+- `epochSQL` and `unixTime` were listed as a pair but are not duplicates: one is a SQL
+  expression, the other converts a Go integer to a protobuf timestamp. Both stay.
+
 ## Not done
 
 - `ahto query sql` reads the local lake files, not the gateway, so it does not see the run
@@ -261,3 +302,4 @@ FROM run_changes ORDER BY created_at DESC LIMIT 10
 - DuckDB `ALTER TABLE ... ADD COLUMN` refuses a column with a constraint other than a
   default, so the new columns have defaults and no `NOT NULL` (DuckDB documentation,
   "ALTER TABLE", read 2026-11-30).
+- The fold of 2026-12-01 read `main` at 0f3b329 on 2026-12-01.

@@ -177,7 +177,7 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 			if err != nil {
 				return query.Named{}, err
 			}
-			n.SQL = `SELECT commit, path, before, after, author, time, commit_time, ` + masked("subject") + ` AS subject FROM (` + n.SQL + `)`
+			n.SQL = `SELECT commit, path, before, after, author, time, commit_time, ` + query.HideEmailsSQL("subject") + ` AS subject FROM (` + n.SQL + `)`
 			return n, nil
 		}),
 		// Not pure: a new tag on the same head changes the answer, so it is never cached.
@@ -231,7 +231,7 @@ WHERE f.kind IN ('file', 'exec') AND b.is_binary ORDER BY b.size DESC, f.path LI
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT path, line, tag, text FROM (
   SELECT f.path, c.start_line::BIGINT AS line, regexp_extract(c.text, '\b(TODO|FIXME|HACK|XXX)\b', 1) AS tag,
-    left(regexp_replace(trim(c.text), '` + emailPattern + `', '<email>', 'g'), 300) AS text
+    left(` + query.HideEmailsSQL("trim(c.text)") + `, 300) AS text
   FROM f JOIN comments c ON c.blob_oid = f.oid
   WHERE f.kind IN ('file', 'exec') AND NOT c.directive AND regexp_matches(c.text, '\b(TODO|FIXME|HACK|XXX)\b'))
 WHERE ? = 'any' OR tag = ? ORDER BY path, line LIMIT ` + limit(c), []any{c.Args["tag"], c.Args["tag"]}
@@ -248,7 +248,7 @@ WHERE ? = 'any' OR tag = ? ORDER BY path, line LIMIT ` + limit(c), []any{c.Args[
 			// counts for a path of the parser's language. The latest run decides, so a
 			// file a later run parsed is left out.
 			return `SELECT path, language, errors, error FROM (
-  SELECT f.path, p.language, p.status, p.errors::BIGINT AS errors, regexp_replace(coalesce(p.error, ''), '` + emailPattern + `', '<email>', 'g') AS error
+  SELECT f.path, p.language, p.status, p.errors::BIGINT AS errors, ` + query.HideEmailsSQL("coalesce(p.error, '')") + ` AS error
   FROM f JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
   JOIN parse_status p ON p.blob_oid = f.oid AND p.language = v.language
   QUALIFY row_number() OVER (PARTITION BY f.path ORDER BY p.run_id DESC) = 1)
@@ -340,9 +340,6 @@ WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
 	}, s.agentTools()...)
 }
-
-// emailPattern matches an email address, for regexp_replace over a text that may hold one.
-const emailPattern = `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`
 
 // pathParam is the directory or file a built-in reads under.
 var pathParam = function.Param{Name: "path", Type: function.ParamPath, Description: "a directory or file; empty is the whole tree"}

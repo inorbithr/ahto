@@ -12,41 +12,14 @@ import (
 	"testing"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/query/querytest"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
 // milestoneSQL is the query of RFC 0033 and docs/querying.md: per run, what it changed.
 const milestoneSQL = `SELECT run_id, state, peer, provider, base_commit, diff_sha256, files, commands, hosts
 FROM run_changes ORDER BY created_at DESC LIMIT 10`
-
-// queryEngine is a locked-down query engine over an empty lake.
-func queryEngine(t *testing.T) *query.Engine {
-	t.Helper()
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(t.TempDir(), "lake")
-	w, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = w.Close()
-	l, err := lake.Open(t.Context(), s, lake.Read)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	e, err := query.Open(t.Context(), l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.Close() })
-	if err := e.LockDown(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
 
 // TestDispatchThenQuery is the milestone of RFC 0033: after a run dispatched to a peer's
 // sandbox, one SQL query on the caller's run table lists the files the run changed, the
@@ -71,7 +44,7 @@ func TestDispatchThenQuery(t *testing.T) {
 	id := msgs[0].GetRunId()
 
 	sum := sha256.Sum256(box.diff)
-	e := queryEngine(t)
+	e := querytest.Engine(t)
 	admitted := query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return callerSt, nil })
 	res, _, err := e.Select(admitted, milestoneSQL, 10)
 	if err != nil {
