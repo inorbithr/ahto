@@ -481,10 +481,41 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
   };
 }
 
+/** Commits per month across the lake: every month from the first with a commit to `until`'s month, 0 where
+ *  none landed, so a chart's last point is this month (Home's commit tile and panel). */
+export function lakeMonths(repos: RepoLake[], until = Date.now()): { start: number; value: number }[] {
+  const key = (ms: number) => {
+    const d = new Date(ms);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  };
+  const by = new Map<number, number>();
+  for (const r of repos) for (const m of r.months) if (m.start > 0 && m.commits > 0) by.set(key(m.start), (by.get(key(m.start)) ?? 0) + m.commits);
+  if (!by.size) return [];
+  const first = new Date(Math.min(...by.keys()));
+  const end = key(Math.max(until, ...by.keys()));
+  const out: { start: number; value: number }[] = [];
+  for (let i = 0; ; i++) {
+    const start = Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + i, 1);
+    if (start > end) break;
+    out.push({ start, value: by.get(start) ?? 0 });
+  }
+  return out;
+}
+
 /** Where a repository comes from, as the design writes it: its host, or "this Mac" for a folder. */
 export const hostOf = (repo: string) =>
   /^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac";
 
+
+/** A RepoLine's `monthly` counts as points for Trend: each month's UTC start from `firstMonth` ("2023-12")
+ *  on. An unreadable first month gives no points. */
+export function monthPoints(firstMonth: string, monthly: readonly number[]): { start: number; value: number }[] {
+  const m = /^(\d{4})-(\d{2})$/.exec(firstMonth);
+  if (!m) return [];
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  return monthly.map((value, i) => ({ start: Date.UTC(y, mo + i, 1), value }));
+}
 /** One row of the Repositories board, from ListRepositories with `stats` (ADR 0004): one paged call for a
  *  page of rows instead of five reads per repository. `error` and `outdated` mean what they mean on
  *  RepoLake; a lake older than the board sends no stats, which reads as "Needs a newer ahto". */
@@ -513,15 +544,12 @@ export type RepoLine = {
   unread?: boolean;
 };
 
-/** A row's sparkline: `monthly` without the month still running at `now` (wholeMonths), so the line does
- *  not dive on the first days of a month. A repository younger than two whole months keeps it, `partial`
- *  (Spark draws that last step dashed). Without `firstMonth` the months cannot be placed and stay as sent. */
-export function monthlyLine(monthly: number[], firstMonth: string, now: number): { values: number[]; partial: boolean } {
-  const m = /^(\d{4})-(\d{2})$/.exec(firstMonth);
-  if (!m) return { values: monthly, partial: false };
-  const months = monthly.map((commits, i) => ({ start: Date.UTC(+m[1], +m[2] - 1 + i, 1), commits }));
-  const line = wholeMonths(months, now);
-  return { values: line.months.map((x) => x.commits), partial: line.partial };
+/** A row's sparkline as Trend points (monthPoints) without the month still running at `now` (wholeMonths), so
+ *  the line does not dive on the first days of a month. A repository younger than two whole months keeps it,
+ *  `partial` (Trend draws that last step dashed). Without `firstMonth` the months cannot be placed: no points. */
+export function monthlyLine(monthly: readonly number[], firstMonth: string, now: number): { points: { start: number; value: number }[]; partial: boolean } {
+  const line = wholeMonths(monthPoints(firstMonth, monthly), now);
+  return { points: line.months, partial: line.partial };
 }
 
 /** A repository card's months: the last 36 whole ones, or the running one `partial` as in monthlyLine. */

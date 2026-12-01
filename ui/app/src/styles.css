@@ -133,3 +133,41 @@ html.dark,
 ::highlight(ahto-name) {
   background-color: color-mix(in oklab, var(--tone-blue) 18%, transparent);
 }
+
+/* Home's Organise mode (views/home-board.tsx): the dashed outline on each box, the box being dragged, the gap it
+   will drop into, the panels sheet sliding in and the list popovers (views/agent-picker.tsx) opening. */
+.home-org {
+  outline: 1.5px dashed color-mix(in oklch, var(--foreground) 22%, transparent);
+  outline-offset: 3px;
+  border-radius: 14px;
+}
+.home-lifted {
+  box-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.35);
+  border-radius: 14px;
+  cursor: grabbing;
+  opacity: 0.97;
+}
+.home-ph {
+  border: 2px dashed var(--brand-amber);
+  background: color-mix(in oklch, var(--brand-amber) 8%, transparent);
+  border-radius: 14px;
+  min-height: 40px;
+}
+body.home-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+@keyframes sheet-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.sheet-in { animation: sheet-in 0.18s ease-out; }
+@keyframes pop-in {
+  from { transform: scale(0.97); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.pop-in { animation: pop-in 0.12s ease-out; transform-origin: top; }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-in,
+  .pop-in { animation: none; }
+}

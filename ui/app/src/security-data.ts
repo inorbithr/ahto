@@ -320,6 +320,12 @@ export function kindCounts(facets: readonly { value: string; count: bigint | str
 export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
   Math.max(0, int(p.findings) - (kindCounts(p.byKind).dangerous_call ?? 0));
 
+/** A posture's numbers for its findings check and Home's tiles (GetPosture), or null while it is read. */
+export const postureNumbers = (
+  p: { grade: number; gradeReason: string; findings: Count; byKind: readonly { value: string; count: Count }[]; kev: Count; fixable: Count } | null,
+) => p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
+type Count = bigint | string | number;
+
 /** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
  *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
 export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number } | null): Check {

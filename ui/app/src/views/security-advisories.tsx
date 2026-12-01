@@ -25,7 +25,8 @@ import {
   type SearchAdvisoriesResponse,
 } from "../source.ts";
 import { num } from "./lenses.tsx";
-import { Columns, Epss, HBars, LEVEL_COLOR, Meter, SevBadge, SeverityBar, SeverityLegend, pctText, type HBar } from "./security-charts.tsx";
+import { Columns, HBars, LEVEL_COLOR, pctText, type HBar } from "../charts.tsx";
+import { Epss, Meter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dayText } from "../format.ts";
 
 // ── The address ─────────────────────────────────────────────────────────────────────────────────────────

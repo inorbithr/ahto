@@ -5,7 +5,7 @@ title: A home page built on what ahto has
 status: in progress
 date: 2026-12-01
 public: true
-summary: "The app's home (/#/home) still opens on a SQL box and a few counts, while ahto now has peers, security posture, Debugger, tasks, functions and agents. Three chart-led layouts were mocked on the real design tokens and real lake numbers: a command center, a fleet view and a security and health view. Most panels can be fed today; peers, posture history and agent runs need APIs that do not exist yet. Seven chart pieces are built more than once in ui/app and should become one set first."
+summary: "The app's home (/#/home) still opens on a SQL box and a few counts, while ahto now has peers, security posture, Debugger, tasks, functions and agents. Three chart-led layouts were mocked on the real design tokens and real lake numbers: a command center, a fleet view and a security and health view. Most panels can be fed today; peers, posture history and agent runs need APIs that do not exist yet. Seven chart pieces are built more than once in ui/app and should become one set first. Steps 1 and 2 are built: one chart set, and the three tabs with Organise, drag and a per-browser default tab, on real data only."
 ---
 
 ## What was asked
@@ -96,3 +96,74 @@ All three ship, as tabs on the home: Command center, Fleet, and Security and hea
 
 Open: where the per-person layout lives. Browser storage is enough for one machine. Following a person
 across machines needs a settings field, and that waits for step 2.
+
+## What was built (2026-12-01)
+
+Steps 1 and 2 of the order of work, in ui/app. Every box reads a call ui/app already makes; there are no
+sample panels.
+
+### The three tabs
+
+- /#/home opens three tabs: Command center, Fleet, and Security and health. `#command`, `#fleet` and
+  `#health` open one directly; with no hash, home opens on this browser's default tab. The default tab
+  shows a star and "Opens by default"; the others offer "Set as default". On a phone the tab names shorten
+  to Command, Fleet and Health.
+- The boxes are 10 stat tiles and 18 panels (views/home-panels.tsx, `BOXES`), placed per tab by `BOARDS`.
+  Command center has every family; Fleet is sync, agents, agent runs, repositories, commits and people;
+  Security and health is posture by repository, findings by severity, the EPSS and known-exploited lists,
+  advisory feeds, crashes and sync.
+- Agent runs is a panel after all: the Debugger's ListRuns (`listRuns` in debug.ts) already lists the latest
+  runs, so the panel shows them and links each to its run page. The per-day count and the run's prompt
+  still wait on the fields named under "Data that has no API yet".
+- Fleet is thinner than the mock: it has no peers, topology, replication or membership traffic, because
+  `ahto.p2p.v1` does not exist yet. Findings over time is left out for want of a posture history call.
+
+### Organise
+
+- "Organise" turns into "Done organising". In it, each box gets a grip: drag it with a mouse or a finger
+  (the board reflows live, Esc puts it back), or focus the grip and move it with the arrow keys. Tiles move
+  among tiles and panels among panels (`withinGroup`).
+- Each panel has a width chip (a third up to full width), chosen from the same list popover as the agent
+  picker.
+- "Panels list" opens a side sheet with a show or hide switch per box and "Reset to default".
+- Order, hidden boxes and widths are kept per tab, and the default tab once, in this browser only, through
+  local.ts (home-layout.ts: `readLayout`, `writeLayout`, `resetLayout`, `readDefaultView`). Settings' Reset
+  layout clears them, and the agent pick, with the other per-browser choices. The open question above is
+  answered for now by browser storage; following a person across machines still needs a settings field.
+
+### The agent picker
+
+- Home's ask bar has Search, SQL and Agent. Agent asks one agent through AgentService.Ask.
+- The picker is a popover in place of a native select: each row shows the agent's mark, name, maker and a
+  state dot with its reason. Arrows, Home, End, Enter and Esc work (listbox.ts `listKey`), with listbox and
+  option roles. Under 640px it opens as a bottom sheet. Its foot, "Manage agents…", links to Settings ›
+  Agents, the pane that turns agents on, keys and tests them.
+
+### Duplicates folded
+
+| Was | Now |
+|---|---|
+| `Bar` (home), `LoadBar` (lake), the bar inside `ShareBar` | one `Fill` in charts.tsx |
+| `Spark` (lake) and the hand-drawn lines on home | `Trend` with `bare`, fed by `monthPoints`; `monthlyLine` returns points |
+| `HBars`, `Columns`, `Trend`, `ShareBar`, `Kpi`, the tooltip (views/security-charts.tsx) | one chart set in charts.tsx; security-charts.tsx keeps only the Security lens's own charts |
+| `Logo` (home) | the brand's `AhtoMark` |
+| Home's own lake totals per month | `lakeMonths` in lake-data.ts |
+| The posture numbers worked out in the findings check and again on home | `postureNumbers` in security-data.ts |
+| The Debugger's link helpers, private to its page | `traceAt`, `crashAt` and `runPageAt` in debug.ts |
+| Home's `Filled` and `Head` | `HomeBoard` |
+| Two agent clients: Home's and the Agents pane's (`listAgents` twice, Ask twice) | agents.ts lists and asks; agents-settings.ts reuses it, and the pane's Test is `askAgent` with one turn |
+
+Left for later: the workbench's `Bars` is a range selector, not a chart, and stays; the Debugger's agent
+select is a run filter, not a picker, and stays native; `cached` lives in views/security-advisories.tsx and
+could move to api.ts.
+
+### Tests
+
+- ui/app/test/home-layout.test.ts: the hash and default tab, a stored layout read back against a changed
+  board, moving and stepping past hidden boxes, hiding, widths, the group rule and reset.
+- ui/app/test/listbox.test.ts: the list keys.
+- ui/app/test/lake-data.test.ts: `monthlyLine` as points.
+- `pnpm typecheck` and `pnpm test` pass: 456 tests, 455 pass, 1 skipped, 0 fail. ui/app has no lint script.
+- Screenshots at 1440 and 390 wide, light and dark, of each tab, Organise, the panels list and the picker:
+  no page is wider than its screen.
+

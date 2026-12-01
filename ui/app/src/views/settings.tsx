@@ -22,6 +22,8 @@ import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
+import { PICK_KEY } from "../agents.ts";
+import { HOME_KEYS } from "../home-layout.ts";
 import { PINS_KEY } from "../pins.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
@@ -29,8 +31,8 @@ import { AgentsPane } from "./agents-pane.tsx";
 import { IntervalSelect, openAdd, plural, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
-/** What Reset layout clears: the keys devmode.ts, theme.ts, pins.ts, views/workbench.tsx and the lake's preloader write. */
-const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY];
+/** What Reset layout clears: the keys devmode.ts, theme.ts, pins.ts, home-layout.ts, agents.ts, views/workbench.tsx and the lake's preloader write. */
+const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY, PICK_KEY, ...HOME_KEYS];
 /** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 

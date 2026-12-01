@@ -19,5 +19,5 @@ test("the demo's list turns off exactly the writes it names", () => {
 });
 
 test("the names match the full proto method names the server lists", () => {
-  for (const name of Object.values(RPC)) assert.match(name, /^ahto\.(source|function)\.v1\.\w+Service\.\w+$/);
+  for (const name of Object.values(RPC)) assert.match(name, /^ahto\.(source|function|agent)\.v1\.\w+Service\.\w+$/);
 });

@@ -36,7 +36,8 @@ import {
 import { blobHref, num } from "./lenses.tsx";
 import { Ids, KevMark, SEV_OPTIONS, advisoryHref, ms, useRead, useSearchText } from "./security-advisories.tsx";
 import { useMore } from "../paging.ts";
-import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, TipRow, type HBar } from "./security-charts.tsx";
+import { HBars, LEVEL_COLOR, ShareRow, TipRow, type HBar } from "../charts.tsx";
+import { Epss, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dayText } from "../format.ts";
 import { type At } from "./workbench.tsx";
 

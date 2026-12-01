@@ -21,7 +21,7 @@ import {
   FINDING_KINDS,
   findingsCheck,
   gradeLetter,
-  gradedCount,
+  postureNumbers,
   int,
   kindCounts,
   LEVEL_TEXT,
@@ -36,26 +36,8 @@ import {
 import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useSources } from "./security-advisories.tsx";
-import {
-  Columns,
-  GradeMark,
-  HBars,
-  Kpi,
-  LEVEL_COLOR,
-  LEVEL_ICON,
-  LEVEL_TEXT_CLASS,
-  Epss,
-  RiskMatrix,
-  SafetyRing,
-  Scatter,
-  Scope,
-  SevBadge,
-  SeverityBar,
-  SeverityLegend,
-  ShareBar,
-  ShareRow,
-  type HBar,
-} from "./security-charts.tsx";
+import { Columns, HBars, Kpi, LEVEL_COLOR, LEVEL_ICON, LEVEL_TEXT_CLASS, ShareBar, ShareRow, type HBar } from "../charts.tsx";
+import { GradeMark, Epss, RiskMatrix, SafetyRing, Scatter, Scope, SevBadge, SeverityBar, SeverityLegend } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText } from "../format.ts";
 import { type At } from "./workbench.tsx";
@@ -64,10 +46,6 @@ const DAY = 86_400_000;
 const go = (href: string) => () => {
   location.hash = href;
 };
-
-/** The posture's numbers for the checks, or null while it is read. */
-const postureNumbers = (p: GetPostureResponse | null) =>
-  p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
 
 /** The safety level's checks this tab answers itself (the repository's flaws, the advisory data), after the
  *  ones the lens passes in (maintenance, ownership, the code scan). */

@@ -89,6 +89,9 @@ import {
   type Target,
   type Targets,
   type TraceSummary,
+  crashAt,
+  runPageAt,
+  traceAt,
 } from "../debug.ts";
 import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
@@ -108,10 +111,6 @@ const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs"];
 /** Probes and runs change by the second while open: those lists read again this often. */
 const LIVE_EVERY = 5_000;
 
-/** The address of a trace (and a span in it), or of a crash group; a tab's is debuggerAt (debug.ts). */
-export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
-export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
-export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
 
 /** Milliseconds since the epoch from an RFC 3339 time; NaN when there is none. */
 const msOf = (ts: string | null | undefined) => usOf(ts) / 1000;
