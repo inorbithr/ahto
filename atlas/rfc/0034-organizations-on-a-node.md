@@ -37,7 +37,8 @@ session while this session builds the backend.
   and `GetNetwork`; none is in `proto/`.
 - **Invites join a person, not a node.** `IdentityService.CreateInvite` and `AcceptInvite`
   add a person with a role to the identity log. They carry no CA, bootstrap or network id,
-  and there is no `ahto p2p join`.
+  and there is no `ahto p2p join`. The node invite below is a separate thing: it adds a
+  network to a node, and the identity invite stays as it is.
 - **Per-repository rules today:**
   - `GrantRole` scopes a role to repository globs (`Grant.scoped`, checked in
     `identity.Service.Authorize` with `protocol.Policy`);
@@ -65,8 +66,10 @@ session while this session builds the backend.
    network. The chosen network is client state, carried in the URL. The server keeps no
    "current network".
 6. **Joining is a signed invite plus the existing admit.** The invite carries the network id,
-   CA public key, bootstrap addresses, admission and an expiry, signed by the CA. `ahto p2p
-   join` refuses it unless the CA fingerprint given on the command line matches.
+   the genesis entry of its membership log (which holds the CA public key), the bootstrap
+   addresses and an expiry, signed by the CA. Admission follows from the CA: a network with
+   one admits members. `ahto p2p join` refuses the invite unless the fingerprint given on the
+   command line matches the log's.
 
 Why per-node settings and not the log: what leaves a laptop is the laptop owner's decision.
 A share in the organization's log would let whoever holds the CA key publish someone else's
@@ -161,16 +164,25 @@ own shares, and says that members' repositories are not available yet.
 
 ### Join
 
-1. An admin with the CA key runs `ahto p2p invite --network acme --ttl 24h`. The invite is a
-   base64 blob, signed by the CA:
-   - network id, admission, CA public key;
-   - bootstrap addresses;
-   - expiry.
+1. An admin with the CA key runs `ahto p2p invite --network acme --ttl 24h` (at most 168h).
+   The invite is one base64url line of JSON, signed by the CA over a domain prefix
+   (`ahto/p2p-invite/v1`) so the signature cannot pass for a log entry's:
+   - version and network id;
+   - the log's genesis entry, which holds the CA public key;
+   - bootstrap addresses (the network's, or `--bootstrap`);
+   - expiry, to the second.
    It holds no private key. A network with a `psk_file` cannot be joined this way; the
-   command says to copy the file out of band.
-2. The joiner runs `ahto p2p join <invite> --fingerprint <hex>`. It checks the signature, the
-   expiry and that the fingerprint matches the CA. It then adds the network to the settings
-   file with `share: []`, makes the network's key, and prints the peer ID.
+   command says to copy the file out of band. A network with no bootstrap is refused.
+2. The joiner runs `ahto p2p join <invite> --fingerprint <fingerprint>`. It checks the
+   version, the signature, the expiry and that the fingerprint matches the log's (case and
+   spaces ignored). It then adds the network to the saved settings file (the one
+   `UpdateSettings` writes, `AHTO_SETTINGS_FILE` or `settings.yaml` in the user config
+   directory) with no `share`, turns `p2p.enabled` on if it was off, writes the one-entry
+   log and makes the network's key where `serve` looks, and prints the peer ID. It refuses
+   a network the node is already in, and a config file that sets `p2p.networks` or
+   `p2p.enabled` itself, since the saved file would then hide those; it prints the YAML to
+   add there by hand. `--p2p-listen` sets the network's own listen for a server-mode node
+   that is in another network already.
 3. The admin runs the existing `ahto p2p admit <peer id>`, which signs the member into the
    log. The joiner's node finds the log from the bootstrap and connects.
 
@@ -223,7 +235,14 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
        addresses; `members` counts live members, not log entries.
 3. **Join.** `ahto p2p invite` and `ahto p2p join`. Tests: a good invite joins; a wrong
    fingerprint, a changed byte, an expired invite and a psk network are each refused; the
-   settings file keeps its other contents and comments.
+   settings file keeps its other keys.
+   - **Built (2026-12-01):**
+     - `cli/p2p_invite.go`: `ahto p2p invite` and `ahto p2p join` as described in Join;
+     - `settings.WriteFile` is exported so join saves the way the settings service does
+       (atomic replace, mode 0600);
+     - the saved file keeps its other keys but loses its comments, as `UpdateSettings`
+       already does, since it is rewritten from the parsed tree;
+     - a first join with no saved file creates it.
 4. **Docs and the demo runbook.** `docs/p2p.md`, and `docs/networking.md`, which still
    describes joining as if invites added nodes.
 5. **Enforcement where data leaves.** With RFC 0008 chunk 5: announce, serve, fetch and

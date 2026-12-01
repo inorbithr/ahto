@@ -207,7 +207,7 @@ func (s *Server) UpdateSettings(ctx context.Context, req *settingsv1.UpdateSetti
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "settings: %v", err)
 	}
-	if err := write(s.opts.SavedFile, next); err != nil {
+	if err := WriteFile(s.opts.SavedFile, next); err != nil {
 		return nil, s.failed(err)
 	}
 
@@ -550,9 +550,9 @@ func secret(key string) bool {
 	return false
 }
 
-// write replaces path with data in one step, readable by its owner only. Empty data
+// WriteFile replaces path with data in one step, readable by its owner only. Empty data
 // removes the file.
-func write(path string, data []byte) error {
+func WriteFile(path string, data []byte) error {
 	if len(data) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err

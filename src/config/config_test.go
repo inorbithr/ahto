@@ -243,6 +243,20 @@ func TestTraceEditOptional(t *testing.T) {
 		t.Errorf("reset all = %q, %v", data, err)
 	}
 
+	// A saved file with only blank lines or comments holds no document: Trace reads it as
+	// empty and Edit writes into it.
+	for _, blank := range []string{"\n  \n", "# nothing yet\n"} {
+		if err := os.WriteFile(saved, []byte(blank), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := Trace[serviceA](ctx, Development, Optional(saved)); err != nil {
+			t.Errorf("trace over %q: %v", blank, err)
+		}
+		if data, err := Edit([]byte(blank), map[string]any{"http.tls": true}, nil); err != nil || !strings.Contains(string(data), "tls: true") {
+			t.Errorf("edit over %q: %q, %v", blank, data, err)
+		}
+	}
+
 	// A bad value in candidate text is refused before it is saved.
 	if _, _, err := Trace[serviceA](ctx, Development, TextSource("saved", []byte("http:\n  max_conns: 0\n"))); err == nil {
 		t.Error("max_conns 0 accepted")

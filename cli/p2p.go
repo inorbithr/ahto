@@ -153,6 +153,8 @@ func P2PCommand() *ucli.Command {
 				},
 			},
 			p2pCACommand(network),
+			p2pInviteCommand(network),
+			p2pJoinCommand(),
 			p2pAdmitCommand(network),
 			p2pRevokeCommand(network),
 			p2pGuardianCommand(network),
