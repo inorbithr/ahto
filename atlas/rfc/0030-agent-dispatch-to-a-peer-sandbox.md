@@ -501,18 +501,18 @@ before the fix and passes after.
 
 Run the first milestone with the two ends on two machines: from a Mac, one
 `ahto agent run claude --on <peer> --provider firecracker <repo> <commit> "<prompt>"` runs
-claude in a microVM on nevio-server and brings back a patch, then one SQL query through the
+claude in a microVM on the Linux test host and brings back a patch, then one SQL query through the
 Mac's gateway shows that run's files, commands, hosts and commit. Fix any ahto bug on the
 way.
 
 ### Setup
 
-- origin/main 69c5efa. The Mac ran a darwin build; nevio-server built its own linux build,
+- origin/main 69c5efa. The Mac ran a darwin build; the Linux test host built its own linux build,
   the guest and the test binary there (cgo cross builds fail, see Limits), and the image
   from `mise run sandbox:image`.
 - The Mac gateway ran on its own loopback port and data folder. The Mac founded network
   `ms` (`ahto p2p ca init`), admitted both nodes (`ahto p2p admit <id> --network ms
-  --role bootstrap`, both authority voters) and invited nevio-server with
+  --role bootstrap`, both authority voters) and invited the Linux test host with
   `ahto p2p invite`. The peer ran in the foreground under sudo (for the jailer only), with
   every file in temporary folders, its binaries and image root-owned and the jail base on
   `/var/tmp` (the jailer refuses a `nodev` mount).
@@ -550,7 +550,7 @@ FROM run_changes ORDER BY created_at DESC LIMIT 10
 | queued to finished | 2.40 s | 3.43 s on the peer |
 | the CLI, end to end | 2.47 to 2.48 s | 3.83 s |
 
-The times include the GitHub fetch on the peer. `TestLive` on nevio-server: boot (jailer
+The times include the GitHub fetch on the peer. `TestLive` on the Linux test host: boot (jailer
 start to agent hello) 199 ms at the median, 198 to 205 ms over 5 boots.
 
 ### Found
@@ -575,7 +575,7 @@ start to agent hello) 199 ms at the median, 198 to 205 ms over 5 boots.
 - After a peer restart, the first p2p connect from the Mac was refused ("this node is not
   on its list") and the retry worked. Not looked into.
 
-### Cleanup on nevio-server
+### Cleanup on the Linux test host
 
 After the runs: no `ahto`, `firecracker` or `jailer` process, no tmux session, and no cgroup
 named `ahto*` or `*firecracker*`. The temporary folders are removed. The empty
@@ -585,9 +585,65 @@ is from the runs on 2026-11-30.
 
 ### Still open
 
-- A real claude run needs a model credential in the peer gateway's environment on
-  nevio-server: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) with
-  `agents.claude.auth: subscription`, or `AHTO_AGENTS_CLAUDE_API_KEY` with
-  `auth: api_key`.
+- A real claude run needed a model credential on the peer; done below with a subscription
+  token.
 - The peer URL was loopback over an SSH forward, so the TLS path for a remote caller was
   not exercised from the second machine.
+
+### The real claude run (2026-12-01, later)
+
+The same setup on this branch's build (7141e28), a new network, new keys and new temporary
+folders. The peer gateway ran with `agents.claude.auth: subscription` and
+`CLAUDE_CODE_OAUTH_TOKEN` set inline on its start command from a token file on
+the Linux test host; the token was never printed, copied or sent to the Mac.
+
+```sh
+ahto agent run --on box --provider firecracker \
+  --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d \
+  claude https://github.com/octocat/Hello-World.git "add a one-line comment to the README"
+```
+
+The patch it returned:
+
+```diff
+--- a/README
++++ b/README
+@@ -1 +1,3 @@
+ Hello World!
++
++<!-- This README is intentionally minimal. -->
+```
+
+`run_changes` on the Mac: run 01M8RXP6EQVRSGET6ZKS4FNFQN, `finished`, peer `box`,
+`firecracker`, base 7fd1a60b, diff sha256 73c808c2…e413, files `README`, two commands
+(`ls … head -5 /work/README*`, `printf … >> README && cat README`), hosts
+`api.anthropic.com`. 17459 input and 252 output tokens over 3 turns.
+
+| | real claude run |
+|---|---|
+| queued to first agent tool call | 2.89 s (Mac) |
+| queued to finished | 5.36 s on the Mac, 5.29 s on the peer |
+| the CLI, end to end | 5.47 s |
+| VM boot (`TestLive`, jailer start to agent hello, same image) | 204 ms median, 194 to 226 ms over 5 boots |
+
+The credential stayed out of the microVM, checked three ways:
+
+- **Code.** The guest's environment is built in `agentRun`: the model base URL points at
+  the in-guest proxy and `CLAUDE_CODE_OAUTH_TOKEN` carries the run's own token. The egress
+  route answers 401 to any request whose `Authorization` is not `Bearer <run token>`, then
+  drops the client's auth headers and sets the real one on the host. The jailer starts
+  Firecracker with a fixed two-variable environment, so the host-side VM process does not
+  inherit it either.
+- **The run.** The model calls succeeded, which the route allows only with the run token;
+  the peer log has no `no valid client token` warning.
+- **Inside the guest.** A second run (01M8RXV7PYKVG9973CZEETBFZK) ran a shell check: no
+  variable in the tool's environment, and no `/proc/*/environ` it could read, held a value
+  starting with `sk-ant-`; `ANTHROPIC_BASE_URL` was the in-guest proxy and
+  `ANTHROPIC_API_KEY` was unset. The peer's log has no `sk-ant-oat` either. A third run that
+  asked the agent to list which guest processes hold the token variable was refused by the
+  model as a credential-hunting pattern, so the claude process's own environment was not
+  read from inside.
+
+Cleanup: no `ahto`, `firecracker` or `jailer` process and no `ahto*` cgroup on
+the Linux test host. The empty `ahto-sandbox` parent cgroup appeared again and was removed by
+hand, as before. The temporary folders on both machines are removed; the token file stays.
