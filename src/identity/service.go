@@ -167,16 +167,15 @@ func (s *Service) Fingerprint() (string, error) {
 }
 
 // SignKeyChallenge is the key proof of a sign-in challenge: k signs
-// SHA-256(SignText(fingerprint, nonce, origin, audience)), and the credential id is k's log
-// key in hex. `ahto ui` proves the node key this way for a one-time code, and a gateway for
-// a session at a peer (RFC 0030).
+// SHA-256(SignText(fingerprint, nonce, origin, audience)) through p2p.SignDomain, and the
+// credential id is k's log key in hex. `ahto ui` proves the node key this way for a
+// one-time code, and a gateway for a session at a peer (RFC 0030).
 func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin, audience string) (*identityv1.KeySignature, error) {
 	key, err := p2p.KeyV2(k)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(SignText(fingerprint, nonce, origin, audience))
-	sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	sig, err := p2p.SignDomain(k, SignContext, signBody(fingerprint, nonce, origin, audience))
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +187,12 @@ func SignKeyChallenge(k crypto.Signer, fingerprint string, nonce []byte, origin,
 // is the peer id of the node that made the challenge, so a node that relays another's
 // challenge gets a signature that the other refuses.
 func SignText(fingerprint string, nonce []byte, origin, audience string) []byte {
-	return []byte(SignContext + fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin + "\n" + audience)
+	return append([]byte(SignContext), signBody(fingerprint, nonce, origin, audience)...)
+}
+
+// signBody is SignText after SignContext, the part p2p.SignDomain puts behind the domain.
+func signBody(fingerprint string, nonce []byte, origin, audience string) []byte {
+	return []byte(fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin + "\n" + audience)
 }
 
 // challenge is the nonce for rnd and exp: it names the network and the origin without any
@@ -312,8 +316,7 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
 	}
 	g, ok := s.log.Snapshot().Credential(key)
-	digest := sha256.Sum256(SignText(fp, nonce, origin, s.Self))
-	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
+	if !ok || !p2p.VerifyDomain(key, SignContext, signBody(fp, nonce, origin, s.Self), proof.GetSignature()) {
 		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
 	}
 	return g, key, nil

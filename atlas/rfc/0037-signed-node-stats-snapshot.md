@@ -171,10 +171,36 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
   DebugService with the glob `debug.*`. It now denies each DebugService method by name except
   `GetNodeStats`, which the admin-only rule guards instead. DebugService has no streaming
   methods, so no method escapes the list; a test lists them.
-- **Duplicates found, left for their own change.** Domain-prefixed ed25519 signing now exists in
-  three places (the invite, the sign-in challenge and this snapshot). Folding them into one helper
-  touches security code, so it is proposed separately. `src/perf` reads `runtime/metrics` with an
-  unexported helper; `nodestats` reads its two metrics directly rather than export it.
+- **Duplicates found, left for their own change.** Domain-prefixed signing existed in three
+  places (the invite, the sign-in challenge and this snapshot); the fold below joins two of them.
+  `src/perf` reads `runtime/metrics` with an unexported helper; `nodestats` reads its two
+  metrics directly rather than export it.
+
+## Built: one domain signer (2026-12-01)
+
+- **What landed.** `p2p.SignDomain(k, domain, msg)` signs SHA-256 of the domain followed by the
+  message with any log key (ed25519, P-256, ML-DSA-65), through the same `sign` the membership
+  log uses. `p2p.VerifyDomain` and `p2p.DomainDigest` go with it. The snapshot's `Build` and
+  `Verify`, `identity.SignKeyChallenge` and the sign-in verifier now call them. No signature
+  changes: a test pins one ed25519 signature made the old way.
+- **A bug it fixed.** `SignKeyChallenge` with a P-256 device key answered an ASN.1 (DER)
+  signature, which the verifier refuses, so such a key could not sign in through it. It now
+  answers `r || s` with the low `s`, as the log does. The new test fails on the old code.
+- **The seven domains**, and why five stay where they are:
+
+  | Domain | Where | Through `SignDomain` |
+  |---|---|---|
+  | `ahto/signin/v2\n` | `identity.SignContext` | yes |
+  | `ahto/node-stats/v1\n` | `nodestats.Domain` | yes |
+  | `ahto/p2p-invite/v1\n` | `cli` invite | no: raw ed25519 over the bytes with the CA key, not a digest |
+  | `ahto/members/v1\n` | `p2p` log v1 | no: part of the log's stored format |
+  | `ahto/members/v2\x00` | `p2p` log v2 | no: part of the log's stored format |
+  | `ahto/person/v1\n` | `identity` invites | no: a hash, never signed |
+  | `ahto-poc` | `identity.PossessionContext` | no: only verified here; the browser signs it |
+
+- **The guard.** A test in `cli` lists all seven and fails if one equals or begins another, so a
+  message signed under one domain cannot pass under another. `p2p` pins its two unexported log
+  domains so that list cannot drift.
 
 ## Risks
 

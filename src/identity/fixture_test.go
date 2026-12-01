@@ -98,11 +98,20 @@ func (f *fixture) person(t testing.TB, id string, roles p2p.RoleSet, glob string
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _ := p2p.KeyV2(dev)
+	f.personWith(t, id, dev, roles, glob)
+	return dev
+}
+
+// personWith adds the person id with dev as its one credential.
+func (f *fixture) personWith(t testing.TB, id string, dev crypto.Signer, roles p2p.RoleSet, glob string) {
+	t.Helper()
+	key, err := p2p.KeyV2(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(id), []byte(id)}})
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(id), key, nil, nil}})
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{[]byte(id), []byte(glob)}})
-	return dev
 }
 
 // ctx is a call from origin, carrying the session the gateway resolved, if any.

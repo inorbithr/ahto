@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -224,5 +226,27 @@ func TestP2PInviteRefuses(t *testing.T) {
 	writeConfig(t, f.adminCfg, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      psk_file: %s\n      listen: [/ip4/127.0.0.1/tcp/0]\n      bootstrap: [%s]\n", keys, psk, f.boot))
 	if _, err := ahtoAt(t, f.adminCfg, "invite"); err == nil || !strings.Contains(err.Error(), "pre-shared key") {
 		t.Errorf("invite for a psk network: %v", err)
+	}
+}
+
+// TestSignatureDomainsDistinct lists every domain prefix ahto signs or hashes under. No
+// prefix may equal or begin another, or one signed message could pass as another kind.
+// The two membership-log prefixes are unexported in p2p and pinned by its TestLogDomains.
+func TestSignatureDomainsDistinct(t *testing.T) {
+	domains := map[string]string{
+		"sign-in":     identity.SignContext,
+		"possession":  identity.PossessionContext,
+		"node stats":  nodestats.Domain,
+		"invite":      inviteDomain,
+		"members v1":  "ahto/members/v1\n",
+		"members v2":  "ahto/members/v2\x00",
+		"person hash": "ahto/person/v1\n",
+	}
+	for a, da := range domains {
+		for b, db := range domains {
+			if a != b && strings.HasPrefix(db, da) {
+				t.Errorf("domain %s (%q) begins domain %s (%q)", a, da, b, db)
+			}
+		}
 	}
 }

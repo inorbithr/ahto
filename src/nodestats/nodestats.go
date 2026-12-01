@@ -10,8 +10,6 @@ package nodestats
 import (
 	"context"
 	"crypto"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -306,8 +304,7 @@ func (c *Collector) sign(b *Body) (*Document, error) {
 			return nil, err
 		}
 	}
-	digest := Digest(body)
-	sig, err := c.Signer.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	sig, err := p2p.SignDomain(c.Signer, Domain, body)
 	if err != nil {
 		return nil, err
 	}
@@ -315,14 +312,6 @@ func (c *Collector) sign(b *Body) (*Document, error) {
 		Schema: Schema, Body: string(body), Fingerprint: fp,
 		Key: hex.EncodeToString(key), Signature: base64.StdEncoding.EncodeToString(sig),
 	}, nil
-}
-
-// Digest is what is signed: SHA-256 of Domain and the body.
-func Digest(body []byte) [sha256.Size]byte {
-	h := sha256.New()
-	h.Write([]byte(Domain))
-	h.Write(body)
-	return [sha256.Size]byte(h.Sum(nil))
 }
 
 // Verify checks d's signature against its own key and answers the body it covers. It
@@ -340,8 +329,7 @@ func Verify(d *Document) (*Body, error) {
 	if err != nil {
 		return nil, errors.New("nodestats: the signature is not base64")
 	}
-	digest := Digest([]byte(d.Body))
-	if !p2p.VerifyKey(key, digest[:], sig) {
+	if !p2p.VerifyDomain(key, Domain, []byte(d.Body), sig) {
 		return nil, errors.New("nodestats: the signature does not match the body")
 	}
 	var b Body
