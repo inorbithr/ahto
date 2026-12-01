@@ -4414,7 +4414,8 @@ export type SymbolHit = Message<"ahto.source.v1.SymbolHit"> & {
   path: string;
 
   /**
-   * The line where the symbol starts, from 1.
+   * The line of the declaration itself, after its doc comment, from 1: a
+   * function's func line.
    *
    * @generated from field: int32 start_line = 5;
    */

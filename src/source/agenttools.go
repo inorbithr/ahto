@@ -170,9 +170,10 @@ func isTest(col string) string {
 	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
 }
 
-// symbolCols are the columns of a definition table d.
-const symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+// symbolCols are the columns of a definition table d: start_line counts from the doc
+// comment, line is the line of the declaration itself (a function's func line).
+var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
+  s.start_line::BIGINT AS start_line, ` + query.DeclLineSQL("s") + ` AS line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // nameMatch is the condition on symbols s of the name, container and path params, and
 // its args.
@@ -202,11 +203,11 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // type checker: a Go parameter's, written in the caller's signature. A method call on a
 // parameter of the method's type ranks first (method of a parameter of its type), and one
 // on a parameter of another type (t.Run with t *testing.T) is not a caller.
-const callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
+var callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
 FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
     CASE WHEN fit THEN 0 ELSE near0 END AS near
-  FROM (SELECT d.path AS d_path, d.start_line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+  FROM (SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
@@ -236,7 +237,7 @@ const goParam = `[(,] ?([A-Za-z_][A-Za-z0-9_]*) (\*?[A-Za-z_][A-Za-z0-9_.]*)`
 
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
-const refsSQL = `SELECT d.path AS d_path, d.start_line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
+const refsSQL = `SELECT d.path AS d_path, d.line AS d_line, d.name AS d_name, rf.path, x.start_line::BIGINT AS line,
   coalesce(us.container || '.', '') || coalesce(us.name, '') AS user, x.kind
 FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 LEFT JOIN symbols us ON us.blob_oid = x.blob_oid AND us.idx = x.symbol_idx
@@ -308,7 +309,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     'no symbol of this name at the commit; search_code finds it as text' AS detail, 1 AS rn
   WHERE NOT EXISTS (SELECT 1 FROM d)
   UNION ALL
-  SELECT 1, 'definition', path, start_line, coalesce(container || '.', '') || name,
+  SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
     row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d
   UNION ALL
@@ -545,7 +546,7 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	p.sql("refs", refsSQL)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	p.sql("u", `
-  SELECT 1 AS o, 'symbol' AS section, path, start_line AS line, coalesce(container || '.', '') || name AS name,
+  SELECT 1 AS o, 'symbol' AS section, path, line, coalesce(container || '.', '') || name AS name,
     kind || coalesce(' ' || signature, '') AS detail, row_number() OVER (ORDER BY path, start_line) AS rn FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
