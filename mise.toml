@@ -233,6 +233,13 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
 run = "scripts/sandbox-image.sh"
 
+# ---- formal specs (RFC 0036) ----
+
+# Opt-in: no gate runs it. It needs Java 11 or newer and caches one pinned tla2tools.jar.
+[tasks."spec:check"]
+description = "Model-check the TLA+ specs in atlas/specs with TLC: every cfg, or one spec by name (docs/specs.md)"
+run = "scripts/spec-check.sh"
+
 # ---- security ----
 
 [tasks.vuln]

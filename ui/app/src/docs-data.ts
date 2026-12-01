@@ -49,7 +49,7 @@ export const GROUP_BLURBS: Record<DocGroup, string> = {
   api: "One port, every surface: MCP, REST, gRPC and more.",
   security: "Advisories and findings, sign-in, and logins for private repositories.",
   operate: "Settings, closed networks of your own machines and storage adapters.",
-  project: "Build and test ahto, and its licence.",
+  project: "Build and test ahto, check its protocol specs, and its licence.",
 };
 /** The groups in sidebar order, each with its pages' slugs in reading order. The README's sections and the
  *  docs/*.md files both use these slugs; the group a page is in never changes its address. */
@@ -60,7 +60,7 @@ export const LAYOUT: [DocGroup, string[]][] = [
   ["api", ["the-api", "gateway"]],
   ["security", ["security", "identity", "private-repositories"]],
   ["operate", ["configuration", "networking", "p2p", "adapters"]],
-  ["project", ["development", "licence"]],
+  ["project", ["development", "specs", "licence"]],
 ];
 export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);
 const PLACE = new Map<string, [DocGroup, number]>(LAYOUT.flatMap(([g, slugs]) => slugs.map((s, i): [string, [DocGroup, number]] => [s, [g, i]])));

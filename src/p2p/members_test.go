@@ -165,6 +165,55 @@ func TestLog(t *testing.T) {
 	}
 }
 
+// A key the CA delegated signs admits until the CA undelegates it; it never delegates
+// itself; a node that replays the chain agrees at every step. This is the SignedByAdmin
+// invariant of atlas/specs/MembershipLog.tla (RFC 0036).
+func TestDelegatedKeySigns(t *testing.T) {
+	key, _, l := testCA(t)
+	admin, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminKey, err := PublicCA(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, c := randomID(t), randomID(t)
+
+	if _, err := l.Add(admin, Entry{Action: ActAdmit, Peer: b.String()}); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("an admit before the delegation: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActDelegate, Key: adminKey}); err != nil {
+		t.Fatal(err)
+	}
+	admit(t, l, admin, b, "laptop-1")
+	other, err := PublicCA(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(admin, Entry{Action: ActDelegate, Key: other}); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a delegated key delegating: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActUndelegate, Key: adminKey}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(admin, Entry{Action: ActRevoke, Peer: b.String()}); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a revoke after the undelegation: %v", err)
+	}
+	admit(t, l, key, c, "laptop-2")
+
+	replay := NewLog("acme", nil)
+	if n, err := replay.Merge(l.Since(0)); err != nil || uint64(n) != l.Len() {
+		t.Fatalf("replay: %d of %d, %v", n, l.Len(), err)
+	}
+	if replay.Fingerprint() != l.Fingerprint() {
+		t.Error("the replayed log differs")
+	}
+	if m, ok := replay.Member(b); !ok || !m.Live(time.Now()) {
+		t.Errorf("the delegated admit after replay: %+v %v", m, ok)
+	}
+}
+
 // A members network: a node that holds only the CA and a bootstrap pin fetches the log
 // and gets in; a stranger and an expired member are refused; an entry the admin adds on
 // the bootstrap node spreads A to B to C; a revoked member is cut off; an admin node
