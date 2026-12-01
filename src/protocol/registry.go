@@ -349,6 +349,11 @@ func (g *Gateway) load(ctx context.Context) {
 	g.table.Store(t)
 }
 
+// WriteToken is the token this gateway requires in the Ahto-Write header on writes
+// when identity is off, or "" when it requires none: a client in the same process,
+// such as the bench, sends it.
+func (g *Gateway) WriteToken() string { return g.writeToken }
+
 // Denied returns the full proto names of the rpcs protocol.rpcs refuses, sorted.
 func (g *Gateway) Denied() []string {
 	if t := g.table.Load(); t != nil {

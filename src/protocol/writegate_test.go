@@ -40,6 +40,9 @@ func TestWriteGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	if got := g.WriteToken(); got != token { // what an in-process client such as the bench sends
+		t.Errorf("WriteToken() = %q, want the settings' token", got)
+	}
 	write, ok := g.Lookup("echo_say") // POST, a write
 	if !ok {
 		t.Fatal("echo_say not found")
