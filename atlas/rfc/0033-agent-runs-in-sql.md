@@ -262,7 +262,9 @@ and the two clip fixes below.
   and the repository's host and path were lost. CI caught it in `TestRunBuiltins`. Only
   excluding `/` from the domain is not enough, because the local part then matches
   `//***` and the host is still eaten. The pattern now excludes `/` from both parts and
-  needs a letter, digit or `_` in the local part, so `***` is never an address.
+  needs one character other than `*` in the local part, so `***` is never an address.
+  A first version needed an ASCII letter, digit or `_` there instead, which let an
+  all non-ASCII local part such as `名前@example.jp` through; that is hidden again.
   `a.b@example.com` and `git@github.com` are still hidden, and a real login such as
   `https://user@example.com/r.git` still is too, with its scheme and path kept. The UI
   mask in `ui/app/src/query-data.ts` changed the same way. `TestHideEmails` (Go and

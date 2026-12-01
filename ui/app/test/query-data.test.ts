@@ -62,6 +62,7 @@ test("maskRows keeps the host and path of a URL with redacted userinfo", () => {
     ["mail a.b@example.com now", "mail [email hidden] now"],
     ["git@github.com:o/r.git", "[email hidden]:o/r.git"],
     ["https://user@example.com/r.git", "https://[email hidden]/r.git"],
+    ["by 名前@example.jp", "by [email hidden]"],
   ];
   for (const [in_, want] of cases) assert.equal(maskRows(["t"], [[in_]])[0][0], want, in_);
 });

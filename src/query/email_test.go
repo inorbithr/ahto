@@ -18,6 +18,7 @@ func TestHideEmails(t *testing.T) {
 		{"mail a.b@example.com now", "mail " + query.HiddenEmail + " now"},
 		{"git@github.com:o/r.git", query.HiddenEmail + ":o/r.git"},
 		{"https://user@example.com/r.git", "https://" + query.HiddenEmail + "/r.git"},
+		{"by 名前@example.jp", "by " + query.HiddenEmail},
 	} {
 		if got := query.HideEmails(tc.in); got != tc.want {
 			t.Errorf("HideEmails(%q) = %q, want %q", tc.in, got, tc.want)

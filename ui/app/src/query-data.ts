@@ -37,7 +37,7 @@ export function schemaOf(answer: unknown): Schema {
 }
 
 // The same rule as emailPattern in src/query/workbench.go.
-const EMAIL = /[^\s<>()"',;:@/]*[a-z0-9_][^\s<>()"',;:@/]*@[^\s<>()"',;:@/]+\.[a-z]{2,}/gi;
+const EMAIL = /[^\s<>()"',;:@/]*[^\s<>()"',;:@/*][^\s<>()"',;:@/]*@[^\s<>()"',;:@/]+\.[a-z]{2,}/gi;
 export const HIDDEN = "hidden";
 /** A query's answer with the private columns and any email inside a text replaced, for the screen. */
 export function maskRows(columns: readonly string[], rows: readonly unknown[][]): unknown[][] {
