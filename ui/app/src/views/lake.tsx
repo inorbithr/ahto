@@ -1792,7 +1792,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
                 className="flex items-center gap-2.5 text-[12.5px]"
               >
                 <Avatar name={p.name || p.profile?.login || "?"} />
-                <PersonName name={p.name} profile={p.profile} commits={p.commits} first={p.first} last={p.last} at={r.repo} className="min-w-0 flex-1" />
+                <PersonName name={p.name} names={p.names} profile={p.profile} commits={p.commits} first={p.first} last={p.last} at={r.repo} className="min-w-0 flex-1" />
                 <span className="text-muted-foreground font-mono text-[11.5px]">
                   {plural(p.commits, "change")}
                 </span>

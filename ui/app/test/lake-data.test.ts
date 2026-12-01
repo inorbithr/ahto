@@ -1,7 +1,7 @@
 // The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiest, hostOf, hotSpotsOf, latestOf, mergePeople, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
+import { busiest, hostOf, hotSpotsOf, latestOf, mergePeople, nameKey, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -88,6 +88,20 @@ test("mergePeople joins one email under two names and one name under two emails,
     mergePeople([p("Ann", "ann@a.org", 4), p("Ann Lee", "lee@b.org", 2), p("Ann Lee", "ANN@a.org", 1), p("Bo", "bo@x.org", 5)]).map((x) => `${x.name}:${x.commits}`),
     ["Ann:7", "Bo:5"],
   );
+});
+
+test("mergePeople joins one name written with and without an accent, keeping every spelling and the profile", () => {
+  const gh = { forge: "github", login: "ann", url: "https://github.com/ann" };
+  const rows = mergePeople([
+    { name: "Ann Lee", email: "ann@work.org", commits: 5 },
+    { name: "Ann  Lée", email: "1+ann@users.noreply.github.com", commits: 3, profile: gh },
+    { name: "Bo", email: "bo@x.org", commits: 1 },
+  ]);
+  assert.deepEqual(rows.map((x) => `${x.name}:${x.commits}`), ["Ann Lee:8", "Bo:1"]);
+  assert.deepEqual(rows[0]!.names, ["Ann Lee", "Ann  Lée"]);
+  assert.deepEqual(rows[0]!.profile, gh);
+  assert.equal(rows[1]!.names, undefined);
+  assert.equal(nameKey(" ANN   Lée "), "ann lee");
 });
 
 test("mergePeople keeps authors with no name apart and carries the first forge profile it sees", () => {

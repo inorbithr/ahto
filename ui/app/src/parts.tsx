@@ -564,7 +564,7 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
 }
 
 /** What a person card can say about someone; every field but the name is optional. */
-export type PersonFacts = { name: string; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
+export type PersonFacts = { name: string; names?: string[]; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
 
 const forgeName = (forge: string) => (forge === "gitlab" ? "GitLab" : "GitHub");
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -576,7 +576,7 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  * one, and the two questions the lake can answer about them (`aboutPerson`). An author git recorded with no name is
  * shown as such, and gets no questions: the lake asks by name.
  */
-export function PersonName({ name, profile, className, at, commits, first, last, now = Date.now() }: PersonFacts & { className?: string; at?: string; now?: number }) {
+export function PersonName({ name, names, profile, className, at, commits, first, last, now = Date.now() }: PersonFacts & { className?: string; at?: string; now?: number }) {
   const url = profileUrl(profile);
   const nameless = !name.trim();
   const text = nameless ? (profile?.login ?? "no name in git") : name;
@@ -589,7 +589,7 @@ export function PersonName({ name, profile, className, at, commits, first, last,
     ) : (
       <span className={cn(nameless && !profile && "italic", className)}>{text}</span>
     );
-  const questions = nameless ? [] : aboutPerson(name);
+  const questions = nameless ? [] : aboutPerson(name, names);
   const facts: [string, ReactNode][] = [];
   if (commits !== undefined) facts.push(["Commits", num(commits)]);
   if (first !== undefined) facts.push(["First commit", day(first)]);

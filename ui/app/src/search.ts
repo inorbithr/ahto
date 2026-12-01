@@ -118,9 +118,11 @@ function standing(ctx: QuestionContext): (Omit<Question, "score"> & { words: str
   return out;
 }
 
-/** The questions about one person: what they changed lately (first), and the files they change most. */
-export function aboutPerson(name: string): Question[] {
-  const by = `author_name = ${quote(name)}`;
+/** The questions about one person: what they changed lately (first), and the files they change most. `names` is
+ *  every name git recorded for them (`Person.names`), so a person merged from two spellings is asked for both. */
+export function aboutPerson(name: string, names: string[] = [name]): Question[] {
+  const all = [...new Set(names.length ? names : [name])];
+  const by = all.length > 1 ? `author_name IN (${all.map(quote).join(", ")})` : `author_name = ${quote(all[0]!)}`;
   return [
     {
       key: `person-lately:${name}`,
