@@ -291,7 +291,7 @@ func (r *Repo) openStream(ctx context.Context) (*git.Stream, error) {
 // mirror is the repository's git mirror directory with the engine's git runner ready;
 // ok is false when the repository has no mirror on disk.
 func (r *Repo) mirror() (dir string, ok bool, err error) {
-	if dir, err = r.e.l.MirrorDir(r.Row.RepoID); err != nil {
+	if dir, err = r.e.MirrorDir(r.Row.RepoID); err != nil {
 		return "", false, err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {

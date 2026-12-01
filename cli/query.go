@@ -77,24 +77,25 @@ func queryFile(ctx context.Context, cmd *ucli.Command) error {
 	return runSQL(ctx, cmd, string(b))
 }
 
-// withEngine opens the lake for reading and a query engine over it for fn.
-func withEngine(ctx context.Context, fn func(*lake.Lake, *query.Engine) error) error {
-	l, err := openLake(ctx, lake.Read)
+// withEngine opens every lake for reading (readLakes) and one query engine over them for
+// fn.
+func withEngine(ctx context.Context, fn func([]*lake.Lake, *query.Engine) error) error {
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = l.Close() }()
-	e, err := query.Open(ctx, l)
+	defer closeLakes(ls)
+	e, err := query.OpenLakes(ctx, ls)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = e.Close() }()
-	return fn(l, e)
+	return fn(ls, e)
 }
 
 // runSQL runs q and prints its last result.
 func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
-	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		endSQL := perf.Span(ctx, "sql")
 		res, err := e.SQL(ctx, q)
 		endSQL()
@@ -129,7 +130,7 @@ func queryExplain(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() != 1 {
 		return errors.New(`query explain needs one SQL statement, quoted`)
 	}
-	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		ops, err := e.Explain(ctx, cmd.Args().First())
 		if err != nil {
 			return err
@@ -185,9 +186,9 @@ func queryExport(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	return withEngine(ctx, func(l *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(ls []*lake.Lake, e *query.Engine) error {
 		if format == duckdb.FormatParquet && codec == "" {
-			codec = l.Settings().Parquet.Compression
+			codec = ls[0].Settings().Parquet.Compression
 		}
 		n, err := e.Export(ctx, cmd.Args().First(), out, format, codec)
 		if err != nil {
@@ -226,12 +227,16 @@ func cell(v any) string {
 }
 
 func queryTables(ctx context.Context, cmd *ucli.Command) error {
-	l, err := openLake(ctx, lake.Read)
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = l.Close() }()
-	tables := query.Tables(l.Current())
+	defer closeLakes(ls)
+	ms := make([]lake.Manifest, len(ls))
+	for i, l := range ls {
+		ms[i] = l.Current()
+	}
+	tables := query.Tables(ms...)
 	t := table{Header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
 	for _, tb := range tables {
 		t.Rows = append(t.Rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})

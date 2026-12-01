@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -66,5 +68,29 @@ func TestParse(t *testing.T) {
 				t.Errorf("parse(%q) = %+v, %v; want %+v, %v", args, got, ok, c.want, c.ok)
 			}
 		})
+	}
+}
+
+// The front skips its cache when the settings name lake locations, since it reads one lake.
+func TestNamesLocations(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"lake:\n  dir: /x\n  locations:\n    - dir: /y\n      orgs: [h/o]\n", true},
+		{"lake:\n  dir: /x\n", false},
+		{"# locations: off\nlake:\n  dir: /x\n", false},
+	} {
+		file := filepath.Join(dir, "settings.yaml")
+		if err := os.WriteFile(file, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := namesLocations(file); got != c.want {
+			t.Errorf("namesLocations(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+	if namesLocations("") || namesLocations(filepath.Join(dir, "none.yaml")) {
+		t.Error("namesLocations is true with no file")
 	}
 }

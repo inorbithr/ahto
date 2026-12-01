@@ -48,13 +48,19 @@ func parseView(dir string, m lake.Manifest) string {
 		}
 		return "SELECT " + strings.Join(sel, ", ") + " WHERE false"
 	}
+	return parseSelect(readParquet(dir, files, true))
+}
+
+// parseSelect is the select of the syntax_tree view over src, the rows of syntax_nodes
+// with filename and file_row_number, every row of a blob from one lake.
+func parseSelect(src string) string {
 	return `SELECT blob_oid, node_idx, CASE WHEN parent_delta = 0 THEN NULL ELSE node_idx - parent_delta END AS parent_idx,
   depth, kind, name, name_raw, start_byte, start_byte + len AS end_byte
 FROM (
   SELECT blob_oid, parent_delta, depth, kind, name, name_raw, len,
     row_number() OVER w - 1 AS node_idx,
     CAST(sum(start_delta) OVER (w ROWS UNBOUNDED PRECEDING) AS BIGINT) AS start_byte
-  FROM ` + readParquet(dir, files, true) + `
+  FROM ` + src + `
   WINDOW w AS (PARTITION BY blob_oid ORDER BY filename, file_row_number))`
 }
 

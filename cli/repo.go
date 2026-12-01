@@ -51,6 +51,22 @@ func openLake(ctx context.Context, mode lake.Mode) (*lake.Lake, error) {
 	return lake.Open(ctx, cfg.Lake, mode)
 }
 
+// readLakes opens for reading every lake of the command's settings: lake.dir, then the
+// lake locations (lake.OpenAll). Every command that reads reads them all, as the server
+// does (atlas/rfc/0004, Reading several lakes).
+func readLakes(ctx context.Context) ([]*lake.Lake, error) {
+	defer perf.Span(ctx, "lake.open")()
+	cfg, _ := config.FromContext[Settings](ctx)
+	return lake.OpenAll(ctx, cfg.Lake)
+}
+
+// closeLakes closes every lake of ls.
+func closeLakes(ls []*lake.Lake) {
+	for _, l := range ls {
+		_ = l.Close()
+	}
+}
+
 // repoDoc is a repository as JSON.
 type repoDoc struct {
 	RepoID       string `json:"repo_id"`
@@ -73,12 +89,12 @@ func docOfRepo(c *crawl.Catalog, m lake.Manifest, r lake.RepositoryRow) repoDoc 
 }
 
 func repoList(ctx context.Context, cmd *ucli.Command) error {
-	l, err := openLake(ctx, lake.Read)
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = l.Close() }()
-	c, err := crawl.LoadCatalog(l)
+	defer closeLakes(ls)
+	c, err := crawl.LoadCatalog(ls...)
 	if err != nil {
 		return err
 	}
@@ -88,7 +104,7 @@ func repoList(ctx context.Context, cmd *ucli.Command) error {
 		if r.RemovedRun != nil && !cmd.Bool("all") {
 			continue
 		}
-		d := docOfRepo(c, l.Current(), r)
+		d := docOfRepo(c, ls[c.Lake(r.RepoID)].Current(), r)
 		docs = append(docs, d)
 		t.Rows = append(t.Rows, []string{d.Name, d.RepoID, d.ObjectFormat, fmt.Sprint(d.Remotes), records.Dash(short(d.LastSnapshot)), records.Dash(short(d.RemovedRun))})
 	}
@@ -110,12 +126,12 @@ func repoShow(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() != 1 {
 		return errors.New("repo show needs one repository: an id or a name from `ahto repo list`")
 	}
-	l, err := openLake(ctx, lake.Read)
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = l.Close() }()
-	c, err := crawl.LoadCatalog(l)
+	defer closeLakes(ls)
+	c, err := crawl.LoadCatalog(ls...)
 	if err != nil {
 		return err
 	}
@@ -123,6 +139,7 @@ func repoShow(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
+	l := ls[c.Lake(r.RepoID)] // the lake that owns it holds its refs and runs
 	d := repoShowDoc{repoDoc: docOfRepo(c, l.Current(), r), RemoteURLs: []string{}, Refs: []lake.RefRow{}, Runs: []lake.CrawlRunRow{}}
 	for _, rm := range c.Remotes(r.RepoID) {
 		d.RemoteURLs = append(d.RemoteURLs, rm.URL)

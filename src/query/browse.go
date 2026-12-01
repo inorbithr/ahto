@@ -1140,8 +1140,12 @@ WHERE commit_oid = ? ORDER BY path, status`, string(commit)); err != nil {
 // configuration. The order matters: with external access off, DuckDB reads only the
 // allowed directories, so they are set first.
 func (e *Engine) LockDown(ctx context.Context) error {
+	dirs := e.dirs()
+	for i, d := range dirs {
+		dirs[i] = duckdb.QuoteText(d + "/")
+	}
 	for _, stmt := range []string{
-		"SET GLOBAL allowed_directories = [" + duckdb.QuoteText(e.dir+"/") + "]",
+		"SET GLOBAL allowed_directories = [" + strings.Join(dirs, ", ") + "]",
 		"SET GLOBAL enable_external_access = false",
 		duckdb.ErrorsAsJSON, // where an error of client SQL points (QueryError)
 		"SET GLOBAL lock_configuration = true",

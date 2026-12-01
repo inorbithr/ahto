@@ -247,7 +247,7 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 		if o.Kind != "file" && o.Kind != "exec" && o.Kind != "symlink" {
 			return nil, status.Errorf(codes.InvalidArgument, "%s at %s is a %s; only a file is blamed", o.Path, commit, o.Kind)
 		}
-		dir, err := st.lake.MirrorDir(r.Row.RepoID)
+		dir, err := st.engine.MirrorDir(r.Row.RepoID)
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +312,7 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		return nil, err
 	}
 	defer release()
-	for _, t := range st.engine.Manifest().Derived() {
+	for _, t := range st.engine.Derived() {
 		if req.GetTable() != "" && t != req.GetTable() {
 			continue
 		}

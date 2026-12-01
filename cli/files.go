@@ -58,7 +58,7 @@ func HistoryCommand() *ucli.Command {
 
 // scope is a repository and its last snapshot, opened for reading.
 type scope struct {
-	lake   *lake.Lake
+	lakes  []*lake.Lake // lake.dir first, then the lake locations (readLakes)
 	engine *query.Engine
 	repo   *query.Repo
 }
@@ -67,19 +67,19 @@ func (s *scope) close() {
 	if s.engine != nil {
 		_ = s.engine.Close()
 	}
-	_ = s.lake.Close()
+	closeLakes(s.lakes)
 }
 
-// openScope opens the lake and the query engine for --repo, or for the only repository
-// that is not removed.
+// openScope opens every lake and one query engine over them for --repo, or for the only
+// repository that is not removed.
 func openScope(ctx context.Context, cmd *ucli.Command) (*scope, error) {
-	l, err := openLake(ctx, lake.Read)
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s := &scope{lake: l}
+	s := &scope{lakes: ls}
 	endCat := perf.Span(ctx, "catalog")
-	c, err := crawl.LoadCatalog(l)
+	c, err := crawl.LoadCatalog(ls...)
 	endCat()
 	if err != nil {
 		s.close()
@@ -90,7 +90,7 @@ func openScope(ctx context.Context, cmd *ucli.Command) (*scope, error) {
 		s.close()
 		return nil, err
 	}
-	if s.engine, err = query.Open(ctx, l); err != nil {
+	if s.engine, err = query.OpenLakes(ctx, ls); err != nil {
 		s.close()
 		return nil, err
 	}
@@ -112,15 +112,26 @@ func (s *scope) at(ctx context.Context, at, to string) (git.OID, error) {
 
 // blob reads one object of the repository's mirror by its id.
 func (s *scope) blob(ctx context.Context, oid string) ([]byte, error) {
-	dir, err := s.lake.MirrorDir(s.repo.Row.RepoID)
+	dir, err := s.engine.MirrorDir(s.repo.Row.RepoID)
 	if err != nil {
 		return nil, err
 	}
-	runner, err := git.NewRunner(s.lake.Settings().Git, git.Target{})
+	runner, err := git.NewRunner(s.lakes[0].Settings().Git, git.Target{})
 	if err != nil {
 		return nil, err
 	}
 	return runner.Run(ctx, dir, nil, "cat-file", "blob", oid)
+}
+
+// stamp is what the listing was read from: every lake's id and published manifest. With
+// several lakes it never equals the stamp the front binary reads from lake.dir alone, so
+// the front leaves the call to cli.
+func (s *scope) stamp(version string) filelist.Stamp {
+	ids, names := make([]string, len(s.lakes)), make([]string, len(s.lakes))
+	for i, l := range s.lakes {
+		ids[i], names[i] = l.ID(), l.CurrentName()
+	}
+	return filelist.Stamp{Version: version, LakeID: strings.Join(ids, "+"), Manifest: strings.Join(names, " ")}
 }
 
 // files lists the whole tree, saves the listing in the lake's cache for the `ahto` front
@@ -149,8 +160,7 @@ func files(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	endSave := perf.Span(ctx, "cache.save")
-	stamp := filelist.Stamp{Version: cmd.Root().Version, LakeID: s.lake.ID(), Manifest: s.lake.CurrentName()}
-	_ = filelist.Save(s.lake.Dir(), stamp, filelist.Key(cmd.String("repo"), cmd.String("at")), fs) // best effort
+	_ = filelist.Save(s.lakes[0].Dir(), s.stamp(cmd.Root().Version), filelist.Key(cmd.String("repo"), cmd.String("at")), fs) // best effort
 	endSave()
 	defer perf.Span(ctx, "print")()
 	return filelist.Write(cmd.Root().Writer, cmd.String("output"), filelist.Filter(fs, cmd.Args().First()))

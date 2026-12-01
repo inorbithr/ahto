@@ -122,7 +122,7 @@ func securitySearch(ctx context.Context, cmd *ucli.Command) error {
 	s := query.AdvisorySearch{Query: strings.Join(cmd.Args().Slice(), " "), Ecosystem: cmd.String("ecosystem"),
 		Package: cmd.String("package"), SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"),
 		EPSSMin: cmd.Float("epss"), IncludeWithdrawn: cmd.Bool("withdrawn"), Order: cmd.String("order"), Limit: cmd.Int("limit")}
-	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		page, err := e.SearchAdvisories(ctx, s)
 		if err != nil {
 			return err
@@ -146,7 +146,7 @@ func securityShow(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() != 1 {
 		return errors.New("security show needs one advisory id, for example: ahto security show CVE-2026-31431")
 	}
-	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		d, err := e.Advisory(ctx, cmd.Args().First())
 		if errors.Is(err, query.ErrNotInLake) {
 			return fmt.Errorf("no advisory %q in the lake; run ahto security sync first if it is new", cmd.Args().First())
@@ -191,7 +191,7 @@ func securityShow(ctx context.Context, cmd *ucli.Command) error {
 }
 
 func securitySources(ctx context.Context, cmd *ucli.Command) error {
-	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		rows, err := e.AdvisorySources(ctx)
 		if err != nil {
 			return err

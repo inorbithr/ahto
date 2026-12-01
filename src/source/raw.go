@@ -125,7 +125,7 @@ func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, er
 	if row.RemovedRun != nil {
 		return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
 	}
-	dir, err := st.lake.MirrorDir(row.RepoID)
+	dir, err := st.engine.MirrorDir(row.RepoID)
 	if err != nil {
 		return nil, grpcError(err)
 	}
