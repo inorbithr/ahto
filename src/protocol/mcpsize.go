@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -91,7 +92,7 @@ func sizeOptions(args []byte, paged bool) (rest []byte, maxBytes, skip int, err 
 		return args, maxBytes, 0, nil
 	}
 	if hasMax {
-		if json.Unmarshal(m[ArgMaxBytes], &maxBytes) != nil || maxBytes < 1024 || maxBytes > MaxMaxBytes {
+		if !intArg(m[ArgMaxBytes], &maxBytes) || maxBytes < 1024 || maxBytes > MaxMaxBytes {
 			return nil, 0, 0, fmt.Errorf("%s must be an integer from 1024 to %d", ArgMaxBytes, MaxMaxBytes)
 		}
 	}
@@ -99,7 +100,7 @@ func sizeOptions(args []byte, paged bool) (rest []byte, maxBytes, skip int, err 
 		return nil, 0, 0, fmt.Errorf("this tool takes no %s: read on with start_line set to next_start_line", ArgSkip)
 	}
 	if hasSkip {
-		if json.Unmarshal(m[ArgSkip], &skip) != nil || skip < 0 {
+		if !intArg(m[ArgSkip], &skip) || skip < 0 {
 			return nil, 0, 0, fmt.Errorf("%s must be an integer of 0 or more", ArgSkip)
 		}
 	}
@@ -107,6 +108,24 @@ func sizeOptions(args []byte, paged bool) (rest []byte, maxBytes, skip int, err 
 	delete(m, ArgSkip)
 	rest, err = json.Marshal(m)
 	return rest, maxBytes, skip, err
+}
+
+// intArg reads a whole number given as a JSON number or as a string holding one
+// ("400000"), as models often send it and as protojson reads the request's own integers.
+func intArg(raw json.RawMessage, n *int) bool {
+	if json.Unmarshal(raw, n) == nil {
+		return true
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return false
+	}
+	*n = v
+	return true
 }
 
 // member is one top-level field of an answer, in its order.
