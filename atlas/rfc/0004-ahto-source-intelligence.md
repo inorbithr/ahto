@@ -1582,7 +1582,7 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 `readOnly` now refuses the functions that run SQL from a string (`query`, `query_table`,
 `json_execute_serialized_sql`) beside `files_at`. DuckDB writes function names in lower
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
-holds each form; all five failed before the change.
+holds each form; all five failed before the change. The decision is ADR 0026.
 
 Not built: running each client query in its own process with an OS memory and CPU cap.
 Today the time limit, the row limit and the memory limit are DuckDB's own, inside the
