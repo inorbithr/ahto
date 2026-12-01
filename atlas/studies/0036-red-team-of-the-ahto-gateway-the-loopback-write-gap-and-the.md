@@ -270,3 +270,115 @@ already calls, and empty by default so nothing changes until an operator sets it
   and that clearing the roots reopens it; the `function` folder test asserts the same through
   `readFolder`. Each fails before the change and passes after. Decision recorded in RFC 0038
   and ADR 0033.
+
+## Surfaces cleared (2026-12-01): rebind, the WASM sandbox, and guest SQL
+
+After finding #1 (the write token, RFC 0035, on main) and finding #2 (local-folder roots,
+RFC 0038 / ADR 0033, shipped as PR #249, merged), the next red-team pass examined the three
+surfaces a leaked-token or hostile-guest attacker would reach next. Each is sound by
+construction; none is a finding. Recorded here so the next reviewer does not re-walk them.
+
+### DNS rebinding cannot reach the write gate or read the token
+
+The write token is injected into `index.html` at serve time (`src/protocol/ui.go`
+`injectWriteToken`) with no Origin/Host check *there*, so in isolation the token is readable
+from the page. The check that matters is upstream: `guard()` in `src/protocol/http.go` wraps
+the whole router (`Router()` returns `g.guard(g.withUI(...))`), so it runs before any file is
+served or any write handler is reached. `guard` requires
+`loopback.Addr(r.RemoteAddr) && loopback.Addr(r.Host) && (origin == "" || g.ownOrigin(origin, r.Host))`.
+A DNS-rebind request carries `Host: <attacker-domain>` — the browser keeps the original
+hostname after the IP rebinds to 127.0.0.1 — and `loopback.Addr` (`src/internal/loopback`)
+accepts only `localhost` or an IP where `net.IP.IsLoopback()` is true, so
+`net.ParseIP("attacker.com") == nil` → false → **403 before `index.html` or any write
+handler runs**. `fetch` cannot override the `Host` header (it is a forbidden header name), so
+a page cannot spoof it. The attacker therefore reads neither the token nor the page, and
+cannot POST a write. The `ownOrigin` tightening (commit 1c4ccc5) closes a *different*,
+same-machine threat — another localhost port's page riding the browser's "all ports of
+localhost are one site" cookie behaviour — not rebinding, which the `Host` check already
+closes. Not a finding.
+
+### The function WASM sandbox exposes three grant-gated host imports, nothing ambient
+
+Functions run under wazero with no network, no files and no clock (`src/function/function.go`).
+The only host imports (`src/function/host.go`) are `read_blob`, `query` and `log_line`.
+`read_blob` requires `GrantBlobs`, serves only batch blobs through `opts.Blobs.ReadBlob`, and
+caps the result at the manifest's `MaxBytes`. `query` requires `GrantSQL` (see below).
+`log_line` only logs. Memory is bounded (`WithMemoryLimitPages`, `MaxMemory` 4 GiB cap in the
+manifest, `nearLimit` OOM detection) and execution is bounded per batch
+(`context.WithTimeout(ctx, DeadlinePerBatch)`, `WithCloseOnContextDone(true)`). A guest has no
+ambient capability to escape; the sandbox boundary is the three named imports. Not a finding.
+
+### Guest SQL is scoped more tightly than a normal MCP client, not less
+
+The `query` host function (grant `sql`) runs through `functionSQL.QueryArrow`
+(`src/source/function.go`), which calls `admitQuery` (admission/rate), `acquire` (lake state),
+then `st.engine.SelectArrow(ctx, sql, query.MaxSelectRows)` — the validated, row-capped,
+read-only workbench path, the same one the MCP `source_run_query` client uses, **not** the raw
+`Engine.QueryArrow`. On top of that sits the unconditional engine lockdown set once at
+`src/source/source.go:296` (`Engine.LockDown`: `enable_external_access=false`,
+`allowed_directories=[lake dirs]`, `lock_configuration=true`), which a guest query cannot
+re-open because the configuration is locked. So a granted function has the same read-only,
+non-egressing SQL surface as any client, bounded to the caller's own lake. Not a finding.
+
+### Net
+
+Two real findings were found and both shipped: the write token (on main) and the
+local-folder root allow-list (PR #249, merged). The reachable surfaces a leaked token or a
+hostile guest would touch next — rebinding, the WASM sandbox, and guest SQL — are closed by
+construction. No further golden fix is warranted from this cluster; the next red-team pass
+should move to a different trust boundary (idempotency replay, the sync/clone path, or the
+upgrade channel) rather than re-walk these.
+
+## Surfaces cleared (2026-12-01, second pass): the upgrade channel and the sync/clone path
+
+Following the "Net" above, the next pass walked the two highest-value boundaries it named:
+the self-upgrade channel (which commit 724779b had just touched) and the sync/clone path
+(where untrusted external input — arbitrary git repositories — actually enters). Both are
+sound. Recorded here so the record is complete.
+
+### The self-upgrade channel verifies build provenance before it installs, and never installs unattended
+
+`src/upgrade/upgrade.go` `Install` downloads the binary, checks its SHA256 against the
+release's `SHA256SUMS`, then — before `chmod`, the `--version` check and the final
+`os.Rename` — runs the attestation switch (commit 724779b): `skip` records "not checked";
+`auto` (the default) checks a GitHub-release download and records why it skipped a non-release
+source; otherwise `attest()` runs `gh attestation verify <file> --repo inorbithr/ahto
+--signer-workflow <release.yml>`. A bad attestation returns an error and **nothing is
+replaced** (fail-closed, correct ordering: verify the exact bytes that will be installed,
+before they are installed). In `auto`, a missing or signed-out `gh` degrades to sha256-only
+and records the reason — this is the documented, intended trade-off (the commit message:
+"auto … when gh is installed and signed in, require always, skip never"), and `require` is
+available to fail closed. Crucially, there is **no unattended install path inside the
+gateway**: `src/base/update.go` `CheckUpdate` only *reports* whether a newer release exists
+(`Install: "ahto upgrade"`); the install is the operator-run `ahto upgrade` command, where the
+provenance result is printed to the operator. A compromised release artifact is caught by
+sha256 (integrity) always, and by provenance whenever `gh` is present or `require` is set.
+Not a finding.
+
+### The git sync/clone path is doubly protocol-fenced and fetches no hostile code
+
+Repository URLs are **operator-set** (adding a source is a gated write — see finding #1), so
+URL argument-injection is not a privilege boundary here; nonetheless the git-invocation layer
+(`src/git`) is hardened as if it were. `NormalizeURL` (`src/git/url.go`) rejects control
+characters and refuses remote helpers (`ext::`, `transport::…`) outright. `NewRunner`
+(`src/git/runner.go`) enforces a scheme allow-list (`https`/`ssh`/`git`; `http` gated by
+`allow_http`, `file` by `allow_local`). Independently, every git process
+(`src/git/env.go`) runs with `GIT_PROTOCOL_FROM_USER=0`, `GIT_ALLOW_PROTOCOL=<allowed>`, and
+`-c protocol.allow=never` plus explicit per-protocol allows and `-c protocol.ext.allow=never`
+— so even if the Go parse and git disagreed, git itself fails closed. Fetches use `--` before
+the URL (no flag-injection), `--no-recurse-submodules` with `fetch.recurseSubmodules=false`
+(no submodule-URL RCE), `core.hooksPath=/dev/null` (a fetched repo runs no hooks),
+`safe.bareRepository=explicit`, `GIT_NO_LAZY_FETCH=1`, and `transfer.fsckObjects`/
+`fetch.fsckObjects` driven by `lake.git.fsck`, which **defaults to true** (object-content
+validation on; only the explicit `crawl --no-fsck` operator flag turns it off for one run).
+Not a finding.
+
+### Net (updated 2026-12-01)
+
+Seven boundaries have now been walked: the two that produced shipped fixes (the write token,
+on main; the local-folder root allow-list, PR #249, merged) and five that are closed by
+construction (DNS rebinding, the WASM sandbox, guest SQL, the upgrade channel, the sync/clone
+path). The gateway's untrusted-input surfaces are, on this evidence, well-hardened and visibly
+already threat-modeled by their authors. No further golden fix is warranted from this review;
+a later pass could examine idempotency/replay of writes and the identity/p2p multi-party
+admission path, which this review did not reach.
