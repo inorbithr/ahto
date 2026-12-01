@@ -286,11 +286,22 @@ and the two clip fixes below.
 - `epochSQL` and `unixTime` were listed as a pair but are not duplicates: one is a SQL
   expression, the other converts a Go integer to a protobuf timestamp. Both stay.
 
+## A gateway with no lake (2026-12-01)
+
+The run views are outside the lake, but the gateway first answered them only from the lake
+engine, so a gateway that dispatches agents and has crawled nothing refused every run
+query. Now, with no lake, `src/source` opens `query.OpenRuns`: an engine with the run views
+alone, locked down with no readable folder, under the same admin check. The live run from a
+second machine is in RFC 0030, "Live milestone from a second machine (2026-12-01)".
+
 ## Not done
 
 - `ahto query sql` reads the local lake files, not the gateway, so it does not see the run
   views. They are read through `source_run_query`, `source_stream_query` or
   `POST /v1/source/query`. A CLI command that sends SQL to the gateway is separate work.
+  `ahto function call run_changes` runs over the local lake too, so it refuses the two run
+  built-ins; they are called on the gateway (`function_call`,
+  `POST /v1/functions/{name}/call`).
 - The MCP server instructions do not name `run_changes` and `run_summary` yet; they are
   listed by `function_list` like every built-in.
 

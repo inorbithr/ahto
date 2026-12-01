@@ -1,0 +1,70 @@
+[
+  {
+    "id": "cross_repo-go-example-01",
+    "family": "cross_repo",
+    "kind": "shared_top",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "with": [
+      {
+        "repo": "golang/example",
+        "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
+        "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
+        "date": "2025-09-15T13:10:37-07:00"
+      }
+    ]
+  },
+  {
+    "id": "cross_repo-go-example-02",
+    "family": "cross_repo",
+    "kind": "shared_people",
+    "repo": "golang/go",
+    "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+    "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+    "date": "2026-11-30T11:40:41-08:00",
+    "with": [
+      {
+        "repo": "golang/example",
+        "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
+        "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
+        "date": "2025-09-15T13:10:37-07:00"
+      }
+    ]
+  },
+  {
+    "id": "cross_repo-solgo-peerd-01",
+    "family": "cross_repo",
+    "kind": "shared_top",
+    "repo": "unpackdev/solgo",
+    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
+    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
+    "date": "2024-05-24T18:50:41+02:00",
+    "with": [
+      {
+        "repo": "peerdns/peerd",
+        "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
+        "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
+        "date": "2024-11-15T18:33:03+01:00"
+      }
+    ]
+  },
+  {
+    "id": "cross_repo-solgo-peerd-02",
+    "family": "cross_repo",
+    "kind": "shared_people",
+    "repo": "unpackdev/solgo",
+    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
+    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
+    "date": "2024-05-24T18:50:41+02:00",
+    "with": [
+      {
+        "repo": "peerdns/peerd",
+        "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
+        "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
+        "date": "2024-11-15T18:33:03+01:00"
+      }
+    ]
+  }
+]

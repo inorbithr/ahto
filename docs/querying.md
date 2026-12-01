@@ -96,8 +96,10 @@ does not send the module in base64. The design is in
 `ahto serve` keeps a run table of every agent run it dispatched or ran
 ([agents](agents.md)). A network admin of that gateway reads it with SQL as three views,
 through the gateway's query calls: `source_run_query` and `source_stream_query` over MCP,
-or `POST /v1/source/query` and `GET /v1/source/query/stream`. `ahto query sql` reads the
-lake files on this machine, not the gateway, so it does not see them.
+or `POST /v1/source/query` and `GET /v1/source/query/stream`. The run table is not in the
+lake, so a gateway that only dispatches agents and has crawled nothing answers these views
+too (any other table is missing there). `ahto query sql` reads the lake files on this
+machine, not the gateway, so it does not see them.
 
 | View | One row per |
 |---|---|
@@ -127,12 +129,11 @@ Two built-in functions answer the common questions in a few rows, so an agent do
 read every event: `run_summary` (one row per run, filtered by `state` and `since`) and
 `run_changes` (one run's fields, files, commands and hosts, each list cut at `limit` with
 a row that says how many were left out). They are for a network admin only, like the
-views, and take no repository:
-
-```sh
-ahto function call run_summary state=failed since=24h
-ahto function call run_changes run_id=01M8QBPTSDQPMEB2Y91CWF2QGM limit=20
-```
+views, take no repository, and run on the gateway: the MCP tool `function_call`, or
+`POST /v1/functions/{name}/call` with the arguments, such as
+`{"args": {"run_id": "01M8QBPTSDQPMEB2Y91CWF2QGM", "limit": "20"}}` for `run_changes`.
+`ahto function call` runs functions over this machine's lake, where there is no run
+table, so it refuses these two.
 
 The design is [RFC 0033](../atlas/rfc/0033-agent-runs-in-sql.md).
 

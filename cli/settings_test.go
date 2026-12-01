@@ -17,13 +17,20 @@ import (
 	ucli "github.com/urfave/cli/v3"
 )
 
-// TestMain keeps every test of the package away from a person's saved settings.
+// testWriteToken is the write token the package's HTTP helpers send. TestMain pins it
+// through AHTO_WRITE_TOKEN so the loopback gateway (identity off) requires exactly this on
+// writes, and never mints or persists one under a person's data dir.
+const testWriteToken = "test-write-token"
+
+// TestMain keeps every test of the package away from a person's saved settings and data.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "ahto-cli-test-")
 	if err != nil {
 		panic(err)
 	}
 	_ = os.Setenv("XDG_CONFIG_HOME", dir)
+	_ = os.Setenv("XDG_DATA_HOME", dir)
+	_ = os.Setenv("AHTO_WRITE_TOKEN", testWriteToken)
 	_ = os.Unsetenv(EnvPrefix + "SETTINGS_FILE")
 	code := m.Run()
 	_ = os.RemoveAll(dir)
@@ -85,6 +92,7 @@ func call(t *testing.T, h http.Handler, method, body string, out any) int {
 	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1/v1/settings", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234" // httptest's default 192.0.2.1 is not loopback
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Ahto-Write", testWriteToken) // a write needs the token; harmless on reads
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if out != nil && rec.Code == http.StatusOK {

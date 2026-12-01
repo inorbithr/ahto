@@ -89,14 +89,15 @@ type Local struct {
 
 // Gateway holds the backends and the table of what they offer.
 type Gateway struct {
-	settings Settings
-	opts     Options
-	backends []*backend // base first, then by name; the slice never changes
-	inproc   *grpc.Server
-	passthru *grpc.Server // the gRPC surface
-	broker   broker       // the MQTT surface
-	ctx      context.Context
-	cancel   context.CancelFunc
+	settings   Settings
+	opts       Options
+	writeToken string     // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
+	backends   []*backend // base first, then by name; the slice never changes
+	inproc     *grpc.Server
+	passthru   *grpc.Server // the gRPC surface
+	broker     broker       // the MQTT surface
+	ctx        context.Context
+	cancel     context.CancelFunc
 
 	requests, calls, global *limiter // nil when off (atlas/rfc/0032)
 	idem                    *idempotency
@@ -152,7 +153,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	if opts.Version == "" {
 		opts.Version = "dev"
 	}
-	g := &Gateway{settings: settings, opts: opts, idem: newIdempotency(settings.Limits.Idempotency),
+	g := &Gateway{settings: settings, opts: opts, writeToken: settings.WriteToken, idem: newIdempotency(settings.Limits.Idempotency),
 		requests: newLimiter(settings.Limits.Requests), calls: newLimiter(settings.Limits.Calls), global: newLimiter(settings.Limits.Global)}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	g.passthru = g.newPassthrough()

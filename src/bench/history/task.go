@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"strings"
 )
 
@@ -17,10 +18,11 @@ const (
 	SecurityFix = "security_fix" // which commit names a CVE
 	HotSpot     = "hot_spot"     // which file changed most in a window
 	Lookup      = "lookup"       // Study 0009's first test: one fact a grep or a git log finds
+	Cross       = "cross_repo"   // a question that needs two or more repositories (RFC 0031, 2026-12-01)
 )
 
 // Families in report order.
-var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup}
+var Families = []string{Ownership, BlastRadius, Regression, SecurityFix, HotSpot, Lookup, Cross}
 
 // Kinds of ownership task.
 const (
@@ -28,7 +30,26 @@ const (
 	ByLines   = "lines"   // most lines of the file at the commit, by blame
 )
 
-// Task is one question, pinned to a commit of one repository.
+// Kinds of cross_repo task: people are told apart by author email after each repository's
+// .mailmap, and only people who authored a non-merge commit in every repository count.
+const (
+	SharedTop    = "shared_top"    // who authored the most commits in all the repositories together
+	SharedPeople = "shared_people" // how many people authored commits in every one of them
+)
+
+// CrossKinds in report order.
+var CrossKinds = []string{SharedTop, SharedPeople}
+
+// RepoAt is one more repository of a task that needs several, at its own pin.
+type RepoAt struct {
+	Repo   string `json:"repo"`
+	RepoID string `json:"repo_id"`
+	Commit string `json:"commit"`
+	Date   string `json:"date"`
+}
+
+// Task is one question, pinned to a commit of one repository; a cross_repo task also names
+// the others in With. Files written before With existed read as they did.
 type Task struct {
 	ID     string `json:"id"`
 	Family string `json:"family"`
@@ -44,6 +65,25 @@ type Task struct {
 	Since string `json:"since,omitempty"` // hot_spot: the window, committer dates, RFC 3339
 	Until string `json:"until,omitempty"`
 	Last  int    `json:"last,omitempty"` // lookup recent_hot: the last N non-merge commits
+
+	With []RepoAt `json:"with,omitempty"` // cross_repo: the other repositories, each at its pin
+}
+
+// Pins are every repository of the task, the first being Repo itself.
+func (t Task) Pins() []RepoAt {
+	return append([]RepoAt{{Repo: t.Repo, RepoID: t.RepoID, Commit: t.Commit, Date: t.Date}}, t.With...)
+}
+
+// Short is the name a repository's clone goes by in a cross_repo task's folder: the last
+// part of owner/name.
+func (r RepoAt) Short() string { return path.Base(r.Repo) }
+
+func (t Task) repoNames() string {
+	var names []string
+	for _, p := range t.Pins() {
+		names = append(names, p.Repo)
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // Field is the answer's JSON field for the task's family: the first of Fields.
@@ -54,12 +94,15 @@ func (t Task) Fields() []string {
 	if t.Family == Lookup {
 		return lookupFields(t.Kind)
 	}
+	if t.Family == Cross && t.Kind == SharedPeople {
+		return []string{"count"}
+	}
 	return []string{t.field()}
 }
 
 func (t Task) field() string {
 	switch t.Family {
-	case Ownership:
+	case Ownership, Cross:
 		return "author"
 	case BlastRadius, HotSpot:
 		return "file"
@@ -88,6 +131,11 @@ func (t Task) Question() string {
 	case Lookup:
 		q, _, _ := strings.Cut(lookupQuestion(t), "\n")
 		return q
+	case Cross:
+		if t.Kind == SharedPeople {
+			return fmt.Sprintf("How many people authored at least one non-merge commit in each of the repositories %s?", t.repoNames())
+		}
+		return fmt.Sprintf("Of the people who authored at least one non-merge commit in each of the repositories %s, who authored the most non-merge commits in all of them together?", t.repoNames())
 	}
 	return ""
 }
@@ -95,10 +143,22 @@ func (t Task) Question() string {
 // Prompt is what every arm is asked, word for word: the pin, the Question, and how to answer.
 func (t Task) Prompt() string {
 	var b strings.Builder
-	_, _ = fmt.Fprintf(&b, "Repository: %s. Answer as of commit %s (committed %s): count nothing newer than that commit.\n\n", t.Repo, t.Commit, t.Date)
+	if len(t.With) > 0 {
+		b.WriteString("Repositories:")
+		for _, p := range t.Pins() {
+			_, _ = fmt.Fprintf(&b, "\n- %s, as of commit %s (committed %s); a clone, if you have one, is the folder %s", p.Repo, p.Commit, p.Date, p.Short())
+		}
+		b.WriteString("\nCount nothing newer than each commit. Tell people apart by author email, after the repository's own .mailmap.\n\n")
+	} else {
+		_, _ = fmt.Fprintf(&b, "Repository: %s. Answer as of commit %s (committed %s): count nothing newer than that commit.\n\n", t.Repo, t.Commit, t.Date)
+	}
 	b.WriteString(t.Question())
 	switch t.Family {
-	case Ownership:
+	case Ownership, Cross:
+		if t.Family == Cross && t.Kind == SharedPeople {
+			b.WriteString("\nGive the number.\n")
+			break
+		}
 		b.WriteString("\nGive the author's name or email.\n")
 	case BlastRadius, HotSpot:
 		b.WriteString("\nGive its path from the repository root.\n")
@@ -128,9 +188,14 @@ var embedded []byte
 //go:embed lookup.json
 var embeddedLookup []byte
 
+// cross.json is what make -cross writes: the questions that need several repositories.
+//
+//go:embed cross.json
+var embeddedCross []byte
+
 // LoadTasks reads tasks from a file, or the embedded sets when path is empty.
 func LoadTasks(path string) ([]Task, error) {
-	raws := [][]byte{embedded, embeddedLookup}
+	raws := [][]byte{embedded, embeddedLookup, embeddedCross}
 	if path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {

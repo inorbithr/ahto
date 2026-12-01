@@ -3918,6 +3918,31 @@ gateway on :8296 that echoes the header it gets):
 On a loopback gateway with identity off, its writes need the gateway to accept them another way. That is the
 write gate's change to make.
 
+**Proven end to end** (2026-12-01, after the write gate merged as 42914b3, #231): main at 3c9741e, exported with
+`git archive`. The real gateway ran on :8296 (`serve --no-ui`, `AHTO_WRITE_TOKEN=e2etok`, its own home, config
+and lake folders in the scratchpad, OTLP off) with the dev server from the same export on :8295 in front of it.
+The write was `POST /v1/tasks` (`{"title":"e2e write-gate check"}`), into the scratch lake only.
+
+| Call | Answer |
+|---|---|
+| Through the dev server, `Origin: http://127.0.0.1:8295` | 200, the task |
+| Through the dev server, `Origin: http://localhost:8295` | 200, the task |
+| Through the dev server, `Origin: http://evil.example` | 403: the gateway's loopback check refuses the origin |
+| Through the dev server, `Origin: http://127.0.0.1:9999` (a page on another local port) | 403: no write token |
+| Through the dev server, no `Origin` | 403: no write token |
+| Straight to the gateway, no `Ahto-Write` / a wrong one | 403: no write token |
+| Straight to the gateway, the right `Ahto-Write` | 200, the task |
+| A read (`GET /v1/tasks`) through the dev server | 200 |
+| WebSocket upgrade through the dev server, own `Origin` / `http://evil.example` | 101 / 403 |
+| `/src/api.ts` as the dev server serves it | does not contain the token |
+
+Both scratch servers were stopped by PID afterwards; neither the real lake nor any other port was touched.
+
+**Since then on the gateway side:** #231 adds a small script to the `index.html` the gateway serves itself. It
+puts the token on the page's same-origin `/api` fetches, so the built-in app's REST writes pass. One gap is
+still open: a write sent over the browser's WebSocket (the API explorer's "ws" way) carries no header. The
+gateway is to take the token in a first "auth" frame. The UI side waits until the gateway defines that frame.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4573,3 +4598,4 @@ move into Settings.
     - About and Settings show no update button and send no `base/update` request.
     - The demo lake indexes `github.com/inorbithr/ahto` as one of its seven repositories, so a sync notice can name it. The repository is public, so this is expected.
 - 2026-12-01: chunk 82: the dev server adds the gateway's write token to its own page's calls (see chunk 82).
+- 2026-12-01: chunk 82 proven end to end against the real write gate (main 3c9741e): the dev server's own page writes, another origin and a direct call without the token get 403.

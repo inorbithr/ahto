@@ -152,6 +152,11 @@ func (l *Lake) readMarker() error {
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
+		// A gateway makes cache/ before the first crawl makes the lake: with no data
+		// either, the folder is a lake not made yet, as when it is missing (Open).
+		if entries, _ := fs.ReadDir(l.root.FS(), dataDir); len(entries) == 0 && l.mode == Read {
+			return ErrNoLake
+		}
 		return fmt.Errorf("lake: %s is not a lake: it has no LAKE marker", l.root.Name())
 	}
 	if err != nil {

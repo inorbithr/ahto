@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
 )
 
@@ -52,6 +53,37 @@ func (s *Server) admitRuns(ctx context.Context) (query.RunSource, error) {
 	return t.src, nil
 }
 
+// queryEngine is the engine for one workbench query or run built-in, and its release.
+// While there is no lake yet it is an engine with the run views only (query.OpenRuns):
+// the run table is not in the lake (RFC 0033), so a gateway that only dispatches agents
+// still answers SQL over its runs. Any other failure of acquire stays the answer.
+func (s *Server) queryEngine(ctx context.Context) (*query.Engine, func(), error) {
+	st, release, err := s.acquire(ctx)
+	if err == nil {
+		return st.engine, release, nil
+	}
+	if cur := s.peek(); cur == nil || !errors.Is(cur.err, lake.ErrNoLake) {
+		return nil, nil, err
+	}
+	s.runsMu.Lock()
+	defer s.runsMu.Unlock()
+	if s.runsOnly == nil {
+		e, oerr := query.OpenRuns(ctx, s.settings)
+		if oerr == nil {
+			if oerr = e.LockDown(ctx); oerr != nil {
+				_ = e.Close()
+			}
+		}
+		if oerr != nil {
+			return nil, nil, status.Errorf(codes.Unavailable, "%v; the run views: %v", err, oerr)
+		}
+		s.runsOnly = &state{engine: e, gone: make(chan struct{})}
+	}
+	st = s.runsOnly
+	st.users.Add(1)
+	return st.engine, st.users.Done, nil
+}
+
 // withRuns is ctx in which a client's SQL may read the run views once admitRuns lets it;
 // it is asked only when the query names one.
 func (s *Server) withRuns(ctx context.Context) context.Context {
@@ -79,13 +111,13 @@ func (s *Server) runBuiltin(b function.Builtin, q runQuery) function.Builtin {
 		if err != nil {
 			return nil, err
 		}
-		st, release, err := s.acquire(ctx)
+		engine, release, err := s.queryEngine(ctx)
 		if err != nil {
 			done()
 			return nil, err
 		}
 		ctx = query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return src, nil })
-		rr, err := st.engine.QueryArrow(ctx, sql, args...)
+		rr, err := engine.QueryArrow(ctx, sql, args...)
 		if err != nil {
 			release()
 			done()

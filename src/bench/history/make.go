@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"hash/fnv"
@@ -41,6 +42,10 @@ var pins = []Pin{
 	{Repo: "0x19/goesl", ID: "01a20cf4-92ef-7d71-a60e-1ee07157dc33", Commit: "48992ef4fdb1e4ba3cf53f8fcc0c3fc7c5df9573", Share: 2},
 }
 
+// crossPairs are the repositories whose people overlap, for the cross_repo family: golang/go
+// with its examples, and two of the demo's. More than two names work the same way.
+var crossPairs = [][]string{{"golang/go", "golang/example"}, {"unpackdev/solgo", "peerdns/peerd"}}
+
 // DefaultSeed is the seed of every pick unless one is given.
 const DefaultSeed = 20261130
 
@@ -49,11 +54,30 @@ func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 	lake := fs.String("lake", lakedir.Default(), "the lake")
 	seed := fs.Uint64("seed", DefaultSeed, "the seed of every pick")
 	out := fs.String("out", "", "write the tasks here (default stdout)")
+	cross := fs.Bool("cross", false, "pick only the cross_repo tasks (cross.json), of the pairs whose mirrors the lake holds")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	var all []Task
+	if *cross {
+		for _, names := range crossPairs {
+			ps, ok := pinsOf(names)
+			if !ok || !hasMirrors(*lake, ps) {
+				_, _ = fmt.Fprintf(os.Stderr, "%s: skipped, a mirror is not in the lake\n", strings.Join(names, "+"))
+				continue
+			}
+			ts, err := MakeCross(ctx, *lake, ps)
+			if err != nil {
+				return fmt.Errorf("%s: %w", strings.Join(names, "+"), err)
+			}
+			all = append(all, ts...)
+			_, _ = fmt.Fprintf(os.Stderr, "%s: %d tasks\n", strings.Join(names, "+"), len(ts))
+		}
+	}
 	for _, p := range pins {
+		if *cross {
+			break
+		}
 		ts, err := MakeTasks(ctx, *lake, p, *seed)
 		if err != nil {
 			return fmt.Errorf("%s: %w", p.Repo, err)
@@ -74,8 +98,69 @@ func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 // PickedFamilies are the families MakeTasks picks from any repository: all but lookup, whose
-// questions are hand-picked (lookup.json).
-var PickedFamilies = slices.DeleteFunc(slices.Clone(Families), func(f string) bool { return f == Lookup })
+// questions are hand-picked (lookup.json), and cross_repo, which needs several (MakeCross).
+var PickedFamilies = slices.DeleteFunc(slices.Clone(Families), func(f string) bool { return f == Lookup || f == Cross })
+
+func pinsOf(names []string) ([]Pin, bool) {
+	var ps []Pin
+	for _, n := range names {
+		i := slices.IndexFunc(pins, func(p Pin) bool { return p.Repo == n })
+		if i < 0 {
+			return nil, false
+		}
+		ps = append(ps, pins[i])
+	}
+	return ps, true
+}
+
+func hasMirrors(lake string, ps []Pin) bool {
+	for _, p := range ps {
+		if _, err := os.Stat(mirrorOf(lake, Task{RepoID: p.ID}).dir); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// MakeCross picks the cross_repo tasks of two or more repositories, each at its pin, with
+// plain git: who is the top author the repositories share, and how many people they share.
+// A pair with fewer than two shared people, or a tie at the top, gives no task, because a
+// question with one candidate or two winners grades nothing.
+func MakeCross(ctx context.Context, lake string, ps []Pin) ([]Task, error) {
+	if len(ps) < 2 {
+		return nil, errors.New("a cross_repo question needs two repositories")
+	}
+	var ats []RepoAt
+	var shorts []string
+	for _, p := range ps {
+		m := mirror{dir: mirrorOf(lake, Task{RepoID: p.ID}).dir, commit: p.Commit}
+		out, err := m.git(ctx, "log", "-1", "--format=%cI", p.Commit)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p.Repo, err)
+		}
+		ats = append(ats, RepoAt{Repo: p.Repo, RepoID: p.ID, Commit: p.Commit, Date: strings.TrimSpace(string(out))})
+		shorts = append(shorts, path.Base(p.Repo))
+	}
+	var ts []Task
+	for n, kind := range CrossKinds {
+		t := Task{
+			ID: fmt.Sprintf("%s-%s-%02d", Cross, strings.Join(shorts, "-"), n+1), Family: Cross, Kind: kind,
+			Repo: ats[0].Repo, RepoID: ats[0].RepoID, Commit: ats[0].Commit, Date: ats[0].Date, With: ats[1:],
+		}
+		tr, err := crossTruth(ctx, lake, t)
+		if errors.Is(err, ErrNoTruth) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if (kind == SharedPeople && tr.Count < 2) || (kind == SharedTop && tr.Count <= tr.Next) {
+			continue
+		}
+		ts = append(ts, t)
+	}
+	return ts, nil
+}
 
 // maker picks one repository's tasks.
 type maker struct {

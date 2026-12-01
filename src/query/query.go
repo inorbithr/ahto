@@ -142,6 +142,9 @@ var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
 // Statements run with no cancel, so a request that stops while they run does not leave
 // the engine without its macros.
 func (e *Engine) withMacros(ctx context.Context, q string) error {
+	if e.dir == "" {
+		return nil // an engine with no lake (OpenRuns): the macros read its tables
+	}
 	lower := strings.ToLower(q)
 	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
 		return nil
@@ -197,11 +200,11 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
-	e, err := openViews(ctx, l, views, spill)
+	e, err := openViews(ctx, views, l.Settings().Limits.QueryMemory, spill)
 	if err != nil {
 		return nil, err
 	}
-	e.m, e.dir = m, dir
+	e.m, e.dir, e.l = m, dir, l
 	e.derived = ReadModelsCurrent(e.m)
 	return e, nil
 }
@@ -236,9 +239,17 @@ func lakeViews(dir string, m lake.Manifest, raw bool) (map[string]string, error)
 	return views, nil
 }
 
-// openViews opens DuckDB with views as the lake's tables, and the run views. The caller
-// sets the engine's manifest, directory and derived.
-func openViews(ctx context.Context, l *lake.Lake, views map[string]string, spill string) (*Engine, error) {
+// OpenRuns opens an engine with the run views only, for a gateway that has no lake yet: a
+// gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
+// Every lake table is missing from it, and LockDown lets it read no file.
+func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
+	return openViews(ctx, map[string]string{}, s.Limits.QueryMemory, "")
+}
+
+// openViews opens DuckDB with views as the lake's tables, and the run views, limited to
+// memory and spilling into spill (see open). The caller sets the engine's lake, manifest,
+// directory and derived.
+func openViews(ctx context.Context, views map[string]string, memory, spill string) (*Engine, error) {
 	// The run views read the live run table through their table functions, and only in a
 	// query the caller was admitted to (runs.go).
 	for _, v := range runs.Views {
@@ -255,7 +266,7 @@ func openViews(ctx context.Context, l *lake.Lake, views map[string]string, spill
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
-	s.MemoryLimit = l.Settings().Limits.QueryMemory
+	s.MemoryLimit = memory
 	endDB := perf.Span(ctx, "engine.duckdb")
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
 		Functions: slices.Concat(functions, runFunctions()),
@@ -273,7 +284,7 @@ func openViews(ctx context.Context, l *lake.Lake, views map[string]string, spill
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, spill: own, l: l, views: views}
+	e := &Engine{db: db, spill: own, views: views}
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting

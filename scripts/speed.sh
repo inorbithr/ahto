@@ -21,6 +21,8 @@
 #           or 0 (never crawl; crawl_first is null)
 #   AUTHOR  the author email for author_commits (default the lake's most frequent author).
 #           It is never printed.
+#   LAKE2   the second lake of the shared_authors row (default <LAKE>.example); SOURCE2 and
+#           PIN2 name what it crawls (golang/example at a pinned commit). CRAWL=0 leaves the row out.
 #   KIND    mac or server (default mac on macOS, server elsewhere); LABEL overrides the
 #           machine label
 #
@@ -234,6 +236,44 @@ files_at_cold=$(row "$("$A" --lake "$L" --log-level error files --at "$PIN" -o j
 files_at_cached=$(row "$("$A" --lake "$L" files --at "$PIN" -o jsonl 2>/dev/null | wc -l | tr -d ' ')" \
 	"ahto files --at $P" "$gitls" "$(timing "$A" --lake "$L" files --at "$PIN")")
 
+# Several repositories (atlas/rfc/0031, 2026-12-01): the authors who wrote in both
+# golang/go and golang/example. ahto reads the two lakes as one (settings `locations:`)
+# in one SQL; git needs a log in each repository and a join of the two lists. The second
+# lake is LAKE2 (default <LAKE>.example), crawled at PIN2 when it is missing (CRAWL=0
+# leaves the row out).
+shared_row=""
+L2=${LAKE2:-$L.example}
+SOURCE2=${SOURCE2:-https://github.com/golang/example}
+PIN2=${PIN2:-7f05d217867b2af52b0a28c6d1c91df97e1b5b39}
+if [[ $CRAWL == 1 || ( $CRAWL != 0 && ! -e $L2/LAKE ) ]]; then
+	if [[ -e $L2 && ! -e $L2/LAKE && -n $(ls -A "$L2") ]]; then
+		say "LAKE2 is a non-empty directory that is not a lake; not deleting it"; exit 1
+	fi
+	rm -rf "$L2"
+	say "crawl the second lake"
+	"$A" --lake "$L2" --log-level error crawl --commit "$PIN2" --baseline none "$SOURCE2" >/dev/null
+fi
+if [[ -e $L2/LAKE ]]; then
+	say "shared_authors"
+	M2=$(find "$L2/git" -maxdepth 1 -name '*.git' | head -1)
+	cfg=$(mktemp)
+	trap 'rm -f "$cfg"' EXIT
+	printf 'lake:\n  dir: %s\n  locations:\n    - dir: %s\n      repos: [github.com/golang/example]\n' "$L" "$L2" >"$cfg"
+	q_shared="SELECT count(*) AS shared_authors FROM (
+  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key <> 'github.com/golang/example'))
+  INTERSECT
+  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key = 'github.com/golang/example')))"
+	ahto_shared=("$A" --config "$cfg" --log-level error query sql "$q_shared")
+	g_shared="comm -12 <(git -C '$M' log --format=%ae $PIN | sort -u) <(git -C '$M2' log --format=%ae $PIN2 | sort -u) | wc -l"
+	shared_n=$("${ahto_shared[@]}" -o csv 2>/dev/null | tail -1)
+	git_n=$(bash -c "$g_shared" | tr -d ' ')
+	[[ $shared_n == "$git_n" ]] || say "shared_authors: ahto says $shared_n, git says $git_n"
+	shared_row=$(row "$shared_n" "ahto query sql \"<the authors of the pinned golang/go and golang/example, in both>\" (two lakes)" \
+		"$(gitrow "$git_n" "comm -12 <(git log --format=%ae $P | sort -u) <(git -C <example> log --format=%ae ${PIN2:0:8} | sort -u)" "$(timing bash -c "$g_shared")")" \
+		"$(timing "${ahto_shared[@]}")")
+	shared_row="\"shared_authors\":$shared_row,"
+fi
+
 say "load average $load_start at the start, $(loadavg) at the end"
 cat <<EOF
 {"schema":"ahto.speed/v1",
@@ -259,5 +299,5 @@ $repos_cost
 "security_fixes":$security_fixes,
 "files_at_cached":$files_at_cached,
 "files_at_cold":$files_at_cold,
-"floor":$floor}}
+$shared_row"floor":$floor}}
 EOF
