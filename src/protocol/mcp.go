@@ -190,6 +190,7 @@ func (g *Gateway) call(rpc *transcode.Rpc) mcp.ToolHandler {
 		if err != nil {
 			return toolError(err), nil
 		}
+		raw = prune(raw)
 		if paged {
 			return toolResult(raw), nil
 		}
