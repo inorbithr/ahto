@@ -1,0 +1,143 @@
+---
+kind: rfc
+number: 39
+title: Typed decisions: a state and typed questions in, answers with probabilities out
+status: draft
+date: 2026-12-01
+public: false
+summary: "A decide service answers typed questions about a state: pick one of 1 to 255 options, rate on 2 to 10 levels, or say yes or no. Every answer carries probabilities and a confidence, and one under a threshold abstains. Three providers sit behind one interface: a local sidecar over HTTP, a hosted one that is off until it has a key, and the existing agent ask path as fallback and baseline. Every call is logged with hashes, never the state. A decision informs a choice; it never replaces a deterministic security check."
+---
+
+# Typed decisions: a state and typed questions in, answers with probabilities out
+
+## Problem
+
+Several places want a small judgement about a piece of text or JSON: which kind of change is
+this, how risky is it, is it urgent. Today the only way to ask is a free-form agent ask that
+returns prose, so each caller parses text and none can tell a sure answer from a guess. A
+small classifier model answers these in tens of milliseconds, with probabilities, but ahto has
+no typed way to call one, and no record of what was asked of whom.
+
+Searched before building (2026-12-01): there is no classify, decide, score, triage or router
+service in the code. The matches are the egress gate's `decided` callback, the deterministic
+severity handling in `src/source/security.go`, and `ResolveModel` in the agent package. Nothing
+to fold into this; the agent ask path is reused, not copied.
+
+## Proposal
+
+One service, `ahto.decide.v1.DecideService.Decide`, in `proto/ahto/decide/v1/decide.proto`.
+REST, gRPC, MCP, GraphQL and OpenAPI come from the gateway's normal generation.
+
+**Request.** A `state` (text or JSON, at most 64 KiB) and up to 32 named questions. A question
+is one of three types:
+
+| Type | Needs | Answer |
+|---|---|---|
+| `choice` | 1 to 255 distinct options | `choice`, `probabilities` by option, `confidence` |
+| `score` | 2 to 10 levels, lowest first | `score` (0-based index into the levels), `probabilities` by index, `confidence` |
+| `bool` | nothing | `value`, `probability` of yes, `confidence` |
+
+An unknown type, a bool with options and a choice with levels are refused with
+INVALID_ARGUMENT before any provider is called. An optional `threshold` (default
+`decide.threshold`, 0.6) makes an answer whose confidence is lower abstain: the pick is empty
+and `abstained` is true. A call that abstains still succeeds.
+
+**Providers.** One Go interface in `src/decide`, `Provider{Name; Decide(ctx, Request)}`, and one
+validator, `Settle`, that checks every answer against its question for every provider (a choice
+is one of the options, a score is in range, probabilities are within 0 and 1, every question is
+answered, nothing is unasked). A provider that breaks this is ABORTED, never trusted.
+
+- `local`: a sidecar on this machine, `POST {base_url}/v1/decide`. Request
+  `{"state", "questions": {name: {"type", "instructions", "options"}}}`; response
+  `{"answers": {name: {"choice"|"score"|"probability", "probabilities", "confidence"}}, "model"}`.
+  The contract is fixed. One interpretation: `score` is a 0-based index into the levels, and a
+  fraction is rounded. The base URL must be loopback.
+- `jev`: TypeSafe Jev through Eden AI, `POST {base_url}/v3/alpha/decisions` with a bearer key
+  (docs read 2026-12-01). A choice maps to `choice` with criteria as an option map, a score to
+  `score` with criteria as the levels array, and a bool to Eden's `noul` (its yes/no type, an
+  answer `{noul: p}` with no confidence). Eden's score is a probability-weighted average, so it
+  is rounded to an index. The endpoint is alpha and its shape may change. Off until
+  `decide.jev.api_key` (`AHTO_DECIDE_JEV_API_KEY`, a secret shown as a fingerprint) is set.
+- `agent`: the existing ask path. It calls `agent.Server.Ask` (the haiku `ask_model`) through a
+  two-method interface and reads strict JSON in the sidecar's own response shape, so it shares
+  the wire parser with `local`. New in the agent package: `AskModel(name)`, which returns the
+  agent's ask model for the row. Each decision made this way also appears as a run. It is the
+  fallback and the benchmark baseline. Its probabilities are the model's own words and are less
+  calibrated than a classifier's.
+
+**Confidence.** Choice and score confidence is the provider's, or the probability of the pick
+when it gives none. A bool has no confidence from Eden, so it is `max(p, 1-p)`: the default
+threshold therefore abstains on a near 50/50 bool.
+
+**Config.** A `decide` section in the same style and validation as `agents`: `provider`
+(local, jev, agent), `base_url`, `threshold`, `timeout`, `fallback`, `jev.{api_key,base_url,model}`,
+`agent.name`. A change needs a restart.
+
+**Log.** Migration `00008_decisions.sql` adds a `decisions` table in the runs file: id, time,
+caller, provider, model, a hash of the sorted question names, a hash of the state, the answers
+as JSON, latency in ms, abstained. It is a view of the run table (`Views`), so SQL, the query
+engine and the shadow tables read it like runs. `runs.keep` prunes it with the runs. The state
+and the question text are never stored.
+
+**CLI.** `ahto decide --choice name=a|b|c --score name=lo|hi --bool name --instructions name=text
+[state]`, one gateway call, one line per answer. `withGateway` is the one dial-and-sign-in
+helper; `withAgents` now calls it.
+
+## What a decision is not
+
+A decision never replaces a deterministic security check. Egress, permissions and sandbox
+admission stay rule-based. These models can be confidently wrong, and published interface
+attacks show an input crafted to steer a model. The decide service is for choices where a wrong
+answer is cheap and a rule is not expressible: routing, labelling, ordering. Nothing in ahto
+calls it from the egress gate, the permission check or sandbox admission, and a caller that
+did so would be a bug.
+
+## Threats and what answers them
+
+| Threat | Answer |
+|---|---|
+| The state leaves the machine without the owner knowing | The hosted provider is off without a key; the fallback is the agent only, opt-in, default none; nothing falls back from the hosted provider and it is never a fallback target |
+| An input steers the model (prompt injection in the state) | The state is data in a system prompt that says so, and every answer is validated against its question, so the worst result is a wrong pick among the options asked. Callers use the answer to inform, never to authorize |
+| A provider returns a malformed or hostile answer | `Settle` rejects it (ABORTED); a body over 1 MiB is cut off; errors never echo the body |
+| The key leaks | Bearer only; redirects are not followed so it is not forwarded; https required unless loopback; the key never appears in an error, log row or settings listing |
+| A sidecar URL points off the machine | `decide.base_url` must be loopback; a URL with credentials is refused |
+| The log leaks the state | Hash only. Residual risk: a guessable, low-entropy state can be confirmed against the hash; the runs file is private (0600) |
+| A remote or public client spends the owner's key | Refused on a public gateway; with `protocol.allow_remote`, a signed-in person is required, as for agents |
+| A slow provider stalls the gateway | Per-call `decide.timeout`; DEADLINE_EXCEEDED |
+
+## Alternatives considered
+
+- Reuse a free-form ask and parse prose. Rejected: no probabilities, no types, no abstaining.
+- Make the hosted provider the default or the fallback. Rejected: the state would leave the
+  machine on a failure the owner did not see.
+- A second HTTP client for the agent provider. Rejected: the ask path already resolves the
+  model, runs the agent and records the run.
+- Store the state in the log for replay. Rejected: it is the data the owner keeps local; a hash
+  proves a call was made about a state without keeping it.
+
+## Trade-offs
+
+A hash makes a decision auditable but not replayable. Rounding Eden's weighted score loses the
+spread, which stays in the probabilities. The agent baseline costs a model call and its
+self-reported probabilities are weak, which is why it benchmarks the others and is not the
+default.
+
+## Open questions
+
+- The hosted endpoint is alpha; its shape may change.
+- Whether `local` should offer a batch call once a caller needs many states at once.
+- A keyed hash (HMAC) for the state hash, if low-entropy states matter.
+
+## Decision
+
+Draft. One service, one validator, three providers, a hash-only log, and the rule that a
+decision informs and never authorizes.
+
+## Status log
+
+- 2026-12-01: opened. Built: proto, `src/decide` with local, jev and agent providers, the
+  `decide` settings, migration 00008 and the `decisions` view, `ahto decide`, docs. Tests:
+  provider mapping for local and jev, abstain, validation, a log row without raw state, jev
+  refused without a key, timeout, agent fallback, and the decisions table with prune. They
+  fail before (the package does not exist) and pass after.
+- Not built: a batch call, a keyed state hash, a decision cache, any caller inside ahto.
