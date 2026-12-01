@@ -170,6 +170,18 @@ alpha: is full (0 of 2 slots free); beta: does not allow model opus; gamma: time
 - The capacity pull is allowed only for a caller signed in as an admin at that peer, over the
   PeerID-pinned dispatch session. A peer with sign-in off serves `GetNodeStats` to loopback only,
   so a remote caller cannot pull its capacity, and it could not dispatch to it either.
+- **The pull goes to the peer's gateway, not over a p2p session.** Dispatch reaches a peer by
+  `dialPeer` (`src/agent/dispatch.go`): gRPC to the gateway at the peer's `url`, TLS for
+  https, then `SignIn`. The capacity pull uses that same connection and session, so it needs
+  nothing new on the p2p side. PR 257 adds no route for `GetNodeStats` over a p2p session, and
+  this RFC does not add one.
+- **The peer needs sign-in on.** On a gateway that takes remote clients, `GetNodeStats` is
+  served to a signed-in admin only; with sign-in off, both the deny list and the handler refuse
+  it. Dispatch has the same need: the agent service is refused to remote callers without
+  sign-in, so a peer with sign-in off cannot take a dispatched run either. Such a peer gives no
+  capacity, which the caller reads as "unknown, does not fit" and leaves it out with the reason
+  `capacity not served (sign-in is off there)`. This RFC does not loosen the sign-in-off
+  refusal.
 - It adds no member-level, non-admin or unauthenticated read. A member gets
   `PERMISSION_DENIED`, as for the rest of the snapshot.
 - It changes nothing in `GetNodeStats`'s existing rules: the same access check covers the
