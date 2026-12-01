@@ -42,6 +42,9 @@ const IB = "text-muted-foreground hover:text-foreground hover:bg-accent ring-rin
 const COL: Record<Span, string> = { 4: "lg:col-span-4", 5: "lg:col-span-5", 6: "lg:col-span-6", 7: "lg:col-span-7", 8: "lg:col-span-8", 12: "lg:col-span-12" };
 const GROUP_NAME: Record<BoxKind, string> = { top: "the top of the page", kpi: "the key numbers", panel: "the panels" };
 
+/** The tabs' names where a phone has no room for the whole ones. */
+const SHORT: Record<View, string> = { command: "Command", fleet: "Fleet", health: "Health" };
+
 const kindOf = (id: string): BoxKind => BOXES[id]?.kind ?? "panel";
 const titleOf = (id: string) => BOXES[id]?.title ?? id;
 const viewName = (v: View) => VIEWS.find((x) => x.id === v)?.label ?? v;
@@ -169,7 +172,8 @@ function Tabs({ view, home }: { view: View; home: View }) {
               on ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {v.label}
+            <span className="max-sm:hidden">{v.label}</span>
+            <span className="sm:hidden">{SHORT[v.id]}</span>
             {v.id === home ? <Star aria-label="opens by default" className="size-3 fill-[var(--brand-amber)] text-[var(--brand-amber)]" /> : null}
           </button>
         );
@@ -402,7 +406,7 @@ function Board({
                       widthAnchor.current = e.currentTarget;
                       setWidthOf(widthOf === id ? null : id);
                     }}
-                    className={cn(IB, "w-auto gap-1 px-1.5 text-[11px] max-lg:hidden")}
+                    className="text-muted-foreground hover:text-foreground hover:bg-accent ring-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] whitespace-nowrap outline-none focus-visible:ring-2 max-lg:hidden"
                   >
                     <MoveHorizontal className="size-3.5" />
                     {SPAN_SHORT[span]}

@@ -455,8 +455,8 @@ export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; classNa
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "search" ? "Try asking" : "Start from a question"}</span>
         {suggestions(ctx).map((x) => (
-          <a key={x.key} href={sqlHref(repo, x.sql)} className={CHIP}>
-            {x.label}
+          <a key={x.key} href={sqlHref(repo, x.sql)} title={x.label} className={cn(CHIP, "max-w-full min-w-0")}>
+            <span className="truncate">{x.label}</span>
           </a>
         ))}
         {mode === "sql" ? (

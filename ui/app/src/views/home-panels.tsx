@@ -739,13 +739,18 @@ function PSync({ repos }: { repos: RepoLake[] }) {
       <ul className="grid gap-x-6 @2xl:grid-cols-2">
         {s.rows.map(({ r, job }) => (
           <li key={r.repo} className="flex min-w-0 items-center gap-2.5 border-b py-1.5 last:border-b-0">
-            <a href={overviewOf(r.repo)} className="min-w-0 flex-1 truncate text-[12.5px] font-medium hover:underline">
+            <a href={overviewOf(r.repo)} className="min-w-16 flex-1 truncate text-[12.5px] font-medium hover:underline">
               {shortName(r.repo)}
             </a>
-            <RepoState r={r} job={job} />
-            <span className="text-muted-foreground w-28 shrink-0 truncate text-right text-[11.5px]">
-              {r.sync?.interval ? (r.sync.next ? `next ${untilText(r.sync.next, now)}` : intervalText(r.sync.interval)) : r.sync?.last ? `read ${agoText(r.sync.last, now)}` : "by hand"}
+            {/* A running sync's stage can be long: it gets the next-sync room and clips rather than push the row wide. */}
+            <span className={cn("overflow-hidden whitespace-nowrap", job ? "min-w-0" : "shrink-0")}>
+              <RepoState r={r} job={job} />
             </span>
+            {job ? null : (
+              <span className="text-muted-foreground w-24 shrink-0 truncate text-right text-[11.5px]">
+                {r.sync?.interval ? (r.sync.next ? `next ${untilText(r.sync.next, now)}` : intervalText(r.sync.interval)) : r.sync?.last ? `read ${agoText(r.sync.last, now)}` : "by hand"}
+              </span>
+            )}
           </li>
         ))}
       </ul>
