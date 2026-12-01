@@ -38,6 +38,12 @@ The repositories are golang/go and the four repositories of the ahto demo: golan
 
 Each family has 4 tasks on golang/go and 2 on each demo repository. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs.
 
+A sixth family, `lookup`, holds Study 0009's first test: eight kinds of question (a function's file and line, the
+most changed file in the last N commits, a directory's top author, a type's exported methods, the commit that
+added a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
+are picked by hand in `lookup.json`, not by `make`, on the demo repositories, and checked with plain git like
+the others. Run it alone with `-only lookup`.
+
 ### Selection rules (`make`)
 
 `make` picks tasks from the mirrors with a fixed seed. These rules keep every answer unambiguous:
@@ -195,3 +201,4 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.
 - 2026-11-30: full run done, results above. Plain git ties git with ahto and beats ahto alone.
 - 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.
+- 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009.
