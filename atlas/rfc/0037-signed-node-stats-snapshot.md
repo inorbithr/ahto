@@ -89,7 +89,7 @@ of starting another.
 {
   "schema": "ahto.node.stats/v1",
   "body": "{\"measured_at\":\"2026-12-01T15:00:00Z\",...}",
-  "fingerprint": "sha256:9f2c...",
+  "fingerprint": "9f2c...",
   "key": "01...",
   "signature": "base64..."
 }
@@ -152,6 +152,29 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
    document's schema. Tests: the command against a real `serve` on port 0 writes a document that
    `verify` accepts; `verify` refuses a changed body, another fingerprint and another schema.
 3. **The proof page** (the site's repository): it reads the file and checks it at build.
+
+## Built: chunk 1 (2026-12-01)
+
+- **What landed.** `GetNodeStats` on DebugService and `GET /v1/debug/node/stats`, the
+  `src/nodestats` package (Linux, macOS, and a fallback that leaves out what it cannot read),
+  and the access rules above. Every chunk 1 test in the list is in the PR, plus the full access
+  table through a real gateway with sign-in on and off.
+- **Where it differs from the text above.**
+  - The fingerprint is the bare hex that `p2p` already answers for a network, with no `sha256:`
+    prefix, so it matches what every other surface shows.
+  - A node with no network key answers `UNAVAILABLE` (HTTP 503), and so does a gateway with no
+    p2p server (`serve --stdio`, `mcp-tools`).
+  - Which stores timed out is `disk.timed_out`, inside the signed body, so a reader cannot be
+    told a smaller list than the node measured.
+  - A store that is one file (not a folder) is measured with one `stat`, not walked.
+- **An access-control change.** With sign-in on, a public or remote gateway used to deny
+  DebugService with the glob `debug.*`. It now denies each DebugService method by name except
+  `GetNodeStats`, which the admin-only rule guards instead. DebugService has no streaming
+  methods, so no method escapes the list; a test lists them.
+- **Duplicates found, left for their own change.** Domain-prefixed ed25519 signing now exists in
+  three places (the invite, the sign-in challenge and this snapshot). Folding them into one helper
+  touches security code, so it is proposed separately. `src/perf` reads `runtime/metrics` with an
+  unexported helper; `nodestats` reads its two metrics directly rather than export it.
 
 ## Risks
 
