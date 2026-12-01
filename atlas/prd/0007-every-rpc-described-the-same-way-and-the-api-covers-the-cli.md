@@ -51,7 +51,7 @@ Compared: `docs/commands.md` and `cli/`, the UI data calls, the MCP extras and t
 | One setting by name | `ListSettings`, `UpdateSettings` | gap, left: low value, `ListSettings` covers it |
 | Sync, jobs, watch | source service | covered |
 | Tasks, identity, security, functions, agents, debug | their services | covered |
-| `doctor`, `check`, `cas`, `p2p init/psk/publish`, `upgrade apply`, `function new`, `parse`, storage maintenance | none | local only on purpose: they act on the machine, not the lake; a public gateway must not offer them |
+| `doctor`, `check`, `cas`, `p2p init/psk/publish`, `upgrade apply`, `function new`, `parse`, `security scan`, storage maintenance | none | local only on purpose: they act on the machine, not the lake; a public gateway must not offer them |
 
 ## Built
 

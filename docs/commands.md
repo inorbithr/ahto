@@ -24,6 +24,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |
 | `security search`, `security show` | search the advisories, and one advisory with the lake commits it names |
 | `security posture`, `security deps`, `security findings` | a repository's grade, its pinned packages, and what puts it at risk at a commit |
+| `security scan <path...>` | check files on this machine for secrets, and with `--public` for what a public page must not show; each finding is `HIT` or `ok?` with the reason it was dismissed ([security](security.md#checking-files-before-they-are-published)) |
 | `deps sync`, `deps outdated` | read the versions the registries list for the packages, actions and mise tools a repository uses, and the updates ahto would propose past their cooldown ([security](security.md#keeping-dependencies-current)) |
 | `deps apply --dry-run` | apply those updates one commit each in a scratch export of the repository's head, run the checks whose inputs changed, and split a failing batch in halves to find the update that breaks it; nothing is pushed ([security](security.md#keeping-dependencies-current)) |
 | `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |

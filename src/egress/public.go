@@ -78,6 +78,11 @@ func refusal(a netip.Addr) string {
 	return ""
 }
 
+// Special says which special-purpose range a is in, such as "documentation", "loopback" or
+// "private", or "" for a public unicast address: the ranges a Gate refuses, which the
+// public-safety check also reads (secscan.Public).
+func Special(a netip.Addr) string { return refusal(a) }
+
 // hostRefusal says why a must not be dialed as one of this host's own addresses, or ""
 // when it is not one. When the host's addresses cannot be read, every address is refused.
 func hostRefusal(a netip.Addr) string {

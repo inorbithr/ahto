@@ -82,6 +82,7 @@ func SecurityCommand() *ucli.Command {
 				},
 				Action: securityFindings,
 			},
+			securityScanCommand(),
 		},
 	}
 }

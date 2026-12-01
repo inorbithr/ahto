@@ -239,6 +239,10 @@ run = "scripts/sandbox-image.sh"
 description = "Known vulnerabilities in the code paths ahto calls (govulncheck; ADR-accepted IDs in scripts/vuln.sh)"
 run = "scripts/vuln.sh"
 
+[tasks."public-safety"]
+description = "The live demo and ahto.dev show no secret, home path, address, email or private string (scripts/public-safety.sh; private patterns stay local)"
+run = "scripts/public-safety.sh"
+
 [tasks."docs:public"]
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"

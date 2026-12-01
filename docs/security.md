@@ -50,6 +50,43 @@ at that commit. `findings` has five kinds, chosen with `--kind`:
 `--stream` prints each finding as it is found. Every command takes `-o json`, `jsonl` or
 `csv`.
 
+## Checking files before they are published
+
+`ahto security scan` runs the same secret rules over files on this machine, with no lake,
+and shows what it dismissed as well as what it found, so a false positive is visible and
+does not fail the run:
+
+```
+$ ahto security scan --public dist/
+HIT anthropic-key: dist/assets/index-x.js:1 sk-ant…
+ok? anthropic-key: dist/assets/index-x.js:2 sk-ant… (dismissed: placeholder "…")
+ok? ipv4: dist/assets/index-x.js:3 192.x.x.x (dismissed: a documentation address)
+ok? email: dist/assets/index-x.js:4 ***@g***.com (dismissed: already masked)
+HIT email: dist/assets/index-x.js:5 ***@***.io
+```
+
+A secret shows only its first six characters. A match is dismissed when it is a placeholder
+(`…`, `xxxx`, `<your-key>`, `YOUR_`, `example`), repeated characters, below the rule's
+entropy, a prefix such as `sk-ant-` with no key after it, or an AWS key id with no secret
+key near it. A prefix followed by 20 or more random characters is a `HIT` even when it does
+not have the exact shape of a key.
+
+`--public` adds home directories, IPv4 addresses, email addresses and the docs'
+private-block markers, which must never reach a page. It dismisses `/Users/you` and the like, documentation, loopback and
+other special-purpose addresses (the ranges the egress gate refuses, except private,
+shared and link-local ones), example domains, GitHub noreply addresses, `git@` remotes and
+addresses already masked. Addresses and home directories are masked in the output. In text,
+the same dismissal repeated in a file is one line that ends "and N more in this file"; each
+`HIT` keeps its own line, and `-o csv` or `-o json` lists every finding.
+
+`--patterns <file>` (or `AHTO_PUBLIC_SAFETY_PATTERNS`) adds strings that must never appear,
+one `label<TAB>regular expression` line each; a match prints its label only. Keep that file
+out of the repository. The command exits 1 when there is a `HIT`.
+`scripts/public-safety.sh` (`mise run public-safety`) fetches the public demo and ahto.dev,
+read-only, and runs it over them. It reads the patterns from `AHTO_PUBLIC_SAFETY_PATTERNS` or
+`~/.config/ahto/public-safety.patterns`, uses `AHTO` or the `ahto` on the path, and exits 2
+when it cannot check.
+
 ## The advisory tables
 
 | Table | One row per |
