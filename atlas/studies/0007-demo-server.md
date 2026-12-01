@@ -1037,6 +1037,19 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## UI at f01bf08: a page for a probe's hits, like the canvas Snapshot frame (2026-12-01)
+
+- **f01bf08, deployed at 04:07 UTC.** Same path as f460a66: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-91-gf01bf08`.
+- **What it covers since f460a66.** #204 (the Debugger Snapshot page,
+  `#/debugger/probe/<id>?hit=n`), and the documents #201 (study 0031) and #202 (the
+  f460a66 deploy record).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-bP6t4QjL.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
