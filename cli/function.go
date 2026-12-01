@@ -20,7 +20,6 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
-	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/source"
 )
 
@@ -257,12 +256,12 @@ func testFunction(ctx context.Context, cmd *ucli.Command) error {
 // selectRepo returns the id of --repo, or of the only repository the lake has, as
 // openScope picks it. The lake is closed again before the function service opens it.
 func selectRepo(ctx context.Context, cmd *ucli.Command) (string, error) {
-	l, err := openLake(ctx, lake.Read)
+	ls, err := readLakes(ctx)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = l.Close() }()
-	c, err := crawl.LoadCatalog(l)
+	defer closeLakes(ls)
+	c, err := crawl.LoadCatalog(ls...)
 	if err != nil {
 		return "", err
 	}

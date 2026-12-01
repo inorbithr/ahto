@@ -1,6 +1,7 @@
 package lake
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,38 @@ func TestValidateLocations(t *testing.T) {
 	ok := Settings{Locations: []Location{{Dir: "/a", Repos: []string{"github.com/a/b"}, Orgs: []string{"github.com/a"}}}}
 	if errs := ok.validateLocations(); len(errs) != 0 {
 		t.Errorf("a repo and its org in one location: %v", errs)
+	}
+}
+
+// A repository is owned by the first lake where it is live; the same repository (identity
+// key) under another id in a later lake is owned by none; one removed everywhere neither.
+func TestOwnersOf(t *testing.T) {
+	gone := "run"
+	row := func(id, key string, removed bool) RepositoryRow {
+		r := RepositoryRow{RepoID: id, IdentityKey: key}
+		if removed {
+			r.RemovedRun = &gone
+		}
+		return r
+	}
+	lakes := func(rows ...[]RepositoryRow) []map[string]RepositoryRow {
+		out := make([]map[string]RepositoryRow, len(rows))
+		for i, rs := range rows {
+			out[i] = LatestRepos(rs)
+		}
+		return out
+	}
+	got := OwnersOf(lakes(
+		[]RepositoryRow{row("a", "h/a", false), row("s1", "h/s", false), row("m", "h/m", true), row("x", "h/x", true), row("n1", "h/n", false), row("n2", "h/n", false)},
+		[]RepositoryRow{row("b", "h/b", false), row("s2", "h/s", false), row("m", "h/m", false), row("x", "h/x", true), row("n3", "h/n", false)},
+	))
+	want := map[string]int{"a": 0, "s1": 0, "n1": 0, "n2": 0, "b": 1, "m": 1}
+	if !maps.Equal(got, want) {
+		t.Errorf("OwnersOf = %v, want %v", got, want)
+	}
+	// The latest row wins: removed, then crawled again.
+	rs := LatestRepos([]RepositoryRow{{RepoID: "a", RowSeq: 2}, {RepoID: "a", RowSeq: 1, RemovedRun: &gone}})
+	if rs["a"].RemovedRun != nil {
+		t.Errorf("LatestRepos kept row_seq 1, want 2")
 	}
 }

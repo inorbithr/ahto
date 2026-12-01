@@ -180,21 +180,24 @@ func (s *Server) warm(st *state) {
 	}
 }
 
-// feedsOf names the advisory, KEV and EPSS files of m, the tables a security analysis
-// matches dependencies against: a hash of their paths, which change with every write.
-func feedsOf(m lake.Manifest) string {
-	var names []string
-	for t := range m.Tables {
-		if strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" {
-			names = append(names, t)
-		}
-	}
-	slices.Sort(names)
+// feedsOf names the advisory, KEV and EPSS files of the manifests, the tables a security
+// analysis matches dependencies against: a hash of their paths, which change with every
+// write.
+func feedsOf(ms ...lake.Manifest) string {
 	h := sha256.New()
-	for _, t := range names {
-		h.Write([]byte(t + "\x00"))
-		for _, f := range m.Tables[t] {
-			h.Write([]byte(f.Path + "\x00"))
+	for _, m := range ms {
+		var names []string
+		for t := range m.Tables {
+			if strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" {
+				names = append(names, t)
+			}
+		}
+		slices.Sort(names)
+		for _, t := range names {
+			h.Write([]byte(t + "\x00"))
+			for _, f := range m.Tables[t] {
+				h.Write([]byte(f.Path + "\x00"))
+			}
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8])

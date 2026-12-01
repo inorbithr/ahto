@@ -19,29 +19,71 @@ import (
 type Catalog struct {
 	repos   map[string]lake.RepositoryRow
 	remotes []lake.RemoteRow
+	// from is the index of the lake each repository's row came from, when the catalog
+	// reads several.
+	from map[string]int
 }
 
 // AsNew is the --as value that forces a new repository.
 const AsNew = "new"
 
 // LoadCatalog reads the repositories and remotes tables of the current manifest. For a
-// repository the row with the highest row_seq wins.
-func LoadCatalog(l *lake.Lake) (*Catalog, error) {
-	c := &Catalog{repos: map[string]lake.RepositoryRow{}}
-	repos, err := lake.ReadTable[lake.RepositoryRow](l, lake.TableRepositories)
+// repository the row with the highest row_seq wins. Over several lakes (lake.OpenAll) a
+// repository's row and remotes come from the lake that owns it (lake.OwnersOf), else, for
+// one removed in every lake, the first lake that has it: the lake a query reads it from
+// (query.OpenLakes). A repository a later lake holds under another id is left out.
+func LoadCatalog(ls ...*lake.Lake) (*Catalog, error) {
+	c := &Catalog{repos: map[string]lake.RepositoryRow{}, from: map[string]int{}}
+	var remotes [][]lake.RemoteRow
+	latest := make([]map[string]lake.RepositoryRow, len(ls))
+	for i, l := range ls {
+		one, err := loadCatalog(l)
+		if err != nil {
+			return nil, err
+		}
+		latest[i] = one.repos
+		remotes = append(remotes, one.remotes)
+	}
+	owner := lake.OwnersOf(latest)
+	for i, rs := range latest {
+		for id, r := range rs {
+			o, owned := owner[id]
+			if _, seen := c.repos[id]; owned && o == i || !owned && !seen && r.RemovedRun != nil {
+				c.repos[id], c.from[id] = r, i
+			}
+		}
+	}
+	for i, rs := range remotes {
+		for _, r := range rs {
+			if c.from[r.RepoID] == i {
+				c.remotes = append(c.remotes, r)
+			}
+		}
+	}
+	return c, nil
+}
+
+// loadCatalog is the catalog of one lake.
+func loadCatalog(l *lake.Lake) (*Catalog, error) {
+	rows, err := lake.ReadTable[lake.RepositoryRow](l, lake.TableRepositories)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range repos {
+	c := &Catalog{repos: lake.LatestRepos(rows)}
+	for id, r := range c.repos {
 		r.DisplayName = lake.DisplayName(r.DisplayName, r.IdentityKey)
-		if old, ok := c.repos[r.RepoID]; !ok || r.RowSeq > old.RowSeq {
-			c.repos[r.RepoID] = r
-		}
+		c.repos[id] = r
 	}
 	if c.remotes, err = lake.ReadTable[lake.RemoteRow](l, lake.TableRemotes); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// Lake is the index, among the lakes LoadCatalog read, of the lake the repository's row
+// came from; 0 for one it does not know.
+func (c *Catalog) Lake(repoID string) int {
+	return c.from[repoID]
 }
 
 // Repos returns the latest row of every repository, removed ones too, by display name.

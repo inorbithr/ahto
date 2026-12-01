@@ -1767,7 +1767,8 @@ pub struct SymbolHit {
     /// The file it is declared in, and the line of its declaration, from 1.
     #[prost(string, tag="4")]
     pub path: ::prost::alloc::string::String,
-    /// The line where the symbol starts, from 1.
+    /// The line of the declaration itself, after its doc comment, from 1: a
+    /// function's func line.
     #[prost(int32, tag="5")]
     pub start_line: i32,
     /// The parameters and results of a function or method, as written.

@@ -74,8 +74,8 @@ func depsTargets(ctx context.Context, names []string, at string, fn func(*query.
 	if len(names) != 1 && at != "" {
 		return errors.New("--at needs one repository")
 	}
-	return withEngine(ctx, func(l *lake.Lake, e *query.Engine) error {
-		c, err := crawl.LoadCatalog(l)
+	return withEngine(ctx, func(ls []*lake.Lake, e *query.Engine) error {
+		c, err := crawl.LoadCatalog(ls...)
 		if err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func depsTargets(ctx context.Context, names []string, at string, fn func(*query.
 			skipped []string
 		)
 		for _, row := range rows {
-			t, why, err := depsTarget(ctx, l, e, row, at)
+			t, why, err := depsTarget(ctx, ls, e, row, at)
 			if err != nil {
 				if len(names) > 0 || ctx.Err() != nil {
 					return err
@@ -115,12 +115,12 @@ func depsTargets(ctx context.Context, names []string, at string, fn func(*query.
 }
 
 // depsTarget is the target of one repository at at, from its analysis and pin files.
-func depsTarget(ctx context.Context, l *lake.Lake, e *query.Engine, row lake.RepositoryRow, at string) (depwatch.Target, []string, error) {
+func depsTarget(ctx context.Context, ls []*lake.Lake, e *query.Engine, row lake.RepositoryRow, at string) (depwatch.Target, []string, error) {
 	r, err := e.Repo(row)
 	if err != nil {
 		return depwatch.Target{}, nil, err
 	}
-	s := &scope{lake: l, engine: e, repo: r}
+	s := &scope{lakes: ls, engine: e, repo: r}
 	commit, err := s.at(ctx, at, "commit")
 	if err != nil {
 		return depwatch.Target{}, nil, err
@@ -236,8 +236,8 @@ func depsApply(ctx context.Context, cmd *ucli.Command) error {
 		return errors.New("apply takes one repository")
 	}
 	o := depwatch.ApplyOptions{Checks: cmd.String("checks"), Jobs: cmd.Int("jobs"), Each: cmd.Bool("each"), Out: cmd.Root().ErrWriter}
-	err := withEngine(ctx, func(l *lake.Lake, e *query.Engine) error {
-		c, err := crawl.LoadCatalog(l)
+	err := withEngine(ctx, func(ls []*lake.Lake, e *query.Engine) error {
+		c, err := crawl.LoadCatalog(ls...)
 		if err != nil {
 			return err
 		}
@@ -245,7 +245,7 @@ func depsApply(ctx context.Context, cmd *ucli.Command) error {
 		if err != nil {
 			return err
 		}
-		tg, _, err := depsTarget(ctx, l, e, row, "")
+		tg, _, err := depsTarget(ctx, ls, e, row, "")
 		if err != nil {
 			return err
 		}
@@ -258,10 +258,10 @@ func depsApply(ctx context.Context, cmd *ucli.Command) error {
 			_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%d dependencies not read by a sync yet; run `ahto deps sync`\n", len(res.Unknown))
 		}
 		o.Repo, o.Commit, o.Updates = tg.Repo, git.OID(tg.Commit), res.Updates
-		if o.Source, err = l.MirrorDir(row.RepoID); err != nil {
+		if o.Source, err = e.MirrorDir(row.RepoID); err != nil {
 			return err
 		}
-		runner, err := git.NewRunner(l.Settings().Git, git.Target{})
+		runner, err := git.NewRunner(ls[0].Settings().Git, git.Target{})
 		if err != nil {
 			return err
 		}

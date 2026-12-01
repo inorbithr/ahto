@@ -227,7 +227,7 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 // the repository's mirror. Counts are extras: a missing mirror or a git failure is logged
 // and gives none, and the commit is still answered.
 func (s *Server) numStat(ctx context.Context, st *state, r *query.Repo, commit git.OID, parents []string) map[string]git.Stat {
-	dir, err := st.lake.MirrorDir(r.Row.RepoID)
+	dir, err := st.engine.MirrorDir(r.Row.RepoID)
 	if err != nil {
 		return nil
 	}

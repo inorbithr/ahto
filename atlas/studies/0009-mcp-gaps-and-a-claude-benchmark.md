@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git."
 ---
 
 ## The question
@@ -188,6 +188,94 @@ and `go test -race -count=5 -run TestP2P ./cli/` passes.
   `src/crawl/identity_test.go`; build, vet and the lake, crawl, query, source, syncer,
   parse and cli tests pass.
 
+## The first test on the History bench (2026-12-01)
+
+- Asked: on the eight questions of this study's first test, an agent with ahto alone must
+  be faster and cheaper than one with files and git, and the measure must live in the repo.
+- The eight questions are now the `lookup` family of the History bench (RFC 0031),
+  `src/bench/history/lookup.go` and `lookup.json`. Two tasks per kind, sixteen in all, on
+  peerdns/peerd, unpackdev/solgo and golang/example (eight, five and three). Each task is pinned
+  to a commit, and its truth comes from plain git at that commit (`bench history check`).
+  `TestLookupTruth` and `TestLookupGrade` check the truth and the grading on a small repo.
+- Run: `bench history run -only lookup -arms files_git,ahto_only -seeds 3 -model sonnet`,
+  a gateway of the branch's build on its own port and data folder, 96 runs each time.
+- The numbers are a mean a run. They are not comparable with the first run above: that
+  one asked each question once in a new session, the bench works in one folder per arm.
+
+### Before (2026-12-01, main at the time)
+
+| Arm | Right | Seconds | Turns | Cost (USD) | Total (USD) |
+|---|---|---|---|---|---|
+| files and git | 47/48 | 9.8 | 2.52 | 0.0254 | 1.22 |
+| ahto alone | 42/48 | 10.2 | 3.27 | 0.0282 | 1.35 |
+
+Where ahto alone spent its turns, by kind:
+
+| Kind | Right | Turns | Cost (USD) | Tools it used |
+|---|---|---|---|---|
+| definition | 0/6 | 2 | 0.027 | `source_search` |
+| call sites | 6/6 | 6.7 | 0.034 | `source_search` three to six times, half of them schema and SQL |
+| methods | 6/6 | 6.3 | 0.049 | `source_find_files`, `source_get_file`, `source_search`, SQL |
+| package size | 6/6 | 3.2 | 0.025 | `source_get_file_summary` and `source_list_file_stats` |
+| recent hot | 6/6 | 2 | 0.050 | one `source_stream_history`, a large answer |
+| dir author, first added, requires | 18/18 | 2 | 0.010 to 0.020 | one call each |
+
+- Every definition answer was wrong by the same amount: `source_search` gave the line the
+  doc comment starts on, not the func line, because `symbols.start_line` counts from the
+  doc comment.
+- No run called `function_call`. The instructions named `explain_symbol` only for one
+  symbol's callers and history, and nothing for the other kinds, so agents built the
+  answer from search hits and SQL.
+- The baseline gateway was built without the `duckdb_arrow` tag, which built-ins need.
+  This did not change the runs, since no agent tried a built-in; it is noted so a rerun
+  uses the tag (mise sets it for every build).
+
+### What changed
+
+- One line for a symbol. `query.DeclLineSQL` (`src/query/search.go`) gives the line after
+  the symbol's last doc comment line, else `start_line`. `source_search`,
+  `explain_symbol` (definition, callers, references) and `exported_api` all use it, where
+  each read `start_line` before. The proto says what `SymbolHit.start_line` is now.
+- `hot_files` takes `last`: the newest N non-merge commits by commit time, as
+  `git log --no-merges -n N` (`HotWindowQuery`, `src/query/history.go`).
+- `exported_api` takes `container`: only the members of one type, a leading `*` ignored.
+  Fields are left out unless a container is asked for.
+- The MCP instructions (`src/protocol/mcpsize.go`) name one tool per question kind:
+  `explain_symbol` for a definition and its callers, `hot_files` with `last`,
+  `exported_api` with `container` and `path`, `language_breakdown` for files and lines,
+  `source_list_authors`, `source_list_history`, `source_get_file` and
+  `source_get_blame` with `authors_only`.
+- Tests that fail before and pass after: the definition line and the container filter in
+  `TestAgentTools`, `last` against `git log --no-merges -n 3` in `TestHistoryBuiltins`,
+  the declaration line of a hit in `TestSearch`, and the new tool names in
+  `TestMCPPrompts`.
+
+### After (2026-12-01, the same tasks, seeds and model)
+
+| Arm | Right | Seconds | Turns | Cost (USD) | Total (USD) |
+|---|---|---|---|---|---|
+| files and git | 46/48 | 6.3 | 2.25 | 0.0243 | 1.17 |
+| ahto alone | 48/48 | 5.9 | 2.02 | 0.0150 | 0.72 |
+
+| Kind | ahto alone right | Seconds | Turns | Cost (USD) | files and git (s, cost) |
+|---|---|---|---|---|---|
+| definition | 6/6 | 5.8 | 2 | 0.020 | 5.3, 0.021 |
+| recent hot | 6/6 | 5.7 | 2 | 0.012 | 5.9, 0.021 |
+| dir author | 6/6 | 5.9 | 2 | 0.010 | 6.3, 0.020 |
+| methods | 6/6 | 5.8 | 2 | 0.014 | 6.7, 0.025 |
+| first added | 6/6 | 5.6 | 2 | 0.013 | 6.2, 0.020 |
+| package size | 6/6 | 5.3 | 2 | 0.011 | 8.0, 0.023 |
+| call sites | 6/6 | 7.4 | 2.2 | 0.022 | 5.1, 0.022 |
+| requires | 6/6 | 5.8 | 2 | 0.020 | 7.0, 0.042 |
+
+- Ahto alone now answers every question in one call: a built-in through `function_call`
+  for five kinds, one source tool for the other three. It is 6% faster and 38% cheaper a
+  run than files and git, and right 48 of 48 times.
+- It still loses on time for call sites (7.4 s against 5.1 s), where one run of six first
+  listed the repositories, and on time for definition (5.8 s against 5.3 s).
+- Files and git missed peerd's `NewLedger` call count twice (8 for 9).
+- The wall times of the two runs differ by machine load, so compare arms within a table.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -196,4 +284,6 @@ and `go test -race -count=5 -run TestP2P ./cli/` passes.
 - Arm B's escape attempts: the tools cannot stop a model from trying `git clone`; the
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
-- More than one run per task and arm.
+- More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
+- A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
+  does not have; it runs by hand for now.

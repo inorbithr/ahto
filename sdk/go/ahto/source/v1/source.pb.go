@@ -7485,7 +7485,8 @@ type SymbolHit struct {
 	Container string `protobuf:"bytes,3,opt,name=container,proto3" json:"container,omitempty"`
 	// The file it is declared in, and the line of its declaration, from 1.
 	Path string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	// The line where the symbol starts, from 1.
+	// The line of the declaration itself, after its doc comment, from 1: a
+	// function's func line.
 	StartLine int32 `protobuf:"varint,5,opt,name=start_line,json=startLine,proto3" json:"start_line,omitempty"`
 	// The parameters and results of a function or method, as written.
 	Signature     string `protobuf:"bytes,6,opt,name=signature,proto3" json:"signature,omitempty"`

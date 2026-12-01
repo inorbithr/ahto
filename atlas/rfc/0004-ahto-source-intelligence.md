@@ -3288,12 +3288,94 @@ overrides it.
 
 ### Not built
 
-- Reading several lakes at once. `serve`, `query`, `repo` and the rest open one lake (the
-  default, or `--lake`). A repository crawled into a location is read with
-  `--lake <location dir>`. The demo server needs this if its repositories live on more
-  than one disk; until then it can keep them all in one lake.
+- Reading several lakes at once: built 2026-12-01, see [Reading several lakes](#reading-several-lakes-built-2026-12-01).
 - `sync` and the server's scheduled syncs write the lake they serve. They do not move a
   repository to its location.
+
+## Reading several lakes (built 2026-12-01)
+
+### Asked
+
+Questions that span repositories must work when those repositories live in different
+lakes: a join across repositories should not care which disk holds each one. Before this,
+`serve`, `query`, `repo` and the rest opened one lake (`lake.dir` or `--lake`), so a
+repository crawled into a location was only readable with `--lake <its dir>`, and a join
+between it and a repository of `lake.dir` was impossible.
+
+### Found (2026-12-01, in the code)
+
+- Each lake mints its own repository ids (UUIDv7, `crawl/identity.go`). The same
+  repository crawled into two lakes (a location added after a first crawl, or moved) has
+  two ids. Merging catalogs by id alone shows it twice, and its name becomes ambiguous
+  ("2 repositories are named ...").
+- Git objects are content addressed, so two lakes that crawled the same commit hold the
+  same rows for it. A plain union would count them twice.
+- The "latest row" views order by file and row number, which only works inside one lake.
+- The query package must not import crawl, and crawl does not import query, so a rule both
+  use belongs in `lake`.
+
+### Decided
+
+- Read paths open every lake: `lake.dir` first, then each location in settings order
+  (`lake.OpenAll`). A location with no lake yet is skipped, and a directory named twice is
+  opened once. `--lake` replaces `lake.dir` only. Write paths (`crawl`, `parse`,
+  `repo rm`, `bench`, storage upkeep) still write one lake.
+- One ownership rule, `lake.OwnersOf`, used by both the catalog (`crawl.LoadCatalog`) and
+  the engine (`query.OpenLakes`): a repository is owned by the first lake where it is not
+  removed. A later lake's repository whose identity key an earlier lake owns is owned by
+  none and hidden, so the same repository under two ids shows once. Two live repositories
+  of one lake with the same key (`--as new`) both stay. One removed in every lake is
+  hidden, as one lake hides it.
+- The engine reads every table from every lake:
+  - repository tables (repositories, remotes, crawl_runs, ref_updates, repo_commits,
+    author_logins) keep only the rows of the repositories each lake owns
+    (`repo_id NOT IN` the others);
+  - git object tables keep a row from the first lake that has its key (`NOT EXISTS` on the
+    key against the earlier lakes' files); the parse tables are keyed by blob against
+    `parse_status`, so all of one blob's parse comes from one lake;
+  - the advisory and package feeds come from the first lake that has their files;
+  - snapshots, refs and the derived `fn_` tables are the rows of every lake; the latest
+    views are the union, then one row a key.
+- A repository's mirror is read from the lake that owns it (`Engine.MirrorDir`).
+- The server's state names every lake's id and manifest seq; it reloads when any changes.
+  Its seq is the sum of the lakes' seqs, so it only grows.
+- The front binary's file-list cache reads one lake; when the settings file names
+  `locations:` the front skips the cache and hands the call to the full binary. The cache's
+  stamp over several lakes joins every lake's id and seq, so it never matches a stamp of
+  `lake.dir` alone.
+
+### Built
+
+- `src/lake/locations.go`: `OpenAll`, `Owners`, `OwnersOf`, `LatestRepos`.
+- `src/query/lakes.go`: `OpenLakes`, `partViews`, `unionOf`, `Engine.MirrorDir`,
+  `Engine.Derived`; `query.Tables` sums the lakes' manifests.
+- `src/crawl/identity.go`: `LoadCatalog(ls ...)` takes rows from the owning lake, and
+  `Catalog.Lake` says which.
+- `src/source/source.go`: the server opens every lake and reloads on any change.
+- `cli`: `query`, `repo ls`, `repo show`, `files`, `deps`, `function` and the rest of the
+  read commands open every lake (`readLakes`, `withEngine`).
+- `entrypoint/main.go`: `namesLocations`.
+
+### Proof (2026-12-01)
+
+- `TestOpenLakesJoinsAcrossLakes`: two lakes, one repository in each and one in both under
+  two ids. The catalog finds each by name and places it; `repositories` has 3 rows; a join
+  of `repo_commits`, `commits` and `tree_entries` finds the same file in repositories of
+  both lakes; no commit, blob or (repository, commit) row is duplicated; the shared
+  repository has its 2 commits once; `syntax_tree` reads; each mirror is in its owner's
+  lake; `Tables` is the sum of the lakes.
+- `TestOpenLakesRemovedInOneLake`: removed in the first lake, the repository is read from
+  the second; removed in both, it is hidden.
+- `TestOpenAllSkipsMissingAndRepeats`, `TestOwnersOf`, `TestNamesLocations`.
+
+### Limits
+
+- Derived `fn_` tables are the rows of every lake. A repository crawled into two lakes may
+  have its derived rows twice until one lake drops it.
+- The `NOT EXISTS` filters read the earlier lakes' key columns for each later lake: the
+  cost grows with the number of lakes, and is zero with one (one lake is `Open`, unchanged).
+- The front binary ignores a `lake.dir` set in `settings.yaml` when it decides whether its
+  cache applies (it was so before this change).
 
 ## Query engine spill folder (fixed 2026-11-24)
 

@@ -165,10 +165,33 @@ func answer(req request) (bool, error) {
 // cached is the listing of req in the cache, when it holds one for the lake as it is now.
 // Any failure to read it is a miss: cli lists the tree and reports real errors.
 func cached(req request) ([]filelist.File, bool) {
+	if namesLocations(cli.SavedFile(cli.EnvPrefix, "")) {
+		return nil, false
+	}
 	stamp, err := filelist.CurrentStamp(req.lake, version)
 	if err != nil {
 		return nil, false
 	}
 	files, err := filelist.Load(req.lake, stamp, filelist.Key(req.repo, req.at))
 	return files, err == nil
+}
+
+// namesLocations reports whether the saved settings file may name lake locations. A
+// listing then reads every lake (query.OpenLakes), and the cache's stamp holds only
+// lake.dir's manifest, so cli answers. The check is a plain line scan: a false yes only
+// costs the cache.
+func namesLocations(file string) bool {
+	if file == "" {
+		return false
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // G304: the user's own settings file
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(data)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "locations:") {
+			return true
+		}
+	}
+	return false
 }

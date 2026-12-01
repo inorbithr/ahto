@@ -13,6 +13,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,9 +95,14 @@ type Server struct {
 
 // state is one manifest version of the lake and the engine over it.
 type state struct {
-	seq     int64
-	lakeID  string
-	lake    *lake.Lake
+	// seq is the manifest seq, the sum of every lake's when the settings name locations:
+	// it grows with each write to any of them.
+	seq int64
+	// lakeID is the lake's id, the ids of every lake joined with "+" over several.
+	lakeID string
+	// at is every lake's id and manifest seq: the server reloads when it changes.
+	at      string
+	lakes   []*lake.Lake
 	engine  *query.Engine
 	catalog *crawl.Catalog
 	// repos are the repositories that are not removed and have a snapshot, by id.
@@ -234,30 +241,52 @@ func (s *Server) refresh(ctx context.Context) error {
 // open returns the state of the lake's current manifest, or nil when it is the one the
 // server holds.
 func (s *Server) open(ctx context.Context) (*state, error) {
-	l, err := lake.Open(ctx, s.settings, lake.Read)
+	ls, err := lake.OpenAll(ctx, s.settings)
 	if err != nil {
 		return nil, err
 	}
-	m := l.Current()
-	if cur := s.peek(); cur != nil && cur.engine != nil && cur.seq == m.Seq && cur.lakeID == m.LakeID {
-		_ = l.Close()
+	var seq int64
+	var ids, at []string
+	ms := make([]lake.Manifest, len(ls))
+	for i, l := range ls {
+		ms[i] = l.Current()
+		seq += ms[i].Seq
+		ids = append(ids, ms[i].LakeID)
+		at = append(at, fmt.Sprint(ms[i].LakeID, ":", ms[i].Seq))
+	}
+	closeLakes := func() {
+		for _, l := range ls {
+			_ = l.Close()
+		}
+	}
+	if cur := s.peek(); cur != nil && cur.engine != nil && cur.at == strings.Join(at, " ") {
+		closeLakes()
 		return nil, nil
 	}
-	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(m)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
 		}
-		_ = l.Close()
+		closeLakes()
 		return nil, err
 	}
-	if st.catalog, err = crawl.LoadCatalog(l); err != nil {
+	if st.catalog, err = crawl.LoadCatalog(ls...); err != nil {
 		return fail(err)
 	}
-	if st.last, err = syncer.LastRuns(l); err != nil {
-		return fail(err)
+	st.last = map[string]lake.CrawlRunRow{}
+	for i, l := range ls {
+		runs, err := syncer.LastRuns(l)
+		if err != nil {
+			return fail(err)
+		}
+		for id, r := range runs {
+			if st.catalog.Lake(id) == i {
+				st.last[id] = r
+			}
+		}
 	}
-	if st.engine, err = query.Open(ctx, l); err != nil {
+	if st.engine, err = query.OpenLakes(ctx, ls); err != nil {
 		return fail(err)
 	}
 	if err := st.engine.LockDown(ctx); err != nil {
@@ -303,8 +332,8 @@ func (st *state) retire() {
 	if st.engine != nil {
 		_ = st.engine.Close()
 	}
-	if st.lake != nil {
-		_ = st.lake.Close()
+	for _, l := range st.lakes {
+		_ = l.Close()
 	}
 }
 

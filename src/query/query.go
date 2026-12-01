@@ -59,8 +59,15 @@ type Engine struct {
 	macroOnce sync.Once
 	macroErr  error
 
-	// l is the lake, for the bare mirrors find.go lists old trees from.
-	l *lake.Lake
+	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
+	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
+	l      *lake.Lake
+	others []part
+	// owner is, with several lakes, the index in [l, others...] of the lake whose rows
+	// stand for each repository: the first where it is not removed.
+	owner map[string]int
+	// views are the select of each table's view, by name.
+	views map[string]string
 	// git runs git ls-tree on a mirror, made on first use.
 	gitOnce sync.Once
 	git     *git.Runner
@@ -186,6 +193,21 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		return nil, err
 	}
 	m := l.Current()
+	views, err := lakeViews(dir, m, raw)
+	if err != nil {
+		return nil, err
+	}
+	e, err := openViews(ctx, views, l.Settings().Limits.QueryMemory, spill)
+	if err != nil {
+		return nil, err
+	}
+	e.m, e.dir, e.l = m, dir, l
+	e.derived = ReadModelsCurrent(e.m)
+	return e, nil
+}
+
+// lakeViews are the views of one lake, as open has them.
+func lakeViews(dir string, m lake.Manifest, raw bool) (map[string]string, error) {
 	var removed []string
 	for id, st := range m.Repos {
 		if st.Removed && !raw {
@@ -211,38 +233,27 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	for _, t := range m.Derived() {
 		views[t] = "SELECT * FROM " + readParquet(dir, m.Files(t), false)
 	}
-	runViews(views)
-	e, err := newEngine(ctx, views, l.Settings().Limits.QueryMemory, spill)
-	if err != nil {
-		return nil, err
-	}
-	e.m, e.dir, e.l = m, dir, l
-	e.derived = ReadModelsCurrent(e.m)
-	return e, nil
+	return views, nil
 }
 
 // OpenRuns opens an engine with the run views only, for a gateway that has no lake yet: a
 // gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
 // Every lake table is missing from it, and LockDown lets it read no file.
 func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
-	views := make(map[string]string, len(runs.Views))
-	runViews(views)
-	return newEngine(ctx, views, s.Limits.QueryMemory, "")
+	return openViews(ctx, map[string]string{}, s.Limits.QueryMemory, "")
 }
 
-// runViews adds the run views to views. They read the live run table through their table
-// functions, and only in a query the caller was admitted to (runs.go).
-func runViews(views map[string]string) {
+// openViews opens DuckDB with views as the lake's tables, and the run views, limited to
+// memory and spilling into spill (see open). The caller sets the engine's lake, manifest,
+// directory and derived.
+func openViews(ctx context.Context, views map[string]string, memory, spill string) (*Engine, error) {
+	// The run views read the live run table through their table functions, and only in a
+	// query the caller was admitted to (runs.go).
 	for _, v := range runs.Views {
 		views[v.Name] = "SELECT * FROM " + v.Name + "()"
 	}
-}
-
-// newEngine opens DuckDB with the functions every query may call and views as the tables
-// a query may name, limited to memory and spilling into spill (see open).
-func newEngine(ctx context.Context, views map[string]string, memory, spill string) (*Engine, error) {
-	var err error
 	own := ""
+	var err error
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
 			return nil, fmt.Errorf("query: spill folder: %w", err)
@@ -270,7 +281,7 @@ func newEngine(ctx context.Context, views map[string]string, memory, spill strin
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, spill: own}
+	e := &Engine{db: db, spill: own, views: views}
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting
@@ -317,6 +328,11 @@ func view(t, dir string, files []string, removed []string, raw bool) (string, er
 // select gives it, as NULL, so every column of the schema is always there. With no files
 // it is that empty select alone.
 func relation(t, dir string, files []string, place bool) (string, error) {
+	return relationOf(t, absPaths(dir, files), place)
+}
+
+// relationOf is relation over absolute paths.
+func relationOf(t string, paths []string, place bool) (string, error) {
 	cols, err := lake.Columns(t)
 	if err != nil {
 		return "", err
@@ -326,19 +342,33 @@ func relation(t, dir string, files []string, place bool) (string, error) {
 		typed[i] = fmt.Sprintf("CAST(NULL AS %s) AS %s", c.Type, duckdb.QuoteName(c.Name))
 	}
 	empty := "SELECT " + strings.Join(typed, ", ") + " WHERE false"
-	if len(files) == 0 {
+	if len(paths) == 0 {
 		return "(" + empty + ")", nil
 	}
-	return fmt.Sprintf("(SELECT * FROM %s UNION ALL BY NAME %s)", readParquet(dir, files, place), empty), nil
+	return fmt.Sprintf("(SELECT * FROM %s UNION ALL BY NAME %s)", readParquetOf(paths, place), empty), nil
 }
 
 // readParquet is the read_parquet call over files, paths relative to the lake directory
 // dir. With place, each row also has its file's path (filename) and its place in that
 // file (file_row_number).
 func readParquet(dir string, files []string, place bool) string {
+	return readParquetOf(absPaths(dir, files), place)
+}
+
+// absPaths are files, paths relative to the lake directory dir, as absolute paths.
+func absPaths(dir string, files []string) []string {
 	paths := make([]string, len(files))
 	for i, f := range files {
-		paths[i] = duckdb.QuoteText(filepath.Join(dir, filepath.FromSlash(f)))
+		paths[i] = filepath.Join(dir, filepath.FromSlash(f))
+	}
+	return paths
+}
+
+// readParquetOf is readParquet over absolute paths.
+func readParquetOf(abs []string, place bool) string {
+	paths := make([]string, len(abs))
+	for i, p := range abs {
+		paths[i] = duckdb.QuoteText(p)
 	}
 	opts := ""
 	if place {
@@ -576,13 +606,23 @@ type Table struct {
 }
 
 // Tables returns every table of the schema, then every derived table a function wrote,
-// with its file, row and byte counts.
-func Tables(m lake.Manifest) []Table {
-	out := make([]Table, 0, len(lake.Tables))
-	for _, name := range slices.Concat(lake.Tables, m.Derived()) {
-		t := Table{Name: name, Files: len(m.Tables[name]), Rows: m.Rows(name)}
-		for _, f := range m.Tables[name] {
-			t.Bytes += f.Bytes
+// with the files, rows and bytes the lakes of ms store, summed (rows two lakes both hold
+// count twice).
+func Tables(ms ...lake.Manifest) []Table {
+	var derived []string
+	for _, m := range ms {
+		derived = append(derived, m.Derived()...)
+	}
+	slices.Sort(derived)
+	out := make([]Table, 0, len(lake.Tables)+len(derived))
+	for _, name := range slices.Concat(lake.Tables, slices.Compact(derived)) {
+		t := Table{Name: name}
+		for _, m := range ms {
+			t.Files += len(m.Tables[name])
+			t.Rows += m.Rows(name)
+			for _, f := range m.Tables[name] {
+				t.Bytes += f.Bytes
+			}
 		}
 		out = append(out, t)
 	}
