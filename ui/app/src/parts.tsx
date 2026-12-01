@@ -182,10 +182,15 @@ export function CloseButton({ onClick, label = "Close", title, disabled }: { onC
   );
 }
 
+/** An inspector's name in sentence case, one line: the Debugger's canvas head. */
+export const INSPECTOR_TITLE = "min-w-0 truncate text-[13px] font-semibold";
+
 /** The sticky head of a page's own inspector, the one a picked row opens (Repositories, Functions): its
- *  name and the X. Escape closes it too, unless a dialog or a text box has the key. */
-export function InspectorHead({ title = "Inspector", onClose }: { title?: string; onClose: () => void }) {
+ *  name and the X. Escape closes it too, unless a dialog or a text box has the key. `sentence` writes the
+ *  name as the Debugger's canvas does (see `INSPECTOR_TITLE`); without `onClose` there is no X. */
+export function InspectorHead({ title = "Inspector", onClose, sentence }: { title?: string; onClose?: () => void; sentence?: boolean }) {
   useEffect(() => {
+    if (!onClose) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
@@ -198,8 +203,10 @@ export function InspectorHead({ title = "Inspector", onClose }: { title?: string
   }, [onClose]);
   return (
     <div className="bg-card sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
-      <span className={EYEBROW}>{title}</span>
-      <CloseButton onClick={onClose} label={`Close the ${title.toLowerCase()}`} title="Close (Esc)" />
+      <span className={sentence ? INSPECTOR_TITLE : EYEBROW} title={sentence ? title : undefined}>
+        {title}
+      </span>
+      {onClose && <CloseButton onClick={onClose} label={`Close the ${title.toLowerCase()}`} title="Close (Esc)" />}
     </div>
   );
 }
@@ -303,14 +310,26 @@ export function Dot({ tone, className, title }: { tone: Tone; className?: string
 }
 
 /** A label and its value, one per line in a card. Long values are cut to one line unless `wrap`.
- * Values are machine data in mono; `sans` is for a person's words. */
-export function Facts({ rows, wrap, sans }: { rows: [string, ReactNode][]; wrap?: boolean; sans?: boolean }) {
+ * Values are machine data in mono; `sans` is for a person's words. `keys` is for machine keys (span
+ * attributes): a fixed 8rem column in mono, each key cut to one line with the whole of it in its title,
+ * and values that wrap and keep their line breaks. */
+export function Facts({ rows, wrap, sans, keys }: { rows: [string, ReactNode][]; wrap?: boolean; sans?: boolean; keys?: boolean }) {
   return (
-    <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-1.5 text-[12.5px]">
-      {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-muted-foreground">{k}</dt>
-          <dd className={cn("min-w-0", sans ? "text-[13px]" : "font-mono text-[12px]", wrap ? "break-words" : "truncate")}>{v}</dd>
+    <dl className={cn("grid gap-y-1.5 text-[12.5px]", keys ? "grid-cols-[8rem_1fr] gap-x-3" : "grid-cols-[minmax(6rem,auto)_1fr] gap-x-4")}>
+      {rows.map(([k, v], i) => (
+        <div key={keys ? i : k} className="contents">
+          <dt className={cn("text-muted-foreground", keys && "min-w-0 truncate font-mono text-[11.5px] leading-[18px]")} title={keys ? k : undefined}>
+            {k}
+          </dt>
+          <dd
+            className={cn(
+              "min-w-0",
+              sans ? "text-[13px]" : "font-mono text-[12px]",
+              keys ? "leading-[18px] break-words whitespace-pre-wrap" : wrap ? "break-words" : "truncate",
+            )}
+          >
+            {v}
+          </dd>
         </div>
       ))}
     </dl>

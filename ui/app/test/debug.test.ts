@@ -19,6 +19,7 @@ import {
   int,
   outOfRange,
   placeText,
+  attrRows,
   queryOf,
   rangeOf,
   readFailure,
@@ -592,4 +593,27 @@ test("a failed run read as people read it", () => {
   assert.equal(runFailure("agents are off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in").title, "Agents are off on this gateway");
   assert.equal(runFailure("rpc error: code = PermissionDenied desc = no grant of yours allows this call").title, "Runs are for admins");
   assert.equal(runFailure("boom").title, "Could not read the runs");
+});
+
+test("attrRows drops the build machine's folders and keeps routes and plain values", () => {
+  const code = { path: "src/source/service.go", line: 12 } as unknown as Parameters<typeof attrRows>[1];
+  const rows = attrRows(
+    [
+      { key: "code.file.path", value: "/home/ci/work/ahto/src/source/service.go" },
+      { key: "exception.stacktrace", value: "main.f()\n\t/home/ci/work/ahto/src/source/service.go:40\nnet/http.serve()\n\t/root/go/pkg/mod/std/net/http/server.go:2294" },
+      { key: "url.path", value: "/v1/source/file" },
+      { key: "http.route", value: "/home/{user}/files" },
+      { key: "db.statement", value: "select 1 / 2" },
+      { key: "note", value: "built in C:\\Users\\x\\proj\\a\\b.go" },
+    ],
+    code,
+  );
+  assert.deepEqual(rows[0], ["code.file.path", "src/source/service.go"]);
+  assert.equal(rows[1][1], "main.f()\n\tsrc/source/service.go:40\nnet/http.serve()\n\t…/net/http/server.go:2294");
+  assert.deepEqual(rows[2], ["url.path", "/v1/source/file"]);
+  assert.deepEqual(rows[3], ["http.route", "/home/{user}/files"]);
+  assert.deepEqual(rows[4], ["db.statement", "select 1 / 2"]);
+  assert.equal(rows[5][1], "built in …/proj/a/b.go");
+  assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "…/dev/p/main.go"]]);
+  for (const v of [rows[0][1], rows[1][1], rows[5][1]]) assert.doesNotMatch(v, /\/home\/|\/Users\/|\/root\//);
 });
