@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -146,6 +147,30 @@ func TestAddRefusals(t *testing.T) {
 	}
 	if _, err := y.Sync(t.Context(), "nothing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("sync with no lake: err = %v, want ErrNotFound", err)
+	}
+}
+
+// With local_roots set, Add takes a folder only within a root; one outside is refused with
+// ErrOutsideRoots even though local folders are allowed (atlas/studies/0036 finding #2).
+func TestAddLocalRoots(t *testing.T) {
+	y := newSyncer(t, settings(t))
+	y.AllowLocal(true)
+	root := t.TempDir()
+	y.SetLocalRoots([]string{root})
+
+	outside := t.TempDir() // a different temp dir, not under root
+	if _, err := y.Add(AddRequest{URL: outside}); !errors.Is(err, config.ErrOutsideRoots) {
+		t.Errorf("a folder outside the roots: err = %v, want ErrOutsideRoots", err)
+	}
+	// A folder inside a root passes the root check (it then fails later as it is no git
+	// repo, but never with ErrOutsideRoots).
+	if _, err := y.Add(AddRequest{URL: root}); errors.Is(err, config.ErrOutsideRoots) {
+		t.Errorf("a folder inside a root: err = %v, want not ErrOutsideRoots", err)
+	}
+	// Clearing the roots restores the any-path behaviour.
+	y.SetLocalRoots(nil)
+	if _, err := y.Add(AddRequest{URL: outside}); errors.Is(err, config.ErrOutsideRoots) {
+		t.Errorf("roots cleared: err = %v, want not ErrOutsideRoots", err)
 	}
 }
 

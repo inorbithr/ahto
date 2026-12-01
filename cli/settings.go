@@ -125,6 +125,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// remote client can ask.
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
+	// local_roots bounds which folders a local-folder write (add repo, add function) may
+	// reach; empty keeps the current behaviour of any absolute path.
+	src.SetLocalRoots(cfg.Protocol.LocalRoots)
+	fns.SetLocalRoots(cfg.Protocol.LocalRoots)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
 	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version})

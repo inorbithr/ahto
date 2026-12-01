@@ -151,6 +151,10 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 // `ahto serve` turns it on unless the gateway accepts remote clients.
 func (s *Server) AllowLocalFolders(on bool) { s.sync.AllowLocal(on) }
 
+// SetLocalRoots bounds which folders AddRepository and ListFolders may reach
+// (protocol.local_roots). Empty (the default) allows any absolute path.
+func (s *Server) SetLocalRoots(roots []string) { s.sync.SetLocalRoots(roots) }
+
 // SetPublic turns public mode on or off: in public mode no email address leaves the
 // server (an email field is empty, a text has each address masked), and a query DuckDB
 // refuses is answered with its kind only, not DuckDB's message and where it points.

@@ -189,8 +189,9 @@ surface can be reached around it:
 
 This is the Jupyter token model: a secret in a custom header a cross-origin page or
 DNS-rebinding attacker can neither set nor read. Decision recorded in RFC 0035 and ADR 0027.
-Still open from this study: the lake-default indexing scope (finding #2) and the RFC 0008
-chunk-5 `Shares.Allows` wiring guard (finding #3) remain as separate PRs.
+Still open from this study: the lake-default indexing scope (finding #2) was since fixed too
+(see "What was built: the local-folder root allow-list" below); the RFC 0008 chunk-5
+`Shares.Allows` wiring guard (finding #3) remains, correctly deferred until chunk 5 exists.
 
 ## External check (2026-12-01): M8ven's MCP Trust Index and the open-world hint
 
@@ -231,3 +232,41 @@ commit with one visible tool, which the connected GitHub App's re-crawl of `main
 The badge is an outward-facing README change and is handled separately under the public-safety
 rule. Nothing in M8ven's report reopens a loopback or data-egress gap beyond those already
 tracked in this study.
+
+## What was built (2026-12-01): the local-folder root allow-list
+
+Finding #2 is fixed. A local-folder write — `source_add_repository`, `function_add`, or the
+folder picker (`source_list_folders`) — can now be bounded to a configured set of roots, so a
+caller cannot point it at `~/.ssh` or `/etc` and read the bytes back out. The control is
+`protocol.local_roots` (RFC 0038), enforced in the one shared resolver every local-folder path
+already calls, and empty by default so nothing changes until an operator sets it.
+
+- The boundary lives in `config.LocalFolder(raw, roots)` (`src/config/folder.go`), the single
+  function that turns a client-supplied folder string into a cleaned absolute path. The three
+  non-test callers — `source.Server.ListFolders`, `function.Server.readFolder`,
+  `syncer.Syncer.Add` — pass the roots they hold, so the check is enforced once and **cannot
+  be skipped by reaching another surface**. This is the owner's unify rule, and the exact
+  "unskippable by construction" shape finding #3 asks for: a new local-folder caller inherits
+  the boundary because it has to go through the resolver to touch the filesystem.
+- When `roots` is non-empty the folder must lie within one of them. Symlinks are resolved on
+  both the candidate and each root (`filepath.EvalSymlinks`) before the containment test, so a
+  link planted under a root that points outside it does not escape; containment is by path
+  segment, so `/lake-of-secrets` is not taken to be under `/lake`. A refused path returns
+  `ErrOutsideRoots`, which the tools map to `InvalidArgument`.
+- Roots are held where the local-folder state already lives — in `Syncer` (shared by `source`
+  and `syncer`) and in `function.Server`, each an `atomic.Pointer[[]string]` — and set at
+  startup by `cli/settings.go` from `cfg.Protocol.LocalRoots`, right after the existing
+  `AllowLocalFolders` lines. The folder picker also defaults its starting directory into the
+  first root when set, so the UI does not open on a walled-off folder.
+- Defense in depth, not the only line: the write token (finding #1, RFC 0035) authenticates
+  *who* may write; `local_roots` caps *where* a write may reach. Empty-means-unchanged keeps
+  the two consistent — the token is on by default, the root cap is an opt-in that shrinks the
+  blast radius of a leaked token.
+- `src/config/folder_test.go` (`TestLocalFolderRoots`) proves the resolver: no roots passes any
+  absolute path; the root itself and a child pass; an outside path and a prefix-sibling
+  (`lake-of-secrets` vs `lake`) are refused with `ErrOutsideRoots`; a symlink escaping the root
+  is caught; a relative path is still refused before the root check runs. `TestAddLocalRoots`
+  (`src/syncer`) proves `Add` refuses a folder outside the roots and accepts the root itself,
+  and that clearing the roots reopens it; the `function` folder test asserts the same through
+  `readFolder`. Each fails before the change and passes after. Decision recorded in RFC 0038
+  and ADR 0033.

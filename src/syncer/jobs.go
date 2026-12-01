@@ -109,6 +109,10 @@ type Options struct {
 	// AllowLocal lets Add take a folder on the machine the server runs on. Turn it off
 	// when the gateway accepts remote clients: a folder path reads the server's disk.
 	AllowLocal bool
+	// LocalRoots bounds which folders Add may take when AllowLocal is on: a folder must
+	// lie within one of these roots. Empty (the default) allows any absolute path, so the
+	// behaviour is unchanged unless the operator sets protocol.local_roots.
+	LocalRoots []string
 	// Tick is how often the schedule is looked at. Default 30 seconds.
 	Tick time.Duration
 	// LockWait is how long a job waits for another process to release the lake's write
@@ -139,6 +143,7 @@ type Syncer struct {
 	opt        Options
 	sched      *schedule
 	allowLocal atomic.Bool
+	localRoots atomic.Pointer[[]string]
 
 	mu     sync.Mutex
 	jobs   map[string]*job
@@ -173,6 +178,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{},
 		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	y.allowLocal.Store(o.AllowLocal)
+	y.SetLocalRoots(o.LocalRoots)
 	return y, nil
 }
 
@@ -181,6 +187,20 @@ func (y *Syncer) AllowLocal(on bool) { y.allowLocal.Store(on) }
 
 // LocalAllowed says whether Add takes a folder on this machine.
 func (y *Syncer) LocalAllowed() bool { return y.allowLocal.Load() }
+
+// SetLocalRoots bounds which folders Add may take (Options.LocalRoots). Empty allows any.
+func (y *Syncer) SetLocalRoots(roots []string) {
+	cp := append([]string(nil), roots...)
+	y.localRoots.Store(&cp)
+}
+
+// LocalRoots is the roots a local folder must lie within; empty means any.
+func (y *Syncer) LocalRoots() []string {
+	if p := y.localRoots.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
 
 // Start runs the jobs and the schedule until Close.
 func (y *Syncer) Start() {
@@ -254,7 +274,7 @@ func (y *Syncer) Add(req AddRequest) (Job, error) {
 		if !y.allowLocal.Load() {
 			return Job{}, ErrLocalRefused
 		}
-		if raw, err = config.LocalFolder(raw); err != nil {
+		if raw, err = config.LocalFolder(raw, y.LocalRoots()); err != nil {
 			return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 	}
