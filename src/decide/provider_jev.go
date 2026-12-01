@@ -5,15 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
 // JevProvider asks TypeSafe Jev through Eden AI: POST /v3/alpha/decisions. The state
 // leaves the machine, so it is used only when decide.jev.api_key is set. The endpoint is
-// in alpha: this adapter is the one place that knows its shape.
+// in alpha and experimental here: this adapter is the one place that knows its shape, and it
+// fails closed. An answer whose shape is not the one pinned in provider_jev_test.go (a field
+// of another type, a missing pick, an answer to a question not asked) is refused with
+// ABORTED; a question with no answer is UNAVAILABLE; fields it does not know are named in
+// the log and ignored. It never guesses an answer.
 type JevProvider struct {
 	baseURL, model, key string
 	client              *http.Client
+	// warn is told of fields in the answer this adapter does not know.
+	warn func(string)
 }
 
 // NewJev is the hosted provider. key is the Eden AI key.
@@ -87,11 +94,57 @@ func stateValue(s string) any {
 	return s
 }
 
+// The fields of the alpha answer this adapter reads; others are reported, never read.
+var (
+	edenTop    = []string{"model", "answers"}
+	edenFields = []string{"type", "choice", "score", "noul", "confidence", "probabilities"}
+)
+
+// unknownFields names the fields of raw (an answer body) outside the pinned shape, as
+// "answers.kind.extra", sorted. It reads names only.
+func unknownFields(raw []byte) []string {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil {
+		return nil
+	}
+	var out []string
+	for k := range top {
+		if !slices.Contains(edenTop, k) {
+			out = append(out, k)
+		}
+	}
+	var answers map[string]map[string]json.RawMessage
+	if json.Unmarshal(top["answers"], &answers) == nil {
+		for n, a := range answers {
+			for k := range a {
+				if !slices.Contains(edenFields, k) {
+					out = append(out, "answers."+n+"."+k)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Decide asks Eden AI.
 func (p *JevProvider) Decide(ctx context.Context, r Request) (Result, error) {
-	var e edenResponse
-	if err := postJSON(ctx, p.client, p.baseURL+"/v3/alpha/decisions", p.key, p.request(r), &e); err != nil {
+	var raw json.RawMessage
+	if err := postJSON(ctx, p.client, p.baseURL+"/v3/alpha/decisions", p.key, p.request(r), &raw); err != nil {
 		return Result{}, err
+	}
+	if u := unknownFields(raw); len(u) > 0 && p.warn != nil {
+		p.warn("the hosted decision provider answered fields this version does not know (its alpha API changed?): " + strings.Join(u, ", "))
+	}
+	var e edenResponse
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return Result{}, fmt.Errorf("%w: the shape of the answer changed", ErrMismatch)
+	}
+	// A question with no answer is not guessed: the provider is unavailable for this call.
+	for name := range r.Questions {
+		if _, ok := e.Answers[name]; !ok {
+			return Result{}, fmt.Errorf("the provider gave no answer to %q", name)
+		}
 	}
 	// Eden's shapes map onto the wire of wire.go: a noul is the bool's probability, and a
 	// score is the probability-weighted average position, which result rounds.

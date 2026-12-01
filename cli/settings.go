@@ -144,6 +144,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
 	dec := decide.NewServer(cfg.Decide, ags)
 	dec.SetPublic(cfg.Public)
+	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
 	dec.AllowRemote(cfg.Protocol.AllowRemote)
 	set, err := settingsService(ctx, cmd, cfg, agents)
 	if err != nil {
