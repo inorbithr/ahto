@@ -959,6 +959,23 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites (37 files on the demo, 9 on ahto.dev): no
   internal link, home path, owner name, address, private marker, secret or unmasked email.
 
+## Engine and UI at 3e48f9e: per-month lines end at the last whole month (2026-12-01)
+
+- **3e48f9e, deployed at about 01:58 UTC.** Same path as af0199f: `UI=1 scripts/deploy.sh`
+  with the UI built from a clean `git archive` export of `main`, after main's CI passed.
+- **What it covers since af0199f.** #177 (blame by author), #178 and #181 (every per-month
+  line, on the lens overview, the Repositories rows and the cards, ends at the last whole
+  month; a repository younger than two whole months draws the running month dashed, "so
+  far") and #180 (comments only).
+- **A first try at 5712ed0 failed before it changed anything.** Its `git fetch` raced the
+  merge of #180, which moved `main` during the fetch ("cannot lock ref"). The server kept
+  af0199f. Deploy after a merge's release script has finished, not while one runs.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script, `/assets/index-HLIS3Qsl.js`, carries the new
+  sparkline label ("the last month so far").
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
