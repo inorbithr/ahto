@@ -16,7 +16,7 @@ test("profileUrl: only a known account on its own forge's host", () => {
 });
 
 test("initials: two words, one word, nothing", () => {
-  assert.equal(initials("Nevio Vesic"), "NV");
+  assert.equal(initials("Ada Lovelace"), "AL");
   assert.equal(initials("ahto"), "A");
   assert.equal(initials("  "), "?");
 });
