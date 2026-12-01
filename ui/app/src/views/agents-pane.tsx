@@ -173,9 +173,9 @@ type Ready = { ok: boolean; text: string };
 
 function ReadyLine({ r }: { r: Ready }) {
   return (
-    <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11.5px]">
-      <Dot tone={r.ok ? "ok" : "idle"} />
-      <span className="truncate">{r.text}</span>
+    <span className="text-muted-foreground flex min-w-0 items-start gap-1.5 text-[11.5px] leading-4">
+      <Dot tone={r.ok ? "ok" : "idle"} className="mt-1" />
+      <span className="min-w-0 break-words">{r.text}</span>
     </span>
   );
 }
@@ -571,7 +571,7 @@ export function AgentsPane({ info }: { info: GatewayInfo | null }) {
         </div>
       ) : null}
       <div className="px-4 pt-3">
-        <div role="tablist" aria-label="Sections" className="bg-muted/40 flex rounded-lg border p-0.5">
+        <div role="tablist" aria-label="Sections" className="bg-muted/40 flex flex-wrap gap-0.5 rounded-lg border p-0.5">
           {tabs.map(([k, label, n]) => (
             <button
               key={k}
@@ -580,11 +580,11 @@ export function AgentsPane({ info }: { info: GatewayInfo | null }) {
               aria-selected={k === tab}
               onClick={() => pick(k)}
               className={cn(
-                "ring-ring inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-[12px] whitespace-nowrap outline-none focus-visible:ring-2",
+                "ring-ring inline-flex h-7 flex-auto items-center justify-center gap-1.5 rounded-md px-2 text-[12px] whitespace-nowrap outline-none focus-visible:ring-2",
                 k === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <span className="truncate">{label}</span>
+              <span>{label}</span>
               <span className="text-muted-foreground tabular-nums">{n}</span>
             </button>
           ))}
