@@ -189,6 +189,22 @@ func (l *Log) fingerprint() string {
 	return l.Fingerprint()
 }
 
+// live counts the members that may connect at now; 0 for a nil log.
+func (l *Log) live(now time.Time) int {
+	if l == nil {
+		return 0
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	n := 0
+	for _, m := range l.members {
+		if m.Live(now) {
+			n++
+		}
+	}
+	return n
+}
+
 func (l *Log) length() uint64 {
 	if l == nil {
 		return 0

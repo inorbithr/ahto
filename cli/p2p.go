@@ -18,15 +18,16 @@ import (
 // serveP2P starts the P2P node when p2p.enabled is set and reloads its peer list on
 // SIGHUP. Bootstrap dials run in the background, so a bootstrap peer that is down does
 // not hold the gateway back. m is the node's identity (authorityMember), nil when it is
-// off. stop closes both.
-func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
+// off. net is the P2PService over the nodes and their share lists (RFC 0034), nil when
+// p2p is off. stop closes them all.
+func serveP2P(ctx context.Context) (m *member, net *p2p.Server, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if !cfg.P2P.Enabled {
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	if len(cfg.P2P.Networks) == 0 {
 		_, err := cfg.P2P.Network("")
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// One node per network (RFC 0034): its own host, key and listen addresses, so the
 	// organizations cannot link this node. At most one network runs the authority member.
@@ -43,13 +44,13 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 		nd, err := p2p.New(cfg.P2P, n)
 		if err != nil {
 			closeAll()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		nodes = append(nodes, nd)
 		nm, err := authorityMember(cfg.P2P, n, nd)
 		if err != nil {
 			closeAll()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if nm != nil {
 			m = nm
@@ -59,6 +60,7 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 			Interface("listen", st.Listen).Bool("dht", *cfg.P2P.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
 	}
 
+	shares := p2p.NewShares(cfg.P2P.Networks)
 	ctx, cancel := context.WithCancel(ctx)
 	for i, nd := range nodes {
 		id := cfg.P2P.Networks[i].ID
@@ -79,11 +81,11 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				reloadPeers(ctx, nodes, cfg.P2P.Networks)
+				reloadPeers(ctx, nodes, shares, cfg.P2P.Networks)
 			}
 		}
 	}()
-	return m, func() {
+	return m, p2p.NewServer(nodes, shares), func() {
 		signal.Stop(hup)
 		cancel()
 		<-done
@@ -91,10 +93,11 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 	}, nil
 }
 
-// reloadPeers reads the config again and gives each node its network's new peer list. A
-// config that does not load leaves the old lists in place; a network no longer in it keeps
-// its old list until the next restart.
-func reloadPeers(ctx context.Context, nodes []*p2p.Node, running []p2p.Network) {
+// reloadPeers reads the config again and gives each node its network's new peer list, and
+// every network its new share list. A config that does not load leaves the old lists in
+// place; a network no longer in it keeps its old peer list until the next restart and
+// shares nothing from now on.
+func reloadPeers(ctx context.Context, nodes []*p2p.Node, shares *p2p.Shares, running []p2p.Network) {
 	reload, ok := config.FromContext[Reload[Settings]](ctx)
 	if !ok || reload == nil {
 		log.Warn().Msg("p2p: SIGHUP, but this command cannot reload its config")
@@ -105,6 +108,7 @@ func reloadPeers(ctx context.Context, nodes []*p2p.Node, running []p2p.Network) 
 		log.Error().Err(err).Msg("p2p: SIGHUP: the config does not load; the peer lists are unchanged")
 		return
 	}
+	shares.Set(cfg.P2P.Networks)
 	for i, nd := range nodes {
 		id := running[i].ID
 		n, err := cfg.P2P.Network(id)
