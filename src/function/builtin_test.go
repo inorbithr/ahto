@@ -72,7 +72,7 @@ func builtinServer(t *testing.T) *Server {
 	t.Helper()
 	other := words()
 	other.Name, other.Category, other.Tags, other.Title = "other", CategorySecurity, nil, "Other things"
-	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{words(), other}})
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{words(), other}, CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +217,7 @@ func TestBuiltinGuards(t *testing.T) {
 // A public gateway calls built-ins and refuses a wasm function, which runs code someone
 // added; outside public mode the wasm function runs.
 func TestPublicCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := builtinServer(t)
 	m, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
@@ -312,10 +313,11 @@ func TestBuiltinArrowRoute(t *testing.T) {
 // with ids that count per function and go on after the restart, across a replace; Remove
 // forgets them.
 func TestRunsOutlastRestart(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	open := func() *Server {
-		s, err := NewServer(ServerOptions{Dir: dir, Builtins: []Builtin{words()}})
+		s, err := NewServer(ServerOptions{Dir: dir, Builtins: []Builtin{words()}, CompileDir: compileDir})
 		if err != nil {
 			t.Fatal(err)
 		}

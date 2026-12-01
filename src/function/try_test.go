@@ -21,9 +21,10 @@ import (
 // TestTryLeavesNothing: Test runs a module once and keeps nothing (no function, no run,
 // no cached output), and a folder needs the local switch, as Add's does.
 func TestTryLeavesNothing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	b := &blobs{m: map[string][]byte{"a": []byte("// TODO x"), "b": []byte("// FIXME y")}}
-	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Blobs: b})
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Blobs: b, CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +114,7 @@ func TestTryLeavesNothing(t *testing.T) {
 // TestFetch: a module from a URL, checked by its SHA-256, over https (http only while
 // local), within the size cap.
 func TestFetch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	m, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
 	if err != nil {
@@ -135,7 +137,7 @@ func TestFetch(t *testing.T) {
 	plainSrv := httptest.NewServer(mux)
 	defer plainSrv.Close()
 
-	s, err := NewServer(ServerOptions{Dir: t.TempDir(), HTTPClient: tlsSrv.Client()})
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), HTTPClient: tlsSrv.Client(), CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +197,7 @@ func TestFetch(t *testing.T) {
 // TestScaffold: `ahto function new` writes a folder that passes its own test, builds for
 // wasip1 without the ahto module, and runs through Test.
 func TestScaffold(t *testing.T) {
+	t.Parallel()
 	if _, err := Scaffold(t.TempDir(), "Bad-Name"); err == nil {
 		t.Error("a bad name was scaffolded")
 	}
@@ -238,7 +241,7 @@ func TestScaffold(t *testing.T) {
 
 	ctx := context.Background()
 	b := &blobs{m: map[string][]byte{"a": []byte("one\ntwo\nthree\n"), "b": []byte("x")}}
-	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Blobs: b})
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Blobs: b, CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}

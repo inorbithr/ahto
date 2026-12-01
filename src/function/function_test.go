@@ -31,6 +31,23 @@ const exampleTC = "../../examples/functions/todo_count"
 // module builds the Go package at pkg into a wasip1 reactor and returns its bytes.
 func module(tb testing.TB, pkg string) []byte { tb.Helper(); return functiontest.Module(tb, pkg) }
 
+// compileDir is one wazero compile cache on disk for the package's tests, so a module
+// they share compiles once and not once per server: compiling is most of a test's time,
+// and about ten times slower under -race (CI ran this package for 160s, 2026-12-01).
+var compileDir string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "ahto-compile")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	compileDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 const probeManifest = `
 name: probe
 module: probe.wasm
@@ -290,6 +307,7 @@ func TestMatch(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := &blobs{m: map[string][]byte{
 		"a":   []byte("// TODO one\n// TODO two\n// FIXME three\n"),
@@ -299,7 +317,7 @@ func TestRun(t *testing.T) {
 	}}
 	cache := NewMemoryCache()
 	defer cache.Close()
-	r, err := New(Options{Blobs: store, Cache: cache, SQL: fakeSQL{}})
+	r, err := New(Options{Blobs: store, Cache: cache, SQL: fakeSQL{}, CompileDir: compileDir})
 	if err != nil {
 		t.Fatal(err)
 	}
