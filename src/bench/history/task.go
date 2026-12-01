@@ -56,30 +56,42 @@ func (t Task) Field() string {
 	}
 }
 
-// Prompt is what every arm is asked, word for word.
-func (t Task) Prompt() string {
-	var b strings.Builder
-	_, _ = fmt.Fprintf(&b, "Repository: %s. Answer as of commit %s (committed %s): count nothing newer than that commit.\n\n", t.Repo, t.Commit, t.Date)
+// Question is the task's question in one plain sentence: what the prompt asks and what
+// the site shows next to each task's results.
+func (t Task) Question() string {
 	switch t.Family {
 	case Ownership:
 		if t.Kind == ByLines {
-			_, _ = fmt.Fprintf(&b, "Who is the author of the most lines of the file %s as it is at that commit, by git blame?\n", t.Path)
-		} else {
-			_, _ = fmt.Fprintf(&b, "Who authored the most non-merge commits that change the file %s?\n", t.Path)
+			return fmt.Sprintf("Who is the author of the most lines of the file %s as it is at that commit, by git blame?", t.Path)
 		}
-		b.WriteString("Give the author's name or email.\n")
+		return fmt.Sprintf("Who authored the most non-merge commits that change the file %s?", t.Path)
 	case BlastRadius:
-		_, _ = fmt.Fprintf(&b, "Of the non-merge commits that change the file %s, which other file is changed in the most of them?\n", t.Path)
-		b.WriteString("Give its path from the repository root.\n")
+		return fmt.Sprintf("Of the non-merge commits that change the file %s, which other file is changed in the most of them?", t.Path)
 	case Regression:
-		_, _ = fmt.Fprintf(&b, "The file %s contains this line:\n\n    %s\n\nWhich commit first added that text to this file?\n", t.Path, t.Text)
-		b.WriteString("Give the commit id.\n")
+		return fmt.Sprintf("Which commit first added the line \u201c%s\u201d to the file %s?", t.Text, t.Path)
 	case SecurityFix:
-		_, _ = fmt.Fprintf(&b, "Which commit fixed %s? Any commit in that history whose message names %s counts.\n", t.Text, t.Text)
-		b.WriteString("Give the commit id.\n")
+		return fmt.Sprintf("Which commit fixed %s?", t.Text)
 	case HotSpot:
-		_, _ = fmt.Fprintf(&b, "Which file was changed by the most non-merge commits committed from %s up to %s?\n", t.Since, t.Until)
-		b.WriteString("Give its path from the repository root.\n")
+		return fmt.Sprintf("Which file was changed by the most non-merge commits committed from %s up to %s?", t.Since, t.Until)
+	}
+	return ""
+}
+
+// Prompt is what every arm is asked, word for word: the pin, the Question, and how to answer.
+func (t Task) Prompt() string {
+	var b strings.Builder
+	_, _ = fmt.Fprintf(&b, "Repository: %s. Answer as of commit %s (committed %s): count nothing newer than that commit.\n\n", t.Repo, t.Commit, t.Date)
+	b.WriteString(t.Question())
+	switch t.Family {
+	case Ownership:
+		b.WriteString("\nGive the author's name or email.\n")
+	case BlastRadius, HotSpot:
+		b.WriteString("\nGive its path from the repository root.\n")
+	case Regression:
+		// The line again on its own, exactly, since a line of code reads badly inside quotes.
+		_, _ = fmt.Fprintf(&b, "\nThe line, exactly as it is in the file:\n\n    %s\n\nGive the commit id.\n", t.Text)
+	case SecurityFix:
+		_, _ = fmt.Fprintf(&b, " Any commit in that history whose message names %s counts.\nGive the commit id.\n", t.Text)
 	}
 	_, _ = fmt.Fprintf(&b, "\nEnd your reply with one line and nothing after it:\nANSWER: {%q: \"...\"}\n", t.Field())
 	return b.String()
