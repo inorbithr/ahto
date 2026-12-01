@@ -167,3 +167,106 @@ func TestStopIsBounded(t *testing.T) {
 		t.Fatal("Stop waited past its bound")
 	}
 }
+
+// claimed returns a provider that holds the base, the parent cgroup and the uid range in
+// d, as New leaves one, without the root New needs.
+func claimed(t *testing.T, d string) *Provider {
+	t.Helper()
+	h := &host{base: filepath.Join(d, "base"), madeBase: true, slots: make([]*vm, 2), sweeping: map[string]bool{}}
+	h.jails = filepath.Join(h.base, "firecracker")
+	if err := os.MkdirAll(h.jails, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ParentCgroup: "ahto-sandbox", UIDBase: 900000, MaxSandboxes: 2}
+	if err := h.claim(cfg); err != nil {
+		t.Fatal(err)
+	}
+	return &Provider{cfg: cfg, h: h}
+}
+
+// Close removes what the provider made once it is empty: the parent cgroup, the jails
+// directory and the base directory New made. Before the fix all three stayed, and the
+// parent cgroup came back after every run.
+func TestCloseRemovesWhatItMade(t *testing.T) {
+	d := isolate(t)
+	p := claimed(t, d)
+	cg := filepath.Join(cgroupRoot, "ahto-sandbox")
+	if _, err := os.Stat(cg); err != nil {
+		t.Fatalf("claim made no parent cgroup: %v", err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{cg, p.h.jails, p.h.base} {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s stayed after Close: %v", dir, err)
+		}
+	}
+	// The next provider takes the same base and cgroup as if they were new.
+	again := claimed(t, d)
+	if err := again.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What is not empty stays and is named; nothing is forced. A base directory that New
+// did not make stays even when empty.
+func TestCloseLeavesWhatIsNotEmpty(t *testing.T) {
+	d := isolate(t)
+	p := claimed(t, d)
+	stray := filepath.Join(p.h.jails, "stray")
+	if err := os.Mkdir(stray, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := p.Close()
+	if err == nil || !strings.Contains(err.Error(), p.h.jails) {
+		t.Fatalf("Close = %v, want it to name %s", err, p.h.jails)
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("a stray jail was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cgroupRoot, "ahto-sandbox")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the empty cgroup stayed: %v", err)
+	}
+	if err := os.Remove(stray); err != nil {
+		t.Fatal(err)
+	}
+	kept := claimed(t, d)
+	kept.h.madeBase = false
+	if err := kept.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(kept.h.base); err != nil {
+		t.Errorf("a base New did not make was removed: %v", err)
+	}
+}
+
+// A provider that opened the parent cgroup before another one's Close removed it must
+// not hold a lock on the removed directory: the next provider would make a new one at
+// the same path and both would run there.
+func TestLockOnARemovedCgroupIsRefused(t *testing.T) {
+	d := isolate(t)
+	dir := filepath.Join(d, "cg")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := stillAt(f, dir); err == nil {
+		t.Error("a lock on a removed directory was taken as the one at its path")
+	}
+	g, err := lockCgroup(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Close()
+}

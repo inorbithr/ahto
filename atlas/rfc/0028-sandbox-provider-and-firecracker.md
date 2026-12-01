@@ -440,3 +440,52 @@ On the Linux test host, with the new test and the old truncating writer, `TestWa
 failed 47 of 50 runs (`has no populated line`). With the fix it passed 50 of 50, and the
 whole package passed 50 runs. No root was needed. On macOS the package passes 50 runs with
 `-race`.
+
+## Close removes what it made (2026-12-01)
+
+### Asked
+
+After every run on a Linux test host the empty parent cgroup `ahto-sandbox` stayed behind,
+and so did the provider's empty base and jails directories. Removing them needed root, so an
+operator needed sudo to clean up after a peer. `Provider.Close` should remove the parent
+cgroup when it is empty after the sandboxes are gone, and the jails and base directories it
+made when they are empty, without racing a new provider that takes the same base. Anything
+not empty is left and reported, never forced.
+
+### Found
+
+`Close` destroyed the live sandboxes and released its three locks (the base's `.lock`, the
+parent cgroup directory, the uid range), and removed nothing. Each `Destroy` removes its own
+jail and child cgroup, so after the last one the parent cgroup and the jails directory are
+empty. The locks are taken in one order (base, cgroup, uids), each with `LOCK_NB`, so a
+second provider fails rather than waits.
+
+The race to close: a new provider opens the base's `.lock` (or the cgroup directory), the
+closing one removes it, and the new one then locks an inode that is no longer at that path.
+Two providers would then each hold "the" lock.
+
+### Decided and built
+
+- `New` notes whether the base directory existed. `Close`, after destroying the live
+  sandboxes and still holding every lock, runs `tidy`: it removes the parent cgroup, then
+  the jails directory, then (only when `New` made the base) the base's `.lock` and the base,
+  each only when empty, in the reverse of the lock order. It never removes a non-empty
+  directory: what stays is named in the error (`left in place, not empty: ...`). Only then
+  does it release the locks.
+- The uid lock file is shared by every provider on the host and stays.
+- Every taker checks after its lock that the locked file is still the one at the path
+  (`stillAt`: device and inode of the open file against an `lstat` of the path). A provider
+  that opened the lock file or the cgroup before `tidy` removed it gets "removed by a
+  provider that closed meanwhile; try again" instead of a lock on a removed inode.
+- Tests (no root; the package's fake cgroup root): `TestCloseRemovesWhatItMade` (all three
+  go, and a second provider can claim the same base and close again),
+  `TestCloseLeavesWhatIsNotEmpty` (a stray jail and a base `New` did not make stay, and the
+  error names the jails directory) and `TestLockOnARemovedCgroupIsRefused`.
+
+### Proof
+
+On the Linux test host, with `Close` and the lock checks as on `main`,
+`TestCloseRemovesWhatItMade` failed (cgroup, jails and base "stayed after Close") and
+`TestCloseLeavesWhatIsNotEmpty` failed (Close returned nil). With the fix both pass, and the
+`firecracker` and `cgroup2` packages pass with `-race`. `go vet`, `gofmt -l` and
+`golangci-lint` (Linux) are clean.
