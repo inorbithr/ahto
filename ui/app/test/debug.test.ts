@@ -3,6 +3,7 @@
 // browser's address for a span or frame, and log severities. No network. Written for ahto on 2026-11-30
 // (atlas/prd/0005, chunk 1).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
@@ -33,11 +34,18 @@ import {
   debugOff,
   minutesLeft,
   personText,
+  probePageAt,
+  valueTree,
+  hitMarks,
+  valueShort,
+  PROBE_CAPTURE,
   PROBE_LIMITS,
+  PROBE_SECRETS,
   probeOrder,
   probeProblem,
   probeStateText,
   probeVars,
+  repoProbes,
   eventKindText,
   eventText,
   exitText,
@@ -122,6 +130,35 @@ test("probes list what needs a person first, newest first within a state", () =>
   assert.deepEqual(got, ["d", "c", "b", "a", "f", "e"]);
 });
 
+test("probes in a repository: open ones whose line maps to it, in list order, with where and what they caught", () => {
+  const code = (repository: string, path: string, line: number) => ({ repository, commit: "c1", path, line, function: "", modified: false });
+  const got = repoProbes(
+    [
+      probe("a", "live", "2026-11-30T10:00:00Z", { hits: 12, max_hits: 20, code: code("lake/shop", "pricing/discount.go", 32) }),
+      probe("b", "live", "2026-11-30T11:00:00Z", { kind: "logpoint", hits: 1, max_hits: 100, code: code("lake/shop", "http.go", 141) }),
+      probe("c", "pending", "2026-11-30T09:00:00Z", { code: code("lake/shop", "tax.go", 8) }),
+      probe("d", "done", "2026-11-30T12:00:00Z", { code: code("lake/shop", "tax.go", 9) }),
+      probe("e", "live", "2026-11-30T12:00:00Z", { code: code("lake/other", "tax.go", 9) }),
+      probe("f", "live", "2026-11-30T12:00:00Z", { code: null }),
+      probe("g", "live", "2026-11-30T08:00:00Z", { hits: 3, max_hits: 0, code: code("lake/shop", "a b.go", 0) }),
+    ],
+    ["github.com/acme/shop", "lake/shop"],
+  );
+  assert.deepEqual(
+    got.map((r) => [r.id, r.kind, r.where, r.meta, r.href]),
+    [
+      ["c", "snapshot", "tax.go:8", "snapshot · waiting for approval", "#/debugger/probe/c"],
+      ["b", "logpoint", "http.go:141", "logpoint · 1 line", "#/debugger/probe/b"],
+      ["a", "snapshot", "discount.go:32", "snapshot · 12 of 20 hits", "#/debugger/probe/a"],
+      ["g", "snapshot", "a b.go:17", "snapshot · 3 hits", "#/debugger/probe/g"],
+    ],
+  );
+  assert.equal(got[2]!.title, "pricing/discount.go:32 in shop");
+  assert.deepEqual(repoProbes([probe("h", "live", "2026-11-30T12:00:00Z", { code: code("", "x.go", 1) })], ["", undefined]), []);
+  // The code browser's address holds the name; before the repository list answers, only the name is known.
+  assert.deepEqual(repoProbes([probe("i", "live", "2026-11-30T12:00:00Z", { code: code("lake/shop", "x.go", 1) })], ["github.com/acme/shop", undefined]), []);
+});
+
 test("a hit's values are its var. attributes, in the order sent", () => {
   const r = { attributes: [{ key: "probe.id", value: "p1" }, { key: "var.total", value: "42" }, { key: "var.cart", value: "{...}" }] };
   assert.deepEqual(probeVars(r), [["total", "42"], ["cart", "{...}"]]);
@@ -138,6 +175,22 @@ test("what stops a new probe, in the order a person fixes it", () => {
   // The limit is in bytes, as the gateway counts it: 128 two-byte letters fit, 129 do not.
   assert.equal(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2) }), "");
   assert.match(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2 + 1) }), /over 256 bytes/);
+});
+
+test("the probe limits the form shows are the gateway's and the Go SDK's", () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const num = (src: string, name: string) => src.match(new RegExp(`\\b${name} = ([^\\n]+)`))?.[1].trim();
+  const gw = read("src/debug/probes.go");
+  assert.equal(num(gw, "ProbesPerBuild"), String(PROBE_LIMITS.perBuild));
+  assert.equal(num(gw, "ProbeHits"), String(PROBE_LIMITS.hits));
+  assert.equal(num(gw, "ProbeTTL"), `${PROBE_LIMITS.minutes} * time.Minute`);
+  assert.equal(num(gw, "ProbeMessageMax"), String(PROBE_LIMITS.message));
+  const sdk = read("sdk/go/probe/capture.go");
+  assert.equal(num(sdk, "MaxDepth"), String(PROBE_CAPTURE.depth));
+  assert.equal(num(sdk, "MaxBytes"), `${PROBE_CAPTURE.bytes >> 10} << 10`);
+  assert.equal(num(sdk, "MaxString"), String(PROBE_CAPTURE.string));
+  const list = sdk.match(/var secrets = \[\]string\{([^}]*)\}/)?.[1] ?? "";
+  assert.deepEqual([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]), [...PROBE_SECRETS]);
 });
 
 test("the Debugger's address: overview bare, a tab with its filters", () => {
@@ -616,4 +669,31 @@ test("attrRows drops the build machine's folders and keeps routes and plain valu
   assert.equal(rows[5][1], "built in …/proj/a/b.go");
   assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "…/dev/p/main.go"]]);
   for (const v of [rows[0][1], rows[1][1], rows[5][1]]) assert.doesNotMatch(v, /\/home\/|\/Users\/|\/root\//);
+});
+
+test("a probe's page address names the probe and, when picked, the hit", () => {
+  assert.equal(probePageAt("p 1"), "#/debugger/probe/p%201");
+  assert.equal(probePageAt("p1", 3), "#/debugger/probe/p1?hit=3");
+  assert.equal(probePageAt("p1", 0), "#/debugger/probe/p1");
+});
+
+test("a captured value is a tree when the gateway wrote a list or a map, else text", () => {
+  assert.deepEqual(valueTree('["a",1]'), ["a", 1]);
+  assert.deepEqual(valueTree('{"b":{"c":"[redacted]"}}'), { b: { c: "[redacted]" } });
+  assert.equal(valueTree("[redacted]"), "[redacted]");
+  assert.equal(valueTree("[cut]"), "[cut]");
+  assert.equal(valueTree("[not json"), "[not json");
+  assert.equal(valueTree("42"), "42");
+});
+
+test("a hit's masked and cut values are counted at any depth", () => {
+  assert.deepEqual(hitMarks([["token", "[redacted]"], ["cart", '{"items":["[cut]",{"card":"[redacted]"}]}'], ["n", "3"]]), { masked: 2, cut: 1 });
+  assert.deepEqual(hitMarks([]), { masked: 0, cut: 0 });
+});
+
+test("a value on the code line is short: a list or a map by its size, text cut with an ellipsis", () => {
+  assert.equal(valueShort('["a","b"]'), "[2 items]");
+  assert.equal(valueShort('{"a":1}'), "{1 field}");
+  assert.equal(valueShort("abcdef", 4), "abc…");
+  assert.equal(valueShort("abc", 4), "abc");
 });

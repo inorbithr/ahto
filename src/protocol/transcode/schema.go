@@ -62,7 +62,13 @@ func Required(fd protoreflect.FieldDescriptor) bool {
 func field(fd protoreflect.FieldDescriptor, open map[protoreflect.FullName]bool) map[string]any {
 	switch {
 	case fd.IsMap():
-		return map[string]any{"type": "object", "additionalProperties": single(fd.MapValue(), open)}
+		v := single(fd.MapValue(), open)
+		if fd.MapValue().Kind() == protoreflect.StringKind {
+			// A request reads a number or a boolean as the text of a map<string, string>
+			// value (mapStrings), so the schema says so; an object, a list and null stay refused.
+			v = map[string]any{"type": []any{"string", "number", "boolean"}}
+		}
+		return map[string]any{"type": "object", "additionalProperties": v}
 	case fd.IsList():
 		return map[string]any{"type": "array", "items": single(fd, open)}
 	}

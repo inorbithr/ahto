@@ -205,5 +205,14 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   $0.015 (git $0.022), security fix $0.013 (git $0.022). Each ahto alone run takes 5.5 to 6.9 s and 1.0 to 1.3
   calls; git alone takes 6.8 to 15.2 s and 1.1 to 4.5 calls. Ahto alone is now cheaper and faster than git on
   every family. `go vet` and `go test ./src/bench/history/` pass.
+- Full History bench, all 60 tasks, five seeds, 900 runs, 2026-12-01, with G15 in and ahto served with
+  `?tools=source,function`: pass@1 is 0.993 for git alone, 1.000 for git with ahto and 1.000 for ahto alone. The
+  cost a run is $0.023, $0.028 and $0.008, the time 13.2 s, 12.5 s and 7.5 s, and the calls 2.1, 2.1 and 1.1.
+  Ahto alone is 63% cheaper and 43% faster than git alone. It wins every family. Cost and time against git alone:
+  ownership $0.008 against $0.019 (8.2 s against 10.4 s), blast radius $0.009 against $0.034 (7.9 s against 20.0 s),
+  regression $0.009 against $0.021 (7.2 s against 13.7 s), security fix $0.007 against $0.021 (6.9 s against
+  11.5 s), hot spot $0.009 against $0.020 (7.2 s against 10.2 s). Git alone missed 2 of its 300 runs, one on
+  ownership and one on blast radius. `bench history report -json` (PR #198) writes this run as the site's bench
+  file, and the site's `/proof` page shows it by family and by question.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
