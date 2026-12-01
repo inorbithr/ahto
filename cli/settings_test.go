@@ -231,3 +231,48 @@ func TestPublicRefusesUnsignedListeners(t *testing.T) {
 		t.Errorf("public --otlp-listen: %v", err)
 	}
 }
+
+// Without a sign-in the node's stats are served to loopback only, and never when the
+// gateway is public or allows remote callers: it follows the p2p service's rules
+// (RFC 0037). GetInfo names the refusal in denied_rpcs.
+func TestNodeStatsAccessWithoutSignIn(t *testing.T) {
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(t.TempDir(), "settings.yaml"))
+	t.Setenv(EnvPrefix+"ENV", "development")
+	stats := func(h http.Handler, addr, path string) (int, string) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1"+path, nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	const path = "/v1/debug/node/stats?window_seconds=1"
+	for _, tc := range []struct {
+		name, public, remote string
+		loopback             bool // a loopback caller reaches the handler
+		denied               bool // GetInfo lists it in denied_rpcs
+	}{
+		{name: "loopback", loopback: true},
+		{name: "public", public: "true", denied: true},
+		{name: "remote", remote: "true", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(EnvPrefix+"PUBLIC", tc.public)
+			t.Setenv(EnvPrefix+"PROTOCOL_ALLOW_REMOTE", tc.remote)
+			serveSettings(t, nil, func(h http.Handler) {
+				code, body := stats(h, "127.0.0.1:1234", path)
+				// This node has no p2p network, so a call that reaches the handler is
+				// answered 503 (no key to sign with); a refused one never gets that far.
+				if (code == http.StatusServiceUnavailable) != tc.loopback {
+					t.Errorf("loopback caller: %d %s", code, body)
+				}
+				if code, body := stats(h, "192.0.2.1:1234", path); code == http.StatusOK || code == http.StatusServiceUnavailable {
+					t.Errorf("a remote caller reached the handler: %d %s", code, body)
+				}
+				_, info := stats(h, "127.0.0.1:1234", "/v1/base/info")
+				if got := strings.Contains(info, "GetNodeStats"); got != tc.denied {
+					t.Errorf("denied_rpcs names GetNodeStats = %v, want %v: %s", got, tc.denied, info)
+				}
+			})
+		})
+	}
+}

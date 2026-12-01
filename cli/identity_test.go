@@ -21,9 +21,12 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -233,6 +236,27 @@ func TestServeSignIn(t *testing.T) {
 			t.Errorf("a member read the p2p networks: %d, want 403", code)
 		}
 		decode(t, remote(t, h, http.MethodGet, "/v1/p2p/networks", "", owner), &p2pv1.ListNetworksResponse{})
+
+		// The node's stats name its build, memory and disk (RFC 0037): admin only, signed
+		// by the node, and the debug methods that read its data stay denied remotely.
+		if code := remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", secret).code; code != http.StatusForbidden {
+			t.Errorf("a member read the node stats: %d, want 403", code)
+		}
+		if code := remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", "").code; code != http.StatusUnauthorized {
+			t.Errorf("node stats without a session: %d, want 401", code)
+		}
+		var stats debugv1.GetNodeStatsResponse
+		decode(t, remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", owner), &stats)
+		if _, err := nodestats.Verify(&nodestats.Document{Schema: stats.GetSchema(), Body: stats.GetBody(), Fingerprint: stats.GetFingerprint(), Key: stats.GetKey(), Signature: stats.GetSignature()}); err != nil {
+			t.Errorf("the owner's node stats do not verify: %v", err)
+		}
+		var gi basev1.GetInfoResponse
+		decode(t, remote(t, h, http.MethodGet, "/v1/base/info", "", owner), &gi)
+		for _, d := range gi.GetDeniedRpcs() {
+			if strings.HasSuffix(d, "GetNodeStats") {
+				t.Errorf("denied_rpcs lists GetNodeStats on a signed-in gateway: %v", gi.GetDeniedRpcs())
+			}
+		}
 
 		if _, err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
 			t.Fatal(err)
