@@ -59,7 +59,7 @@ export const LAYOUT: [DocGroup, string[]][] = [
   ["tools", ["agents", "checks", "debugger"]],
   ["api", ["the-api", "gateway"]],
   ["security", ["security", "identity", "private-repositories"]],
-  ["operate", ["configuration", "networking", "adapters"]],
+  ["operate", ["configuration", "networking", "p2p", "adapters"]],
   ["project", ["development", "licence"]],
 ];
 export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);
