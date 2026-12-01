@@ -66,6 +66,10 @@ The values above are an example of the shape, not measurements.
 - Fixed row ids: `calls_by_package`, `commits_authors_merges`, `crawl_again`,
   `crawl_first` (it also has `parquet_bytes` and `peak_rss_bytes`), `history_file`,
   `author_commits`, `files_at_cached`, `files_at_cold`, `floor` (`query sql SELECT 1`).
+- Added 2026-12-01 for the site's Wins table, each with a git row that answers the same
+  question: `owners_12m` (who changed one file in the last year), `co_change` (files changed
+  with it), `hot_spots` (most changed files), `dir_reviewers` (Reviewed-by lines under one
+  folder) and `security_fixes` (commits that name a CVE).
 - A new field may be added in v1; a removed or renamed one is `ahto.speed/v2`.
 
 ## Decided
@@ -116,6 +120,30 @@ The values above are an example of the shape, not measurements.
     reaches git;
   - it runs at 03:00 local time, with `MAXLOAD=4` and `WAIT=150`;
   - it crawls a local bare mirror of golang/go in `~/.cache/ahto-speed` (seeded once).
+
+## Built (2026-12-01)
+
+- Five more rows, listed in the contract above. The file is `src/runtime/proc.go` and the
+  folder is `src/net/http`; "the last year" is the year before the pinned commit, so a
+  later run gives the same answer.
+- `security_fixes` counts the distinct commits `security_fix_commits` returns. On
+  golang/go both sides find the same 203 commits.
+- The script stops when the lake holds more than one repository. Before, a missing
+  `.speed-source` made the re-crawl row add a second copy of golang/go, and every later
+  row failed with "name one with --repo".
+- Mac run on 2026-12-01, one run each, under a heavy load (load average about 70), ahto
+  against git in seconds:
+
+  | Row | ahto | git |
+  |---|---|---|
+  | history_file | 0.21 | 1.46 |
+  | author_commits | 0.17 | 0.64 |
+  | owners_12m | 0.14 | 0.14 |
+  | co_change | 0.32 | 1.31 |
+  | hot_spots | 0.72 | 4.67 |
+  | dir_reviewers | 0.16 | 1.74 |
+  | security_fixes | 1.65 | 2.25 |
+  | files_at_cached | 0.91 | 0.09 |
 
 ## Not built yet
 
