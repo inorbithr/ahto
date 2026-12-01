@@ -26,6 +26,7 @@ file and line in that commit.
 | `GET /v1/debug/logs` | logs |
 | `POST /v1/debug/crashes` | send a crash report |
 | `GET /v1/debug/crashes`, `/crashes/{id}` | list crash reports, read one with its code mapped |
+| `GET /v1/debug/node/stats?window_seconds=N` | one signed snapshot of what this node uses (below) |
 
 ## Try it without a program
 
@@ -40,6 +41,56 @@ curl -s http://127.0.0.1:8080/v1/debug/traces
 {}
 {"traces":[{"trace_id":"5b8efff798038103d269b633813fc60c","service":"demo","root":"GET /hello","start":"2023-11-14T22:13:20Z","duration_us":"50000","spans":1,"error":false,"error_message":"","version":""}],"next_page_token":""}
 ```
+
+## Node stats
+
+`ahto node stats` asks the running `ahto serve` on this machine for one snapshot of the CPU,
+memory and disk it uses, measured over a window (10 seconds by default, `--window 1s` to
+`--window 60s`). It checks the signature before it prints anything. With sign-in on it signs
+in as this node's owner first, like `ahto ui`; with sign-in off it asks over loopback.
+
+```sh
+ahto node stats                      # a table; a field the OS cannot measure says "not measured"
+ahto node stats --json > stats.json  # the signed document
+ahto node stats verify stats.json --fingerprint <your network's fingerprint>
+```
+
+`verify` checks the schema, the domain and the signature, then prints the network's
+fingerprint, the peer ID derived from the key, and when the snapshot was measured. Use `-` to
+read standard input. `--fingerprint` refuses a document from another network.
+
+A signature proves the body is unchanged since that key signed it. It does not prove whose key
+it is, or that the figures are honest.
+
+Who can ask: with sign-in on, an admin only (a member gets 403, no session 401); with sign-in
+off, loopback only. A node with no network key, or a gateway with no p2p server, answers 503.
+
+### The document
+
+```json
+{
+  "schema": "ahto.node.stats/v1",
+  "body": "{\"measured_at\":\"...\",\"window_seconds\":10,...}",
+  "fingerprint": "<the network's fingerprint, hex>",
+  "key": "<the signer's log key, hex: a type byte, then the public key>",
+  "signature": "<base64>"
+}
+```
+
+`signature` is over SHA-256 of `ahto/node-stats/v1` and a newline, followed by the bytes of
+`body` exactly as they are. Parse `body` only after the signature checks. It holds:
+
+| Field | What it is |
+|---|---|
+| `measured_at`, `window_seconds` | when the window ended (RFC 3339, UTC) and how long it was |
+| `build` | `version`, `commit`, `go_version`, `os`, `arch`, `started_at` |
+| `cpu` | `logical` CPUs; `process_seconds` since the start; `process_cores` over the window; `load_1m` |
+| `memory` | `go_bytes`, `heap_live_bytes`; `peak_rss_bytes`, `machine_bytes`, `machine_available_bytes` where the OS gives them |
+| `disk` | `stores` (bytes for `lake`, `tasks`, `runs`, `debug`), `timed_out` (stores whose walk passed 2 s), `filesystem_bytes`, `filesystem_free_bytes` for the lake's filesystem |
+
+A field the OS cannot measure is left out, never zero. The body names no network, peer ID,
+path or host. The design is
+[RFC 0037](../atlas/rfc/0037-signed-node-stats-snapshot.md).
 
 ## Settings
 
