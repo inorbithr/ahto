@@ -1106,7 +1106,11 @@ type CallRequest struct {
 	// The input rows, with the columns the manifest names. Give rows or input, not both.
 	Rows *Batch `protobuf:"bytes,5,opt,name=rows,proto3" json:"rows,omitempty"`
 	// The input rows as an Arrow IPC stream.
-	Input         []byte `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	Input []byte `protobuf:"bytes,6,opt,name=input,proto3" json:"input,omitempty"`
+	// Run a built-in once per repository, each at its head, and answer one table with the
+	// repository first: a column named repository holding the text given here. Give
+	// repositories or repository and commit_oid, not both. At most 50.
+	Repositories  []string `protobuf:"bytes,7,rep,name=repositories,proto3" json:"repositories,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1179,6 +1183,13 @@ func (x *CallRequest) GetRows() *Batch {
 func (x *CallRequest) GetInput() []byte {
 	if x != nil {
 		return x.Input
+	}
+	return nil
+}
+
+func (x *CallRequest) GetRepositories() []string {
+	if x != nil {
+		return x.Repositories
 	}
 	return nil
 }
@@ -2020,7 +2031,7 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\breplaced\x18\x02 \x01(\bR\breplaced\"#\n" +
 	"\rRemoveRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x10\n" +
-	"\x0eRemoveResponse\"\x99\x02\n" +
+	"\x0eRemoveResponse\"\xbd\x02\n" +
 	"\vCallRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
 	"\n" +
@@ -2030,7 +2041,8 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"commit_oid\x18\x03 \x01(\tR\tcommitOid\x12;\n" +
 	"\x04args\x18\x04 \x03(\v2'.ahto.function.v1.CallRequest.ArgsEntryR\x04args\x12+\n" +
 	"\x04rows\x18\x05 \x01(\v2\x17.ahto.function.v1.BatchR\x04rows\x12\x14\n" +
-	"\x05input\x18\x06 \x01(\fR\x05input\x1a7\n" +
+	"\x05input\x18\x06 \x01(\fR\x05input\x12\"\n" +
+	"\frepositories\x18\a \x03(\tR\frepositories\x1a7\n" +
 	"\tArgsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8e\x03\n" +

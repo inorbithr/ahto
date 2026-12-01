@@ -73,7 +73,9 @@ func FunctionCommand() *ucli.Command {
 			Aliases:   []string{"run"},
 			Usage:     "call a function and print its rows; a built-in streams every row",
 			ArgsUsage: "<name> [key=value...]",
-			Flags:     []ucli.Flag{repoFlag(), atFlag(), outputFlag()},
+			Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
+				&ucli.StringSliceFlag{Name: "repos", Usage: "run a built-in at the head of each of these repositories (ids or names, comma separated or repeated) and print one table with a repository column first; not with --repo or --at"},
+			},
 			Action: func(ctx context.Context, cmd *ucli.Command) error {
 				name := cmd.Args().First()
 				if name == "" {
@@ -82,6 +84,23 @@ func FunctionCommand() *ucli.Command {
 				args, err := keyValues(cmd.Args().Tail())
 				if err != nil {
 					return err
+				}
+				if repos := cmd.StringSlice("repos"); len(repos) > 0 {
+					return openBackends(ctx, cmd, name, func(_ *source.Server, fns *function.Server) error {
+						out, err := fns.Call(ctx, &functionv1.CallRequest{Name: name, Repository: cmd.String("repo"), CommitOid: cmd.String("at"), Repositories: repos, Args: args})
+						if err != nil {
+							return plain(err)
+						}
+						for _, l := range out.GetLogs() {
+							_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "log:", l)
+						}
+						rr, err := responseRows(name, out)
+						if err != nil {
+							return err
+						}
+						defer rr.Release()
+						return printReader(cmd, rr)
+					})
 				}
 				repo, err := selectRepo(ctx, cmd)
 				if err != nil {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -418,6 +419,44 @@ func TestFunctionResolve(t *testing.T) {
 	// No commit is HEAD: resolved before the cache key, so it is answered from the same entry.
 	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo}); err != nil || !got.GetCached() {
 		t.Fatalf("call with no commit: %v %v", got, err)
+	}
+
+	// One call compares both repositories: each at its head, the repository first. The
+	// one asked before is answered from its cache, the other runs.
+	var ids []string
+	for _, row := range st.catalog.Repos() {
+		ids = append(ids, row.RepoID)
+	}
+	slices.Sort(ids)
+	both, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repositories: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := both.GetRows().GetColumns()
+	if len(cols) < 2 || cols[0].GetName() != "repository" || cols[1].GetName() != "path" {
+		t.Fatalf("columns = %v", cols)
+	}
+	paths := map[string]string{}
+	for i, r := range cols[0].GetStrings() {
+		paths[r] = cols[1].GetStrings()[i]
+	}
+	if len(ids) != 2 || len(paths) != 2 || paths[repo] != "a.txt" {
+		t.Fatalf("paths by repository = %v, ids %v", paths, ids)
+	}
+	if both.GetCached() {
+		t.Error("cached though one repository had not been asked")
+	}
+}
+
+// TestNoBuiltinNamesRepository keeps the column a comparison adds free: no built-in
+// answers a column named repository.
+func TestNoBuiltinNamesRepository(t *testing.T) {
+	for _, b := range (&Server{}).Builtins() {
+		for _, c := range b.Columns {
+			if c.Name == "repository" {
+				t.Errorf("%s answers a column named repository", b.Name)
+			}
+		}
 	}
 }
 
