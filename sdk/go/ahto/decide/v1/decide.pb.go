@@ -19,8 +19,8 @@
 // beside it later. A public gateway refuses the service.
 //
 // Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
-// 10). A language model's own are not: the response says which with `calibrated`, and the
-// agent provider abstains on confidence only when the caller sets a threshold.
+// 10). A language model's own are not: the response says which with `calibrated`. Every
+// provider abstains under the threshold, and the agent's confidence comes from its probabilities.
 
 package decidev1
 
@@ -107,8 +107,7 @@ type DecideRequest struct {
 	Questions map[string]*Question `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The provider for this call: local, jev or agent. Empty uses decide.provider.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold for a calibrated
-	// provider and never abstains for the agent provider, whose confidence is not calibrated;
+	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
 	// 0 never abstains.
 	Threshold     *float64 `protobuf:"fixed64,4,opt,name=threshold,proto3,oneof" json:"threshold,omitempty"`
 	unknownFields protoimpl.UnknownFields

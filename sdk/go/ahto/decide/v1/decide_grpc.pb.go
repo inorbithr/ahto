@@ -19,8 +19,8 @@
 // beside it later. A public gateway refuses the service.
 //
 // Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
-// 10). A language model's own are not: the response says which with `calibrated`, and the
-// agent provider abstains on confidence only when the caller sets a threshold.
+// 10). A language model's own are not: the response says which with `calibrated`. Every
+// provider abstains under the threshold, and the agent's confidence comes from its probabilities.
 
 package decidev1
 

@@ -69,7 +69,16 @@ answered, nothing is unasked). A provider that breaks this is ABORTED, never tru
 
 **Confidence.** Choice and score confidence is the provider's, or the probability of the pick
 when it gives none. A bool has no confidence from Eden, so it is `max(p, 1-p)`: the default
-threshold therefore abstains on a near 50/50 bool.
+threshold therefore abstains on a near 50/50 bool. The agent provider is never asked for a
+confidence and any it states is dropped, so its confidence is always derived this way from its
+probabilities (the pick's for a choice or score, `max(p, 1-p)` for a bool). A stated number
+beside the probabilities could disagree with them, and the threshold would then judge a number
+the probabilities do not support. Test: `TestAgentConfidenceIsNotCalibrated`.
+
+**Threshold.** Every provider abstains under the request's `threshold`, or `decide.threshold`
+when the request sets none; 0 never abstains. A caller who sets nothing therefore never gets an
+answer below the default that reads like a decision. `calibrated` says how far to trust the
+confidence of an answer that clears it.
 
 **Config.** A `decide` section in the same style and validation as `agents`: `provider`
 (local, jev, agent), `base_url`, `threshold`, `timeout`, `fallback`, `jev.{api_key,base_url,model}`,
@@ -104,7 +113,7 @@ did so would be a bug.
 | The key leaks | Bearer only; redirects are not followed so it is not forwarded; https required unless loopback; the key never appears in an error, log row or settings listing |
 | A sidecar URL points off the machine | `decide.base_url` must be loopback; a URL with credentials is refused |
 | The log leaks the state | Hash only, and the hash is HMAC-SHA256 under a node-local 32-byte key (`decisions.key`, 0600, beside the runs file), so a guessable state cannot be confirmed without the key. Test: `TestStateHashIsKeyed` |
-| A model's stated probability is trusted as a measured one | Each response and row carries `calibrated`: false for the agent provider, true for local and jev. The agent abstains only when the caller sets a threshold |
+| A model's stated probability is trusted as a measured one | Each response and row carries `calibrated`: false for the agent provider, true for local and jev. Every provider, the agent too, abstains under `decide.threshold` unless the request sets its own |
 | A caller rewrites outcomes of other decisions | `RecordOutcome` is admin-only like `Decide`, validates each value against the logged type, and answers NOT_FOUND for an unknown id |
 | The alpha hosted shape changes silently | The jev adapter pins the request and response shape (`TestJevShapeIsPinned`), fails closed (ABORTED on a type or shape mismatch, UNAVAILABLE on a missing answer) and logs unknown field names only |
 | A remote or public client spends the owner's key | Refused on a public gateway; with `protocol.allow_remote`, a signed-in person is required, and on a members network identity admits admins only (`decideService` in `adminOnly`, tested for a member and an admin), as for agents |
@@ -124,10 +133,29 @@ did so would be a bug.
 
 A hash makes a decision auditable but not replayable. Rounding Eden's weighted score loses the
 spread, which stays in the probabilities. The agent baseline costs a model call and its
-self-reported probabilities are not calibrated (`calibrated` is false), so it abstains on
-confidence only when the caller asks for a threshold. It is the default because it was the most
+self-reported probabilities are not calibrated (`calibrated` is false), yet it abstains under
+the same default threshold as the others, so its answers below it never read as decisions. It
+is the default because it was the most
 accurate of the candidates on the labelled check, and `RecordOutcome` lets a caller store what
 happened so the calibration can be measured later.
+
+## Limits
+
+- The agent provider's probabilities are the model's estimate, not a measured frequency. They
+  stay uncalibrated until enough outcomes are recorded to measure them; every response and row
+  says so with `calibrated: false`. Treat its confidence as a rough ordering, not a chance.
+- The default threshold is one number for every question. A family of questions that needs a
+  stricter bar sets `threshold` on the request.
+
+## Human provider (proposed)
+
+Not built. A `human` provider would send the same typed questions to the owner through the
+approvals lane, which already reaches the phone, and return the answer through the same
+`Decide` with the same validation. The agent could ask the model first and escalate to the
+human only when the model abstains, so a person sees only the unsure questions. A human answer
+is also the true outcome for that state, so it would be recorded as an outcome and feed the
+calibration of the model's answers. Open before building: how long a call may wait for a
+person, and what a timed-out call answers (abstain is the safe default).
 
 ## Open questions
 
@@ -146,9 +174,13 @@ decision informs and never authorizes.
   provider mapping for local and jev, abstain, validation, a log row without raw state, jev
   refused without a key, timeout, agent fallback, and the decisions table with prune. They
   fail before (the package does not exist) and pass after.
-- 2026-12-01: added the keyed state hash, `calibrated` (false for the agent, which abstains only
-  on a caller threshold), `RecordOutcome` (REST `POST /v1/decide/{decision_id}/outcome`, MCP
+- 2026-12-01: added the keyed state hash, `calibrated` (false for the agent), `RecordOutcome` (REST `POST /v1/decide/{decision_id}/outcome`, MCP
   `decide_record_outcome`, `ahto decide --outcome`), migration 00009 (`calibrated`, `outcomes`,
   `outcome_at`) and the pinned, fail-closed jev adapter. Tests: keyed hash, agent not
   calibrated, outcome round trip and validation, jev shape with a fake server.
-- Not built: a batch call, a decision cache, any caller inside ahto.
+- 2026-12-01: the agent's confidence is always derived from its probabilities (the prompt no
+  longer asks for a confidence and a stated one is dropped), and `decide.threshold` applies to
+  every provider when the request sets none. Added Limits and the proposed human provider.
+  Tests: an agent bool at 0.55 abstains under the 0.6 default; p 0.75 with a stated 0.65 gives
+  0.75; a request threshold of 0 answers.
+- Not built: a batch call, a decision cache, any caller inside ahto, the human provider.

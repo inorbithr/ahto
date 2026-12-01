@@ -29,8 +29,8 @@ func DecideCommand() *ucli.Command {
 		ArgsUsage: "[state]",
 		Description: "The state is the argument, or standard input when there is none or it is -. Name a question with " +
 			"--choice name=a|b|c, --score name=low|mid|high (levels, lowest first) or --bool name, and give it " +
-			"instructions with --instructions name=text. An answer below the confidence threshold abstains; the agent " +
-			"provider's confidence is not calibrated, so it abstains only with --threshold. To record what really " +
+			"instructions with --instructions name=text. An answer below the confidence threshold (--threshold, else " +
+			"decide.threshold) abstains, for every provider; the agent provider's confidence is not calibrated. To record what really " +
 			"happened for a decision, give --outcome <decision id> and name=value arguments (an option, a score's " +
 			"position, true or false) instead of a state.",
 		Category: "Tools",

@@ -129,7 +129,7 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 		return nil, err
 	}
 	latency := time.Since(start)
-	answers, err := Settle(r, res, s.threshold(p, req))
+	answers, err := Settle(r, res, s.threshold(req))
 	if err != nil {
 		return nil, status.Errorf(codes.Aborted, "%s: %v", p.Name(), err)
 	}
@@ -152,17 +152,14 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 // a decision model's are, a language model's own numbers (the agent provider) are not.
 func Calibrated(name string) bool { return name != Agent }
 
-// threshold is where p abstains for req. A calibrated provider uses the request's, else
-// decide.threshold. The agent provider's confidence is not calibrated, so it abstains only
-// when the caller sets a threshold.
-func (s *Server) threshold(p Provider, req *decidev1.DecideRequest) float64 {
-	switch {
-	case req.Threshold != nil:
+// threshold is where an answer abstains for req: the request's, else decide.threshold, for
+// every provider. An agent's answer under it abstains too, so a caller who sets nothing
+// never gets a coin toss that reads like a decision; calibrated says how far to trust the rest.
+func (s *Server) threshold(req *decidev1.DecideRequest) float64 {
+	if req.Threshold != nil {
 		return req.GetThreshold()
-	case Calibrated(p.Name()):
-		return s.cfg.Threshold
 	}
-	return 0
+	return s.cfg.Threshold
 }
 
 // RecordOutcome records what really happened for a logged decision.

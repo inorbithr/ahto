@@ -9,11 +9,12 @@ import (
 	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 )
 
-// A language model's own confidence is not calibrated: the response says so, and the agent
-// provider abstains on confidence only when the caller sets a threshold. A decision model's
-// is calibrated and keeps the configured threshold.
+// A language model's own confidence is not calibrated: the response says so. Every provider,
+// the agent too, abstains under decide.threshold when the request sets none, and the agent's
+// confidence comes from its probabilities, never from a number the model states beside them.
 func TestAgentConfidenceIsNotCalibrated(t *testing.T) {
 	const shaky = `{"answers":{"urgent":{"probability":0.55,"confidence":0.55}}}`
+	const stated = `{"answers":{"urgent":{"probability":0.75,"confidence":0.65}}}`
 	one := map[string]*decidev1.Question{"urgent": qs["urgent"]}
 	ask := func(s *Server, provider string, th *float64) *decidev1.DecideResponse {
 		t.Helper()
@@ -25,8 +26,16 @@ func TestAgentConfidenceIsNotCalibrated(t *testing.T) {
 	}
 	s := NewServer(cfg("http://127.0.0.1:1"), &fakeAsker{text: shaky})
 	r := ask(s, Agent, nil)
-	if r.GetCalibrated() || r.GetAnswers()["urgent"].GetAbstained() {
-		t.Errorf("agent, no threshold: calibrated %v, abstained %v", r.GetCalibrated(), r.GetAnswers()["urgent"].GetAbstained())
+	if r.GetCalibrated() || !r.GetAnswers()["urgent"].GetAbstained() {
+		t.Errorf("agent, no request threshold, 0.55 under the 0.6 default: calibrated %v, abstained %v", r.GetCalibrated(), r.GetAnswers()["urgent"].GetAbstained())
+	}
+	r = ask(NewServer(cfg("http://127.0.0.1:1"), &fakeAsker{text: stated}), Agent, nil)
+	if a := r.GetAnswers()["urgent"]; a.GetAbstained() || a.GetConfidence() != 0.75 {
+		t.Errorf("agent bool with p 0.75 and a stated 0.65: confidence %v, want max(p, 1-p) = 0.75", a.GetConfidence())
+	}
+	zero := 0.0
+	if r := ask(s, Agent, &zero); r.GetAnswers()["urgent"].GetAbstained() {
+		t.Errorf("agent with a request threshold of 0 answers: %v", r)
 	}
 	high := 0.9
 	if r := ask(s, Agent, &high); !r.GetAnswers()["urgent"].GetAbstained() || r.GetCalibrated() {
