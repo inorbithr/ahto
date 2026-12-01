@@ -1,6 +1,6 @@
 // Text helpers. `initials` and `bytesText` are copied from eye (ui/app/src/format.ts, 2026-11-23); `agoText` and `whenText` are ahto's own.
 
-/** "Nevio Vesic" is "NV"; nothing is "?". */
+/** "Ada Lovelace" is "AL"; nothing is "?". */
 export const initials = (name: string) =>
   name
     .split(/\s+/)

@@ -88,3 +88,10 @@ Tested, 2026-11-29:
     there.
   - **private, with `allow_remote` on:** the warning shows, as before.
   - 0 console errors on all three.
+
+## 2026-12-01: a real person's name in a code comment
+
+- **Found:** the public-safety sweep found a real person's full name in two UI files: the doc comment on `initials` in `ui/app/src/format.ts`, and the matching test in `ui/app/test/format.test.ts`. The repository is public, so the name shipped with the source. Neither file puts the name on a page.
+- **Decided:** examples in source and tests use a well-known historical name, never a real contributor's.
+- **Built:** both files use "Ada Lovelace", which is "AL". A search of `ui/app`, `src`, `docs` and `README.md` finds no other copy.
+- **Tested:** `node --test test/format.test.ts` passes 10 of 10.
