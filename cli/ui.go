@@ -64,6 +64,14 @@ func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 	return loopbackURL(addr)
 }
 
+// gatewayError is a gateway's answer other than 200: its HTTP status and what it said.
+type gatewayError struct {
+	status int
+	msg    string
+}
+
+func (e *gatewayError) Error() string { return e.msg }
+
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
 // session secret.
 func ownerSession(ctx context.Context, base string) (string, error) {
@@ -177,9 +185,9 @@ func callProto(ctx context.Context, method, url, session string, in, out proto.M
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
 		if json.Unmarshal(b, &p) != nil || p.Message == "" {
-			return "", fmt.Errorf("ui: %s: %s", req.URL.Path, res.Status)
+			return "", &gatewayError{res.StatusCode, fmt.Sprintf("ui: %s: %s", req.URL.Path, res.Status)}
 		}
-		return "", fmt.Errorf("ui: %s", p.Message)
+		return "", &gatewayError{res.StatusCode, "ui: " + p.Message}
 	}
 	for _, c := range res.Cookies() {
 		if c.Name == protocol.SessionCookie {

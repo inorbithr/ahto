@@ -123,7 +123,7 @@ out; the answer says which stores timed out.
 
 ### The command
 
-- `ahto node stats` prints the snapshot as a table; `-json` prints the document;
+- `ahto node stats` prints the snapshot as a table; `--json` prints the document;
   `--window 10s` sets the window. It calls the gateway on the same machine, the way `ahto ui`
   does.
 - `ahto node stats verify <file>` checks the schema, the domain prefix and the signature, and
@@ -201,6 +201,33 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
 - **The guard.** A test in `cli` lists all seven and fails if one equals or begins another, so a
   message signed under one domain cannot pass under another. `p2p` pins its two unexported log
   domains so that list cannot drift.
+
+## Built: chunk 2 (2026-12-01)
+
+- **What landed.** `ahto node stats` asks the gateway on this machine for `GetNodeStats`, checks
+  the answer with `nodestats.Verify` like any saved file, and prints a table or, with `--json`,
+  the signed document. `--window` takes whole seconds from 1 to 60; anything else is refused
+  before the call. A field the OS cannot measure prints as "not measured", a store walk that
+  stopped prints as "timed out".
+- **Sign-in.** The command asks over loopback with no session first. Only a 401 makes it sign in
+  as the node's owner, the way `ahto ui` does; a 503 (no key, no p2p server) is shown as the
+  handler's own message. `callProto` now returns a typed `gatewayError` with the status, so the
+  fallback reads the status instead of matching text.
+- **`ahto node stats verify <file|->`** checks the schema, the domain and the signature, and prints
+  `signature`, `fingerprint`, `peer` (derived from an ed25519 key; other key types print none)
+  and `measured_at`. `--fingerprint` refuses a document from another network, ignoring case.
+  Standard input is read up to 1 MiB.
+- **Reuse, not copies.** The table formats bytes with `perf.ByteSize` (exported for this) rather
+  than a second formatter, and the command verifies with `nodestats.Verify` rather than its own
+  check.
+- **Docs.** `docs/debugger.md` has a "Node stats" section (the document, who can ask, what
+  verify proves and what it does not); `docs/commands.md` lists the command.
+- **Deferred.** The live-member check (on a node in the same network, refuse a key that was not
+  a member of the log at `measured_at`) is not built: it needs the log's history by time, which
+  the CLI cannot read without a running node. It comes with chunk 3 or its own change.
+- **Proof.** Grouped CLI tests through a real gateway, with sign-in on and off; five mutations
+  (the 401 condition, the fingerprint compare, skipping `Verify`, fractional windows, `keyPeer`
+  answering none) each fail them.
 
 ## Risks
 
