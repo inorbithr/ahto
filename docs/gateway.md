@@ -185,6 +185,15 @@ destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself
 option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
 does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
 
+MCP lists the tools that read, and of the tools that write only `function_call` (it runs a
+function you added). An agent reads text it did not write, such as code, commit messages and
+issues, and text made to steer it should not add a repository, change a setting or start an
+agent run. `protocol.mcp.writes` names the writes MCP lists, with globs as `allow` takes
+them: `writes: ["task_*"]` adds the task tools, `writes: ["*"]` every write, and `writes: []`
+none, not even `function_call`. A write that is not listed cannot be called over MCP; REST,
+the other surfaces and the web app still serve it. `tools.<name>.read_only` counts: a tool
+said to read is listed.
+
 By default `tools/list` is brief: each tool has its title, the first sentence of its
 description and the names and types of its fields, and a `describe_tools` tool gives any tool in
 full (schema and description). The full list of every tool is about 60 KB, which every
@@ -527,6 +536,7 @@ protocol:
 
   mcp:
     deny: ["orders_delete_*"]   # MCP only, on top of protocol.rpcs
+    writes: ["orders_add_*"]    # the writes MCP lists; unset is [function_call]
     max_stream_items: 20        # overrides protocol.streams for MCP
     tools:
       orders_get_order: {title: Get an order, read_only: true}

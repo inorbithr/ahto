@@ -43,5 +43,7 @@ running: start it with `mise run dev:all`, or ask the person to.
 
 - Do not call the tools that change state (`source_add_repository`,
   `source_remove_repository`, `source_sync_repository`, `function_add`, `function_remove`,
-  `settings_update_settings`) unless the person asked for that change.
+  `settings_update_settings`) unless the person asked for that change. The gateway lists
+  them only when its `protocol.mcp.writes` names them; ask the person to add it, or use
+  the web app.
 - Do not paste a whole file when lines will do. Ask for the lines you need.

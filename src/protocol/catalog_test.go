@@ -251,8 +251,9 @@ func TestSurfaces(t *testing.T) {
 }
 
 func TestLocal(t *testing.T) {
-	// A service added in process is on every surface, like the base service.
-	g, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	// A service added in process is on every surface, like the base service. echo_say is
+	// a write (POST), which MCP lists once protocol.mcp.writes names it.
+	g, url := serveWith(t, Settings{MCP: MCP{Writes: []string{"echo_*"}}}, Options{Local: []Local{echo(t, "echo")}})
 	if rpc, ok := g.Lookup("echo.EchoService.Say"); !ok || rpc.Tool != "echo_say" {
 		t.Fatalf("lookup: %+v, %v", rpc, ok)
 	}

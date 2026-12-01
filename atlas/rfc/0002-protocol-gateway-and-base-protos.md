@@ -652,3 +652,63 @@ it is.
   than the source. Run `mise run ui:build` first when it matters.
 - The demo is not changed: it is still built without the web app, and Caddy serves it.
 - The web app's own `llms.txt` is shadowed at the root by the gateway's page of that name.
+
+## Addition: MCP lists the reads by default (2026-12-01)
+
+### What was asked
+
+A security pass on 2026-12-01 asked that the MCP server be read-only by default, with the
+tools that write turned on by the person who runs the gateway.
+
+### What was found (read 2026-12-01)
+
+- `buildMCP` (`src/protocol/mcp.go`) listed every rpc that `protocol.rpcs` and
+  `protocol.mcp` allow and deny, reads and writes alike: `source_add_repository`,
+  `source_sync_repository`, `settings_update_settings`, `function_add`, `agent_run`,
+  `agent_dispatch` and the task writes. A session calls only the tools it was listed, so a
+  tool that is not listed cannot be called over MCP.
+- An agent on MCP reads text it did not write: code, commit messages, issues, answers from
+  other tools. Text made to steer it could add a repository (a local folder included), change
+  a setting or start an agent run through the gateway.
+- `ReadOnly(rpc)` already tells a read from a write: the `(ahto.base.v1.tool)` hint, else a
+  GET binding, else `idempotency_level = NO_SIDE_EFFECTS`. `protocol.mcp.tools.<name>.read_only`
+  overrides it for the MCP hint.
+- `AGENTS.md` and the `ahto-mcp` skill tell agents to call `function_list`, then
+  `function_call`; `function_call` is a write (it runs a function over the lake).
+- Peers dispatch to each other over gRPC (`dialPeer`, `src/agent/dispatch.go`), not MCP.
+
+### What was decided, and why
+
+- MCP lists a write only when `protocol.mcp.writes` names it, with globs as `allow` takes
+  them (the tool name, the short name or the full name). Unset is `[function_call]`, so the
+  documented agent workflow keeps working; `["*"]` is the old behaviour, `[]` lists no write.
+- The read-only test is the tool's hint after the `tools` override, so a person can say a
+  tool reads and have it listed, or say a read writes and have it held back.
+- Only MCP changes. REST, JSON-RPC, GraphQL, WebSocket, MQTT, gRPC and the web app still
+  serve every allowed rpc, and peer dispatch is unchanged.
+
+### What was built
+
+- `MCP.Writes`, `DefaultMCPWrites` and `listsWrite` in `src/protocol/config.go`; the check in
+  `buildMCP`.
+- `src/protocol/mcpwrites_test.go`; the tests that call the echo write over MCP opt in with
+  `writes: [echo_*]`; `cli` `TestProtocolSection` checks the default list and runs the full
+  list with `writes: ["*"]`.
+- Docs: the MCP section and the configuration example of the gateway page, the agents page,
+  and the `ahto-mcp` skill.
+
+### Proof (2026-12-01, macOS arm64, Go 1.27.4)
+
+- `TestMCPWrites`: unset, `[]`, a glob for other tools and a denied tool leave `echo_say`
+  unlisted and a call to it fails; its tool name, its short name, `*` and a `read_only: true`
+  override list it and the call works; REST answers in every case. A `read_only: false`
+  override on `base_ping` hides it while `base_get_info` stays.
+- `TestProtocolSection`: the default list has `function_call` and `source_run_query` and has
+  no `source_add_repository`, `settings_update_settings` or `agent_run`.
+- `go test -tags=duckdb_arrow` passes for `src/protocol`, `src/source`, `src/agent`,
+  `src/task`, `src/debug`, `src/function` and `cli`; `golangci-lint` reports no issues.
+
+### Changed for callers
+
+- An MCP client that added repositories, synced, changed settings, ran agents or wrote tasks
+  needs `protocol.mcp.writes` naming those tools, or uses REST or the web app.

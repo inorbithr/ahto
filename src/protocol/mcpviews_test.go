@@ -12,7 +12,7 @@ import (
 // ?tools= with group names lists only the tools of those groups, brief or full; a group
 // no tool has lists nothing, and a word that is no group name is refused.
 func TestMCPToolGroups(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	_, url := serveWith(t, Settings{MCP: MCP{Writes: []string{"echo_*"}}}, Options{Local: []Local{echo(t, "echo")}})
 	all := toolNames(t, connectTo(t, url+"/mcp?tools=full"))
 	var base []string
 	for _, n := range all {

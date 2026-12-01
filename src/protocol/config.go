@@ -165,10 +165,29 @@ type MCP struct {
 	// every session that reads it, and describe_tools gives any tool in full. False lists
 	// them in full, and HTTP briefly with ?tools=brief.
 	Brief *bool `yaml:"brief"`
+	// Writes names the tools that change something (not read only, after Tools'
+	// read_only) that MCP lists, by globs as Allow takes them. Unset is DefaultMCPWrites.
+	// An agent reads text it did not write (code, commit messages, issues), and text made
+	// to steer it should not add a repository, change settings or start an agent run
+	// through the gateway; REST and the UI still write. ["*"] lists every write, [] none.
+	Writes []string `yaml:"writes"`
 }
+
+// DefaultMCPWrites are the writes MCP lists when protocol.mcp.writes is unset:
+// function_call, which runs a function the owner added over the lake.
+var DefaultMCPWrites = []string{"function_call"}
 
 // brief is Brief, true when unset.
 func (m MCP) brief() bool { return m.Brief == nil || *m.Brief }
+
+// listsWrite is whether MCP lists a write with these names.
+func (m MCP) listsWrite(names ...string) bool {
+	w := m.Writes
+	if w == nil {
+		w = DefaultMCPWrites
+	}
+	return len(w) > 0 && (Policy{Allow: w}).Allows(names...)
+}
 
 // Tool overrides the listing of one MCP tool. Unset fields keep what the descriptors say.
 type Tool struct {

@@ -31,6 +31,9 @@ func (g *Gateway) buildMCP(t *table) {
 			continue
 		}
 		tool := g.tool(rpc)
+		if !tool.Annotations.ReadOnlyHint && !g.settings.MCP.listsWrite(rpc.Name, rpc.Short, rpc.Tool) {
+			continue
+		}
 		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), call: g.call(rpc)})
 		t.tools = append(t.tools, tool)
 	}

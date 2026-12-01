@@ -102,7 +102,8 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 
 The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
 `agent_get_run`, `agent_list_run_events` and `agent_dispatch` (the call one peer makes on another,
-below).
+below). `agent_ask`, `agent_run` and `agent_dispatch` write, so MCP lists them only when
+`protocol.mcp.writes` names them ([gateway](gateway.md#mcp)); peers dispatch over gRPC.
 
 ## Runs
 

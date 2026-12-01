@@ -190,7 +190,7 @@ func TestRequestLimit(t *testing.T) {
 
 // Over its burst of calls a client is refused on every surface, in that surface's way.
 func TestCallLimit(t *testing.T) {
-	s := Settings{Limits: Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2}}}
+	s := Settings{Limits: Limits{Requests: Rate{PerSecond: 1000, Burst: 1000}, Calls: Rate{PerSecond: 0.001, Burst: 2}}, MCP: MCP{Writes: []string{"echo_*"}}}
 	client := []string{proxied, "203.0.113.7"}
 	gateway := func(t *testing.T) string {
 		t.Helper()

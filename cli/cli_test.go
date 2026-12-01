@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,21 +173,38 @@ func TestProtocolSection(t *testing.T) {
 		return path
 	}
 
-	// mcp-tools prints the tool table without serving it; a denied tool is not in it.
-	var out bytes.Buffer
-	cmd := New("test")
-	cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
-	path := write("protocol:\n  listen: 127.0.0.1:9\n  mcp:\n    deny: [base_watch]\n    tools:\n      base_ping:\n        title: Ping\n")
-	if err := cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "mcp-tools"}); err != nil {
-		t.Fatal(err)
-	}
-	var table struct {
+	type toolTable struct {
 		Server struct{ Name, Version string }
 		Tools  []struct{ Name, Title string }
 	}
-	if err := json.Unmarshal(out.Bytes(), &table); err != nil {
-		t.Fatalf("%v: %s", err, out.String())
+	tools := func(mcp string) toolTable {
+		t.Helper()
+		var out bytes.Buffer
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
+		path := write("protocol:\n  listen: 127.0.0.1:9\n  mcp:\n" + mcp)
+		if err := cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "mcp-tools"}); err != nil {
+			t.Fatal(err)
+		}
+		var table toolTable
+		if err := json.Unmarshal(out.Bytes(), &table); err != nil {
+			t.Fatalf("%v: %s", err, out.String())
+		}
+		return table
 	}
+
+	// By default MCP lists the reads and function_call, no other write.
+	var reads []string
+	for _, tool := range tools("    brief: true\n").Tools {
+		reads = append(reads, tool.Name)
+	}
+	if !slices.Contains(reads, "function_call") || !slices.Contains(reads, "source_run_query") || slices.Contains(reads, "source_add_repository") || slices.Contains(reads, "settings_update_settings") || slices.Contains(reads, "agent_run") {
+		t.Errorf("the default tools %v", reads)
+	}
+
+	// mcp-tools prints the tool table without serving it; a denied tool is not in it, and
+	// writes: ["*"] lists every write.
+	table := tools("    deny: [base_watch]\n    writes: [\"*\"]\n    tools:\n      base_ping:\n        title: Ping\n")
 	// Every tool has a title from its name ("Source: get blame"); the config's wins.
 	var names []string
 	titles := map[string]string{}
