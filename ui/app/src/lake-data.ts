@@ -15,7 +15,7 @@ import {
   type Repository,
 } from "./source.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
-import { fillMonths, type FileStat, type Month } from "./workbench-data.ts";
+import { fillMonths, wholeMonths, type FileStat, type Month } from "./workbench-data.ts";
 
 /** A forge account the engine matched to an author (GitHub or GitLab), when it found one. */
 export type Profile = { forge: string; login: string; url: string; bot?: boolean };
@@ -493,7 +493,7 @@ export type RepoLine = {
   branch: string;
   /** The head of the default branch; "" before the first crawl. */
   commit: string;
-  /** First-parent commits per month, the last 36, oldest first, ending this month. */
+  /** First-parent commits per month, the last 36, oldest first, ending this month (drawn by monthlyLine). */
   monthly: number[];
   /** The month of `monthly[0]`, "2023-12". */
   firstMonth: string;
@@ -512,6 +512,23 @@ export type RepoLine = {
   /** No snapshot yet: its first sync has not finished, or failed (`error` says which). */
   unread?: boolean;
 };
+
+/** A row's sparkline: `monthly` without the month still running at `now` (wholeMonths), so the line does
+ *  not dive on the first days of a month. A repository younger than two whole months keeps it, `partial`
+ *  (Spark draws that last step dashed). Without `firstMonth` the months cannot be placed and stay as sent. */
+export function monthlyLine(monthly: number[], firstMonth: string, now: number): { values: number[]; partial: boolean } {
+  const m = /^(\d{4})-(\d{2})$/.exec(firstMonth);
+  if (!m) return { values: monthly, partial: false };
+  const months = monthly.map((commits, i) => ({ start: Date.UTC(+m[1], +m[2] - 1 + i, 1), commits }));
+  const line = wholeMonths(months, now);
+  return { values: line.months.map((x) => x.commits), partial: line.partial };
+}
+
+/** A repository card's months: the last 36 whole ones, or the running one `partial` as in monthlyLine. */
+export function cardMonths(r: RepoLake, now: number) {
+  const line = wholeMonths(r.months, now);
+  return { months: line.months.slice(-36), partial: line.partial };
+}
 
 export function repoLineOf(r: Repository): RepoLine {
   const base = { repo: r.name, branch: r.defaultBranch, sync: syncOf(r) };

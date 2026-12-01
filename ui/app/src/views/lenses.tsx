@@ -57,6 +57,7 @@ import {
   liveMonths,
   periodsOf,
   startOf,
+  wholeMonths,
   yearRows,
   groupUnder,
   languageMix,
@@ -419,15 +420,8 @@ function Overview({ here }: { here: At }) {
     const y = month !== null ? yearOf(month) : year;
     return y === null ? live.months : months.filter((m) => yearOf(m.start) === y);
   }, [months, live, year, month]);
-  // The month still running (as of now, or Play's frame) holds only its days so far, so a line through it
-  // dives at the right end (owner, 2026-12-01). The charts plot whole months, like periodsOf's numbers; a
-  // history with fewer than two whole months keeps the running one, drawn dashed and read "so far".
-  const plot = useMemo(() => {
-    if (!shown) return null;
-    const running = startOf(asOf, "month");
-    const whole = shown.filter((m) => m.start < running);
-    return whole.length > 1 ? { months: whole, partial: false } : { months: shown, partial: shown.length > whole.length };
-  }, [shown, asOf]);
+  // Whole months as of now or Play's frame, like periodsOf's numbers (wholeMonths).
+  const plot = useMemo(() => (shown ? wholeMonths(shown, asOf) : null), [shown, asOf]);
   const spark = (pick: (m: Month) => number) =>
     plot && plot.months.length > 1 ? (
       <Trend bare height={36} what="" partial={plot.partial} points={plot.months.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} />

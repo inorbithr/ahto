@@ -269,6 +269,16 @@ export function fillMonths(buckets: Bucket[], until?: number): Month[] {
   return fillBuckets(buckets, "month", first, stepsBetween(first, last, "month") + 1);
 }
 
+/** The months a line chart plots: those before `asOf`'s month. The running month holds only its days so far,
+ *  so a line through it dives at the right end (owner, 2026-12-01). With fewer than two whole months the
+ *  running one stays and `partial` says its point is a month still running (drawn dashed, read "so far").
+ *  Every per-month line goes through here: the lens charts, the repository cards and the Repositories rows. */
+export function wholeMonths<T extends { start: number }>(months: T[], asOf: number): { months: T[]; partial: boolean } {
+  const running = startOf(asOf, "month");
+  const whole = months.filter((m) => m.start < running);
+  return whole.length > 1 ? { months: whole, partial: false } : { months, partial: months.length > whole.length };
+}
+
 /** A path's months up to `asOf`, and `asOf` itself. While Play runs that is its frame: the history so far,
  *  nothing after it, judged at the frame's moment, so golang/go in 2010 reads as maintained when 2010 had
  *  commits rather than as idle since then (owner, 2026-11-25). Otherwise it is now. */
