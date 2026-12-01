@@ -19,8 +19,8 @@ on Caddy 2.11.8).
 
 ## Contract: `ahto.speed/v1`
 
-One file per machine: `mac.json` and `server.json` in the site's `speed/` folder on the demo
-server.
+One file per machine: `mac.json`, `server.json` and `linux.json` in the site's `speed/` folder
+on the demo server.
 
 ```json
 {
@@ -45,8 +45,9 @@ server.
 
 The values above are an example of the shape, not measurements.
 
-- `machine.kind` is `mac` or `server`. `label` is a generic hardware name ("Apple M4 Pro,
-  48 GB", "Cloud server, 8 vCPU, 16 GB"): never a hostname, an IP, a user name, a home path
+- `machine.kind` is `mac`, `server` or `linux` (a Linux box that is not the cloud server,
+  added 2026-12-01). `label` is a generic hardware name ("Apple M4 Pro, 48 GB", "Cloud
+  server, 8 vCPU, 16 GB", "Linux box, 16 CPUs, 64 GB"): never a hostname, an IP, a user name, a home path
   or a provider plan.
 - `load_avg` is one number: the 1-minute load average at the start of the run.
 - `rows` is an object keyed by row id, so a Go template reads `rows.history_file.median_s`
@@ -64,7 +65,8 @@ The values above are an example of the shape, not measurements.
 - `commits_authors_merges` also has `authors` (distinct author emails, a count only) and
   `merges` (commits with more than one parent), added 2026-11-25 for the site's numbers.
 - Fixed row ids: `calls_by_package`, `commits_authors_merges`, `crawl_again`,
-  `crawl_first` (it also has `parquet_bytes` and `peak_rss_bytes`), `history_file`,
+  `crawl_first` (it also has `parquet_bytes`, `peak_rss_bytes`, and since 2026-12-01
+  `cpu_user_s`, `cpu_sys_s`, `lake_bytes`, `mirror_bytes` and `samples`; see below), `history_file`,
   `author_commits`, `files_at_cached`, `files_at_cold`, `floor` (`query sql SELECT 1`).
 - Added 2026-12-01 for the site's Wins table, each with a git row that answers the same
   question: `owners_12m` (who changed one file in the last year), `co_change` (files changed
@@ -147,6 +149,64 @@ The values above are an example of the shape, not measurements.
   | dir_reviewers | 0.16 | 1.74 |
   | security_fixes | 1.65 | 2.25 |
   | files_at_cached | 0.91 | 0.09 |
+
+## Built (2026-12-01): CPU, memory and disk during the first crawl
+
+Asked: the /proof page should draw one line per machine (Mac, cloud server, Linux box) for
+CPU, memory and disk during the first crawl, so `crawl_first` must carry those numbers over
+time, not just the totals.
+
+Added to `crawl_first` (all new fields; nothing existing changed meaning):
+
+- `cpu_user_s`, `cpu_sys_s`: CPU seconds the crawl used in user and kernel mode, from
+  `/usr/bin/time` (the same run that gives `median_s` and `peak_rss_bytes`). Their sum
+  divided by `median_s` is how many cores the crawl kept busy on average.
+- `lake_bytes`: the whole scratch lake on disk after the crawl (`du -sk`), Parquet, mirror
+  and everything else. `parquet_bytes` stays the Parquet files alone.
+- `mirror_bytes`: the git mirror inside the lake (`<lake>/git`) on disk.
+- `samples`: a list of `[t_s, cpu_pct, rss_bytes, disk_bytes]`, one about every 2 seconds:
+  - `t_s` seconds since the crawl started;
+  - `cpu_pct` the CPU the crawl used in the interval before this sample, as a share of the
+    whole machine (100 means every core busy; one busy core on a 14-core Mac is about 7);
+  - `rss_bytes` the memory in use at that moment, summed over the crawl's processes;
+  - `disk_bytes` the lake on disk at that moment.
+  A crawl shorter than 2 seconds has no samples (`[]`); the totals are still there.
+
+How the sampling works (`sample_tree` in `scripts/speed.sh`):
+
+- The crawl runs in the background under `/usr/bin/time`; a second background loop wakes
+  every 2 seconds while the crawl is alive. When the crawl ends the script stops the loop and
+  waits for it, so the crawl's wall time is not stretched.
+- Each tick lists every process once (`ps` on macOS, `/proc/*/stat` on Linux), walks down
+  from the `time` process to all its descendants, and adds their memory. CPU is counted per
+  process as the change since the previous tick, kept in a small state file, so a child that
+  ends does not make the total drop.
+- Linux counts the CPU of finished children in their parent (`cutime`, `cstime`), so nothing
+  is lost. macOS `ps` does not, so on the Mac the last slice (up to 2 seconds) of a child
+  that ends between ticks is missed: the samples' CPU area can be lower than
+  `cpu_user_s + cpu_sys_s`. Use those two for totals, the samples for the shape.
+- Disk is `du -sk` of the lake at each tick.
+- Only stock tools: `ps`, `du`, `awk`, `getconf`, `perl` for the sub-second clock (launchd
+  runs bash 3.2, which has no `EPOCHREALTIME`). The awk works in BSD awk and mawk.
+- At most 600 samples are kept. A longer crawl (over 20 minutes) is thinned to 600 evenly
+  spaced rows; each kept row's `cpu_pct` is recomputed from the CPU used since the previous
+  kept row, so the area under the line (the CPU seconds) stays right.
+- The output holds no host name, IP, user name or path: numbers only.
+
+Tested on 2026-12-01:
+
+- `bash -n` and `shellcheck -S warning` clean on `speed.sh` and `speed-publish.sh`.
+- The tree and CPU code on the Linux server (bash 5.2, mawk) and on this Mac, with a child
+  that spins for 4 seconds and exits: Linux shows 100% on 1 CPU for both ticks; the Mac shows
+  the first tick and misses the exited child's last slice, as described above.
+- Thinning 1,500 rows gives 600 with the first and last kept and the average CPU unchanged;
+  an empty file gives `[]`.
+- A real run on the Mac (`CRAWL=1 RUNS=1`) against a local mirror of the ahto repository
+  (512 commits): crawl 4.94 s, `cpu_user_s` 9.24, `cpu_sys_s` 1.19, peak RSS 0.80 GB,
+  `lake_bytes` 70 MB, `mirror_bytes` 9 MB, two samples. A run against spf13/cobra
+  (1,106 commits, 1.65 s) gave `samples: []` and valid totals.
+
+`speed-publish.sh` now accepts `machine.kind` `linux`; run it there with `KIND=linux`.
 
 ## Not built yet
 
