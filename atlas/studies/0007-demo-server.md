@@ -1050,6 +1050,19 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Gateway at c95cced: number and boolean values in map schemas (2026-12-01)
+
+- **c95cced, deployed at 07:42 UTC.** Same path as f01bf08: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.3-94-gc95cced`.
+- **What it covers since f01bf08.** #208 (tool schemas publish number and boolean values of
+  a `map<string,string>` field), and the documents #205 (the f01bf08 deploy record) and
+  #206 (PRD 0005's live check of f01bf08).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-LosP77d6.js`, this build.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
