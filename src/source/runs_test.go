@@ -111,46 +111,10 @@ func newRunFixture(t *testing.T) *runFixture {
 	return f
 }
 
-// builtin is the built-in name of f.
-func (f *runFixture) builtin(t *testing.T, name string) function.Builtin {
-	t.Helper()
-	i := slices.IndexFunc(f.srv.Builtins(), func(b function.Builtin) bool { return b.Name == name })
-	if i < 0 {
-		t.Fatalf("no built-in %s", name)
-	}
-	return f.srv.Builtins()[i]
-}
-
 // call runs the run built-in name with no repository, its defaults under args.
 func (f *runFixture) call(t *testing.T, name string, args map[string]string) ([]map[string]string, error) {
 	t.Helper()
-	b := f.builtin(t, name)
-	call := function.BuiltinCall{Args: map[string]string{}}
-	for _, p := range b.Params {
-		call.Args[p.Name] = p.Default
-	}
-	for k, v := range args {
-		call.Args[k] = v
-	}
-	rr, err := b.Run(t.Context(), call)
-	if err != nil {
-		return nil, err
-	}
-	defer rr.Release()
-	var out []map[string]string
-	for rr.Next() {
-		rec := rr.RecordBatch()
-		for r := range int(rec.NumRows()) {
-			row := map[string]string{}
-			for c, col := range rec.Columns() {
-				if !col.IsNull(r) {
-					row[rec.ColumnName(c)] = strings.Clone(col.ValueStr(r))
-				}
-			}
-			out = append(out, row)
-		}
-	}
-	return out, rr.Err()
+	return callBuiltin(t, f.srv.Builtins(), "", name, args)
 }
 
 // A network admin reads the run views with RunQuery; anyone else, a gateway with no run

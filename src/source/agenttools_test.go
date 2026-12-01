@@ -114,12 +114,20 @@ func runTool(t *testing.T, f *fixtureServer, name string, args map[string]string
 	t.Helper()
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
-	i := slices.IndexFunc(f.srv.Builtins(), func(b function.Builtin) bool { return b.Name == name })
+	return callBuiltin(t, f.srv.Builtins(), repos.GetRepositories()[0].GetId(), name, args)
+}
+
+// callBuiltin calls the built-in name of bs on repository (empty for one that reads no
+// repository), with the defaults of its params under args, and answers its rows by
+// column name.
+func callBuiltin(t *testing.T, bs []function.Builtin, repository, name string, args map[string]string) ([]map[string]string, error) {
+	t.Helper()
+	i := slices.IndexFunc(bs, func(b function.Builtin) bool { return b.Name == name })
 	if i < 0 {
 		t.Fatalf("no built-in %s", name)
 	}
-	b := f.srv.Builtins()[i]
-	call := function.BuiltinCall{Repository: repos.GetRepositories()[0].GetId(), Args: map[string]string{}}
+	b := bs[i]
+	call := function.BuiltinCall{Repository: repository, Args: map[string]string{}}
 	for _, p := range b.Params {
 		call.Args[p.Name] = p.Default
 	}
