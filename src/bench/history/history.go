@@ -15,6 +15,8 @@ import (
 const Usage = `bench history: the History bench
 
   bench history make   [-lake DIR] [-seed N] [-out FILE]   pick the tasks from the mirrors
+  bench history make   -cross [-lake DIR] [-out FILE]      pick only the cross_repo tasks (pairs of
+                                                           repositories; see cross.json)
   bench history check  [-lake DIR] [-tasks FILE]           compute every task's truth;
                                                            fail on any without one
   bench history run    [flags]                             run the arms, one JSON line per run

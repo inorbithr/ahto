@@ -220,6 +220,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if b.clones, err = makeClones(ctx, f, ts, stderr); err != nil {
 			return err
 		}
+		if b.crossDirs, err = linkClones(f.Work, ts, b.clones); err != nil {
+			return err
+		}
 	}
 	if contains(f.Arms, AhtoOnly) {
 		// One folder for every ahto_only run, as each git arm has one clone per repository:
@@ -343,6 +346,7 @@ type bench struct {
 	stderr    io.Writer
 	truths    map[string]Truth
 	clones    map[string]string // repo id to its clean clone
+	crossDirs map[string]string // a cross_repo task's id to its folder of links to its clones
 	ahtoDir   string            // the one empty folder every ahto_only run works in
 	ahtoTools []string          // every tool ahto serves
 	readOnly  map[string]bool   // the ones that only read
@@ -358,6 +362,9 @@ var errDirty = errors.New("a run changed its clone")
 // reading of the lake, whose mirrors hold history past the pin.
 func (b *bench) files(at *agent.Task, t Task) {
 	at.Dir, at.Tools, at.Sandboxed = b.clones[t.RepoID], filesTools, true
+	if d, ok := b.crossDirs[t.ID]; ok {
+		at.Dir = d
+	}
 	at.Allow = []string{"Read", "Grep", "Glob"}
 	at.Deny = append(append([]string{}, filesDeny...), "Read(/"+b.lakeAbs+"/**)")
 }
@@ -431,9 +438,11 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 	}
 	rec.Reply = tail(res.Text, 600)
 	if at.Sandboxed {
-		if err := checkClone(ctx, at.Dir, t.Commit); err != nil {
-			rec.Error = err.Error()
-			return rec, fmt.Errorf("%w: %w", errDirty, err)
+		for _, p := range t.Pins() {
+			if err := checkClone(ctx, b.clones[p.RepoID], p.Commit); err != nil {
+				rec.Error = err.Error()
+				return rec, fmt.Errorf("%w: %w", errDirty, err)
+			}
 		}
 	}
 	if runErr != nil {
@@ -453,26 +462,53 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 func makeClones(ctx context.Context, f RunOptions, ts []Task, stderr io.Writer) (map[string]string, error) {
 	work := f.Work
 	clones := map[string]string{}
-	for _, t := range ts {
-		if _, ok := clones[t.RepoID]; ok {
-			continue
-		}
-		dir := filepath.Join(work, filepath.Base(t.Repo)+"-"+t.Commit[:12])
-		clones[t.RepoID] = dir
-		if head, err := gitOut(ctx, dir, "rev-parse", "HEAD"); err != nil || head != t.Commit {
-			if err := cloneAt(ctx, f.Lake, t, dir, stderr); err != nil {
+	for _, task := range ts {
+		for _, t := range task.Pins() { // a cross_repo task has a clone of each of its repositories
+			if _, ok := clones[t.RepoID]; ok {
+				continue
+			}
+			dir := filepath.Join(work, filepath.Base(t.Repo)+"-"+t.Commit[:12])
+			clones[t.RepoID] = dir
+			if head, err := gitOut(ctx, dir, "rev-parse", "HEAD"); err != nil || head != t.Commit {
+				if err := cloneAt(ctx, f.Lake, t, dir, stderr); err != nil {
+					return nil, err
+				}
+			}
+			// FETCH_HEAD names the mirror; nothing else may point past the pin.
+			if err := os.Remove(filepath.Join(dir, ".git", "FETCH_HEAD")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			if err := checkClone(ctx, dir, t.Commit); err != nil {
 				return nil, err
 			}
 		}
-		// FETCH_HEAD names the mirror; nothing else may point past the pin.
-		if err := os.Remove(filepath.Join(dir, ".git", "FETCH_HEAD")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		if err := checkClone(ctx, dir, t.Commit); err != nil {
-			return nil, err
-		}
 	}
 	return clones, nil
+}
+
+// linkClones makes, for each cross_repo task, a folder with one link per repository named
+// as the prompt names it, so one working folder reaches every clone and writes to none.
+func linkClones(work string, ts []Task, clones map[string]string) (map[string]string, error) {
+	dirs := map[string]string{}
+	for _, t := range ts {
+		if len(t.With) == 0 {
+			continue
+		}
+		dir := filepath.Join(work, "cross-"+t.ID)
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, err
+		}
+		for _, p := range t.Pins() {
+			if err := os.Symlink(clones[p.RepoID], filepath.Join(dir, p.Short())); err != nil {
+				return nil, err
+			}
+		}
+		dirs[t.ID] = dir
+	}
+	return dirs, nil
 }
 
 // checkClone says whether a clone is still as makeClones left it: HEAD at the pin, no ref
@@ -501,7 +537,7 @@ func checkClone(ctx context.Context, dir, pin string) error {
 	return nil
 }
 
-func cloneAt(ctx context.Context, lake string, t Task, dir string, stderr io.Writer) error {
+func cloneAt(ctx context.Context, lake string, t RepoAt, dir string, stderr io.Writer) error {
 	_, _ = fmt.Fprintf(stderr, "cloning %s at %s into %s\n", t.Repo, t.Commit[:12], dir)
 	if err := os.RemoveAll(dir); err != nil {
 		return err
