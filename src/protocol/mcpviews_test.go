@@ -48,11 +48,16 @@ func TestMCPToolGroups(t *testing.T) {
 	}
 
 	for _, q := range []string{"source_get_file", "a-b", "1x"} {
-		resp, err := http.Post(url+"/mcp?tools="+q, "application/json", strings.NewReader(`{}`))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+"/mcp?tools="+q, strings.NewReader(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("?tools=%s: status %d, want 400", q, resp.StatusCode)
 		}
@@ -70,7 +75,7 @@ func TestRequestView(t *testing.T) {
 		{"source,full,brief", false, view{brief: true, groups: "source"}},
 		{"task, source ,TASK", true, view{brief: true, groups: "source,task"}},
 	} {
-		r := httptest.NewRequest(http.MethodPost, "/mcp?tools="+strings.ReplaceAll(c.query, " ", "%20"), nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp?tools="+strings.ReplaceAll(c.query, " ", "%20"), nil)
 		if got, err := requestView(r, c.brief); err != nil || got != c.want {
 			t.Errorf("%q: %+v, %v; want %+v", c.query, got, err, c.want)
 		}
