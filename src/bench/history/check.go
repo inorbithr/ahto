@@ -33,7 +33,7 @@ func cmdCheck(ctx context.Context, args []string, stdout io.Writer) error {
 			continue
 		}
 		perFamily[t.Family]++
-		_, _ = fmt.Fprintf(stdout, "%-34s %-5d %-5d %s\n", t.ID, tr.Count, tr.Next, shorten(strings.Join(tr.Accept, " | "), 90))
+		_, _ = fmt.Fprintf(stdout, "%-34s %-5d %-5d %s\n", t.ID, tr.Count, tr.Next, shorten(acceptLine(t, tr), 90))
 	}
 	for _, f := range Families {
 		_, _ = fmt.Fprintf(stdout, "%s: %d\n", f, perFamily[f])
@@ -66,7 +66,7 @@ func cmdGrade(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(stdout, "pass=%t accept=%s\n", Accepts(t, tr, *answer), strings.Join(tr.Accept, " | "))
+		_, _ = fmt.Fprintf(stdout, "pass=%t accept=%s\n", Accepts(t, tr, *answer), acceptLine(t, tr))
 		return nil
 	}
 	return errors.New("no such task: " + *id)

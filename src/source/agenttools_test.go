@@ -204,7 +204,8 @@ func TestAgentTools(t *testing.T) {
 	// explain_symbol: every section of Open in one answer.
 	rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
 	for _, want := range []map[string]string{
-		{"section": "definition", "path": "pkg/a/a.go", "name": "Open"},
+		// line is the func line, not the doc comment's line above it.
+		{"section": "definition", "path": "pkg/a/a.go", "name": "Open", "line": "10"},
 		{"section": "caller", "path": "pkg/a/b.go", "name": "Use"},
 		{"section": "caller", "path": "cmd/main.go", "name": "main"},
 		{"section": "caller", "path": "pkg/a/a.go", "name": "T.Run"},
@@ -271,6 +272,16 @@ func TestAgentTools(t *testing.T) {
 	}
 	if typed < 0 || wrong || typed > srv {
 		t.Errorf("explain_symbol Run of T: the typed parameter call (%d, other rows %v) is not first, above srv (%d), in\n%v", typed, wrong, srv, rows)
+	}
+
+	// exported_api container=*T: the methods of T, T and *T receivers alike, at their
+	// func line; Open is not a member.
+	rows = must(runTool(t, f, "exported_api", map[string]string{"container": "*T", "path": "pkg/a"}))
+	if !has(rows, map[string]string{"name": "Run", "kind": "method", "line": "25"}) || has(rows, map[string]string{"name": "Open"}) {
+		t.Errorf("exported_api container=*T = %v", rows)
+	}
+	if rows := must(runTool(t, f, "exported_api", map[string]string{"path": "pkg/a/a.go"})); !has(rows, map[string]string{"name": "Open", "line": "10"}) {
+		t.Errorf("exported_api a.go = %v, want Open at its func line", rows)
 	}
 
 	// lone_maintainer: a.go has one author over many commits; the generated a.pb.go is

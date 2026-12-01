@@ -166,6 +166,19 @@ func TestHistoryBuiltins(t *testing.T) {
 			if !maps.Equal(got, want) {
 				t.Errorf("hot_files window = %v, want %v", got, want)
 			}
+			// hot_files last=3 is git log --no-merges -n 3 --name-only: the newest three.
+			want = map[string]int{}
+			for _, p := range lines("log", "--no-merges", "-n", "3", "--name-only", "--format=", "main") {
+				want[p]++
+			}
+			got = map[string]int{}
+			for _, r := range run("hot_files", map[string]string{"last": "3", "limit": "100"}) {
+				n, _ := strconv.Atoi(r["commits"])
+				got[r["path"]] = n
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("hot_files last=3 = %v, want %v", got, want)
+			}
 			if rows := run("hot_files", map[string]string{"since": since.Format(time.RFC3339), "path": "c.go"}); len(rows) != 1 || rows[0]["language"] == "" {
 				t.Errorf("hot_files window on c.go = %v", rows)
 			}

@@ -122,7 +122,15 @@ FROM m ORDER BY m.rank, length(m.path), m.path`
 	return out, total, nil
 }
 
-// SymbolHit is a symbol Search found.
+// DeclLineSQL is the SQL of the line a symbol s declares its name on: start_line counts
+// from its doc comment, so the line after the last line of that comment, else start_line.
+func DeclLineSQL(s string) string {
+	return `coalesce((SELECT max(dc.end_line) + 1 FROM comments dc WHERE dc.blob_oid = ` + s + `.blob_oid AND dc.symbol_idx = ` +
+		s + `.idx), ` + s + `.start_line)::BIGINT`
+}
+
+// SymbolHit is a symbol Search found. StartLine is the line of its declaration, after any
+// doc comment.
 type SymbolHit struct {
 	Name, Kind, Path     string
 	Container, Signature *string
@@ -143,7 +151,7 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	full := "lower(coalesce(s.container || '.', '') || s.name)"
 	cond := a.match(full, words)
 	rank := a.rank("s.name", full, words)
-	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + rank + ` AS rank, count(*) OVER ()
+	q := `SELECT s.name, s.kind, s.container, f.path, ` + DeclLineSQL("s") + `, s.signature, ` + rank + ` AS rank, count(*) OVER ()
 FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
 WHERE f.path IS NOT NULL AND ` + cond + `
 ORDER BY rank, NOT s.exported, s.name, f.path, s.start_line LIMIT ` + a.add(limit)

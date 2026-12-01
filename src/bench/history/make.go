@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,6 +73,10 @@ func cmdMake(ctx context.Context, args []string, stdout io.Writer) error {
 	return os.WriteFile(*out, b, 0o644) //nolint:gosec // the task list is checked in and read by everyone
 }
 
+// PickedFamilies are the families MakeTasks picks from any repository: all but lookup, whose
+// questions are hand-picked (lookup.json).
+var PickedFamilies = slices.DeleteFunc(slices.Clone(Families), func(f string) bool { return f == Lookup })
+
 // maker picks one repository's tasks.
 type maker struct {
 	m      mirror
@@ -102,7 +107,7 @@ func MakeTasks(ctx context.Context, lake string, p Pin, seed uint64) ([]Task, er
 		Ownership: mk.ownership, BlastRadius: mk.blastRadius, Regression: mk.regression,
 		SecurityFix: mk.securityFix, HotSpot: mk.hotSpot,
 	}
-	for _, fam := range Families {
+	for _, fam := range PickedFamilies {
 		if p.Families != nil && !contains(p.Families, fam) {
 			continue
 		}
