@@ -59,10 +59,43 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 	return p
 }
 
+// memberView is what the gater asks of a membership log: whether it names id, and if so
+// whether the admission is live at now. Both logs satisfy it.
+type memberView interface {
+	admits(id peer.ID, now time.Time) (name string, live, named bool)
+}
+
+// admits is the v1 log's answer. The name is the log's, live or not.
+func (l *Log) admits(id peer.ID, now time.Time) (string, bool, bool) {
+	m, ok := l.Member(id)
+	return m.Name, ok && m.Live(now), ok
+}
+
+// admits is the v2 log's answer. The snapshot reads its own clock, so now is not used; it
+// names nobody, so the name is empty. A log with no snapshot, or one this build cannot
+// read, names no one.
+func (l *LogV2) admits(id peer.ID, _ time.Time) (string, bool, bool) {
+	live, named := l.Snapshot().Admits(id)
+	return "", live, named
+}
+
+// views are the membership logs the policy holds, in the order they decide: v2 first,
+// then v1.
+func (p *Policy) views() []memberView {
+	var vs []memberView
+	if p.v2 != nil {
+		vs = append(vs, p.v2)
+	}
+	if p.log != nil {
+		vs = append(vs, p.log)
+	}
+	return vs
+}
+
 // member reports whether the membership log names id as a live member.
 func (p *Policy) member(id peer.ID) bool {
-	m, ok := p.log.Member(id)
-	return ok && m.Live(time.Now())
+	_, live, named := p.log.admits(id, time.Now())
+	return named && live
 }
 
 // Allowed reports whether peer id may connect. The peer list disables it: no. A v2
@@ -80,17 +113,16 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	if _, off := p.disabled[id]; off {
 		return false
 	}
-	if p.v2 != nil {
-		if live, named := p.v2.Snapshot().Admits(id); named {
+	now := time.Now()
+	for _, v := range p.views() {
+		if _, live, named := v.admits(id, now); named {
 			return live
 		}
 	}
-	if p.log != nil {
-		if m, ok := p.log.Member(id); ok {
-			return m.Live(time.Now())
+	if p.log == nil {
+		if _, on := p.enabled[id]; on {
+			return true
 		}
-	} else if _, on := p.enabled[id]; on {
-		return true
 	}
 	return p.bootstrap[id]
 }
@@ -103,9 +135,9 @@ func (p *Policy) Name(id peer.ID) string {
 	if n, ok := p.disabled[id]; ok {
 		return n
 	}
-	if p.log != nil {
-		if m, ok := p.log.Member(id); ok {
-			return m.Name
+	for _, v := range p.views() {
+		if name, _, named := v.admits(id, time.Now()); named && name != "" {
+			return name
 		}
 	}
 	return ""
