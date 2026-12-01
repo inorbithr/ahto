@@ -12,9 +12,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/internal/cgroup2"
@@ -42,6 +45,7 @@ type host struct {
 	jails                                           string // base/<firecracker file name>
 	cgroups                                         string // the parent cgroup's directory
 	locks                                           []*os.File
+	madeBase                                        bool // New made base, so Close removes it when empty
 
 	mu       sync.Mutex
 	slots    []*vm           // index is the uid slot; nil is free
@@ -97,6 +101,9 @@ func New(cfg Config) (*Provider, error) {
 	if h.mkfs, err = trustedPath(mkfs, false); err != nil {
 		return nil, err
 	}
+	if _, err := os.Lstat(cfg.BaseDir); errors.Is(err, fs.ErrNotExist) {
+		h.madeBase = true
+	}
 	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
 		return nil, fmt.Errorf("firecracker: %w", err)
 	}
@@ -139,6 +146,9 @@ func (h *host) claim(cfg Config) error {
 	h.locks = append(h.locks, base)
 	if err := syscall.Flock(int(base.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor fits an int
 		return fmt.Errorf("firecracker: another provider uses %s: %w", h.base, err)
+	}
+	if err := stillAt(base, filepath.Join(h.base, ".lock")); err != nil {
+		return err
 	}
 	h.cgroups = filepath.Join(cgroupRoot, cfg.ParentCgroup)
 	cg, err := lockCgroup(h.cgroups)
@@ -203,8 +213,10 @@ func (h *host) endSweep(id string) {
 	h.mu.Unlock()
 }
 
-// Close destroys every sandbox still alive and lets another provider take the base
-// directory.
+// Close destroys every sandbox still alive, removes what the provider made once it is
+// empty (the parent cgroup, the jails directory, and the base directory when New made
+// it) and lets another provider take the base directory. What is not empty is left in
+// place and named in the error, never forced.
 func (p *Provider) Close() error {
 	p.h.mu.Lock()
 	var live []*vm
@@ -218,8 +230,57 @@ func (p *Provider) Close() error {
 	for _, v := range live {
 		errs = append(errs, v.Destroy(context.Background()))
 	}
-	errs = append(errs, p.h.unlock())
+	errs = append(errs, p.h.tidy(), p.h.unlock())
 	return errors.Join(errs...)
+}
+
+// tidy removes the parent cgroup, the jails directory and, when New made it, the base
+// directory, each only when empty. It runs while this provider still holds every lock,
+// so no other provider can be using them: a provider that wants the same base or
+// cgroup locks it first and then checks, with stillAt, that what it locked is still the
+// one at that path. One that opened the lock file or the cgroup before tidy removed
+// it therefore gives up instead of holding a lock on something no longer there. The
+// locks are taken in one order (base, cgroup, uids), and tidy removes in the reverse
+// (cgroup, jails, the base's lock file, base), so the base lock, taken first, is the
+// last thing to go and a provider that wins it next starts from a clean slate.
+func (h *host) tidy() error {
+	if h.cgroups == "" || h.jails == "" || len(h.locks) == 0 {
+		return nil // claim never finished; nothing here is this provider's
+	}
+	var left []string
+	gone := func(dir string) bool {
+		err := os.Remove(dir)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		left = append(left, dir)
+		return false
+	}
+	gone(h.cgroups)
+	if gone(h.jails) && h.madeBase {
+		if err := os.Remove(filepath.Join(h.base, ".lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			left = append(left, h.base)
+		} else {
+			gone(h.base)
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("firecracker: left in place, not empty: %s", strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// stillAt checks that f, just locked, is still the file at path: a provider that closed
+// may have removed it between this one's open and its lock (see tidy).
+func stillAt(f *os.File, path string) error {
+	var held, now unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &held); err != nil { //nolint:gosec // a file descriptor fits an int
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	if err := unix.Lstat(path, &now); err != nil || held.Dev != now.Dev || held.Ino != now.Ino {
+		return fmt.Errorf("firecracker: %s was removed by a provider that closed meanwhile; try again", path)
+	}
+	return nil
 }
 
 // Create starts a sandbox: a jail, Firecracker in it under the jailer, the VM

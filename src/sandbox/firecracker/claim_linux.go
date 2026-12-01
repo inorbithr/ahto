@@ -36,6 +36,10 @@ func lockCgroup(dir string) (*os.File, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("firecracker: another provider uses cgroup %s: %w", dir, err)
 	}
+	if err := stillAt(f, dir); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	return f, nil
 }
 
