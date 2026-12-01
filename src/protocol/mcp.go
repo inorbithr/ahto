@@ -71,6 +71,10 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	if destructive == nil {
 		destructive = mayDestroy(rpc)
 	}
+	ow := over.OpenWorld
+	if ow == nil {
+		ow = openWorld(rpc)
+	}
 	tool := &mcp.Tool{
 		Name:        rpc.Tool,
 		Title:       title,
@@ -81,6 +85,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 			ReadOnlyHint:    ReadOnly(rpc),
 			IdempotentHint:  idempotent(rpc),
 			DestructiveHint: destructive,
+			OpenWorldHint:   ow,
 		},
 	}
 	if tool.Description == "" {
@@ -223,6 +228,28 @@ func mayDestroy(rpc *transcode.Rpc) *bool {
 	}
 	m := string(rpc.Method.Name())
 	v := !strings.HasPrefix(m, "Add") && !strings.HasPrefix(m, "Sync")
+	return &v
+}
+
+// openWorldTools are the tools that reach past the local lake to the network: cloning or
+// fetching a remote, pulling advisories, checking for a new release, or asking an agent.
+// Every other ahto tool works only on the local repositories, a closed world.
+var openWorldTools = map[string]bool{
+	"source_add_repository":    true,
+	"source_sync_repository":   true,
+	"security_sync_advisories": true,
+	"base_check_update":        true,
+	"agent_run":                true,
+	"agent_ask":                true,
+}
+
+// openWorld is the open-world hint: whether the tool touches entities outside the local
+// lake. ahto works on the repositories on the machine, so a tool is closed-world (false)
+// unless it is one of the few that reach the network (openWorldTools). MCP reads an unset
+// hint as open-world, so stating false on the local tools tells a host they go nowhere off
+// the machine. The config (protocol.mcp.tools.open_world) still wins.
+func openWorld(rpc *transcode.Rpc) *bool {
+	v := openWorldTools[rpc.Tool]
 	return &v
 }
 
