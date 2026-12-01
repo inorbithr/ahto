@@ -29,6 +29,12 @@ func ahtoAlloc(n uint32) uint32 {
 	return p
 }
 
+// ahtoReadsUint64 tells the host that this module reads uint64 columns. A module without
+// it gets them as int64, or an error when a value is above 2^63-1.
+//
+//go:wasmexport ahto_reads_uint64
+func ahtoReadsUint64() uint32 { return 1 }
+
 // take returns the buffer at p that the host has filled with n bytes and unpins it.
 func take(p, n uint32) []byte {
 	b, ok := pinned[p]

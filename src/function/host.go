@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 
@@ -48,6 +49,9 @@ type call struct {
 	// rows are not cached: the blob may arrive with the next crawl, and a cached miss
 	// answered cached: true with no rows and no logs (an MCP retest, 2026-11-27).
 	unsettled map[string]bool
+	// failed fails the batch whatever the module answers: a query the module cannot read
+	// correctly must not end as a run that looks fine without those rows.
+	failed *functionv1.Error
 }
 
 type callKey struct{}
@@ -158,11 +162,37 @@ func query(ctx context.Context, mod api.Module, stack []uint64) {
 		rows, err := queryRows(ctx, c.r, req.GetSql(), limit)
 		if err != nil {
 			resp.Error = &functionv1.Error{Code: CodeUnavailable, Message: err.Error()}
+		} else if err := narrowUint64(rows, c.fn.readsUint64); err != nil {
+			resp.Error = &functionv1.Error{Code: CodeTooLarge, Message: err.Error()}
+			c.failed = resp.GetError()
 		} else {
 			resp.Rows = rows
 		}
 	}
 	stack[0] = c.reply(ctx, mod, resp)
+}
+
+// narrowUint64 rewrites the uint64 columns of b as int64 for a module that does not read
+// uint64 columns, which would otherwise see them empty. A value above 2^63-1 has no int64
+// form, so it is an error naming the column, never a wrapped number.
+func narrowUint64(b *functionv1.Batch, readsUint64 bool) error {
+	if readsUint64 {
+		return nil
+	}
+	for _, col := range b.GetColumns() {
+		if col.GetType() != functionv1.ColumnType_COLUMN_TYPE_UINT64 {
+			continue
+		}
+		ints := make([]int64, len(col.GetUints()))
+		for i, v := range col.GetUints() {
+			if v > math.MaxInt64 {
+				return fmt.Errorf("column %s holds %d, above 2^63-1, which this module cannot read; rebuild it with the current guest package, which reads uint64 columns", col.GetName(), v)
+			}
+			ints[i] = int64(v)
+		}
+		col.Type, col.Ints, col.Uints = functionv1.ColumnType_COLUMN_TYPE_INT64, ints, nil
+	}
+	return nil
 }
 
 // queryRows runs a query and returns at most limit rows in column layout.
@@ -181,7 +211,7 @@ func queryRows(ctx context.Context, r *Runtime, sql string, limit int) (*functio
 			for i, c := range b.GetColumns() {
 				o := out.Columns[i]
 				o.Strings, o.Ints, o.Floats = append(o.Strings, c.GetStrings()...), append(o.Ints, c.GetInts()...), append(o.Floats, c.GetFloats()...)
-				o.Bools, o.Blobs = append(o.Bools, c.GetBools()...), append(o.Blobs, c.GetBlobs()...)
+				o.Bools, o.Blobs, o.Uints = append(o.Bools, c.GetBools()...), append(o.Blobs, c.GetBlobs()...), append(o.Uints, c.GetUints()...)
 				if len(c.GetNulls()) > 0 || len(o.GetNulls()) > 0 {
 					if len(o.GetNulls()) == 0 {
 						o.Nulls = make([]bool, out.GetRows())

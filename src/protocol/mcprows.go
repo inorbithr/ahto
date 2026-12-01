@@ -136,6 +136,10 @@ func cell(c *functionv1.Column, r int) *structpb.Value {
 		if v := c.GetInts(); r < len(v) {
 			return jsonval.Int(v[r])
 		}
+	case functionv1.ColumnType_COLUMN_TYPE_UINT64:
+		if v := c.GetUints(); r < len(v) {
+			return jsonval.Uint(v[r])
+		}
 	case functionv1.ColumnType_COLUMN_TYPE_FLOAT64:
 		if v := c.GetFloats(); r < len(v) {
 			return jsonval.Float(v[r])

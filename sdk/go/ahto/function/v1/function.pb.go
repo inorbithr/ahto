@@ -14,9 +14,13 @@
 //   guest exports  memory
 //                  ahto_alloc(len u32) -> ptr u32
 //                  ahto_run(ptr u32, len u32) -> u64       (ptr << 32 | len) of a RunResponse
+//                  ahto_reads_uint64() -> u32              optional: reads uint64 columns
 //   host imports   "ahto" read_blob(ptr u32, len u32) -> u64  ReadBlobRequest in, ReadBlobResponse out
 //                  "ahto" query(ptr u32, len u32) -> u64      QueryRequest in, QueryResponse out
 //                  "ahto" log(ptr u32, len u32)               UTF-8 text
+//
+// A module without ahto_reads_uint64 gets a uint64 query column as int64, and its run
+// fails when a value is above 2^63-1.
 //
 // The host imports are plain WebAssembly imports, not an rpc service, so this file
 // declares no service: the gateway would otherwise offer them as tools.
@@ -104,7 +108,7 @@ func (Trigger) EnumDescriptor() ([]byte, []int) {
 }
 
 // ColumnType is the type of a Column. The manifest uses the lower case names after the
-// prefix: varchar, int32, int64, float64, boolean, blob.
+// prefix: varchar, int32, int64, float64, boolean, blob, uint64.
 type ColumnType int32
 
 const (
@@ -122,6 +126,9 @@ const (
 	ColumnType_COLUMN_TYPE_BOOLEAN ColumnType = 5
 	// Bytes, in blobs.
 	ColumnType_COLUMN_TYPE_BLOB ColumnType = 6
+	// Unsigned 64-bit integers, in uints: a DuckDB UBIGINT, such as hash(). A reader that
+	// predates this type sees an unknown type with no values, never a wrapped number.
+	ColumnType_COLUMN_TYPE_UINT64 ColumnType = 7
 )
 
 // Enum value maps for ColumnType.
@@ -134,6 +141,7 @@ var (
 		4: "COLUMN_TYPE_FLOAT64",
 		5: "COLUMN_TYPE_BOOLEAN",
 		6: "COLUMN_TYPE_BLOB",
+		7: "COLUMN_TYPE_UINT64",
 	}
 	ColumnType_value = map[string]int32{
 		"COLUMN_TYPE_UNSPECIFIED": 0,
@@ -143,6 +151,7 @@ var (
 		"COLUMN_TYPE_FLOAT64":     4,
 		"COLUMN_TYPE_BOOLEAN":     5,
 		"COLUMN_TYPE_BLOB":        6,
+		"COLUMN_TYPE_UINT64":      7,
 	}
 )
 
@@ -507,7 +516,9 @@ type Column struct {
 	// Values of a blob column.
 	Blobs [][]byte `protobuf:"bytes,7,rep,name=blobs,proto3" json:"blobs,omitempty"`
 	// Which rows are null; empty when none is. A null row still has a zero value above.
-	Nulls         []bool `protobuf:"varint,8,rep,packed,name=nulls,proto3" json:"nulls,omitempty"`
+	Nulls []bool `protobuf:"varint,8,rep,packed,name=nulls,proto3" json:"nulls,omitempty"`
+	// Values of a uint64 column. In proto3 JSON each is a decimal string, as for ints.
+	Uints         []uint64 `protobuf:"varint,9,rep,packed,name=uints,proto3" json:"uints,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -594,6 +605,13 @@ func (x *Column) GetBlobs() [][]byte {
 func (x *Column) GetNulls() []bool {
 	if x != nil {
 		return x.Nulls
+	}
+	return nil
+}
+
+func (x *Column) GetUints() []uint64 {
+	if x != nil {
+		return x.Uints
 	}
 	return nil
 }
@@ -843,7 +861,7 @@ const file_ahto_function_v1_function_proto_rawDesc = "" +
 	"\binput_id\x18\x03 \x01(\tR\ainputId\"O\n" +
 	"\x05Batch\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x03R\x04rows\x122\n" +
-	"\acolumns\x18\x02 \x03(\v2\x18.ahto.function.v1.ColumnR\acolumns\"\xd6\x01\n" +
+	"\acolumns\x18\x02 \x03(\v2\x18.ahto.function.v1.ColumnR\acolumns\"\xec\x01\n" +
 	"\x06Column\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1c.ahto.function.v1.ColumnTypeR\x04type\x12\x18\n" +
@@ -852,7 +870,8 @@ const file_ahto_function_v1_function_proto_rawDesc = "" +
 	"\x06floats\x18\x05 \x03(\x01R\x06floats\x12\x14\n" +
 	"\x05bools\x18\x06 \x03(\bR\x05bools\x12\x14\n" +
 	"\x05blobs\x18\a \x03(\fR\x05blobs\x12\x14\n" +
-	"\x05nulls\x18\b \x03(\bR\x05nulls\",\n" +
+	"\x05nulls\x18\b \x03(\bR\x05nulls\x12\x14\n" +
+	"\x05uints\x18\t \x03(\x04R\x05uints\",\n" +
 	"\x0fReadBlobRequest\x12\x19\n" +
 	"\bblob_oid\x18\x01 \x01(\tR\ablobOid\"U\n" +
 	"\x10ReadBlobResponse\x12\x12\n" +
@@ -870,7 +889,7 @@ const file_ahto_function_v1_function_proto_rawDesc = "" +
 	"\fTRIGGER_BLOB\x10\x02\x12\x14\n" +
 	"\x10TRIGGER_SNAPSHOT\x10\x03\x12\x10\n" +
 	"\fTRIGGER_VIEW\x10\x04\x12\x10\n" +
-	"\fTRIGGER_CALL\x10\x05*\xb8\x01\n" +
+	"\fTRIGGER_CALL\x10\x05*\xd0\x01\n" +
 	"\n" +
 	"ColumnType\x12\x1b\n" +
 	"\x17COLUMN_TYPE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -879,7 +898,8 @@ const file_ahto_function_v1_function_proto_rawDesc = "" +
 	"\x11COLUMN_TYPE_INT64\x10\x03\x12\x17\n" +
 	"\x13COLUMN_TYPE_FLOAT64\x10\x04\x12\x17\n" +
 	"\x13COLUMN_TYPE_BOOLEAN\x10\x05\x12\x14\n" +
-	"\x10COLUMN_TYPE_BLOB\x10\x06B>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3"
+	"\x10COLUMN_TYPE_BLOB\x10\x06\x12\x16\n" +
+	"\x12COLUMN_TYPE_UINT64\x10\aB>Z<github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1b\x06proto3"
 
 var (
 	file_ahto_function_v1_function_proto_rawDescOnce sync.Once

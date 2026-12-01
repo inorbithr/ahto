@@ -53,6 +53,7 @@ const (
 const (
 	Text  = functionv1.ColumnType_COLUMN_TYPE_VARCHAR
 	Int   = functionv1.ColumnType_COLUMN_TYPE_INT64
+	Uint  = functionv1.ColumnType_COLUMN_TYPE_UINT64
 	Float = functionv1.ColumnType_COLUMN_TYPE_FLOAT64
 	Bool  = functionv1.ColumnType_COLUMN_TYPE_BOOLEAN
 )

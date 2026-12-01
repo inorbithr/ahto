@@ -129,7 +129,7 @@ func (cs *Columns) read(node *yaml.Node, field string) error {
 		name, typ := node.Content[j].Value, node.Content[j+1].Value
 		t, ok := columnTypes[typ]
 		if !ok {
-			return fmt.Errorf("%s.%s: unknown type %q (want varchar, int32, int64, float64, boolean or blob)", field, name, typ)
+			return fmt.Errorf("%s.%s: unknown type %q (want varchar, int32, int64, uint64, float64, boolean or blob)", field, name, typ)
 		}
 		*cs = append(*cs, Column{Name: name, Type: t})
 	}
@@ -189,10 +189,14 @@ func typeName(t functionv1.ColumnType) string {
 	return "untyped"
 }
 
-var columnTypes = map[string]guest.ColumnType{
-	"varchar": guest.Varchar, "int32": guest.Int32, "int64": guest.Int64,
-	"float64": guest.Float64, "boolean": guest.Boolean, "blob": guest.Blob,
-}
+// columnTypes are the column types by their manifest name, guest.ColumnType.String.
+var columnTypes = func() map[string]guest.ColumnType {
+	m := map[string]guest.ColumnType{}
+	for t := guest.Varchar; t <= guest.Uint64; t++ {
+		m[t.String()] = t
+	}
+	return m
+}()
 
 // Limits bound one batch of a run.
 type Limits struct {

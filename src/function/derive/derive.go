@@ -308,6 +308,8 @@ func schemaOf(cs function.Columns) *pq.Schema {
 			n = pq.Int(32)
 		case guest.Int64:
 			n = pq.Int(64)
+		case guest.Uint64:
+			n = pq.Uint(64)
 		case guest.Float64:
 			n = pq.Leaf(pq.DoubleType)
 		case guest.Boolean:
@@ -441,6 +443,8 @@ func mapRows(b *functionv1.Batch) []map[string]any {
 				v = new(int32(c.GetInts()[i]))
 			case c.GetType() == functionv1.ColumnType(guest.Int64):
 				v = new(c.GetInts()[i])
+			case c.GetType() == functionv1.ColumnType(guest.Uint64):
+				v = new(c.GetUints()[i])
 			case c.GetType() == functionv1.ColumnType(guest.Float64):
 				v = new(c.GetFloats()[i])
 			case c.GetType() == functionv1.ColumnType(guest.Boolean):
