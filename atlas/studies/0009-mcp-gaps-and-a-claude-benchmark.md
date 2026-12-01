@@ -376,13 +376,13 @@ Where ahto alone spent its turns, by kind:
 - The full 48-run table above is from before the fix. A full rerun goes with the next
   scheduled bench.
 
-### Open question: the write gate and real users
+### The write gate and real users
 
-`scripts/get.sh` registers ahto with `claude mcp add --transport http` and no header.
+Until 2026-12-01, `scripts/get.sh` registered ahto with `claude mcp add --transport http` and no header.
 `.mcp.json` sends `Ahto-Write: ${AHTO_WRITE_TOKEN:-}`, so only a user who exported the token
 gets it. Every other user on a loopback gateway without identity has `function_call`
 refused, the way the bench was. That steers the model away from the built-ins the MCP
-instructions recommend. Two ways out, not built:
+instructions recommend. Two ways out were weighed:
 
 - (a) `Gateway.allowWrite` treats a `function_call` of a read-only built-in as a read. The
   call would then record no run, or it would record runs without the token. That is a
@@ -390,6 +390,26 @@ instructions recommend. Two ways out, not built:
 - (b) The installer registers the header (`claude mcp add ... --header "Ahto-Write: ..."`
   with the persisted token), and the denial message names the fix. The gate stays as it is,
   but the token then sits in Claude's user config.
+
+Decided 2026-12-01: (b). The gate of ADR 0027 does not change. What was built:
+
+- `ahto write-token` prints the token from the same resolver the gateway uses (the config's
+  `protocol.write_token`, then `AHTO_WRITE_TOKEN`, then the file beside the lake, minted at
+  0600 on first use), so the token it prints is the one a later `ahto serve` requires.
+- `scripts/get.sh --claude` passes it to `claude mcp add --header "Ahto-Write: ..."`. The
+  token goes from one command to the other and is never printed; `--dry-run` shows
+  `$(ahto write-token)` in its place. An `ahto` entry that already exists is left alone, with
+  a note on how to register it again.
+- `mise run mcp:add` does the same, so the two ways to register share one path.
+- The refusal now names the fix: `ahto write-token` and the `claude mcp add --header` line.
+- `lakedir.ReadWriteToken` is the one reader of the token file, used by the CLI and the bench.
+- `docs/gateway.md` (MCP) explains the header for any client; `docs/commands.md` lists the
+  command.
+
+The token sits in Claude Code's user config (`~/.claude.json`), which only that user can read.
+It also appears in `claude mcp add`'s arguments for the moment that command runs. Both are
+on the user's own machine, and the token only guards the loopback gateway against web pages,
+so this is the trade (b) accepted.
 
 ## Not done
 

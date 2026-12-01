@@ -276,12 +276,10 @@ func persistedWriteToken() (string, bool) {
 	if lake == "" {
 		return mintToken(), true // no data dir: a fresh token each run
 	}
-	path := lakedir.WriteToken(lake)
-	if b, err := os.ReadFile(path); err == nil {
-		if t := strings.TrimSpace(string(b)); t != "" {
-			return t, false
-		}
+	if t := lakedir.ReadWriteToken(lake); t != "" {
+		return t, false
 	}
+	path := lakedir.WriteToken(lake)
 	t := mintToken()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {
@@ -716,6 +714,27 @@ func MCPToolsCommand() *ucli.Command {
 				return err
 			}
 			_, err = cmd.Root().Writer.Write(append(out, '\n'))
+			return err
+		},
+	}
+}
+
+// WriteTokenCommand prints the write token a loopback gateway without identity requires in
+// the Ahto-Write header, minting and keeping it the first time, so an installer or a person
+// can register an MCP client that may write (atlas/studies/0009). It prints nothing when
+// the gateway does not use one.
+func WriteTokenCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "write-token",
+		Usage:    "print the token a client sends in the Ahto-Write header to write to a loopback gateway",
+		Category: "Serve",
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[Settings](ctx)
+			t, _ := resolveWriteToken(cfg, false)
+			if t == "" {
+				return nil
+			}
+			_, err := cmd.Root().Writer.Write([]byte(t + "\n"))
 			return err
 		},
 	}

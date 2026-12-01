@@ -171,7 +171,7 @@ that is unknown or denied answers `Unimplemented`.
 ### MCP
 
 ```sh
-mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder
+mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder, with its write token
 mise run mcp:tools    # print the tool table as JSON, serve nothing
 ```
 
@@ -237,7 +237,16 @@ There is one MCP server with one tool table, reachable three ways:
 | stdio | `ahto serve --stdio` | clients that start the server themselves |
 
 The two HTTP transports pass the same local-only check as every other surface, and either
-can be turned off or moved under `protocol.surfaces`. A session that stays open (stdio or
+can be turned off or moved under `protocol.surfaces`.
+
+On 127.0.0.1 with no sign-in, a tool that writes (`function_call`, `task_add_task` and the
+like) also needs the gateway's write token in the `Ahto-Write` header, so a web page in your
+browser cannot write to ahto behind your back. Reads need nothing. `ahto write-token` prints
+the token: the gateway mints it on first use and keeps it beside the lake. Register a
+client with it, for example
+`claude mcp add --transport http --header "Ahto-Write: $(ahto write-token)" ahto http://127.0.0.1:8080/mcp`;
+`mise run mcp:add` and `scripts/get.sh --claude` do this for Claude Code. A write without the
+token is refused with a message that says the same. A session that stays open (stdio or
 SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
 and its tools appear.
 

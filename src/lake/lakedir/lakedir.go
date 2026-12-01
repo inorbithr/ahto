@@ -6,7 +6,9 @@ package lakedir
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
 )
@@ -30,6 +32,15 @@ func Default() string { return datadir.Join("lake") }
 // without identity requires in the Ahto-Write header (atlas/studies/0036): the gateway
 // mints it, and a client on the same machine, such as the bench, reads it.
 func WriteToken(lake string) string { return filepath.Join(filepath.Dir(lake), "write-token") }
+
+// ReadWriteToken is the write token kept beside lake, or "" when there is none yet.
+func ReadWriteToken(lake string) string {
+	b, err := os.ReadFile(WriteToken(lake))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
 
 // ManifestName is the file name of the manifest with sequence number seq.
 func ManifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }
