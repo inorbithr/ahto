@@ -216,7 +216,31 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = true }, "p2p.nat.relay_service"},
 		{func(s *Settings) { s.Listen = []string{"0.0.0.0:4100"} }, "p2p.listen[0]"},
 		{func(s *Settings) { s.Networks[0].ID = "Acme Corp" }, "p2p.networks[0].id"},
-		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks"},
+		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks[1].id"},
+		// Several networks (RFC 0034): each listens on its own addresses, announces its own,
+		// and at most one runs the authority member.
+		{func(s *Settings) { s.Networks = append(s.Networks, Network{ID: "beta"}) }, "p2p.networks[0].listen"},
+		{func(s *Settings) {
+			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
+			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4101"}})
+		}, "p2p.networks[1].listen[0]"},
+		{func(s *Settings) {
+			s.Announce = []string{"/ip4/192.0.2.1/tcp/4100"}
+			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
+			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4102"}})
+		}, "p2p.announce"},
+		{func(s *Settings) { s.Networks[0].Listen = []string{"0.0.0.0:4101"} }, "p2p.networks[0].listen[0]"},
+		{func(s *Settings) { s.Networks[0].Announce = []string{"192.0.2.1"} }, "p2p.networks[0].announce[0]"},
+		{func(s *Settings) {
+			s.Networks[0].Listen = []string{"/ip4/0.0.0.0/tcp/4101"}
+			s.Networks[0].Authority.Member = true
+			s.Networks = append(s.Networks, Network{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4102"}})
+			s.Networks[1].Authority.Member = true
+		}, "p2p.networks[1].authority.member"},
+		{func(s *Settings) { s.Networks[0].Share = []Share{{Repo: "", Access: "read"}} }, "p2p.networks[0].share[0].repo"},
+		{func(s *Settings) { s.Networks[0].Share = []Share{{Repo: "https://github.com/acme/*", Access: "read"}} }, "p2p.networks[0].share[0].repo"},
+		{func(s *Settings) { s.Networks[0].Share = []Share{{Repo: "github.com/acme/[", Access: "read"}} }, "p2p.networks[0].share[0].repo"},
+		{func(s *Settings) { s.Networks[0].Share = []Share{{Repo: "github.com/acme/*", Access: "write"}} }, "p2p.networks[0].share[0].access"},
 		{func(s *Settings) { s.Networks = nil }, "p2p.networks"},
 		{func(s *Settings) { s.Networks[0].Admission = "open" }, "p2p.networks[0].admission"},
 		{func(s *Settings) { s.Networks[0].Admission = AdmitMembers }, "p2p.networks[0].ca"},
@@ -257,6 +281,33 @@ func TestSettings(t *testing.T) {
 	s.Networks[0].Admission = AdmitList
 	if err := s.Validate(); err != nil {
 		t.Errorf("a CA network on the list: %v", err)
+	}
+	// Two networks with their own listen and announce addresses and shares validate, and
+	// each node takes its network's addresses, not the global ones.
+	s = Settings{Announce: nil, Networks: []Network{
+		{ID: "acme", Listen: []string{"/ip4/0.0.0.0/udp/4101/quic-v1", "/ip4/0.0.0.0/tcp/4101"},
+			Announce: []string{"/ip4/192.0.2.1/tcp/4101"},
+			Share:    []Share{{Repo: "github.com/acme/*", Access: "read"}}},
+		{ID: "beta", Listen: []string{"/ip4/0.0.0.0/tcp/4102"}, Share: []Share{{Repo: "github.com/beta/tools", Access: "run"}}},
+	}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Errorf("two networks: %v", err)
+	}
+	if got := s.ListenFor(s.Networks[1]); len(got) != 1 || got[0] != "/ip4/0.0.0.0/tcp/4102" {
+		t.Errorf("beta listens on %v", got)
+	}
+	if got := s.AnnounceFor(s.Networks[1]); len(got) != 0 {
+		t.Errorf("beta announces %v", got)
+	}
+	// Port 0 picks a free port per network, so two networks may both ask for it.
+	s = Settings{Networks: []Network{
+		{ID: "acme", Listen: []string{"/ip4/127.0.0.1/tcp/0"}},
+		{ID: "beta", Listen: []string{"/ip4/127.0.0.1/tcp/0"}},
+	}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Errorf("two networks on port 0: %v", err)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/inorbithr/ahto/src/internal/datadir"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // Node modes.
@@ -47,10 +48,11 @@ type Settings struct {
 	// Dir holds the node keys, the membership logs and the psk files. Default $XDG_DATA_HOME/ahto/p2p, else
 	// $HOME/.local/share/ahto/p2p.
 	Dir string `yaml:"dir"`
-	// Listen are the multiaddresses a server listens on. Default QUIC and TCP on
-	// 0.0.0.0 port 4100.
+	// Listen are the multiaddresses a server listens on, for a network that sets none of its
+	// own. Default QUIC and TCP on 0.0.0.0 port 4100.
 	Listen []string `yaml:"listen"`
-	// Announce are addresses to advertise in place of the ones the node finds itself.
+	// Announce are addresses to advertise in place of the ones the node finds itself, for a
+	// network that sets none of its own. Only with one network: the addresses would link them.
 	Announce []string `yaml:"announce"`
 	// NAT says how the node gets through NAT.
 	NAT NAT `yaml:"nat"`
@@ -59,7 +61,8 @@ type Settings struct {
 	DHT *bool `yaml:"dht"`
 	// Limits bound the connections the node keeps.
 	Limits Limits `yaml:"limits"`
-	// Networks are the closed networks the node is in. The first build takes one.
+	// Networks are the closed networks the node is in (RFC 0034: an organization is one). Each
+	// runs its own host with its own key, so two organizations see unrelated peer IDs.
 	Networks []Network `yaml:"networks"`
 }
 
@@ -110,6 +113,14 @@ type Network struct {
 	// Audit is where this node copies its audit events for a SIEM shipper, and how long
 	// their files are kept (RFC 0014).
 	Audit Audit `yaml:"audit"`
+	// Listen are this network's own listen addresses; p2p.listen when empty. Each network
+	// sets its own when there is more than one, and no address is in two.
+	Listen []string `yaml:"listen"`
+	// Announce are this network's own announced addresses; p2p.announce when empty.
+	Announce []string `yaml:"announce"`
+	// Share is what this node gives the network: repository globs with read or run access
+	// (RFC 0034). Empty, the default, shares nothing. Reloaded on SIGHUP.
+	Share []Share `yaml:"share"`
 }
 
 // Audit is a node's copy of its network's audit events, and their retention (RFC 0014).
@@ -191,6 +202,22 @@ func (s *Settings) SetDefaults() {
 			n.KeyFile = n.ID + ".key"
 		}
 	}
+}
+
+// ListenFor is what network n listens on: its own listen, else p2p.listen.
+func (s Settings) ListenFor(n Network) []string {
+	if len(n.Listen) > 0 {
+		return n.Listen
+	}
+	return s.Listen
+}
+
+// AnnounceFor is what network n announces: its own announce, else p2p.announce.
+func (s Settings) AnnounceFor(n Network) []string {
+	if len(n.Announce) > 0 {
+		return n.Announce
+	}
+	return s.Announce
 }
 
 // DefaultDir is where node keys are kept when p2p.dir is not set.
@@ -313,15 +340,61 @@ func (s Settings) Validate() error {
 	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
 		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
 	}
-	if len(s.Networks) > 1 {
-		bad("networks", "one network for now (atlas/rfc/0008); %d given", len(s.Networks))
+	if len(s.Networks) > 1 && len(s.Announce) > 0 {
+		bad("announce", "with more than one network, each network sets its own announce")
 	}
 	if s.Enabled && len(s.Networks) == 0 {
 		bad("networks", "p2p is enabled with no network")
 	}
 	seen := map[string]bool{}
+	addrs := map[string]string{}
+	members := 0
 	for i, n := range s.Networks {
 		f := fmt.Sprintf("networks[%d]", i)
+		nquic := quic
+		if len(n.Listen) > 0 {
+			nquic = false
+		}
+		for j, a := range n.Listen {
+			m, err := ma.NewMultiaddr(a)
+			if err != nil {
+				bad(fmt.Sprintf("%s.listen[%d]", f, j), "%v", err)
+				continue
+			}
+			nquic = nquic || isQUIC(m)
+			// Port 0 picks a free port each time, so it never collides.
+			if p, _ := m.ValueForProtocol(ma.P_TCP); p == "0" {
+				continue
+			}
+			if p, _ := m.ValueForProtocol(ma.P_UDP); p == "0" {
+				continue
+			}
+			if other, ok := addrs[m.String()]; ok {
+				bad(fmt.Sprintf("%s.listen[%d]", f, j), "%s is also %s's", a, other)
+			}
+			addrs[m.String()] = f
+		}
+		if len(s.Networks) > 1 && s.Mode == ModeServer && len(n.Listen) == 0 {
+			bad(f+".listen", "with more than one network, each network sets its own listen")
+		}
+		for j, a := range n.Announce {
+			if _, err := ma.NewMultiaddr(a); err != nil {
+				bad(fmt.Sprintf("%s.announce[%d]", f, j), "%v", err)
+			}
+		}
+		if n.Authority.Member {
+			if members++; members == 2 {
+				bad(f+".authority.member", "only one network may set it; the identity service follows one authority")
+			}
+		}
+		for j, sh := range n.Share {
+			if !repoglob.Valid(sh.Repo) {
+				bad(fmt.Sprintf("%s.share[%d].repo", f, j), "%q is not a repository glob such as github.com/acme/*", sh.Repo)
+			}
+			if parseAccess(sh.Access) == AccessNone {
+				bad(fmt.Sprintf("%s.share[%d].access", f, j), "%q is not read or run", sh.Access)
+			}
+		}
 		if !validID(n.ID) {
 			bad(f+".id", "%q: use lower-case letters, digits and dashes", n.ID)
 		} else if seen[n.ID] {
@@ -352,7 +425,7 @@ func (s Settings) Validate() error {
 				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "psk_file works over TCP only; give a tcp address")
 			}
 		}
-		if n.PSKFile != "" && quic {
+		if n.PSKFile != "" && nquic {
 			bad(f+".psk_file", "a psk works over TCP only; remove the quic listen addresses")
 		}
 		ids := map[peer.ID]bool{}

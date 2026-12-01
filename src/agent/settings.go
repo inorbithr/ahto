@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -492,7 +492,7 @@ func (d *Dispatch) validate() []error {
 		}
 	}
 	for i, g := range d.Repos {
-		if _, err := path.Match(g, ""); err != nil || g == "" || strings.Contains(g, "://") {
+		if !repoglob.Valid(g) {
 			errs = append(errs, fmt.Errorf("agents.dispatch.repos[%d]: %q is not a host/path glob", i, g))
 		}
 	}

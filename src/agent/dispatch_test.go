@@ -29,6 +29,7 @@ import (
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/inproc"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -240,11 +241,11 @@ func TestRepoAllowed(t *testing.T) {
 		"example.com/other/app":      false,
 		"example.org/one/app2":       false,
 	} {
-		if got := repoAllowed(globs, key); got != want {
+		if got := repoglob.Any(globs, key); got != want {
 			t.Errorf("%s: %v, want %v", key, got, want)
 		}
 	}
-	if repoAllowed(nil, "example.com/acme/app") {
+	if repoglob.Any(nil, "example.com/acme/app") {
 		t.Error("an empty list allows a repo")
 	}
 }

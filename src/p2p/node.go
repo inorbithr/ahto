@@ -161,14 +161,14 @@ func New(s Settings, n Network) (*Node, error) {
 	if s.Mode == ModeClient {
 		opts = append(opts, libp2p.NoListenAddrs)
 	} else {
-		opts = append(opts, libp2p.ListenAddrStrings(s.Listen...))
+		opts = append(opts, libp2p.ListenAddrStrings(s.ListenFor(n)...))
 	}
-	if len(s.Announce) > 0 {
+	if announce := s.AnnounceFor(n); len(announce) > 0 {
 		var ann []ma.Multiaddr
-		for _, a := range s.Announce {
+		for _, a := range announce {
 			m, err := ma.NewMultiaddr(a)
 			if err != nil {
-				return nil, fmt.Errorf("p2p.announce: %w", err)
+				return nil, fmt.Errorf("p2p.networks %s announce: %w", n.ID, err)
 			}
 			ann = append(ann, m)
 		}

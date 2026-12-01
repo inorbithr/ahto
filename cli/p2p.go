@@ -24,28 +24,50 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 	if !cfg.P2P.Enabled {
 		return nil, func() {}, nil
 	}
-	n, err := cfg.P2P.Network("")
-	if err != nil {
+	if len(cfg.P2P.Networks) == 0 {
+		_, err := cfg.P2P.Network("")
 		return nil, nil, err
 	}
-	nd, err := p2p.New(cfg.P2P, n)
-	if err != nil {
-		return nil, nil, err
+	// One node per network (RFC 0034): its own host, key and listen addresses, so the
+	// organizations cannot link this node. At most one network runs the authority member.
+	nodes := make([]*p2p.Node, 0, len(cfg.P2P.Networks))
+	closeAll := func() {
+		if m != nil {
+			m.close()
+		}
+		for _, nd := range nodes {
+			_ = nd.Close()
+		}
 	}
-	if m, err = authorityMember(cfg.P2P, n, nd); err != nil {
-		_ = nd.Close()
-		return nil, nil, err
+	for _, n := range cfg.P2P.Networks {
+		nd, err := p2p.New(cfg.P2P, n)
+		if err != nil {
+			closeAll()
+			return nil, nil, err
+		}
+		nodes = append(nodes, nd)
+		nm, err := authorityMember(cfg.P2P, n, nd)
+		if err != nil {
+			closeAll()
+			return nil, nil, err
+		}
+		if nm != nil {
+			m = nm
+		}
+		st := nd.Self()
+		log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
+			Interface("listen", st.Listen).Bool("dht", *cfg.P2P.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
 	}
-	st := nd.Self()
-	log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
-		Interface("listen", st.Listen).Bool("dht", *cfg.P2P.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
 
 	ctx, cancel := context.WithCancel(ctx)
-	go func() {
-		if err := nd.Start(ctx); err != nil && ctx.Err() == nil {
-			log.Warn().Err(err).Str("network", n.ID).Msg("p2p: started without a bootstrap peer")
-		}
-	}()
+	for i, nd := range nodes {
+		id := cfg.P2P.Networks[i].ID
+		go func() {
+			if err := nd.Start(ctx); err != nil && ctx.Err() == nil {
+				log.Warn().Err(err).Str("network", id).Msg("p2p: started without a bootstrap peer")
+			}
+		}()
+	}
 
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
@@ -57,7 +79,7 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 			case <-ctx.Done():
 				return
 			case <-hup:
-				reloadPeers(ctx, nd, n.ID)
+				reloadPeers(ctx, nodes, cfg.P2P.Networks)
 			}
 		}
 	}()
@@ -65,16 +87,14 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 		signal.Stop(hup)
 		cancel()
 		<-done
-		if m != nil {
-			m.close()
-		}
-		_ = nd.Close()
+		closeAll()
 	}, nil
 }
 
-// reloadPeers reads the config again and gives the node its new peer list. A config
-// that does not load leaves the old list in place.
-func reloadPeers(ctx context.Context, nd *p2p.Node, id string) {
+// reloadPeers reads the config again and gives each node its network's new peer list. A
+// config that does not load leaves the old lists in place; a network no longer in it keeps
+// its old list until the next restart.
+func reloadPeers(ctx context.Context, nodes []*p2p.Node, running []p2p.Network) {
 	reload, ok := config.FromContext[Reload[Settings]](ctx)
 	if !ok || reload == nil {
 		log.Warn().Msg("p2p: SIGHUP, but this command cannot reload its config")
@@ -82,20 +102,23 @@ func reloadPeers(ctx context.Context, nd *p2p.Node, id string) {
 	}
 	cfg, err := reload(ctx)
 	if err != nil {
-		log.Error().Err(err).Msg("p2p: SIGHUP: the config does not load; the peer list is unchanged")
+		log.Error().Err(err).Msg("p2p: SIGHUP: the config does not load; the peer lists are unchanged")
 		return
 	}
-	n, err := cfg.P2P.Network(id)
-	if err != nil {
-		log.Error().Err(err).Msg("p2p: SIGHUP: the peer list is unchanged")
-		return
-	}
-	cut := nd.SetPeers(n)
-	log.Info().Str("network", id).Int("peer_list", len(n.Peers)).Int("disconnected", len(cut)).Msg("p2p: peer list reloaded")
-	if added, err := nd.ReloadLog(); err != nil {
-		log.Error().Err(err).Str("network", id).Int("added", added).Msg("p2p: SIGHUP: the membership log file does not load")
-	} else if added > 0 {
-		log.Info().Str("network", id).Int("added", added).Msg("p2p: membership log reloaded")
+	for i, nd := range nodes {
+		id := running[i].ID
+		n, err := cfg.P2P.Network(id)
+		if err != nil {
+			log.Error().Err(err).Str("network", id).Msg("p2p: SIGHUP: the peer list is unchanged")
+			continue
+		}
+		cut := nd.SetPeers(n)
+		log.Info().Str("network", id).Int("peer_list", len(n.Peers)).Int("disconnected", len(cut)).Msg("p2p: peer list reloaded")
+		if added, err := nd.ReloadLog(); err != nil {
+			log.Error().Err(err).Str("network", id).Int("added", added).Msg("p2p: SIGHUP: the membership log file does not load")
+		} else if added > 0 {
+			log.Info().Str("network", id).Int("added", added).Msg("p2p: membership log reloaded")
+		}
 	}
 }
 

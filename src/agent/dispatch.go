@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +25,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -149,17 +149,6 @@ func egressName(h string) error {
 		return fmt.Errorf("egress host %q is not a host name", h)
 	}
 	return nil
-}
-
-// repoAllowed says whether a repository, by its git.Normalized IdentityKey, matches one
-// of the globs of agents.dispatch.repos.
-func repoAllowed(globs []string, key string) bool {
-	for _, g := range globs {
-		if ok, err := path.Match(g, key); err == nil && ok {
-			return true
-		}
-	}
-	return false
 }
 
 // dispatchTo runs req on the peer it names: it makes the run's row here assigned to that
@@ -365,7 +354,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	n, _ := git.NormalizeURL(run.GetRepoUrl())
-	if !repoAllowed(d.Repos, n.IdentityKey) {
+	if !repoglob.Any(d.Repos, n.IdentityKey) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is not in agents.dispatch.repos", n.IdentityKey)
 	}
 	for _, h := range run.GetEgressHosts() {
