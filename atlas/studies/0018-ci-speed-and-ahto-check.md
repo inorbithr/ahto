@@ -81,3 +81,34 @@ Open questions:
 Next steps:
 - Write an RFC with the ahto agent.
 - Measure one PR with the cheap fixes.
+
+## src/function took 160 s of the test job (fixed 2026-12-01)
+
+- **Asked** (owner, 2026-12-01): why CI's test job reports
+  `ok github.com/inorbithr/ahto/src/function 159.907s`.
+- **Found** (2026-12-01, Apple M4 Pro, go1.27.4, wazero v1.12.0):
+  - `go test -race ./src/function/` took 127 s wall, 101 s in the package. Without `-race`,
+    the six slow tests took 8.8 s together.
+  - A CPU profile of `TestRunsOutlastRestart` under `-race` put about 10.5 s in wazero's
+    `CompileModule`, 5.6 s of it in register allocation. Compiling the guest modules is the
+    cost, and `-race` makes it about ten times slower.
+  - Every test built its own `Runtime` or `Server` with no `CompileDir`, so every server used
+    wazero's in-memory compilation cache and compiled the same module again.
+    `functiontest.Module` already shares the built `.wasm` per package, but not the compiled
+    code. The tests also ran one after another.
+- **Decided:** two changes together, in the tests only.
+  1. One on-disk compilation cache for the package, made in `TestMain` and passed as
+     `Options.CompileDir` or `ServerOptions.CompileDir` (the field the CLI already uses), so a
+     module compiles once for the whole package. `TestCloseDuringCompile` keeps a cache of its
+     own, since it needs a compile in flight.
+  2. `t.Parallel()` on the six slow tests (`TestRun`, `TestPublicCall`,
+     `TestRunsOutlastRestart`, `TestTryLeavesNothing`, `TestFetch`, `TestScaffold`). Each
+     uses its own temporary directory and server.
+- **Built:** `src/function/function_test.go` (`compileDir`, `TestMain`),
+  `builtin_test.go` and `try_test.go`.
+- **Proof** (2026-12-01): `go test -race -count=1 ./src/function/` 29.7 s wall, 26.6 s in the
+  package, down from 127 s and 101 s; `-count=2 -shuffle=on` over `./src/function/...` passes;
+  `go vet` and `golangci-lint` report nothing.
+- **Not done:** `TestRun` is now the longest at about 24 s. It compiles modules of its own
+  that no other test shares. `src/function/derive` takes about 67 s under `-race` for the
+  same reason and could take the same cache.
