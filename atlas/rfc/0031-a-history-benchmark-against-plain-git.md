@@ -218,3 +218,15 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.
 - 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009. `bench run --repo` and `make` pick every family but lookup (`PickedFamilies`), since its questions are hand-picked.
 - 2026-12-01: `ahto bench run --repo` runs the bench on any repository: questions picked at run time, ahto served in process, an estimate and a confirmation before spending (ADR 0023).
+
+## Several repositories (2026-12-01)
+
+Asked: measure the reading of several lakes (RFC 0004, "Reading several lakes") against plain git. Study 0040 has the numbers and the reasons.
+
+Built, in two parts:
+
+- Speed, no agent. `scripts/speed.sh` gets a row `shared_authors`: how many authors wrote in both golang/go and golang/example. ahto answers it with one SQL over two lakes (a settings file with `locations:`). Git needs a log in each repository and a `comm` of the two lists. Same run rules and JSON as the other rows, so the site's table reads it as one more row. `LAKE2`, `SOURCE2` and `PIN2` set the second lake; `CRAWL=0` leaves the row out.
+- History bench. A new family `cross_repo` for questions that need two repositories. A task now has `with`, a list of further repositories at their pins (`RepoAt`); the old tasks have none and read as before. Two kinds: `shared_top` (of the people who wrote in every repository, who has the most commits in all of them together) and `shared_people` (how many people wrote in every repository). People are told apart by author email after each repository's own `.mailmap`. Truth is plain git run in each repository's mirror. The files arms get one clone per repository, linked into one folder; ahto arms use the lake. The tasks live in `cross.json`, written by `bench history make -cross` (kept apart like `lookup.json`, so a plain `make` does not drop them). `bench run --repo` is one repository and skips the family (`PickedFamilies`); run it with `bench history run -only cross_repo`.
+
+Not done: no paid run. A full run of the 4 embedded tasks is 60 runs (4 tasks, 3 arms, 5 seeds), about $2.30 and 640 agent seconds by `EstimateRuns`. That is the bench's own price table; ADR 0023 still holds, so ahto runs it only with the owner's go. Whether Claude Code's sandbox follows the linked clone folders is untested until then.
+- 2026-12-01: `cross_repo` family and the `shared_authors` speed row (Study 0040); 4 embedded tasks, no paid run yet.

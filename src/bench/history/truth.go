@@ -87,6 +87,8 @@ func TruthOf(ctx context.Context, lake string, t Task) (Truth, error) {
 		return m.hotSpot(ctx, t.Since, t.Until)
 	case Lookup:
 		return m.lookup(ctx, t)
+	case Cross:
+		return crossTruth(ctx, lake, t)
 	}
 	return Truth{}, fmt.Errorf("unknown family %q", t.Family)
 }
@@ -100,7 +102,11 @@ type person struct {
 // people reads the authors of a file's commits: mailmapped email to every name and email
 // it was written as, and raw email to mailmapped email.
 func (m mirror) people(ctx context.Context, path string) (map[string]*person, map[string]string, []string, error) {
-	out, err := m.git(ctx, "log", "--no-merges", "--format=%aE%x00%aN%x00%ae%x00%an", m.commit, "--", path)
+	args := []string{"log", "--no-merges", "--format=%aE%x00%aN%x00%ae%x00%an", m.commit}
+	if path != "" { // no path: the whole history
+		args = append(args, "--", path)
+	}
+	out, err := m.git(ctx, args...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -186,6 +192,52 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 		}
 	}
 	sort.Strings(tr.Accept)
+	return tr, nil
+}
+
+// crossTruth reads every repository of a cross_repo task with plain git, each at its own
+// pin and with its own .mailmap, and keeps the people who authored a non-merge commit in all
+// of them: the same mailmapped email in each.
+func crossTruth(ctx context.Context, lake string, t Task) (Truth, error) {
+	total := map[string]int{}      // shared email to commits in every repository
+	seen := map[string]int{}       // email to the repositories it authored in
+	names := map[string][]string{} // email to every name and email it wrote as
+	pins := t.Pins()
+	for _, p := range pins {
+		m := mirrorOf(lake, Task{RepoID: p.RepoID, Commit: p.Commit})
+		byKey, _, order, err := m.people(ctx, "")
+		if err != nil {
+			return Truth{}, fmt.Errorf("%s: %w", p.Repo, err)
+		}
+		for _, k := range order {
+			total[k]++
+		}
+		for k, per := range byKey {
+			seen[k]++
+			for v := range per.names {
+				names[k] = append(names[k], v)
+			}
+		}
+	}
+	shared := map[string]int{}
+	for k, n := range seen {
+		if n == len(pins) {
+			shared[k] = total[k]
+		}
+	}
+	if len(shared) == 0 {
+		return Truth{}, ErrNoTruth
+	}
+	if t.Kind == SharedPeople {
+		return Truth{Accept: []string{strconv.Itoa(len(shared))}, Count: len(shared)}, nil
+	}
+	top, n, next := winners(shared)
+	tr := Truth{Count: n, Next: next}
+	for _, k := range top {
+		tr.Accept = append(tr.Accept, names[k]...)
+	}
+	sort.Strings(tr.Accept)
+	tr.Accept = slices.Compact(tr.Accept)
 	return tr, nil
 }
 
