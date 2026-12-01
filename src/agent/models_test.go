@@ -60,6 +60,38 @@ func TestModelsLocalRefusal(t *testing.T) {
 	if rs, _ := st.List(ctx, runs.Filter{}); len(rs) != 0 {
 		t.Errorf("%d rows for refused runs", len(rs))
 	}
+	// No model named: the row records the default of the kind, never "".
+	for _, job := range []string{JobRun, JobAsk} {
+		_, _, _ = srv.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x"}, job)
+	}
+	var got []string
+	rs, _ := st.List(ctx, runs.Filter{})
+	for _, r := range rs {
+		got = append(got, r.Model)
+	}
+	slices.Sort(got)
+	if want := []string{ClaudeHaiku, ClaudeSonnet}; !slices.Equal(got, want) {
+		t.Errorf("row models %v, want %v", got, want)
+	}
+}
+
+// TestCodexPinned: codex ships a pinned default and list like claude, and a codex with
+// no model is refused by Validate.
+func TestCodexPinned(t *testing.T) {
+	s := peerSettings()
+	if s.Codex.Model != CodexDefault || !slices.Contains(s.Codex.Models, CodexDefault) {
+		t.Fatalf("codex defaults %q %v", s.Codex.Model, s.Codex.Models)
+	}
+	if m, ok := s.Codex.ResolveModel(JobRun, ""); !ok || m != CodexDefault {
+		t.Errorf("resolves %q %v", m, ok)
+	}
+	if _, ok := s.Codex.ResolveModel(JobRun, "gpt-0"); ok {
+		t.Error("unlisted model allowed")
+	}
+	s.Codex.Model, s.Codex.Models = "", nil
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "agents.codex.model") {
+		t.Errorf("no-model codex: %v", err)
+	}
 }
 
 // TestModelsResolveAndArgv: an empty model is the job kind's default and claude gets
@@ -104,5 +136,29 @@ func TestDispatchModelRefused(t *testing.T) {
 	defer box.mu.Unlock()
 	if len(box.execs) != 0 || box.in != nil {
 		t.Errorf("the sandbox was used: %+v", box.execs)
+	}
+}
+
+// TestDispatchRecordsPeerModel: a dispatch that names no model leaves the caller's row
+// with the model the peer resolved, not "": the peer says which it took.
+func TestDispatchRecordsPeerModel(t *testing.T) {
+	ctx := context.Background()
+	peer, peerSt := newPeer(t, peerSettings(), &fakeBox{})
+	caller, callerSt := newCaller(t, peer, 0)
+	for _, tc := range []struct{ asked, want string }{{"", ClaudeSonnet}, {ClaudeHaiku, ClaudeHaiku}} {
+		ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit,
+			Model: tc.asked}, JobRun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range ch {
+		}
+		r, err := callerSt.Get(ctx, id)
+		if err != nil || r.Model != tc.want {
+			t.Errorf("asked %q: caller row model %q (%v), want %q", tc.asked, r.Model, err, tc.want)
+		}
+	}
+	if rs, _ := peerSt.List(ctx, runs.Filter{}); len(rs) != 2 || rs[0].Model == "" || rs[1].Model == "" {
+		t.Errorf("peer rows %+v", rs)
 	}
 }

@@ -169,16 +169,18 @@ class DispatchRequest(_message.Message):
     def __init__(self, run: _Optional[_Union[RunRequest, _Mapping]] = ..., lease_until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., caller_run_id: _Optional[str] = ..., job: _Optional[str] = ...) -> None: ...
 
 class DispatchResponse(_message.Message):
-    __slots__ = ("accepted", "run_id", "peer", "event")
+    __slots__ = ("accepted", "run_id", "peer", "event", "model")
     ACCEPTED_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     PEER_FIELD_NUMBER: _ClassVar[int]
     EVENT_FIELD_NUMBER: _ClassVar[int]
+    MODEL_FIELD_NUMBER: _ClassVar[int]
     accepted: bool
     run_id: str
     peer: str
     event: Event
-    def __init__(self, accepted: _Optional[bool] = ..., run_id: _Optional[str] = ..., peer: _Optional[str] = ..., event: _Optional[_Union[Event, _Mapping]] = ...) -> None: ...
+    model: str
+    def __init__(self, accepted: _Optional[bool] = ..., run_id: _Optional[str] = ..., peer: _Optional[str] = ..., event: _Optional[_Union[Event, _Mapping]] = ..., model: _Optional[str] = ...) -> None: ...
 
 class ToolCall(_message.Message):
     __slots__ = ("id", "name", "input_json", "output", "is_error")

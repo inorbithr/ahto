@@ -211,6 +211,14 @@ const (
 	ClaudeOpus   = "claude-opus-5-5"
 )
 
+// The pinned codex models: the ids the codex CLI lists for its own sign-in (its model
+// catalog, read from codex-cli 0.167.0 on 2026-12-01). CodexDefault is the default of
+// both kinds of job; the CLI's own pick is never used.
+const (
+	CodexDefault = "gpt-6.1-sol"
+	CodexTerra   = "gpt-6.1-terra"
+)
+
 // The kinds of job a model is chosen for: an ask is a read-only question, a run edits
 // code, here or on a peer.
 const (
@@ -250,7 +258,7 @@ func (c Config) ResolveModel(job, requested string) (model string, ok bool) {
 // Defaults of the agents.
 var defaults = map[string]Config{
 	Claude:  {Enabled: true, Auth: AuthSubscription, Binary: "claude", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, AskModel: ClaudeHaiku, Models: []string{ClaudeHaiku, ClaudeSonnet, ClaudeOpus}},
-	Codex:   {Enabled: true, Auth: AuthSubscription, Binary: "codex", Sandbox: SandboxReadOnly},
+	Codex:   {Enabled: true, Auth: AuthSubscription, Binary: "codex", Sandbox: SandboxReadOnly, Model: CodexDefault, Models: []string{CodexDefault, CodexTerra}},
 	Grok:    {Auth: AuthAPIKey, Model: "grok-4", BaseURL: "https://api.x.ai/v1"},
 	Mistral: {Auth: AuthAPIKey, Model: "devstral-medium-latest", BaseURL: "https://api.mistral.ai/v1"},
 	Ollama:  {Auth: AuthNone, Model: "qwen2.5-coder:7b", BaseURL: "http://127.0.0.1:11434/v1"},
@@ -399,8 +407,8 @@ func (s *Settings) Validate() error {
 			if c.Binary == "" {
 				bad("%s.binary: empty", n)
 			}
-			if n == Claude && c.Model == "" {
-				bad("%s.model: claude is pinned to a model; set model and models", n)
+			if (n == Claude || n == Codex) && c.Model == "" {
+				bad("%s.model: %s is pinned to a model; set model and models", n, n)
 			}
 			errs = append(errs, checkModels(n, *c)...)
 			continue

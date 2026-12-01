@@ -958,7 +958,10 @@ type DispatchResponse struct {
 	// The peer's id.
 	Peer string `protobuf:"bytes,3,opt,name=peer,proto3" json:"peer,omitempty"`
 	// The thing the agent just did.
-	Event         *Event `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
+	Event *Event `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
+	// On the first message: the model the peer resolved for the run, the default of its
+	// kind when the request named none. The caller keeps it on its own row.
+	Model         string `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1019,6 +1022,13 @@ func (x *DispatchResponse) GetEvent() *Event {
 		return x.Event
 	}
 	return nil
+}
+
+func (x *DispatchResponse) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
 }
 
 // ToolCall is a call an agent made, or its result.
@@ -1936,12 +1946,13 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\vlease_until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"leaseUntil\x12\"\n" +
 	"\rcaller_run_id\x18\x03 \x01(\tR\vcallerRunId\x12\x10\n" +
-	"\x03job\x18\x04 \x01(\tR\x03job\"\x85\x01\n" +
+	"\x03job\x18\x04 \x01(\tR\x03job\"\x9b\x01\n" +
 	"\x10DispatchResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x12\n" +
 	"\x04peer\x18\x03 \x01(\tR\x04peer\x12*\n" +
-	"\x05event\x18\x04 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\"\x80\x01\n" +
+	"\x05event\x18\x04 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x14\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\"\x80\x01\n" +
 	"\bToolCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +

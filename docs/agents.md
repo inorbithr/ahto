@@ -40,8 +40,7 @@ the list. `claude` ships `claude-haiku-5-5`, `claude-sonnet-5-5` and `claude-opu
 Opus only on request, never a floating alias. A model outside the list is refused with
 `INVALID_ARGUMENT`; on a dispatched run the peer checks its own list and answers
 `PERMISSION_DENIED` naming the model. An empty model uses the default for the kind. The `claude`
-program always gets `--model`; a claude with no model is an error. `codex` keeps no pinned
-model (the CLI picks its own, and `-m` is passed only when set). Each run records its model,
+program always gets `--model`; a claude with no model is an error. `codex` is pinned too: `gpt-6.1-sol` by default, with `gpt-6.1-terra` allowed (the ids the codex CLI lists for its sign-in), and `-m` is always passed. A dispatched run records the model the peer resolved on the caller's row as well. Each run records its model,
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`

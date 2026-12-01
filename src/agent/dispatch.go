@@ -248,7 +248,10 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 		return nil, "", err
 	}
 	touch()
+	// The peer says which model it resolved: the row and the task carry it, not "".
+	model := cmp.Or(first.GetModel(), req.GetModel())
 	if rec != nil {
+		rec.model = model
 		rec.held = func() bool { return !broken.Load() && !quiet() }
 	}
 
@@ -302,7 +305,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 		}
 	}()
 	return rec.follow(ctx, Task{
-		Prompt: req.GetPrompt(), Model: req.GetModel(), Job: job, System: req.GetSystem(), MaxTurns: int(req.GetMaxTurns()),
+		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(), MaxTurns: int(req.GetMaxTurns()),
 	}, name, em.ch), rec.ID(), nil
 }
 
@@ -420,7 +423,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		defer sendMu.Unlock()
 		return stream.Send(m)
 	}
-	if err := send(&agentv1.DispatchResponse{Accepted: true, RunId: rec.ID(), Peer: s.peer()}); err != nil {
+	if err := send(&agentv1.DispatchResponse{Accepted: true, RunId: rec.ID(), Peer: s.peer(), Model: model}); err != nil {
 		rec.refused(err)
 		return err
 	}

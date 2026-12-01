@@ -204,6 +204,9 @@ type Change struct {
 	Error string
 	// Usage, when set, is kept when To is Finished or Failed.
 	Usage *Usage
+	// Model, when set, replaces the model the row records: a run sent to another peer
+	// learns the model that peer resolved.
+	Model string
 	// Reason is the event's text.
 	Reason string
 }
@@ -451,6 +454,9 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 		}
 	case Lost:
 		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))
+	}
+	if c.Model != "" {
+		set, args = set+`, model = ?`, append(args, c.Model)
 	}
 	q := `UPDATE runs SET state = ?, ` + set + `, last_seq = last_seq + 1 WHERE id = ? AND state = ? AND peer = ?`
 	args = append(args, id, r.State, r.Peer)

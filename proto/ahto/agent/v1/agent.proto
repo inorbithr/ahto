@@ -270,6 +270,9 @@ message DispatchResponse {
   string peer = 3;
   // The thing the agent just did.
   Event event = 4;
+  // On the first message: the model the peer resolved for the run, the default of its
+  // kind when the request named none. The caller keeps it on its own row.
+  string model = 5;
 }
 
 // ToolCall is a call an agent made, or its result.

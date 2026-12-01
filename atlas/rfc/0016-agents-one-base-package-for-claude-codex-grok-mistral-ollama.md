@@ -334,8 +334,11 @@ repeated entry, and a claude with no model. `ask_model` applies at once when sav
 **Checks.** One path: the service's `start`, shared by the CLI, REST, gRPC and MCP `agent_run`
 and `agent_ask`. A model outside the list is `InvalidArgument` before any row. An empty
 model resolves to the default for the kind. The `claude` program always gets `--model`; an
-empty resolved model is an error. Dispatch is in RFC 0030. Codex is the exception: it has no
-pinned model, the CLI picks its own, and `-m` is passed only when one is set.
+empty resolved model is an error. Dispatch is in RFC 0030. Codex is pinned the same way
+(2026-12-01): `gpt-6.1-sol` by default, `gpt-6.1-terra` allowed, the ids the codex CLI
+(0.167.0) lists in its own model catalog; a codex with no model fails validation. A
+dispatched run: the peer sends the model it resolved on the first Dispatch message
+(`DispatchResponse.model`), and the caller writes it to its row when the run starts.
 
 **Recorded.** The runs table has `model`, `input_tokens`, `output_tokens`, `cached_tokens`,
 `cost_usd` and `turns` (migration 00007), set when the run ends; the Run message has the same

@@ -88,6 +88,9 @@ type recorder struct {
 	// while it does, and a run it stopped holding is not ended here, so the table marks
 	// it lost once its lease runs out (runs.Store.ExpireEvery).
 	held func() bool
+	// model is set when the run's model is learned after begin (a dispatched run); the
+	// move to running records it.
+	model string
 }
 
 // begin makes the run's row and assigns it to peer. With no table it returns nil.
@@ -167,7 +170,7 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 	bg := context.WithoutCancel(ctx)
 	peer := r.peer
 	_, err := r.st.Transition(bg, r.id, runs.Change{
-		From: runs.Assigned, To: runs.Running, Peer: peer, Lease: r.cfg.Lease, Reason: started(agent, t),
+		From: runs.Assigned, To: runs.Running, Peer: peer, Lease: r.cfg.Lease, Model: r.model, Reason: started(agent, t),
 	})
 	r.log(err)
 	r.add(bg, RunEventPrompt, t.Prompt)

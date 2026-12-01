@@ -240,6 +240,10 @@ pub struct DispatchResponse {
     /// The thing the agent just did.
     #[prost(message, optional, tag="4")]
     pub event: ::core::option::Option<Event>,
+    /// On the first message: the model the peer resolved for the run, the default of its
+    /// kind when the request named none. The caller keeps it on its own row.
+    #[prost(string, tag="5")]
+    pub model: ::prost::alloc::string::String,
 }
 /// ToolCall is a call an agent made, or its result.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
