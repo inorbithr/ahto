@@ -57,7 +57,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`history: explain_symbol with args.name. The most changed files: hot_files, args.last=N for the last N `+
 	`commits, since and until for a window. The exported methods of a type: exported_api with args.container `+
 	`and args.path. Files and lines under a directory, at any depth: language_breakdown with args.path. The `+
-	`files that change with a path: co_changes. The commits that added or removed a text: introduced_by. Who `+
+	`files that change with a path: co_changes. The commits that added or removed a text: introduced_by. `+
+	`Commits by weekday and hour: commit_heatmap; one line per repository (commits, authors, first and last `+
+	`time, head): repo_summary. Who `+
 	`made the most commits under a path is source_list_authors with path; the commit that added a file is the `+
 	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. Who last changed `+
 	`most lines of a file is source_get_blame with authors_only. For agent runs, call run_summary for one line `+

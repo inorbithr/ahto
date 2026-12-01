@@ -12,6 +12,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The Repositories board: a query on the name, the orders, the pages, the state counts and
@@ -119,6 +120,71 @@ func TestListRepositoriesBoard(t *testing.T) {
 	} {
 		if _, err := f.srv.ListRepositories(ctx, bad); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("ListRepositories(%v): %v, want InvalidArgument", bad, err)
+		}
+	}
+}
+
+// repo_summary answers a row for each repository ListRepositories lists and no other: a
+// removed repository leaves both, and a call that names it is refused as NotFound. The
+// head's subject has its emails masked.
+func TestRepoSummary(t *testing.T) {
+	root := t.TempDir()
+	repo := func(name string) string {
+		dir := filepath.Join(root, name)
+		gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+		return dir
+	}
+	alpha := repo("alpha-svc")
+	gittest.Git(t, alpha, "commit", "-q", "--allow-empty", "-m", "one", "--author=Ann Lee <ann@example.com>", "--date=2025-01-15T10:00:00Z")
+	gittest.Git(t, alpha, "commit", "-q", "--allow-empty", "-m", "fix from bo@example.org\n\nbody", "--author=Bo <bo@example.org>", "--date=2025-03-01T08:00:00Z")
+	gittest.Git(t, alpha, "tag", "v1")
+	beta := repo("beta-web")
+	gittest.Commit(t, beta, "big.txt", "x\n", "big")
+	gittest.Git(t, beta, "tag", "v1")
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, alpha, false)
+	crawlInto(t, s, beta, true)
+	f := serveSettings(t, alpha, s)
+	ctx := t.Context()
+	summary := func(repository string) ([]map[string]string, error) {
+		t.Helper()
+		return callBuiltin(t, f.srv.Builtins(), repository, "repo_summary", nil)
+	}
+	listed, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(listed.GetRepositories()) != 2 {
+		t.Fatalf("ListRepositories: %v %v", listed, err)
+	}
+	alphaRow, betaRow := listed.GetRepositories()[0], listed.GetRepositories()[1]
+	head := strings.TrimSpace(gittest.Git(t, alpha, "rev-parse", "HEAD"))
+
+	rows, err := summary("")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("repo_summary: %v %v", rows, err)
+	}
+	want := map[string]string{"repo": alphaRow.GetName(), "commits": "2", "authors": "2", "first_time": "1736935200", "last_time": "1740816000",
+		"last_commit": head, "last_subject": "fix from " + query.HiddenEmail}
+	if !has(rows, want) || rows[1]["repo"] != betaRow.GetName() || rows[1]["commits"] != "1" {
+		t.Fatalf("repo_summary = %v, want first %v", rows, want)
+	}
+	if rows, err := summary(alphaRow.GetId()); err != nil || len(rows) != 1 || !has(rows, want) {
+		t.Fatalf("repo_summary of alpha: %v %v", rows, err)
+	}
+	if rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", map[string]string{"limit": "1"}); err != nil || len(rows) != 1 {
+		t.Fatalf("repo_summary limit 1: %v %v", rows, err)
+	}
+
+	if _, err := f.srv.RemoveRepository(ctx, &sourcev1.RemoveRepositoryRequest{Repo: betaRow.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := summary(""); err != nil || len(rows) != 1 || rows[0]["repo"] != alphaRow.GetName() {
+		t.Fatalf("repo_summary after removing beta: %v %v", rows, err)
+	}
+	for _, name := range []string{betaRow.GetId(), betaRow.GetName(), "nothing"} {
+		if _, err := summary(name); status.Code(err) != codes.NotFound {
+			t.Errorf("repo_summary of %s: %v, want NotFound", name, err)
 		}
 	}
 }

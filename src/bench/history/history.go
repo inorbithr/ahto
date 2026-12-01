@@ -12,14 +12,18 @@ import (
 )
 
 // Usage is the command's help.
-const Usage = `bench history: the History bench (atlas/rfc/0031)
+const Usage = `bench history: the History bench
 
-  bench history make   [-lake DIR] [-seed N] [-out FILE]     pick the tasks from the mirrors
-  bench history check  [-lake DIR] [-tasks FILE]             compute every task's truth; fail on any without one
-  bench history run    [flags]                               run the arms and append one JSON line per run
-  bench history report [-in FILE] [-tasks FILE] [-json]      pass@1, pass^k, tokens, time, dollars, paired CIs;
-                                                             -json writes the site's bench/latest.json (ahto.bench.history/v1)
-  bench history grade  [-lake DIR] -task ID -answer TEXT     grade one answer, for checking the checker
+  bench history make   [-lake DIR] [-seed N] [-out FILE]   pick the tasks from the mirrors
+  bench history check  [-lake DIR] [-tasks FILE]           compute every task's truth;
+                                                           fail on any without one
+  bench history run    [flags]                             run the arms, one JSON line per run
+  bench history report [-in FILE] [-tasks FILE] [-json]    pass@1, pass^k, tokens, time,
+                                                           dollars, paired CIs; -json writes
+                                                           the ahto.bench.history/v1 document
+  bench history grade  [-lake DIR] -task ID -answer TEXT   grade one answer
+
+ahto bench run --repo picks the tasks from any repository at run time and runs them.
 
 run flags:
   -lake DIR       the lake (default: ahto's)

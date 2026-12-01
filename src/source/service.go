@@ -256,7 +256,7 @@ func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) 
 		if err != nil {
 			return nil, err
 		}
-		files, total, err := r.FindFiles(ctx, commit, req.GetText(), limit)
+		files, total, err := r.FindFiles(ctx, commit, req.GetText(), req.GetExclude(), limit)
 		if err != nil {
 			return nil, err
 		}

@@ -124,6 +124,19 @@ The first smoke run used an allow-list of read-only git and text commands instea
 - **Rounding:** pass@1 and dollars to 4 places, seconds to 1, calls to 2, tokens to whole numbers.
 - **The question sentence** is `Task.Question`, the same sentence the agent's prompt asks, so the site shows exactly what was asked. With it, the regression prompt now asks its question first, with the line quoted, and gives the line verbatim after it; the other families' prompts are unchanged.
 
+### Any repository (`ahto bench run`)
+
+`ahto bench run --repo <url|path|name>` runs the bench on one repository someone picks, with no task file (ADR 0023).
+
+- **Repository:** a URL, a local repository, or a repository already in the lake by name or id. It is synced through the crawl and sync code. One already in the lake is synced in place, never copied.
+- **Pin:** the head of the default branch after the sync.
+- **Questions:** `--questions` per family (default 3) from `--families` (default all five), picked by `make`'s code with its fixed seed. A family takes what the history gives, so security_fix is empty when no message names a CVE, and the table says why.
+- **Arms:** `--arms`, default `files_git,ahto_only`; `files_git_ahto` may be added. `--seeds` defaults to 1.
+- **ahto:** with no `--mcp`, the command starts ahto's own gateway in process on 127.0.0.1, on a free port, over the lake it synced, and stops it at the end.
+- **Before spending:** it prints the runs to do and a rough estimate of dollars and time, priced from `--out` when it has runs and from the full run below otherwise. On a terminal it asks; without one it needs `--yes`. A missing agent key fails before anything runs, naming `AHTO_AGENTS_CLAUDE_API_KEY`.
+- **Output:** per family and overall, for each way: right answers, dollars per question and seconds per question. Then one line: `ahto alone vs files+git: X× cheaper, Y× faster`, or more expensive and slower when that is what was measured. `--out` keeps the runs as JSON lines and resumes; `--json` writes the `ahto.bench.history/v1` document.
+- **Code:** the same `make`, checker, run loop and report as `bench history`. `ahto bench history` passes through to the bench binary's commands.
+
 ## Alternatives considered
 
 - **Grade with a model:** this is cheaper to write, but it cannot be repeated and drifts with the grader. Git gives one answer.
@@ -194,6 +207,8 @@ What it says. On these questions an agent with plain git already answers almost 
 
 Index time for the ahto arms was not measured in this run. The repositories were already indexed.
 
+`ahto bench run` smoke run, 2026-12-01: ahto's own repository at 0c114fcabbc9, one ownership question, 1 seed, Sonnet, a fresh lake. Crawl and index took about 8 seconds. Both ways answered right. files+git: $0.031 and 10 s. ahto alone: $0.067 and 6 s, with one tool call. The closing line read "ahto alone vs files+git: 2.2× more expensive, 1.7× faster (right 1/1 vs 1/1)". One question says nothing about the difference; it checks the command end to end.
+
 ## Status log
 
 - 2026-11-30: opened with `iohr atlas new`.
@@ -202,3 +217,4 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-11-30: full run done, results above. Plain git ties git with ahto and beats ahto alone.
 - 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.
 - 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009.
+- 2026-12-01: `ahto bench run --repo` runs the bench on any repository: questions picked at run time, ahto served in process, an estimate and a confirmation before spending (ADR 0023).

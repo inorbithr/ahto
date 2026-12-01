@@ -18,6 +18,8 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
@@ -163,7 +165,7 @@ func arrowRows(t *testing.T, body []byte) []string {
 	return out
 }
 
-// FindFiles equals git ls-tree -r filtered by the text ignoring case, and GetActivity
+// FindFiles equals git ls-tree -r filtered by the text and the exclude ignoring case, and GetActivity
 // equals git log --first-parent bucketed, from the base tables and from the read models.
 // The Arrow surface streams the same rows as the JSON answers, with the cache headers of
 // /raw.
@@ -192,14 +194,18 @@ func TestFindActivityMatchGit(t *testing.T) {
 			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
 			for _, c := range commits {
 				files := strings.Split(gittest.Git(t, w, "-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(path)|%(objectmode)|%(objectname)", c), "\n")
-				for _, text := range []string{"", "src", "MAIN", ".md", "lib/x", "nothing"} {
+				for _, tx := range [][2]string{{"", ""}, {"src", ""}, {"MAIN", ""}, {".md", ""}, {"lib/x", ""}, {"nothing", ""},
+					{"", "_TEST.go"}, {"src", "lib/"}, {"", "nothing"}} {
+					text, exclude := tx[0], tx[1]
 					var want []string
 					for _, l := range files {
-						if p, _, _ := strings.Cut(l, "|"); strings.Contains(strings.ToLower(p), strings.ToLower(text)) {
+						p, _, _ := strings.Cut(l, "|")
+						p = strings.ToLower(p)
+						if strings.Contains(p, strings.ToLower(text)) && (exclude == "" || !strings.Contains(p, strings.ToLower(exclude))) {
 							want = append(want, l)
 						}
 					}
-					q := url.Values{"commit": {c}, "text": {text}}
+					q := url.Values{"commit": {c}, "text": {text}, "exclude": {exclude}}
 					var got sourcev1.FindFilesResponse
 					f.rest(t, "/v1/source/files/find", q, &got)
 					var rows, arrowWant []string
@@ -208,11 +214,11 @@ func TestFindActivityMatchGit(t *testing.T) {
 						arrowWant = append(arrowWant, m.GetPath()+"|"+m.GetKind()+"|"+m.GetMode()+"|"+m.GetOid())
 					}
 					if !slices.Equal(rows, want) || got.GetTotal() != int64(len(want)) {
-						t.Errorf("FindFiles %s %q: %d of %d\n%q\nwant\n%q", c[:7], text, len(rows), got.GetTotal(), rows, want)
+						t.Errorf("FindFiles %s %q but %q: %d of %d\n%q\nwant\n%q", c[:7], text, exclude, len(rows), got.GetTotal(), rows, want)
 					}
 					if len(want) > 2 {
 						var page sourcev1.FindFilesResponse
-						f.rest(t, "/v1/source/files/find", url.Values{"commit": {c}, "text": {text}, "limit": {"2"}}, &page)
+						f.rest(t, "/v1/source/files/find", url.Values{"commit": {c}, "text": {text}, "exclude": {exclude}, "limit": {"2"}}, &page)
 						if len(page.GetFiles()) != 2 || page.GetTotal() != int64(len(want)) || page.GetFiles()[1].GetPath() != got.GetFiles()[1].GetPath() {
 							t.Errorf("FindFiles %q limit 2: %v", text, &page)
 						}
@@ -400,5 +406,53 @@ func checkArrowEncodings(t *testing.T, f *fixtureServer, route string, want []st
 	}
 	if r, _ := f.get(t, route, "Accept-Encoding", "gzip", "If-None-Match", etags["zstd"]); r.StatusCode != http.StatusOK {
 		t.Errorf("GET %s: the zstd ETag answered a gzip request with %d", route, r.StatusCode)
+	}
+}
+
+// commit_heatmap counts each commit on its author's clock or in UTC: the zones at both ends
+// of the range (+14:00 and -12:00, whose minutes times 60 overflow a SMALLINT) move a
+// commit across a day, and a commit on the hour is in that hour, one a second before in
+// the one before.
+func TestCommitHeatmapZones(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer Arrow: needs -tags=duckdb_arrow")
+	}
+	w := gittest.Init(t)
+	for i, date := range []string{
+		"2026-01-01T00:00:00+14:00", // Thursday 00h there, Wednesday 10h UTC
+		"2026-01-03T23:59:59-12:00", // Saturday 23h there, Sunday 11h UTC
+		"2026-01-05T09:00:00+00:00", // Monday 09h
+		"2026-01-05T08:59:59+00:00", // Monday 08h
+		"2026-01-05T09:30:00+05:30", // Monday 09h there, Monday 04h UTC
+	} {
+		gittest.Git(t, w, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("c%d", i), "--date", date)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	f := serve(t, w)
+	cells := func(tz string) string {
+		t.Helper()
+		rows, err := runTool(t, f, "commit_heatmap", map[string]string{"tz": tz})
+		if err != nil {
+			t.Fatalf("tz %s: %v", tz, err)
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r["dow"]+"/"+r["hour"]+"="+r["commits"])
+		}
+		return strings.Join(out, " ")
+	}
+	if got, want := cells("author"), "1/8=1 1/9=2 4/0=1 6/23=1"; got != want {
+		t.Errorf("tz author: %s, want %s", got, want)
+	}
+	if got, want := cells("utc"), "0/11=1 1/4=1 1/8=1 1/9=1 3/10=1"; got != want {
+		t.Errorf("tz utc: %s, want %s", got, want)
+	}
+	// A window of author time leaves out what is before it, on any clock.
+	rows, err := runTool(t, f, "commit_heatmap", map[string]string{"since": "2026-01-05T00:00:00Z"})
+	if err != nil || len(rows) != 2 {
+		t.Errorf("since Monday: %v %v", rows, err)
+	}
+	if _, err := runTool(t, f, "commit_heatmap", map[string]string{"tz": "local"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("tz local: %v, want InvalidArgument", err)
 	}
 }

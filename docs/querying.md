@@ -63,8 +63,11 @@ output.
 ## Functions
 
 `ahto function list` shows the functions over the lake: built-ins such as `hot_files`,
-`lone_maintainer`, `largest_functions`, `todo_comments`, `top_imports`, `releases` and
-`security_fix_commits`, and the WebAssembly functions in the lake's `functions` folder.
+`lone_maintainer`, `largest_functions`, `todo_comments`, `top_imports`, `releases`,
+`commit_heatmap` (commits by weekday and hour, on the author's clock or UTC),
+`repo_summary` (one row per listed repository: commits, authors, first and last time,
+head and its subject) and `security_fix_commits`, and the WebAssembly functions in the
+lake's `functions` folder.
 `ahto function call <name> [key=value...]` runs one and prints its rows:
 
 ```sh

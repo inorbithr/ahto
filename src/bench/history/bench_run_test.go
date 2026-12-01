@@ -1,0 +1,201 @@
+package history
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/bench/history/historytest"
+)
+
+// Answers is a stub's reply to each task's prompt: the truth's first answer, or a wrong
+// one for the tasks in wrong.
+func answers(ctx context.Context, t *testing.T, lake string, ts []Task, wrong map[string]bool) func(string) string {
+	t.Helper()
+	truths, err := Truths(ctx, lake, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]string{}
+	for _, task := range ts {
+		a := truths[task.ID].Accept[0]
+		if wrong[task.ID] {
+			a = "nobody"
+		}
+		b, _ := json.Marshal(map[string]string{task.Field(): a})
+		by[task.Prompt()] = "ANSWER: " + string(b)
+	}
+	return func(prompt string) string { return by[prompt] }
+}
+
+// TestBenchOnARepository picks questions from a small repository at run time, as ahto
+// bench run does, runs both default arms with a stub agent, and checks the estimate, the
+// runs file, the table and the closing line.
+func TestBenchOnARepository(t *testing.T) {
+	ctx := context.Background()
+	r, pin := historytest.Sample(t)
+	lake := t.TempDir()
+	id := "0a0b0c0d-0000-7000-8000-000000000001"
+	r.Mirror(lake, id)
+
+	// Every family has a question; Lenient takes the two files ownership has, not three.
+	p := Pin{Repo: "local/sample", ID: id, Commit: pin, Share: 3, Security: 3, Lenient: true}
+	ts, err := MakeTasks(ctx, lake, p, DefaultSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	per := map[string]int{}
+	for _, task := range ts {
+		per[task.Family]++
+		if !strings.HasPrefix(task.ID, task.Family+"-sample-") {
+			t.Errorf("task id %s", task.ID)
+		}
+	}
+	want := map[string]int{Ownership: 2, BlastRadius: 2, Regression: 1, SecurityFix: 1, HotSpot: 1}
+	if fmt.Sprint(per) != fmt.Sprint(want) {
+		t.Fatalf("tasks per family: got %v, want %v", per, want)
+	}
+	truths, err := Truths(ctx, lake, ts)
+	if err != nil {
+		t.Fatalf("every task has a truth: %v", err)
+	}
+	for _, task := range ts {
+		switch task.Family {
+		case Regression:
+			if task.Text != historytest.Parse {
+				t.Errorf("regression line %q", task.Text)
+			}
+		case SecurityFix:
+			if task.Text != "CVE-2025-1234" || truths[task.ID].Count != 1 {
+				t.Errorf("security_fix %q, truth %+v", task.Text, truths[task.ID])
+			}
+		case HotSpot:
+			if truths[task.ID].Accept[0] != "core.go" {
+				t.Errorf("hot spot %+v", truths[task.ID])
+			}
+		}
+	}
+	// Not lenient, three ownership questions are too many for two files.
+	p.Lenient = false
+	if _, err := MakeTasks(ctx, lake, p, DefaultSeed); err == nil || !strings.Contains(err.Error(), "ownership: found 2 of 3") {
+		t.Errorf("strict pick: %v", err)
+	}
+	// No CVE in any message: security_fix is empty, and that is not an error.
+	r2, pin2 := historytest.New(t), ""
+	for i := range 5 {
+		r2.Write("a.go", strings.Repeat("x\n", i+1))
+		pin2 = r2.Commit("Ada|ada@example.com", "a", "a.go")
+	}
+	r2.Mirror(lake, "0a0b0c0d-0000-7000-8000-000000000002")
+	none, err := MakeTasks(ctx, lake, Pin{Repo: "two", ID: "0a0b0c0d-0000-7000-8000-000000000002", Commit: pin2, Share: 1, Security: 1, Lenient: true, Families: []string{SecurityFix}}, DefaultSeed)
+	if err != nil || len(none) != 0 {
+		t.Errorf("no CVE: %v %v", none, err)
+	}
+
+	out := filepath.Join(t.TempDir(), "runs.jsonl")
+	o := RunOptions{Lake: lake, Out: out, Arms: []string{FilesGit, AhtoOnly}, Seeds: 1, Parallel: 2, Model: "sonnet", Quiet: true,
+		MCPURL: historytest.MCP(t, profile...)}
+
+	est, err := EstimateRuns(o, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if est.Runs != 2*len(ts) || fmt.Sprintf("%.3f", est.USD) != fmt.Sprintf("%.3f", float64(len(ts))*(0.023+0.060)) {
+		t.Errorf("estimate before any run: %+v", est)
+	}
+
+	// files+git gets the regression wrong and costs more; ahto alone gets it all right.
+	wrongs := map[string]bool{}
+	for _, task := range ts {
+		if task.Family == Regression {
+			wrongs[task.ID] = true
+		}
+	}
+	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, wrongs), Cost: 0.04}
+	ahto := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.01}
+	o.NewAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
+		if servers == nil {
+			return plain, nil
+		}
+		return ahto, nil
+	}
+	var stderr bytes.Buffer
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr.String())
+	}
+	if len(plain.Tasks) != len(ts) || len(ahto.Tasks) != len(ts) {
+		t.Fatalf("runs: files+git %d, ahto alone %d, want %d each", len(plain.Tasks), len(ahto.Tasks), len(ts))
+	}
+	if d := plain.Tasks[0].Dir; !strings.Contains(d, "sample-"+pin[:12]) {
+		t.Errorf("files+git ran in %s, not a clone at the pin", d)
+	}
+
+	// Run again: nothing is left to do, and the estimate says so.
+	if est, _ = EstimateRuns(o, ts); est.Runs != 0 {
+		t.Errorf("estimate after the run: %+v", est)
+	}
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); err != nil || len(plain.Tasks) != len(ts) {
+		t.Errorf("a second run ran again: %v", err)
+	}
+	// With a third seed asked, the estimate prices it from the runs on file.
+	o.Seeds = 2
+	if est, _ = EstimateRuns(o, ts); est.Runs != 2*len(ts) || fmt.Sprintf("%.2f", est.USD) != fmt.Sprintf("%.2f", float64(len(ts))*0.05) || !strings.Contains(est.From, out) {
+		t.Errorf("estimate from the runs on file: %+v", est)
+	}
+
+	recs, err := ReadRecords(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs = Select(recs, ts, []string{FilesGit, AhtoOnly}, 1)
+	var table bytes.Buffer
+	Compare(&table, recs, Families, nil)
+	got := table.String()
+	for _, w := range []string{
+		"family", "ownership", "regression", "all",
+		"files+git", "ahto alone", "0/1", "7/7", "6/7",
+		"ahto alone vs files+git: 4.0× cheaper",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the table has no %q:\n%s", w, got)
+		}
+	}
+
+	// A family with no question says why.
+	table.Reset()
+	Compare(&table, Select(recs, ts[:1], []string{FilesGit, AhtoOnly}, 1), []string{Ownership, SecurityFix}, map[string]string{SecurityFix: "no commit message names a CVE"})
+	if !strings.Contains(table.String(), "security_fix  none: no commit message names a CVE") {
+		t.Errorf("a family with none:\n%s", table.String())
+	}
+
+	doc := filepath.Join(t.TempDir(), "bench.json")
+	if err := WriteDocument(doc, recs, ts); err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Schema string `json:"schema"`
+	}
+	b, _ := os.ReadFile(doc)
+	if err := json.Unmarshal(b, &d); err != nil || d.Schema != docSchema {
+		t.Errorf("the document: %v %s", err, b)
+	}
+}
+
+func TestRatio(t *testing.T) {
+	for _, c := range []struct {
+		a, b float64
+		want string
+	}{
+		{1, 2, "2.0× cheaper"}, {3, 1.5, "2.0× more expensive"}, {1, 1, "the same cost"}, {0, 1, "no cost to compare"},
+	} {
+		if got := ratio(c.a, c.b, "cheaper", "more expensive", "the same cost"); got != c.want {
+			t.Errorf("ratio(%v, %v) = %q, want %q", c.a, c.b, got, c.want)
+		}
+	}
+}

@@ -143,7 +143,7 @@ func agentQuery(build agentTool) lakeQuery {
 // files adds the files of the tree at c as f, and h, the changes of the first-parent
 // history from c, when history.
 func files(ctx context.Context, r *query.Repo, c git.OID, p *parts, history bool, historyPath string) error {
-	f, err := r.FindQuery(ctx, c, "")
+	f, err := r.FindQuery(ctx, c, "", "")
 	if err != nil {
 		return err
 	}

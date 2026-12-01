@@ -8,11 +8,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -83,20 +87,11 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	// statsOf reads the stats of rows[i], several at once; a repository whose stats cannot
 	// be read is listed without them.
 	statsOf := func(idx []int) {
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, statsWorkers)
-		for _, i := range idx {
-			if rows[i].stats != nil {
-				continue
-			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func() {
-				defer func() { <-sem; wg.Done() }()
+		statsEach(idx, func(i int) {
+			if rows[i].stats == nil {
 				rows[i].stats = s.repoStats(ctx, st, rows[i].RepoID)
-			}()
-		}
-		wg.Wait()
+			}
+		})
 	}
 	if order != "" && order != "name" {
 		statsOf(everyRow(len(rows)))
@@ -154,6 +149,22 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	return out, nil
 }
 
+// statsEach runs read for each of idx, statsWorkers at a time, and returns once all are
+// done.
+func statsEach(idx []int, read func(i int)) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, statsWorkers)
+	for _, i := range idx {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			read(i)
+		}()
+	}
+	wg.Wait()
+}
+
 // lastError is the error of the repository's last sync job that ended, when it failed.
 func (s *Server) lastError(repo string) string {
 	for _, j := range s.sync.Jobs(repo) { // newest first
@@ -180,6 +191,8 @@ type repoStats struct {
 	bytes      int64
 	lastTS     int64
 	lastAuthor string
+	// lastSubject is the first line of the head's message, emails not yet hidden.
+	lastSubject string
 	// firstTS is the author time of the earliest change, 0 when unknown; names is every
 	// author's name, one each, and nameless how many authors have none, for LakeTotals.
 	firstTS  int64
@@ -276,6 +289,7 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 			out.lastTS = *last[0].AuthorTS
 		}
 		out.lastAuthor = deref(last[0].Author)
+		out.lastSubject = deref(last[0].Subject)
 	}
 	return out, nil
 }
@@ -354,4 +368,83 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// repoSummarySchema is the schema of repo_summary's rows.
+var repoSummarySchema = arrow.NewSchema([]arrow.Field{
+	{Name: "repo", Type: arrow.BinaryTypes.String},
+	{Name: "commits", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+	{Name: "authors", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+	{Name: "first_time", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+	{Name: "last_time", Type: arrow.PrimitiveTypes.Int64, Nullable: true},
+	{Name: "last_commit", Type: arrow.BinaryTypes.String, Nullable: true},
+	{Name: "last_subject", Type: arrow.BinaryTypes.String, Nullable: true},
+}, nil)
+
+// repoSummary is the repo_summary built-in: one row per repository ListRepositories
+// lists, from the stats it reads (repoStats), so it sees exactly what the listing sees.
+// A call that names a repository answers that one only, and is refused as the other
+// built-ins are when it is removed or has no snapshot.
+func (s *Server) repoSummary() function.Builtin {
+	return function.Builtin{
+		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, NoRepository: true,
+		Description: "One row per repository the gateway lists, or the one named: commits and authors along the head's first-parent history, " +
+			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
+		Tags:   []string{"repositories", "commits", "authors", "overview"},
+		Params: []function.Param{limitParam(100)},
+		Columns: []function.Col{{Name: "repo", Type: function.Text}, {Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
+			{Name: "first_time", Type: function.Int}, {Name: "last_time", Type: function.Int},
+			{Name: "last_commit", Type: function.Text}, {Name: "last_subject", Type: function.Text}},
+		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
+			if call.Commit != "" {
+				return nil, status.Error(codes.InvalidArgument, "repo_summary reads each repository's head and takes no commit")
+			}
+			st, release, err := s.acquire(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			rows := st.live
+			if call.Repository != "" {
+				r, err := st.repo(call.Repository)
+				if err != nil {
+					return nil, err
+				}
+				rows = []lake.RepositoryRow{r.Row}
+			}
+			rows = rows[:min(len(rows), call.Int("limit"))]
+			stats := make([]*repoStats, len(rows))
+			statsEach(everyRow(len(rows)), func(i int) { stats[i] = s.repoStats(ctx, st, rows[i].RepoID) })
+
+			b := array.NewRecordBuilder(memory.DefaultAllocator, repoSummarySchema)
+			defer b.Release()
+			for i, row := range rows {
+				b.Field(0).(*array.StringBuilder).Append(row.DisplayName)
+				x := stats[i]
+				if x == nil {
+					for f := 1; f < len(repoSummarySchema.Fields()); f++ {
+						b.Field(f).AppendNull()
+					}
+					continue
+				}
+				b.Field(1).(*array.Int64Builder).Append(x.changes)
+				b.Field(2).(*array.Int64Builder).Append(x.people)
+				if x.firstTS != 0 {
+					b.Field(3).(*array.Int64Builder).Append(x.firstTS)
+				} else {
+					b.Field(3).AppendNull()
+				}
+				if x.lastTS != 0 {
+					b.Field(4).(*array.Int64Builder).Append(x.lastTS)
+				} else {
+					b.Field(4).AppendNull()
+				}
+				b.Field(5).(*array.StringBuilder).Append(x.head)
+				b.Field(6).(*array.StringBuilder).Append(query.HideEmails(x.lastSubject))
+			}
+			rec := b.NewRecordBatch()
+			defer rec.Release()
+			return array.NewRecordReader(repoSummarySchema, []arrow.RecordBatch{rec})
+		},
+	}
 }

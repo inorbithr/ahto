@@ -5,14 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/bench/history/historytest"
 )
 
 func TestWinners(t *testing.T) {
@@ -168,76 +166,30 @@ func TestPromptAsksQuestion(t *testing.T) {
 // TestTruth builds a small repository, mirrors it bare as the lake does, and checks each
 // family's truth against answers worked out by hand.
 func TestTruth(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("no git")
-	}
 	ctx := context.Background()
-	work := t.TempDir()
-	repo := filepath.Join(work, "repo")
-	git := func(env []string, args ...string) string {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-		cmd.Env = append(cmd.Env, env...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	write := func(path, body string) {
-		t.Helper()
-		p := filepath.Join(repo, path)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	day := 0
-	commit := func(who, msg string, paths ...string) string {
-		t.Helper()
-		day++
-		date := "2025-01-" + twoDigits(day) + "T12:00:00Z"
-		name, mail, _ := strings.Cut(who, "|")
-		env := []string{
-			"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + mail, "GIT_AUTHOR_DATE=" + date,
-			"GIT_COMMITTER_NAME=c", "GIT_COMMITTER_EMAIL=c@x", "GIT_COMMITTER_DATE=" + date,
-		}
-		git(nil, append([]string{"add", "--"}, paths...)...)
-		git(env, "commit", "-q", "-m", msg)
-		return git(nil, "rev-parse", "HEAD")
-	}
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	git(nil, "init", "-q")
-
+	r := historytest.New(t)
 	ada, adaOld, bob := "Ada|ada@new.example", "ada l|ada@old.example", "Bob|bob@example"
-	write(".mailmap", "Ada <ada@new.example> <ada@old.example>\n")
-	write("a.go", "one\n")
-	write("b.go", "x\n")
-	commit(bob, "start", ".mailmap", "a.go", "b.go") // 01
-	write("a.go", "one\ntwo\n")
-	write("b.go", "y\n")
-	commit(adaOld, "two", "a.go", "b.go") // 02
-	write("a.go", "one\ntwo\nthree marker\n")
-	write("c.go", "c\n")
-	added := commit(ada, "three", "a.go", "c.go") // 03
-	write("a.go", "one\ntwo\nthree marker\nfour\n")
-	write("b.go", "z\n")
-	fix := commit(bob, "net: fix CVE-2025-0001 in parsing", "a.go", "b.go") // 04
-	write("c.go", "cc\n")
-	commit(bob, "c", "c.go") // 05
-	write("c.go", "ccc\n")
-	pin := commit(bob, "c again", "c.go") // 06
+	r.Write(".mailmap", "Ada <ada@new.example> <ada@old.example>\n")
+	r.Write("a.go", "one\n")
+	r.Write("b.go", "x\n")
+	r.Commit(bob, "start", ".mailmap", "a.go", "b.go") // 01
+	r.Write("a.go", "one\ntwo\n")
+	r.Write("b.go", "y\n")
+	r.Commit(adaOld, "two", "a.go", "b.go") // 02
+	r.Write("a.go", "one\ntwo\nthree marker\n")
+	r.Write("c.go", "c\n")
+	added := r.Commit(ada, "three", "a.go", "c.go") // 03
+	r.Write("a.go", "one\ntwo\nthree marker\nfour\n")
+	r.Write("b.go", "z\n")
+	fix := r.Commit(bob, "net: fix CVE-2025-0001 in parsing", "a.go", "b.go") // 04
+	r.Write("c.go", "cc\n")
+	r.Commit(bob, "c", "c.go") // 05
+	r.Write("c.go", "ccc\n")
+	pin := r.Commit(bob, "c again", "c.go") // 06
 
-	lake := filepath.Join(work, "lake")
+	lake := t.TempDir()
 	id := "repo-id"
-	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "--bare", repo, filepath.Join(lake, "git", id+".git")).CombinedOutput(); err != nil {
-		t.Fatalf("mirror: %v: %s", err, out)
-	}
+	r.Mirror(lake, id)
 	base := Task{RepoID: id, Commit: pin}
 	at := func(f func(*Task)) Task { t := base; f(&t); return t }
 	cases := []struct {
@@ -274,5 +226,3 @@ func TestTruth(t *testing.T) {
 		t.Errorf("an unknown CVE: got %v", err)
 	}
 }
-
-func twoDigits(n int) string { return string(rune('0'+n/10)) + string(rune('0'+n%10)) }
