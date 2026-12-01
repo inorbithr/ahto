@@ -182,5 +182,5 @@ decision informs and never authorizes.
   longer asks for a confidence and a stated one is dropped), and `decide.threshold` applies to
   every provider when the request sets none. Added Limits and the proposed human provider.
   Tests: an agent bool at 0.55 abstains under the 0.6 default; p 0.75 with a stated 0.65 gives
-  0.75; a request threshold of 0 answers.
+  0.75; a request threshold of 0 answers. PRD 0009, ADR 0035, study 0043.
 - Not built: a batch call, a decision cache, any caller inside ahto, the human provider.
