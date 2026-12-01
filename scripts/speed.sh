@@ -131,6 +131,8 @@ fi
 
 M=$(find "$L/git" -maxdepth 1 -name '*.git' | head -1)
 [[ -n $M ]] || { say "no mirror under the lake"; exit 1; }
+nrepos=$(sql "select count(*) from repositories where removed_run is null")
+[[ $nrepos == 1 ]] || { say "the lake holds $nrepos repositories; the speed rows need exactly one"; exit 1; }
 commits=$(sql "select count(*) from commits")
 files=$(git -C "$M" ls-tree -r "$PIN" | wc -l | tr -d ' ')
 AUTHOR=${AUTHOR:-$(sql "select author_email from commits group by 1 order by count(*) desc, 1 limit 1")}
@@ -171,6 +173,53 @@ author_commits=$(row "$(sql "select count(*) from commits where author_email = '
 	"$(gitrow "$("${gauthor[@]}" | wc -l | tr -d ' ')" "git log --author=<author> --format='%H %at %s' $P" "$(timing "${gauthor[@]}")")" \
 	"$(timing "$A" --lake "$L" --log-level error query sql "$q_author")")
 
+# The questions of the site's Wins table, each as ahto answers it and as git and a
+# shell pipeline answer it. F is a busy file, D a busy directory, T0 a year before
+# the pinned commit.
+F=src/runtime/proc.go
+D=src/net/http
+T0=$(( $(git -C "$M" show -s --format=%ct "$PIN") - 365 * 86400 ))
+lines() { "$@" 2>/dev/null | wc -l | tr -d ' '; }
+fn() { "$A" --lake "$L" --log-level error function call "$@"; }
+
+say "owners_12m"
+q_owners="SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= $T0 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
+g_owners="git -C '$M' log --since=@$T0 --format=%an $PIN -- $F | sort | uniq -c | sort -rn | head -5"
+owners_12m=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_owners" -o jsonl)" \
+	"ahto query sql \"SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= <a year before $P> GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5\"" \
+	"$(gitrow "$(lines bash -c "$g_owners")" "git log --since=<a year before $P> --format=%an $P -- $F | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_owners")")" \
+	"$(timing "$A" --lake "$L" --log-level error query sql "$q_owners")")
+
+say "co_change"
+g_co="git -C '$M' log --format=%H $PIN -- $F | git -C '$M' log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10"
+co_change=$(row "$(lines fn co_changes "path=$F" limit=10 -o jsonl)" "ahto function call co_changes path=$F limit=10" \
+	"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10" "$(timing bash -c "$g_co")")" \
+	"$(timing "$A" --lake "$L" --log-level error function call co_changes "path=$F" limit=10)")
+
+say "hot_spots"
+g_hot="git -C '$M' log --first-parent --format= --name-only $PIN | sort | uniq -c | sort -rn | head -10"
+hot_spots=$(row "$(lines fn hot_files limit=10 -o jsonl)" "ahto function call hot_files limit=10" \
+	"$(gitrow "$(lines bash -c "$g_hot")" "git log --first-parent --format= --name-only $P | sort | uniq -c | sort -rn | head -10" "$(timing bash -c "$g_hot")")" \
+	"$(timing "$A" --lake "$L" --log-level error function call hot_files limit=10)")
+
+say "dir_reviewers"
+q_rev="SELECT trim(regexp_replace(l, '^Reviewed-by:\\s*|\\s*<.*$', '', 'g')) AS reviewer, count(*) AS reviews
+FROM (SELECT unnest(string_split(message, chr(10))) AS l FROM commits
+      WHERE commit_oid IN (SELECT commit_oid FROM path_changes WHERE starts_with(path, '$D/')))
+WHERE starts_with(l, 'Reviewed-by:') GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
+g_rev="git -C '$M' log --format=%B $PIN -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5"
+dir_reviewers=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_rev" -o jsonl)" \
+	"ahto query sql \"<Reviewed-by: lines of the commits under $D/, counted>\"" \
+	"$(gitrow "$(lines bash -c "$g_rev")" "git log --format=%B $P -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_rev")")" \
+	"$(timing "$A" --lake "$L" --log-level error query sql "$q_rev")")
+
+say "security_fixes"
+g_sec="git -C '$M' log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $PIN"
+security_fixes=$(row "$(fn security_fix_commits limit=1000 -o csv 2>/dev/null | awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "commit_oid") c = i; next } c { print $c }' | sort -u | wc -l | tr -d ' ')" \
+	"ahto function call security_fix_commits limit=1000" \
+	"$(gitrow "$(lines bash -c "$g_sec")" "git log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $P" "$(timing bash -c "$g_sec")")" \
+	"$(timing "$A" --lake "$L" --log-level error function call security_fix_commits limit=1000)")
+
 # files --at: the plain form is answered from the lake's listing cache once a
 # listing has been printed; --log-level is a form the cache path leaves to cli, which
 # lists the tree every time (it writes the cache but never reads it).
@@ -203,6 +252,11 @@ $repos_cost
 "crawl_first":$crawl_first,
 "history_file":$history_file,
 "author_commits":$author_commits,
+"owners_12m":$owners_12m,
+"co_change":$co_change,
+"hot_spots":$hot_spots,
+"dir_reviewers":$dir_reviewers,
+"security_fixes":$security_fixes,
 "files_at_cached":$files_at_cached,
 "files_at_cold":$files_at_cold,
 "floor":$floor}}
