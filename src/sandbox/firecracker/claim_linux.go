@@ -25,7 +25,14 @@ var idFiles = struct{ passwd, group, subuid, subgid string }{"/etc/passwd", "/et
 // lockCgroup makes the parent cgroup dir when it is missing and takes an exclusive lock
 // on it, so no second provider sweeps or fills it while this one runs.
 func lockCgroup(dir string) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // cgroupfs directories are 0755
+	return lockDir(dir, 0o755, "provider uses cgroup") // cgroupfs directories are 0755
+}
+
+// lockDir makes dir with mode when it is missing, opens it without following a symlink
+// and takes an exclusive lock on it, checking that the locked directory is still the
+// one at dir (stillAt). holder says, in the error, who else may hold it.
+func lockDir(dir string, mode fs.FileMode, holder string) (*os.File, error) {
+	if err := os.MkdirAll(dir, mode); err != nil {
 		return nil, fmt.Errorf("firecracker: %w", err)
 	}
 	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
@@ -34,7 +41,11 @@ func lockCgroup(dir string) (*os.File, error) {
 	}
 	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil { //nolint:gosec // a file descriptor fits an int
 		_ = f.Close()
-		return nil, fmt.Errorf("firecracker: another provider uses cgroup %s: %w", dir, err)
+		return nil, fmt.Errorf("firecracker: another %s %s: %w", holder, dir, err)
+	}
+	if err := stillAt(f, dir); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
 	if err := stillAt(f, dir); err != nil {
 		_ = f.Close()

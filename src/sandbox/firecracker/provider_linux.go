@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -257,15 +256,21 @@ func (h *host) tidy() error {
 		return false
 	}
 	gone(h.cgroups)
-	if gone(h.jails) && h.madeBase {
-		if err := os.Remove(filepath.Join(h.base, ".lock")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			left = append(left, h.base)
-		} else {
-			gone(h.base)
-		}
+	if gone(h.jails) && h.madeBase && removeEmpty(filepath.Join(h.base, ".lock"), h.base) != nil {
+		left = append(left, h.base)
 	}
 	if len(left) > 0 {
 		return fmt.Errorf("firecracker: left in place, not empty: %s", strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// removeEmpty removes each path in turn, each only when it is a file or an empty folder.
+func removeEmpty(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("firecracker: left in place: %w", err)
+		}
 	}
 	return nil
 }
@@ -286,17 +291,35 @@ func stillAt(f *os.File, path string) error {
 // Create starts a sandbox: a jail, Firecracker in it under the jailer, the VM
 // configured and checked, and the guest agent's hello.
 func (p *Provider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+	v, err := p.create(ctx, spec, nil)
+	if err != nil {
+		return nil, err // a nil *vm would be a non-nil Sandbox
+	}
+	return v, nil
+}
+
+// relayFunc opens the host end of one guest connection to the egress port, for a sandbox
+// whose gate runs elsewhere: the sandbox host hands it to the gateway that asked for the
+// sandbox.
+type relayFunc func(ctx context.Context) (net.Conn, error)
+
+// create is Create, with the guest's egress relayed by relay instead of a gate here when
+// relay is set (spec.Egress must then be nil).
+func (p *Provider) create(ctx context.Context, spec sandbox.Spec, relay relayFunc) (*vm, error) {
+	if spec.Egress != nil && relay != nil {
+		return nil, errors.New("firecracker: a sandbox has a gate here or a relay, not both")
+	}
 	s, err := resolve(spec)
 	if err != nil {
-		return nil, err
+		return nil, shownError{err}
 	}
 	v := &vm{p: p}
 	v.ctx, v.cancel = context.WithCancel(context.Background())
 	if err := p.h.reserve(v, s); err != nil {
 		v.cancel()
-		return nil, err
+		return nil, shownError{err}
 	}
-	if err := v.boot(ctx, spec.Egress); err != nil {
+	if err := v.boot(ctx, spec.Egress, relay); err != nil {
 		if derr := v.Destroy(context.Background()); derr != nil {
 			err = errors.Join(err, derr)
 		}
@@ -344,9 +367,8 @@ type vm struct {
 	ctx    context.Context // ends on Destroy; the gate and forwarder run under it
 	cancel context.CancelFunc
 
+	guest // the agent, and the proxy URL with egress
 	api   *client
-	agent wire.Client
-	proxy string // the guest's proxy URL; empty without egress
 	gate  *egress.Server
 	fwd   *vsock.Forwarder
 	log   tail.Buffer // the jailer's and Firecracker's last output
@@ -363,7 +385,7 @@ var _ sandbox.Sandbox = (*vm)(nil)
 func (v *vm) ID() string { return v.j.id }
 
 // boot builds the jail, starts Firecracker in it and waits for the agent.
-func (v *vm) boot(ctx context.Context, eg *sandbox.Egress) error {
+func (v *vm) boot(ctx context.Context, eg *sandbox.Egress, relay relayFunc) error {
 	j, h := v.j, v.p.h
 	v.log.Max = 4096
 	if err := os.Mkdir(j.dir, 0o700); err != nil {
@@ -388,8 +410,13 @@ func (v *vm) boot(ctx context.Context, eg *sandbox.Egress) error {
 	if err := mkdirOwned(filepath.Dir(j.root+jailVsock), 0o1770, j.uid); err != nil {
 		return err
 	}
-	if eg != nil {
-		if err := v.startEgress(eg); err != nil {
+	switch {
+	case eg != nil:
+		if err := v.startGate(eg); err != nil {
+			return err
+		}
+	case relay != nil:
+		if err := v.forwardEgress("relay", func(ctx context.Context, _ string) (net.Conn, error) { return relay(ctx) }); err != nil {
 			return err
 		}
 	}
@@ -405,9 +432,7 @@ func (v *vm) boot(ctx context.Context, eg *sandbox.Egress) error {
 	}
 	v.pid = pid
 	v.api = newClient(func(ctx context.Context) (net.Conn, error) { return vsock.DialUnix(ctx, j.root+jailAPI) })
-	v.agent = wire.Client{Dial: func(ctx context.Context) (net.Conn, error) {
-		return vsock.Dial(ctx, j.root+jailVsock, wire.AgentPort)
-	}}
+	v.agent = wire.Client{Dial: v.dialAgent}
 	info, err := v.api.waitReady(bootCtx)
 	if err != nil {
 		return v.fail(err)
@@ -440,27 +465,37 @@ func (v *vm) boot(ctx context.Context, eg *sandbox.Egress) error {
 // fail adds Firecracker's last output to err.
 func (v *vm) fail(err error) error { return fmt.Errorf("%w%s", err, v.log.Suffix()) }
 
-// startEgress starts the sandbox's gate and the forwarder from the guest's EgressPort to
-// it.
-func (v *vm) startEgress(eg *sandbox.Egress) error {
-	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports, Decided: eg.Report, Route: eg.Route})
+// startGate starts the sandbox's gate here and forwards the guest's EgressPort to it.
+func (v *vm) startGate(eg *sandbox.Egress) error {
+	gate, addr, proxy, err := openGate(v.ctx, eg)
 	if err != nil {
-		return fmt.Errorf("firecracker: egress gate: %w", err)
+		return err
 	}
 	v.gate = gate
-	u, err := url.Parse(gate.URL())
-	if err != nil {
-		return fmt.Errorf("firecracker: egress gate: %w", err)
+	if err := v.forwardEgress(addr, nil); err != nil {
+		return err
 	}
+	v.proxy = proxy
+	return nil
+}
+
+// forwardEgress starts the forwarder from the guest's EgressPort to target, through dial
+// when it is set (vsock.Config.Dial).
+func (v *vm) forwardEgress(target string, dial func(context.Context, string) (net.Conn, error)) error {
+	var err error
 	v.fwd, err = vsock.Start(v.ctx, vsock.Config{
 		UDSPath: v.j.root + jailVsock, Group: v.j.uid, Chroot: v.j.root,
-		Ports: map[uint32]string{wire.EgressPort: u.Host},
+		Ports: map[uint32]string{wire.EgressPort: target}, Dial: dial,
 	})
 	if err != nil {
 		return fmt.Errorf("firecracker: egress forwarder: %w", err)
 	}
-	v.proxy = (&url.URL{Scheme: "http", User: url.UserPassword("ahto", gate.Token()), Host: wire.ProxyAddr}).String()
 	return nil
+}
+
+// dialAgent connects to the guest agent's port.
+func (v *vm) dialAgent(ctx context.Context) (net.Conn, error) {
+	return vsock.Dial(ctx, v.j.root+jailVsock, wire.AgentPort)
 }
 
 // jailer runs the jailer, which forks Firecracker into the jail and exits.
@@ -504,38 +539,6 @@ func (v *vm) waitAgent(ctx context.Context) error {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-}
-
-// noProxy is the guest's NO_PROXY: only the loopback names.
-const noProxy = "127.0.0.1,localhost"
-
-// Exec runs req in the guest. With egress, the proxy variables are added to req.Env, and
-// the loopback names skip the proxy: a client sends an Egress.Route request straight to
-// the proxy's address, which a proxy client would wrap in a CONNECT the gate refuses.
-func (v *vm) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
-	if err := req.Validate(); err != nil {
-		return 0, err
-	}
-	if v.proxy != "" {
-		req.Env = sandbox.WithEnv(req.Env,
-			"HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy, "http_proxy="+v.proxy,
-			"NO_PROXY="+noProxy, "no_proxy="+noProxy)
-	}
-	return v.agent.Exec(ctx, req, emit)
-}
-
-func (v *vm) CopyIn(ctx context.Context, path string, data []byte, mode fs.FileMode) error {
-	if _, err := sandbox.CleanPath(path); err != nil {
-		return err
-	}
-	return v.agent.Put(ctx, path, data, mode)
-}
-
-func (v *vm) CopyOut(ctx context.Context, path string) ([]byte, error) {
-	if _, err := sandbox.CleanPath(path); err != nil {
-		return nil, err
-	}
-	return v.agent.Get(ctx, path)
 }
 
 // Stop asks the guest agent to power off, which flushes the work disk and ends

@@ -603,3 +603,27 @@ func TestWarningsAreRateLimited(t *testing.T) {
 		}
 	})
 }
+
+// TestDialReplacesTheTCPDial: with Config.Dial the guest's connection goes to what Dial
+// returns, the target is passed through as a name, and an empty target is refused.
+func TestDialReplacesTheTCPDial(t *testing.T) {
+	ctx, _ := logCtx(t)
+	uds := filepath.Join(shortDir(t), "v.sock")
+	if _, err := Start(ctx, Config{UDSPath: uds, Ports: map[uint32]string{1027: ""}, Dial: func(context.Context, string) (net.Conn, error) {
+		return nil, errors.New("unused")
+	}}); err == nil {
+		t.Fatal("an empty target was taken")
+	}
+	got, addr := make(chan string, 1), echo(t)
+	f := start(t, ctx, Config{UDSPath: uds, Ports: map[uint32]string{1027: "gateway"}, Dial: func(ctx context.Context, target string) (net.Conn, error) {
+		got <- target
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}})
+	c := dialUnix(t, f.Paths()[1027])
+	defer func() { _ = c.Close() }()
+	roundTrip(t, c, "through the hook")
+	if target := <-got; target != "gateway" {
+		t.Errorf("Dial got target %q", target)
+	}
+}

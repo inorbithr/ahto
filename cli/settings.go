@@ -352,8 +352,10 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in
 // agents.dispatch.peers, signing in at each with the node key m holds, and takes runs from
-// them into Firecracker microVMs when agents.dispatch.accept is on (RFC 0030). The
-// provider is opened on Linux only, with its paths set, and needs root for the jailer.
+// them into Firecracker microVMs when agents.dispatch.accept is on (RFC 0030). With
+// host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
+// process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
+// never opens the provider itself, so it never needs root.
 func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
 	if cmd.Name != "serve" {
 		return func() {}
@@ -370,22 +372,24 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		// A run another peer dispatched here stops once its caller is no longer an admin.
 		o.Recheck = m.svc.Recheck
 	}
-	closeFC := func() {}
-	if fc := cfg.Agents.Dispatch.Firecracker; cfg.Agents.Dispatch.Accept && fc.Kernel != "" && fc.Rootfs != "" {
-		p, err := firecracker.New(fc)
-		switch {
-		case err != nil:
-			log.Warn().Err(err).Msg("the firecracker provider is not open; this peer takes no dispatched run")
-		default:
-			if err := p.Sweep(ctx); err != nil {
-				log.Warn().Err(err).Msg("firecracker: left sandboxes were not all removed")
-			}
-			o.Providers = map[string]sandbox.Provider{agent.DefaultProvider: p}
-			closeFC = func() { _ = p.Close() }
+	fc := cfg.Agents.Dispatch.Firecracker
+	switch {
+	case !cfg.Agents.Dispatch.Accept:
+	case fc.HostSocket != "":
+		// The sandbox host runs as root; this gateway reaches it as its own user.
+		p, err := firecracker.NewRemote(ctx, fc.HostSocket)
+		if err != nil {
+			log.Warn().Err(err).Msg("the sandbox host is not reachable; this peer takes no dispatched run")
+			break
 		}
+		o.Providers = map[string]sandbox.Provider{agent.DefaultProvider: p}
+	case fc.Kernel != "" || fc.Rootfs != "" || fc.Jailer != "":
+		// The gateway never runs the jailer itself: that would run all of it as root.
+		log.Warn().Msg("agents.dispatch.firecracker names the jailer's files; run `ahto sandbox host` with them " +
+			"and set host_socket instead; this peer takes no dispatched run")
 	}
 	ags.SetDispatch(o)
-	return closeFC
+	return func() {}
 }
 
 // logLost logs the runs the run table marked lost.
