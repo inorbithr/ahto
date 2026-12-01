@@ -106,6 +106,28 @@ Nothing needs a new account unless macOS binaries are notarized.
 5. Linux floor: glibc 2.35 (no Debian 11 or Ubuntu 20.04), or build on an older image.
 6. Assets: archives only, or archives plus the raw binaries for older `ahto upgrade` clients.
 
+### Answers (owner, 2026-12-01)
+
+1. Tap: the shared `inorbithr/tap`.
+2. APT: share `packages.inorbit.hr`, so the two-product APT rework is in scope.
+3. macOS: notarize; the owner has an Apple Developer account.
+4. Tags: pushed by hand, by the owner or the ahto session, for now.
+5. Linux floor: asked for a recommendation; see below.
+6. Assets: `ahto upgrade` is still in development, so the release need not keep raw
+   binaries for it. Archives only.
+
+### Recommendation on the Linux floor
+
+Build the Linux targets in a `manylinux_2_28` container (AlmaLinux 8, glibc 2.28, a current
+gcc toolset) on the same native amd64 and arm64 runners, and link libstdc++ statically. The
+2.35 floor of today leaves out RHEL and Rocky 9 and Amazon Linux 2023 (glibc 2.34) and
+RHEL 8 (2.28), which are common server systems; Debian 12 (2.36) and Ubuntu 22.04 and later
+are covered either way. Ubuntu 20.04 and Debian 11 are past standard support, so going below
+2.28 is not worth it. First check, before switching: build in the container and read the
+highest `GLIBC_` version the binary needs with `objdump -T`, since duckdb-go's prebuilt
+static library may itself need newer symbols. If it does, keep 2.35 and say so in the
+install docs. The `.deb` then declares `Depends: libc6 (>= 2.28)` and no libstdc++.
+
 ## Duplicates found
 
 - `SHA256SUMS` is written twice: by `scripts/build.sh:56-72` (`mise run release`) and by
