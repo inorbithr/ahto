@@ -18,6 +18,7 @@ import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved,
 import { useSourceLoad } from "./code.tsx";
 import { CHIP, plural, useLake } from "./lake.tsx";
 import { dayText } from "../format.ts";
+import { AgentAsk } from "./agent-picker.tsx";
 import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
@@ -360,9 +361,10 @@ const NO_PAGES: RailItem[] = [];
 const FIELD = "bg-background focus-within:border-foreground/40 focus-within:ring-ring/30 flex h-[48px] items-center gap-2.5 rounded-lg border px-3.5 focus-within:ring-3";
 
 /** Home's search box: plain words find files, people and repositories and become questions; the SQL side runs a
- *  SELECT in Query. Results open under the field; the questions to try sit below it. */
-export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: string }) {
-  const [mode, setMode] = useState<"search" | "sql">("search");
+ *  SELECT in Query; with `ask`, a third side asks a coding agent (Home's ask bar). Results open under the field;
+ *  the questions to try sit below it. */
+export function LakeSearch({ lake, className, ask }: { lake: RepoLake[]; className?: string; ask?: boolean }) {
+  const [mode, setMode] = useState<"search" | "sql" | "agent">("search");
   const [text, setText] = useState("");
   const [sql, setSql] = useState("");
   const [open, setOpen] = useState(false);
@@ -379,7 +381,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
   return (
     <form onSubmit={run} className={cn("bg-card flex flex-col gap-3 rounded-xl border px-[18px] py-4", className)} role="search">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[14px] font-semibold">{mode === "search" ? "Search the lake" : "Ask the lake in SQL"}</span>
+        <span className="text-[14px] font-semibold">{mode === "search" ? "Search the lake" : mode === "sql" ? "Ask the lake in SQL" : "Ask a coding agent"}</span>
         <Seg
           value={mode}
           onChange={setMode}
@@ -387,10 +389,13 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
           options={[
             ["search", "Search"],
             ["sql", "SQL"],
+            ...(ask ? [["agent", "Agent"] as ["agent", string]] : []),
           ]}
         />
       </div>
-      {mode === "search" ? (
+      {mode === "agent" ? (
+        <AgentAsk />
+      ) : mode === "search" ? (
         <div className="relative">
           <label className={FIELD}>
             <Search className="text-muted-foreground size-[18px] shrink-0" />
@@ -446,6 +451,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
           <KeyHint combo="↩" />
         </label>
       )}
+      {mode === "agent" ? null : (
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground mr-0.5 text-[12px]">{mode === "search" ? "Try asking" : "Start from a question"}</span>
         {suggestions(ctx).map((x) => (
@@ -459,6 +465,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
           </a>
         ) : null}
       </div>
+      )}
     </form>
   );
 }
