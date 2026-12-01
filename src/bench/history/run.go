@@ -108,7 +108,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&f.model, "model", "sonnet", "the claude model")
 	fs.IntVar(&f.maxTurns, "max-turns", 25, "tool rounds per run")
 	fs.DurationVar(&f.timeout, "timeout", 10*time.Minute, "per run")
-	fs.StringVar(&f.work, "work", "", "where the plain git clones go")
+	fs.StringVar(&f.work, "work", "", "where the plain git clones and the ahto_only folder go (default a new temp folder)")
 	fs.StringVar(&f.out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&f.tasks, "tasks", "", "the tasks (default the embedded set)")
 	fs.IntVar(&f.parallel, "parallel", 4, "runs at once")
@@ -147,8 +147,23 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return err
 	}
 	b := &bench{f: f, stderr: stderr, truths: truths, lakeAbs: lakeAbs}
+	if f.work == "" {
+		if f.work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
+			return err
+		}
+		b.f.work = f.work
+	}
 	if contains(f.arms, FilesGit) || contains(f.arms, FilesGitAhto) {
 		if b.clones, err = makeClones(ctx, f, ts, stderr); err != nil {
+			return err
+		}
+	}
+	if contains(f.arms, AhtoOnly) {
+		// One folder for every ahto_only run, as each git arm has one clone per repository:
+		// the CLI's system prompt names its folder, so a new folder per run would write
+		// that prompt to the cache again on every run (2.4k tokens, about $0.01 on sonnet).
+		b.ahtoDir = filepath.Join(f.work, "ahto-only")
+		if err := os.MkdirAll(b.ahtoDir, 0o750); err != nil {
 			return err
 		}
 	}
@@ -256,6 +271,7 @@ type bench struct {
 	stderr    io.Writer
 	truths    map[string]Truth
 	clones    map[string]string // repo id to its clean clone
+	ahtoDir   string            // the one empty folder every ahto_only run works in
 	ahtoTools []string          // every tool ahto serves
 	readOnly  map[string]bool   // the ones that only read
 	plain     *agent.Registry
@@ -293,7 +309,7 @@ func (b *bench) task(t Task, arm string) (agent.Task, *agent.Registry) {
 		}
 		return at, b.withAhto
 	default: // AhtoOnly
-		at.Tools, at.Allow = []string{}, []string{"mcp__ahto"}
+		at.Dir, at.Tools, at.Allow = b.ahtoDir, []string{}, []string{"mcp__ahto"}
 		for _, n := range b.ahtoTools {
 			// function_call runs ahto's built-in readers, such as explain_symbol.
 			if !b.readOnly[n] && n != "function_call" {
@@ -368,13 +384,6 @@ func (b *bench) run(ctx context.Context, t Task, arm string, seed int) (Record, 
 // with HEAD detached at the pin and no branch, tag or remote.
 func makeClones(ctx context.Context, f runFlags, ts []Task, stderr io.Writer) (map[string]string, error) {
 	work := f.work
-	if work == "" {
-		d, err := os.MkdirTemp("", "history-bench-*")
-		if err != nil {
-			return nil, err
-		}
-		work = d
-	}
 	clones := map[string]string{}
 	for _, t := range ts {
 		if _, ok := clones[t.RepoID]; ok {

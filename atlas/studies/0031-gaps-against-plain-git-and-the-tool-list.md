@@ -36,6 +36,7 @@ unless a line says otherwise.
 | G12 | Built-in arguments as numbers | History bench (hot spot, seed 1, 2026-12-01): ahto alone sent `args` `{"limit": 5}`; the call was refused and retried, about one retry a run | `args` is a `map<string,string>`, so a number or a bool in it was refused, while agents write a count as a number |
 | G13 | Commit hits name two commits | security fix runs called `source_get_commit` after `source_search` with kind commits, to tell the hit's commit from the `commit` field beside it | a hit's `commit` was the head the search read, also for a commit hit, whose own id sits in `commit_hit.oid` |
 | G14 | Who owns a file's lines | History bench (ownership, lines kind, seed 1, 2026-12-01): ahto alone cost $0.026 to $0.050 a run against git's $0.023, with 4.8k to 10.4k input tokens | `source_get_blame` answers every hunk and commit; the agent needs only lines per author, which `git blame` piped to a count gives in a few lines |
+| G15 | A new folder per run | History bench, full run on the current build, 2026-12-01: every ahto alone run wrote about 3.9k tokens to the prompt cache, about half of its $0.021; two `claude -p` calls in one folder wrote 2,417 tokens then none ($0.0098 then $0.0004), in a new folder each wrote 2,417 again | the bench gave each ahto alone run an empty `Dir`, so `runProcess` made a new temp folder; the CLI's system prompt names its folder, so the cache missed it every run. The git arms reuse one clone folder per repository and pay it once |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -111,6 +112,9 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   lines each author last changed and in how many commits, most lines first, with no hunks. Authors are told
   apart by email, or by name when the email is empty; in public mode the email is not sent. The server
   instructions name it for who changed most lines of a file.
+- G15: every ahto alone run works in one empty folder, `ahto-only` under `-work`, as the git arms work in one
+  clone per repository. A person runs their agent in one project folder, so this is the usual case, not a
+  bench trick. `-work` now defaults to one new temp folder for the clones and this folder together.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -142,6 +146,8 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   src/source/workbench.go, over the cached whole-file blame; the sentence in src/protocol/mcpsize.go.
   `TestBlameMatchGit` checks each author's line count against `git blame`, the order, and that no hunks come
   back.
+
+- G15: `ahtoDir` in src/bench/history/run.go, set for the ahto_only arm.
 
 ## Proof
 
@@ -186,5 +192,18 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   without it the family is $0.021. Ahto alone is now cheaper than git on security fix and ownership and still
   dearer on hot spot, where one of 12 runs read the schema three times and wrote SQL after the built-in.
   `go test -tags duckdb_arrow ./src/source/ ./src/protocol/...` passes.
+- Full History bench, all 60 tasks, five seeds, 900 runs, 2026-12-01, with G12 to G14 in and before G15:
+  pass@1 is 0.990 for git alone, 1.000 for git with ahto and 1.000 for ahto alone. The cost
+  a run is $0.023, $0.030 and $0.022, and the time 9 s, 9 s and 6 s. Ahto alone answers every task, in one
+  call, and is a little cheaper than git overall, but dearer on hot spot ($0.022 against $0.021) and
+  ownership ($0.021 against $0.020).
+- G15 on the History bench, all five families, 60 tasks, seed 1, 2026-12-01, ahto alone with
+  `?tools=source,function`: 60 of 60 pass. With one folder for every run the mean cost a run is $0.0147, against
+  $0.0225 the same tasks, seed and view cost with a new folder per run. Uncached input falls from about 4.4k to
+  2.3k tokens a run. By family, against git alone in the full run of the same build (five seeds, 2026-12-01):
+  blast radius $0.015 (git $0.033), hot spot $0.014 (git $0.021), ownership $0.017 (git $0.020), regression
+  $0.015 (git $0.022), security fix $0.013 (git $0.022). Each ahto alone run takes 5.5 to 6.9 s and 1.0 to 1.3
+  calls; git alone takes 6.8 to 15.2 s and 1.1 to 4.5 calls. Ahto alone is now cheaper and faster than git on
+  every family. `go vet` and `go test ./src/bench/history/` pass.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
