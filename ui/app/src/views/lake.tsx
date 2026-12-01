@@ -1168,15 +1168,31 @@ export function Faces({
 export function RepoState({
   r,
   job,
+  stacked,
 }: {
   r: Pick<RepoLake, "error" | "outdated" | "sync"> & {
     syncError?: string;
     unread?: boolean;
   };
   job?: SyncJob;
+  /** In a table cell: the stage goes on a second, muted line that is cut to the cell's width, so a sync
+   *  never widens its column (the table is auto layout; one long line would squeeze every other column). */
+  stacked?: boolean;
 }) {
   const trouble = troubleOf(r);
-  return job ? (
+  return job && stacked ? (
+    <span className="flex min-w-0 flex-col text-[12px]" role="status">
+      <span className="flex items-center gap-1.5 whitespace-nowrap">
+        <Dot tone="running" className="size-1.5" /> Syncing
+      </span>
+      <span
+        className="text-muted-foreground w-0 min-w-full truncate pl-3 text-[11px]"
+        title={stageText(job)}
+      >
+        {stageText(job)}
+      </span>
+    </span>
+  ) : job ? (
     <span
       className="flex items-center gap-1.5 text-[12px] whitespace-nowrap"
       role="status"
@@ -1403,7 +1419,7 @@ export function LakeRepos() {
                 <th className="text-right">Files</th>
                 <th className="text-right">Size</th>
                 <th>Last change</th>
-                <th className="pr-4!">State</th>
+                <th className="w-[176px] pr-4!">State</th>
               </tr>
             </thead>
             <tbody>
@@ -1553,7 +1569,11 @@ function RepoRow({
         )}
       </td>
       <td className="pr-4!">
-        <RepoState r={r} job={job} />
+        {/* A fixed box: every state (In sync, Syncing and its stage, a failure) takes the same width, so a
+            sync starting or ending never moves the other columns. */}
+        <div className="w-[148px]">
+          <RepoState r={r} job={job} stacked />
+        </div>
       </td>
     </tr>
   );

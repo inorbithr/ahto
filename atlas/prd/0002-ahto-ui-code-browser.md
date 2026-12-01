@@ -4509,3 +4509,19 @@ move into Settings.
   - **Tested.**
     - `pnpm build` (tsc and vite) is clean and `pnpm test` passes 430 of 430. New tests: `wholeMonths` in test/workbench-data.test.ts; `monthlyLine` (whole months, a trailing December dropped, one whole month kept partial, no `firstMonth`) and `cardMonths` (last 36 whole months; a young repository partial) in test/lake-data.test.ts.
     - Headless Chrome against the demo API at 1440, 2026-12-01: on `#/code` no row ends in a drop (golang/go, rust-lang/rust, torvalds/linux, nodejs/node, php/php-src end at November); on Home the golang/go and captain-claw cards end at Nov 2026, and the ahto card reads "Nov 2026 ... Dec 2026 so far" with a dashed line.
+- 2026-12-01, chunk 85: a sync starting or ending no longer moves the Repositories table.
+  - **Asked.** On Repositories (`#/code`), a repository that started syncing showed "Fetching new commits" in its State cell, and the whole table shifted.
+  - **Found.**
+    - The table is auto layout. `RepoState` wrote "Syncing · Fetching new commits" on one line that did not wrap, so the State column grew from 96 px to 225 px. Every other column shrank to make room. That is 1203+96 idle against 1074+225 syncing (left+width), measured in headless Chrome at 1440 px with every repository's newest job faked to running/crawling.
+    - The `w-` width on a header cell is only a hint, so a fixed width there did not hold at phone width, where the table sits at its `min-w-[860px]`.
+  - **Decided.**
+    - In the table, `RepoState` takes `stacked`: "Syncing" on the first line, the stage on a second, muted line that is cut to the cell's width with the full text in its title.
+    - The State cell holds a fixed 148 px box, so In sync, Syncing and a failure all take the same width.
+    - The inspector and the cards keep the one-line form, where nothing sits beside it.
+  - **Built.** `RepoState`'s `stacked` prop, and the State header and cell in `lake.tsx`.
+  - **Tested.**
+    - `tsc -b` is clean and the UI tests pass 440 of 441, with 0 failing and 1 skipped.
+    - Headless Chrome against the local gateway, idle and with every newest job faked to running/crawling. Every header's left and width is the same in both states:
+      - 1440 px light and dark: State 1123+176, table 1102;
+      - 390 px phone: State 765+176, table 860.
+    - Rows stay 72 px, there is no sideways scroll, and the console shows no errors.
