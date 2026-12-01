@@ -216,5 +216,5 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-11-30: renumbered from 0030, which an agent-dispatch RFC also took.
 - 2026-11-30: full run done, results above. Plain git ties git with ahto and beats ahto alone.
 - 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.
-- 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009.
+- 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009. `bench run --repo` and `make` pick every family but lookup (`PickedFamilies`), since its questions are hand-picked.
 - 2026-12-01: `ahto bench run --repo` runs the bench on any repository: questions picked at run time, ahto served in process, an estimate and a confirmation before spending (ADR 0023).
