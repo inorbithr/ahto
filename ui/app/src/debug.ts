@@ -206,6 +206,12 @@ export type ProbeFilter = { service?: string; state?: string; page_size?: number
 export const PROBE_STATES = ["pending", "live", "done", "expired", "removed"] as const;
 /** The gateway's limits (src/debug/probes.go), shown before a person asks. */
 export const PROBE_LIMITS = { perBuild: 2, hits: 5, minutes: 30, message: 256 } as const;
+/** What the Go probe SDK copies of one hit (sdk/go/probe/capture.go: MaxDepth, MaxBytes, MaxString). */
+export const PROBE_CAPTURE = { depth: 3, bytes: 16 << 10, string: 256 } as const;
+/** The parts of a name that make a value "[redacted]" in the Go probe SDK (capture.go `secrets`, matched
+ *  without case). A service names more with `Config.Redact`. */
+export const PROBE_SECRETS = ["password", "passwd", "pwd", "secret", "token", "apikey", "api_key", "authorization",
+  "bearer", "cookie", "session", "private", "credential"] as const;
 
 const json = (method: string, body?: unknown): RequestInit => ({
   method,

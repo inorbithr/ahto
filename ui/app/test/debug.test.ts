@@ -3,6 +3,7 @@
 // browser's address for a span or frame, and log severities. No network. Written for ahto on 2026-11-30
 // (atlas/prd/0005, chunk 1).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
@@ -33,7 +34,9 @@ import {
   debugOff,
   minutesLeft,
   personText,
+  PROBE_CAPTURE,
   PROBE_LIMITS,
+  PROBE_SECRETS,
   probeOrder,
   probeProblem,
   probeStateText,
@@ -138,6 +141,22 @@ test("what stops a new probe, in the order a person fixes it", () => {
   // The limit is in bytes, as the gateway counts it: 128 two-byte letters fit, 129 do not.
   assert.equal(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2) }), "");
   assert.match(probeProblem({ ...ok, kind: "logpoint", message: "é".repeat(PROBE_LIMITS.message / 2 + 1) }), /over 256 bytes/);
+});
+
+test("the probe limits the form shows are the gateway's and the Go SDK's", () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const num = (src: string, name: string) => src.match(new RegExp(`\\b${name} = ([^\\n]+)`))?.[1].trim();
+  const gw = read("src/debug/probes.go");
+  assert.equal(num(gw, "ProbesPerBuild"), String(PROBE_LIMITS.perBuild));
+  assert.equal(num(gw, "ProbeHits"), String(PROBE_LIMITS.hits));
+  assert.equal(num(gw, "ProbeTTL"), `${PROBE_LIMITS.minutes} * time.Minute`);
+  assert.equal(num(gw, "ProbeMessageMax"), String(PROBE_LIMITS.message));
+  const sdk = read("sdk/go/probe/capture.go");
+  assert.equal(num(sdk, "MaxDepth"), String(PROBE_CAPTURE.depth));
+  assert.equal(num(sdk, "MaxBytes"), `${PROBE_CAPTURE.bytes >> 10} << 10`);
+  assert.equal(num(sdk, "MaxString"), String(PROBE_CAPTURE.string));
+  const list = sdk.match(/var secrets = \[\]string\{([^}]*)\}/)?.[1] ?? "";
+  assert.deepEqual([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]), [...PROBE_SECRETS]);
 });
 
 test("the Debugger's address: overview bare, a tab with its filters", () => {
