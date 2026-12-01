@@ -1,6 +1,6 @@
 // The code browser (atlas/prd/0002-ahto-ui-code-browser.md): the repositories, a folder with its README,
 // and a file, at the addresses in code-route.ts, read from the lake through source.ts. Written for ahto on
-// 2026-11-23 from the shell's pieces (PageHead, Card, Pill, Note, Facts) and eye's Markdown and highlighter.
+// 2026-11-23 from the shell's pieces (PageHead, Card, Pill, Note, Facts) and the shared Markdown and highlighter.
 //
 // The API has no list of refs, so the ref is typed (HEAD, a branch, a tag or a full commit id) and
 // Resolve says whether it exists. Reload, and a new snapshot from WatchSnapshots (`useLakeMoved`), forget the

@@ -1,4 +1,4 @@
-// "Needs you": the attention strip. Copied from eye (ui/app/src/needs-you.tsx, 2026-11-23), cut down:
+// "Needs you": the attention strip. Cut down (2026-11-23):
 // no asks and no hover card, no "is handling" line, no ages. It shows only what a person must act on,
 // blocking before degraded, with the one step that fixes it. Snooze hides an item until reload and the
 // header still counts it. The Need type is the bell's (notifications.tsx).
@@ -33,7 +33,7 @@ function ActButton({ act }: { act: Act }) {
   );
 }
 
-/** The panel. `compact` is eye's flag for a strip at the top of a pane; ahto has no cause line to drop,
+/** The panel. `compact` is the flag for a strip at the top of a pane; ahto has no cause line to drop,
  *  so it only keeps the call sites alike. */
 export function NeedsYou({
   needs,

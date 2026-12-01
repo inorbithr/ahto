@@ -1,8 +1,7 @@
 // What waits on the person: the bell at the top bar's right end, beside the menu (top-menu.tsx). The shape
 // (one provider at the root, `count(page)` for rail badges, an amber count on the bell and a panel that
-// closes on a click away, Escape or a page change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
-// crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is eye's
-// (ui/app/src/needs-you.tsx), so the same list feeds the menu and the NeedsYou strip (needs-you.tsx).
+// closes on a click away, Escape or a page change) was added on 2026-11-23. Other sources (asks, scouts,
+// crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is shared with needs-you.tsx, so the same list feeds the menu and the NeedsYou strip (needs-you.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";

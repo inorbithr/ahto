@@ -1,7 +1,7 @@
 // The gateway, through the dev server's /api proxy (vite.config.ts strips the prefix). The shapes are the
 // gateway's own: GET /healthz and GET /readyz (src/protocol/http.go), and the base service's REST routes
-// GET /v1/base/info and GET /v1/base/services (proto/ahto/base/v1/base.proto). `call` and `useLoad` follow
-// eye's (ui/app/src/api.ts, 2026-11-23), cut down: no live topics, only an optional poll.
+// GET /v1/base/info and GET /v1/base/services (proto/ahto/base/v1/base.proto). `call` and `useLoad` have
+// no live topics, only an optional poll (2026-11-23).
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 import type { ParsedLanguage } from "./code-graph.ts";

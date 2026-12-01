@@ -1,8 +1,6 @@
-// Settings: every ahto setting in one place, searchable. The layout is eye's (ui/app/src/views/settings.tsx,
-// 2026-11-23), ported for the owner's ask of 2026-11-23 ("settings are not quite nicely ported as they are on
-// the eye the layout itself"): the command-bar search through every pane, the "Needs attention" strip, the
+// Settings: every ahto setting in one place, searchable. The layout (2026-11-23): the command-bar search through every pane, the "Needs attention" strip, the
 // panes on the left (one scrolling row on a phone), rows of label, help and control, the Info panel per
-// setting, the file view and one amber dot for a changed value. The class strings are eye's.
+// setting, the file view and one amber dot for a changed value. The class strings follow the SDK frame.
 //
 // What differs: ahto has no settings API, so nothing here writes. The gateway reports env, listen,
 // allow_remote, TLS on or off and the surfaces that are on (GET /v1/base/info); those rows are live and
@@ -76,7 +74,7 @@ export function SettingsPage({ pane }: { pane: string }) {
   const { needs: bell, gateway } = useNotifications();
   const info = gateway.data?.info ?? null;
 
-  // "/" opens the search from anywhere on the page, as in eye.
+  // "/" opens the search from anywhere on the page.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "/" || e.metaKey || e.ctrlKey) return;
@@ -520,7 +518,7 @@ function DeveloperPane({ rows }: { rows: SettingRow[] }) {
   );
 }
 
-// ------------------------------------------------------------------ rows (eye's Rows, Row and Tag)
+// ------------------------------------------------------------------ rows (Rows, Row and Tag)
 
 function Rows({ items, focus, dev }: { items: SettingRow[]; focus: string | null; dev: boolean }) {
   return (
@@ -606,7 +604,7 @@ function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean })
   );
 }
 
-/** The value, read only, in the look of eye's controls: a switch, or a field dimmed while it is the default. */
+/** The value, read only, in the look of the shell's controls: a switch, or a field dimmed while it is the default. */
 function Control({ s }: { s: SettingRow }) {
   if (s.kind === "bool") return <Switch on={s.value === true} label={s.label} />;
   return (

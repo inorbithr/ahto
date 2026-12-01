@@ -1,5 +1,5 @@
-// This browser's storage, made safe. Copied from eye (ui/app/src/local.ts for localStore, and
-// ui/app/src/grid.ts for Store and writeSafe, 2026-11-23); in ahto both live here, in one place.
+// This browser's storage, made safe. `localStore`, `Store` and `writeSafe`
+// live here, in one place (2026-11-23).
 
 // This browser's localStorage, or null where reading it throws (a private window, blocked site data).
 export function localStore(): Storage | null {

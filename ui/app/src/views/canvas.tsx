@@ -1,5 +1,4 @@
-// The Canvas lens: a diagram builder for the repository, after the Mac app's Canvas (iohr-mac src/canvas,
-// origin/main f2c70ed93: dagre layout, groups as frames, fold and open, pinned nodes kept; Explore → Code
+// The Canvas lens: a diagram builder for the repository, with a dagre layout, groups as frames, fold and open, pinned nodes kept; Explore → Code
 // palette). Click files in the explorer or search to put them on the board; double-click (or Enter) digs in:
 // a folder opens to its folders and files, a file to its functions and types, a function to who calls it and what it
 // calls. Calls and imports between everything on the board are drawn from the lake (src/code-graph.ts) and
@@ -1386,7 +1385,7 @@ const KEYS: [string, [string, string][]][][] = [
 const ROW_KEYS = new Map(KEYS.flat().flatMap(([, rows]) => rows.map(([k]) => [k, boardKeys(k)] as const)));
 const USED = new Set([...ROW_KEYS.values()].flat());
 
-// A compact Mac keyboard (US), after the Mac app's Shortcuts page (iohr-mac src/components/pages/shortcuts.tsx):
+// A compact Mac keyboard (US):
 // a key is its id (as `boardKeys` names it), its label when that differs, and its width in keys.
 type BoardKey = [id: string, label?: string, w?: number];
 const BOARD: BoardKey[][] = [
