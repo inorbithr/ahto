@@ -58,7 +58,7 @@ func loadKey(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	b, err := root.ReadFile(keyName)
 	if errors.Is(err, fs.ErrNotExist) {
 		b = make([]byte, 32)
