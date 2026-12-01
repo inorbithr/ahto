@@ -9,6 +9,7 @@ file, so it is versioned, reviewed and merged like code.
 | `rfc/` | Proposals for how to build something, before it is built. |
 | `adr/` | Decisions that were made, and why. |
 | `studies/` | Measurements, with the question asked before the result. |
+| `specs/` | TLA+ specifications of the protocols, checked with `mise run spec:check` (RFC 0036, `docs/specs.md`). |
 | `canvas/` | Boards, in the InOrbit canvas format (`iohr.canvas`, version 3). |
 | `models/` | 3D models, in glTF 2.0. Empty for now. |
 | `roles/` | The built-in InOrbit roles for this project: `security` and the engineer of its language. Each line names its source. |

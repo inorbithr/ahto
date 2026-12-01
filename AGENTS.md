@@ -24,6 +24,8 @@
 - **Test against the running gateway first,** then read the code. A change to a tool is done
   when a call to the gateway proves it.
 - `mise run lint` and `mise run test` must pass. Commits follow Conventional Commits.
+- **A protocol change changes its TLA+ spec** in `atlas/specs/` in the same PR, and
+  `mise run spec:check` passes (opt-in, needs Java; `docs/specs.md`, RFC 0036).
 - `.claude/settings.json`, the `ahto-mcp` skill (`.claude/skills/ahto-mcp`, with
   `.agents/skills/ahto-mcp` pointing to it) and this file are shared (ADR 0012). Personal
   settings go in `.claude/settings.local.json`, which git ignores.

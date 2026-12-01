@@ -171,7 +171,7 @@ says when files are parsed again.
 | API | [The API](#the-api), [The gateway](docs/gateway.md) |
 | Security and access | [Security](docs/security.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
 | Run and operate | [Configuration](docs/configuration.md), [Networking and peers](docs/networking.md), [Organizations](docs/p2p.md), [Storage adapters](docs/adapters.md) |
-| Project | [Development](docs/development.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
+| Project | [Development](docs/development.md), [Formal specs](docs/specs.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
 
 ## Licence
 

@@ -1,0 +1,213 @@
+---
+kind: rfc
+number: 36
+title: Formal specs for the p2p protocols, checked with TLC
+status: draft
+date: 2026-12-01
+public: false
+summary: "Every RFC that adds or changes a protocol between nodes gets a TLA+ spec of its safety properties, and of liveness where it matters, before its code. Specs live in atlas/specs as a .tla and small-constant .cfg files; the RFC links its spec, and a spec changes in the same PR as its protocol. `mise run spec:check [name]` runs TLC from one pinned, SHA-256-checked tla2tools.jar cached outside the repo; it is opt-in and in no default gate. TLC is bounded model checking, not proof. A window the code leaves open is a property in the spec with a cfg that expects it violated. Every counterexample TLC finds in a kept property becomes a Go regression test. The first spec is the v1 membership log, sync and gater."
+---
+
+# Formal specs for the p2p protocols, checked with TLC
+
+## Asked (owner, 2026-12-01)
+
+Add formal specification to ahto: TLA+ specs for the protocols, written before their code,
+with a check that is opt-in and costs nothing to anyone who does not run it. The maintainer
+agreed to the shape: a clone of its own, an opt-in `spec:check` task, one pull request.
+
+## What exists (read 2026-12-01, main at 1e7013e)
+
+- **Protocols between nodes, all in `src/p2p`.** The v1 membership log (`members.go`), its
+  sync over the `members` stream (`node.go`, `sync.go`), the connection gater (`gater.go`),
+  the v2 log with guardians and quorums (`logv2.go`, `snapshot.go`, `quorum.go`), and the
+  authority group with leases and co-signing (`src/p2p/authority`). RFC 0008 names the
+  network, RFC 0014 the v2 log and recovery, RFC 0030 agent dispatch to a peer, RFC 0034
+  organizations and what a node shares with each.
+- **One model already exists, in Go.** `TestModelLeases` (`src/p2p/authority/model_test.go`,
+  RFC 0014) explores the lease protocol, the sequencer and rekeys: every interleaving to depth
+  5, then seeded random walks, checked against the revocation bounds with the real
+  `leaseHolds`. `TestModelCatchesBrokenRules` breaks five rules one at a time and each is
+  caught. Study 0023 reports its numbers. It runs real code, so it finds code bugs a spec
+  cannot; it covers a depth, not every state, and only leases.
+- **No TLA+ anywhere.** No `.tla` file, no TLC task, no spec named in an RFC.
+- **Go tests of the v1 log** (`src/p2p/members_test.go`): `TestLog` (forged entries, forks,
+  gaps, a stranger's key), `TestMembers` (a revoked member is cut off on a live network),
+  `TestPolicyLogDecides` (the gater's decision for live, revoked, unlisted and disabled
+  peers). No test covered a delegated key until this RFC's chunk 1.
+
+Sources (checked 2026-12-01):
+
+- Leslie Lamport, *The TLA+ Home Page*, https://lamport.azurewebsites.net/tla/tla.html: the
+  language, TLC, the TLA+ proof system (TLAPS).
+- tlaplus/tlaplus releases, https://github.com/tlaplus/tlaplus/releases: v1.7.4 (published
+  2024-08-05) is the newest release not marked pre-release; v1.8.0 is a pre-release published
+  2026-11-28.
+- Hillel Wayne, *Learn TLA+*, https://learntla.com/: invariants, temporal properties,
+  fairness, and reading TLC's error traces.
+- Chris Newcombe, Tim Rath, Fan Zhang, Bogdan Munteanu, Marc Brooker, Michael Deardeuff,
+  "How Amazon Web Services Uses Formal Methods", *Communications of the ACM* 58(4), April
+  2015, https://doi.org/10.1145/2699417: TLA+ specs of production protocols found subtle
+  bugs that tests and reviews had missed, with small models checked by TLC.
+
+## Decision
+
+1. **A protocol RFC gets a spec before its code.** Any RFC that adds or changes what nodes
+   send each other, or what a node decides from it, writes a TLA+ spec of its safety
+   properties first, and of liveness where a property has to happen eventually (a revoke
+   takes effect, a lease ends). The RFC names the spec and each property in its text.
+2. **The spec changes with the protocol.** A pull request that changes a protocol's
+   behaviour changes its spec in the same PR, and `spec:check` passes on it.
+3. **Specs live in `atlas/specs/`.** One `<Name>.tla` per protocol, one or more
+   `<Name>[.<case>].cfg` beside it, each with constants small enough that TLC finishes in
+   under a minute on one worker.
+4. **`mise run spec:check [name]` runs them.** Java 11 or newer and one tla2tools.jar, pinned
+   by version and SHA-256, cached in the user's cache directory, never committed. No default
+   gate runs it (`ci`, `check`, `test` and CI stay as they are).
+5. **TLC is bounded model checking, not proof.** A pass means no reachable state of that
+   model, at those constants, breaks a property. TLAPS (proofs) or Apalache (symbolic
+   checking) may come later for a spec whose bounds are not convincing; neither is part of
+   this RFC.
+6. **A window is a property too.** When the code does not keep something one would expect,
+   the spec states it as a property, and a cfg whose first line is
+   `\* expect: violated <Name>` shows TLC breaking it. The check fails if that window
+   closes unnoticed, so closing it updates the spec on purpose.
+7. **Counterexamples become Go tests.** Every trace TLC finds against a kept property, from
+   a real defect or a mutation that shows the property bites, is checked against the Go
+   tests. A trace no test covers becomes one.
+
+Why TLA+ and TLC, not more Go models: a spec states the protocol before code exists, so the
+RFC's review can argue about it; TLC checks every state of a small model, where a Go model
+reaches a depth. Both are kept: the Go model of leases stays, and a spec does not replace a
+test that runs the real code.
+
+Why opt-in: the check needs a JVM and a 2.3 MB jar, and a spec run is slower than unit tests.
+Nobody who does not change a protocol should pay for it.
+
+## Design
+
+### Layout and the check
+
+```text
+atlas/specs/
+  MembershipLog.tla              the module: constants, state, actions, properties
+  MembershipLog.cfg              the properties the code keeps
+  MembershipLog.bootstrap.cfg    the same with a pinned bootstrap peer
+  MembershipLog.stale.cfg        \* expect: violated RevokedEverywhereAtOnce
+  ...
+scripts/spec-check.sh            what `mise run spec:check` runs
+```
+
+`scripts/spec-check.sh [-v] [name]`:
+
+- fetches `tla2tools.jar` of the pinned version once, checks its SHA-256 and keeps it in
+  the user's cache directory (`~/Library/Caches/ahto/tla` on macOS,
+  `$XDG_CACHE_HOME/ahto/tla` elsewhere); a mismatch deletes the download and stops;
+- runs TLC once per cfg (`-workers 1`), on a copy of the specs in a temporary directory so
+  no trace or state files land in the repository;
+- a cfg passes when TLC reports no error, or, for an `expect` cfg, exactly that property
+  violated; the script prints one line per cfg with the state counts and the time, the full
+  TLC output for a failure, and exits non-zero if any cfg failed;
+- `name` is a spec (`MembershipLog`) or one cfg (`MembershipLog.file`); `-v` prints TLC's
+  output for every run.
+
+### The first spec: `MembershipLog`
+
+It models the v1 membership log and what reads it, at the level of the code:
+
+- `Log.Append` and `Log.Merge` (`members.go`): an entry is the same, a fork, a bad entry, a
+  gap or new, decided by the hash chain and the signer;
+- `Node.Sync` and `handleSync` (`node.go`): each side sends the entries the other lacks,
+  from one before its head, and merges what it gets; `saveLog` merges the log file and
+  writes it back;
+- the CLI's `p2p sign` writing an entry into a node's log file, and SIGHUP reloading it;
+- the gater (`gater.go`, `Policy.Allowed`): a peer the log names is allowed while live; a
+  peer it does not name, only when pinned as bootstrap;
+- `Node.enforce`, from a log change or the tick: close every peer the log no longer allows.
+
+It abstracts: signatures and hashes are perfect; there is no time or expiry, and the tick is
+weak fairness on `Enforce`; one sync is one atomic step; roles, names, the network id, the
+disabled list and the v2 log are out.
+
+Constants of `MembershipLog.cfg`: two nodes, one peer, one delegate key, the CA, logs of up
+to three entries. TLC (v1.7.4, one worker) visits 257,305 states, 47,136 distinct, in about
+11 s. The bootstrap cfg: 563,761 states, 94,870 distinct, about 20 s.
+
+Properties the code keeps, all checked by `MembershipLog.cfg` and
+`MembershipLog.bootstrap.cfg`:
+
+| Property | What it says |
+| --- | --- |
+| `TypeOK` | Every variable has the shape the spec says. |
+| `SignedByAdmin` | Every entry of every copy is signed by the CA or by a key the CA delegated in the entries before it; only the CA delegates; genesis is first and only first. Stated without the spec's own validity check, so a change to that check shows. |
+| `GaterAdmission` | A node is connected to a peer only while its own log entitles the peer (named, last entry an admit) or the peer is pinned and unnamed, or while an enforce is due after its log grew. |
+| `NoSilentSync` | A sync that both sides report as clean never leaves their logs forked. |
+| `RevokeTakesEffect` | A peer the log stops entitling is disconnected, unless a later entry entitles it again (a leads-to property, under the tick's fairness). |
+
+Each kept property was shown to bite by a mutation (`docs/specs.md` lists them): drop the
+revoke check in the gater, the admin check in validity, or the fork report in append, or
+remove the tick's fairness, and TLC reports a counterexample within seconds.
+
+### What the first spec found
+
+Four windows, each a property with a cfg that expects it violated. Whether to close one is
+a protocol decision for its own RFC; this RFC changes no protocol code.
+
+| Window cfg | Property TLC breaks |
+| --- | --- |
+| `MembershipLog.stale.cfg` | `RevokedEverywhereAtOnce`: a node that has not synced still serves a peer another node revoked. |
+| `MembershipLog.fork.cfg` | `NoFork`: two admins signing into different copies fork the log, and nothing merges it. |
+| `MembershipLog.file.cfg` | `NoSilentFileDrop`: an entry signed into a node's file can be replaced when the node saves after a sync. |
+| `MembershipLog.forkclass.cfg` | `ForksAlwaysIncident`: some forks are reported as a bad entry rather than a fork. |
+
+The counterexample to the mutated gater (Sign a revoke, Reload, Enforce, Connect) is the case
+`TestPolicyLogDecides` already asserts. `SignedByAdmin` had no Go test for a delegated key:
+chunk 1 adds `TestDelegatedKeySigns`.
+
+### Reading and using a trace
+
+`docs/specs.md` is the how-to: when a change needs a spec, how to run one, how to read TLC's
+"The behavior up to this point is" trace state by state, and how to turn it into a Go test
+(the actions name the Go functions; the test drives them in the trace's order and asserts
+the property).
+
+## Chunks, each with its grouped tests
+
+1. **This RFC, the check and the first spec.**
+   - Build: `atlas/specs/MembershipLog.tla` and its six cfgs, `scripts/spec-check.sh`, the
+     `spec:check` task, `docs/specs.md`, and pointers in `AGENTS.md`, `atlas/README.md` and
+     the docs sidebar; `TestDelegatedKeySigns`.
+   - Tests: `mise run spec:check` passes all six runs; each mutation above fails the
+     expected cfg; `TestDelegatedKeySigns` fails when `apply` keeps an undelegated key.
+   - **Built (2026-12-01):** as above. All six runs take under a minute on one worker.
+2. **Invite and join (RFC 0034, chunk 3).** The invite's checks and the first sync after a
+   join: a node that joins never trusts a log whose genesis the fingerprint does not name.
+3. **Data out (RFC 0034, chunk 5, with RFC 0008 chunk 5).** Announce, serve, fetch and
+   dispatch with the share list: nothing leaves for a repository the node does not share, in
+   every interleaving with a share removed by reload. Written before that code.
+4. **Dispatch (RFC 0030).** A run is accepted, run and answered at most once per request,
+   and a peer that loses its admission mid-run gets no result.
+5. **The v2 log and quorums (RFC 0014).** Guardian quorums, `adminAt` and recovery. Leases
+   and co-signing keep the Go model as their check; a spec of them is written only if that
+   model's depth stops being convincing.
+
+## Risks
+
+- **A spec drifts from the code.** A spec is a second description and can say something the
+  code does not do. Each action names the Go function it models, the mutations show each
+  property can fail, and a protocol PR changes its spec in the same PR.
+- **Small constants miss a bug.** Two nodes and three entries cover the interleavings of the
+  sync and gater rules, not scale. The spec says its bounds; a bound that matters gets a cfg
+  of its own.
+- **The jar or the release changes.** The version and the SHA-256 are pinned; a mismatch
+  stops the check rather than running another binary.
+- **Nobody runs an opt-in check.** The protocol RFC names its spec and the PR shows the
+  `spec:check` output; a reviewer asks for it.
+
+## Not in this plan
+
+- TLAPS proofs and Apalache.
+- Running `spec:check` in CI or any default gate.
+- Closing the windows the first spec found; each is a protocol change with its own RFC.
+- Specs of the v2 log, leases and co-signing (chunk 5 above).
+- PlusCal; the specs are plain TLA+.
