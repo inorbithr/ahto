@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -30,8 +32,16 @@ func mirrorOf(lake string, t Task) mirror {
 // git runs git on the mirror, with the commit's .mailmap (a bare mirror has no HEAD to
 // find one by itself) and paths printed as they are.
 func (m mirror) git(ctx context.Context, args ...string) ([]byte, error) {
+	return m.gitIn(ctx, "", args...)
+}
+
+// gitIn is git with stdin, such as the object names cat-file --batch reads.
+func (m mirror) gitIn(ctx context.Context, stdin string, args ...string) ([]byte, error) {
 	full := append([]string{"-C", m.dir, "-c", "mailmap.blob=" + m.commit + ":.mailmap", "-c", "core.quotepath=off"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...) //nolint:gosec // git with arguments the bench builds
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -46,6 +56,16 @@ type Truth struct {
 	Accept []string `json:"accept"` // answers that pass, lower case; for commits, full ids
 	Count  int      `json:"count"`  // the winner's count (commits, lines or co-changes)
 	Next   int      `json:"next"`   // the runner-up's count, for the margin
+	// Also is what each of a task's other fields accepts (Task.Fields after the first).
+	Also map[string][]string `json:"also,omitempty"`
+}
+
+// accepts is what one field of the answer accepts.
+func (tr Truth) accepts(t Task, field string) []string {
+	if field == t.Field() {
+		return tr.Accept
+	}
+	return tr.Also[field]
 }
 
 // ErrNoTruth is a task git cannot answer, such as a path that is not at the commit.
@@ -65,6 +85,8 @@ func TruthOf(ctx context.Context, lake string, t Task) (Truth, error) {
 		return m.securityFix(ctx, t.Text)
 	case HotSpot:
 		return m.hotSpot(ctx, t.Since, t.Until)
+	case Lookup:
+		return m.lookup(ctx, t)
 	}
 	return Truth{}, fmt.Errorf("unknown family %q", t.Family)
 }
@@ -262,7 +284,8 @@ type Grade struct {
 
 var answerLine = regexp.MustCompile(`(?m)^\s*\**ANSWER:?\**:?\s*(\{.*\})\s*$`)
 
-// GradeReply reads the last ANSWER line of a reply and grades it against the truth.
+// GradeReply reads the last ANSWER line of a reply and grades every field of it against
+// the truth: a task with two fields passes when both do.
 func GradeReply(t Task, tr Truth, reply string) Grade {
 	all := answerLine.FindAllStringSubmatch(reply, -1)
 	if len(all) == 0 {
@@ -272,24 +295,50 @@ func GradeReply(t Task, tr Truth, reply string) Grade {
 	if json.Unmarshal([]byte(all[len(all)-1][1]), &obj) != nil {
 		return Grade{}
 	}
-	v, _ := obj[t.Field()].(string)
-	return Grade{Answer: v, Pass: Accepts(t, tr, v)}
+	g := Grade{Pass: true}
+	var got []string
+	for _, f := range t.Fields() {
+		v := answerValue(obj[f])
+		got = append(got, v)
+		g.Pass = g.Pass && acceptsField(f, tr.accepts(t, f), v)
+	}
+	g.Answer = strings.Join(got, "; ")
+	return g
+}
+
+// answerValue is an answer field as text: a model may write a number as a JSON number.
+func answerValue(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	return ""
 }
 
 var angled = regexp.MustCompile(`^(.*?)\s*<([^>]*)>\s*$`)
 
-// Accepts says whether an answer passes.
+// Accepts says whether an answer to the task's first field passes.
 func Accepts(t Task, tr Truth, answer string) bool {
+	return acceptsField(t.Field(), tr.Accept, answer)
+}
+
+// number is an answer that is one whole number, digit groups allowed ("1,204", "52 lines").
+var number = regexp.MustCompile(`^\D*?(\d[\d,_]*)\D*$`)
+
+// acceptsField says whether an answer to one field passes.
+func acceptsField(field string, accept []string, answer string) bool {
 	a := strings.ToLower(strings.TrimSpace(answer))
 	if a == "" {
 		return false
 	}
-	switch t.Field() {
+	switch field {
 	case "commit":
 		if len(a) < 7 || len(a) > 40 {
 			return false
 		}
-		for _, id := range tr.Accept {
+		for _, id := range accept {
 			if strings.HasPrefix(id, a) {
 				return true
 			}
@@ -297,19 +346,28 @@ func Accepts(t Task, tr Truth, answer string) bool {
 		return false
 	case "file":
 		a = strings.TrimPrefix(strings.TrimPrefix(a, "./"), "/")
-		for _, p := range tr.Accept {
+		for _, p := range accept {
 			if strings.ToLower(p) == a {
 				return true
 			}
 		}
 		return false
+	case "count", "line", "files", "lines":
+		m := number.FindStringSubmatch(a)
+		if m == nil {
+			return false
+		}
+		n, err := strconv.Atoi(strings.NewReplacer(",", "", "_", "").Replace(m[1]))
+		return err == nil && slices.Contains(accept, strconv.Itoa(n))
+	case "version":
+		return slices.Contains(accept, strings.TrimPrefix(a, "v"))
 	}
 	cands := []string{a}
 	if m := angled.FindStringSubmatch(a); m != nil {
 		cands = []string{strings.TrimSpace(m[1]), m[2]}
 	}
 	for _, c := range cands {
-		for _, v := range tr.Accept {
+		for _, v := range accept {
 			if c != "" && c == v {
 				return true
 			}

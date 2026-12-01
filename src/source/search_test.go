@@ -201,6 +201,11 @@ func TestSearch(t *testing.T) {
 		if g := r.GetGroups()[0]; len(g.GetHits()) != 1 || g.GetTotal() != 5 || hitNames(g)[0] != "Conn" {
 			t.Errorf("limit 1: %v", g)
 		}
+		// A symbol's start_line is its declaration's line, after its doc comment: type Conn
+		// is on line 7, its doc on line 6.
+		if l := r.GetGroups()[0].GetHits()[0].GetSymbol().GetStartLine(); l != 7 {
+			t.Errorf("Conn start_line = %d, want 7, the type line", l)
+		}
 		// The start of a commit id finds that commit first.
 		r = search(url.Values{"text": {head[:8]}, "kinds": {"SEARCH_KIND_COMMIT"}})
 		if g := r.GetGroups()[0]; g.GetTotal() != 1 || g.GetHits()[0].GetCommitHit().GetOid() != head {

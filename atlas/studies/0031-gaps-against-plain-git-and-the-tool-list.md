@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Fourteen gaps (G1 to G14) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) and G14 (blame by author) are fixed; the rest are planned here."
+summary: "Eighteen gaps (G1 to G18) and eight duplicates (D1 to D8) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) G14 (blame by author), G16 (a symbol's line is its declaration line), G17 (hot_files over the last N commits) and G18 (exported_api for one type) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -37,6 +37,9 @@ unless a line says otherwise.
 | G13 | Commit hits name two commits | security fix runs called `source_get_commit` after `source_search` with kind commits, to tell the hit's commit from the `commit` field beside it | a hit's `commit` was the head the search read, also for a commit hit, whose own id sits in `commit_hit.oid` |
 | G14 | Who owns a file's lines | History bench (ownership, lines kind, seed 1, 2026-12-01): ahto alone cost $0.026 to $0.050 a run against git's $0.023, with 4.8k to 10.4k input tokens | `source_get_blame` answers every hunk and commit; the agent needs only lines per author, which `git blame` piped to a count gives in a few lines |
 | G15 | A new folder per run | History bench, full run on the current build, 2026-12-01: every ahto alone run wrote about 3.9k tokens to the prompt cache, about half of its $0.021; two `claude -p` calls in one folder wrote 2,417 tokens then none ($0.0098 then $0.0004), in a new folder each wrote 2,417 again | the bench gave each ahto alone run an empty `Dir`, so `runProcess` made a new temp folder; the CLI's system prompt names its folder, so the cache missed it every run. The git arms reuse one clone folder per repository and pay it once |
+| G16 | A symbol's line | History bench, lookup family, definition kind, 2026-12-01: ahto alone was wrong 6 of 6 times, each by the length of the doc comment | `symbols.start_line` counts from the doc comment; `source_search`, `explain_symbol` and `exported_api` each answered it as the symbol's line |
+| G17 | The last N commits | lookup family, recent hot kind: ahto alone read the history in one large answer, $0.050 a run against git's $0.021 | `hot_files` took a time window but not a count of commits, so `git log -n N` had no built-in |
+| G18 | One type's methods | lookup family, methods kind: ahto alone took 6.3 turns and $0.049 a run against git's 2.7 and $0.028 | `exported_api` listed a whole path; nothing kept one type's members, so agents read files and wrote SQL |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -66,6 +69,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 | D5 | Three caches | the built-in LRU in src/function, `cached` in src/source/service.go, and a third the speed side named |
 | D6 | Two MCP code paths | src/protocol/mcp.go and src/agent/mcp.go |
 | D7 | `repo` and `repository` for the same field | the proto |
+| D8 | Three readers of a symbol's line, each from `start_line` | `SearchSymbols` (src/query/search.go), `explain_symbol` and `exported_api` (src/source/agenttools.go, builtins.go); folded into `query.DeclLineSQL` with G16 |
 
 ## What was decided
 
@@ -115,6 +119,15 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G15: every ahto alone run works in one empty folder, `ahto-only` under `-work`, as the git arms work in one
   clone per repository. A person runs their agent in one project folder, so this is the usual case, not a
   bench trick. `-work` now defaults to one new temp folder for the clones and this folder together.
+- G16: a symbol's line is the line it declares its name on: the line after its last doc comment line, else
+  `start_line` (`query.DeclLineSQL`). `source_search` (`SymbolHit.start_line`), `explain_symbol` and
+  `exported_api` answer it. The meaning of `SymbolHit.start_line` changes with it, which the proto says; the
+  lake column keeps its meaning, a symbol's span with its comment. Not
+  taken here: `largest_functions` and `duplicate_functions` still answer `start_line`, the comment's line.
+- G17: `hot_files` takes `last`, the newest N non-merge commits by commit time, as `git log --no-merges -n N`.
+- G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
+  leaves fields out, as before.
+- G16 to G18: the server instructions name one tool per question kind of the lookup family.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -148,6 +161,12 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   back.
 
 - G15: `ahtoDir` in src/bench/history/run.go, set for the ahto_only arm.
+
+- G16 to G18: `DeclLineSQL` in src/query/search.go; `last` in `HotWindowQuery` (src/query/history.go) and the
+  `hot_files` manifest; `container` in the `exported_api` manifest (src/source/builtins.go); the tool sentences
+  in src/protocol/mcpsize.go. `TestAgentTools` checks the definition line and the container,
+  `TestHistoryBuiltins` checks `last` against `git log --no-merges -n 3`, `TestSearch` checks a hit's line, and
+  `TestMCPPrompts` the instructions. Each failed before the change.
 
 ## Proof
 
@@ -216,3 +235,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   file, and the site's `/proof` page shows it by family and by question.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
+- G16 to G18 on the History bench, lookup family, 16 tasks, three seeds, sonnet, 2026-12-01: ahto alone passes
+  48 of 48 (was 42 of 48) in 2.02 turns at $0.015 a run (was 3.27 and $0.028), 5.9 s a run. Git alone passes
+  46 of 48 in 2.25 turns at $0.024, 6.3 s. Details in Study 0009. `go test -tags duckdb_arrow ./src/source/
+  ./src/query/ ./src/protocol/... ./src/function/... ./src/bench/...` passes.

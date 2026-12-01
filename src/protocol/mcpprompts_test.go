@@ -14,7 +14,11 @@ func TestMCPPrompts(t *testing.T) {
 	c := connectTo(t, url+"/mcp")
 	if in := c.InitializeResult().Instructions; !strings.Contains(in, "source_list_repositories") || !strings.Contains(in, PromptExplain) ||
 		!strings.Contains(in, "hot_files") || !strings.Contains(in, "co_changes") || !strings.Contains(in, "introduced_by") ||
-		!strings.Contains(in, "run_summary") || !strings.Contains(in, "run_changes") {
+		!strings.Contains(in, "run_summary") || !strings.Contains(in, "run_changes") ||
+		// The first test's questions (Study 0009), each one call: hot_files last, exported_api
+		// container, language_breakdown path, explain_symbol for a definition and its callers.
+		!strings.Contains(in, "args.last") || !strings.Contains(in, "args.container") ||
+		!strings.Contains(in, "language_breakdown") || !strings.Contains(in, "explain_symbol") {
 		t.Errorf("instructions lack the when-to-use hints: %q", in)
 	}
 	list, err := c.ListPrompts(t.Context(), nil)
