@@ -33,6 +33,7 @@ import {
   listTargets,
   outOfRange,
   placeText,
+  attrRows,
   RANGES,
   rangeOf,
   readFailure,
@@ -1882,7 +1883,7 @@ function TraceView({ id }: { id: string }) {
           <Intake d={t.data} />
           {picked ? (
             <RightPanel>
-              <InspectorHead title={`Span · ${picked.name}`} onClose={close} />
+              <InspectorHead sentence title={`Span · ${picked.name}`} onClose={close} />
               <SpanDetail span={picked} t0={t0} logs={logs} version={s.version} />
             </RightPanel>
           ) : null}
@@ -2054,7 +2055,7 @@ function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs:
   const where = placeText(span.code?.path ?? "", span.code?.line ?? 0);
   return (
     <>
-      <Sec title="Status">
+      <Sec sentence title="Status">
         <div className="flex items-start gap-2">
           <Pill square tone={span.error ? "bad" : "live"}>
             {span.error ? "Error" : "Ok"}
@@ -2081,7 +2082,7 @@ function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs:
           />
         </div>
       </Sec>
-      <Sec title="Go deeper">
+      <Sec sentence title="Go deeper">
         {href && span.code ? (
           <div className="grid gap-1 text-[12.5px]">
             <a href={href} className={LINK}>
@@ -2109,15 +2110,15 @@ function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs:
           <span className="font-mono">service.version</span> names the build. ahto opens the code at that commit, with blame and history.
         </p>
       </Sec>
-      <Sec title="Attributes" aside={<span className="text-muted-foreground font-mono text-[11px]">OpenTelemetry</span>}>
+      <Sec sentence title="Attributes" aside={<span className="text-muted-foreground font-mono text-[11px]">OpenTelemetry</span>}>
         {span.attributes.length ? (
-          <Facts wrap rows={span.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} />
+          <Facts keys rows={attrRows(span.attributes, span.code)} />
         ) : (
           <p className="text-muted-foreground text-[12px]">The span has no attributes.</p>
         )}
       </Sec>
       {span.events.length ? (
-        <Sec title={`Events · ${span.events.length}`}>
+        <Sec sentence title={`Events · ${span.events.length}`}>
           <ul className="grid gap-2.5 text-[12.5px]">
             {span.events.map((e, i) => {
               const et = usOf(e.time);
@@ -2129,7 +2130,7 @@ function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs:
                   </div>
                   {e.attributes.length ? (
                     <div className="mt-1">
-                      <Facts wrap rows={e.attributes.map((a) => [a.key, a.value] as [string, ReactNode])} />
+                      <Facts keys rows={attrRows(e.attributes, span.code)} />
                     </div>
                   ) : null}
                 </li>
@@ -2138,7 +2139,7 @@ function SpanDetail({ span, t0, logs, version }: { span: Span; t0: number; logs:
           </ul>
         </Sec>
       ) : null}
-      <Sec title={`Logs from this span · ${mine.length}`}>
+      <Sec sentence title={`Logs from this span · ${mine.length}`}>
         {mine.length ? (
           <ul className="grid gap-1.5 text-[12px]">
             {mine.map((l, i) => (
@@ -2198,9 +2199,7 @@ function CrashView({ id }: { id: string }) {
           </div>
           {tab === "panic" ? <PanicTab c={c} now={now} /> : <GoroutinesTab c={c} params={params} set={set} />}
           <RightPanel>
-            <div className="flex h-10 shrink-0 items-center border-b px-4">
-              <span className={EYEBROW}>Inspector</span>
-            </div>
+            <InspectorHead sentence />
             <WhereItBroke c={c} now={now} />
           </RightPanel>
         </>
@@ -2259,12 +2258,16 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
   const seen = !s ? "" : s.count > 1 ? `first seen ${firstSeen}, ${num(s.count)} times since` : `seen once, at ${firstSeen}`;
   return (
     <>
-      <header>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="text-muted-foreground font-mono text-[11.5px]">panic</span>
-          <h1 className="min-w-0 font-mono text-[16px] font-semibold break-words">{s?.panic || "panic"}</h1>
+      <header className="border-destructive/25 bg-destructive/[0.06] rounded-lg border px-4 py-3">
+        <div className="flex items-start gap-2.5">
+          <span className="pt-px">
+            <Pill square tone="bad">
+              panic
+            </Pill>
+          </span>
+          <h1 className="text-destructive min-w-0 font-mono text-[15px] leading-[22px] font-semibold break-words">{s?.panic || "panic"}</h1>
         </div>
-        <p className="text-muted-foreground mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px]">
+        <p className="text-muted-foreground mt-1 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px]">
           {g ? (
             <span>
               goroutine {g.id} [{g.state}]
@@ -2521,10 +2524,10 @@ function WhereItBroke({ c, now }: { c: Crash; now: number }) {
   const href = codeHref(c.summary?.top?.code);
   return (
     <>
-      <Sec title="Where it broke">
+      <Sec sentence title="Where it broke">
         <BrokeFacts c={c} now={now} />
       </Sec>
-      <Sec title="Next">
+      <Sec sentence title="Next">
         <ul className="grid gap-1.5 text-[12.5px]">
           {href ? (
             <li>

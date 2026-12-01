@@ -1097,20 +1097,29 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
   );
 }
 
-/** One inspector section, the design canvas's `.sec` (v19): 14px by 16px, a rule below, a small-caps head. */
+/** One inspector section, the design canvas's `.sec` (v19): 14px by 16px, a rule below, a small-caps head.
+ *  `sentence` writes the head as the Debugger's canvas does: sentence case in the text colour. */
 export function Sec({
   title,
   aside,
+  sentence,
   children,
 }: {
   title: string;
   aside?: ReactNode;
+  sentence?: boolean;
   children: ReactNode;
 }) {
   return (
     <section className="border-b px-4 py-3.5">
       <div className="mb-2.5 flex min-h-5 items-center justify-between gap-2">
-        <h3 className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.09em] uppercase">
+        <h3
+          className={
+            sentence
+              ? "min-w-0 truncate text-[12.5px] font-semibold"
+              : "text-muted-foreground text-[10.5px] font-semibold tracking-[0.09em] uppercase"
+          }
+        >
           {title}
         </h3>
         {aside}

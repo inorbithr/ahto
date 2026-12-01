@@ -594,6 +594,38 @@ export function placeText(file: string, line: number): string {
   return line > 0 ? `${short}:${line}` : short;
 }
 
+/** The attribute keys OpenTelemetry writes a span's source file under, new and old. */
+const FILE_KEYS = new Set(["code.file.path", "code.filepath"]);
+
+/** A folder on a build or run machine inside a value: under a home, build or system root, or a Windows
+ *  drive, up to the next space, quote or ":line". A URL path ("/v1/source/file") is not one. */
+const DISK_PATH =
+  /(?<![\w.~/-])(?:\/(?:home|Users|root|tmp|private|var|opt|srv|mnt|usr|go|build|builds|workspace|workspaces|runner|github)\/|[A-Za-z]:\\)[^\s"'():]+/g;
+
+/** Attributes that hold an address or a route rather than a file. */
+const NOT_A_FILE = /^(http|url|server|client|network|rpc|messaging)\./;
+
+/** A path cut to its last three segments after "…/" when it has more. */
+const lastSegs = (p: string) => {
+  const segs = p.split(/[\/\\]/).filter(Boolean);
+  return segs.length > 3 ? `…/${segs.slice(-3).join("/")}` : p;
+};
+
+/** A span's attributes as the inspector shows them, without the build machine's folders. The source file
+ *  is the repository's own path when the span's code resolved ("src/source/service.go"), and the folder
+ *  above it is cut from the other values too (an exception's stack trace). Any other folder on a disk
+ *  keeps its last three segments after "…/". */
+export function attrRows(attrs: { key: string; value: string }[], code: CodeRef | null | undefined): [string, string][] {
+  const file = attrs.find((a) => FILE_KEYS.has(a.key))?.value ?? "";
+  const rel = code?.path ?? "";
+  const root = rel && file.endsWith(`/${rel}`) ? file.slice(0, file.length - rel.length) : "";
+  const tidy = (v: string) => v.replace(DISK_PATH, (p) => (root && p.startsWith(root) ? p.slice(root.length) : lastSegs(p)));
+  return attrs.map((a) => {
+    if (FILE_KEYS.has(a.key)) return [a.key, root || a.value === rel ? rel || a.value : /^(\/|[A-Za-z]:\\)/.test(a.value) ? lastSegs(a.value) : a.value];
+    return [a.key, NOT_A_FILE.test(a.key) ? a.value : tidy(a.value)];
+  });
+}
+
 /** A Go function name without its module path: "github.com/a/b/src/source.(*Server).file" reads
  *  "source.(*Server).file". A slash inside a receiver or type parameters is kept. */
 export function funcText(fn: string): string {
