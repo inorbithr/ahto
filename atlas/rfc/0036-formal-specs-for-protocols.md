@@ -189,7 +189,24 @@ the property).
    and a peer that loses its admission mid-run gets no result.
 5. **The v2 log and quorums (RFC 0014).** Guardian quorums, `adminAt` and recovery. Leases
    and co-signing keep the Go model as their check; a spec of them is written only if that
-   model's depth stops being convincing.
+   model's depth stops being convincing. The first spec of this chunk is the guardian
+   quorum: opening, cancelling and closing a quorum, and the epoch certificates it signs
+   (`openQuorum`, `cancelQuorum` and `live` in `src/p2p/quorum.go`; `VerifyCert`, `Next`
+   and `Renewal` in `src/p2p/epoch.go`).
+6. **The spec check in CI (proposed; waits on the owner's go, not built).**
+   - Design: a workflow of its own, `.github/workflows/tla.yml`, apart from `ci.yml`. It
+     runs on pull requests and on main, only when a path under `atlas/specs/` or `src/p2p/`
+     changes, and runs `scripts/spec-check.sh`. The runner's JDK runs TLC, and the jar is
+     cached under a key made of its pinned SHA-256, so a cached jar is still checked before
+     it runs. Each cfg gets 120 s; a cfg that runs longer fails the job.
+   - It is not a required check at first, so a run that is skipped (a PR that touches
+     neither path) never blocks a merge or `ahto-release.sh`. It stays out of `mise run
+     ci`, `check` and `test`, which keep needing no Java.
+   - Tests: a PR that changes only `atlas/specs/` runs it and passes; a PR that changes
+     neither path does not run it; a cfg with a broken invariant fails the job and shows the
+     trace.
+   - When it has passed on main for a while, a later decision may make it required for PRs
+     that touch those paths.
 
 ## Risks
 
@@ -202,12 +219,14 @@ the property).
 - **The jar or the release changes.** The version and the SHA-256 are pinned; a mismatch
   stops the check rather than running another binary.
 - **Nobody runs an opt-in check.** The protocol RFC names its spec and the PR shows the
-  `spec:check` output; a reviewer asks for it.
+  `spec:check` output; a reviewer asks for it. Chunk 6, once it is approved, runs it on
+  every PR that touches a spec or `src/p2p`.
 
 ## Not in this plan
 
 - TLAPS proofs and Apalache.
-- Running `spec:check` in CI or any default gate.
+- Running `spec:check` in `mise run ci`, `check` or `test`, or as a required check. The
+  workflow in chunk 6 runs it on its own and is not required.
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
 - Specs of the v2 log, leases and co-signing (chunk 5 above).
 - PlusCal; the specs are plain TLA+.
