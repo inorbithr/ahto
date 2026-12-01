@@ -374,3 +374,7 @@ Chunk 1 is done when all of these hold:
     - Opened by name (`#/code/github.com%2Fgolang%2Fexample`), light and dark, overview and a file page: the three rows, in order, each linking to its probe page. Opened by id: the same three rows.
     - No list with no probes, on a gateway answering `public`, or with `ListProbes` denied. No console errors, no sideways scroll, and the page text holds no `/home/`, `/Users/`, `/root/` or `file://`.
     - `npx tsc -b` clean; `node --test test/*.test.ts` 462 tests, 461 pass, 0 fail, 1 skipped.
+  - **Deployed:** a6c3101 on the demo at 08:10 UTC; the server reports `v0.1.3-98-ga6c3101`. Checked on the live demo on 2026-12-01:
+    - `https://demo.ahto.dev/`, `/api/healthz` and `https://ahto.dev/` answer 200.
+    - The page, its entry script `/assets/index-D9qjVFJx.js` and the 24 files they load hold no `0x19` or `pages.dev`, and no link to the repository. The only email is `git@github.com`, a docs example. The only local paths are the `/Users/you/…` and `/home/you/…` examples.
+    - In headless Chrome, the golang/go code page opened by name (light and dark) and by id shows no probe list (the demo is public) and sends no `ListProbes` request; no console errors, no sideways scroll, no local paths.
