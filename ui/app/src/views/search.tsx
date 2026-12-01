@@ -108,7 +108,7 @@ const questionHit = (at: string, q: Question): Hit => ({
 
 const personHit = (at: string, p: Person, sc: number): Hit => ({
   key: `person:${p.name}`,
-  href: sqlHref(p.repo ?? at, aboutPerson(p.name)[0]!.sql),
+  href: sqlHref(p.repo ?? at, aboutPerson(p.name, p.names)[0]!.sql),
   icon: <Avatar name={p.name} size={16} />,
   name: p.name,
   sub: `${p.profile ? `${p.profile.login} · ` : ""}${plural(p.commits, "commit")}${p.last ? ` · last ${dayText(p.last)}` : ""}`,

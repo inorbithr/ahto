@@ -70,6 +70,10 @@ test("aboutPerson and aboutFile: by name only, scoped to the file's repository",
   const p = aboutPerson("Ann");
   assert.deepEqual(p.map((q) => q.label), ["What did Ann change lately?", "Which files does Ann change most?"]);
   assert.ok(p.every((q) => /author_name = 'Ann'/.test(q.sql) && !/email/.test(q.sql)));
+  // A person merged from two spellings is asked for both.
+  const two = aboutPerson("Ann Lee", ["Ann Lee", "Ann Lée", "Ann Lee"]);
+  assert.ok(two.every((q) => q.sql.includes("author_name IN ('Ann Lee', 'Ann Lée')")));
+  assert.equal(two[0]!.label, "What did Ann Lee change lately?");
   const f = aboutFile({ repo: "github.com/golang/example", path: "hello/hello.go" });
   assert.deepEqual(f.map((q) => q.label), ["Who knows hello.go best?", "What changes together with hello.go?"]);
   assert.ok(f.every((q) => /display_name = 'github.com\/golang\/example'/.test(q.sql)));

@@ -26,6 +26,8 @@ export type Person = {
   first?: number;
   last?: number;
   profile?: Profile;
+  /** Every name git recorded for this person, the shown one first, when `mergePeople` joined more than one. */
+  names?: string[];
   /** The repository this person commits to most, when they come from several (`peopleOf`). */
   repo?: string;
 };
@@ -343,11 +345,17 @@ export function peopleOf(repos: RepoLake[]): Person[] | null {
   );
 }
 
+/** A name as `mergePeople` compares it: without accents, case or repeated spaces, so "Ann Lée" is "ann lee". */
+export const nameKey = (name: string) =>
+  name.normalize("NFKD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+
 /** One person per email and per name, most commits first. One email is one person; and since the UI shows people
  *  by name only (never an email) and the lake's questions ask by author_name, one name with two emails is one
- *  row too, not two that look the same. The first name seen is the one shown, and the first forge profile seen is
- *  kept. A blank name joins nobody: authors git recorded with no name stay apart (on the public demo they have
- *  no email either, so nothing says they are one person). */
+ *  row too, not two that look the same. Names are compared by `nameKey`, so a name typed once with an accent and
+ *  once without is one person. The first name seen is the one shown, every name joined is kept in `names` (the
+ *  lake's questions about the person ask for all of them), and the first forge profile seen is kept. A blank name
+ *  joins nobody: authors git recorded with no name stay apart (on the public demo they have no email either, so
+ *  nothing says they are one person). */
 export function mergePeople(people: Person[]): Person[] {
   const groups: Person[] = [];
   const byEmail = new Map<string, Person>();
@@ -359,10 +367,12 @@ export function mergePeople(people: Person[]): Person[] {
     if (!Number.isFinite(into.first)) into.first = undefined;
     if (!Number.isFinite(into.last)) into.last = undefined;
     into.profile ??= p.profile;
+    const names = [...(into.names ?? [into.name]), ...(p.names ?? [p.name])].filter((n) => n.trim());
+    if (new Set(names).size > 1) into.names = [...new Set(names)];
   };
   for (const p of people) {
     const email = p.email.trim().toLowerCase();
-    const name = p.name.trim().toLowerCase();
+    const name = nameKey(p.name);
     const one = (email && byEmail.get(email)) || (name ? byName.get(name) : undefined);
     let into: Person;
     if (!one) {
