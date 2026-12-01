@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,7 +29,10 @@ func DecideCommand() *ucli.Command {
 		ArgsUsage: "[state]",
 		Description: "The state is the argument, or standard input when there is none or it is -. Name a question with " +
 			"--choice name=a|b|c, --score name=low|mid|high (levels, lowest first) or --bool name, and give it " +
-			"instructions with --instructions name=text. An answer below the confidence threshold abstains.",
+			"instructions with --instructions name=text. An answer below the confidence threshold abstains; the agent " +
+			"provider's confidence is not calibrated, so it abstains only with --threshold. To record what really " +
+			"happened for a decision, give --outcome <decision id> and name=value arguments (an option, a score's " +
+			"position, true or false) instead of a state.",
 		Category: "Tools",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "gateway", Usage: "host:port of the gateway to call instead of the one at protocol.listen"},
@@ -36,11 +40,15 @@ func DecideCommand() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "score", Usage: "a question to rate on levels, name=low|mid|high; repeat for more"},
 			&ucli.StringSliceFlag{Name: "bool", Usage: "a yes or no question by name; repeat for more"},
 			&ucli.StringSliceFlag{Name: "instructions", Usage: "what to weigh for a question, name=text; repeat for more"},
+			&ucli.StringFlag{Name: "outcome", Usage: "a decision id: record what really happened with name=value arguments, instead of deciding"},
 			&ucli.StringFlag{Name: "provider", Usage: "local, jev or agent; default decide.provider"},
-			&ucli.FloatFlag{Name: "threshold", Usage: "abstain below this confidence, 0 to 1; default decide.threshold"},
+			&ucli.FloatFlag{Name: "threshold", Usage: "abstain below this confidence, 0 to 1; default decide.threshold (none for the agent provider)"},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.IsSet("outcome") {
+				return recordOutcome(ctx, cmd)
+			}
 			req, err := decideRequest(cmd)
 			if err != nil {
 				return err
@@ -50,15 +58,38 @@ func DecideCommand() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				t := newTable(len(out.GetAnswers()), "QUESTION", "ANSWER", "CONFIDENCE", "PROVIDER", "MODEL")
+				t := newTable(len(out.GetAnswers()), "QUESTION", "ANSWER", "CONFIDENCE", "CALIBRATED", "PROVIDER", "MODEL", "DECISION")
 				for _, name := range slices.Sorted(maps.Keys(out.GetAnswers())) {
 					a := out.GetAnswers()[name]
-					t.Add(name, answerText(req.GetQuestions()[name], a), fmt.Sprintf("%.2f", a.GetConfidence()), out.GetProvider(), out.GetModel())
+					t.Add(name, answerText(req.GetQuestions()[name], a), fmt.Sprintf("%.2f", a.GetConfidence()), cmp.Or(yes(out.GetCalibrated()), "no"), out.GetProvider(), out.GetModel(), out.GetDecisionId())
 				}
 				return printProto(cmd, []*decidev1.DecideResponse{out}, out, t)
 			})
 		},
 	}
+}
+
+// recordOutcome is `ahto decide --outcome <id> name=value...`: what really happened.
+func recordOutcome(ctx context.Context, cmd *ucli.Command) error {
+	req := &decidev1.RecordOutcomeRequest{DecisionId: cmd.String("outcome"), Outcomes: map[string]string{}}
+	for _, a := range cmd.Args().Slice() {
+		name, v, ok := strings.Cut(a, "=")
+		if !ok || name == "" {
+			return fmt.Errorf("outcome %q: want name=value", a)
+		}
+		req.Outcomes[name] = v
+	}
+	return withGateway(ctx, cmd, decidev1.NewDecideServiceClient, func(ctx context.Context, dc decidev1.DecideServiceClient) error {
+		out, err := dc.RecordOutcome(ctx, req)
+		if err != nil {
+			return err
+		}
+		if textOutput(cmd) {
+			_, err = fmt.Fprintln(cmd.Root().Writer, "recorded")
+			return err
+		}
+		return printProto(cmd, []*decidev1.RecordOutcomeResponse{out}, out, table{})
+	})
 }
 
 // decideRequest builds the request the flags and the state describe.

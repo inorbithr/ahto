@@ -23,6 +23,10 @@ const Name = "decide"
 // Log is where a decision is recorded: the run table's decisions table (runs.Store).
 type Log interface {
 	AddDecision(ctx context.Context, d runs.Decision) (runs.Decision, error)
+	// HashState is the keyed hash a state is named by in the table.
+	HashState(state string) string
+	GetDecision(ctx context.Context, id string) (runs.Decision, error)
+	SetOutcome(ctx context.Context, id, outcomes string) error
 }
 
 // Server is the decide service (proto/ahto/decide/v1).
@@ -57,6 +61,14 @@ func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 
 // AllowRemote says whether the gateway takes clients from other machines.
 func (s *Server) AllowRemote(on bool) { s.remote.Store(on) }
+
+// SetWarn sends w what a provider noticed but could work with: today, the fields the
+// hosted provider answered that this version does not know (names only, never values).
+func (s *Server) SetWarn(w func(string)) {
+	if j, ok := s.providers[Jev].(*JevProvider); ok {
+		j.warn = w
+	}
+}
 
 // SetLog records every decision in l; nil records none. onError is told of a write that
 // failed.
@@ -99,12 +111,8 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	threshold := s.cfg.Threshold
-	if req.Threshold != nil {
-		threshold = req.GetThreshold()
-	}
-	if threshold < 0 || threshold > 1 {
-		return nil, status.Errorf(codes.InvalidArgument, "threshold %v is not between 0 and 1", threshold)
+	if req.Threshold != nil && (req.GetThreshold() < 0 || req.GetThreshold() > 1) {
+		return nil, status.Errorf(codes.InvalidArgument, "threshold %v is not between 0 and 1", req.GetThreshold())
 	}
 	name := req.GetProvider()
 	if name == "" {
@@ -121,22 +129,69 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 		return nil, err
 	}
 	latency := time.Since(start)
-	answers, err := Settle(r, res, threshold)
+	answers, err := Settle(r, res, s.threshold(p, req))
 	if err != nil {
 		return nil, status.Errorf(codes.Aborted, "%s: %v", p.Name(), err)
 	}
 
 	resp := &decidev1.DecideResponse{
 		Answers: answersPB(answers), Provider: p.Name(), Model: res.Model, LatencyMs: latency.Milliseconds(),
+		Calibrated: Calibrated(p.Name()),
 	}
 	if l := s.log.Load(); l != nil {
-		d, err := (*l).AddDecision(ctx, decisionRow(r, caller(ctx), p.Name(), res.Model, latency, answers))
+		d, err := (*l).AddDecision(ctx, decisionRow((*l).HashState, r, caller(ctx), p.Name(), res.Model, latency, answers))
 		if err != nil && s.onLogError != nil {
 			s.onLogError(err)
 		}
 		resp.DecisionId = d.ID
 	}
 	return resp, nil
+}
+
+// Calibrated says whether the probabilities of the provider called name are calibrated:
+// a decision model's are, a language model's own numbers (the agent provider) are not.
+func Calibrated(name string) bool { return name != Agent }
+
+// threshold is where p abstains for req. A calibrated provider uses the request's, else
+// decide.threshold. The agent provider's confidence is not calibrated, so it abstains only
+// when the caller sets a threshold.
+func (s *Server) threshold(p Provider, req *decidev1.DecideRequest) float64 {
+	switch {
+	case req.Threshold != nil:
+		return req.GetThreshold()
+	case Calibrated(p.Name()):
+		return s.cfg.Threshold
+	}
+	return 0
+}
+
+// RecordOutcome records what really happened for a logged decision.
+func (s *Server) RecordOutcome(ctx context.Context, req *decidev1.RecordOutcomeRequest) (*decidev1.RecordOutcomeResponse, error) {
+	if err := s.Refuse(ctx); err != nil {
+		return nil, err
+	}
+	if req.GetDecisionId() == "" || len(req.GetOutcomes()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "an outcome needs a decision_id and at least one question's outcome")
+	}
+	l := s.log.Load()
+	if l == nil {
+		return nil, status.Error(codes.NotFound, "decisions are not logged on this gateway (the run table is not open)")
+	}
+	d, err := (*l).GetDecision(ctx, req.GetDecisionId())
+	if errors.Is(err, runs.ErrNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no decision %q", req.GetDecisionId())
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, "the decision log could not be read")
+	}
+	js, err := outcomesJSON(d.Answers, req.GetOutcomes())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if err := (*l).SetOutcome(ctx, d.ID, js); err != nil {
+		return nil, status.Error(codes.Internal, "the outcome could not be recorded")
+	}
+	return &decidev1.RecordOutcomeResponse{}, nil
 }
 
 // provider is the provider called name, or the error that says why it cannot be used.

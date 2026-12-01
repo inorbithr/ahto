@@ -13,9 +13,14 @@
 // replaces a deterministic security check. Egress, permissions and sandbox admission stay
 // rule-based: a model can be confidently wrong, and attacks on such models are published.
 //
-// The provider is local by default (a sidecar on this machine). A hosted provider is used
-// only when the owner configures it. Every decision is logged in the decisions table with
-// a hash of the state, never the state itself. A public gateway refuses the service.
+// The provider is the agent by default. A local sidecar and a hosted provider are used only
+// when the owner configures them. Every decision is logged in the decisions table with a
+// keyed hash of the state, never the state itself, and the real outcome can be recorded
+// beside it later. A public gateway refuses the service.
+//
+// Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
+// 10). A language model's own are not: the response says which with `calibrated`, and the
+// agent provider abstains on confidence only when the caller sets a threshold.
 
 package decidev1
 
@@ -102,7 +107,9 @@ type DecideRequest struct {
 	Questions map[string]*Question `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The provider for this call: local, jev or agent. Empty uses decide.provider.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold; 0 never abstains.
+	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold for a calibrated
+	// provider and never abstains for the agent provider, whose confidence is not calibrated;
+	// 0 never abstains.
 	Threshold     *float64 `protobuf:"fixed64,4,opt,name=threshold,proto3,oneof" json:"threshold,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -254,7 +261,11 @@ type DecideResponse struct {
 	LatencyMs int64 `protobuf:"varint,4,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
 	// The row of the decisions table that holds this decision; empty when the table is not
 	// open.
-	DecisionId    string `protobuf:"bytes,5,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
+	DecisionId string `protobuf:"bytes,5,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
+	// Whether the probabilities and the confidence are calibrated: true for a decision model
+	// (local, jev), false for the agent provider, whose numbers are what a language model
+	// says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+	Calibrated    bool `protobuf:"varint,6,opt,name=calibrated,proto3" json:"calibrated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -324,6 +335,106 @@ func (x *DecideResponse) GetDecisionId() string {
 	return ""
 }
 
+func (x *DecideResponse) GetCalibrated() bool {
+	if x != nil {
+		return x.Calibrated
+	}
+	return false
+}
+
+// RecordOutcomeRequest is the input of RecordOutcome.
+type RecordOutcomeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The decision, as DecideResponse.decision_id gave it.
+	DecisionId string `protobuf:"bytes,1,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
+	// What really happened, by question name: a choice's option, a score's position counted
+	// from 0, or true or false for a bool. Replaces any outcome recorded before.
+	Outcomes      map[string]string `protobuf:"bytes,2,rep,name=outcomes,proto3" json:"outcomes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordOutcomeRequest) Reset() {
+	*x = RecordOutcomeRequest{}
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordOutcomeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordOutcomeRequest) ProtoMessage() {}
+
+func (x *RecordOutcomeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordOutcomeRequest.ProtoReflect.Descriptor instead.
+func (*RecordOutcomeRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_decide_v1_decide_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RecordOutcomeRequest) GetDecisionId() string {
+	if x != nil {
+		return x.DecisionId
+	}
+	return ""
+}
+
+func (x *RecordOutcomeRequest) GetOutcomes() map[string]string {
+	if x != nil {
+		return x.Outcomes
+	}
+	return nil
+}
+
+// RecordOutcomeResponse is the output of RecordOutcome.
+type RecordOutcomeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecordOutcomeResponse) Reset() {
+	*x = RecordOutcomeResponse{}
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecordOutcomeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecordOutcomeResponse) ProtoMessage() {}
+
+func (x *RecordOutcomeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecordOutcomeResponse.ProtoReflect.Descriptor instead.
+func (*RecordOutcomeResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_decide_v1_decide_proto_rawDescGZIP(), []int{4}
+}
+
 // Answer is the answer to one question. Only the field of the question's type is set, and
 // none when abstained is true.
 type Answer struct {
@@ -351,7 +462,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_ahto_decide_v1_decide_proto_msgTypes[3]
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -363,7 +474,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_decide_v1_decide_proto_msgTypes[3]
+	mi := &file_ahto_decide_v1_decide_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -376,7 +487,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_ahto_decide_v1_decide_proto_rawDescGZIP(), []int{3}
+	return file_ahto_decide_v1_decide_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Answer) GetChoice() string {
@@ -447,7 +558,7 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\x0e2\x1c.ahto.decide.v1.QuestionTypeR\x04type\x12\"\n" +
 	"\finstructions\x18\x02 \x01(\tR\finstructions\x12\x18\n" +
 	"\aoptions\x18\x03 \x03(\tR\aoptions\x12\x16\n" +
-	"\x06levels\x18\x04 \x03(\tR\x06levels\"\x9d\x02\n" +
+	"\x06levels\x18\x04 \x03(\tR\x06levels\"\xbd\x02\n" +
 	"\x0eDecideResponse\x12E\n" +
 	"\aanswers\x18\x01 \x03(\v2+.ahto.decide.v1.DecideResponse.AnswersEntryR\aanswers\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12\x14\n" +
@@ -455,10 +566,21 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\n" +
 	"latency_ms\x18\x04 \x01(\x03R\tlatencyMs\x12\x1f\n" +
 	"\vdecision_id\x18\x05 \x01(\tR\n" +
-	"decisionId\x1aR\n" +
+	"decisionId\x12\x1e\n" +
+	"\n" +
+	"calibrated\x18\x06 \x01(\bR\n" +
+	"calibrated\x1aR\n" +
 	"\fAnswersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
-	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xbf\x02\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xc4\x01\n" +
+	"\x14RecordOutcomeRequest\x12\x1f\n" +
+	"\vdecision_id\x18\x01 \x01(\tR\n" +
+	"decisionId\x12N\n" +
+	"\boutcomes\x18\x02 \x03(\v22.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryR\boutcomes\x1a;\n" +
+	"\rOutcomesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x17\n" +
+	"\x15RecordOutcomeResponse\"\xbf\x02\n" +
 	"\x06Answer\x12\x16\n" +
 	"\x06choice\x18\x01 \x01(\tR\x06choice\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n" +
@@ -476,10 +598,11 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\x19QUESTION_TYPE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14QUESTION_TYPE_CHOICE\x10\x01\x12\x17\n" +
 	"\x13QUESTION_TYPE_SCORE\x10\x02\x12\x16\n" +
-	"\x12QUESTION_TYPE_BOOL\x10\x032o\n" +
+	"\x12QUESTION_TYPE_BOOL\x10\x032\xfb\x01\n" +
 	"\rDecideService\x12^\n" +
 	"\x06Decide\x12\x1d.ahto.decide.v1.DecideRequest\x1a\x1e.ahto.decide.v1.DecideResponse\"\x15\x82\xd3\xe4\x93\x02\x0f:\x01*\"\n" +
-	"/v1/decideB:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3"
+	"/v1/decide\x12\x89\x01\n" +
+	"\rRecordOutcome\x12$.ahto.decide.v1.RecordOutcomeRequest\x1a%.ahto.decide.v1.RecordOutcomeResponse\"+\x82\xd3\xe4\x93\x02%:\x01*\" /v1/decide/{decision_id}/outcomeB:Z8github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1b\x06proto3"
 
 var (
 	file_ahto_decide_v1_decide_proto_rawDescOnce sync.Once
@@ -494,31 +617,37 @@ func file_ahto_decide_v1_decide_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_decide_v1_decide_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ahto_decide_v1_decide_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_ahto_decide_v1_decide_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_ahto_decide_v1_decide_proto_goTypes = []any{
-	(QuestionType)(0),      // 0: ahto.decide.v1.QuestionType
-	(*DecideRequest)(nil),  // 1: ahto.decide.v1.DecideRequest
-	(*Question)(nil),       // 2: ahto.decide.v1.Question
-	(*DecideResponse)(nil), // 3: ahto.decide.v1.DecideResponse
-	(*Answer)(nil),         // 4: ahto.decide.v1.Answer
-	nil,                    // 5: ahto.decide.v1.DecideRequest.QuestionsEntry
-	nil,                    // 6: ahto.decide.v1.DecideResponse.AnswersEntry
-	nil,                    // 7: ahto.decide.v1.Answer.ProbabilitiesEntry
+	(QuestionType)(0),             // 0: ahto.decide.v1.QuestionType
+	(*DecideRequest)(nil),         // 1: ahto.decide.v1.DecideRequest
+	(*Question)(nil),              // 2: ahto.decide.v1.Question
+	(*DecideResponse)(nil),        // 3: ahto.decide.v1.DecideResponse
+	(*RecordOutcomeRequest)(nil),  // 4: ahto.decide.v1.RecordOutcomeRequest
+	(*RecordOutcomeResponse)(nil), // 5: ahto.decide.v1.RecordOutcomeResponse
+	(*Answer)(nil),                // 6: ahto.decide.v1.Answer
+	nil,                           // 7: ahto.decide.v1.DecideRequest.QuestionsEntry
+	nil,                           // 8: ahto.decide.v1.DecideResponse.AnswersEntry
+	nil,                           // 9: ahto.decide.v1.RecordOutcomeRequest.OutcomesEntry
+	nil,                           // 10: ahto.decide.v1.Answer.ProbabilitiesEntry
 }
 var file_ahto_decide_v1_decide_proto_depIdxs = []int32{
-	5, // 0: ahto.decide.v1.DecideRequest.questions:type_name -> ahto.decide.v1.DecideRequest.QuestionsEntry
-	0, // 1: ahto.decide.v1.Question.type:type_name -> ahto.decide.v1.QuestionType
-	6, // 2: ahto.decide.v1.DecideResponse.answers:type_name -> ahto.decide.v1.DecideResponse.AnswersEntry
-	7, // 3: ahto.decide.v1.Answer.probabilities:type_name -> ahto.decide.v1.Answer.ProbabilitiesEntry
-	2, // 4: ahto.decide.v1.DecideRequest.QuestionsEntry.value:type_name -> ahto.decide.v1.Question
-	4, // 5: ahto.decide.v1.DecideResponse.AnswersEntry.value:type_name -> ahto.decide.v1.Answer
-	1, // 6: ahto.decide.v1.DecideService.Decide:input_type -> ahto.decide.v1.DecideRequest
-	3, // 7: ahto.decide.v1.DecideService.Decide:output_type -> ahto.decide.v1.DecideResponse
-	7, // [7:8] is the sub-list for method output_type
-	6, // [6:7] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	7,  // 0: ahto.decide.v1.DecideRequest.questions:type_name -> ahto.decide.v1.DecideRequest.QuestionsEntry
+	0,  // 1: ahto.decide.v1.Question.type:type_name -> ahto.decide.v1.QuestionType
+	8,  // 2: ahto.decide.v1.DecideResponse.answers:type_name -> ahto.decide.v1.DecideResponse.AnswersEntry
+	9,  // 3: ahto.decide.v1.RecordOutcomeRequest.outcomes:type_name -> ahto.decide.v1.RecordOutcomeRequest.OutcomesEntry
+	10, // 4: ahto.decide.v1.Answer.probabilities:type_name -> ahto.decide.v1.Answer.ProbabilitiesEntry
+	2,  // 5: ahto.decide.v1.DecideRequest.QuestionsEntry.value:type_name -> ahto.decide.v1.Question
+	6,  // 6: ahto.decide.v1.DecideResponse.AnswersEntry.value:type_name -> ahto.decide.v1.Answer
+	1,  // 7: ahto.decide.v1.DecideService.Decide:input_type -> ahto.decide.v1.DecideRequest
+	4,  // 8: ahto.decide.v1.DecideService.RecordOutcome:input_type -> ahto.decide.v1.RecordOutcomeRequest
+	3,  // 9: ahto.decide.v1.DecideService.Decide:output_type -> ahto.decide.v1.DecideResponse
+	5,  // 10: ahto.decide.v1.DecideService.RecordOutcome:output_type -> ahto.decide.v1.RecordOutcomeResponse
+	9,  // [9:11] is the sub-list for method output_type
+	7,  // [7:9] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_ahto_decide_v1_decide_proto_init() }
@@ -533,7 +662,7 @@ func file_ahto_decide_v1_decide_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_decide_v1_decide_proto_rawDesc), len(file_ahto_decide_v1_decide_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   7,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

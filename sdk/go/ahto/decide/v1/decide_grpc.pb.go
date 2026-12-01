@@ -13,9 +13,14 @@
 // replaces a deterministic security check. Egress, permissions and sandbox admission stay
 // rule-based: a model can be confidently wrong, and attacks on such models are published.
 //
-// The provider is local by default (a sidecar on this machine). A hosted provider is used
-// only when the owner configures it. Every decision is logged in the decisions table with
-// a hash of the state, never the state itself. A public gateway refuses the service.
+// The provider is the agent by default. A local sidecar and a hosted provider are used only
+// when the owner configures them. Every decision is logged in the decisions table with a
+// keyed hash of the state, never the state itself, and the real outcome can be recorded
+// beside it later. A public gateway refuses the service.
+//
+// Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
+// 10). A language model's own are not: the response says which with `calibrated`, and the
+// agent provider abstains on confidence only when the caller sets a threshold.
 
 package decidev1
 
@@ -32,7 +37,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DecideService_Decide_FullMethodName = "/ahto.decide.v1.DecideService/Decide"
+	DecideService_Decide_FullMethodName        = "/ahto.decide.v1.DecideService/Decide"
+	DecideService_RecordOutcome_FullMethodName = "/ahto.decide.v1.DecideService/RecordOutcome"
 )
 
 // DecideServiceClient is the client API for DecideService service.
@@ -53,6 +59,14 @@ type DecideServiceClient interface {
 	// when it cannot be reached; ABORTED when it answered something that does not match the
 	// questions; PERMISSION_DENIED on a public gateway.
 	Decide(ctx context.Context, in *DecideRequest, opts ...grpc.CallOption) (*DecideResponse, error)
+	// Records what really happened for a decision made earlier, beside the decision in the
+	// decisions table, so a provider's probabilities can be checked against outcomes. The
+	// same rule as Decide: an admin only, never a public gateway. Errors: INVALID_ARGUMENT for
+	// an empty decision_id, no outcome, a name the decision did not ask or a value that does
+	// not fit the question (a choice's option as text, a score's position, true or false);
+	// NOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on
+	// a public gateway.
+	RecordOutcome(ctx context.Context, in *RecordOutcomeRequest, opts ...grpc.CallOption) (*RecordOutcomeResponse, error)
 }
 
 type decideServiceClient struct {
@@ -67,6 +81,16 @@ func (c *decideServiceClient) Decide(ctx context.Context, in *DecideRequest, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DecideResponse)
 	err := c.cc.Invoke(ctx, DecideService_Decide_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *decideServiceClient) RecordOutcome(ctx context.Context, in *RecordOutcomeRequest, opts ...grpc.CallOption) (*RecordOutcomeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecordOutcomeResponse)
+	err := c.cc.Invoke(ctx, DecideService_RecordOutcome_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +115,14 @@ type DecideServiceServer interface {
 	// when it cannot be reached; ABORTED when it answered something that does not match the
 	// questions; PERMISSION_DENIED on a public gateway.
 	Decide(context.Context, *DecideRequest) (*DecideResponse, error)
+	// Records what really happened for a decision made earlier, beside the decision in the
+	// decisions table, so a provider's probabilities can be checked against outcomes. The
+	// same rule as Decide: an admin only, never a public gateway. Errors: INVALID_ARGUMENT for
+	// an empty decision_id, no outcome, a name the decision did not ask or a value that does
+	// not fit the question (a choice's option as text, a score's position, true or false);
+	// NOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on
+	// a public gateway.
+	RecordOutcome(context.Context, *RecordOutcomeRequest) (*RecordOutcomeResponse, error)
 	mustEmbedUnimplementedDecideServiceServer()
 }
 
@@ -103,6 +135,9 @@ type UnimplementedDecideServiceServer struct{}
 
 func (UnimplementedDecideServiceServer) Decide(context.Context, *DecideRequest) (*DecideResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Decide not implemented")
+}
+func (UnimplementedDecideServiceServer) RecordOutcome(context.Context, *RecordOutcomeRequest) (*RecordOutcomeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecordOutcome not implemented")
 }
 func (UnimplementedDecideServiceServer) mustEmbedUnimplementedDecideServiceServer() {}
 func (UnimplementedDecideServiceServer) testEmbeddedByValue()                       {}
@@ -143,6 +178,24 @@ func _DecideService_Decide_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DecideService_RecordOutcome_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordOutcomeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DecideServiceServer).RecordOutcome(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DecideService_RecordOutcome_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DecideServiceServer).RecordOutcome(ctx, req.(*RecordOutcomeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DecideService_ServiceDesc is the grpc.ServiceDesc for DecideService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -153,6 +206,10 @@ var DecideService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Decide",
 			Handler:    _DecideService_Decide_Handler,
+		},
+		{
+			MethodName: "RecordOutcome",
+			Handler:    _DecideService_RecordOutcome_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

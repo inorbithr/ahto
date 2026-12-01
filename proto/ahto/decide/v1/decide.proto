@@ -9,9 +9,14 @@ syntax = "proto3";
 // replaces a deterministic security check. Egress, permissions and sandbox admission stay
 // rule-based: a model can be confidently wrong, and attacks on such models are published.
 //
-// The provider is local by default (a sidecar on this machine). A hosted provider is used
-// only when the owner configures it. Every decision is logged in the decisions table with
-// a hash of the state, never the state itself. A public gateway refuses the service.
+// The provider is the agent by default. A local sidecar and a hosted provider are used only
+// when the owner configures them. Every decision is logged in the decisions table with a
+// keyed hash of the state, never the state itself, and the real outcome can be recorded
+// beside it later. A public gateway refuses the service.
+//
+// Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
+// 10). A language model's own are not: the response says which with `calibrated`, and the
+// agent provider abstains on confidence only when the caller sets a threshold.
 package ahto.decide.v1;
 
 import "google/api/annotations.proto";
@@ -34,6 +39,20 @@ service DecideService {
   rpc Decide(DecideRequest) returns (DecideResponse) {
     option (google.api.http) = {
       post: "/v1/decide"
+      body: "*"
+    };
+  }
+
+  // Records what really happened for a decision made earlier, beside the decision in the
+  // decisions table, so a provider's probabilities can be checked against outcomes. The
+  // same rule as Decide: an admin only, never a public gateway. Errors: INVALID_ARGUMENT for
+  // an empty decision_id, no outcome, a name the decision did not ask or a value that does
+  // not fit the question (a choice's option as text, a score's position, true or false);
+  // NOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on
+  // a public gateway.
+  rpc RecordOutcome(RecordOutcomeRequest) returns (RecordOutcomeResponse) {
+    option (google.api.http) = {
+      post: "/v1/decide/{decision_id}/outcome"
       body: "*"
     };
   }
@@ -60,7 +79,9 @@ message DecideRequest {
   map<string, Question> questions = 2;
   // The provider for this call: local, jev or agent. Empty uses decide.provider.
   string provider = 3;
-  // Abstain below this confidence, 0 to 1. Unset uses decide.threshold; 0 never abstains.
+  // Abstain below this confidence, 0 to 1. Unset uses decide.threshold for a calibrated
+  // provider and never abstains for the agent provider, whose confidence is not calibrated;
+  // 0 never abstains.
   optional double threshold = 4;
 }
 
@@ -91,7 +112,23 @@ message DecideResponse {
   // The row of the decisions table that holds this decision; empty when the table is not
   // open.
   string decision_id = 5;
+  // Whether the probabilities and the confidence are calibrated: true for a decision model
+  // (local, jev), false for the agent provider, whose numbers are what a language model
+  // says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+  bool calibrated = 6;
 }
+
+// RecordOutcomeRequest is the input of RecordOutcome.
+message RecordOutcomeRequest {
+  // The decision, as DecideResponse.decision_id gave it.
+  string decision_id = 1;
+  // What really happened, by question name: a choice's option, a score's position counted
+  // from 0, or true or false for a bool. Replaces any outcome recorded before.
+  map<string, string> outcomes = 2;
+}
+
+// RecordOutcomeResponse is the output of RecordOutcome.
+message RecordOutcomeResponse {}
 
 // Answer is the answer to one question. Only the field of the question's type is set, and
 // none when abstained is true.

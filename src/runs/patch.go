@@ -134,9 +134,10 @@ var Views = []View{
 		Columns: []duckdb.Column{
 			col("id", vText), col("decided_at", vTime), col("caller", vText), col("provider", vText), col("model", vText),
 			col("questions_hash", vText), col("state_hash", vText), col("answers", vText), col("latency_ms", vInt),
-			col("abstained", vBool),
+			col("abstained", vBool), col("calibrated", vBool), col("outcomes", vText), col("outcome_at", vTime),
 		},
-		sel: `SELECT id, decided_at, caller, provider, model, questions_hash, state_hash, answers, latency_ms, abstained FROM decisions`,
+		sel: `SELECT id, decided_at, caller, provider, model, questions_hash, state_hash, answers, latency_ms, abstained,
+			COALESCE(calibrated, false), COALESCE(outcomes, ''), outcome_at FROM decisions`,
 	},
 }
 

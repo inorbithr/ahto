@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -74,12 +75,37 @@ type memLog struct {
 	rows []runs.Decision
 }
 
+func (m *memLog) HashState(s string) string { return "k:" + s[:1] + fmt.Sprint(len(s)) }
+
 func (m *memLog) AddDecision(_ context.Context, d runs.Decision) (runs.Decision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	d.ID = "01DECISION"
 	m.rows = append(m.rows, d)
 	return d, nil
+}
+
+func (m *memLog) GetDecision(_ context.Context, id string) (runs.Decision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.rows {
+		if d.ID == id {
+			return d, nil
+		}
+	}
+	return runs.Decision{}, runs.ErrNotFound
+}
+
+func (m *memLog) SetOutcome(_ context.Context, id, outcomes string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.rows {
+		if m.rows[i].ID == id {
+			m.rows[i].Outcomes = outcomes
+			return nil
+		}
+	}
+	return runs.ErrNotFound
 }
 
 func decide(t *testing.T, s *Server, provider string, state string) (*decidev1.DecideResponse, error) {
@@ -268,7 +294,7 @@ func TestLogRowHasNoRawState(t *testing.T) {
 			t.Errorf("the row holds %q: %s", leak, row)
 		}
 	}
-	if d.StateHash != runs.Hash(secretState) || d.QuestionsHash != runs.QuestionsHash([]string{"kind", "risk", "urgent"}) ||
+	if d.StateHash != l.HashState(secretState) || d.QuestionsHash != runs.QuestionsHash([]string{"kind", "risk", "urgent"}) ||
 		d.Provider != Local || d.Model != "jev-local" || d.Caller == "" || d.Abstained {
 		t.Errorf("row: %+v", d)
 	}
