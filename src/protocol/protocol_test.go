@@ -236,6 +236,13 @@ func TestMCP(t *testing.T) {
 		if tool.Name == "base_watch" && (!tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint) {
 			t.Errorf("base_watch is not read-only: %+v", tool.Annotations)
 		}
+		// Every tool states its open-world hint; MCP reads an unset one as open-world.
+		// The local tools are closed-world (false); base_check_update reaches GitHub (true).
+		if tool.Annotations.OpenWorldHint == nil {
+			t.Errorf("%s: OpenWorldHint is unset", tool.Name)
+		} else if want := tool.Name == "base_check_update"; *tool.Annotations.OpenWorldHint != want {
+			t.Errorf("%s: OpenWorldHint %v, want %v", tool.Name, *tool.Annotations.OpenWorldHint, want)
+		}
 		if tool.Name != "base_ping" {
 			continue
 		}

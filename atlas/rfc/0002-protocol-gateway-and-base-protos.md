@@ -652,3 +652,68 @@ it is.
   than the source. Run `mise run ui:build` first when it matters.
 - The demo is not changed: it is still built without the web app, and Caddy serves it.
 - The web app's own `llms.txt` is shadowed at the root by the gateway's page of that name.
+
+## Addition: every MCP tool states its open-world hint (2026-12-01)
+
+### What was asked
+
+An external MCP registry, M8ven's "MCP Trust Index", crawled the public gateway
+(`inorbithr-ahto`), graded it **B**, and flagged that the tools do not fully declare their
+annotation hints. The owner asked to fix the real findings and to add M8ven's badge to the
+README. Reviewing the tool builder against the MCP spec surfaced one genuine gap.
+
+### What was found (read 2026-12-01)
+
+- `tool()` (`src/protocol/mcp.go`) set three of the four MCP annotation hints —
+  `readOnlyHint`, `idempotentHint`, `destructiveHint` — and left `openWorldHint` unset on
+  every tool in `tools/list`.
+- Per the MCP spec an omitted `openWorldHint` defaults to **true** (open world). So a host
+  reads every ahto tool, the purely-local lake tools included, as reaching the open
+  internet — the opposite of ahto's "runs on your machine, nothing leaves it" promise.
+- `openWorldHint` was set in exactly one place, `describe_tools` (`mcpbrief.go`), never in
+  the live `tools/list` annotations the host actually consumes.
+- A strict registry (OpenAI's) rejects a tool missing any of the four hints; the omission
+  also costs the external grade.
+
+### What was decided, and why
+
+- Every tool states its open-world hint. ahto works on the repositories already on the
+  machine, a closed world, so a tool is `openWorldHint: false` unless it reaches past the
+  lake to the network.
+- The few tools that do reach the network are named explicitly in `openWorldTools` and are
+  `true`: add/sync a repository (clone or fetch a remote), sync advisories, check for a new
+  release, run or ask an agent.
+- A gateway-level Go classifier, not a proto field — the same shape the other three hints
+  already use (proto option, else a route/verb/name heuristic, else the config override). A
+  proto `open_world` option would force `buf generate` and regenerate the binary descriptor
+  and the UI catalog, a large toolchain-sensitive diff for a one-bit hint. The config
+  override (`protocol.mcp.tools.<tool>.open_world`) still wins, like the others.
+
+### What was built
+
+- `openWorld(rpc)` and the `openWorldTools` set in `src/protocol/mcp.go`; `tool()` now sets
+  `OpenWorldHint` from the override, else the classifier.
+- `OpenWorld *bool` on the `Tool` config struct (`src/protocol/config.go`), for symmetry
+  with the other three overridable hints.
+- `src/protocol/protocol_test.go`: in `TestMCP`, every tool in `tools/list` now asserts an
+  open-world hint — `false` for the local tools, `true` for `base_check_update`.
+
+### Proof (2026-12-01, macOS arm64, Go 1.27.4)
+
+- `go test ./src/protocol/` passes. `TestMCP` asserts each listed tool's `OpenWorldHint`:
+  `base_check_update` → true (reaches GitHub), `base_list_services`, `base_ping`,
+  `base_watch` and `base_watch_status` → false.
+- Fail-before confirmed: removing `OpenWorldHint: ow` from the annotations makes `TestMCP`
+  fail with "OpenWorldHint is unset" for every listed tool.
+- `mise run lint`: 0 issues. `~/.inorbit/bin/keel-check`: exit 0.
+
+### Not built, and limits
+
+- The classifier is a Go allow-list keyed by tool name, like the other hints' heuristics; a
+  new network-reaching tool must be added to `openWorldTools`, and the test catches a wrong
+  default only for the tools it lists. A proto option stays a future option if the set grows.
+- The rest of M8ven's report is not a defect: the "credentials" note is informational, and
+  its annotation finding reflects a partial crawl — it graded a non-ancestor commit and saw
+  one tool because the brief tool list is by design. The connected read-only GitHub App's
+  re-crawl should see the real tool list and the stated hints. See the external-check section
+  of study 0036.

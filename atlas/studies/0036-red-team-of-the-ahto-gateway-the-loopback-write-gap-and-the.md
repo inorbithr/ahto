@@ -191,3 +191,43 @@ This is the Jupyter token model: a secret in a custom header a cross-origin page
 DNS-rebinding attacker can neither set nor read. Decision recorded in RFC 0035 and ADR 0027.
 Still open from this study: the lake-default indexing scope (finding #2) and the RFC 0008
 chunk-5 `Shares.Allows` wiring guard (finding #3) remain as separate PRs.
+
+## External check (2026-12-01): M8ven's MCP Trust Index and the open-world hint
+
+Alongside the hands-on red-team above, an outside vendor, M8ven, ran its automated "MCP Trust
+Index" against the public gateway (`inorbithr-ahto`) and graded it **B**. The owner forwarded
+the result and asked to fix the real findings and carry M8ven's badge on the README. Taking an
+external scanner as a second pair of eyes, each of its items was checked against the code.
+
+### What M8ven reported, and what was real
+
+- **Incomplete tool annotations (real, now fixed).** The one genuine defect. `tool()`
+  (`src/protocol/mcp.go`) set `readOnlyHint`, `idempotentHint` and `destructiveHint` but left
+  `openWorldHint` unset. The MCP spec reads an unset `openWorldHint` as **true** (open world),
+  so a host treated every ahto tool — the purely-local lake tools included — as reaching the
+  open internet, against ahto's "runs on your machine, nothing leaves it" promise. Fixed: the
+  builder now states the hint, `false` for the local lake (a closed world) and `true` only for
+  the few tools that reach the network. See ADR 0031 and RFC 0002 (Addition: every MCP tool
+  states its open-world hint).
+- **"Only one tool exposed" (false positive).** M8ven saw a single tool because ahto's MCP
+  tool list is deliberately brief (one line per tool); the full list and schemas come from
+  `describe_tools`. A crawler that lists tools once, without the follow-up, undercounts by
+  design, not by defect.
+- **Graded a stale commit (false positive).** M8ven's annotation finding was raised against a
+  commit that is not an ancestor of `main`; on `main` three of the four hints were already set.
+  The read-only GitHub App the owner connected should re-crawl the real `main` and see the
+  stated hints and the full tool set.
+- **"Credentials handling" (informational).** No action: the item is advisory, not a finding
+  against the code; ahto's local-data rule and the loopback write gate (above) already govern
+  the sensitive paths.
+
+### What it means
+
+An external MCP scanner is a cheap, standing second opinion worth keeping in the loop, but its
+grade is only as good as its crawl: here one real, standards-aligned gap (the missing
+open-world hint) sat among three artefacts of a partial crawl. The fix is the narrow, correct
+one — complete the annotations — and the residual B reflects M8ven's view of a non-`main`
+commit with one visible tool, which the connected GitHub App's re-crawl of `main` should lift.
+The badge is an outward-facing README change and is handled separately under the public-safety
+rule. Nothing in M8ven's report reopens a loopback or data-egress gap beyond those already
+tracked in this study.

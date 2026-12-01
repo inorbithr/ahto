@@ -55,9 +55,24 @@ type Info struct {
 	Name    string
 	Kind    string
 	Auth    string
-	Model   string
+	Model   string // the default model of a run
 	Sandbox string
 	Enabled bool
+	// AskModel is the default model of an ask; empty uses Model. Models are the
+	// models the agent may use; empty allows Model alone.
+	AskModel string
+	Models   []string
+}
+
+// allowed are the models the agent may use.
+func (i Info) allowed() []string {
+	return Config{Model: i.Model, Models: i.Models}.allowedModels()
+}
+
+// ResolveModel is the model of a job of that kind and whether it is allowed: see
+// Config.ResolveModel, which it shares.
+func (i Info) ResolveModel(job, requested string) (string, bool) {
+	return Config{Model: i.Model, AskModel: i.AskModel, Models: i.Models}.ResolveModel(job, requested)
 }
 
 // Status says whether an agent can run.
@@ -70,7 +85,8 @@ type Status struct {
 // Task is one prompt for an agent.
 type Task struct {
 	Prompt   string
-	Model    string // empty: the agent's model
+	Model    string // empty: the agent's default model for Job
+	Job      string // JobAsk or JobRun; empty is JobRun. Picks the default model
 	Dir      string // the folder the agent works in; empty: a new empty folder
 	System   string // extra system prompt
 	MaxTurns int    // tool rounds; 0 means DefaultMaxTurns for a chat agent and no limit for claude

@@ -340,7 +340,7 @@ echo "starting up"
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":"in %s"}]}}\n' "$(basename "$PWD")"
 printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' "$p"`)
 
-	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Binary: ok, Timeout: time.Minute}, nil, true)
+	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: ok, Timeout: time.Minute}, nil, true)
 	if s := a.Check(ctx); !s.Ready || s.Version != "9.9.9 (Fake)" {
 		t.Errorf("check %+v", s)
 	}
@@ -363,7 +363,7 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 	}
 
 	crash := fakeCLI(t, `echo "not signed in" >&2; exit 1`)
-	r, err = Collect(ctx, mustRun(ctx, t, newClaude(Config{Binary: crash, Sandbox: SandboxReadOnly}, nil, true)))
+	r, err = Collect(ctx, mustRun(ctx, t, newClaude(Config{Model: ClaudeSonnet, Binary: crash, Sandbox: SandboxReadOnly}, nil, true)))
 	if err == nil || !strings.Contains(err.Error(), "exit status 1: not signed in") || r.Text != "" {
 		t.Errorf("crash: %q %v", r.Text, err)
 	}
@@ -391,10 +391,10 @@ printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' 
 		t.Errorf("cancel took %s", d)
 	}
 
-	if _, err := newClaude(Config{Binary: ok}, nil, false).Run(ctx, Task{}); !errors.Is(err, ErrDisabled) {
+	if _, err := newClaude(Config{Model: ClaudeSonnet, Binary: ok}, nil, false).Run(ctx, Task{}); !errors.Is(err, ErrDisabled) {
 		t.Errorf("disabled: %v", err)
 	}
-	missing := newClaude(Config{Binary: filepath.Join(t.TempDir(), "none")}, nil, true)
+	missing := newClaude(Config{Model: ClaudeSonnet, Binary: filepath.Join(t.TempDir(), "none")}, nil, true)
 	if _, err := missing.Run(ctx, Task{}); !errors.Is(err, ErrNotReady) {
 		t.Errorf("missing: %v", err)
 	}
@@ -487,7 +487,7 @@ printf '{"type":"result","result":"%s %s %s","is_error":false,"num_turns":1}\n' 
 		t.Skip("curl is not on PATH")
 	}
 
-	a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
+	a := newClaude(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}, nil, true)
 	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
 	var tokens []string
 	for range 2 {
@@ -541,7 +541,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
 		t.Skip("curl is not on PATH")
 	}
 
-	a := newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}, nil, true)
+	a := newCodex(Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}, nil, true)
 	a.api.Upstream, a.api.Transport = up.URL, up.Client().Transport
 	var tokens []string
 	for range 2 {
@@ -585,7 +585,7 @@ func TestCodexAPIKeyNeedsVersion(t *testing.T) {
 		cli := fakeCLI(t, `if [ "$1" = --version ]; then echo x >> "`+dir+`/probes"; echo "`+c.version+`"; exit 0; fi
 touch "`+dir+`/ran"
 echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'`)
-		cfg := Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Binary: cli, Timeout: time.Minute}
+		cfg := Config{Auth: AuthAPIKey, APIKey: "real-key", Sandbox: SandboxReadOnly, Model: ClaudeSonnet, Binary: cli, Timeout: time.Minute}
 		a := newCodex(cfg, nil, true)
 		for range 2 {
 			ch, err := a.Run(ctx, Task{})

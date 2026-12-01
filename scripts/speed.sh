@@ -23,8 +23,8 @@
 #           It is never printed.
 #   LAKE2   the second lake of the shared_authors row (default <LAKE>.example); SOURCE2 and
 #           PIN2 name what it crawls (golang/example at a pinned commit). CRAWL=0 leaves the row out.
-#   KIND    mac or server (default mac on macOS, server elsewhere); LABEL overrides the
-#           machine label
+#   KIND    mac, server or linux (default mac on macOS, server elsewhere; linux is a Linux
+#           box that is not the cloud server); LABEL overrides the machine label
 #
 # The JSON holds no host name, address, path or email.
 set -euo pipefail
@@ -46,6 +46,62 @@ num() { if [[ -n ${1:-} ]]; then printf '%s' "$1"; else printf null; fi; }
 loadavg() {
 	if [[ $(uname) == Darwin ]]; then sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'
 	else awk '{print $1}' /proc/loadavg; fi
+}
+du_bytes() { { du -sk "$1" 2>/dev/null || true; } | awk '{ printf "%.0f", $1 * 1024 }'; }
+
+# procs prints "pid ppid cpu_s rss_kb" for every process. cpu_s is its CPU seconds so far; on
+# Linux it also holds the children it reaped (/proc stat fields 14-17), macOS ps has no such sum.
+procs() {
+	if [[ $(uname) == Darwin ]]; then
+		ps -A -o pid=,ppid=,time=,rss= | awk '{ n = split($3, p, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + p[i]; print $1, $2, s, $4 }'
+	else
+		{ cat /proc/[0-9]*/stat 2>/dev/null || true; } | awk -v tck="$(getconf CLK_TCK)" -v pg="$(getconf PAGESIZE)" \
+			'{ s = $0; sub(/^.*\) /, "", s); split(s, f, " "); print $1, f[2], (f[12] + f[13] + f[14] + f[15]) / tck, f[22] * pg / 1024 }'
+	fi
+}
+
+# tree_tick <pid> <state> prints "cpu_s rss_kb n" for the processes under <pid> (not <pid>
+# itself): the CPU seconds they used since the last tick, their resident memory and how many
+# they are. <state> keeps each one's CPU seconds between ticks, so a process that ends drops
+# out without taking its earlier seconds with it.
+tree_tick() {
+	touch "$2"
+	procs | awk -v root="$1" -v state="$2" -v out="$2.new" 'FILENAME == state { was[$1] = $2; next }
+		{ kids[$2] = kids[$2] " " $1; cpu[$1] = $3; rss[$1] = $4 }
+		END { q = root; c = 0; r = 0; n = 0; printf "" >out
+			while (q != "") { split(q, h, " "); q = ""; for (i in h) { k = split(kids[h[i]], ks, " ")
+				for (j = 1; j <= k; j++) { p = ks[j]; d = cpu[p] - was[p]; c += d < 0 ? cpu[p] : d; r += rss[p]; n++
+					print p, cpu[p] >out; q = q " " p } } }
+			printf "%.2f %.0f %d\n", c, r, n }' "$2" - && mv -f "$2.new" "$2"
+}
+
+# sample_tree <pid> <dir> <out> appends "t cpu_s rss_kb disk_bytes" to <out> about every 2 s
+# while <pid> runs: seconds since the start, then tree_tick and du of <dir>.
+sample_tree() {
+	local pid=$1 dir=$2 out=$3 t0 t u
+	set +e
+	t0=$(perl -MTime::HiRes=time -e 'printf "%.2f", time')
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 2
+		t=$(perl -MTime::HiRes=time -e 'printf "%.2f", time - shift' "$t0")
+		u=$(tree_tick "$pid" "$out.state")
+		[[ -z $u || ${u##* } == 0 ]] && continue # the crawl ended during the sleep
+		printf '%s %s %s\n' "$t" "${u% *}" "$(du_bytes "$dir")" >>"$out"
+	done
+	rm -f "$out.state" "$out.state.new"
+}
+
+# samples_json <file> <cpus> is sample_tree's lines as [t_s, cpu_pct, rss_bytes, disk_bytes]
+# rows, at most 600, thinned evenly. cpu_pct is the share of all cores since the row before,
+# so a thinned row averages its whole interval.
+samples_json() {
+	awk -v cpus="$2" -v max=600 -v n=0 'NF == 4 { t[n] = $1; s += $2; c[n] = s; r[n] = $3; d[n] = $4; n++ }
+		END { m = n > max ? max : n; pt = 0; pc = 0; printf "["
+			for (i = 0; i < m; i++) { j = n > max ? int(i * (n - 1) / (m - 1) + 0.5) : i
+				p = t[j] > pt ? (c[j] - pc) / (t[j] - pt) / cpus * 100 : 0
+				if (p > 100) p = 100
+				printf "%s[%.1f,%.1f,%.0f,%.0f]", i ? "," : "", t[j], p, r[j] * 1024, d[j]; pt = t[j]; pc = c[j] }
+			printf "]" }' "$1"
 }
 
 # measure <runs> <cmd...> prints "median min max" and then every run, in seconds. Timing
@@ -99,8 +155,10 @@ else
 	cpus=$(nproc)
 	mem_gb=$(awk '/MemTotal/ {printf "%.1f", $2 / 1048576}' /proc/meminfo)
 	os="$(. /etc/os-release && echo "$PRETTY_NAME"), Linux $(uname -r)"
-	label=${LABEL:-"Cloud server, ${cpus} vCPU, $(awk -v m="$mem_gb" 'BEGIN { printf "%d", (m == int(m)) ? m : int(m) + 1 }') GB"}
-	timecmd=(/usr/bin/time -f 'real %e\nrss_kb %M')
+	gb=$(awk -v m="$mem_gb" 'BEGIN { printf "%d", (m == int(m)) ? m : int(m) + 1 }')
+	if [[ $kind == linux ]]; then label=${LABEL:-"Linux box, ${cpus} CPUs, ${gb} GB"}
+	else label=${LABEL:-"Cloud server, ${cpus} vCPU, ${gb} GB"}; fi
+	timecmd=(/usr/bin/time -f 'real %e\nuser %U\nsys %S\nrss_kb %M')
 fi
 git_version=$(git --version | awk '{print $3}')
 ahto_commit=$("$A" --version | awk '{print $NF}')
@@ -108,7 +166,8 @@ if [[ $SOURCE == https://* ]]; then remote=${SOURCE#https://}; else remote="a lo
 crawl=("$A" --lake "$L" --log-level error crawl --commit "$PIN" --baseline none "$SOURCE")
 crawl_shown="ahto crawl --commit $P --baseline none $( [[ $SOURCE == https://* ]] && echo "$SOURCE" || echo '<mirror>')"
 
-# The first crawl: one run, wall time, peak RSS and the Parquet on disk.
+# The first crawl: one run, wall time, CPU seconds, peak RSS, the Parquet, lake and mirror on
+# disk, and samples of its CPU, memory and disk over time (sample_tree, every 2 s).
 crawl_first=null
 repos_cost=""
 if [[ $CRAWL == 1 || ( $CRAWL == auto && ! -e $L/LAKE ) ]]; then
@@ -117,17 +176,30 @@ if [[ $CRAWL == 1 || ( $CRAWL == auto && ! -e $L/LAKE ) ]]; then
 	fi
 	rm -rf "$L"
 	say "crawl_first"
-	tf=$(mktemp)
-	"${timecmd[@]}" "${crawl[@]}" >/dev/null 2>"$tf"
+	tf=$(mktemp) sf=$(mktemp)
+	"${timecmd[@]}" "${crawl[@]}" >/dev/null 2>"$tf" &
+	cpid=$!
+	sample_tree "$cpid" "$L" "$sf" &
+	spid=$!
+	rc=0
+	wait "$cpid" || rc=$?
+	kill "$spid" 2>/dev/null || true
+	wait "$spid" 2>/dev/null || true
+	if (( rc != 0 )); then say "crawl_first: exit $rc"; cat "$tf" >&2; rm -f "$tf" "$sf" "$sf".state*; exit "$rc"; fi
 	real=$(awk '$1 == "real" {print $2}' "$tf" | tail -1)
+	cpu_user=$(awk '$1 == "user" {print $2}' "$tf" | tail -1)
+	cpu_sys=$(awk '$1 == "sys" {print $2}' "$tf" | tail -1)
 	rss=$(awk '/maximum resident set size/ {print $1} $1 == "rss_kb" {print $2 * 1024}' "$tf" | tail -1)
-	rm -f "$tf"
+	samples=$(samples_json "$sf" "$cpus")
+	rm -f "$tf" "$sf" "$sf".state*
 	printf '%s\n' "$SOURCE" >"$L/.speed-source"
 	parquet=$(find "$L" -name '*.parquet' -print0 | perl -0ne 'chomp; $s += -s $_; END { print $s + 0 }')
+	lake_bytes=$(du_bytes "$L")
+	mirror_bytes=$(du_bytes "$L/git")
 	commits=$(sql "select count(*) from commits")
 	crawl_first=$(row "$commits" "$crawl_shown" null \
 		"$(printf '"median_s":%s,"min_s":%s,"max_s":%s,"runs_s":[%s]' "$real" "$real" "$real" "$real")" \
-		",\"parquet_bytes\":$parquet,\"peak_rss_bytes\":$rss,\"remote\":$(js "$remote")")
+		",\"parquet_bytes\":$parquet,\"peak_rss_bytes\":$rss,\"cpu_user_s\":$(num "$cpu_user"),\"cpu_sys_s\":$(num "$cpu_sys"),\"lake_bytes\":$(num "$lake_bytes"),\"mirror_bytes\":$(num "$mirror_bytes"),\"samples\":$samples,\"remote\":$(js "$remote")")
 	repos_cost="\"repos_cost\":{\"golang/go\":{\"bytes_on_disk\":$parquet,\"peak_rss_bytes\":$rss}},"
 fi
 

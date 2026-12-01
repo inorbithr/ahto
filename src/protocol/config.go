@@ -184,6 +184,7 @@ type Tool struct {
 	ReadOnly    *bool  `yaml:"read_only"`
 	Idempotent  *bool  `yaml:"idempotent"`
 	Destructive *bool  `yaml:"destructive"`
+	OpenWorld   *bool  `yaml:"open_world"`
 }
 
 // SetDefaults fills every unset field.

@@ -149,6 +149,15 @@ type Run struct {
 	ExitCode   *int      // nil until it finished or failed with a code
 	Error      string    // why it failed or was lost
 	Seq        int64     // the seq of its newest event
+	Model      string    // the model it ran with; "" when none was recorded
+	Usage      Usage     // what it used, set when it ends
+}
+
+// Usage is what a run used, kept on its row.
+type Usage struct {
+	InputTokens, OutputTokens, CachedTokens int64
+	CostUSD                                 float64
+	Turns                                   int
 }
 
 // Event is one entry of a run's log.
@@ -172,6 +181,7 @@ type New struct {
 	Agent      string
 	BaseCommit string
 	Provider   string
+	Model      string // the model the run uses; "" for none
 	// Repo is the repository URL; the store keeps it cleaned, like an event's text.
 	Repo string
 }
@@ -192,12 +202,18 @@ type Change struct {
 	ExitCode int
 	// Error is why the run failed or was lost, kept on the row.
 	Error string
+	// Usage, when set, is kept when To is Finished or Failed.
+	Usage *Usage
+	// Model, when set, replaces the model the row records: a run sent to another peer
+	// learns the model that peer resolved.
+	Model string
 	// Reason is the event's text.
 	Reason string
 }
 
 const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
-	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq`
+	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens, output_tokens,
+	cached_tokens, cost_usd, turns`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -207,7 +223,8 @@ func scanRun(sc scanner) (Run, error) {
 	var code sql.NullInt64
 	var state string
 	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
-		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq); err != nil {
+		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq, &r.Model, &r.Usage.InputTokens,
+		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.Turns); err != nil {
 		return Run{}, err
 	}
 	r.State = State(state)
@@ -275,8 +292,8 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 	}
 	var out Run
 	err := st.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, state, created_at, queued_at, last_seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), Queued, now, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, model, state, created_at, queued_at, last_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), clean(n.Model), Queued, now, now); err != nil {
 			return err
 		}
 		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
@@ -431,8 +448,15 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 		}
 	case Finished, Failed:
 		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
+		if u := c.Usage; u != nil {
+			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, turns = ?`
+			args = append(args, u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns)
+		}
 	case Lost:
 		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))
+	}
+	if c.Model != "" {
+		set, args = set+`, model = ?`, append(args, c.Model)
 	}
 	q := `UPDATE runs SET state = ?, ` + set + `, last_seq = last_seq + 1 WHERE id = ? AND state = ? AND peer = ?`
 	args = append(args, id, r.State, r.Peer)

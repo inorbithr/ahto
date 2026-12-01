@@ -155,7 +155,7 @@ func egressName(h string) error {
 // peer, signs in at the peer's gateway, calls Dispatch and follows the run there. The
 // row is renewed only while the peer answers; once it stops, the row is left to its
 // lease and ends lost (runs.Store.ExpireEvery).
-func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string, error) {
+func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan Event, string, error) {
 	on := req.GetOn()
 	peer, ok := s.reg.Dispatch().Peers[on]
 	if !ok {
@@ -231,7 +231,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 		Commit: req.GetCommit(), EgressHosts: req.GetEgressHosts(),
 	}
 	stream, err := agentv1.NewAgentServiceClient(cc).Dispatch(sctx, &agentv1.DispatchRequest{
-		Run: run, LeaseUntil: timestamppb.New(time.Now().Add(lease)), CallerRunId: rec.ID(),
+		Run: run, LeaseUntil: timestamppb.New(time.Now().Add(lease)), CallerRunId: rec.ID(), Job: job,
 	})
 	var first *agentv1.DispatchResponse
 	if err == nil {
@@ -248,7 +248,10 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 		return nil, "", err
 	}
 	touch()
+	// The peer says which model it resolved: the row and the task carry it, not "".
+	model := cmp.Or(first.GetModel(), req.GetModel())
 	if rec != nil {
+		rec.model = model
 		rec.held = func() bool { return !broken.Load() && !quiet() }
 	}
 
@@ -302,7 +305,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 		}
 	}()
 	return rec.follow(ctx, Task{
-		Prompt: req.GetPrompt(), Model: req.GetModel(), System: req.GetSystem(), MaxTurns: int(req.GetMaxTurns()),
+		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(), MaxTurns: int(req.GetMaxTurns()),
 	}, name, em.ch), rec.ID(), nil
 }
 
@@ -384,6 +387,19 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	if !ca.on {
 		return status.Errorf(codes.FailedPrecondition, "agent %s is disabled in the settings", Claude)
 	}
+	// The peer's own list decides, like the egress hosts: a caller cannot ask this
+	// machine for a model its owner did not allow.
+	job := cmp.Or(req.GetJob(), JobRun)
+	if job != JobAsk && job != JobRun {
+		return status.Errorf(codes.InvalidArgument, "job %q is not ask or run", job)
+	}
+	model, allowed := ca.Info().ResolveModel(job, run.GetModel())
+	if !allowed {
+		return status.Errorf(codes.PermissionDenied, "model %s is not in agents.claude.models on this peer", run.GetModel())
+	}
+	if model == "" {
+		return status.Errorf(codes.FailedPrecondition, "agent %s has no model on this peer", Claude)
+	}
 	cred, err := ca.credential()
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
@@ -394,7 +410,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		return err
 	}
 	defer release()
-	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit(), Provider: pname, Repo: run.GetRepoUrl()}, s.peer(), run.GetModel())
+	rec, err := s.begin(ctx, runs.New{Agent: Claude, BaseCommit: run.GetCommit(), Provider: pname, Repo: run.GetRepoUrl()}, s.peer(), model)
 	if err != nil {
 		return err
 	}
@@ -407,11 +423,11 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		defer sendMu.Unlock()
 		return stream.Send(m)
 	}
-	if err := send(&agentv1.DispatchResponse{Accepted: true, RunId: rec.ID(), Peer: s.peer()}); err != nil {
+	if err := send(&agentv1.DispatchResponse{Accepted: true, RunId: rec.ID(), Peer: s.peer(), Model: model}); err != nil {
 		rec.refused(err)
 		return err
 	}
-	t := Task{Prompt: run.GetPrompt(), Model: run.GetModel(), System: run.GetSystem(), MaxTurns: int(run.GetMaxTurns())}
+	t := Task{Prompt: run.GetPrompt(), Model: model, Job: job, System: run.GetSystem(), MaxTurns: int(run.GetMaxTurns())}
 	fetch := s.dispatch.Fetch
 	if fetch == nil {
 		fetch = fetchTree
