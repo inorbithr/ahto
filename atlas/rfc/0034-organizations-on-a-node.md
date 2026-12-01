@@ -245,6 +245,13 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
      - a first join with no saved file creates it.
 4. **Docs and the demo runbook.** `docs/p2p.md`, and `docs/networking.md`, which still
    describes joining as if invites added nodes.
+   - **Built (2026-12-01):**
+     - `docs/p2p.md`: Personal and networks, `share`, the P2PService API and who may call it,
+       invite and join, and the runbook for a demo organization behind NAT;
+     - `docs/networking.md`: invite and join in the setup and the command table, the
+       per-network `listen`, `announce` and `share` keys, and P2PService in place of "not
+       built";
+     - the README links the page.
 5. **Enforcement where data leaves.** With RFC 0008 chunk 5: announce, serve, fetch and
    dispatch each call `Allows`. Each path gets a test that an unshared repository is refused.
 

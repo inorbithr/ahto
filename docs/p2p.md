@@ -1,0 +1,213 @@
+# Organizations on a node
+
+One ahto node can be in several organizations at once, and still keep work of its own. Each
+organization is its own closed network. Nothing on the node goes to a network unless the
+node's settings share it.
+
+This page covers running several networks, the `share` list, the read-only API that reports
+them, joining a network from an invite, and the runbook for a demo organization. How a single
+network works (keys, the CA, the membership log, admit and revoke) is in
+[Networking and peers](networking.md). The design is in
+[RFC 0034](../atlas/rfc/0034-organizations-on-a-node.md).
+
+## Personal and networks
+
+Personal is everything on the node that no network sees: your repositories, your lake, your
+settings. It is not a network and needs no config. A network is an entry under
+`p2p.networks`. Being in a network does not move anything out of Personal.
+
+Each network gets its own libp2p host and its own key, so the node has a different peer ID in
+each one, and two organizations cannot tell that they share a node. With more than one
+network, each network in server mode needs its own `listen`, and the global `announce` is
+refused; put `announce` on each network instead:
+
+```yaml
+p2p:
+  enabled: true
+  networks:
+    - id: acme
+      ca: ed25519:4cEDhM12KuTNTD0Hi81HC3G21cklJ88sxj8HmD6KkaE=
+      bootstrap: ["/ip4/203.0.113.10/udp/4100/quic-v1/p2p/12D3KooWCA7V..."]
+      listen: ["/ip4/0.0.0.0/udp/4100/quic-v1", "/ip4/0.0.0.0/tcp/4100"]
+      share:
+        - repo: github.com/acme/*
+          access: read
+    - id: beta
+      ca: ed25519:Vb0lq1J8Xb0b7mN1cQ2y9uG5yQe3m1tE6rQ8cP3kZfA=
+      bootstrap: ["/ip4/198.51.100.7/udp/4200/quic-v1/p2p/12D3KooWQeoc..."]
+      listen: ["/ip4/0.0.0.0/udp/4200/quic-v1", "/ip4/0.0.0.0/tcp/4200"]
+```
+
+A network that sets no `listen` or `announce` uses the global ones, so a config with one
+network works as before. An address may not appear in two networks; port 0 may, since each
+listener picks its own port. At most one network may set `authority.member`. One SIGHUP
+reloads every network's peer list, membership log and shares.
+
+## Share
+
+`share` lists what the node offers one network. It is empty by default, so a node that joins
+a network shares nothing until you add an entry.
+
+| Key | What it is |
+|---|---|
+| `repo` | a glob over repository keys (`host/path`), the same globs as `agents.dispatch.repos` ([agents](agents.md)) |
+| `access` | `read`: the network may list and fetch the repository. `run`: it may also send work to run on it, which also needs the repository in `agents.dispatch.repos` |
+
+`run` includes `read`. A repository that matches no entry is not shared, and a repository
+shared with acme is not shared with beta. Edit the list and send SIGHUP, or restart, to apply
+it.
+
+What `share` does today: the node loads it, validates it (each error names the field, such as
+`p2p.networks[0].share[1].access`) and reports it through the API below. Nothing leaves the
+node through a network yet except membership, so there is nothing for it to block. When
+repositories, lake data and dispatch go over the network
+([RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md) chunk 5), each of those paths
+asks the same check before it sends anything.
+
+Removing an entry stops later sharing. It cannot take back what a peer already fetched.
+
+## The P2PService API
+
+`ahto.p2p.v1.P2PService` is read only and served on the gateway over REST, gRPC and MCP. Field
+names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
+
+| REST | What it returns |
+|---|---|
+| `GET /v1/p2p/networks` | every network the node runs, in config order: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
+| `GET /v1/p2p/networks/{network}/self` | this node in one network: peer ID, mode, listen addresses, the addresses it gives others, reachability from AutoNAT, routing table size, each bootstrap peer and whether it is connected, and the number of log entries |
+| `GET /v1/p2p/networks/{network}/peers` | the peers connected in one network: peer ID, name, addresses, direction and latency |
+
+`members` counts live members (admitted, not revoked, not expired), not log entries.
+`reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty
+`{network}` is `INVALID_ARGUMENT` and one the node does not run is `NOT_FOUND`. With p2p off,
+the list is empty.
+
+The service shows addresses and peer IDs, so who may call it is narrow:
+
+- with sign-in on ([identity](identity.md)), only an admin; a member gets `PERMISSION_DENIED`;
+- with sign-in off, only a caller on loopback;
+- a gateway with `public: true` or `protocol.allow_remote` and no sign-in does not serve it at
+  all.
+
+On the node itself:
+
+```sh
+curl -s http://127.0.0.1:8080/v1/p2p/networks
+```
+
+## Invite and join
+
+Joining used to mean copying the network id, the CA key and the bootstrap addresses into the
+new node's config by hand. An invite carries them, signed by the CA, and a fingerprint sent
+apart lets the new node check it.
+
+**1. On the machine with the CA key**, after `ahto p2p ca init`:
+
+```sh
+ahto p2p invite --network acme
+```
+
+```text
+invite: eyJ2IjoxLCJuZXR3b3JrIjoiYWNtZSIs...
+fingerprint: sha256:9f2c... (send it apart from the invite, by another channel)
+expires: 2026-12-02T09:00:00Z
+
+On the new node: ahto p2p join <invite> --fingerprint <fingerprint>
+It prints its peer ID; then here: ahto p2p admit <peer id> --network acme --name <label>, and ahto p2p publish.
+```
+
+The invite holds the network id, the log's first entry with the CA key, the bootstrap
+addresses and an expiry. `--ttl` sets how long it is valid: 24h by default, 168h at most.
+`--bootstrap` replaces the network's bootstrap list and can repeat. `--ca-key` reads the CA key
+from another file. Invite refuses a network with a pre-shared key (copy the psk file by hand),
+a network with no bootstrap peers, a network with no membership log yet, and a CA key that
+does not match the log.
+
+Send the invite one way, and the fingerprint another: a chat message and a phone call, say.
+
+**2. On the new node:**
+
+```sh
+ahto p2p join eyJ2IjoxLCJuZXR3b3JrIjoiYWNtZSIs... --fingerprint sha256:9f2c...
+```
+
+```text
+network: acme
+fingerprint: sha256:9f2c...
+peer id: 12D3KooWQeoc...
+settings: /home/you/.config/ahto/settings.yaml
+
+Send the peer ID to the network's admin: ahto p2p admit 12D3KooWQeoc... --network acme --name <label>, then ahto p2p publish.
+Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
+```
+
+Join checks the invite's version, the CA's signature, the expiry, and that the fingerprint
+matches (case and spaces do not matter). A changed byte, an expired invite or a different
+fingerprint is refused and nothing is written. Then it:
+
+- adds the network (`id`, `ca`, `bootstrap`, and `listen` from `--p2p-listen`) to
+  `p2p.networks` in the saved settings file, with no `share`, and sets `p2p.enabled: true`;
+- writes the membership log's first entry and this node's key where `serve` finds them;
+- prints the peer ID.
+
+The saved settings file is `AHTO_SETTINGS_FILE`, or `settings.yaml` in the user config
+directory; a first join creates it. Its other keys are kept, but not its comments. If a config
+file already sets `p2p.networks`, join refuses, since the saved file would hide those networks,
+and prints the YAML to add there by hand. Give `--p2p-listen` when the node is in server mode
+and already in another network.
+
+**3. Back on the CA machine**, admit the peer ID and publish the log:
+
+```sh
+ahto p2p admit 12D3KooWQeoc... --network acme --name laptop
+ahto p2p publish --network acme
+```
+
+An invite lets a node find the network, not enter it. Until the admit reaches the network's
+peers, they refuse the new node.
+
+## A demo organization
+
+A public demo node can be the bootstrap and relay of a demo organization that a laptop joins
+from behind NAT. Only the demo's operator deploys this; the steps are:
+
+1. **Make the CA offline.** On a machine that is not the demo node, set up the network and run
+   `ahto p2p ca init`. Keep `<id>.ca.key` there.
+2. **Make the demo node's key** with `ahto p2p init --network <id>` on the demo node, and
+   `admit` its peer ID with `--role bootstrap --role relay` on the CA machine. Copy the log to
+   the demo node or `publish` it once it runs.
+3. **Configure the demo node:**
+
+   ```yaml
+   public: true
+   p2p:
+     enabled: true
+     mode: server
+     nat:
+       relay_service: true
+     networks:
+       - id: demo
+         ca: ed25519:...
+         listen: ["/ip4/0.0.0.0/udp/4100/quic-v1", "/ip4/0.0.0.0/tcp/4100"]
+         announce: ["/ip4/203.0.113.10/udp/4100/quic-v1", "/ip4/203.0.113.10/tcp/4100"]
+   ```
+
+   Open UDP and TCP 4100 to it. Keep `public: true` for the site: a public gateway without
+   sign-in does not serve P2PService, and the demo node shares nothing.
+4. **Invite a laptop.** On the CA machine, `ahto p2p invite --network demo --bootstrap
+   /ip4/203.0.113.10/udp/4100/quic-v1/p2p/<demo peer id>`. The laptop runs `ahto p2p join`,
+   the CA machine admits the peer ID it prints and publishes, and the laptop restarts
+   `ahto serve`.
+5. **Behind NAT** the laptop reaches the demo node directly, and the other members through the
+   demo node's relay or a punched hole. `GET /v1/p2p/networks/demo/self` on the laptop shows
+   its reachability and whether the bootstrap peer is connected.
+
+The laptop's own repositories stay in Personal: the demo network's entry has no `share`.
+
+## Not built yet
+
+- `ahto p2p status` on the command line; the API above is the report for now.
+- Enforcing `share` where data leaves the node, which comes with moving repositories, lake
+  data and dispatch over the network (RFC 0008 chunk 5).
+- `WatchPeers` and `ListMembers` from RFC 0008.
+- Invites for a network with a pre-shared key.

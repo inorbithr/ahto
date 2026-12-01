@@ -170,7 +170,7 @@ says when files are parsed again.
 | Agents and tools | [Agents](docs/agents.md), [Checks and the build cache](docs/checks.md), [Debugger](docs/debugger.md) |
 | API | [The API](#the-api), [The gateway](docs/gateway.md) |
 | Security and access | [Security](docs/security.md), [Sign-in and recovery](docs/identity.md), [Private repositories](docs/private-repositories.md) |
-| Run and operate | [Configuration](docs/configuration.md), [Networking and peers](docs/networking.md), [Storage adapters](docs/adapters.md) |
+| Run and operate | [Configuration](docs/configuration.md), [Networking and peers](docs/networking.md), [Organizations](docs/p2p.md), [Storage adapters](docs/adapters.md) |
 | Project | [Development](docs/development.md), [Licence](#licence), [atlas/](atlas/): the design documents, what was asked, found, decided and built |
 
 ## Licence
