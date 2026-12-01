@@ -12,7 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -158,15 +157,6 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 		}
 		return false
 	}
-	waitFor := func(what string, ok func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if ok() {
-				return
-			}
-		}
-		t.Fatal(what)
-	}
 	// dial starts a client node of network toward the given port and peer ID.
 	dial := func(ctx context.Context, s p2p.Settings, network string, port int, id fmt.Stringer) (*p2p.Node, error) {
 		s.Networks = []p2p.Network{{ID: network, Bootstrap: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", port, id)}}}
@@ -288,7 +278,7 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 				return err
 			}
-			waitFor("c still connected after the reload", func() bool { return !connected(c, betaID) })
+			eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
 			again, err := dial(ctx, cs, "beta", betaPort, betaID)
 			if again != nil {
 				_ = again.Close()

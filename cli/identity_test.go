@@ -84,9 +84,9 @@ p2p:
 				return err
 			}
 			defer closeAll()
-			waitFor(t, m, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
+			eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
 			if found {
-				waitFor(t, m, "the founding did not commit", func() bool { // its last entry is the first certificate
+				eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
 					return m.log.Snapshot().Cert().Epoch == 1 &&
 						m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
 				})
@@ -98,16 +98,6 @@ p2p:
 	args := []string{"ahto", "--config", cfgPath, "--log-level", "error", "--lake", filepath.Join(dir, "lake")}
 	if err := cmd.Run(t.Context(), args); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// waitFor polls ok for ten seconds, failing with what and the group's state.
-func waitFor(t *testing.T, m *member, what string, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v %v", what, m.group.State(), m.svc.AuthorityStatus())
-		}
 	}
 }
 

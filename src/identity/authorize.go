@@ -24,10 +24,11 @@ const (
 // service is IdentityService's full name, as a method's parent names it.
 const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 
-// agentService and p2pService are the services only an admin may call (adminOnly).
+// agentService, decideService and p2pService are the services only an admin may call (adminOnly).
 const (
-	agentService protoreflect.FullName = "ahto.agent.v1.AgentService"
-	p2pService   protoreflect.FullName = "ahto.p2p.v1.P2PService"
+	agentService  protoreflect.FullName = "ahto.agent.v1.AgentService"
+	decideService protoreflect.FullName = "ahto.decide.v1.DecideService"
+	p2pService    protoreflect.FullName = "ahto.p2p.v1.P2PService"
 )
 
 // nodeStats is the one debug method only an admin may call: it names the machine's size
@@ -155,13 +156,15 @@ func adminRead(name protoreflect.Name) bool {
 
 // adminOnly is the fixed list of services only an admin may call, reads included. The
 // agent service runs models with the server's keys and keeps every prompt, tool call and
-// answer in its run table, so a member may neither start a run nor read one. The p2p
+// answer in its run table, so a member may neither start a run nor read one. The decide
+// service spends the same keys, may send a state to a hosted model and keeps a log of every
+// call, so it is admin only too. The p2p
 // service names this node's peer ID, addresses and peers in every network it is in, which
 // links it across organizations (RFC 0034), so a member may not read it either. So is
 // the debug service's GetNodeStats, the signed snapshot of what this node uses.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
 	switch m.Parent().FullName() {
-	case agentService, p2pService:
+	case agentService, decideService, p2pService:
 		return true
 	}
 	return m.FullName() == nodeStats

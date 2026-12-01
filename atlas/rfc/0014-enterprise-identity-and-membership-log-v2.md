@@ -2794,3 +2794,14 @@ Decided and built:
   copies of the credential and peer maps) and the entry headers. The target needs both the
   state checkpoint (step 2), where a node keeps the derived state and reads old entries from
   disk when asked, and a smaller state, starting with the layer's copies.
+
+## Addendum 2026-12-01: v1 stays, the gater reads both through one view
+
+Checked which code still reads the v1 log: every members network uses it for the gossip
+sync (`/ahto/<network>/members/1.0.0`, JSON entries), invites, the admin commands, member
+dialing and status; v2 exists only for authority members and is founded from v1. So v1 is
+not read-only history and is not retired here. Decided: the gater asks one small view
+(`memberView.admits`) that both logs satisfy, v2 first, then v1, with the same answers and
+names as before. Liveness rules are left apart: v1 compares times (`Member.Live`), v2
+compares whole seconds and also honours a blocked snapshot, so a v1 expiry inside a second
+differs; one helper would change one of them. Test: `TestMemberViewBothLogs`.

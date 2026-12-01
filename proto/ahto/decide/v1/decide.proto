@@ -1,0 +1,153 @@
+syntax = "proto3";
+
+// The decide service: small typed choices answered by a model, with a probability and a
+// confidence for each, and an explicit "abstained" when the model is not sure enough
+// (atlas/rfc/0039-typed-decisions.md).
+//
+// Use it for choices a rule cannot make well: which model a job gets, how urgent a
+// finding is, whether a function trigger fires, which peer gets an ask. A decision never
+// replaces a deterministic security check. Egress, permissions and sandbox admission stay
+// rule-based: a model can be confidently wrong, and attacks on such models are published.
+//
+// The provider is the agent by default. A local sidecar and a hosted provider are used only
+// when the owner configures them. Every decision is logged in the decisions table with a
+// keyed hash of the state, never the state itself, and the real outcome can be recorded
+// beside it later. A public gateway refuses the service.
+//
+// Only a decision model's probabilities are calibrated (a 0.8 comes true about 8 times in
+// 10). A language model's own are not: the response says which with `calibrated`, and the
+// agent provider abstains on confidence only when the caller sets a threshold.
+package ahto.decide.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1";
+
+// DecideService answers typed questions about a piece of state.
+service DecideService {
+  // Answers every question in the request about the state, in one call. A choice picks
+  // one of its options, a score picks a position among ordered levels, a bool says yes or
+  // no. Each answer carries the probabilities behind it and a confidence; an answer whose
+  // confidence is under the threshold is marked abstained and carries no pick, so the
+  // caller falls back to its own rule. Errors: INVALID_ARGUMENT for an empty state, no
+  // question, a bad question name, an unknown type, a choice with no option or more than
+  // 255, a score with fewer than 2 or more than 10 levels, or a threshold outside 0 to 1;
+  // FAILED_PRECONDITION when the chosen provider is not set up (the hosted provider needs
+  // its key); DEADLINE_EXCEEDED when it did not answer within decide.timeout; UNAVAILABLE
+  // when it cannot be reached; ABORTED when it answered something that does not match the
+  // questions; PERMISSION_DENIED on a public gateway.
+  rpc Decide(DecideRequest) returns (DecideResponse) {
+    option (google.api.http) = {
+      post: "/v1/decide"
+      body: "*"
+    };
+  }
+
+  // Records what really happened for a decision made earlier, beside the decision in the
+  // decisions table, so a provider's probabilities can be checked against outcomes. The
+  // same rule as Decide: an admin only, never a public gateway. Errors: INVALID_ARGUMENT for
+  // an empty decision_id, no outcome, a name the decision did not ask or a value that does
+  // not fit the question (a choice's option as text, a score's position, true or false);
+  // NOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on
+  // a public gateway.
+  rpc RecordOutcome(RecordOutcomeRequest) returns (RecordOutcomeResponse) {
+    option (google.api.http) = {
+      post: "/v1/decide/{decision_id}/outcome"
+      body: "*"
+    };
+  }
+}
+
+// The kind of a question.
+enum QuestionType {
+  // Not set. Refused.
+  QUESTION_TYPE_UNSPECIFIED = 0;
+  // Pick one of 1 to 255 options.
+  QUESTION_TYPE_CHOICE = 1;
+  // Pick a position among 2 to 10 ordered levels, lowest first.
+  QUESTION_TYPE_SCORE = 2;
+  // Yes or no.
+  QUESTION_TYPE_BOOL = 3;
+}
+
+// DecideRequest is the input of Decide.
+message DecideRequest {
+  // What the questions are about: text, or a JSON document. At most 64 KiB.
+  string state = 1;
+  // The questions, by name (letters, digits, - and _, up to 64). The answers come back
+  // under the same names. At most 32.
+  map<string, Question> questions = 2;
+  // The provider for this call: local, jev or agent. Empty uses decide.provider.
+  string provider = 3;
+  // Abstain below this confidence, 0 to 1. Unset uses decide.threshold for a calibrated
+  // provider and never abstains for the agent provider, whose confidence is not calibrated;
+  // 0 never abstains.
+  optional double threshold = 4;
+}
+
+// Question is one typed question.
+message Question {
+  // The kind of the question.
+  QuestionType type = 1;
+  // What to decide, in words. Up to 4 KiB.
+  string instructions = 2;
+  // For a choice: the options, each unique and not empty. The answer is one of them.
+  repeated string options = 3;
+  // For a score: the levels in order, lowest first, each says what that level means. The
+  // answer is a position in this list, counted from 0.
+  repeated string levels = 4;
+}
+
+// DecideResponse is the output of Decide.
+message DecideResponse {
+  // One answer per question, by the question's name.
+  map<string, Answer> answers = 1;
+  // The provider that answered: local, jev or agent. After a fallback, the one that
+  // answered.
+  string provider = 2;
+  // The model that answered, as the provider names it.
+  string model = 3;
+  // How long the provider took, in milliseconds.
+  int64 latency_ms = 4;
+  // The row of the decisions table that holds this decision; empty when the table is not
+  // open.
+  string decision_id = 5;
+  // Whether the probabilities and the confidence are calibrated: true for a decision model
+  // (local, jev), false for the agent provider, whose numbers are what a language model
+  // says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+  bool calibrated = 6;
+}
+
+// RecordOutcomeRequest is the input of RecordOutcome.
+message RecordOutcomeRequest {
+  // The decision, as DecideResponse.decision_id gave it.
+  string decision_id = 1;
+  // What really happened, by question name: a choice's option, a score's position counted
+  // from 0, or true or false for a bool. Replaces any outcome recorded before.
+  map<string, string> outcomes = 2;
+}
+
+// RecordOutcomeResponse is the output of RecordOutcome.
+message RecordOutcomeResponse {}
+
+// Answer is the answer to one question. Only the field of the question's type is set, and
+// none when abstained is true.
+message Answer {
+  // For a choice: the option picked.
+  string choice = 1;
+  // For a score: the position picked among the levels, counted from 0.
+  int32 score = 2;
+  // For a bool: the answer.
+  bool value = 3;
+  // For a bool: the probability of yes, 0 to 1.
+  double probability = 4;
+  // For a choice: the probability of each option. For a score: of each position, keyed by
+  // its number as text.
+  map<string, double> probabilities = 5;
+  // How sure the model is, 0 to 1: the probability of the pick (for a bool, of the likelier
+  // side).
+  double confidence = 6;
+  // True when the confidence is under the threshold. The pick fields are then empty; the
+  // probabilities stay.
+  bool abstained = 7;
+}

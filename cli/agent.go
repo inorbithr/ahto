@@ -342,6 +342,13 @@ func stamp(ts *timestamppb.Timestamp) string {
 // withAgents calls fn with the agent service of the gateway at --gateway or at
 // protocol.listen, and a context signed in to it when it runs on this machine.
 func withAgents(ctx context.Context, cmd *ucli.Command, fn func(context.Context, agentv1.AgentServiceClient) error) error {
+	return withGateway(ctx, cmd, agentv1.NewAgentServiceClient, fn)
+}
+
+// withGateway dials the gateway (--gateway, or protocol.listen), signs in to it as
+// signInLocal says, and calls fn with the client that newClient makes for it. A gateway
+// that does not answer is told to the person with how to start it.
+func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	addr := cmd.String("gateway")
 	if addr == "" {
@@ -352,9 +359,16 @@ func withAgents(ctx context.Context, cmd *ucli.Command, fn func(context.Context,
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	if protocol.LoopbackAddr(addr) {
+		// A loopback gateway with identity off asks a write for its write token; with
+		// identity on it is ignored and never forwarded.
+		if t, _ := resolveWriteToken(cfg, false); t != "" {
+			ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
+		}
+	}
 	ctx, err = signInLocal(ctx, cfg, conn, addr)
 	if err == nil {
-		err = fn(ctx, agentv1.NewAgentServiceClient(conn))
+		err = fn(ctx, newClient(conn))
 	}
 	if status.Code(err) == codes.Unavailable {
 		return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`: %w", addr, plain(err))

@@ -576,6 +576,22 @@ var errRefused = errors.New("the peer closed the connection; this node is not on
 // can still report itself open after identify failed on it.
 func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 	ai = nd.findAddrs(ctx, ai)
+	err := nd.connectOnce(ctx, ai)
+	if !errors.Is(err, errRefused) {
+		return err
+	}
+	// A peer that restarted leaves this node a connection to its old process, which the
+	// swarm keeps until the transport times it out. Connect reuses it and nobody answers
+	// on it, which looks like a refusal. Close what is left and dial once more: a peer
+	// that really refuses this node refuses the new connection too.
+	for _, c := range nd.h.Network().ConnsToPeer(ai.ID) {
+		_ = c.Close()
+	}
+	return nd.connectOnce(ctx, ai)
+}
+
+// connectOnce is one dial and the wait for identify on every connection to ai.
+func (nd *Node) connectOnce(ctx context.Context, ai peer.AddrInfo) error {
 	ids, ok := nd.h.(interface{ IDService() identify.IDService })
 	if !ok {
 		return nd.dial(ctx, ai)

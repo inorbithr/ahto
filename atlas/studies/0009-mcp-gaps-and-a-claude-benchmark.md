@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025."
 ---
 
 ## The question
@@ -276,6 +276,101 @@ Where ahto alone spent its turns, by kind:
 - Files and git missed peerd's `NewLedger` call count twice (8 for 9).
 - The wall times of the two runs differ by machine load, so compare arms within a table.
 
+## Ahto alone after the write gate (2026-12-01)
+
+- Asked: make ahto alone visibly faster than files and git on the lookup family again. The
+  /proof numbers above (6.3 s and 2.25 turns for files and git, 5.9 s and 2.02 for ahto
+  alone) were taken at 14:02 with #222. #231 (42914b3, 14:50) then made every non-read-only
+  rpc on a loopback gateway without identity need the `Ahto-Write` header (ADR 0027,
+  RFC 0035, Study 0036). `FunctionService.Call` records a run, so `function_call` counts as a
+  write, and the bench sent no header.
+- Method: `bench history run -only lookup -seeds 3 -model sonnet -parallel 1` against one
+  gateway on its own port and data folder. A wrapper around `claude` logged each run's
+  timestamps and debug log so the time could be split by phase. Same model, prompt and
+  grading for both arms.
+
+### Where a run's time goes (before the fix, means of 40 logged runs per arm)
+
+| Phase | ahto alone | files and git |
+|---|---|---|
+| CLI start to the first model request | 0.72 s | 0.77 s |
+| MCP connect (HTTP, in parallel with start) | 15 ms | none |
+| Time to first token, per turn | 1.14 s | 1.32 s |
+| Model time in all | 8.46 s over 3.77 turns | 4.92 s over 2.50 turns |
+| Tool time on the server | 0.09 s | none |
+| Tool time on the client | 0.13 s | 0.77 s (Bash in its sandbox) |
+| Result to exit | 0.78 s | 0.83 s |
+| Prompt tokens at turn one (cached) | 15.9k | 11.0k |
+| Tool result tokens | 2.7k | 0.4k |
+
+### The levers, ranked by seconds saved
+
+1. The write token, built: every `function_call` was refused (30 of 30), and the model fell
+   back to three to nine source calls. Sending the header brings ahto alone back to one
+   call a question, about 3.6 s a run.
+2. Shorter results, not built: up to about 1 s on the kinds answered with
+   `source_list_history` or `source_get_file` (newest first, no oldest-first order).
+3. A smaller tool list, not built: 4.9k more prompt tokens than files and git, all cached;
+   at most 0.2 s.
+4. A warm server, lazy lake attach and prompt caching: no gain left. The gateway is already
+   long-lived, the MCP connects in 15 ms in parallel with start, and the prompt is cached.
+5. Answering in the first turn: not possible; a lookup needs one tool call.
+6. Fairness between arms: none found. Both arms use the same model, prompt and grading.
+
+### The fix (perf/lookup-latency)
+
+- `src/bench/history/run.go`: the ahto arms send `Ahto-Write`. The token comes from
+  `RunOptions.WriteToken`, else `$AHTO_WRITE_TOKEN`, else the `write-token` file beside the
+  lake. The bench writes it to its private 0600 MCP config, never argv.
+- `lakedir.WriteToken` names that file, for the gateway's minting (`cli/settings.go`) and
+  for the bench.
+- `ahto bench run` without `--mcp` passes its in-process gateway's token
+  (`Gateway.WriteToken`).
+- Tests: `TestBenchOnARepository` asserts the header and `TestWriteToken` the resolution
+  order; `TestWriteGate` checks the getter.
+
+### Before and after (2026-12-01, 16 questions x 3 seeds, sonnet)
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Denied |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 46/48 | 7.32 (2.33) | 7.14 | 2.52 | 0.0245 | 0 |
+| ahto alone, before | 48 | 45/48 | 10.38 (5.12) | 8.87 | 4.10 | 0.0305 | 30 |
+| ahto alone, after | 48 | 46/48 | 6.78 (1.61) | 6.38 | 2.02 | 0.0140 | 0 |
+
+| Kind | ahto before (s, turns) | ahto after (s, turns) | files and git (s) |
+|---|---|---|---|
+| call sites | 13.7, 6.5 | 6.6, 2.0 | 6.0 |
+| definition | 8.5, 3.7 | 6.8, 2.0 | 4.2 |
+| dir author | 6.3, 2.0 | 7.0, 2.0 | 7.7 |
+| first added | 6.3, 2.0 | 6.0, 2.0 | 7.5 |
+| methods | 15.1, 6.5 | 6.4, 2.0 | 7.2 |
+| package size | 9.3, 4.0 | 7.0, 2.2 | 10.1 |
+| recent hot | 17.6, 6.2 | 6.9, 2.0 | 6.7 |
+| requires | 6.2, 2.0 | 7.4, 2.0 | 9.3 |
+
+- With the token, ahto alone is 7% faster than files and git and 43% cheaper a run. Its
+  spread is a third of the other arm's. 30 of 30 `function_call`s ran.
+- Files and git was measured in the before run, about half an hour earlier. The after run's
+  time to first token was 0.2 s higher (1.36 s against 1.14 s), so the 7% is a lower bound.
+- The misses: ahto alone read solgo's `go.mod` requires as 22 twice (lookup-solgo-05). Files
+  and git counted 8 for 9 on peerd's `NewLedger` twice.
+- Model spend for this measurement, probes included: about 3.9 USD.
+
+### Open question: the write gate and real users
+
+`scripts/get.sh` registers ahto with `claude mcp add --transport http` and no header.
+`.mcp.json` sends `Ahto-Write: ${AHTO_WRITE_TOKEN:-}`, so only a user who exported the token
+gets it. Every other user on a loopback gateway without identity has `function_call`
+refused, the way the bench was. That steers the model away from the built-ins the MCP
+instructions recommend. Two ways out, not built:
+
+- (a) `Gateway.allowWrite` treats a `function_call` of a read-only built-in as a read. The
+  call would then record no run, or it would record runs without the token. That is a
+  change to the gate of ADR 0027 and needs a security review.
+- (b) The installer registers the header (`claude mcp add ... --header "Ahto-Write: ..."`
+  with the persisted token), and the denial message names the fix. The gate stays as it is,
+  but the token then sits in Claude's user config.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -285,5 +380,6 @@ Where ahto alone spent its turns, by kind:
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
 - More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
+- The write-gate choice above, (a) or (b), and shorter `source_list_history` answers.
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.
