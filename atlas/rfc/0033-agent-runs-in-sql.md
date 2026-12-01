@@ -135,8 +135,9 @@ Every text that reaches the store, from the caller or the peer, goes through `cl
 This PR adds `words.Printable` to `clean()`, so control characters from a peer are gone
 before they are stored, not only when printed. Each item of the patch lists is cleaned on
 its own. The query output then also passes the existing masked columns of `limited`, which
-hide an email address as `[email hidden]`. The built-ins mask their text with the agent
-tools' `masked`, which writes `<email>`. A login in a repository URL shows as `***`
+hide an email address as `[email hidden]`. The built-ins and agent tools mask their text
+with the same `query.HideEmailsSQL`, so every answer writes `[email hidden]` (one
+placeholder since 2026-12-01; before, the agent tools wrote `<email>`). A login in a repository URL shows as `***`
 (`git.Redact`).
 
 The `running` event text names the run's work directory. It is a host path, but it stays

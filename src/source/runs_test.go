@@ -263,7 +263,7 @@ func TestRunBuiltins(t *testing.T) {
 		t.Fatalf("run_summary: %v %v; want both runs, newest first", sum, err)
 	}
 	if !has(sum, map[string]string{"run_id": f.done, "files": "12", "commands": "3", "hosts": "2", "state": "finished"}) ||
-		!has(sum, map[string]string{"run_id": f.failed, "state": "failed", "error": "the agent exited 2; mail <email>"}) {
+		!has(sum, map[string]string{"run_id": f.failed, "state": "failed", "error": "the agent exited 2; mail [email hidden]"}) {
 		t.Errorf("run_summary rows %v", sum)
 	}
 	for args, want := range map[string]string{
