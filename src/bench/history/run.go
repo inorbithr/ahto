@@ -267,8 +267,13 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if f.Work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
 			return err
 		}
-		b.f.Work = f.Work
 	}
+	// The cross_repo folders link to the clones; a relative work folder would make each
+	// link point inside its own folder.
+	if f.Work, err = filepath.Abs(f.Work); err != nil {
+		return err
+	}
+	b.f.Work = f.Work
 	if contains(f.Arms, FilesGit) || contains(f.Arms, FilesGitAhto) {
 		if b.clones, err = makeClones(ctx, f, ts, stderr); err != nil {
 			return err

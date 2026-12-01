@@ -233,8 +233,10 @@ func TestCap(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "runs.jsonl")
 	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.04}
+	// A relative work folder is made absolute, or the cross_repo links would dangle.
+	t.Chdir(t.TempDir())
 	o := RunOptions{Lake: lake, Out: out, Arms: []string{FilesGit}, Seeds: 1, Parallel: 1, Model: "sonnet", Quiet: true,
-		MaxUSD: 0.1, NewAgent: func(map[string]agent.MCPServer) (agent.Agent, error) { return plain, nil }}
+		Work: "work", MaxUSD: 0.1, NewAgent: func(map[string]agent.MCPServer) (agent.Agent, error) { return plain, nil }}
 	var stderr bytes.Buffer
 	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) {
 		t.Fatalf("run under a cap: %v\n%s", err, stderr.String())
@@ -247,6 +249,9 @@ func TestCap(t *testing.T) {
 	o.MaxUSD, o.RunUSD = 0.15, 0.05
 	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) || len(plain.Tasks) != 3 {
 		t.Fatalf("second run: %v, %d runs", err, len(plain.Tasks))
+	}
+	if d := plain.Tasks[0].Dir; !filepath.IsAbs(d) {
+		t.Errorf("a run's folder is relative: %s", d)
 	}
 	if b := plain.Tasks[2].BudgetUSD; b != 0.05 {
 		t.Errorf("a run's own budget: %v", b)
