@@ -63,8 +63,8 @@ func TestShadowLocked(t *testing.T) {
 	if res, _, err := e.Select(t.Context(), read, 1); err != nil || res.Rows[0][0] != int64(2) {
 		t.Fatalf("the unlocked engine reads a file: %v %v", res, err)
 	}
-	if !strings.Contains(e.shadow(), "author_email") {
-		t.Fatalf("no shadow of commits: %q", e.shadow())
+	if sh, err := e.shadow(t.Context(), []string{lake.TableCommits}); err != nil || !strings.Contains(sh, "author_email") {
+		t.Fatalf("no shadow of commits: %q %v", sh, err)
 	}
 	if err := e.LockDown(t.Context()); err != nil {
 		t.Fatal(err)

@@ -317,9 +317,9 @@ var refused = map[string]string{
 }
 
 // lockedFunctions are the table functions client SQL may call on an engine LockDown
-// locked, next to each run view's: the macros and the ones that read no file. The
-// others (read_parquet, read_csv, glob, ...) would read the lake's files around the
-// shadow (atlas/adr/0028).
+// locked: the macros and the ones that read no file. The others (read_parquet,
+// read_csv, glob, ...) would read the lake's files around the shadow, and a run view's
+// (run_changes()) its rows (atlas/adr/0028).
 var lockedFunctions = map[string]bool{
 	"commits_of": true, "head_files": true,
 	"range": true, "generate_series": true, "unnest": true, "json_each": true, "json_tree": true,
@@ -362,7 +362,11 @@ FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err := d.Decode(&tree); err != nil {
 		return c, fmt.Errorf("query: the parse of client SQL: %w", err)
 	}
-	return c, e.check(c, tree, nil)
+	if err := e.check(c, tree, nil); err != nil {
+		return c, err
+	}
+	c.reads = e.reads(tree)
+	return c, nil
 }
 
 // check is nil when the parse tree node (json_serialize_sql's, decoded with UseNumber)
@@ -446,7 +450,11 @@ func (e *Engine) refuseNode(c clientSQL, v map[string]any, scope map[string]bool
 		if jsonText(f, "schema") != "" || jsonText(f, "catalog") != "" {
 			return invalid("the query calls %s with a schema or catalog: client SQL names functions alone", duckdb.QuoteName(name))
 		}
-		if _, ok := e.views[name]; ok || lockedFunctions[name] || !e.locked.Load() {
+		if _, ok := e.views[name]; ok && e.locked.Load() {
+			// The call reads the run view around its shadow.
+			return invalid("the query calls %s(): client SQL reads it as the table %s", name, name)
+		}
+		if lockedFunctions[name] || !e.locked.Load() {
 			return nil
 		}
 		return invalid("the query calls %s: client SQL reads the lake's tables, not its files", name)
@@ -475,6 +483,8 @@ func (c clientSQL) body() string { return c.sent[c.lead : c.lead+c.n] }
 type clientSQL struct {
 	sent    string
 	lead, n int
+	// reads are the views it reads, which limited puts the shadow of in their place.
+	reads []string
 }
 
 // QueryError is DuckDB's error for SQL a client sent: its kind ("parser", "binder",
@@ -540,9 +550,12 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, cli
 		return "", c, 0, err
 	}
 	// The newline ends a trailing line comment of sql. shadow puts the shadow of each
-	// table that holds addresses in its place (atlas/adr/0028).
+	// view sql reads in its place (atlas/adr/0028).
 	from := fmt.Sprintf("FROM (\n%s\n)", c.body())
-	shadow := e.shadow()
+	shadow, err := e.shadow(ctx, c.reads)
+	if err != nil {
+		return "", c, 0, err
+	}
 	describe := "DESCRIBE " + shadow + "SELECT * "
 	// DESCRIBE binds every table sql reads, so a run view it may not read fails here.
 	pctx, gate := probe(ctx)
@@ -572,12 +585,18 @@ const HiddenEmail = "[email hidden]"
 // emailPattern is an email address, the RE2 form of the UI's mask. emailRE is it as a
 // SQL string literal for client SQL; HideEmails applies it in Go. Neither part holds a
 // '/', and the local part holds something other than '*', so the redacted userinfo of a
-// URL ("https://***@example.com/r.git") keeps its host and path.
-const emailPattern = `[^\s<>()"',;:@/]*[^\s<>()"',;:@/*][^\s<>()"',;:@/]*@[^\s<>()"',;:@/]+\.[A-Za-z]{2,}`
+// URL ("https://***@example.com/r.git") keeps its host and path. emailDomain is its
+// part from the '@': text it does not match holds no address, and RE2 finds it fast,
+// from the '@'.
+const (
+	emailDomain  = `@[^\s<>()"',;:@/]+\.[A-Za-z]{2,}`
+	emailPattern = `[^\s<>()"',;:@/]*[^\s<>()"',;:@/*][^\s<>()"',;:@/]*` + emailDomain
+)
 
 var (
-	emailRE = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"
-	emailGo = regexp.MustCompile(emailPattern)
+	emailRE       = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"
+	emailDomainRE = "'" + strings.ReplaceAll(emailDomain, "'", "''") + "'"
+	emailGo       = regexp.MustCompile(emailPattern)
 )
 
 // HideEmails is s with every email address replaced by HiddenEmail, as client SQL gets
@@ -591,10 +610,15 @@ func HideEmails(s string) string {
 
 // HideEmailsSQL is the SQL of text expression col with every email address replaced by
 // HiddenEmail: HideEmails in SQL, for client SQL and for every built-in and agent tool
-// that answers text.
-func HideEmailsSQL(col string) string {
-	return "regexp_replace(" + col + ", " + emailRE + ", '" + HiddenEmail + "', 'g')"
-}
+// that answers text. It calls the engine's macro hide_emails (hideEmailsMacro).
+func HideEmailsSQL(col string) string { return "hide_emails(" + col + ")" }
+
+// hideEmailsMacro makes hide_emails(s), HideEmails in SQL. Its slow regular expression
+// runs only on text that holds an '@' with a domain after it (emailDomain, which RE2
+// finds fast from the '@'): most file contents, paths and names hold no '@', and a
+// decorator or an npm scope holds no domain.
+var hideEmailsMacro = fmt.Sprintf("CREATE MACRO hide_emails(s) AS CASE WHEN regexp_matches(s, %s) THEN regexp_replace(s, %s, '%s', 'g') ELSE s END",
+	emailDomainRE, emailRE, HiddenEmail)
 
 // plainType holds the DuckDB types that cannot hold an email address.
 var plainType = regexp.MustCompile(`^(BOOLEAN|U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL\(.*\)|DATE|` +
@@ -613,8 +637,9 @@ func masked(c, typ string) string {
 	case typ == "VARCHAR[]":
 		return fmt.Sprintf("list_transform(%s, lambda x: %s) AS %s", c, HideEmailsSQL("x"), c)
 	case typ == "BLOB":
-		// hex pairs keep the bytes apart: 40 is '@' only at an even offset.
-		return fmt.Sprintf("CASE WHEN regexp_matches(hex(%s), '^(..)*?40') THEN NULL ELSE %s END AS %s", c, c, c)
+		// A blob as text keeps each printable byte and writes the others \xNN, so it
+		// holds '@' when the blob holds the byte 0x40.
+		return fmt.Sprintf("CASE WHEN contains(CAST(%s AS VARCHAR), '@') THEN NULL ELSE %s END AS %s", c, c, c)
 	}
 	return fmt.Sprintf("CASE WHEN regexp_matches(CAST(%s AS VARCHAR), %s) THEN NULL ELSE %s END AS %s", c, emailRE, c, c)
 }

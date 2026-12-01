@@ -1,6 +1,7 @@
 package query
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -8,73 +9,193 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	driver "github.com/duckdb/duckdb-go/v2"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // Client SQL never reads an email address (atlas/adr/0028). Hiding them in the answer
-// alone is not enough: reverse(author_email) or hex(author_email) is no longer an
-// address when the answer is checked. So client SQL runs over a shadow of each table
-// that holds addresses (shadow): an address becomes the first 16 hex characters of its
-// salted SHA-256, the same for the same address in every table, so a client can still
-// count, group and join authors; the text and raw bytes that may hold an address pass
-// through masked before the client's SQL sees them.
+// alone is not enough: reverse(author_email) or hex(text) is no longer an address when
+// the answer is checked. So client SQL runs over a shadow of each view it reads (shadow):
+// an email column becomes the first 16 hex characters of its address's salted SHA-256,
+// the same for the same address in every table, so a client can still count, group and
+// join authors; every other column whose type may hold text (file contents, paths, ref
+// names, urls, messages, raw bytes) passes through masked before the client's SQL sees
+// it. Numbers, dates, booleans and ids (isID) pass as they are.
 
-// hashed is an email column the shadow hashes; other columns name masked's type.
-const hashed = "hash"
-
-// shadowed are the tables that hold email addresses and how the shadow changes each
-// column that may hold one. signature and extra_headers hold a kind and header names.
-var shadowed = []struct {
-	table string
-	cols  [][2]string // column, hashed or the type masked hides addresses of
-}{
-	{lake.TableCommits, [][2]string{
-		{"author_email", hashed}, {"committer_email", hashed},
-		{"author_raw", "BLOB"}, {"committer_raw", "BLOB"}, {"message_raw", "BLOB"},
-		{"message", "VARCHAR"},
-	}},
-	{lake.TableTags, [][2]string{
-		{"tagger_email", hashed}, {"tagger_raw", "BLOB"}, {"message_raw", "BLOB"}, {"message", "VARCHAR"},
-	}},
-	{lake.TablePathChanges, [][2]string{{"author_email", hashed}, {"subject", "VARCHAR"}}},
-	// Already trimmed and lowercase, so its hash is the one of commits.
-	{lake.TableAuthorLogins, [][2]string{{"author_email", hashed}}},
+// shadowed are the email columns the shadow hashes, by table. author_logins' is already
+// trimmed and lowercase, so its hash is the one of commits.
+var shadowed = map[string][]string{
+	lake.TableCommits:      {"author_email", "committer_email"},
+	lake.TableTags:         {"tagger_email"},
+	lake.TablePathChanges:  {"author_email"},
+	lake.TableAuthorLogins: {"author_email"},
 }
 
-// shadow is the WITH clause that puts the shadow of each table that holds addresses,
-// and that the engine has, in place of the table for the SELECT after it. Its CTEs are
-// NOT MATERIALIZED, so DuckDB still pushes filters and the columns read into the scan.
-// It holds the salt: no error or log may carry it.
-func (e *Engine) shadow() string {
-	var ctes []string
-	for _, t := range shadowed {
-		if _, ok := e.views[t.table]; !ok {
-			continue
+// column is a column of a view and its DuckDB type, as DESCRIBE writes it.
+type column struct{ name, typ string }
+
+// columns are the columns of view, described once per engine: a run view's from
+// runs.Views, so describing it asks no gate; a lake view's with DESCRIBE.
+func (e *Engine) columns(ctx context.Context, view string) ([]column, error) {
+	if c, ok := e.shapes.Load(view); ok {
+		return c.([]column), nil
+	}
+	var cols []column
+	if i := slices.IndexFunc(runs.Views, func(v runs.View) bool { return v.Name == view }); i >= 0 {
+		for _, c := range runs.Views[i].Columns {
+			typ := "VARCHAR"
+			switch c.Type {
+			case driver.TYPE_VARCHAR:
+			case driver.TYPE_BOOLEAN:
+				typ = "BOOLEAN"
+			case driver.TYPE_INTEGER:
+				typ = "INTEGER"
+			case driver.TYPE_BIGINT:
+				typ = "BIGINT"
+			case driver.TYPE_TIMESTAMP_TZ:
+				typ = "TIMESTAMP WITH TIME ZONE"
+			default:
+				typ = "?" // not plain: masked makes it NULL when its text holds an address
+			}
+			if c.List {
+				typ += "[]"
+			}
+			cols = append(cols, column{c.Name, typ})
 		}
-		items := make([]string, len(t.cols))
-		for i, c := range t.cols {
-			col := duckdb.QuoteName(c[0])
-			if c[1] == hashed {
-				items[i] = hashEmailSQL(col)
-			} else {
-				items[i] = masked(col, c[1])
+	} else {
+		res, err := e.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(view))
+		if err != nil {
+			return nil, fmt.Errorf("query: the columns of %s: %w", view, err)
+		}
+		for _, r := range res.Rows {
+			name, _ := r[0].(string)
+			typ, _ := r[1].(string)
+			cols = append(cols, column{name, typ})
+		}
+	}
+	e.shapes.Store(view, cols)
+	return cols, nil
+}
+
+// shadow is the WITH clause that puts the shadow of each view in reads in place of the
+// view for the SELECT after it: its email columns hashed and its other columns masked,
+// for each view with a column that is not plain. Its CTEs are NOT MATERIALIZED, so
+// DuckDB still pushes the columns read into the scan, and a filter on a plain column
+// into the files. It holds the salt: no error or log may carry it.
+func (e *Engine) shadow(ctx context.Context, reads []string) (string, error) {
+	var ctes []string
+	for _, t := range reads {
+		cols, err := e.columns(ctx, t)
+		if err != nil {
+			return "", err
+		}
+		var items []string
+		for _, c := range cols {
+			col := duckdb.QuoteName(c.name)
+			switch {
+			case slices.Contains(shadowed[t], c.name):
+				items = append(items, hashEmailSQL(col))
+			case !plainType.MatchString(c.typ) && !isID(c.name):
+				items = append(items, masked(col, c.typ))
 			}
 		}
-		name := duckdb.QuoteName(t.table)
+		if len(items) == 0 {
+			continue
+		}
+		name := duckdb.QuoteName(t)
 		ctes = append(ctes, fmt.Sprintf("%s AS NOT MATERIALIZED (SELECT * REPLACE (%s) FROM %s)", name, strings.Join(items, ", "), name))
 	}
 	if len(ctes) == 0 {
-		return ""
+		return "", nil
 	}
-	return "WITH " + strings.Join(ctes, ", ") + " "
+	return "WITH " + strings.Join(ctes, ",\n") + "\n", nil
 }
+
+// isID is whether the column name holds an id the crawl writes, never text from the
+// repository: a git object id in hex (parsed and checked as hex) or a repository's UUID.
+// It passes as it is, so a filter on it still reaches the files.
+func isID(name string) bool { return strings.HasSuffix(name, "_oid") || name == "repo_id" }
+
+// reads are the views the parse tree of client SQL (check passed it) reads, sorted: each
+// table it names that is a view, a client CTE of that name included (its body may read
+// the view), and the views each macro it calls reads.
+func (e *Engine) reads(tree any) []string {
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(node any) {
+		switch v := node.(type) {
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case map[string]any:
+			if v["type"] == "BASE_TABLE" {
+				if name, ok := v["table_name"].(string); ok {
+					seen[strings.ToLower(name)] = true
+				}
+			}
+			if name, ok := v["function_name"].(string); ok {
+				for _, t := range macroReads()[strings.ToLower(name)] {
+					seen[t] = true
+				}
+			}
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(tree)
+	var out []string
+	for t := range seen {
+		if _, ok := e.views[t]; ok {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// macroReads are the names each macro's SQL holds, those of the macros it calls
+// included: the views among them are the ones it reads.
+var macroReads = sync.OnceValue(func() map[string][]string {
+	word := regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	words := map[string][]string{}
+	for _, m := range macros {
+		w := word.FindAllString(strings.ToLower(m), -1)
+		words[w[2]] = w[3:] // CREATE MACRO name
+	}
+	out := map[string][]string{}
+	for name := range words {
+		seen := map[string]bool{name: true}
+		todo := []string{name}
+		for len(todo) > 0 {
+			n := todo[0]
+			todo = todo[1:]
+			for _, w := range words[n] {
+				if !seen[w] {
+					seen[w] = true
+					if _, ok := words[w]; ok {
+						todo = append(todo, w)
+					}
+				}
+			}
+		}
+		for w := range seen {
+			out[name] = append(out[name], w)
+		}
+	}
+	return out
+})
 
 // hashEmailSQL is the SQL item that puts the hash of the address in the column c in its
 // place: the first 16 hex characters of the SHA-256 of the salt and the trimmed, lower
