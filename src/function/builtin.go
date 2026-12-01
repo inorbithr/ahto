@@ -13,8 +13,10 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
@@ -319,6 +321,151 @@ func (s *Server) callBuiltin(ctx context.Context, e *entry, req *functionv1.Call
 	out.Run.Logs = out.Logs
 	s.record(e, out.Run)
 	return out, nil
+}
+
+// MaxRepositories is the most repositories one Call compares.
+const MaxRepositories = 50
+
+// acrossWorkers is how many repositories a comparison reads at once.
+const acrossWorkers = 4
+
+// callAcross answers a Call that names repositories: the built-in runs once per
+// repository, each at its head and through Call, so each run is resolved, cached and
+// kept on its own. The answer is one table, a column named repository first, in the
+// order given, cut at MaxBuiltinRows.
+func (s *Server) callAcross(ctx context.Context, e *entry, req *functionv1.CallRequest) (*functionv1.CallResponse, error) {
+	if e.builtin == nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%s is a wasm function; repositories compares built-ins only", req.GetName())
+	}
+	if e.builtin.NoRepository {
+		return nil, status.Errorf(codes.InvalidArgument, "%s reads no repository, so there is nothing to compare", e.builtin.Name)
+	}
+	if req.GetRepository() != "" || req.GetCommitOid() != "" {
+		return nil, status.Error(codes.InvalidArgument, "give repositories, or repository and commit_oid, not both")
+	}
+	var repos []string
+	for _, r := range req.GetRepositories() {
+		if r = strings.TrimSpace(r); r != "" && !slices.Contains(repos, r) {
+			repos = append(repos, r)
+		}
+	}
+	if len(repos) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "repositories names no repository")
+	}
+	if len(repos) > MaxRepositories {
+		return nil, status.Errorf(codes.InvalidArgument, "repositories names %d repositories; at most %d", len(repos), MaxRepositories)
+	}
+	started := time.Now()
+	outs := make([]*functionv1.CallResponse, len(repos))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(acrossWorkers)
+	for i, repo := range repos {
+		g.Go(func() error {
+			one := proto.CloneOf(req)
+			one.Repositories, one.Repository = nil, repo
+			out, err := s.Call(gctx, one)
+			if err != nil {
+				st, _ := status.FromError(builtinError(gctx, err))
+				return status.Errorf(st.Code(), "%s: %s", repo, st.Message())
+			}
+			outs[i] = out
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	rows, cut, err := mergeAcross(repos, outs, MaxBuiltinRows)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "%s: %v", e.builtin.Name, err)
+	}
+	out := &functionv1.CallResponse{Rows: rows, Cached: true}
+	for _, o := range outs {
+		out.Cached = out.Cached && o.GetCached()
+		out.Logs = append(out.Logs, o.GetLogs()...)
+	}
+	if cut {
+		out.Logs = append(out.Logs, fmt.Sprintf("the answer has more than %d rows; it is cut there. Ask fewer repositories, or each one on its own.", MaxBuiltinRows))
+	}
+	// Each repository's run is kept by its own Call; this one only sums them.
+	out.Run = &functionv1.FunctionRun{
+		Function: e.builtin.Name, Version: KindBuiltin, Status: "ok", RowsOut: rows.GetRows(),
+		Cached: out.Cached, StartedAt: timestamppb.New(started), DurationMs: time.Since(started).Milliseconds(),
+		Logs: out.Logs,
+	}
+	return out, nil
+}
+
+// mergeAcross joins one answer per repository into one Batch, with a repository column
+// first holding repos[i] for the rows of outs[i], at most limit rows. Every answer has
+// the same columns, because one built-in made them.
+func mergeAcross(repos []string, outs []*functionv1.CallResponse, limit int) (*functionv1.Batch, bool, error) {
+	out := &functionv1.Batch{}
+	repo := &functionv1.Column{Name: "repository", Type: Text}
+	var cols []*functionv1.Column
+	if len(outs) != len(repos) {
+		return nil, false, fmt.Errorf("%d answers for %d repositories", len(outs), len(repos))
+	}
+	cut := false
+	for i, name := range repos {
+		b := outs[i].GetRows()
+		if cols == nil {
+			for _, c := range b.GetColumns() {
+				if c.GetName() == "repository" {
+					return nil, false, fmt.Errorf("the answer already has a column named repository")
+				}
+				cols = append(cols, &functionv1.Column{Name: c.GetName(), Type: c.GetType()})
+			}
+		} else if len(b.GetColumns()) != len(cols) {
+			return nil, false, fmt.Errorf("%s answers %d columns, %s %d", name, len(b.GetColumns()), repos[0], len(cols))
+		}
+		n := int(b.GetRows())
+		if room := limit - int(out.Rows); n > room {
+			n, cut = room, true
+		}
+		if n <= 0 {
+			continue
+		}
+		for j, c := range b.GetColumns() {
+			if c.GetName() != cols[j].Name || c.GetType() != cols[j].Type {
+				return nil, false, fmt.Errorf("%s answers column %d as %s %s, the others as %s %s", name, j, c.GetName(), c.GetType(), cols[j].Name, cols[j].Type)
+			}
+			appendRows(cols[j], c, int(out.Rows), n)
+		}
+		for range n {
+			repo.Strings = append(repo.Strings, name)
+		}
+		out.Rows += int64(n)
+	}
+	out.Columns = append([]*functionv1.Column{repo}, cols...)
+	return out, cut, nil
+}
+
+// appendRows appends the first n rows of src to dst, which holds have rows already.
+func appendRows(dst, src *functionv1.Column, have, n int) {
+	switch dst.Type {
+	case Text:
+		dst.Strings = append(dst.Strings, src.GetStrings()[:n]...)
+	case functionv1.ColumnType_COLUMN_TYPE_INT32, Int:
+		dst.Ints = append(dst.Ints, src.GetInts()[:n]...)
+	case Float:
+		dst.Floats = append(dst.Floats, src.GetFloats()[:n]...)
+	case Bool:
+		dst.Bools = append(dst.Bools, src.GetBools()[:n]...)
+	case functionv1.ColumnType_COLUMN_TYPE_BLOB:
+		dst.Blobs = append(dst.Blobs, src.GetBlobs()[:n]...)
+	}
+	// nulls is empty when no row is null, else one entry a row.
+	if len(src.GetNulls()) == 0 {
+		if dst.Nulls != nil {
+			dst.Nulls = append(dst.Nulls, make([]bool, n)...)
+		}
+		return
+	}
+	if dst.Nulls == nil {
+		dst.Nulls = make([]bool, have, have+n)
+	}
+	dst.Nulls = append(dst.Nulls, src.GetNulls()[:n]...)
 }
 
 // builtinError keeps a status error and the context's own; anything else is Internal.

@@ -44,11 +44,19 @@ func TestFunctionCommand(t *testing.T) {
 		t.Errorf("json (%v):\n%s", err, js)
 	}
 
+	// --repos answers one table with the repository first, named as given: here by name.
+	name := "repo"
+	across := strings.Split(strings.TrimSpace(ahto("function", "call", "largest_files", "limit=2", "--repos", name, "-o", "csv")), "\n")
+	if len(across) != 3 || across[0] != "repository,path,language,role,size,lines" || across[1] != name+",.gitmodules,Git Config,config,65,3" {
+		t.Errorf("--repos csv:\n%s", strings.Join(across, "\n"))
+	}
+
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
 		{[]string{"function", "call", "nope"}, "nope"},
+		{[]string{"function", "call", "largest_files", "--repos", "a", "--repo", "b"}, "not both"},
 		{[]string{"function", "call", "largest_files", "limit"}, "not key=value"},
 		{[]string{"function", "call", "largest_files", "limit=x"}, "limit"},
 	} {

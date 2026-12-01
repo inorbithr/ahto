@@ -296,6 +296,10 @@ message CallRequest {
   Batch rows = 5;
   // The input rows as an Arrow IPC stream.
   bytes input = 6;
+  // Run a built-in once per repository, each at its head, and answer one table with the
+  // repository first: a column named repository holding the text given here. Give
+  // repositories or repository and commit_oid, not both. At most 50.
+  repeated string repositories = 7;
 }
 
 // TestRequest is the input of Test: a function as Add takes it, and a call as Call

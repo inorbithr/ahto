@@ -1141,3 +1141,14 @@ Test: `TestSchemaMapScalars`.
 - **Duplicates folded.** `toRecord` had one append loop per type; one generic `build` serves
   them all and now releases its builders, which the loops did not. The manifest's
   `columnTypes` map is built from `guest.ColumnType.String` instead of a second list of names.
+
+## A built-in across several repositories (built 2026-12-01)
+
+`CallRequest.repositories` runs a built-in at the head of each repository named and
+answers one table, a `repository` column first (ADR 0030, Study 0037). `Server.Call`
+sends it to `callAcross` in `src/function/builtin.go`, which runs each repository through
+`Call` itself, so the cache, the run record and the error rules are the single call's.
+`mergeAcross` checks every answer has the same columns and keeps nulls in step.
+`ahto function call --repos` and MCP's `function_call` use it. Tests:
+`TestCallAcross`, `TestMergeAcrossCut`, the two-repository part of `TestFunctionResolve`
+and `TestFunctionCommand`.
