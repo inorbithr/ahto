@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/inorbithr/ahto/sdk/go"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 )
 
@@ -233,5 +234,24 @@ func TestEnumNames(t *testing.T) {
 	}
 	if _, err := parseScalar(kind, "tags"); err == nil || !strings.Contains(err.Error(), "SEARCH_KIND_PERSON") {
 		t.Errorf("query tags: %v", err)
+	}
+}
+
+func TestMapStrings(t *testing.T) {
+	md := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
+	msg, err := FromJSON(md, []byte(`{"name":"hot_files","args":{"limit":5,"since":"2021-06-01","merges":false,"ratio":0.5}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := ToJSON(msg)
+	for _, want := range []string{`"limit":"5"`, `"since":"2021-06-01"`, `"merges":"false"`, `"ratio":"0.5"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("want %s in %s", want, out)
+		}
+	}
+	for _, bad := range []string{`{"args":{"limit":[5]}}`, `{"args":{"limit":{"n":5}}}`, `{"name":5}`} {
+		if _, err := FromJSON(md, []byte(bad)); err == nil {
+			t.Errorf("%s: want an error", bad)
+		}
 	}
 }

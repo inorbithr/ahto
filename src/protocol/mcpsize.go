@@ -55,7 +55,8 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`co_changes and introduced_by, through function_call; a built-in that ranks takes args.limit, the most `+
 	`rows it answers, so set it to the number the question asks for. Any other count, ranking or question across many `+
 	`commits or files is source_run_query (DuckDB SQL, read only) after source_get_schema with table set to `+
-	`each table it needs. One symbol's definition, callers, tests `+
+	`each table it needs. Who last changed most lines of a file is source_get_blame with authors_only. `+
+	`One symbol's definition, callers, tests `+
 	`and history is function_call with name explain_symbol; function_list names the other built-ins. Reading `+
 	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
 	`prompts ahto_start, ahto_explain and ahto_review start these tasks.`,

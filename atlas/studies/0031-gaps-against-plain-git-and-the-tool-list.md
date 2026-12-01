@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Eleven gaps (G1 to G11) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) and G5 (tool groups with /mcp?tools=; measured, they do not cut cost) are fixed; the rest are planned here."
+summary: "Fourteen gaps (G1 to G14) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) and G14 (blame by author) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -33,6 +33,9 @@ unless a line says otherwise.
 | G9 | Enum names | an agent's `source_search` with kinds `["commits"]` was refused and retried | an enum was read only by its full name (`SEARCH_KIND_COMMIT`) or its number |
 | G10 | Size arguments as strings | on the History bench (ownership, 12 tasks, 2026-12-01) ahto alone sent `max_bytes` as `"400000"`; 6 calls were refused and retried | `max_bytes` and `skip` were read only as JSON numbers, while models often quote them, and protojson itself reads quoted integers in the request |
 | G11 | Answer size | History bench, full run of 2026-12-01: a hot spot run with ahto alone in one call took about 5,700 uncached input tokens against git's 3,600; the `hot_files` answer was 5,827 bytes, git's five lines a few hundred | the MCP answer wrote every empty list (`ints`, `floats`, `bools`, `blobs`, `nulls` on each column, `logs`) and null, and agents left `limit` at its default of 50 rows when the question asked for five |
+| G12 | Built-in arguments as numbers | History bench (hot spot, seed 1, 2026-12-01): ahto alone sent `args` `{"limit": 5}`; the call was refused and retried, about one retry a run | `args` is a `map<string,string>`, so a number or a bool in it was refused, while agents write a count as a number |
+| G13 | Commit hits name two commits | security fix runs called `source_get_commit` after `source_search` with kind commits, to tell the hit's commit from the `commit` field beside it | a hit's `commit` was the head the search read, also for a commit hit, whose own id sits in `commit_hit.oid` |
+| G14 | Who owns a file's lines | History bench (ownership, lines kind, seed 1, 2026-12-01): ahto alone cost $0.026 to $0.050 a run against git's $0.023, with 4.8k to 10.4k input tokens | `source_get_blame` answers every hunk and commit; the agent needs only lines per author, which `git blame` piped to a count gives in a few lines |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -100,6 +103,14 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   Measured on 2026-12-01: the whole list is 98 tools and 44,617 bytes; `source,function,security` is 52 tools
   and 25,182 bytes; `source,function` 44 tools and 20,808 bytes. The server instructions name the parameter.
   Not taken here: D1 (list and stream pairs), which groups do not remove; it stays open.
+- G12: a `map<string,string>` field takes a JSON number or a bool as its text, so `args` of `{"limit": 5}`
+  reads as `"5"`. Other value types stay refused.
+- G13: a search hit's `commit` is the commit the hit is in. For a commit hit that is its own id, the same as
+  `commit_hit.oid`; for a file or line hit it stays the head the search read.
+- G14: `source_get_blame` takes `authors_only`. It answers, for the whole file or the lines asked, how many
+  lines each author last changed and in how many commits, most lines first, with no hunks. Authors are told
+  apart by email, or by name when the email is empty; in public mode the email is not sent. The server
+  instructions name it for who changed most lines of a file.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -124,6 +135,13 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   src/protocol/mcpsize.go, docs/gateway.md. `TestMCPToolGroups` lists and calls through views and refuses a word that is no group;
   `TestMCPToolsChange` opens a view of one group before its backend loads and sees its tools after;
   `TestRequestView` covers the order of brief and full, case and repeats.
+- G12: `mapStrings` in src/protocol/transcode/enum.go, called by `fixEnums` on map fields. `TestMapStrings`.
+- G13: `searchPart` in src/source/search.go; the `SearchHit.commit` comment in the proto. `TestSearch` checks
+  that a commit hit's `commit` is its own id and every other hit's is the head.
+- G14: `authors_only`, `BlameAuthor` and `GetBlameResponse.authors` in the proto; `blameAuthors` in
+  src/source/workbench.go, over the cached whole-file blame; the sentence in src/protocol/mcpsize.go.
+  `TestBlameMatchGit` checks each author's line count against `git blame`, the order, and that no hunks come
+  back.
 
 ## Proof
 
@@ -158,5 +176,15 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   with the brief list and the instructions naming the built-ins, agents already reach the right tool in one or
   two calls, so the 15 turns G5 recorded no longer show. Groups stay as an option for a client that wants a
   shorter list; they are not a cost fix. `go test -tags duckdb_arrow ./src/protocol/...` passes.
+- G12 to G14 on the History bench, hot spot, ownership and security fix, 36 tasks, seed 1, 2026-12-01, ahto
+  alone: 36 of 36 pass. Mean cost a run, against the G11 run and git alone on the same seed of the full run:
+  hot spot $0.025 (was $0.029; git $0.020), ownership $0.025 (was $0.030; git $0.023), security fix $0.020
+  (was $0.027; git $0.025). Each hot spot run now makes one call where it made two (G12). Each ownership run
+  that asks who changed most lines calls `source_get_blame` with `authors_only` and costs $0.020 to $0.023,
+  where the whole blame cost $0.026 to $0.050 (G14). Security fix runs make one call where they made 1.75
+  (G13). The ownership mean holds one run that paid to write the prompt cache ($0.068, the first of the run);
+  without it the family is $0.021. Ahto alone is now cheaper than git on security fix and ownership and still
+  dearer on hot spot, where one of 12 runs read the schema three times and wrote SQL after the built-in.
+  `go test -tags duckdb_arrow ./src/source/ ./src/protocol/...` passes.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.
