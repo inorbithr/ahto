@@ -62,6 +62,8 @@ func (e *Engine) columns(ctx context.Context, view string) ([]column, error) {
 				typ = "INTEGER"
 			case driver.TYPE_BIGINT:
 				typ = "BIGINT"
+			case driver.TYPE_DOUBLE:
+				typ = "DOUBLE"
 			case driver.TYPE_TIMESTAMP_TZ:
 				typ = "TIMESTAMP WITH TIME ZONE"
 			default:
