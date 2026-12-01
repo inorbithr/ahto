@@ -21,7 +21,7 @@ Docs only; no code until this RFC is chosen.
 
 ## What exists (read 2026-12-01, main at 460cee2)
 
-- **Dispatch to a named peer** ([RFC 0030](0030-dispatch-agent-runs-to-peers.md)). `agent run --on <peer>`
+- **Dispatch to a named peer** ([RFC 0030](0030-agent-dispatch-to-a-peer-sandbox.md)). `agent run --on <peer>`
   puts `on` in the run request. `dispatchTo` (`src/agent/dispatch.go`) looks the name up in
   `agents.dispatch.peers`, dials the peer, signs in (the sign-in pins the peer ID), calls
   `AgentService.Dispatch` and follows the stream. `on` already reaches the CLI, the API, MCP
