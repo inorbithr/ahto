@@ -387,7 +387,7 @@ function Workbench({
             {commit ? (
               <>
                 <TreePanel here={here} route={route} lens={lens} />
-                <RepoProbes repo={repo} />
+                <RepoProbes repo={[repo, info?.id]} />
               </>
             ) : head.error ? (
               <Note>{head.error}</Note>
@@ -963,13 +963,13 @@ function TreePanel({
 /** "Probes in this repository", under the tree, as the canvas Probe frame has it: the open probes whose line is in
  *  this repository, each linking to its page. Shown only where the Debugger is (not on a public or remote gateway,
  *  nor when the caller may not list probes), and only when there is one. */
-function RepoProbes({ repo }: { repo: string }) {
+function RepoProbes({ repo }: { repo: readonly (string | undefined)[] }) {
   const info = useNotifications().gateway.data?.info;
   if (!info || debugOff(info) || info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListProbes")) return null;
   return <RepoProbeList repo={repo} />;
 }
 
-function RepoProbeList({ repo }: { repo: string }) {
+function RepoProbeList({ repo }: { repo: readonly (string | undefined)[] }) {
   const list = useLoad((s) => listProbes({ page_size: 500 }, s), "repo-probes", LIVE_EVERY);
   const rows = list.data ? repoProbes(list.data.probes, repo) : [];
   if (!rows.length) return null;

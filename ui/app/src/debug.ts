@@ -287,10 +287,13 @@ export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${enc
 /** One row of "Probes in this repository" under the code page's tree: where the probe is and what it has caught. */
 export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: string; meta: string; href: string; title: string };
 
-/** The open probes (pending or live) whose line maps to `repo` in the lake, in list order, as rows. A probe whose
- *  build maps to no repository is left out: nothing says which repository it is in. */
-export function repoProbes(ps: Probe[], repo: string): RepoProbe[] {
-  return probeOrder(ps.filter((p) => probeOpen(p) && !!repo && p.code?.repository === repo)).map((p) => {
+/** The open probes (pending or live) whose line maps to the page's repository, in list order, as rows. `repo` is
+ *  every key the page's repository goes by: a probe carries the lake's repository id, while the code browser's
+ *  address usually holds its name (the Debugger's links hold the id). A probe whose build maps to no repository is
+ *  left out: nothing says which repository it is in. */
+export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): RepoProbe[] {
+  const keys = new Set(repo.filter((k): k is string => !!k));
+  return probeOrder(ps.filter((p) => probeOpen(p) && !!p.code?.repository && keys.has(p.code.repository))).map((p) => {
     const kind = p.kind === "logpoint" ? "logpoint" : "snapshot";
     const path = p.code?.path || p.file;
     const line = p.code?.line || p.line;

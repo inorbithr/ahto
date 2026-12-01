@@ -142,7 +142,7 @@ test("probes in a repository: open ones whose line maps to it, in list order, wi
       probe("f", "live", "2026-11-30T12:00:00Z", { code: null }),
       probe("g", "live", "2026-11-30T08:00:00Z", { hits: 3, max_hits: 0, code: code("lake/shop", "a b.go", 0) }),
     ],
-    "lake/shop",
+    ["github.com/acme/shop", "lake/shop"],
   );
   assert.deepEqual(
     got.map((r) => [r.id, r.kind, r.where, r.meta, r.href]),
@@ -154,7 +154,9 @@ test("probes in a repository: open ones whose line maps to it, in list order, wi
     ],
   );
   assert.equal(got[2]!.title, "pricing/discount.go:32 in shop");
-  assert.deepEqual(repoProbes([probe("h", "live", "2026-11-30T12:00:00Z", { code: code("", "x.go", 1) })], ""), []);
+  assert.deepEqual(repoProbes([probe("h", "live", "2026-11-30T12:00:00Z", { code: code("", "x.go", 1) })], ["", undefined]), []);
+  // The code browser's address holds the name; before the repository list answers, only the name is known.
+  assert.deepEqual(repoProbes([probe("i", "live", "2026-11-30T12:00:00Z", { code: code("lake/shop", "x.go", 1) })], ["github.com/acme/shop", undefined]), []);
 });
 
 test("a hit's values are its var. attributes, in the order sent", () => {
