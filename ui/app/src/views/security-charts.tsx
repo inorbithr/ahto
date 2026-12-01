@@ -527,7 +527,8 @@ const niceMax = (n: number) => {
  *  and a crosshair with the month and its value under the pointer. A click (or Enter on the focused chart,
  *  arrows to move) hands the month to `onPick`; `picked` draws that month as a band. `bare` is the KPI
  *  tiles' sparkline: the same line and hover, no grid, no labels. A single series needs no legend; the
- *  panel's title names it. */
+ *  panel's title names it. `partial` says the last point is a month still running: it is drawn as a
+ *  dashed segment to a hollow dot, with no area under it, and its tip reads "so far". */
 export function Trend({
   points,
   what,
@@ -537,6 +538,7 @@ export function Trend({
   bare = false,
   picked = null,
   onPick,
+  partial = false,
 }: {
   points: readonly { start: number; value: number }[];
   what: string;
@@ -546,6 +548,7 @@ export function Trend({
   bare?: boolean;
   picked?: number | null;
   onPick?: (start: number) => void;
+  partial?: boolean;
 }) {
   const tip = useTip();
   const box = useSize();
@@ -559,8 +562,12 @@ export function Trend({
   const n = points.length;
   const X = (i: number) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
   const Y = (v: number) => pad.t + (1 - v / top) * ih;
-  const line = points.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p.value).toFixed(1)}`).join("");
-  const area = n > 1 ? `${line}L${X(n - 1).toFixed(1)},${Y(0)}L${X(0).toFixed(1)},${Y(0)}Z` : "";
+  // The solid line and its area cover the whole months; a running last month only gets the dashed tail.
+  const cut = partial && n > 1;
+  const solid = cut ? n - 1 : n;
+  const line = points.slice(0, solid).map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p.value).toFixed(1)}`).join("");
+  const area = solid > 1 ? `${line}L${X(solid - 1).toFixed(1)},${Y(0)}L${X(0).toFixed(1)},${Y(0)}Z` : "";
+  const tail = cut ? `M${X(n - 2).toFixed(1)},${Y(points[n - 2].value).toFixed(1)}L${X(n - 1).toFixed(1)},${Y(points[n - 1].value).toFixed(1)}` : "";
   const few = n <= 24;
   // Ticks under the chart: every month when few, else each January, thinned to one per 44 px at least.
   const ticks = bare
@@ -571,7 +578,9 @@ export function Trend({
         .filter((_, k, all) => k % Math.max(1, Math.ceil((all.length * 44) / Math.max(1, iw))) === 0);
   const pick = picked === null ? -1 : points.findIndex((p) => p.start === picked);
   const slot = n > 1 ? iw / (n - 1) : iw;
-  const body = (i: number) => <TipRow color={color} label={MONTH_FMT.format(points[i].start)} value={value(points[i].value)} />;
+  const body = (i: number) => (
+    <TipRow color={color} label={`${MONTH_FMT.format(points[i].start)}${partial && i === n - 1 ? " so far" : ""}`} value={value(points[i].value)} />
+  );
   const at = (clientX: number, el: Element) => {
     const r = el.getBoundingClientRect();
     return Math.max(0, Math.min(n - 1, Math.round(((clientX - r.left - pad.l) / Math.max(1, iw)) * (n - 1))));
@@ -623,11 +632,17 @@ export function Trend({
             <rect x={X(pick) - Math.max(3, slot / 2)} y={pad.t} width={Math.max(6, slot)} height={ih} rx={3} fill={color} fillOpacity={0.14} stroke={color} strokeOpacity={0.5} />
           ) : null}
           {area ? <path d={area} fill={`url(#${gid})`} /> : null}
-          {n > 1 ? (
+          {solid > 1 ? (
             <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           ) : (
-            <circle cx={X(0)} cy={Y(points[0].value)} r={4} fill={color} />
+            <circle cx={X(0)} cy={Y(points[0].value)} r={bare ? 2.5 : 4} fill={color} />
           )}
+          {tail ? (
+            <>
+              <path d={tail} fill="none" stroke={color} strokeOpacity={0.6} strokeWidth={bare ? 1.5 : 2} strokeDasharray="3 4" strokeLinecap="round" />
+              <circle cx={X(n - 1)} cy={Y(points[n - 1].value)} r={bare ? 2 : 3.5} fill="var(--card)" stroke={color} strokeWidth={1.5} />
+            </>
+          ) : null}
           {ticks.map(({ i, d }) => (
             <text key={i} x={X(i)} y={height - 5} textAnchor="middle" className="fill-[var(--muted-foreground)] font-mono text-[10px]">
               {few ? MONTH_SHORT.format(d) : d.getUTCFullYear()}

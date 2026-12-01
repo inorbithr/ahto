@@ -4486,3 +4486,12 @@ move into Settings.
       - in test/lake-data.test.ts, an accented and a plain spelling merge, with both spellings and the profile kept;
       - in test/search.test.ts, a merged person's questions use `IN` with each name once.
     - Headless Chrome, a preview of this change against the owner's gateway, `#/code/ahto`: the People lens reads 3 (was 4). The owner is one row with 445 commits (293 + 152). No console errors and no sideways scroll.
+- 2026-12-01, chunk 83: the trend charts plot whole months, so they no longer dive at the right end.
+  - **Asked.** The owner, with a screenshot of the demo on 2026-12-01: Changes per month, People per month and the KPI sparklines all fell to near zero at their last point.
+  - **Found.** `fillMonths` fills months up to now, so the last point was December 2026, a month a few hours old, plotted next to whole months. The tile numbers already used whole months (`periodsOf`); only the lines did not.
+  - **Decided.**
+    - The lines, their areas and the sparklines end at the last whole month before `asOf` (now, or Play's frame start), the same rule `periodsOf` uses.
+    - A history with fewer than two whole months keeps the running month, so a new repository still draws a line. That last point is drawn as a dashed segment to a hollow dot, with no area under it, and its tooltip reads "so far".
+    - The Changes panel's description still sums every month, the running one included, so it matches the tiles.
+  - **Built.** `plot` in lenses.tsx (the shown months cut at `startOf(asOf, "month")`); a `partial` prop on `Trend` in security-charts.tsx for the dashed tail. Nothing else changed.
+  - **Tested.** `pnpm build` (tsc and vite) is clean and `pnpm test` passes 427 of 427. Headless Chrome against the demo API, golang/go overview at 1440: both charts and both sparklines end at November 2026 with no drop; Changes reads 65,344 commits as before.
