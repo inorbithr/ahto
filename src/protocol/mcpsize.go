@@ -61,7 +61,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`Commits by weekday and hour: commit_heatmap; one line per repository (commits, authors, first and last `+
 	`time, head): repo_summary. Who `+
 	`made the most commits under a path is source_list_authors with path; the commit that added a file is the `+
-	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. Who last changed `+
+	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. The packages `+
+	`a go.mod, package.json or other manifest requires, their versions and how many: `+
+	`security_list_dependencies with ecosystem and direct_only (its total is the count; do not count lines); source_get_file of a manifest also answers manifest with the direct and indirect counts. Who last changed `+
 	`most lines of a file is source_get_blame with authors_only. For agent runs, call run_summary for one line `+
 	`per run and run_changes for what one run changed, rather than SQL over run_events. Any other count, `+
 	`ranking or question across many commits or files is source_run_query (DuckDB SQL, read only) after `+

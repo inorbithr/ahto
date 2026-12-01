@@ -356,6 +356,26 @@ Where ahto alone spent its turns, by kind:
   and git counted 8 for 9 on peerd's `NewLedger` twice.
 - Model spend for this measurement, probes included: about 3.9 USD.
 
+### The go.mod miss, and its fix (2026-12-01)
+
+- Cause: both misses on lookup-solgo-05 made one `source_get_file` call on `go.mod` and then
+  counted the `require` lines by hand. The model read 22 where the file has 21 direct
+  requires. The question and its grader are unchanged; the grader's count comes from the
+  bench's own `go.mod` reader (`mirror.requires` in `src/bench/history/lookup.go`), kept apart
+  from `deps` on purpose so the check stays independent.
+- First try, instructions only: the MCP instructions now name `security_list_dependencies`
+  with `ecosystem` and `direct_only` for manifest counts. Rerun of the question, 5 runs:
+  4 of 5. The model still went to the file first.
+- Fix: `GetFileResponse` gains `manifest` (`ecosystem`, `direct`, `indirect`) for any file
+  `deps` can parse, from the same parser `security_list_dependencies` uses. A lockfile reads
+  its sibling `package.json` to tell direct packages. Other files leave it empty.
+  `TestGetFileManifestCounts` covers `go.mod`, a `package-lock.json` and a README.
+- Rerun of the question with the fix, 5 runs: 5 of 5, each one `source_get_file` call in two
+  turns, 5.3 to 6.4 s. Cost was about 0.039 USD a run because the five ran in parallel from
+  a cold prompt cache; the fix adds a few dozen bytes to the answer and does not change cost.
+- The full 48-run table above is from before the fix. A full rerun goes with the next
+  scheduled bench.
+
 ### Open question: the write gate and real users
 
 `scripts/get.sh` registers ahto with `claude mcp add --transport http` and no header.

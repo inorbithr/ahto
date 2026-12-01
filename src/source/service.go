@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
@@ -112,7 +114,45 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	if start > int(out.GetTotalLines()) && !out.GetBinary() {
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}
+	if !out.GetBinary() {
+		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), data)
+	}
 	return out, nil
+}
+
+// manifestCounts counts the packages a manifest pins, with the parser ListDependencies
+// uses; nil when the file is not one ahto reads or does not parse. A model that counted a go.mod's
+// requires by eye got 22 for 21 in the history benchmark (Study 0009).
+func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileRequest, commit string, data []byte) *sourcev1.ManifestCounts {
+	p := req.GetPath()
+	eco, ok := deps.Kind(p)
+	if !ok {
+		return nil
+	}
+	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
+		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)})
+		if err != nil || f.GetRawUrl() == "" {
+			return nil
+		}
+		b, err := s.blob(ctx, req.GetRepo(), git.OID(f.GetEntry().GetOid()))
+		if err != nil {
+			return nil
+		}
+		return b
+	}
+	ds, err := deps.Parse(p, data, sib)
+	if err != nil {
+		return nil
+	}
+	out := &sourcev1.ManifestCounts{Ecosystem: eco}
+	for _, d := range ds {
+		if d.Direct {
+			out.Direct++
+		} else {
+			out.Indirect++
+		}
+	}
+	return out
 }
 
 func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {

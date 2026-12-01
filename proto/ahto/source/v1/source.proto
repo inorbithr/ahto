@@ -866,6 +866,21 @@ message GetFileResponse {
   bool truncated = 9;
   // With truncated: the start_line that reads on from where text stopped.
   int32 next_start_line = 10;
+  // With content, when the file is a manifest or lockfile ahto reads (go.mod, package.json,
+  // Cargo.lock and the others security_list_dependencies reads): how many packages it pins,
+  // counted from the whole file as security_list_dependencies counts them. Unset otherwise.
+  ManifestCounts manifest = 11;
+}
+
+// ManifestCounts is how many packages one manifest pins, direct and not.
+message ManifestCounts {
+  // The ecosystem, such as Go or npm.
+  string ecosystem = 1;
+  // Packages the project names itself. In a go.mod, the requires not marked // indirect,
+  // less any a replace points at a local folder.
+  int32 direct = 2;
+  // Packages it pins only because another package needs them.
+  int32 indirect = 3;
 }
 
 // Owner is an author of a file.

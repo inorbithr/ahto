@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	depsv1 "github.com/inorbithr/ahto/sdk/go/ahto/deps/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/depwatch"
 	"github.com/inorbithr/ahto/src/git/gittest"
@@ -136,5 +138,35 @@ func TestDepsRoutes(t *testing.T) {
 	week := now.AddDate(0, 0, 7).Format(time.DateOnly)
 	if want := "actions/checkout@v5 major " + week + ",go@1.25.5 patch " + week; strings.Join(pending, ",") != want {
 		t.Errorf("pending = %v, want %s", pending, want)
+	}
+}
+
+// TestGetFileManifestCounts reads manifests with content and checks the package counts
+// GetFile attaches: a go.mod's requires, direct and indirect, less a replace to a local
+// folder; a package-lock's direct packages from its package.json; none on other files.
+func TestGetFileManifestCounts(t *testing.T) {
+	w := fixture(t)
+	gittest.Commit(t, w, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.1.0\n"+
+		"\texample.com/local v0.0.0\n\texample.com/c v0.1.0 // indirect\n)\n\nreplace example.com/local => ../local\n", "go")
+	gittest.Commit(t, w, "web/package.json", `{"dependencies":{"lodash":"^4"}}`, "npm")
+	head := gittest.Commit(t, w, "web/package-lock.json",
+		`{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"^4"}},"node_modules/lodash":{"version":"4.17.20"},"node_modules/ms":{"version":"2.1.3"}}}`, "lock")
+	f := serve(t, w)
+	ctx := context.Background()
+	for _, c := range []struct {
+		path string
+		want *sourcev1.ManifestCounts
+	}{
+		{"go.mod", &sourcev1.ManifestCounts{Ecosystem: deps.Go, Direct: 2, Indirect: 1}},
+		{"web/package-lock.json", &sourcev1.ManifestCounts{Ecosystem: deps.NPM, Direct: 1, Indirect: 1}},
+		{"README.md", nil},
+	} {
+		file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: c.path, Content: true})
+		if err != nil {
+			t.Fatalf("GetFile %s: %v", c.path, err)
+		}
+		if got := file.GetManifest(); !proto.Equal(got, c.want) {
+			t.Errorf("GetFile %s manifest = %v, want %v", c.path, got, c.want)
+		}
 	}
 }

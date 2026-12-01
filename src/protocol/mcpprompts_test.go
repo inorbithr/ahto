@@ -18,7 +18,9 @@ func TestMCPPrompts(t *testing.T) {
 		// The first test's questions (Study 0009), each one call: hot_files last, exported_api
 		// container, language_breakdown path, explain_symbol for a definition and its callers.
 		!strings.Contains(in, "args.last") || !strings.Contains(in, "args.container") ||
-		!strings.Contains(in, "language_breakdown") || !strings.Contains(in, "explain_symbol") {
+		!strings.Contains(in, "language_breakdown") || !strings.Contains(in, "explain_symbol") ||
+		// A manifest's requires and their count come from the parsed list, not counted lines.
+		!strings.Contains(in, "security_list_dependencies with ecosystem and direct_only") {
 		t.Errorf("instructions lack the when-to-use hints: %q", in)
 	}
 	list, err := c.ListPrompts(t.Context(), nil)
