@@ -11,6 +11,17 @@ import { headHtml, home, seoFiles } from "./src/seo.ts";
 // prefix taken off, so /api/healthz reaches /healthz. WebSocket too (/api/ws reaches /ws).
 const api = process.env.AHTO_API ?? "http://127.0.0.1:8080";
 const port = Number(process.env.AHTO_UI_PORT ?? 8081);
+// A loopback gateway with identity off takes a write only with its write token in the Ahto-Write header
+// (atlas/studies/0036). `mise run dev:all` exports it as $AHTO_WRITE_TOKEN. The dev server adds it to the calls it
+// forwards, so it never enters the app's code or a build. It adds it only to a call from its own page: a call
+// from another site, whose Origin names that site, goes on without it. Vite's allowed hosts already refuse a
+// DNS-rebinding page.
+const writeToken = process.env.AHTO_WRITE_TOKEN ?? "";
+const ownOrigins = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+const addWriteToken = (out: { setHeader(name: string, value: string): void }, req: { headers: Record<string, string | string[] | undefined> }) => {
+  const origin = req.headers.origin;
+  if (writeToken && typeof origin === "string" && ownOrigins.has(origin)) out.setHeader("Ahto-Write", writeToken);
+};
 // The About page shows the UI's own version and when it was built (src/env.d.ts declares them).
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string };
 
@@ -103,7 +114,12 @@ export default defineConfig({
     port,
     strictPort: true,
     proxy: {
-      "/api": { target: api, changeOrigin: true, ws: true, rewrite: (path) => path.replace(/^\/api(?=\/|$)/, "") || "/" },
+      "/api": { target: api, changeOrigin: true, ws: true, rewrite: (path) => path.replace(/^\/api(?=\/|$)/, "") || "/",
+        configure: (proxy) => {
+          proxy.on("proxyReq", addWriteToken);
+          proxy.on("proxyReqWs", addWriteToken);
+        },
+      },
     },
   },
 });
