@@ -1,13 +1,18 @@
 package history
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/agent"
 )
 
 func TestWinners(t *testing.T) {
@@ -76,6 +81,87 @@ func TestPassHatK(t *testing.T) {
 	}
 	if got := s.passAt1(); !near(got, 2.8/3) {
 		t.Fatalf("pass@1: got %v", got)
+	}
+}
+
+// TestReportJSON sums a few synthetic runs up as the site's file: arms in report order with
+// the empty one left out, families in Families order, questions in the tasks' order, and a
+// run of an unknown task counted in arms and families but given no question.
+func TestReportJSON(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 3, 10, 417733000, time.UTC)
+	run := func(task, family, arm string, seed int, pass bool, secs, usd float64, in, out, cached int64, calls int, when time.Time) Record {
+		return Record{Task: task, Family: family, Arm: arm, Seed: seed, Model: "sonnet", At: when, Seconds: secs, Calls: calls, Pass: pass,
+			Usage: agent.Usage{InputTokens: in, OutputTokens: out, CachedTokens: cached, CostUSD: usd}}
+	}
+	tasks := []Task{
+		{ID: "hot-1", Family: HotSpot, Repo: "o/r", Commit: "0123456789abcdef0123", Since: "2025-01-01T00:00:00Z", Until: "2025-02-01T00:00:00Z"},
+		{ID: "own-1", Family: Ownership, Kind: ByLines, Repo: "o/r", Commit: "0123456789abcdef0123", Path: "src/make.bat"},
+		{ID: "own-2", Family: Ownership, Kind: ByCommits, Repo: "o/r", Commit: "0123456789abcdef0123", Path: "a.go"},
+	}
+	cases := []struct {
+		name string
+		recs []Record
+		want string
+	}{
+		{"one arm, one task", []Record{
+			run("own-1", Ownership, AhtoOnly, 1, true, 7.0, 0.01, 1000, 100, 5000, 1, at),
+		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:03:10Z","model":"sonnet","runs":1,"tasks":1,"seeds":1,
+			"arms":[{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_median":7,"calls_mean":1,"tokens_in_mean":1000,"tokens_out_mean":100,"tokens_cached_mean":5000}],
+			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}},{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},{"family":"hot_spot"}],
+			"questions":[{"id":"own-1","family":"ownership","repo":"o/r","commit":"0123456789ab","question":"Who is the author of the most lines of the file src/make.bat as it is at that commit, by git blame?",
+				"ahto_only":{"passed":1,"runs":1,"usd_per_run":0.01,"seconds_mean":7}}]}`},
+		{"two arms, an unknown task, rounding", []Record{
+			run("own-1", Ownership, AhtoOnly, 1, true, 8, 0.00005, 1, 3, 0, 1, at),
+			run("own-1", Ownership, FilesGit, 1, false, 10, 0.02, 2, 0, 0, 2, at.Add(-time.Hour)),
+			run("own-1", Ownership, FilesGit, 2, true, 11, 0.03, 3, 0, 0, 3, at.Add(time.Minute)),
+			run("hot-1", HotSpot, FilesGit, 1, true, 20, 0.04, 4, 0, 0, 1, at),
+			run("gone-1", HotSpot, FilesGit, 2, true, 1, 0.01, 0, 0, 0, 0, at),
+		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:04:10Z","model":"sonnet","runs":5,"tasks":3,"seeds":2,
+			"arms":[
+				{"arm":"files_git","runs":4,"tasks":3,"pass_at_1":0.8333,"usd_per_run":0.025,"seconds_mean":10.5,"seconds_median":10.5,"calls_mean":1.5,"tokens_in_mean":2,"tokens_out_mean":0,"tokens_cached_mean":0},
+				{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8,"seconds_median":8,"calls_mean":1,"tokens_in_mean":1,"tokens_out_mean":3,"tokens_cached_mean":0}],
+			"families":[
+				{"family":"ownership","files_git":{"pass_at_1":0.5,"usd_per_run":0.025,"seconds_mean":10.5},"ahto_only":{"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8}},
+				{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},
+				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}}],
+			"questions":[
+				{"id":"hot-1","family":"hot_spot","repo":"o/r","commit":"0123456789ab","question":"Which file was changed by the most non-merge commits committed from 2025-01-01T00:00:00Z up to 2025-02-01T00:00:00Z?",
+					"files_git":{"passed":1,"runs":1,"usd_per_run":0.04,"seconds_mean":20}},
+				{"id":"own-1","family":"ownership","repo":"o/r","commit":"0123456789ab","question":"Who is the author of the most lines of the file src/make.bat as it is at that commit, by git blame?",
+					"files_git":{"passed":1,"runs":2,"usd_per_run":0.025,"seconds_mean":10.5},"ahto_only":{"passed":1,"runs":1,"usd_per_run":0.0001,"seconds_mean":8}}]}`},
+	}
+	for _, c := range cases {
+		got, err := json.Marshal(summarize(c.recs).document(tasks))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		var want bytes.Buffer
+		if err := json.Compact(&want, []byte(c.want)); err != nil {
+			t.Fatalf("%s: the want: %v", c.name, err)
+		}
+		if string(got) != want.String() {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, want.String())
+		}
+	}
+}
+
+// TestPromptAsksQuestion: every family's prompt asks its Question word for word, so the
+// site shows what the agents were asked.
+func TestPromptAsksQuestion(t *testing.T) {
+	ts, err := LoadTasks("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, task := range ts {
+		q := task.Question()
+		if q == "" || strings.Contains(q, "\n") || !strings.Contains(task.Prompt(), q) {
+			t.Errorf("%s: question %q is not one line of the prompt", task.ID, q)
+		}
+		seen[task.Family+task.Kind] = true
+	}
+	if len(seen) != len(Families)+1 { // ownership has two kinds
+		t.Errorf("the embedded tasks cover %v", seen)
 	}
 }
 

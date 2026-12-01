@@ -1,13 +1,18 @@
 package history
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 )
 
 // cmdReport sums the runs up per arm and family, with a paired bootstrap interval for
@@ -18,6 +23,8 @@ func cmdReport(args []string, stdout io.Writer) error {
 	k := fs.Int("k", 5, "k of pass^k")
 	resamples := fs.Int("resamples", 10000, "bootstrap resamples")
 	index := fs.String("index", "", "how long ahto took to index the repositories, printed on its own line")
+	asJSON := fs.Bool("json", false, "write the "+docSchema+" document the site reads as bench/latest.json, not the tables")
+	tasks := fs.String("tasks", "", "the tasks, for -json's questions (default the embedded set)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -29,6 +36,18 @@ func cmdReport(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s: no runs", *in)
 	}
 	r := summarize(recs)
+	if *asJSON {
+		ts, err := LoadTasks(*tasks)
+		if err != nil {
+			return err
+		}
+		out, err := json.MarshalIndent(r.document(ts), "", " ")
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(append(out, '\n'))
+		return err
+	}
 
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	_, _ = fmt.Fprintf(w, "arm\ttasks\truns\tpass@1\tpass^%d\tin tok\tout tok\tcached\tcalls\ttool errs\tseconds\t$/run\t$ total\terrors\t\n", *k)
@@ -50,7 +69,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 	for _, f := range Families {
 		row := []string{f}
 		for _, arm := range r.arms {
-			row = append(row, fmt.Sprintf("%.3f", r.byArm[arm].family(f).passAt1()))
+			row = append(row, fmt.Sprintf("%.3f", r.of(r.byFamily, arm, f).passAt1()))
 		}
 		_, _ = fmt.Fprintf(w, "%s\t\n", strings.Join(row, "\t"))
 	}
@@ -66,27 +85,62 @@ func cmdReport(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// armStats are one arm's runs.
+// armStats are the stats of some runs: one arm's, or one arm's on a family or a task.
 type armStats struct {
 	tasks                                    map[string][]bool // task to its runs' passes
-	families                                 map[string]string // task to family
 	runs, errors                             int
 	in, out, cached, calls, refused, seconds float64
 	cost                                     float64
+	secs                                     []float64 // each run's seconds, for the median
+}
+
+func newStats() *armStats { return &armStats{tasks: map[string][]bool{}} }
+
+func (s *armStats) add(rec Record) {
+	s.tasks[rec.Task] = append(s.tasks[rec.Task], rec.Pass)
+	s.runs++
+	if rec.Error != "" {
+		s.errors++
+	}
+	s.in += float64(rec.Usage.InputTokens)
+	s.out += float64(rec.Usage.OutputTokens)
+	s.cached += float64(rec.Usage.CachedTokens)
+	s.calls += float64(rec.Calls)
+	s.refused += float64(rec.Refused)
+	s.seconds += rec.Seconds
+	s.secs = append(s.secs, rec.Seconds)
+	s.cost += rec.Usage.CostUSD
 }
 
 func (s *armStats) mean(v float64) float64 { return v / float64(max(1, s.runs)) }
 
-// taskRate is a task's share of passing runs.
-func taskRate(p []bool) float64 {
+// median is the median of the runs' seconds: the mean of the two middle ones when even.
+func (s *armStats) median() float64 {
+	if len(s.secs) == 0 {
+		return 0
+	}
+	v := slices.Clone(s.secs)
+	slices.Sort(v)
+	n := len(v)
+	if n%2 == 1 {
+		return v[n/2]
+	}
+	return (v[n/2-1] + v[n/2]) / 2
+}
+
+// passes counts a task's passing runs.
+func passes(p []bool) int {
 	n := 0
 	for _, v := range p {
 		if v {
 			n++
 		}
 	}
-	return float64(n) / float64(len(p))
+	return n
 }
+
+// taskRate is a task's share of passing runs.
+func taskRate(p []bool) float64 { return float64(passes(p)) / float64(len(p)) }
 
 // passAt1 is the mean over tasks of each task's pass rate, so every task weighs the same
 // however many seeds it has.
@@ -109,12 +163,7 @@ func (s *armStats) passHatK(k int) float64 {
 		if len(p) < k {
 			continue
 		}
-		c := 0
-		for _, v := range p {
-			if v {
-				c++
-			}
-		}
+		c := passes(p)
 		est := 1.0
 		for i := range k {
 			est *= float64(c-i) / float64(len(p)-i)
@@ -128,54 +177,70 @@ func (s *armStats) passHatK(k int) float64 {
 	return sum / float64(n)
 }
 
-// family is the arm's stats on one family's tasks, for pass@1.
-func (s *armStats) family(f string) *armStats {
-	out := &armStats{tasks: map[string][]bool{}}
-	for id, p := range s.tasks {
-		if s.families[id] == f {
-			out.tasks[id] = p
-		}
-	}
-	return out
+// summary is the runs summed up per arm, per arm and family, and per arm and task.
+type summary struct {
+	arms     []string
+	byArm    map[string]*armStats
+	byFamily map[string]map[string]*armStats // arm to family to stats
+	byTask   map[string]map[string]*armStats // arm to task to stats
+	tasks    map[string]bool                 // every task id in the runs
+	seeds    map[int]bool
+	models   []string  // in the order they first appear
+	newest   time.Time // the newest run's start
 }
 
-type summary struct {
-	arms  []string
-	byArm map[string]*armStats
+// of is an arm's stats on one family or task, empty when it has no runs there.
+func (r summary) of(by map[string]map[string]*armStats, arm, key string) *armStats {
+	if s := by[arm][key]; s != nil {
+		return s
+	}
+	return newStats()
 }
 
 func summarize(recs []Record) summary {
-	r := summary{byArm: map[string]*armStats{}}
+	r := summary{
+		byArm: map[string]*armStats{}, byFamily: map[string]map[string]*armStats{},
+		byTask: map[string]map[string]*armStats{}, tasks: map[string]bool{}, seeds: map[int]bool{},
+	}
+	sub := func(by map[string]map[string]*armStats, arm, key string) *armStats {
+		if by[arm] == nil {
+			by[arm] = map[string]*armStats{}
+		}
+		if by[arm][key] == nil {
+			by[arm][key] = newStats()
+		}
+		return by[arm][key]
+	}
 	for _, rec := range recs {
 		s := r.byArm[rec.Arm]
 		if s == nil {
-			s = &armStats{tasks: map[string][]bool{}, families: map[string]string{}}
+			s = newStats()
 			r.byArm[rec.Arm] = s
 		}
-		s.tasks[rec.Task] = append(s.tasks[rec.Task], rec.Pass)
-		s.families[rec.Task] = rec.Family
-		s.runs++
-		if rec.Error != "" {
-			s.errors++
+		s.add(rec)
+		sub(r.byFamily, rec.Arm, rec.Family).add(rec)
+		sub(r.byTask, rec.Arm, rec.Task).add(rec)
+		r.tasks[rec.Task], r.seeds[rec.Seed] = true, true
+		if !contains(r.models, rec.Model) {
+			r.models = append(r.models, rec.Model)
 		}
-		s.in += float64(rec.Usage.InputTokens)
-		s.out += float64(rec.Usage.OutputTokens)
-		s.cached += float64(rec.Usage.CachedTokens)
-		s.calls += float64(rec.Calls)
-		s.refused += float64(rec.Refused)
-		s.seconds += rec.Seconds
-		s.cost += rec.Usage.CostUSD
+		if rec.At.After(r.newest) {
+			r.newest = rec.At
+		}
 	}
 	for _, arm := range Arms {
 		if r.byArm[arm] != nil {
 			r.arms = append(r.arms, arm)
 		}
 	}
+	var other []string
 	for arm := range r.byArm {
 		if !contains(r.arms, arm) {
-			r.arms = append(r.arms, arm)
+			other = append(other, arm)
 		}
 	}
+	sort.Strings(other)
+	r.arms = append(r.arms, other...)
 	return r
 }
 
@@ -212,4 +277,140 @@ func pairedCI(a, b *armStats, resamples int) (d, lo, hi float64, n int) {
 	sort.Float64s(means)
 	at := func(q float64) float64 { return means[min(len(means)-1, int(q*float64(len(means))))] }
 	return d, at(0.025), at(0.975), len(diffs)
+}
+
+// docSchema names the JSON document report -json writes: the site reads it as
+// bench/latest.json (atlas/rfc/0031, "The site's file"). A new field may be added in v1;
+// a removed or renamed one is v2.
+const docSchema = "ahto.bench.history/v1"
+
+type benchDoc struct {
+	Schema     string      `json:"schema"`
+	MeasuredAt string      `json:"measured_at"` // the newest run's start, UTC, to the second
+	Model      string      `json:"model"`
+	Runs       int         `json:"runs"`
+	Tasks      int         `json:"tasks"`
+	Seeds      int         `json:"seeds"`
+	Arms       []armDoc    `json:"arms"`
+	Families   []perArmDoc `json:"families"`
+	Questions  []perArmDoc `json:"questions"`
+}
+
+type armDoc struct {
+	Arm              string  `json:"arm"`
+	Runs             int     `json:"runs"`
+	Tasks            int     `json:"tasks"`
+	PassAt1          float64 `json:"pass_at_1"`
+	USDPerRun        float64 `json:"usd_per_run"`
+	SecondsMean      float64 `json:"seconds_mean"`
+	SecondsMedian    float64 `json:"seconds_median"`
+	CallsMean        float64 `json:"calls_mean"`
+	TokensInMean     int64   `json:"tokens_in_mean"`
+	TokensOutMean    int64   `json:"tokens_out_mean"`
+	TokensCachedMean int64   `json:"tokens_cached_mean"`
+}
+
+type familyArm struct {
+	PassAt1     float64 `json:"pass_at_1"`
+	USDPerRun   float64 `json:"usd_per_run"`
+	SecondsMean float64 `json:"seconds_mean"`
+}
+
+type questionArm struct {
+	Passed      int     `json:"passed"`
+	Runs        int     `json:"runs"`
+	USDPerRun   float64 `json:"usd_per_run"`
+	SecondsMean float64 `json:"seconds_mean"`
+}
+
+type questionHead struct {
+	ID       string `json:"id"`
+	Family   string `json:"family"`
+	Repo     string `json:"repo"`
+	Commit   string `json:"commit"`
+	Question string `json:"question"`
+}
+
+// perArmDoc is a JSON object of fixed fields (head) followed by one field per arm, in
+// report order, so a template reads families[0].files_git.pass_at_1 without a loop.
+type perArmDoc struct {
+	head any
+	arms []string
+	vals []any
+}
+
+func (d perArmDoc) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(d.head)
+	if err != nil {
+		return nil, err
+	}
+	b = b[:len(b)-1] // drop the closing brace
+	for i, arm := range d.arms {
+		k, _ := json.Marshal(arm)
+		v, err := json.Marshal(d.vals[i])
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(append(append(b, k...), ':'), v...)
+	}
+	return append(b, '}'), nil
+}
+
+// round is x to places decimals, as Python's round: the nearest decimal to x's exact value.
+func round(x float64, places int) float64 {
+	v, _ := strconv.ParseFloat(strconv.FormatFloat(x, 'f', places, 64), 64)
+	return v
+}
+
+// whole is x rounded to an integer, halves to even.
+func whole(x float64) int64 { return int64(math.RoundToEven(x)) }
+
+// document is the summary as the site's file. Questions are the tasks of ts that have runs,
+// in ts's order; a run of a task not in ts counts in arms and families only.
+func (r summary) document(ts []Task) benchDoc {
+	d := benchDoc{
+		Schema: docSchema, MeasuredAt: r.newest.UTC().Truncate(time.Second).Format(time.RFC3339),
+		Model: strings.Join(r.models, ","), Tasks: len(r.tasks), Seeds: len(r.seeds),
+		Arms: []armDoc{}, Families: []perArmDoc{}, Questions: []perArmDoc{},
+	}
+	for _, arm := range r.arms {
+		s := r.byArm[arm]
+		d.Runs += s.runs
+		d.Arms = append(d.Arms, armDoc{
+			Arm: arm, Runs: s.runs, Tasks: len(s.tasks),
+			PassAt1: round(s.passAt1(), 4), USDPerRun: round(s.mean(s.cost), 4),
+			SecondsMean: round(s.mean(s.seconds), 1), SecondsMedian: round(s.median(), 1),
+			CallsMean:    round(s.mean(s.calls), 2),
+			TokensInMean: whole(s.mean(s.in)), TokensOutMean: whole(s.mean(s.out)), TokensCachedMean: whole(s.mean(s.cached)),
+		})
+	}
+	for _, f := range Families {
+		e := perArmDoc{head: struct {
+			Family string `json:"family"`
+		}{f}}
+		for _, arm := range r.arms {
+			if s := r.byFamily[arm][f]; s != nil {
+				e.arms = append(e.arms, arm)
+				e.vals = append(e.vals, familyArm{round(s.passAt1(), 4), round(s.mean(s.cost), 4), round(s.mean(s.seconds), 1)})
+			}
+		}
+		d.Families = append(d.Families, e)
+	}
+	for _, t := range ts {
+		if !r.tasks[t.ID] {
+			continue
+		}
+		e := perArmDoc{head: questionHead{ID: t.ID, Family: t.Family, Repo: t.Repo, Commit: t.Commit[:min(12, len(t.Commit))], Question: t.Question()}}
+		for _, arm := range r.arms {
+			if s := r.byTask[arm][t.ID]; s != nil {
+				e.arms = append(e.arms, arm)
+				e.vals = append(e.vals, questionArm{passes(s.tasks[t.ID]), s.runs, round(s.mean(s.cost), 4), round(s.mean(s.seconds), 1)})
+			}
+		}
+		d.Questions = append(d.Questions, e)
+	}
+	return d
 }
