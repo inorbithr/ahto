@@ -1,0 +1,138 @@
+package p2p
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	ma "github.com/multiformats/go-multiaddr"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/sdk/go"
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// Name is the service's name on the gateway.
+const Name = "p2p"
+
+// Server implements p2pv1.P2PServiceServer over the nodes this process runs, one per
+// network, and what it shares with each (RFC 0034). Every method is read only.
+type Server struct {
+	p2pv1.UnimplementedP2PServiceServer
+
+	nodes  []*Node
+	shares *Shares
+}
+
+// NewServer returns the service over nodes, in config order, and shares. With no nodes
+// (p2p off) it lists no networks and finds none.
+func NewServer(nodes []*Node, shares *Shares) *Server {
+	if shares == nil {
+		shares = NewShares(nil)
+	}
+	return &Server{nodes: nodes, shares: shares}
+}
+
+// Local is the service as the gateway serves it in this process.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &p2pv1.P2PService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// ListNetworks lists every network this node runs, in config order.
+func (s *Server) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2pv1.ListNetworksResponse, error) {
+	out := make([]*p2pv1.Network, 0, len(s.nodes))
+	for _, nd := range s.nodes {
+		st := nd.Self()
+		shares := s.shares.List(st.Network)
+		ps := make([]*p2pv1.Share, len(shares))
+		for i, sh := range shares {
+			ps[i] = &p2pv1.Share{Repo: sh.Repo, Access: sh.Access}
+		}
+		out = append(out, &p2pv1.Network{
+			Id:           st.Network,
+			Admission:    st.Admission,
+			Ca:           st.CA,
+			Fingerprint:  st.Fingerprint,
+			PeerId:       st.ID.String(),
+			Mode:         st.Mode,
+			Reachability: st.Reachability,
+			Members:      uint32(st.Members), //nolint:gosec // a member count fits
+			Connected:    uint32(st.Peers),   //nolint:gosec // a peer count fits
+			Shares:       ps,
+		})
+	}
+	return &p2pv1.ListNetworksResponse{Networks: out}, nil
+}
+
+// GetSelf is what this node knows about itself in one network.
+func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.GetSelfResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	st := nd.Self()
+	boot := make([]*p2pv1.Bootstrap, 0, len(st.Bootstrap))
+	for id, up := range st.Bootstrap {
+		boot = append(boot, &p2pv1.Bootstrap{PeerId: id.String(), Connected: up})
+	}
+	slices.SortFunc(boot, func(a, b *p2pv1.Bootstrap) int { return strings.Compare(a.PeerId, b.PeerId) })
+	return &p2pv1.GetSelfResponse{
+		Network:      st.Network,
+		PeerId:       st.ID.String(),
+		Mode:         st.Mode,
+		Listen:       addrStrings(st.Listen),
+		Addrs:        addrStrings(st.Addrs),
+		Reachability: st.Reachability,
+		Routing:      uint32(st.Routing), //nolint:gosec // a routing table size fits
+		Bootstrap:    boot,
+		LogEntries:   st.LogLen,
+	}, nil
+}
+
+// ListPeers lists the peers connected in one network.
+func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2pv1.ListPeersResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	peers := nd.Peers()
+	out := make([]*p2pv1.Peer, len(peers))
+	for i, p := range peers {
+		out[i] = &p2pv1.Peer{
+			PeerId:    p.ID.String(),
+			Name:      p.Name,
+			Addrs:     addrStrings(p.Addrs),
+			Direction: p.Direction,
+			LatencyMs: uint32(p.Latency.Milliseconds()), //nolint:gosec // a round trip fits
+		}
+	}
+	return &p2pv1.ListPeersResponse{Peers: out}, nil
+}
+
+// node is the node of network id: INVALID_ARGUMENT for an empty id, NOT_FOUND for one this
+// process does not run.
+func (s *Server) node(id string) (*Node, error) {
+	if id == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	for _, nd := range s.nodes {
+		if nd.n.ID == id {
+			return nd, nil
+		}
+	}
+	return nil, status.Errorf(codes.NotFound, "this node is not in network %q", id)
+}
+
+func addrStrings(as []ma.Multiaddr) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.String()
+	}
+	return out
+}

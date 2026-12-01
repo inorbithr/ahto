@@ -89,13 +89,18 @@ type Status struct {
 	Routing      int    // peers in the DHT routing table, 0 with the DHT off
 	Fingerprint  string // the membership log's genesis hash, "" without a log
 	LogLen       uint64 // entries in the membership log
+	Admission    string // list or members: the network's effective admission
+	CA           string // the CA public key, "" for a network without one
+	Members      int    // live members in the log: admitted, not revoked, not expired
 }
 
 // PeerInfo is one connected peer.
 type PeerInfo struct {
-	ID    peer.ID
-	Name  string // from the peer list, else the membership log
-	Addrs []ma.Multiaddr
+	ID        peer.ID
+	Name      string // from the peer list, else the membership log
+	Addrs     []ma.Multiaddr
+	Direction string        // inbound or outbound, of the first connection
+	Latency   time.Duration // smoothed round trip; 0 before the first measurement
 }
 
 // New makes the host for network n with the node key from Dir; it listens at once and
@@ -637,7 +642,28 @@ func (nd *Node) Self() Status {
 		Routing:      nd.RoutingTableSize(),
 		Fingerprint:  nd.log.fingerprint(),
 		LogLen:       nd.log.length(),
+		Admission:    nd.n.Admit(),
+		CA:           nd.ca(),
+		Members:      nd.log.live(time.Now()),
 	}
+}
+
+// ca is the CA the log was opened with, else the configured one.
+func (nd *Node) ca() string {
+	if nd.log != nil {
+		return nd.log.CA()
+	}
+	return nd.n.CA
+}
+
+func dirName(d network.Direction) string {
+	switch d {
+	case network.DirInbound:
+		return "inbound"
+	case network.DirOutbound:
+		return "outbound"
+	}
+	return ""
 }
 
 func reachName(r network.Reachability) string {
@@ -656,10 +682,14 @@ func (nd *Node) Peers() []PeerInfo {
 	var out []PeerInfo
 	for _, id := range nd.h.Network().Peers() {
 		var addrs []ma.Multiaddr
+		dir := ""
 		for _, c := range nd.h.Network().ConnsToPeer(id) {
 			addrs = append(addrs, c.RemoteMultiaddr())
+			if dir == "" {
+				dir = dirName(c.Stat().Direction)
+			}
 		}
-		out = append(out, PeerInfo{ID: id, Name: p.Name(id), Addrs: addrs})
+		out = append(out, PeerInfo{ID: id, Name: p.Name(id), Addrs: addrs, Direction: dir, Latency: nd.h.Peerstore().LatencyEWMA(id)})
 	}
 	slices.SortFunc(out, func(a, b PeerInfo) int { return strings.Compare(a.ID.String(), b.ID.String()) })
 	return out

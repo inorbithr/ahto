@@ -137,14 +137,23 @@ func (s *Shares) Allows(network, repo string, a Access) bool
 
 ### API: `ahto.p2p.v1.P2PService`
 
-Read-only, registered in the gateway like the others, so REST, gRPC and MCP all get it. Only
-a network admin or a loopback caller may call it while identity is on.
+Read-only, registered in the gateway like the others, so REST, gRPC and MCP all get it.
+Access, as built:
 
-| rpc | Returns |
-|---|---|
-| `ListNetworks` | per network: id, CA fingerprint, admission, this node's peer ID, mode, reachability, members, connected peers, and this node's shares |
-| `GetSelf(network)` | peer ID, listen, observed and announced addresses, reachability, NAT state |
-| `ListPeers(network)` | connected members with addresses, direction and latency |
+- identity on: only a network admin (the same rule as `AgentService`); a member gets
+  PERMISSION_DENIED;
+- identity off: only a loopback caller;
+- a public or remote-open gateway (`public: true`, or `protocol.allow_remote`) without
+  identity denies `p2p.*` outright, as it does the settings writes.
+
+| rpc | REST | Returns |
+|---|---|---|
+| `ListNetworks` | `GET /v1/p2p/networks` | per network, in config order: id, admission, CA, fingerprint, this node's peer ID, mode, reachability, live members (admitted, not revoked, not expired), connected peers, and this node's shares |
+| `GetSelf(network)` | `GET /v1/p2p/networks/{network}/self` | peer ID, mode, listen addresses, the addresses given to others (announced, observed, relayed), AutoNAT reachability, routing table size, bootstrap peers and whether each is connected, log entries |
+| `ListPeers(network)` | `GET /v1/p2p/networks/{network}/peers` | connected peers with name, addresses, direction and latency |
+
+`GetSelf` and `ListPeers` answer INVALID_ARGUMENT for an empty network and NOT_FOUND for one
+this node does not run. With p2p off, `ListNetworks` is empty.
 
 `WatchPeers` and `ListMembers` from RFC 0008 come later. Members' repositories appear in a
 network view only once chunk 5 serves them; until then the view shows members and this node's
@@ -204,6 +213,14 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
 2. **P2PService.** The proto, the service, gateway registration. Tests: `ListNetworks` over REST
    lists both networks and their shares; a member without admin is refused; loopback passes.
    The proto names then go to the UI session.
+   - **Built (2026-12-01):**
+     - `proto/ahto/p2p/v1/p2p.proto` and `p2p.Server`, registered as a gateway local service
+       named `p2p`;
+     - `serve` compiles `Shares` from settings and swaps it on SIGHUP with the peer lists;
+     - the access rule above: admin only with identity, denied on a public or remote-open
+       gateway without it;
+     - "NAT state" in `GetSelf` is AutoNAT reachability plus the observed and relayed
+       addresses; `members` counts live members, not log entries.
 3. **Join.** `ahto p2p invite` and `ahto p2p join`. Tests: a good invite joins; a wrong
    fingerprint, a changed byte, an expired invite and a psk network are each refused; the
    settings file keeps its other contents and comments.

@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+// The p2p service: the networks this node is in, what it knows about itself in each, the
+// peers it is connected to, and what it shares with each network
+// (atlas/rfc/0034-organizations-on-a-node.md).
+//
+// An organization is a network (RFC 0008). A node in several networks runs one host per
+// network, with its own key, so each network sees its own peer ID. "Personal" is the node
+// with no network chosen; the client keeps that choice, the server keeps none. Every
+// method is read only. While identity is on, only a network admin may call them; with
+// identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
+package ahto.p2p.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
+
+// P2PService reports this node's networks, its own state in each and its peers.
+service P2PService {
+  // Lists every network this node runs, in config order, with this node's peer ID, the
+  // network's CA and fingerprint, its members, the peers connected now, and what this
+  // node shares with it. Takes no input. Empty when p2p is off.
+  rpc ListNetworks(ListNetworksRequest) returns (ListNetworksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks"};
+  }
+  // Returns what this node knows about itself in one network: peer ID, mode, the
+  // addresses it listens on and the ones it gives others, reachability and its bootstrap
+  // peers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this
+  // node does not run.
+  rpc GetSelf(GetSelfRequest) returns (GetSelfResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/self"};
+  }
+  // Lists the peers connected in one network, by peer ID, with their name, addresses,
+  // direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
+  // a network this node does not run.
+  rpc ListPeers(ListPeersRequest) returns (ListPeersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/peers"};
+  }
+}
+
+// ListNetworksRequest is the input of ListNetworks. It takes no fields.
+message ListNetworksRequest {}
+
+// ListNetworksResponse is the output of ListNetworks.
+message ListNetworksResponse {
+  // The networks, in config order.
+  repeated Network networks = 1;
+}
+
+// Network is one network this node is in, as this node sees it.
+message Network {
+  // The network id, for example acme.
+  string id = 1;
+  // Who may connect: list (the peers in the config) or members (the CA-signed log).
+  string admission = 2;
+  // The CA public key, ed25519:<base64>. Empty for an open network.
+  string ca = 3;
+  // The membership log's genesis hash: the network's identity, the same on every member.
+  // Empty for an open network, or before the log has its first entry.
+  string fingerprint = 4;
+  // This node's peer ID in this network. It differs in every network.
+  string peer_id = 5;
+  // server (dialable, may relay) or client.
+  string mode = 6;
+  // unknown, public or private, from AutoNAT.
+  string reachability = 7;
+  // Live members in the log: admitted, not revoked, not expired. 0 for an open network.
+  uint32 members = 8;
+  // Peers connected now.
+  uint32 connected = 9;
+  // What this node shares with the network. Empty means nothing. Removing an entry stops
+  // new reads and runs; it does not recall what members already fetched.
+  repeated Share shares = 10;
+}
+
+// Share is one entry of a network's share list.
+message Share {
+  // A repository glob, matched against the host/path form: github.com/acme/*.
+  string repo = 1;
+  // read (list and fetch) or run (also dispatch agents to it).
+  string access = 2;
+}
+
+// GetSelfRequest is the input of GetSelf.
+message GetSelfRequest {
+  // The network id.
+  string network = 1;
+}
+
+// GetSelfResponse is the output of GetSelf.
+message GetSelfResponse {
+  // The network id.
+  string network = 1;
+  // This node's peer ID in the network.
+  string peer_id = 2;
+  // server or client.
+  string mode = 3;
+  // The addresses the host listens on. Empty in client mode.
+  repeated string listen = 4;
+  // The addresses it gives other peers: announced, observed and relayed.
+  repeated string addrs = 5;
+  // unknown, public or private, from AutoNAT.
+  string reachability = 6;
+  // Peers in the DHT routing table. 0 with the DHT off.
+  uint32 routing = 7;
+  // The bootstrap peers, and whether each is connected now.
+  repeated Bootstrap bootstrap = 8;
+  // Entries in the membership log. 0 for an open network.
+  uint64 log_entries = 9;
+}
+
+// Bootstrap is one bootstrap peer of a network.
+message Bootstrap {
+  // Its peer ID.
+  string peer_id = 1;
+  // Whether this node is connected to it now.
+  bool connected = 2;
+}
+
+// ListPeersRequest is the input of ListPeers.
+message ListPeersRequest {
+  // The network id.
+  string network = 1;
+}
+
+// ListPeersResponse is the output of ListPeers.
+message ListPeersResponse {
+  // The connected peers, by peer ID.
+  repeated Peer peers = 1;
+}
+
+// Peer is one connected peer.
+message Peer {
+  // Its peer ID.
+  string peer_id = 1;
+  // Its name, from the peer list, else the membership log. Empty when neither names it.
+  string name = 2;
+  // The remote address of each connection to it.
+  repeated string addrs = 3;
+  // inbound when it dialed this node, outbound when this node dialed it.
+  string direction = 4;
+  // The smoothed round-trip time in milliseconds. 0 before the first measurement.
+  uint32 latency_ms = 5;
+}
