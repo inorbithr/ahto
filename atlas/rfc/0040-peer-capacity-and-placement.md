@@ -5,7 +5,7 @@ title: Peer capacity and placement
 status: draft
 date: 2026-12-01
 public: false
-summary: "A caller that sends an agent run to another peer today names the peer (`--on <peer>`). This RFC lets it say `--on auto`. Each peer reports what it can take now (free run slots per sandbox provider, the agents and models it allows, and its load) as a `capacity` section of the signed node snapshot of RFC 0037, so there is one way to report node state, not two. The caller pulls it over the signed-in gateway session it already uses to dispatch, keeps it for about 10 seconds, filters the configured peers by agent, model and provider, and picks the one with the most free slots. If a peer is full when the run arrives, the caller tries the next peer once. Docs only: nothing is built until the owner chooses it."
+summary: "A caller that sends an agent run to another peer today names the peer (`--on <peer>`). This RFC lets it say `--on auto`. Each peer reports what it can take now (free run slots per sandbox provider, the agents and models it allows, and its load) as a `capacity` section of the signed node snapshot of RFC 0037, so there is one way to report node state, not two. The caller pulls it over the signed-in gateway session it already uses to dispatch, keeps it for about 10 seconds, filters the configured peers by agent, model and provider, and picks the one with the most free slots. If a peer is full when the run arrives, the caller tries the next peer once. Docs only: nothing is built until this RFC is accepted."
 ---
 
 # Peer capacity and placement
@@ -177,7 +177,7 @@ the run is sent is reported as it is today.
 - **A new `AgentService.GetCapacity` RPC.** Simple, answers at once, and it is where the slot
   counter lives. Rejected here because node state should have one report,
   and a second signed or unsigned report next to 0037 is the duplicate to avoid. It remains the
-  fallback if 0037's owner does not want the section.
+  fallback if RFC 0037 does not take the section.
 - **Add capacity to `ListPeers`.** `ListPeers` is the membership view, with addresses; mixing
   in per-call load makes a cheap list slow and changes its access story.
 - **Peers push capacity, or gossip it.** More moving parts and a protocol change (so a TLA+
@@ -224,7 +224,7 @@ the run is sent is reported as it is today.
 
 ## Not decided
 
-- Whether RFC 0037's owner accepts a `capacity` section and the `sections` field, or wants
+- Whether RFC 0037 takes a `capacity` section and the `sections` field, or wants
   capacity as its own RPC.
 - Whether the caller should check the signature on every pull, or only on a mismatch.
 - The tie-break after load: name (predictable) or random (spreads herds).
