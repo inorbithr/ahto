@@ -128,6 +128,9 @@ The values above are an example of the shape, not measurements.
   later run gives the same answer.
 - `security_fixes` counts the distinct commits `security_fix_commits` returns. On
   golang/go both sides find the same 203 commits.
+- `co_change`'s git command drops the file itself before `head -10`, so both sides list
+  the same 10 files and the site can check that the row counts match. Before, git
+  listed 11 lines, the file included.
 - The script stops when the lake holds more than one repository. Before, a missing
   `.speed-source` made the re-crawl row add a second copy of golang/go, and every later
   row failed with "name one with --repo".

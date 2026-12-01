@@ -191,9 +191,9 @@ owners_12m=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_owner
 	"$(timing "$A" --lake "$L" --log-level error query sql "$q_owners")")
 
 say "co_change"
-g_co="git -C '$M' log --format=%H $PIN -- $F | git -C '$M' log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | head -11"
+g_co="git -C '$M' log --format=%H $PIN -- $F | git -C '$M' log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10"
 co_change=$(row "$(lines fn co_changes "path=$F" limit=10 -o jsonl)" "ahto function call co_changes path=$F limit=10" \
-	"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | head -11" "$(timing bash -c "$g_co")")" \
+	"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10" "$(timing bash -c "$g_co")")" \
 	"$(timing "$A" --lake "$L" --log-level error function call co_changes "path=$F" limit=10)")
 
 say "hot_spots"
