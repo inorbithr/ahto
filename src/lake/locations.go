@@ -1,8 +1,10 @@
 package lake
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
@@ -51,6 +53,50 @@ func (s Settings) DirFor(identityKey string) Placement {
 		}
 	}
 	return best
+}
+
+// OpenAll opens for reading every lake of the settings: lake.dir first, then the
+// locations in their order, each once. A lake not created yet is skipped; with none at
+// all it is ErrNoLake. A query reads them as one (query.OpenLakes).
+func OpenAll(ctx context.Context, s Settings) ([]*Lake, error) {
+	dirs := []string{s.Dir}
+	for _, l := range s.Locations {
+		dirs = append(dirs, l.Dir)
+	}
+	var out []*Lake
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		abs, err := filepath.Abs(d)
+		if err != nil {
+			return closeAll(out, fmt.Errorf("lake: %w", err))
+		}
+		if seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		one := s
+		one.Dir = abs
+		l, err := Open(ctx, one, Read)
+		if errors.Is(err, ErrNoLake) {
+			continue
+		}
+		if err != nil {
+			return closeAll(out, err)
+		}
+		out = append(out, l)
+	}
+	if len(out) == 0 {
+		return nil, ErrNoLake
+	}
+	return out, nil
+}
+
+// closeAll closes ls and returns err.
+func closeAll(ls []*Lake, err error) ([]*Lake, error) {
+	for _, l := range ls {
+		_ = l.Close()
+	}
+	return nil, err
 }
 
 // locationKey reads a repository or organization the way crawl reads its argument, so it
@@ -105,4 +151,54 @@ func (s Settings) validateLocations() []error {
 		}
 	}
 	return errs
+}
+
+// Owners is the lake that owns each repository of ls, as OwnersOf says, from each lake's
+// repositories table.
+func Owners(ls []*Lake) (map[string]int, error) {
+	repos := make([]map[string]RepositoryRow, len(ls))
+	for i, l := range ls {
+		rows, err := ReadTable[RepositoryRow](l, TableRepositories)
+		if err != nil {
+			return nil, err
+		}
+		repos[i] = LatestRepos(rows)
+	}
+	return OwnersOf(repos), nil
+}
+
+// LatestRepos is the row with the highest row_seq of each repository, by id.
+func LatestRepos(rows []RepositoryRow) map[string]RepositoryRow {
+	out := make(map[string]RepositoryRow, len(rows))
+	for _, r := range rows {
+		if old, ok := out[r.RepoID]; !ok || r.RowSeq > old.RowSeq {
+			out[r.RepoID] = r
+		}
+	}
+	return out
+}
+
+// OwnersOf is, given repos[i] the repositories of lake i (LatestRepos), the index of the
+// lake that owns each one: the first where it is not removed (atlas/rfc/0004, "Reading
+// several lakes"). Each lake mints its own ids, so one repository crawled into two lakes
+// (a location added or moved) has two: a later lake's repository whose identity key an
+// earlier lake already owns is owned by none, as is one removed in every lake. Two
+// repositories of one lake with the same key (--as new) are both owned.
+func OwnersOf(repos []map[string]RepositoryRow) map[string]int {
+	owner := map[string]int{}
+	keys := map[string]bool{}
+	for i, rs := range repos {
+		for id, r := range rs {
+			if _, ok := owner[id]; ok || r.RemovedRun != nil || keys[r.IdentityKey] {
+				continue
+			}
+			owner[id] = i
+		}
+		for id, r := range rs {
+			if owner[id] == i && r.RemovedRun == nil {
+				keys[r.IdentityKey] = true
+			}
+		}
+	}
+	return owner
 }

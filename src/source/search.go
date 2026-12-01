@@ -307,7 +307,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 // grep runs git grep on r's mirror within budget. more says there are more lines than
 // it returned; short says that is because the budget ran out.
 func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
-	dir, err := st.lake.MirrorDir(r.Row.RepoID)
+	dir, err := st.engine.MirrorDir(r.Row.RepoID)
 	if err != nil {
 		return nil, false, false, err
 	}

@@ -69,7 +69,7 @@ func inspect(ctx context.Context, cmd *ucli.Command) error {
 	_, _, perr := git.ParseOID(arg)
 	if perr == nil && cmd.String("repo") == "" {
 		// Objects are global: an id needs no repository.
-		return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+		return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 			return printObject(ctx, cmd, e, git.OID(strings.ToLower(arg)))
 		})
 	}

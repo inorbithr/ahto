@@ -31,6 +31,9 @@ scripts that are slow on a large repository and give a coding agent nothing to c
 - A second crawl adds only what is new, and a stopped crawl leaves the lake as it was.
 - Source files parsed into symbols, imports, calls and syntax trees, in the languages of
   `docs/parsing.md`.
+- One question can join any repositories you added, whichever lake holds each one: lake.dir
+  and every lake location read as one set of tables, and a repository crawled into two lakes
+  shows once (RFC 0004, "Reading several lakes"; ADR 0024).
 - Advisories (OSV, CISA KEV, EPSS) next to the code, with the findings at any commit.
 - One local gateway for people, programs and agents: MCP, REST, gRPC, JSON-RPC, GraphQL,
   WebSocket and MQTT.
@@ -57,3 +60,5 @@ scripts that are slow on a large repository and give a coding agent nothing to c
 - 2026-11-26: the owner lifted the earlier no-authentication limit for the P2P path. Members
   networks get key-based identity (RFC 0014, "completely enterprise", sessions never log
   out); it is not a standard sign-in, and the local gateway stays without one.
+- 2026-12-01: joins across repositories in different lakes became a goal; built in RFC 0004,
+  "Reading several lakes", with the ownership rule in ADR 0024.
