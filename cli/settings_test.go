@@ -138,6 +138,18 @@ func TestSettingsSavedFromTheGateway(t *testing.T) {
 		if code := call(t, h, http.MethodPost, `{"values": {"log.level": "loud"}}`, nil); code != http.StatusBadRequest {
 			t.Errorf("bad level answered %d", code)
 		}
+
+		// A custom agent and an MCP server with a header, saved one field at a time.
+		body = `{"values": {"agents.custom.acme.enabled": "true", "agents.custom.acme.protocol": "anthropic",
+			"agents.custom.acme.base_url": "https://llm.example/anthropic", "agents.custom.acme.model": "m1",
+			"agents.custom.acme.api_key": "sk-acme-secret",
+			"agents.mcp.servers.docs.url": "https://mcp.example/mcp", "agents.mcp.servers.docs.headers.Authorization": "Bearer mcp-secret"}}`
+		if code := call(t, h, http.MethodPost, body, &resp); code != http.StatusOK || len(resp.Restart) != 7 {
+			t.Fatalf("save entries: %d restart %v", code, resp.Restart)
+		}
+		if code := call(t, h, http.MethodPost, `{"values": {"agents.custom.claude.model": "x"}}`, nil); code != http.StatusBadRequest {
+			t.Errorf("a custom agent named claude answered %d", code)
+		}
 	})
 	data, err := os.ReadFile(saved)
 	if err != nil || !strings.Contains(string(data), "level: error") {
@@ -153,6 +165,13 @@ func TestSettingsSavedFromTheGateway(t *testing.T) {
 		}
 		if list.RestartNeeded {
 			t.Error("restart still needed after a restart")
+		}
+		if l := list.get("agents.custom.acme.model"); l.Source != "saved" || l.Value != "m1" || l.Pending || !l.Editable {
+			t.Errorf("a custom agent after restart: %+v", l)
+		}
+		if text := fmt.Sprint(list); strings.Contains(text, "sk-acme-secret") || strings.Contains(text, "mcp-secret") ||
+			!strings.HasPrefix(list.get("agents.mcp.servers.docs.headers.Authorization").Value, "sha256:") {
+			t.Errorf("a secret shows: %s", text)
 		}
 	})
 }

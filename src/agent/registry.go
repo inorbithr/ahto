@@ -13,6 +13,8 @@ type Options struct {
 	Version string
 	// HTTP is the client of the chat agents; nil means http.DefaultClient.
 	HTTP *http.Client
+	// Getenv reads the key of a custom agent (CustomKeyEnv); nil means os.Getenv.
+	Getenv func(string) string
 }
 
 // Registry holds the agents of the current settings. Reload swaps them all at once; a
@@ -22,6 +24,7 @@ type Registry struct {
 
 	mu       sync.RWMutex
 	agents   map[string]Agent
+	order    []string // Names, then the custom agents by name
 	fallback string
 	dispatch Dispatch
 }
@@ -37,8 +40,13 @@ func NewRegistry(s Settings, opts Options) *Registry {
 // set) every agent is off, so an agent that starts ahto cannot start agents through it.
 func (r *Registry) Reload(s Settings) {
 	all := s.Enabled && os.Getenv(RunEnv) == ""
-	mcp := s.MCP.Servers
-	agents := make(map[string]Agent, len(Names))
+	mcp := activeMCP(s.MCP.Servers)
+	getenv := r.opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	order := append([]string(nil), Names...)
+	agents := make(map[string]Agent, len(Names)+len(s.Custom))
 	for _, n := range Names {
 		cfg := *s.Get(n)
 		on := all && cfg.Enabled
@@ -48,12 +56,33 @@ func (r *Registry) Reload(s Settings) {
 		case Codex:
 			agents[n] = newCodex(cfg, mcp, on)
 		default:
-			agents[n] = newChat(n, cfg, mcp, on, r.opts.HTTP, r.opts.Version)
+			agents[n] = r.api(n, KindChat, cfg, s.Claude.Binary, mcp, on)
 		}
 	}
+	for _, n := range sortedKeys(s.Custom) {
+		if agents[n] != nil {
+			continue // Validate refuses a custom name that is a built-in
+		}
+		cfg := customConfig(s.Custom[n], getenv(CustomKeyEnv(n)))
+		agents[n] = r.api(n, KindCustom, cfg, s.Claude.Binary, mcp, all && cfg.Enabled)
+		order = append(order, n)
+	}
 	r.mu.Lock()
-	r.agents, r.fallback, r.dispatch = agents, s.Default, s.Dispatch
+	r.agents, r.order, r.fallback, r.dispatch = agents, order, s.Default, s.Dispatch
 	r.mu.Unlock()
+}
+
+// api builds an API agent by its protocol: anthropic runs the claude CLI in API key mode
+// with base_url behind the run's credential proxy, openai the chat driver. These are the
+// only two drivers; there is no third path (RFC 0016).
+func (r *Registry) api(name, kind string, cfg Config, claude string, mcp map[string]MCPServer, on bool) Agent {
+	if cfg.Protocol == ProtocolAnthropic {
+		cfg.Binary = claude
+		return newClaudeAs(name, kind, cfg, mcp, on)
+	}
+	a := newChat(name, cfg, mcp, on, r.opts.HTTP, r.opts.Version)
+	a.kind = kind
+	return a
 }
 
 // Dispatch is the dispatch settings in use (RFC 0030).
@@ -90,12 +119,12 @@ type Listed struct {
 	Status
 }
 
-// List checks every agent at once and answers in the order of Names. A disabled agent is
-// not checked.
+// List checks every agent at once and answers in the order of Names, then the custom
+// agents by name. A disabled agent is not checked.
 func (r *Registry) List(ctx context.Context) []Listed {
 	r.mu.RLock()
-	agents := make([]Agent, 0, len(Names))
-	for _, n := range Names {
+	agents := make([]Agent, 0, len(r.order))
+	for _, n := range r.order {
 		agents = append(agents, r.agents[n])
 	}
 	r.mu.RUnlock()

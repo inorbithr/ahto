@@ -20,10 +20,14 @@ Settings come from five places; a later one wins:
 
 `GET /v1/settings` lists every setting with its value, default and source. `POST
 /v1/settings` with `{"values": {"log.level": "debug"}}` saves to the saved file. All the
-values are checked first, and one bad value saves nothing. `log.level` and `log.format`
-apply at once; every other key applies after a restart. A key that a variable or a flag
-sets is locked, and so are `env`, `public`, `protocol.allow_remote`, secrets and maps. A
-public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
+values are checked first, and one bad value saves nothing. `log.level`, `log.format` and
+the agents' switches, sign-in, models, sandboxes and default apply at once; every other key
+applies after a restart. A key that a variable or a flag sets is locked, and so are `env`,
+`public` and `protocol.allow_remote`. Maps are locked, except `agents.custom` and
+`agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
+an entry is taken out by unsetting its key. Secrets are locked too, except the agents' keys
+and MCP headers on a gateway no remote client can reach: those can be saved, never read
+back, and show as a fingerprint. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
 
 ## Public mode
 

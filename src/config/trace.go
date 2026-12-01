@@ -114,10 +114,10 @@ func Trace[T any](ctx context.Context, env Environment, sources ...Source) (T, [
 	out := make([]Traced, 0, len(all))
 	for _, f := range all {
 		t := Traced{Field: f}
-		t.Value, _ = at(now, f.Path)
-		t.Default, _ = at(base, f.Path)
+		t.Value, _ = At(now, f.Path)
+		t.Default, _ = At(base, f.Path)
 		for i, l := range layers {
-			if _, ok := at(trees[i], f.Path); ok {
+			if _, ok := At(trees[i], f.Path); ok {
 				t.Layer = l.Name
 			}
 		}
@@ -136,7 +136,8 @@ func tree(v any) (map[string]any, error) {
 	return m, yaml.Load(data, &m)
 }
 
-func at(m map[string]any, path []string) (any, bool) {
+// At finds the value at path in a tree of nested maps, as YAML decodes a document.
+func At(m map[string]any, path []string) (any, bool) {
 	var v any = m
 	for _, k := range path {
 		mm, ok := v.(map[string]any)

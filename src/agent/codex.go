@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/egress"
@@ -15,7 +17,7 @@ type codexAgent struct{ cliAgentBase }
 
 func newCodex(cfg Config, mcp map[string]MCPServer, on bool) *codexAgent {
 	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on,
-		api:    egress.Route{Upstream: "https://api.openai.com", Header: "Authorization", Prefix: "/v1/"},
+		api:    egress.Route{Upstream: cmp.Or(cfg.BaseURL, "https://api.openai.com"), Header: "Authorization", Prefix: "/v1/"},
 		minKey: codexMinKey}}
 }
 
@@ -38,6 +40,26 @@ func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done)
 }
 
+// mcpHeaderEnv names the environment variable that carries one MCP header to codex:
+// codex reads it through env_http_headers, so the value stays off the command line.
+func mcpHeaderEnv(server, header string) string {
+	return "AHTO_MCP_" + envName(server) + "__" + envName(header)
+}
+
+// mcpHeaders are the MCP headers as codex's environment.
+func (a *codexAgent) mcpHeaders() map[string]string {
+	set := map[string]string{}
+	for n, s := range a.mcp {
+		if s.URL == "" {
+			continue
+		}
+		for h, v := range s.Headers {
+			set[mcpHeaderEnv(n, h)] = v
+		}
+	}
+	return set
+}
+
 // args are the CLI's flags. In API key mode proxy is the URL of the run's credential
 // proxy: the built-in OpenAI provider is chosen, over any model_provider in the user's
 // config.toml, and pointed at the proxy through the openai_base_url setting.
@@ -57,6 +79,9 @@ func (a *codexAgent) args(t Task, proxy string) []string {
 		s, key := a.mcp[n], "mcp_servers."+tomlKey(n)
 		if s.URL != "" {
 			args = append(args, "-c", key+".url="+tomlString(s.URL))
+			for _, h := range sortedKeys(s.Headers) {
+				args = append(args, "-c", key+".env_http_headers."+tomlKey(h)+"="+tomlString(mcpHeaderEnv(n, h)))
+			}
 			continue
 		}
 		args = append(args, "-c", key+".command="+tomlString(s.Command[0]), "-c", key+".args="+tomlArray(s.Command[1:]))
@@ -70,11 +95,12 @@ func (a *codexAgent) args(t Task, proxy string) []string {
 // env is the CLI's environment. In API key mode CODEX_API_KEY holds the run's token,
 // never the real key: the run's credential proxy accepts the token and adds the key.
 func (a *codexAgent) env(proxy keyRoute) []string {
+	set := a.mcpHeaders()
 	if a.cfg.Auth == AuthAPIKey {
-		return childEnv([]string{"CODEX_HOME"}, proxyEnv("CODEX_API_KEY", proxy.token))
+		maps.Copy(set, proxyEnv("CODEX_API_KEY", proxy.token))
 	}
 	// A subscription signs in through the CLI's own login in CODEX_HOME.
-	return childEnv([]string{"CODEX_HOME"}, nil)
+	return childEnv([]string{"CODEX_HOME"}, set)
 }
 
 // tomlString writes s as a TOML basic string.

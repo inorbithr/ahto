@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 // readiness check and the credential proxy of API key mode.
 type cliAgentBase struct {
 	name string
+	kind string // KindCLI when empty
 	cfg  Config
 	mcp  map[string]MCPServer
 	on   bool
@@ -36,12 +38,12 @@ type cliAgentBase struct {
 type keyRoute struct{ url, token string }
 
 func (b *cliAgentBase) Info() Info {
-	return Info{Name: b.name, Kind: KindCLI, Auth: b.cfg.Auth, Model: b.cfg.Model, Sandbox: b.cfg.Sandbox, Enabled: b.on}
+	return Info{Name: b.name, Kind: cmp.Or(b.kind, KindCLI), Auth: b.cfg.Auth, Model: b.cfg.Model, Sandbox: b.cfg.Sandbox, Enabled: b.on}
 }
 
 func (b *cliAgentBase) Check(ctx context.Context) Status {
 	if b.cfg.Auth == AuthAPIKey && b.cfg.APIKey == "" {
-		return Status{Reason: fmt.Sprintf("auth is api_key but agents.%s.api_key is empty", b.name)}
+		return Status{Reason: fmt.Sprintf("auth is api_key but agents.%s.api_key is empty", settingKey(b.name, b.kind))}
 	}
 	path, err := exec.LookPath(b.cfg.Binary)
 	if err != nil {
@@ -110,7 +112,7 @@ func (b *cliAgentBase) start(ctx context.Context, t Task, args []string, env []s
 	}
 	if b.cfg.Auth == AuthAPIKey && b.cfg.APIKey == "" {
 		done()
-		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, b.name)
+		return nil, fmt.Errorf("%w: agents.%s.api_key is empty", ErrNotReady, settingKey(b.name, b.kind))
 	}
 	path, err := exec.LookPath(b.cfg.Binary)
 	if err != nil {

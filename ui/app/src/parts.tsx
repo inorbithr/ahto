@@ -743,7 +743,7 @@ export function Seg<T extends string>({
   small?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={cn("bg-muted/40 inline-flex shrink-0 border", small ? "rounded-md p-px" : "rounded-lg p-0.5")}>
+    <div role="radiogroup" aria-label={label} className={cn("bg-muted/40 inline-flex max-w-full shrink-0 flex-wrap border", small ? "rounded-md p-px" : "rounded-lg p-0.5")}>
       {options.map(([v, text, more]) => (
         <button
           key={v}
