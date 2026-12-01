@@ -3,15 +3,12 @@ package runs
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -59,21 +56,9 @@ func loadKey(dir string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	b, err := root.ReadFile(keyName)
-	if errors.Is(err, fs.ErrNotExist) {
-		b = make([]byte, 32)
-		if _, err = rand.Read(b); err != nil {
-			return nil, err
-		}
-		if err = atomicfile.WriteOnce(root, keyName, b); errors.Is(err, fs.ErrExist) {
-			b, err = root.ReadFile(keyName) // another writer won the race
-		}
-	}
+	b, err := atomicfile.Secret(root, keyName, 32)
 	if err != nil {
-		return nil, fmt.Errorf("runs: decision key: %w", err)
-	}
-	if len(b) != 32 {
-		return nil, fmt.Errorf("runs: decision key %s is %d bytes, want 32", filepath.Join(dir, keyName), len(b))
+		return nil, fmt.Errorf("runs: decision key in %s: %w", dir, err)
 	}
 	return b, nil
 }
