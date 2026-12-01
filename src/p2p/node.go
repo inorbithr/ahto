@@ -24,6 +24,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
 	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
+	"github.com/libp2p/go-libp2p/p2p/protocol/ping"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
@@ -62,8 +63,8 @@ type Node struct {
 	saved  uint64        // entries in the log file as this node last wrote or read it; under saveMu
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup // syncs and the expiry ticker
-	lifeMu sync.Mutex     // closed and wg.Go, so no sync starts after Close waits
+	wg     sync.WaitGroup // syncs, the sync handler, member dials and the expiry ticker
+	lifeMu sync.Mutex     // closed and wg.Add, so no task starts after Close waits
 	closed bool
 	ticks  bool // expire runs; under lifeMu
 
@@ -275,14 +276,33 @@ func (nd *Node) dialed(id peer.ID) bool {
 	})
 }
 
-// goSync syncs the membership log with id in the background.
-func (nd *Node) goSync(id peer.ID) {
+// hold counts one task in wg, so Close waits for it, and reports false once the node is
+// closed. The caller runs the task and then calls wg.Done.
+func (nd *Node) hold() bool {
 	nd.lifeMu.Lock()
 	defer nd.lifeMu.Unlock()
 	if nd.closed {
-		return
+		return false
 	}
-	nd.wg.Go(func() {
+	nd.wg.Add(1)
+	return true
+}
+
+// goHeld runs f in the background unless the node is closed; Close waits for it.
+func (nd *Node) goHeld(f func()) bool {
+	if !nd.hold() {
+		return false
+	}
+	go func() {
+		defer nd.wg.Done()
+		f()
+	}()
+	return true
+}
+
+// goSync syncs the membership log with id in the background.
+func (nd *Node) goSync(id peer.ID) {
+	nd.goHeld(func() {
 		ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
 		defer cancel()
 		if _, _, err := nd.Sync(ctx, id); err != nil && nd.ctx.Err() == nil {
@@ -319,7 +339,14 @@ func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err erro
 	return sent, added, err
 }
 
+// handleSync answers a peer's sync. Close waits for it, so no save follows Close; a
+// closed node resets the stream.
 func (nd *Node) handleSync(st network.Stream) {
+	if !nd.hold() {
+		_ = st.Reset()
+		return
+	}
+	defer nd.wg.Done()
 	from := st.Conn().RemotePeer()
 	_, added, err := exchange(st, nd.log, nd.saveLog)
 	if added > 0 {
@@ -544,7 +571,9 @@ var errRefused = errors.New("the peer closed the connection; this node is not on
 // here: libp2p's Connect has already returned nil by then. Connectedness is no answer, as
 // the swarm drops the closed connection some time after identify failed on it, so a new
 // connection counts only once identify completed on it. One that was open before this
-// call counts while it is open: its identify ran before the subscription.
+// call, such as the routing table's first dial, had its identify before the subscription,
+// so it counts only once the peer answers a ping on it: a QUIC connection the peer closed
+// can still report itself open after identify failed on it.
 func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 	ai = nd.findAddrs(ctx, ai)
 	ids, ok := nd.h.(interface{ IDService() identify.IDService })
@@ -589,11 +618,23 @@ func (nd *Node) connect(ctx context.Context, ai peer.AddrInfo) error {
 				drained = true
 			}
 		}
-		if !c.IsClosed() && (old[c] || done[c]) {
+		if c.IsClosed() {
+			continue
+		}
+		if done[c] || old[c] && nd.answers(ctx, ai.ID) {
 			return nil
 		}
 	}
 	return errRefused
+}
+
+// answers reports whether peer id completes a ping on a connection this node already has.
+// A peer that refused this node closed its side, so the round trip fails.
+func (nd *Node) answers(ctx context.Context, id peer.ID) bool {
+	ctx, cancel := context.WithCancel(network.WithNoDial(ctx, "p2p: ping an open connection"))
+	defer cancel()
+	r, ok := <-ping.Ping(ctx, nd.h, id)
+	return ok && r.Error == nil
 }
 
 // dial is the routed host's Connect, tried once more on what its lookup learned. A member

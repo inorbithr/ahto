@@ -1010,6 +1010,64 @@ Proof (darwin/arm64, Go 1.27.4, `GOMAXPROCS=1`, `-cpu 1`, `-p 1`, `nice -n 10`):
 | `-count 2 ./src/p2p/...` | `p2p` ok in 28.4 s, `authority` ok in 129.5 s |
 | mutation: `dial` returns the first error | 10 of 10 fail at once: "c does not reach b after a stale address: failed to dial" |
 
+## Built: a refused node's Start fails every time (2026-12-01)
+
+Asked: CI failed once on `TestMembers` with "<peer> got in" on the check that the bootstrap
+node refuses a non-member and a member whose admit expired. Is it a hole (a refused node
+gets a connection, the log or a call) or a test race? The same run logged "saving the log:
+renameat ... no such file or directory".
+
+Found (go-libp2p v0.52.0, quic-go v0.64.1, go-libp2p-kad-dht v0.43.1, read 2026-12-01):
+
+- **Not a hole.** The bootstrap node's gater refuses at `InterceptSecured`. On QUIC the
+  listener closes the refused connection ("connection gated") before the swarm adds it, so
+  the refusing node never runs a stream handler for it: no identify, no log trade, no call.
+  `connected(a, d)` stayed false in the failing run, and the refused nodes' logs are empty.
+  The wrong answer is only the refused node's own `Start` result.
+- **The race.** `New` starts kad-dht, whose routing table seeding dials the bootstrap peers
+  at once (`seedRoutingTable` through `BootstrapPeersFunc`), concurrently with `Start`.
+  When `connect` runs, that connection is already in the swarm, so `connect` counts it as
+  "open before this call". quic-go fails the connection's streams first and cancels its
+  context, which is what `IsClosed` reads, only when its run loop ends. In between, identify
+  has failed and `IdentifyWait` has returned while `IsClosed` still says false, so the old
+  rule "an old connection counts while it is open" returned nil.
+- **Save after Close.** `handleSync`, the members stream handler, was not tracked by the
+  node's wait group, so a sync that arrived during `Close` could save the log after `Close`
+  returned. In a test that is after the temporary directory is gone, hence the renameat
+  error. A real lifecycle bug: `Close` must mean no further writes.
+
+Decided and built, in `src/p2p/node.go` and `src/p2p/dht.go`:
+
+- `connect` counts a connection that predates the call only once the peer answers a ping
+  on it (`answers`, a libp2p ping with `network.WithNoDial`, so it never dials). A peer that
+  refused this node closed its side, so the round trip fails and `connect` returns
+  `errRefused`. A connection identify completed on during the call still counts at once.
+- `hold` counts a task in the node's wait group unless the node is closed, under the same
+  lock `Close` sets `closed` with. `handleSync` runs under it and resets the stream once the
+  node is closed. `goHeld` folds the three copies of "lock, check closed, start in the wait
+  group" in `goSync` and `goDialMembers` into one; `goExpire` keeps its own lock for its
+  run-once flag.
+
+Tests:
+
+- `TestConnectOldConnection` is deterministic: a host wrapper shows a connection the
+  bootstrap node already closed as still open and identify as done, which is the CI state.
+  `connect` must refuse it; on an admitted peer's real open connection it must succeed
+  through the ping. Before the fix it fails every run ("returned <nil>, want a refusal").
+- `TestNoSyncAfterClose`: a sync that reaches a closed node is reset, not answered. Before
+  the fix it panics in the handler.
+- `TestMembers` also checks that the refused nodes hold no log entry.
+
+Proof (darwin/arm64, `-race -run 'TestMembers$' -count=200 -cpu 1,4`, 400 runs each):
+
+| Tree | Failures |
+|---|---|
+| main 0737ff3 | 0 of 400 (176 s) |
+| this change | 0 of 400 (314 s); `go test -race ./src/p2p/` ok in 27 s |
+
+The flake is rare on a laptop (CI saw it once); the deterministic test is the proof that
+the misreport is gone.
+
 ## Risks
 
 - The membership layer is our own security code.
