@@ -880,12 +880,12 @@ function Gutter({ repo, path, l }: { repo: string; path: string; l?: BlameLine }
 
 /** A row's tint: green for an added line, red for a removed one, layered over the row's own background so
  *  the sticky line numbers stay opaque. */
-const tint = (kind: Row["kind"] | undefined) => {
+export const tint = (kind: Row["kind"] | undefined) => {
   if (kind !== "add" && kind !== "del") return undefined;
   const c = `color-mix(in oklab, var(${kind === "add" ? "--tone-green" : "--tone-red"}) 16%, transparent)`;
   return `linear-gradient(${c}, ${c})`;
 };
-const MARK = { same: " ", add: "+", del: "−" } as const;
+export const MARK = { same: " ", add: "+", del: "−" } as const;
 export const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
 
 /** Why a side has no text to compare (a submodule, a binary file, one too large to read); null when it is

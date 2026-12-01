@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changesOf, diffLines, foldRows, pairRows, type Row } from "../src/diff.ts";
+import { changesOf, diffLines, foldRows, hunkNear, pairRows, type Row } from "../src/diff.ts";
 
 /** The old and new texts a diff's rows rebuild: proof that the script is a correct one. */
 function rebuild(rows: Row[], a: string[], b: string[]) {
@@ -119,4 +119,19 @@ test("changesOf numbers each run of changed lines", () => {
   assert.equal(c.count, 2);
   assert.equal(c.at[0], 0);
   assert.ok(c.at.includes(1) && c.at.includes(2));
+});
+
+test("hunkNear: the change nearest the line, with its context; null with no change", () => {
+  const a = Array.from({ length: 40 }, (_, i) => `l${i + 1}`);
+  const b = [...a];
+  b[4] = "x5"; // change near the top
+  b.splice(30, 0, "new31", "new32"); // an addition lower down
+  const { rows } = diffLines(a, b);
+  const near = (line: number) => hunkNear(rows, line, 1)!.filter((r) => r.kind !== "same").map((r) => r.kind + (r.b ?? r.a));
+  assert.deepEqual(near(3), ["del5", "add5"]);
+  assert.deepEqual(near(32), ["add31", "add32"]);
+  assert.deepEqual(near(25), ["add31", "add32"]);
+  assert.equal(hunkNear(diffLines(a, a).rows, 3), null);
+  const gone = diffLines(["a", "b", "c"], ["a", "c"]).rows;
+  assert.deepEqual(hunkNear(gone, 9, 0)!.map((r) => r.kind), ["same", "del", "same"]);
 });

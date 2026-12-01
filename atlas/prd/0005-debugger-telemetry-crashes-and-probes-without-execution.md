@@ -378,3 +378,12 @@ Chunk 1 is done when all of these hold:
     - `https://demo.ahto.dev/`, `/api/healthz` and `https://ahto.dev/` answer 200.
     - The page, its entry script `/assets/index-D9qjVFJx.js` and the 24 files they load hold no `0x19` or `pages.dev`, and no link to the repository. The only email is `git@github.com`, a docs example. The only local paths are the `/Users/you/…` and `/home/you/…` examples.
     - In headless Chrome, the golang/go code page opened by name (light and dark) and by id shows no probe list (the demo is public) and sends no `ListProbes` request; no console errors, no sideways scroll, no local paths.
+- 2026-12-01: "Changed since the last good build", the first of the four canvas parts still missing.
+  - **Built:** each build in `ListTargets` now carries its counts of traces, errors, logs and crashes (`Build`
+    fields 7 to 10). The store counts them in one query with `GROUPING SETS`.
+  - On a crash or a probe hit, the Debugger names the build of the same service and repository that last ran
+    clean, the commits since and the change near the line that broke. It shows the same on a phone.
+  - The builds table has the columns Last good build, Changed since and What changed.
+  - The details and the proof are in PRD 0002, chunk 88.
+  - **Still missing from the canvas:** watches (the Snapshot and Recording frames), a log of each agent
+    session's MCP calls, and recording probes with stepping through a recording.

@@ -336,44 +336,61 @@ func (st *Store) setMapped(ctx context.Context, service, version, repo, commit s
 	return err
 }
 
-// counts is what each service sent, for ListTargets.
+// counts is what a service, or one build of it, sent, for ListTargets.
 type counts struct{ Traces, Errors, Logs, Crashes int64 }
 
-func (st *Store) counts(ctx context.Context) (map[string]*counts, error) {
-	out := map[string]*counts{}
-	get := func(s string) *counts {
-		if out[s] == nil {
-			out[s] = &counts{}
+// buildKey names one build: its service.name and service.version.
+type buildKey struct{ Service, Version string }
+
+// counts sums what each service sent and what each of its builds sent. A trace with spans
+// in two builds of one service counts once for the service and once for each build.
+func (st *Store) counts(ctx context.Context) (map[string]*counts, map[buildKey]*counts, error) {
+	bySvc, byBuild := map[string]*counts{}, map[buildKey]*counts{}
+	get := func(s string, v sql.NullString) *counts {
+		if !v.Valid { // the (service) grouping set
+			if bySvc[s] == nil {
+				bySvc[s] = &counts{}
+			}
+			return bySvc[s]
 		}
-		return out[s]
+		k := buildKey{s, v.String}
+		if byBuild[k] == nil {
+			byBuild[k] = &counts{}
+		}
+		return byBuild[k]
 	}
+	const sets = ` GROUP BY GROUPING SETS ((service), (service, version))`
 	for _, q := range []struct {
 		sql string
 		set func(c *counts, a, b int64)
 	}{
-		{`SELECT service, count(DISTINCT trace_id), count(DISTINCT trace_id) FILTER (WHERE error) FROM debug_spans GROUP BY service`,
+		{`SELECT service, CASE WHEN grouping(version) = 0 THEN version END, count(DISTINCT trace_id),
+       count(DISTINCT trace_id) FILTER (WHERE error) FROM debug_spans` + sets,
 			func(c *counts, a, b int64) { c.Traces, c.Errors = a, b }},
-		{`SELECT service, count(*), 0 FROM debug_logs GROUP BY service`, func(c *counts, a, _ int64) { c.Logs = a }},
-		{`SELECT service, count(*), 0 FROM debug_crashes GROUP BY service`, func(c *counts, a, _ int64) { c.Crashes = a }},
+		{`SELECT service, CASE WHEN grouping(version) = 0 THEN version END, count(*), 0 FROM debug_logs` + sets,
+			func(c *counts, a, _ int64) { c.Logs = a }},
+		{`SELECT service, CASE WHEN grouping(version) = 0 THEN version END, count(*), 0 FROM debug_crashes` + sets,
+			func(c *counts, a, _ int64) { c.Crashes = a }},
 	} {
 		rows, err := st.db.QueryContext(ctx, q.sql)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for rows.Next() {
 			var s string
+			var v sql.NullString
 			var a, b int64
-			if err := rows.Scan(&s, &a, &b); err != nil {
+			if err := rows.Scan(&s, &v, &a, &b); err != nil {
 				_ = rows.Close()
-				return nil, err
+				return nil, nil, err
 			}
-			q.set(get(s), a, b)
+			q.set(get(s, v), a, b)
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return out, nil
+	return bySvc, byBuild, nil
 }
 
 // traceRow is a trace summed up from its spans.
