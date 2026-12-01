@@ -47,14 +47,21 @@ func newInviteFixture(t *testing.T) inviteFixture {
 	if _, err := ahtoAt(t, f.adminCfg, "ca", "init"); err != nil {
 		t.Fatal(err)
 	}
-	out, err := ahtoAt(t, f.adminCfg, "invite")
+	f.invite, f.fingerprint = inviteFrom(t, f.adminCfg)
+	return f
+}
+
+// inviteFrom runs `ahto p2p invite` with the config at cfgPath and returns the invite and
+// the fingerprint it printed.
+func inviteFrom(t *testing.T, cfgPath string, args ...string) (invite, fingerprint string) {
+	t.Helper()
+	out, err := ahtoAt(t, cfgPath, append([]string{"invite"}, args...)...)
 	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
 	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
 	if err != nil || inv == nil || fp == nil {
 		t.Fatalf("invite: %q %v", out, err)
 	}
-	f.invite, f.fingerprint = inv[1], fp[1]
-	return f
+	return inv[1], fp[1]
 }
 
 // A node joins from an invite: the network lands in the saved settings file next to what

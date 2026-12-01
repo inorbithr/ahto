@@ -573,7 +573,15 @@ start to agent hello) 199 ms at the median, 198 to 205 ms over 5 boots.
   (`src/agent/sandboxed.go`, `agentRun`) gives the agent only the run's token; the later
   passage is folded into the first.
 - After a peer restart, the first p2p connect from the Mac was refused ("this node is not
-  on its list") and the retry worked. Not looked into.
+  on its list") and the retry worked. Looked into 2026-12-01 with a loopback test that
+  boots three nodes (`TestP2PMultiNode`, `cli/p2p_multinode_test.go`): it reproduced on
+  main in 17 of 40 runs at `-race -cpu 1`. #218 does not cover it. Cause: the connecting
+  node still holds a connection to the old process of the restarted peer, `connect`
+  (`src/p2p/node.go`) reuses it, and #218's ping check on an old connection fails, so the
+  peer is reported as a refusal although it never saw the new dial. Fixed: on a refusal,
+  `connect` closes the connections to that peer and dials once more; a peer that really
+  refuses this node refuses the second dial too, so `TestStartRefused` still holds. 0 of
+  40 runs fail after the fix.
 
 ### Cleanup on the Linux test host
 
