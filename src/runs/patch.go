@@ -97,9 +97,12 @@ var Views = []View{
 			col("repo", vText), col("peer", vText), col("state", vText), col("created_at", vTime), col("queued_at", vTime),
 			col("assigned_at", vTime), col("started_at", vTime), col("ended_at", vTime), col("lease_until", vTime),
 			col("exit_code", driver.TYPE_INTEGER), col("error", vText), col("last_seq", vInt),
+			col("model", vText), col("input_tokens", vInt), col("output_tokens", vInt), col("cached_tokens", vInt),
+			col("cost_usd", driver.TYPE_DOUBLE), col("turns", driver.TYPE_INTEGER),
 		},
 		sel: `SELECT id, task_id, agent, base_commit, provider, repo, peer, state, created_at, queued_at,
-			assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq FROM runs`,
+			assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens,
+			output_tokens, cached_tokens, cost_usd, turns FROM runs`,
 	},
 	{
 		Name: "run_events",
@@ -116,12 +119,14 @@ var Views = []View{
 			col("repo", vText), col("base_commit", vText), col("diff_sha256", vText), list("files"), list("commands"),
 			list("hosts"), list("refused_hosts"), col("diff_truncated", vBool), col("lists_cut", vBool),
 			col("created_at", vTime), col("started_at", vTime), col("ended_at", vTime),
+			col("model", vText), col("input_tokens", vInt), col("output_tokens", vInt), col("cached_tokens", vInt),
+			col("cost_usd", driver.TYPE_DOUBLE), col("turns", driver.TYPE_INTEGER),
 		},
 		// A run with no patch (yet) has empty lists, so a count of them is 0, not NULL.
 		sel: `SELECT r.id, r.state, r.peer, r.provider, r.agent, r.repo, COALESCE(NULLIF(p.base_commit, ''), r.base_commit),
 			COALESCE(p.diff_sha256, ''), COALESCE(p.files, []), COALESCE(p.commands, []), COALESCE(p.hosts, []),
 			COALESCE(p.refused_hosts, []), COALESCE(p.diff_truncated, false), COALESCE(p.lists_cut, false),
-			r.created_at, r.started_at, r.ended_at
+			r.created_at, r.started_at, r.ended_at, r.model, r.input_tokens, r.output_tokens, r.cached_tokens, r.cost_usd, r.turns
 			FROM runs r LEFT JOIN run_patches p ON p.run_id = r.id`,
 	},
 }

@@ -78,7 +78,7 @@ func runFixtureOn(t *testing.T, fs *fixtureServer) *runFixture {
 		}
 	}
 
-	r, err := st.Create(ctx, runs.New{Agent: "claude", BaseCommit: "0123456789abcdef0123456789abcdef01234567", Provider: "firecracker",
+	r, err := st.Create(ctx, runs.New{Agent: "claude", Model: "claude-sonnet-5-5", BaseCommit: "0123456789abcdef0123456789abcdef01234567", Provider: "firecracker",
 		Repo: "https://x-access-token:" + runKey + "@example.com/r.git"})
 	must(r, err)
 	f.done = r.ID
@@ -98,7 +98,8 @@ func runFixtureOn(t *testing.T, fs *fixtureServer) *runFixture {
 		Hosts: []string{"proxy.golang.org", "sum.golang.org"}, RefusedHosts: []string{"evil.example.com"},
 		BaseCommit: "0123456789abcdef0123456789abcdef01234567", DiffSHA256: strings.Repeat("ab", 32),
 	}))
-	must(st.Finish(ctx, r.ID, "linux-1", 0))
+	must(st.Transition(ctx, r.ID, runs.Change{From: runs.Running, To: runs.Finished, Peer: "linux-1",
+		Usage: &runs.Usage{InputTokens: 1200, OutputTokens: 340, CachedTokens: 900, CostUSD: 0.05, Turns: 4}}))
 
 	set(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
 	r, err = st.Create(ctx, runs.New{Agent: "codex", BaseCommit: "fedcba9876543210fedcba9876543210fedcba98", Provider: "docker", Repo: "https://example.com/r.git"})
@@ -371,5 +372,32 @@ func TestRunBuiltins(t *testing.T) {
 	}
 	if strings.Contains(string(data), runKey) || strings.Contains(string(data), runKey[4:]) {
 		t.Errorf("the run table file holds the key")
+	}
+}
+
+// TestRunModelCost: a finished run's model, tokens and cost read back over SQL from the
+// run views, with no lake, and from the run_summary function.
+func TestRunModelCost(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	if err := os.MkdirAll(filepath.Join(s.Dir, "cache", "wasm"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := runFixtureOn(t, serveSettings(t, "", s))
+	_, resp, body := f.runQuery(t, &sourcev1.RunQueryRequest{
+		Sql: "SELECT model, sum(cost_usd) AS usd, sum(input_tokens) AS tin, sum(output_tokens) AS tout, sum(cached_tokens) AS tc, sum(turns) AS turns FROM runs WHERE model <> '' GROUP BY model", Limit: 10})
+	got := fmt.Sprint(resp.GetRows())
+	for _, want := range []string{"claude-sonnet-5-5", "0.05", "1200", "340", "900"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("runs view lacks %s: %s %s", want, got, body)
+		}
+	}
+	if !duckdb.ArrowBuilt {
+		return
+	}
+	rows, err := f.call(t, "run_summary", nil)
+	if err != nil || !has(rows, map[string]string{"run_id": f.done, "model": "claude-sonnet-5-5", "input_tokens": "1200", "turns": "4"}) {
+		t.Errorf("run_summary: %v %v", rows, err)
 	}
 }

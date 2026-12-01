@@ -52,7 +52,7 @@ func newChat(name string, cfg Config, mcp map[string]MCPServer, on bool, client 
 }
 
 func (a *chatAgent) Info() Info {
-	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on}
+	return Info{Name: a.name, Kind: cmp.Or(a.kind, KindChat), Auth: a.cfg.Auth, Model: a.cfg.Model, Enabled: a.on, AskModel: a.cfg.AskModel, Models: a.cfg.Models}
 }
 
 func (a *chatAgent) Check(ctx context.Context) Status {
@@ -257,10 +257,7 @@ func (a *chatAgent) loop(ctx context.Context, t Task, em *emitter) (string, erro
 		msgs = append(msgs, chatMessage{Role: "system", Content: t.System})
 	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: t.Prompt})
-	model := t.Model
-	if model == "" {
-		model = a.cfg.Model
-	}
+	model := cmp.Or(t.Model, a.cfg.DefaultModel(t.Job))
 	maxTurns := t.MaxTurns
 	if maxTurns <= 0 {
 		maxTurns = DefaultMaxTurns

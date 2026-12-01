@@ -146,7 +146,7 @@ func fakeFetch(context.Context, string, string) ([]byte, error) { return []byte(
 // peerSettings has claude on with an API key, and takes dispatched runs of acme's repos.
 func peerSettings() Settings {
 	s := testSettings("http://127.0.0.1:1")
-	s.Claude = Config{Enabled: true, Auth: AuthAPIKey, APIKey: testCred, Binary: "ahto-test-no-such-claude", Timeout: DefaultTimeout}
+	s.Claude.Enabled, s.Claude.Auth, s.Claude.APIKey, s.Claude.Timeout = true, AuthAPIKey, testCred, DefaultTimeout
 	s.Dispatch.Accept = true
 	s.Dispatch.Repos = []string{"example.com/acme/*"}
 	s.Dispatch.EgressHosts = []string{"proxy.golang.org"}
@@ -633,7 +633,7 @@ func TestDispatchTwoPeers(t *testing.T) {
 		t.Fatalf("caller row %+v %v", r, err)
 	}
 	k, evs := eventKinds(t, c, id)
-	if k != "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,tool_call,usage,answer,patch,state:finished" {
+	if k != "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,tool_call,answer,patch,state:finished" {
 		t.Errorf("caller log %s", k)
 	}
 	if last := evs[len(evs)-2]; !strings.HasPrefix(last.GetText(), "files: key.txt, main.go\ncommands: echo [secret] > key.txt; go test ./...\nhosts: api.anthropic.com\nrefused hosts: evil.example\nbase: "+testCommit) {
@@ -660,7 +660,7 @@ func TestDispatchDeclined(t *testing.T) {
 	s.Dispatch.Repos = []string{"example.com/other/*"}
 	peer, _ := newPeer(t, s, &fakeBox{})
 	caller, callerSt := newCaller(t, peer, 0)
-	_, _, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit})
+	_, _, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun)
 	if code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "peer linux") {
 		t.Fatalf("%v", err)
 	}
@@ -683,7 +683,7 @@ func TestDispatchDeclined(t *testing.T) {
 		{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit, Dir: "/home/someone/app"},
 		{Name: Claude, Prompt: "x", RepoUrl: testRepo, Commit: testCommit},
 	} {
-		if _, _, err := caller.start(ctx, req); err == nil {
+		if _, _, err := caller.start(ctx, req, JobRun); err == nil {
 			t.Errorf("%v was taken", req)
 		}
 	}
@@ -713,7 +713,7 @@ func TestDispatchPeerDies(t *testing.T) {
 	const lease = 600 * time.Millisecond
 	caller, st := newCaller(t, deadPeer{}, lease)
 	start := time.Now()
-	ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit})
+	ch, id, err := caller.start(ctx, &agentv1.RunRequest{Name: Claude, Prompt: "x", On: "linux", RepoUrl: testRepo, Commit: testCommit}, JobRun)
 	if err != nil {
 		t.Fatal(err)
 	}

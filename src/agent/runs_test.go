@@ -92,8 +92,11 @@ func TestRunsAreRecorded(t *testing.T) {
 		r.ExitCode == nil || r.GetExitCode() != 0 || r.GetEndedAt() == nil || r.GetStartedAt() == nil {
 		t.Fatalf("run %v", r)
 	}
+	if r.GetModel() != "m1" || r.GetInputTokens() != 8 || r.GetOutputTokens() != 3 {
+		t.Errorf("model and usage on the row: %q %d %d", r.GetModel(), r.GetInputTokens(), r.GetOutputTokens())
+	}
 	kinds, evs := eventKinds(t, c, id)
-	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,usage,answer,state:finished"
+	want := "state:queued,state:assigned,state:running,prompt,tool_call,tool_result,answer,state:finished"
 	if kinds != want {
 		t.Fatalf("events %s\nwant   %s", kinds, want)
 	}
@@ -116,7 +119,7 @@ func TestRunsAreRecorded(t *testing.T) {
 				t.Errorf("prompt %q", e.GetText())
 			}
 		case runs.KindState:
-			if e.GetTo() == string(runs.Running) && e.GetText() != "agent ollama, model m1" {
+			if e.GetTo() == string(runs.Running) && e.GetText() != "agent ollama" {
 				t.Errorf("running %q", e.GetText())
 			}
 		}
@@ -275,7 +278,7 @@ func TestRunsReaderLeaves(t *testing.T) {
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "p"})
 	ctx, cancel := context.WithCancel(context.Background())
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"})
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +330,7 @@ func TestRunsLateFinish(t *testing.T) {
 	var logged []error
 	srv.SetRuns(Runs{Store: st, Peer: "p", Log: func(_ string, err error) { logged = append(logged, err) }})
 	ctx := context.Background()
-	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"})
+	ch, id, err := srv.start(ctx, &agentv1.AskRequest{Prompt: "x"}, JobAsk)
 	if err != nil {
 		t.Fatal(err)
 	}
