@@ -13,7 +13,8 @@ import (
 )
 
 // Builtins are the functions the server ships over the lake (atlas/rfc/0009, part D).
-// Each reads one repository at one commit (the head when the call names none) and
+// Each reads one repository at one commit (the head when the call names none), save
+// repo_summary, which reads every listed repository at its head, and the run tools, and
 // answers its rows as Arrow, so a Call pages them into a Batch and the Arrow route
 // streams them. None answers an email: a text that may hold one has it masked.
 func (s *Server) Builtins() []function.Builtin {
@@ -145,6 +146,22 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				return query.Named{}, err
 			}
 			return r.ActivityQuery(ctx, c, call.Args["path"], call.Args["bucket"], rg)
+		}),
+		s.lake(function.Builtin{
+			Name: "commit_heatmap", Title: "Commits by weekday and hour", Category: function.CategoryHistory, Pure: true,
+			Description: "Commits along the first-parent history per day of the week and hour of the day, on the author's own clock or UTC: when the work happens. Slots with no commit are left out.",
+			Tags:        []string{"commits", "cadence", "time-zone", "working-hours"},
+			Params: []function.Param{pathParam,
+				{Name: "tz", Type: function.ParamChoice, Default: "author", Choices: query.HeatmapZones, Description: "author reads each commit in its author's time zone, utc in UTC"},
+				sinceParam, untilParam},
+			Columns: []function.Col{{Name: "dow", Type: function.Int, Description: "day of the week, 0 Sunday to 6 Saturday"},
+				{Name: "hour", Type: function.Int, Description: "0 to 23"}, {Name: "commits", Type: function.Int}},
+		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			rg, err := window(call)
+			if err != nil {
+				return query.Named{}, err
+			}
+			return r.HeatmapQuery(ctx, c, call.Args["path"], call.Args["tz"], rg)
 		}),
 		s.lake(function.Builtin{
 			Name: "co_changes", Title: "Files changed together", Category: function.CategoryHistory, Pure: true,
@@ -338,6 +355,7 @@ FROM f LEFT JOIN submodules m ON m.path = f.path
   AND m.gitmodules_blob_oid IN (SELECT oid FROM f WHERE path = '.gitmodules')
 WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
+		s.repoSummary(),
 	}, s.agentTools()...)
 }
 
@@ -419,7 +437,7 @@ func overStats(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 // param, as the table f.
 func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-		n, err := r.FindQuery(ctx, c, "")
+		n, err := r.FindQuery(ctx, c, "", "")
 		if err != nil {
 			return query.Named{}, err
 		}

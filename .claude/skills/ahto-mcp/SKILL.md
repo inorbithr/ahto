@@ -16,9 +16,10 @@ running: start it with `mise run dev:all`, or ask the person to.
 
 | Question | Tool |
 |---|---|
+| Commits by weekday and hour; one line per repository (commits, authors, first and last time, head) | `function_call` with `commit_heatmap`; `repo_summary` |
 | A count, a ranking, anything across many commits or files | `source_get_schema` once, then `source_run_query` (DuckDB SQL, read only) |
 | Where is X defined, who calls it, what changed it | `function_call` with `explain_symbol` (`function_list` names the others: `impact`, `symbol_history`, `similar_code`, `hot_files`, `stale_files`) |
-| Find files or text | `source_find_files`, `source_search` |
+| Find files or text | `source_find_files` (`text`, `exclude`), `source_search` |
 | Read code | `source_get_file` with `start_line` and `end_line`; `source_get_file_summary` for the outline |
 | History of a path | `source_list_history`, `source_get_commit`, `source_get_blame` |
 | Security | `security_get_posture`, then `security_list_findings` and `security_get_advisory` |

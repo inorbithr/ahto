@@ -1358,6 +1358,10 @@ pub struct FindFilesRequest {
     /// The most files in the answer: 50 when 0, at most 1000.
     #[prost(int32, tag="4")]
     pub limit: i32,
+    /// A text no path in the answer holds, ignoring case, such as "_test.go" or "vendor/".
+    /// Empty drops no file.
+    #[prost(string, tag="5")]
+    pub exclude: ::prost::alloc::string::String,
 }
 /// FindFilesResponse is the output of FindFiles.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1709,7 +1713,8 @@ pub struct SearchHit {
     /// The repository's display name, such as "github.com/golang/go".
     #[prost(string, tag="1")]
     pub repo: ::prost::alloc::string::String,
-    /// The commit searched: the head of the default branch, a full id.
+    /// The commit searched: the head of the default branch, a full id. For a commit hit it
+    /// is the hit's own commit, the same id as commit_hit.oid.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
     #[prost(oneof="search_hit::Hit", tags="3, 4, 5, 6, 7")]
@@ -1969,6 +1974,10 @@ pub struct GetBlameRequest {
     /// cut to the range.
     #[prost(int32, tag="5")]
     pub end_line: i32,
+    /// Answer only authors: the lines of the range each author last changed, most first,
+    /// without hunks or commits.
+    #[prost(bool, tag="6")]
+    pub authors_only: bool,
 }
 /// GetBlameResponse is the output of GetBlame.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1988,6 +1997,25 @@ pub struct GetBlameResponse {
     /// With truncated: the start_line that reads on from where the hunks stopped.
     #[prost(int32, tag="5")]
     pub next_start_line: i32,
+    /// With authors_only: each author of the range once, by most lines first.
+    #[prost(message, repeated, tag="6")]
+    pub authors: ::prost::alloc::vec::Vec<BlameAuthor>,
+}
+/// BlameAuthor is how many lines of a blame one author last changed.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct BlameAuthor {
+    /// The author's name.
+    #[prost(string, tag="1")]
+    pub author: ::prost::alloc::string::String,
+    /// The author's email; empty in public mode, where authors are told apart by name.
+    #[prost(string, tag="2")]
+    pub email: ::prost::alloc::string::String,
+    /// How many lines of the range the author last changed.
+    #[prost(int32, tag="3")]
+    pub lines: i32,
+    /// How many commits of the author those lines come from.
+    #[prost(int32, tag="4")]
+    pub commits: i32,
 }
 /// BlameHunk is a run of lines of the file that one commit last changed.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

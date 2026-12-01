@@ -36,16 +36,17 @@ type Named struct {
 
 func nothing() {}
 
-// FindQuery is the files of commit's root tree whose path holds text, ignoring case, by
-// path; every file when text is empty. The columns are path, kind, mode and oid, as
-// files_at has them.
-func (r *Repo) FindQuery(ctx context.Context, commit git.OID, text string) (Named, error) {
+// FindQuery is the files of commit's root tree whose path holds text and not exclude,
+// ignoring case, by path; an empty text keeps every file and an empty exclude drops none.
+// The columns are path, kind, mode and oid, as files_at has them.
+func (r *Repo) FindQuery(ctx context.Context, commit git.OID, text, exclude string) (Named, error) {
 	from, args, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
 	}
 	return Named{SQL: `SELECT path, kind, mode, oid FROM (SELECT path, kind, mode, oid FROM ` + from + `)
-WHERE ? = '' OR contains(lower(path), lower(?)) ORDER BY path`, Args: append(args, text, text), Release: nothing}, nil
+WHERE (? = '' OR contains(lower(path), lower(?))) AND (? = '' OR NOT contains(lower(path), lower(?))) ORDER BY path`,
+		Args: append(args, text, text, exclude, exclude), Release: nothing}, nil
 }
 
 // filesOf is the FROM clause of the files of commit's root tree, with the columns of
@@ -269,8 +270,8 @@ type Match struct {
 }
 
 // FindFiles is the first limit files of FindQuery and how many there are in all.
-func (r *Repo) FindFiles(ctx context.Context, commit git.OID, find string, limit int) ([]Match, int64, error) {
-	n, err := r.FindQuery(ctx, commit, find)
+func (r *Repo) FindFiles(ctx context.Context, commit git.OID, find, exclude string, limit int) ([]Match, int64, error) {
+	n, err := r.FindQuery(ctx, commit, find, exclude)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -320,6 +321,21 @@ func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, 
 	if !slices.Contains(Buckets, bucket) {
 		return "", nil, nil, invalid("bucket %q is not hour, day, week, month or year", bucket)
 	}
+	q, args, release, err := r.chainIn(ctx, head, path, rg)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
+  t.commit_oid, t.pos, t.author_email, t.author_ts
+FROM (` + q + `) t
+WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
+}
+
+// chainIn is the query of the commits of the first-parent chain from head that change
+// path, with an author time in rg, one row per position: the columns are commit_oid,
+// author_ts, author_name, subject, pos (larger is older) and author_email. release gives
+// back the chain.
+func (r *Repo) chainIn(ctx context.Context, head git.OID, path string, rg Range) (string, []any, func(), error) {
 	if err := rg.check(); err != nil {
 		return "", nil, nil, err
 	}
@@ -335,10 +351,40 @@ func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, 
 		return "", nil, nil, err
 	}
 	q, args := r.touchingIn(ch, start-1, path, rg)
-	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
-  t.commit_oid, t.pos, t.author_email, t.author_ts
-FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
-WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
+	return `SELECT * FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)`, args, release, nil
+}
+
+// HeatmapZones are the clocks HeatmapQuery reads a commit's time on: the author's own
+// time zone, or UTC.
+var HeatmapZones = []string{"author", "utc"}
+
+// HeatmapQuery is the commits of the first-parent chain from head that change path (every
+// commit when path is empty), with an author time in rg, per day of the week and hour of
+// the day of their author time on the clock zone names (HeatmapZones; empty is author).
+// The columns are dow (0 is Sunday, 6 Saturday), hour (0 to 23) and commits; only the
+// slots that have a commit are rows, by dow then hour. Every step is BIGINT: author_tz is
+// a SMALLINT of minutes, so a product in its own type overflows past 546 hours.
+func (r *Repo) HeatmapQuery(ctx context.Context, head git.OID, path, zone string, rg Range) (Named, error) {
+	if zone == "" {
+		zone = "author"
+	}
+	if !slices.Contains(HeatmapZones, zone) {
+		return Named{}, invalid("tz %q is not author or utc", zone)
+	}
+	q, args, release, err := r.chainIn(ctx, head, path, rg)
+	if err != nil {
+		return Named{}, err
+	}
+	// The commits table may hold a commit more than once (one row per crawl that found
+	// it); any_value keeps one offset each. 1970-01-01 was a Thursday, day 4.
+	return Named{SQL: `WITH t AS (` + q + `),
+z AS (SELECT commit_oid, any_value(author_tz) AS tz FROM commits WHERE commit_oid IN (SELECT commit_oid FROM t) GROUP BY 1),
+l AS (SELECT t.author_ts::BIGINT + CASE WHEN ? = 'utc' THEN 0::BIGINT ELSE coalesce(z.tz, 0)::BIGINT * 60::BIGINT END AS s
+  FROM t LEFT JOIN z USING (commit_oid) WHERE t.author_ts IS NOT NULL),
+d AS (SELECT s, ((s % 86400::BIGINT) + 86400::BIGINT) % 86400::BIGINT AS sec FROM l)
+SELECT ((((s - sec) // 86400::BIGINT + 4::BIGINT) % 7::BIGINT) + 7::BIGINT) % 7::BIGINT AS dow,
+  sec // 3600::BIGINT AS hour, count(*) AS commits
+FROM d GROUP BY 1, 2 ORDER BY 1, 2`, Args: append(args, zone), Release: release}, nil
 }
 
 // Bucket is the activity of one bucket.

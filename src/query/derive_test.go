@@ -199,14 +199,14 @@ func TestTreeFilesAtTips(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ref %s: %v %v", rev, ok, err)
 		}
-		n, err := r.FindQuery(t.Context(), tip, "")
+		n, err := r.FindQuery(t.Context(), tip, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(n.SQL, "FROM tree_files WHERE") || strings.Contains(n.SQL, "files_at") {
 			t.Errorf("FindQuery at %s does not read tree_files alone:\n%s", rev, n.SQL)
 		}
-		got, total, err := r.FindFiles(t.Context(), tip, "", 100)
+		got, total, err := r.FindFiles(t.Context(), tip, "", "", 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestTreeFilesAtTips(t *testing.T) {
 	slices.Sort(ls)
 	check := func(r *Repo, want, not string) {
 		t.Helper()
-		n, err := r.FindQuery(t.Context(), old, "")
+		n, err := r.FindQuery(t.Context(), old, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +238,7 @@ func TestTreeFilesAtTips(t *testing.T) {
 			strings.Contains(strings.ToUpper(n.SQL), "RECURSIVE") || strings.Contains(n.SQL, "tree_files") {
 			t.Errorf("FindQuery at side~1 does not read %s alone:\n%s", want, n.SQL)
 		}
-		got, total, err := r.FindFiles(t.Context(), old, "", 100)
+		got, total, err := r.FindFiles(t.Context(), old, "", "", 100)
 		if err != nil {
 			t.Fatal(err)
 		}
