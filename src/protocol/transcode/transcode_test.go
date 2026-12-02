@@ -333,8 +333,6 @@ func TestSchemaMapScalars(t *testing.T) {
 	}
 }
 
-// refusal checks an answer written for the caller: it names the field and the accepted
-// fields and has no decoder prefix.
 // TestOpenShapes: what the schema does not list is not ours to refuse. A Struct and an Any
 // take any keys, and a map of strings fails or passes exactly as protojson says.
 func TestOpenShapes(t *testing.T) {
@@ -349,8 +347,8 @@ func TestOpenShapes(t *testing.T) {
 	} {
 		_, err := FromJSON(c.md, []byte(c.body))
 		want := protojson.Unmarshal([]byte(c.body), dynamicpb.NewMessage(c.md))
-		if (err == nil) != (want == nil) {
-			t.Errorf("%s: FromJSON says %v, protojson says %v", c.name, err, want)
+		if err != nil || want != nil {
+			t.Errorf("%s: want it accepted; FromJSON says %v, protojson says %v", c.name, err, want)
 		}
 	}
 }
@@ -385,6 +383,27 @@ func TestLongEnumValue(t *testing.T) {
 	err = enumError(st, long)
 	if err == nil || len(err.Error()) > 600 {
 		t.Errorf("enumError: %v", err)
+	}
+}
+
+// refusal checks an answer written for the caller: it names the field and the accepted
+// fields and has no decoder prefix.
+// TestQueryErrors: the query path cuts a long enum value like the JSON path, and a
+// refusal written for the caller keeps its words, gains the field name and loses the
+// "transcode:" prefix, while a plain parse error is still wrapped.
+func TestQueryErrors(t *testing.T) {
+	md := (&taskv1.ListTasksRequest{}).ProtoReflect().Descriptor()
+	get := Binding{Verb: "GET"}
+	_, err := Bind(md, get, nil, url.Values{"states": {strings.Repeat("x", 5000)}}, nil)
+	refusal(t, "long enum", err, "field states", "is not a value of State")
+	if err != nil && len(err.Error()) > 600 {
+		t.Errorf("long enum: %d characters", len(err.Error()))
+	}
+	_, err = Bind(md, get, nil, url.Values{"states": {"doing", "bogus"}}, nil)
+	refusal(t, "enum", err, "field states", `"bogus" is not a value of State`)
+	_, err = Bind(md, get, nil, url.Values{"depth": {"x"}}, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "transcode: field") {
+		t.Errorf("scalar parse error: %v", err)
 	}
 }
 
@@ -477,7 +496,7 @@ func TestKeyOrderAndLength(t *testing.T) {
 	}
 	long := strings.Repeat("k", 100)
 	_, err := FromJSON(md, []byte(`{"`+long+`":1}`))
-	refusal(t, "long key", err, strings.Repeat("k", 64)+"\u2026")
+	refusal(t, "long key", err, strings.Repeat("k", 64)+"...")
 	if err != nil && strings.Contains(err.Error(), strings.Repeat("k", 65)) {
 		t.Errorf("key not cut: %v", err)
 	}

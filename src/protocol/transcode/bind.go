@@ -40,6 +40,16 @@ func wrap(err error, format string, args ...any) error {
 	return fmt.Errorf(format+": %w", append(args, err)...)
 }
 
+// fieldErr says which field of a path or query could not be set. A requestError keeps its
+// words and gains the field name but no "transcode:" prefix; any other error is wrapped.
+func fieldErr(path string, err error) error {
+	var re *requestError
+	if errors.As(err, &re) {
+		return &requestError{"field " + path + ": " + re.msg}
+	}
+	return fmt.Errorf("transcode: field %q: %w", path, err)
+}
+
 // ToJSON writes a message as JSON with the field names of the .proto file. Fields at
 // their zero value are written too, so the shape of an answer does not depend on its
 // values.
@@ -107,7 +117,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			fd = fields.ByJSONName(name)
 		}
 		if fd == nil {
-			return unknownField(msg.Descriptor(), shorten(name))
+			return unknownField(msg.Descriptor(), clip(name))
 		}
 		if i < len(parts)-1 {
 			if fd.Message() == nil || fd.IsList() || fd.IsMap() {
@@ -120,7 +130,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			// A well-known type whose JSON is a string, as grpc-gateway reads it from a query:
 			// a time in RFC 3339 or a duration such as "1.5s".
 			if err := protojson.Unmarshal([]byte(strconv.Quote(values[len(values)-1])), msg.Mutable(fd).Message().Interface()); err != nil {
-				return fmt.Errorf("transcode: field %q: %w", path, err)
+				return fieldErr(path, err)
 			}
 			return nil
 		}
@@ -132,7 +142,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			for _, v := range values {
 				pv, err := parseScalar(fd, v)
 				if err != nil {
-					return fmt.Errorf("transcode: field %q: %w", path, err)
+					return fieldErr(path, err)
 				}
 				list.Append(pv)
 			}
@@ -143,7 +153,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 		}
 		pv, err := parseScalar(fd, values[len(values)-1])
 		if err != nil {
-			return fmt.Errorf("transcode: field %q: %w", path, err)
+			return fieldErr(path, err)
 		}
 		msg.Set(fd, pv)
 	}

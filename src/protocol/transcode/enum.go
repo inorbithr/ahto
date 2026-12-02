@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/internal/words"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -78,12 +79,12 @@ func enumError(fd protoreflect.FieldDescriptor, s string) error {
 	for i := range values.Len() {
 		names = append(names, string(values.Get(i).Name()))
 	}
-	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", shorten(s), fd.Enum().Name(), strings.Join(names, ", "))}
+	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", clip(s), fd.Enum().Name(), strings.Join(names, ", "))}
 }
 
-// fieldNames lists the fields of a message by the names its schema uses.
-func fieldNames(md protoreflect.MessageDescriptor) string {
-	fields := md.Fields()
+// fieldNames lists fields by the names their schema uses: the fields of a message, or
+// the members of a oneof.
+func fieldNames(fields protoreflect.FieldDescriptors) string {
 	names := make([]string, 0, fields.Len())
 	for i := range fields.Len() {
 		names = append(names, string(fields.Get(i).Name()))
@@ -97,16 +98,12 @@ func unknownField(md protoreflect.MessageDescriptor, name string) error {
 	if md.Fields().Len() == 0 {
 		return &requestError{fmt.Sprintf("unknown field %q: this takes no arguments", name)}
 	}
-	return &requestError{fmt.Sprintf("unknown field %q: the fields are %s", name, fieldNames(md))}
+	return &requestError{fmt.Sprintf("unknown field %q: the fields are %s", name, fieldNames(md.Fields()))}
 }
 
 // oneofConflict refuses two fields of one oneof, which exclude each other.
 func oneofConflict(od protoreflect.OneofDescriptor, set []string) error {
-	names := make([]string, 0, od.Fields().Len())
-	for i := range od.Fields().Len() {
-		names = append(names, string(od.Fields().Get(i).Name()))
-	}
-	return &requestError{fmt.Sprintf("fields %s exclude each other: set only one of %s", strings.Join(set, " and "), strings.Join(names, ", "))}
+	return &requestError{fmt.Sprintf("fields %s exclude each other: set only one of %s", strings.Join(set, " and "), fieldNames(od.Fields()))}
 }
 
 // unmarshal reads JSON into a message as protojson does, after fixFields rewrites what
@@ -149,15 +146,11 @@ func fixFields(md protoreflect.MessageDescriptor, v any, path string) (bool, err
 	if err := checkOneofs(md, obj, path); err != nil {
 		return false, err
 	}
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := sortedKeys(obj)
 	changed := false
 	for _, k := range keys {
 		fv := obj[k]
-		at := joinPath(path, shorten(k))
+		at := joinPath(path, clip(k))
 		fd := md.Fields().ByJSONName(k)
 		if fd == nil {
 			fd = md.Fields().ByName(protoreflect.Name(k))
@@ -220,14 +213,10 @@ func fixMap(fd protoreflect.FieldDescriptor, v any, path string) (bool, error) {
 		if !ok {
 			return false, nil
 		}
-		keys := make([]string, 0, len(obj))
-		for k := range obj {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := sortedKeys(obj)
 		changed := false
 		for _, k := range keys {
-			c, err := fixFields(fd.MapValue().Message(), obj[k], path+"["+strconv.Quote(shorten(k))+"]")
+			c, err := fixFields(fd.MapValue().Message(), obj[k], path+"["+strconv.Quote(clip(k))+"]")
 			if err != nil {
 				return false, err
 			}
@@ -246,16 +235,22 @@ func joinPath(path, name string) string {
 	return path + "." + name
 }
 
-// maxKey is the longest key an error echoes.
+// maxKey is the longest key or value an error echoes, in bytes.
 const maxKey = 64
 
-// shorten cuts a key a caller sent to maxKey characters with an ellipsis, so a long or
-// hostile key does not fill the answer.
-func shorten(s string) string {
-	if r := []rune(s); len(r) > maxKey {
-		return string(r[:maxKey]) + "\u2026"
+// clip cuts text a caller sent to maxKey bytes, so a long or hostile key or value does
+// not fill the answer.
+func clip(s string) string { return words.Clip(s, maxKey) }
+
+// sortedKeys lists the keys of a JSON object in order, so the first error does not
+// depend on map order.
+func sortedKeys(obj map[string]any) []string {
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
 	}
-	return s
+	sort.Strings(keys)
+	return keys
 }
 
 // checkOneofs refuses an object that sets two fields of one oneof. A null sets none.
@@ -303,7 +298,7 @@ func mapStrings(fd protoreflect.FieldDescriptor, v any, path string) (bool, erro
 			changed = true
 		case string:
 		default:
-			return false, &requestError{fmt.Sprintf("field %s: key %q: want a string, number or boolean, not %s", path, shorten(k), jsonKind(item))}
+			return false, &requestError{fmt.Sprintf("field %s: key %q: want a string, number or boolean, not %s", path, clip(k), jsonKind(item))}
 		}
 	}
 	return changed, nil

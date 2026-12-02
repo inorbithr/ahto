@@ -47,7 +47,7 @@ from the request and recurses into nested messages, list items and map values, a
 names the field by it: `task.titel`, `groups[0].hits[1].bogus`, `questions["a"].bogus`. Enum
 errors and oneof conflicts use the same path; keys are shown as the caller wrote them (camelCase
 too). Keys are read in sorted order, so the first bad key in sorted order is the one named, and
-a key echoed in an answer is cut to 64 characters with an ellipsis.
+a key echoed in an answer is cut to 64 bytes at a rune boundary with "...".
 
 Tests: `TestFieldPaths` (nested message, camelCase, repeated message, map value, oneof in a
 list, enum in a nested message and in a list item, each with its exact path) and
@@ -62,3 +62,13 @@ boolean`) had the decoder prefix because it was a plain error; it is a `requestE
 Any. `TestFieldPaths` gained a recursive type (`google.api.HttpRule.additionalBindings`), with
 the path through every level. A map of strings still reads as before: a number or boolean
 becomes its text, an object is refused naming the field and key.
+
+Third review (2026-12-02): the query path had no test for the enum cut, and its errors still
+got `transcode: field "states":` in front of a `requestError` while the unknown-field error had
+none. `fieldErr` in `bind.go` now keeps a `requestError` as it is, with the field name added
+and no prefix, and wraps any other error as before (`TestQueryErrors`; with the raw value
+echoed it fails at 5141 characters). `TestOpenShapes` now asserts that every open shape is
+accepted. Folded: `shorten` into `words.Clip` (the echoed text is cut at 64 bytes at a rune
+boundary and ends in "..."), the two name loops into `fieldNames`, the two key-sorting loops
+into `sortedKeys`. Other truncation helpers, not touched: `cut` in `src/protocol/calllog.go`,
+`shorten` in `src/bench/history`, `truncate` in the dependency watcher.
