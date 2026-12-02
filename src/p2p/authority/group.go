@@ -204,10 +204,12 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	// trust. A snapshot installed from the leader later is checked in full.
 	t := mark.trust()
 	g.log.TrustNext(t)
+	g.log.CheckpointNext(mark.checkpoint(t))
 	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark}, g.store, g.store, snaps, trans)
 	g.log.TrustNext(nil)
+	g.log.CheckpointNext(nil)
 	if err == nil {
-		mark.started(t, g.log.Trusted())
+		mark.started(t, g.log.Trusted(), g.log.Started())
 	}
 	return err
 }
