@@ -12,6 +12,7 @@ mise run ci             # check, then the build; the same thing the CI workflow 
 mise run proto          # regenerate sdk/go/ from proto/
 mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs the Buf Schema Registry)
 mise run bench          # benchmarks with allocation counts
+mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
 mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
@@ -57,6 +58,17 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
+
+### Release highlights
+
+The notes of a release start with the highlights you write by hand and go on with the notes
+GitHub generates from the merged pull requests. The highlights are the file
+`docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
+at. Write it before you push the tag: say in a few plain sentences what a user gains or must
+change, such as a new command or a breaking change. Start it at the text itself, without a
+title, because the release already has one. A tag with no file gets the generated notes only.
+Editing the file after the release is published changes nothing; edit the release on GitHub
+instead.
 
 <!-- private:start -->
 ```sh

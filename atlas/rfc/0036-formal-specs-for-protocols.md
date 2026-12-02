@@ -248,3 +248,10 @@ the property).
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
 - Specs of the v2 log, leases and co-signing (chunk 5 above).
 - PlusCal; the specs are plain TLA+.
+
+## Built: chunk 6 (2026-12-02)
+
+`.github/workflows/tla.yml` runs `scripts/spec-check.sh` as designed above: on pull requests
+and main, for `atlas/specs/**`, `src/p2p/**`, the script and the workflow, with 120 s per cfg
+(`SPEC_CHECK_TIMEOUT`) and the jar cached. It is not required. The decision and its proof are
+in ADR 0038.

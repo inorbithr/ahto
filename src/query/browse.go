@@ -13,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/filelist"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
+	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -85,6 +86,13 @@ type Repo struct {
 	lgMu   sync.Mutex
 	lg     Logins
 	lgRead bool
+
+	// Lookups that never change for a snapshot, each a DuckDB round trip of 1 to 3 ms that
+	// ran before every agent tool's query (atlas/rfc/0042): Head by kind, the tree of a
+	// commit, and whether tree_files has a root tree. Errors are not kept.
+	heads    *lrucache.Cache[git.OID]
+	trees    *lrucache.Cache[string]
+	hasFiles *lrucache.Cache[bool]
 }
 
 // chain is a first-parent chain held in the engine's fp_chain table: oids[0] is its head
@@ -96,13 +104,17 @@ type chain struct {
 	refs int
 }
 
+// lookEntries is how many commit trees and tree_files answers a Repo keeps.
+const lookEntries = 4096
+
 // Repo opens row for reading. It fails for a repository with no snapshot yet.
 func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 	snap := e.m.Repos[row.RepoID].LastSnapshot
 	if snap == "" {
 		return nil, notFound("%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
-	return &Repo{e: e, Row: row, Snapshot: snap}, nil
+	return &Repo{e: e, Row: row, Snapshot: snap,
+		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries)}, nil
 }
 
 // Ref returns the object id a ref of the last snapshot points at, peeled when peeled is
@@ -266,6 +278,17 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 // branch was not crawled, as after crawl --commit <id> --baseline none, Head is the one
 // tip the lake crawled for the repository, and it fails when there are none or several.
 func (r *Repo) Head(ctx context.Context, to string) (git.OID, error) {
+	if o, ok := r.heads.Get(to); ok {
+		return o, nil
+	}
+	o, err := r.head(ctx, to)
+	if err == nil {
+		r.heads.Add(to, o)
+	}
+	return o, err
+}
+
+func (r *Repo) head(ctx context.Context, to string) (git.OID, error) {
 	branch, err := r.DefaultBranch(ctx)
 	if err != nil {
 		return "", err
@@ -692,6 +715,9 @@ const commitOfRepo = "c.commit_oid = $2 AND EXISTS (SELECT 1 FROM repo_commits r
 
 // commitTree is the tree of a commit of the repository.
 func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
+	if t, ok := r.trees.Get(string(commit)); ok {
+		return t, nil
+	}
 	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits c WHERE "+commitOfRepo, r.Row.RepoID, string(commit))
 	if err != nil {
 		return "", err
@@ -699,7 +725,9 @@ func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
 	if len(res.Rows) == 0 {
 		return "", notFound("commit %s of %s %s", commit, r.Row.DisplayName, ErrNotInLake)
 	}
-	return res.Rows[0][0].(string), nil
+	t := res.Rows[0][0].(string)
+	r.trees.Add(string(commit), t)
+	return t, nil
 }
 
 // cleanPath is path without leading and trailing slashes; "." and ".." are refused.
@@ -820,6 +848,20 @@ type CoChange struct {
 	Commits int64
 }
 
+// CoChangeSQL is the SQL of the files that change together with others: each path of
+// changes (a table or query with commit_oid and path) that a commit of touched (one row
+// per commit_oid) changed, other than the paths of exclude (a list or a query of them),
+// with n, how many of those commits changed it, in no order. File, impact and
+// explain_symbol count co-changes with it over the first-parent history; CoChangesQuery
+// counts them the way git log --no-merges --full-diff does, which is a different
+// question (RFC 0042).
+func CoChangeSQL(changes, touched, exclude string) string {
+	return `SELECT y.path, count(DISTINCT y.commit_oid) AS n
+FROM ` + changes + ` y JOIN ` + touched + ` t ON t.commit_oid = y.commit_oid
+WHERE y.path IS NOT NULL AND y.path NOT IN (` + exclude + `)
+GROUP BY y.path`
+}
+
 // topN is how many owners and co-changed files File returns.
 const topN = 10
 
@@ -872,10 +914,7 @@ WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
 		return FileInfo{}, err
 	}
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
-SELECT y.path, count(DISTINCT y.commit_oid) AS n
-FROM `+changes+` y JOIN t ON t.commit_oid = y.commit_oid
-WHERE y.path IS NOT NULL AND y.path <> $3
-GROUP BY y.path ORDER BY n DESC, y.path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
+`+CoChangeSQL(changes, "t", "$3")+` ORDER BY n DESC, path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
 	if err != nil {
 		return FileInfo{}, err
 	}

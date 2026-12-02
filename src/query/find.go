@@ -71,11 +71,16 @@ func (r *Repo) filesOf(ctx context.Context, commit git.OID) (from string, args [
 // 2026-11-23). The level walk is slow on linux too, 28 s to list v6.1 (a scan of
 // tree_entries per level), where git ls-tree takes 1.2 s and 0.5 GB (2026-11-25).
 func (r *Repo) filesIn(ctx context.Context, tree string) (string, []any, error) {
-	res, err := r.e.SQL(ctx, `SELECT EXISTS (SELECT 1 FROM tree_files WHERE tree_oid = ?)`, tree)
-	if err != nil {
-		return "", nil, err
+	has, ok := r.hasFiles.Get(tree)
+	if !ok {
+		res, err := r.e.SQL(ctx, `SELECT EXISTS (SELECT 1 FROM tree_files WHERE tree_oid = ?)`, tree)
+		if err != nil {
+			return "", nil, err
+		}
+		has = res.Rows[0][0].(bool)
+		r.hasFiles.Add(tree, has)
 	}
-	if res.Rows[0][0].(bool) {
+	if has {
 		return "tree_files WHERE tree_oid = ?", []any{tree}, nil
 	}
 	id, ok, err := r.list(ctx, tree)
