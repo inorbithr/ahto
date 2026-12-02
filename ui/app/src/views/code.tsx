@@ -38,6 +38,13 @@ const CommitView = lazy(() => import("./code-history.tsx").then((m) => ({ defaul
  *  file keeps its view while only the selected lines change. */
 export function CodePage({ rest, query = "" }: { rest: string; query?: string }) {
   const route = parseCode(rest, query);
+  // Builds and frames name a repository by its id (the Debugger's links into the code); the address
+  // takes the name the lake shows, so the header, the branch and the links read as from the lake.
+  const repos = useSourceLoad(listRepositories, "repos");
+  const named = route && route.view !== "repos" ? repos.data?.find((r) => r.id === route.repo && r.name !== r.id)?.name : undefined;
+  useEffect(() => {
+    if (named && route && route.view !== "repos") location.replace(formatCode({ ...route, repo: named }));
+  }, [named]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!route)
     return (
       <Note>

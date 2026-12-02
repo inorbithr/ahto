@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -239,6 +240,45 @@ func TestRecordStepRedacts(t *testing.T) {
 	for _, r := range recs {
 		if s := r.String(); strings.Contains(s, "tok-secret") || strings.Contains(s, "pay-secret") {
 			t.Errorf("step %s holds a secret: %s", attr(r, "ahto.record.step"), s)
+		}
+	}
+}
+
+func TestSnapshotNamesWhereItRan(t *testing.T) {
+	a, s := newSites(t, 64)
+	a.apply([]Probe{
+		{ID: "s1", File: "shop/price.go", Line: 20, Kind: "snapshot", MaxHits: 1, ExpireTime: time.Now().Add(time.Minute)},
+		{ID: "l1", File: "shop/cart.go", Line: 16, Kind: "logpoint", Message: "sum {sum}", MaxHits: 1, ExpireTime: time.Now().Add(time.Minute)},
+	})
+	s.checkout(context.Background(), 1)
+	recs := drain(a)
+	if len(recs) != 2 {
+		t.Fatalf("%d hits, want 2", len(recs))
+	}
+	me := strconv.FormatInt(goid(), 10)
+	for _, c := range []struct{ fn, first, second string }{
+		{"price", ".price record_test.go:", ".checkout record_test.go:"},
+		{"checkout", ".checkout record_test.go:", "TestSnapshotNamesWhereItRan record_test.go:"},
+	} {
+		var r *logspb.LogRecord
+		for _, x := range recs {
+			if strings.HasSuffix(attr(x, "code.function.name"), "."+c.fn) {
+				r = x
+			}
+		}
+		if r == nil {
+			t.Fatalf("no hit in %s: %v", c.fn, recs)
+		}
+		if g := attr(r, "ahto.probe.goroutine"); g != me {
+			t.Errorf("%s: goroutine %q, want %s", c.fn, g, me)
+		}
+		frames := attr(r, "ahto.probe.frames")
+		i, j := strings.Index(frames, c.first), strings.Index(frames, c.second)
+		if i < 0 || j < i {
+			t.Errorf("%s: frames %q, want %q before %q", c.fn, frames, c.first, c.second)
+		}
+		if strings.Contains(frames, "/b/shop/") || strings.Contains(frames, "/Users/") || attr(r, "ahto.record.id") != "" {
+			t.Errorf("%s: frames hold a path or the hit is a step: %q", c.fn, frames)
 		}
 	}
 }

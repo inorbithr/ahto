@@ -74,8 +74,7 @@ func (a *Agent) begin(ctx context.Context, s *Site, p *armed, now time.Time, var
 		return
 	}
 	r.steps = 1
-	extra := []*commonpb.KeyValue{{Key: "ahto.probe.frames", Value: frameList(fr)}}
-	a.send(a.step(ctx, s, r, fr[0].fn, 0, now, vars, extra))
+	a.send(a.step(ctx, s, r, fr, 0, now, vars, true))
 }
 
 // follow takes a site's hit as the recording's next step when the followed goroutine
@@ -101,23 +100,39 @@ func (a *Agent) follow(ctx context.Context, s *Site, r *recording, vars []Var) b
 		return true
 	}
 	r.steps++
-	a.send(a.step(ctx, s, r, fr[0].fn, depth, now, vars, nil))
+	a.send(a.step(ctx, s, r, fr, depth, now, vars, false))
 	if r.steps >= RecordSteps {
 		a.rec.CompareAndSwap(r, nil)
 	}
 	return true
 }
 
-func (a *Agent) step(ctx context.Context, s *Site, r *recording, fn string, depth int, now time.Time, vars []Var, extra []*commonpb.KeyValue) *logspb.LogRecord {
+// step is one step of a recording; the first names its callers.
+func (a *Agent) step(ctx context.Context, s *Site, r *recording, fr []frame, depth int, now time.Time, vars []Var, first bool) *logspb.LogRecord {
 	rec := a.record(ctx, s, r.probe, now, vars)
 	rec.Attributes = append(rec.Attributes,
 		&commonpb.KeyValue{Key: "ahto.record.id", Value: str(r.id)},
 		&commonpb.KeyValue{Key: "ahto.record.step", Value: intValue(int64(r.steps))},
 		&commonpb.KeyValue{Key: "ahto.record.depth", Value: intValue(int64(depth))},
-		&commonpb.KeyValue{Key: "code.function.name", Value: str(fn)},
 	)
-	rec.Attributes = append(rec.Attributes, extra...)
+	rec.Attributes = append(rec.Attributes, at(fr, r.goid, first)...)
 	return rec
+}
+
+// at says where a hit ran: its function (code.function.name), its goroutine
+// (ahto.probe.goroutine) and, with frames, its stack (ahto.probe.frames), innermost first.
+func at(fr []frame, g int64, frames bool) []*commonpb.KeyValue {
+	var kv []*commonpb.KeyValue
+	if len(fr) > 0 {
+		kv = append(kv, &commonpb.KeyValue{Key: "code.function.name", Value: str(fr[0].fn)})
+	}
+	if g > 0 {
+		kv = append(kv, &commonpb.KeyValue{Key: "ahto.probe.goroutine", Value: intValue(g)})
+	}
+	if frames && len(fr) > 0 {
+		kv = append(kv, &commonpb.KeyValue{Key: "ahto.probe.frames", Value: frameList(fr)})
+	}
+	return kv
 }
 
 // within says whether the frames fr, innermost first, are inside the recorded call, and
@@ -166,7 +181,7 @@ func userStack() []frame {
 	return out
 }
 
-// frameList names the first step's callers as "function file:line", the file by its
+// frameList names a stack's frames as "function file:line", the file by its
 // base name only, so no path of the machine that built the service leaves it.
 func frameList(fr []frame) *commonpb.AnyValue {
 	vals := make([]*commonpb.AnyValue, 0, min(len(fr), recordFrames))

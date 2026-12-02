@@ -47,11 +47,11 @@ import {
 import { useNow } from "../pages.tsx";
 import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { commitOf, listRepositories, walkFiles } from "../source.ts";
+import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { RequestCode } from "./docs-api.tsx";
 import { DESIGN_NAME, FunctionDesigner } from "./function-designer.tsx";
-import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural, useRepos as useLakeRepos } from "./lake.tsx";
 import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The address of the list, or of one function. */
@@ -718,7 +718,7 @@ function valueFor(column: string, c: { path: string; oid: string; size: number; 
 
 /** The lake's repositories by name, for the repository picker. */
 function useRepos() {
-  const repos = useLoad(() => listRepositories(), "repositories");
+  const repos = useLakeRepos();
   const names = useMemo(() => (repos.data ?? []).map((r) => r.name).sort(), [repos.data]);
   const empty = repos.error ? "The lake did not answer" : repos.data ? "The lake holds no repository" : "Reading…";
   return { names, empty, loaded: !!repos.data };

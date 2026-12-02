@@ -4258,6 +4258,64 @@ the missing redaction test on steps; all three are fixed above and the tests wer
 
 With this chunk, the four canvas parts that were missing on 2026-12-01 are built.
 
+### Chunk 92: callers on every hit, and the recording laid out like the canvas (2026-12-02)
+
+**Asked:** the Debugger's recording page should match the debugger canvas: the steps as a strip above
+the code, the code with each value beside the line that set it, a side card with the calls and the frames,
+and the probe's own page should open its line at the default branch and ask for a record probe on it.
+Snapshot and logpoint hits should name their callers like the first step of a recording does.
+
+**Found:**
+- Snapshot and logpoint hits sent no `ahto.probe.frames`, no goroutine and no function name; only the
+  first step of a recording did (Chunk 91 left this as the next step).
+- A recording made before the attribute's rename carries `ahto.record.frames`; its page now reads "The
+  agent sent no callers for this call." That name was never released, so it is not read.
+- The Debugger links a repository by its id; when the lake knows it by another name, the Code page showed
+  nothing. `functions.tsx` loaded the repository list on its own with `listRepositories`, a second copy of
+  `useRepos` in `lake.tsx`.
+- The Steps toolbar read "Stepover" on narrow widths: the flex gap swallowed the space between the words.
+- The Excerpt box looked as if it stayed at line 1 on a phone. Measured again in a fresh headless Chrome
+  (nothing left on the debug port), the old fit already scrolled the hit line into view (`scrollTop` 570,
+  570, 570 and 476 on four loads). The earlier reading came from a Chrome left running on the debug port:
+  a hash-only navigate does not reload the page, so it measured the old bundle.
+
+**Decided:**
+- Every hit says where it ran with one helper, `at()`: `code.function.name`, `ahto.probe.goroutine`, and
+  `ahto.probe.frames` (at most 16, file base names only) on snapshots, logpoints and a recording's first step.
+- Values sit beside the line that last set them in the hit's function, or on the `func` line for parameters
+  (`placeValues`); a value set nowhere in the excerpt stays in the table only.
+- The Excerpt box scrolls only when the hit line is out of view, to a third of the box's height, and fits
+  again when its size settles (a `ResizeObserver`, the same as the step strip). Kept as a guard and to match
+  the step strip, not as a fix: the bug did not reproduce on a fresh load.
+- A route that names a repository by id is replaced by its name (`location.replace`), so links keep working.
+- `functions.tsx` uses `useRepos` from `lake.tsx`; the duplicate list call is gone.
+
+**Built:**
+- `sdk/go/probe/record.go`: `at()`; `step` uses it. `probe.go`: snapshot and logpoint hits append it with
+  the frames. `record_test.go`: `TestSnapshotNamesWhereItRan` (goroutine, frames in order, no build path,
+  no `ahto.record.id` on a hit).
+- `ui/app/src/debug.ts`: `hitFrames`, `hitGoroutine`, `placeValues`; `recordings` reads the frames with
+  `hitFrames`.
+- `ui/app/src/views/debugger.tsx`: `StepStrip` (replaces the recordings list), `RecordSide` (the calls,
+  call 1 the oldest, and the frames at step 1), `CallStack` links frames in the probe's own file, the
+  "Open at the default branch" tip, `RecordButton` (asks for a record probe on the line; it still needs
+  approval), "same values" on repeated snapshots, the Excerpt fit, short toolbar labels on a phone, the
+  side card after the step on a phone, the Steps section sticky only on wide screens.
+- `code.tsx` (id to name), `code-file.tsx` (`blameOn`, used by the Debugger's Blame), `functions.tsx`
+  (`useRepos`). `ui/app/test/debug.test.ts`: two tests (frames and goroutine read from a hit; where values sit).
+
+**Proven** (2026-12-02). The scratch gateway on 8295 with OTLP on 8296 and the `shopsvc` service from
+Chunk 91, rebuilt with this SDK; a production build served by `vite preview` on 8298; headless Chrome with
+nothing else on its debug port. Record probe `01M8VH23HRS4YEXP5B7VJR57PN`, recording `84ea98fce99057e7`.
+
+| Check | Result |
+|---|---|
+| `go test ./sdk/go/probe/... ./src/debug/...`, `-race` on the SDK, `golangci-lint run ./sdk/go/probe/...` | pass; 0 issues (on `origin/main` 7567d73 plus these files) |
+| `tsc --noEmit`, `npm test` | clean; 476 pass, 0 fail, 1 skipped |
+| Step 9 of the recording (light, dark, phone) | `main.tax` at `cart.go:51`, line 51 in view, values beside their lines, the calls and frames in the side card; no local paths, no sideways scroll, no console errors |
+| Excerpt fit on a fresh load, old and new code | the hit line in view on all loads (`scrollTop` 570, 570, 570, 476 with the old fit) |
+| Build output | no repository name, `pages.dev` host or email in `dist` |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

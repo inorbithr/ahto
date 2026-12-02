@@ -81,6 +81,9 @@ import {
   type LogRecord,
   RECORD_LIMITS,
   frameOf,
+  hitFrames,
+  hitGoroutine,
+  placeValues,
   probeKind,
   recordStep,
   recordings,
@@ -934,6 +937,67 @@ test("recordings group the steps, newest first, each step once, with the callers
   const bad = recordings([stepLog("b", 1, 0, "f", "f.go", 1, "2026-12-02T10:00:00Z", [], [["ahto.probe.frames", "{not json"]])]);
   assert.deepEqual(bad[0].frames, []);
   assert.deepEqual(frameOf("pkg.(*T).Run file.go:3"), { fn: "pkg.(*T).Run", place: "file.go:3" });
+});
+
+test("a snapshot hit names its callers and its goroutine; bad or missing ones read as none", () => {
+  const log = (attrs: [string, string][]) => ({ attributes: attrs.map(([key, value]) => ({ key, value })) });
+  const hit = log([["ahto.probe.frames", JSON.stringify(["main.price cart.go:43", "main.checkout cart.go:28"])], ["ahto.probe.goroutine", "18"]]);
+  assert.deepEqual(hitFrames(hit), [
+    { fn: "main.price", place: "cart.go:43" },
+    { fn: "main.checkout", place: "cart.go:28" },
+  ]);
+  assert.equal(hitGoroutine(hit), 18);
+  assert.deepEqual(hitFrames(log([["ahto.probe.frames", "[1, \"main.f f.go:1\"]"]])), [{ fn: "main.f", place: "f.go:1" }]);
+  assert.deepEqual(hitFrames(log([["ahto.probe.frames", "nope"]])), []);
+  assert.deepEqual(hitFrames(log([])), []);
+  assert.equal(hitGoroutine(log([])), 0);
+  assert.equal(hitGoroutine(log([["ahto.probe.goroutine", "-3"]])), 0);
+});
+
+test("a hit's values sit on the line that last set them in its function, or on the hit line", () => {
+  // cart.go of the scratch shop service, lines 24 to 52.
+  const lines = [
+    "func checkout(ctx context.Context, c Customer, items []Item) int {",
+    "\there().Hit(ctx, probe.Int(\"items\", len(items)), probe.Any(\"customer\", c))",
+    "\tsum := 0",
+    "\tfor i, it := range items {",
+    "\t\tcents := price(ctx, it)",
+    "\t\tsum += cents",
+    "\t\there().Hit(ctx, probe.Int(\"i\", i), probe.Int(\"sum\", sum))",
+    "\t}",
+    "\ttotal := sum + tax(ctx, sum)",
+    "\there().Hit(ctx, probe.Int(\"sum\", sum), probe.Int(\"total\", total))",
+    "\treturn total",
+    "}",
+    "",
+    "// price is the item's line total, 10% off from three of a kind.",
+    "func price(ctx context.Context, it Item) int {",
+    "\tcents := it.Qty * it.Cents",
+    "\there().Hit(ctx, probe.String(\"sku\", it.SKU), probe.Int(\"qty\", it.Qty), probe.Int(\"cents\", cents))",
+    "\tif it.Qty >= 3 {",
+    "\t\tcents = cents * 9 / 10 // 10% off",
+    "\t\there().Hit(ctx, probe.String(\"sku\", it.SKU), probe.Int(\"cents\", cents))",
+    "\t}",
+    "\treturn cents",
+    "}",
+    "",
+    "// tax is 25% of the sum.",
+    "func tax(ctx context.Context, sum int) int {",
+    "\tt := sum * 25 / 100",
+    "\there().Hit(ctx, probe.Int(\"sum\", sum), probe.Int(\"tax\", t))",
+    "\treturn t",
+    "}",
+  ];
+  const at = (hit: number, vars: [string, string][]) => Object.fromEntries([...placeValues(lines, 24, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+  // cents was last set on 42; sku is a field, never assigned, so it stays on the hit line.
+  assert.deepEqual(at(43, [["sku", "\"A-1\""], ["cents", "3240"]]), { sku: 43, cents: 42 });
+  // The loop sets i; += sets sum. The search does not go above the function's own line.
+  assert.deepEqual(at(30, [["i", "2"], ["sum", "7400"]]), { i: 27, sum: 29 });
+  // A parameter sits on the func line; == is not an assignment.
+  assert.deepEqual(at(51, [["sum", "9000"], ["tax", "2250"]]), { sum: 49, tax: 51 });
+  // Values of the same line keep their order.
+  assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(39), [["cents", "3600"]]);
+  assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(40), [["qty", "3"]]);
 });
 
 test("the stepping controls move over, into and out of calls in a recording", () => {

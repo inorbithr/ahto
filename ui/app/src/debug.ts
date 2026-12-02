@@ -402,6 +402,25 @@ export function frameOf(s: string): { fn: string; place: string } {
   return i < 0 ? { fn: s, place: "" } : { fn: s.slice(0, i), place: s.slice(i + 1) };
 }
 
+/** The stack a hit ran on, innermost first, as "function file:line" split by `frameOf`: what the Go probe SDK
+ *  sends in ahto.probe.frames on a snapshot's or logpoint's hit and on a recording's first step (at most 16, file
+ *  base names only). The gateway keeps the list as JSON text; anything else is no frames. */
+export function hitFrames(log: Pick<LogRecord, "attributes">): { fn: string; place: string }[] {
+  const raw = logAttr(log, "ahto.probe.frames");
+  try {
+    const x: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(x) ? x.filter((f): f is string => typeof f === "string").map(frameOf) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The goroutine a hit ran on (ahto.probe.goroutine), or 0 when the SDK did not say. */
+export function hitGoroutine(log: Pick<LogRecord, "attributes">): number {
+  const g = Number.parseInt(logAttr(log, "ahto.probe.goroutine"), 10);
+  return g > 0 ? g : 0;
+}
+
 /** A probe's hits as recordings, newest first, each with its steps in step order. A step sent twice (a retried
  *  export) is kept once. */
 export function recordings(logs: LogRecord[]): Recording[] {
@@ -416,15 +435,7 @@ export function recordings(logs: LogRecord[]): Recording[] {
   const out: Recording[] = [];
   for (const [id, m] of by) {
     const steps = [...m.values()].sort((a, b) => a.step - b.step);
-    const raw = logAttr(steps[0].log, "ahto.probe.frames");
-    let frames: { fn: string; place: string }[] = [];
-    try {
-      const x: unknown = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(x)) frames = x.filter((f): f is string => typeof f === "string").map(frameOf);
-    } catch {
-      frames = [];
-    }
-    out.push({ id, steps, frames });
+    out.push({ id, steps, frames: hitFrames(steps[0].log) });
   }
   const start = (r: Recording) => usOf(r.steps[0].log.time) || 0;
   return out.sort((a, b) => start(b) - start(a));
@@ -1421,6 +1432,35 @@ export function agentFailure(error: string): { title: string; text: string; deta
   if (/is not in the log|keeps no agent sessions/i.test(error))
     return { title: "This session is no longer in the log", text: "The log is kept in memory: a restart, or newer sessions past the limit, drop it.", detail };
   return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+}
+
+/** Where a hit's values go in the file around it, as the canvas shows them: each kept value beside the last line
+ *  at or before the hit, in the function the hit ran in, that sets it (`name :=`, `name =`, `name +=`, `a, name :=`,
+ *  `var name`, a `for ... range` name), or beside the function's first line when it is a parameter there. A value
+ *  set nowhere the page can see, or set on the hit line, stays on the hit line. Only the text is read: a line
+ *  that sets a name through a pointer or in a call is not seen, so the values are the ones kept at the hit, placed
+ *  where the code last names them. `lines[0]` is line `first`. Lines are numbered from 1. */
+export function placeValues(lines: string[], first: number, hit: number, vars: [string, string][]): Map<number, [string, string][]> {
+  const text = (n: number) => (lines[n - first] ?? "").replace(/\/\/.*$/, "");
+  let top = Math.max(first, hit - 200);
+  for (let n = hit; n >= top; n--) {
+    if (/^func\b/.test(text(n))) {
+      top = n;
+      break;
+    }
+  }
+  const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out = new Map<number, [string, string][]>();
+  const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
+  for (const kv of vars) {
+    const k = esc(kv[0]);
+    const sets = new RegExp(`(?:^|[\\s,(])${k}(?:\\s*,\\s*[\\w.]+)*\\s*(?::=|[-+*/%&|^]?=(?!=))|\\bvar\\s+${k}\\b`);
+    let at = 0;
+    for (let n = hit; n > top && !at; n--) if (sets.test(text(n))) at = n;
+    if (!at && new RegExp(`\\b${k}\\b`).test(text(top).slice(text(top).indexOf("("))) && /^func\b/.test(text(top))) at = top;
+    put(at || hit, kv);
+  }
+  return out;
 }
 
 /** The lines to show around a crashing line: `around` before and after, from line 1. */
