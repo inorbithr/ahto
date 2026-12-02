@@ -4178,3 +4178,75 @@ Checks:
   MCP answers `[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`,
   and REST and gRPC answer the same digits as strings in `uints`. `TestMCPRowsNumbers` covers
   the MCP cell at 2^53, 2^53+1, 2^63 and 2^64-1.
+
+### Note (2026-12-02): max_bytes reaches a list one object down, and the lists beside it
+
+- **Bug (issue 301).** `task_export` answered about 46 KB at any `max_bytes` and set no
+  `_truncated`: its ops sit under `export.ops`, and `fit` (`src/protocol/mcpsize.go`) looked
+  only at top-level lists. `function_list` kept its `functions` cut, but its `facets` list
+  (about 4.7 KB) stayed whole, so `max_bytes:1024` still answered 5.8 KB. `task_export` lists
+  no parameters of its own because `ExportRequest` has no fields; `max_bytes` and `skip` are in
+  its full schema like every tool's and are left out of the brief list by design.
+- **Decision.** Teach the one cap (`fit`) a list one object down, rather than add a pager to
+  the task store: `skip` and `next_skip` then work the same on every tool, and no proto
+  changes. The other top-level lists are cut from the end only when together they exceed half
+  the cap, and `_truncated.also` says which. The rpc-level `page_size` and `page_token` of
+  other task tools were not reused, since the export is one op log for Import to read back.
+- **Built.** `fit` finds the largest list or string at the top or inside a top-level object,
+  `_truncated.field` is `export.ops` there, and `trimOthers` shrinks the beside-lists.
+  `TestMCPTaskExportFit` and `TestMCPFunctionListFit` (`src/protocol/mcpsize_test.go`) failed
+  before and walk every op and function by `next_skip` after.
+- **Live proof, first round (2026-12-02; superseded by the Revision of the same date below, whose numbers and rules hold).** 64 tasks, own gateway on a free loopback port, fresh data dir.
+  `task_export` before: 38215 bytes at `{}`, 1024 and 2000, no `_truncated`. After: 837 bytes
+  at 1024 (1 of 64 ops, `next_skip` 1) and 1429 bytes at 2000 (2 of 64). `function_list`
+  before: 5795 bytes at both caps. After: 2165 bytes at 1024 and 2635 at 2000, with
+  `_truncated.also` naming `facets` (94 total, 10 and 21 returned). The cap is a target for
+  the cut list; the fixed overhead of the other fields and the note can exceed a very small
+  cap, as before.
+
+#### Revision (2026-12-02): review of #301
+
+- **Side lists are sent on the first page only.** A list beside the cut one (`also`, for
+  example the facets of `function_list`) has no `skip`, so repeating its trimmed prefix on
+  every page lost data silently and wasted bytes. `fit` now sends a side list that had to be
+  cut on the first page only (later pages carry it empty), and `_truncated.hint` says so and
+  says how to read the rest: call again with narrower filters. A side list that fits whole is
+  kept on every page, since rows need it (the `columns` of `function_call` rows).
+- **Lists beside the cut list one object down.** `trimOthers` now also takes the lists inside
+  the same inner object as the cut list (named like `export.tags` in `also`), not only
+  top-level members.
+- **One item larger than the cap is still returned whole.** A cut never splits an item, so
+  `next_skip` still advances by one and the walk ends. Pinned by `TestMCPFitItemOverCap`;
+  stated in `docs/gateway.md`.
+- **Affected tools.** Survey of every tool answer shape for a nested list larger than the top
+  level ones: `task_export` (`export.ops`) is the only one whose largest field is nested.
+  `function_list` was affected through its side list `facets`. `function_call` and
+  `function_test` rows are reshaped into top-level `columns` and `rows` by `mcpJSON`, so they
+  were never affected. The behaviour changes only for an answer over the cap; the name of the
+  issue is #301 in the PR and here.
+- **Proof.** On the code of origin/main the new tests fail (`TestMCPTaskExportFit`,
+  `TestMCPFitItemOverCap`, `TestMCPFitInnerSideList`, `TestMCPFunctionListFit`) and pass with
+  the change. Live run on an own loopback port and data dir (64 tasks, 30 functions):
+  `task_export` full 48626 bytes (43 of 64 ops, `next_skip` 43, at the default cap), 1369
+  bytes at 1024 and at 2000 (1 op, one op is larger than 1 KB); `function_list` 2319 bytes at
+  1024 and 2789 at 2000 with `also` naming `facets` (94 total, 10 and 21 returned) and the
+  hint. Paging `task_export` to the end returned all 64 ops once, in the order of the full
+  export, at cap 2000 (64 pages) and 4000 (22 pages), no page over the cap; `function_list`
+  paged to 30 unique names with no facets after the first page.
+- **Follow-up.** The three paging mechanisms (gateway `skip`, rpc `page_token`, `pageLines`)
+  stay separate layers for now; unifying them is its own issue.
+
+#### Second review (2026-12-02): hint, columns, proof on main
+
+- **The hint was not honest.** After the first page the rest of a cut side list cannot be
+  fetched, and narrower filters on `function_list` compute the facets again: a different,
+  smaller set, not the remainder. `alsoHint` and `docs/gateway.md` now say the rest is not
+  pageable and that narrower filters give a different set, and that `_truncated.also` is the
+  only sign a side list was cut (a client that ignores `_truncated` sees `[]`).
+- **`columns` is never cut.** In a `columns` and `rows` answer a wide `columns` list could pass
+  half the cap and be cut, leaving rows without columns. `trimOthers` now exempts the top-level
+  `columns`; `TestMCPFitWideColumns` (60 columns, 50 rows, cap 2048) fails without the
+  exemption (40 columns on page one) and passes with it.
+- **Behavioural proof on main.** On the code of origin/main, `TestMCPTaskExportFit` (which uses
+  only fields that exist there) compiles and fails: "skip 0: 30131 bytes over the cap of
+  2048". With the change it passes.
