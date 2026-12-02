@@ -52,5 +52,15 @@ for every author, and author counts that count two emails the `.mailmap` joins o
 `src/query/history.go`, `src/query/workbench.go`, `src/source/workbench.go`, the proto and
 its generated code, `docs/gateway.md`, `atlas/rfc/0005-code-browser-api.md`. Tests:
 `TestListAuthorsMailmapAndFallbacks`, `TestMailmapCountsOneAuthor`,
-`TestMappedValuesNullAndEmptyEmail`; benchmark `BenchmarkMailmapKey` in
+`TestMappedValuesNullAndEmptyEmail`, `TestMappedKeysOnlyOwnRepository` (in
+`src/query/authorkey_test.go`); benchmark `BenchmarkMailmapKey` in
 `src/query/authorkey_bench_test.go`.
+
+## Decision: the people read is limited to this repository's commits
+
+The read of (name, email) pairs behind the mailmap relation filters on `repo_commits`.
+The lake holds the commits of every repository, so without the filter a name that only
+another repository uses would get a row in this repository's relation, and a repository
+with no mapped author would still pay for a relation. With the filter, a repository whose
+commits use no address the map changes keeps the plain key.
+`TestMappedKeysOnlyOwnRepository` proves it.

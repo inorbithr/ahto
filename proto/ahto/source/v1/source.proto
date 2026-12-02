@@ -1116,8 +1116,8 @@ message StreamTimeLapseResponse {
   // The newest commit of the bucket that changed the path: the tree to show at the
   // frame's end.
   string commit = 2;
-  // How many commits changed the path in the bucket, and how many distinct authors (by
-  // email) made them.
+  // How many commits changed the path in the bucket, and how many distinct authors
+  // made them.
   int64 commits = 3;
   // How many distinct authors made them.
   int64 authors = 4;
@@ -1411,7 +1411,7 @@ message ActivityBucket {
   // The first moment of the bucket, in UTC.
   google.protobuf.Timestamp start = 1;
   // How many commits changed the path in the bucket, and how many distinct authors
-  // (by email) made them.
+  // made them.
   int64 commits = 2;
   // How many distinct authors made them.
   int64 authors = 3;

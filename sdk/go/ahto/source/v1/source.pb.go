@@ -4425,8 +4425,8 @@ type StreamTimeLapseResponse struct {
 	// The newest commit of the bucket that changed the path: the tree to show at the
 	// frame's end.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// How many commits changed the path in the bucket, and how many distinct authors (by
-	// email) made them.
+	// How many commits changed the path in the bucket, and how many distinct authors
+	// made them.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,4,opt,name=authors,proto3" json:"authors,omitempty"`
@@ -6159,7 +6159,7 @@ type ActivityBucket struct {
 	// The first moment of the bucket, in UTC.
 	Start *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=start,proto3" json:"start,omitempty"`
 	// How many commits changed the path in the bucket, and how many distinct authors
-	// (by email) made them.
+	// made them.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,3,opt,name=authors,proto3" json:"authors,omitempty"`

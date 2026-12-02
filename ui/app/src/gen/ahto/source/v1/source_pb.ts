@@ -2629,8 +2629,8 @@ export type StreamTimeLapseResponse = Message<"ahto.source.v1.StreamTimeLapseRes
   commit: string;
 
   /**
-   * How many commits changed the path in the bucket, and how many distinct authors (by
-   * email) made them.
+   * How many commits changed the path in the bucket, and how many distinct authors
+   * made them.
    *
    * @generated from field: int64 commits = 3;
    */
@@ -3636,7 +3636,7 @@ export type ActivityBucket = Message<"ahto.source.v1.ActivityBucket"> & {
 
   /**
    * How many commits changed the path in the bucket, and how many distinct authors
-   * (by email) made them.
+   * made them.
    *
    * @generated from field: int64 commits = 2;
    */
