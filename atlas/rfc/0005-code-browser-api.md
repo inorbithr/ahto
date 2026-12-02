@@ -403,7 +403,8 @@ default build.
   46.4 against 54.1 ms, resolve 33 against 40.9 ms, on a lake without the read models).
 - **`GetActivity` takes a full commit id** and counts the first-parent chain from it, so
   its answer is immutable and cached like the others. Buckets are hour, day, week (from
-  Monday), month (the default) or year, in UTC; authors are distinct author emails. The
+  Monday), month (the default) or year, in UTC; authors are distinct people: the author
+  email, else the name, after the repository's `.mailmap` (2026-12-02, study 0047). The
   hour bucket and the since/until window were added on 2026-11-24 (section below).
 - **`FindFiles` matches a substring of the path, ignoring case**, and returns the total
   with the page (limit 50 by default, 1,000 at most). It reads `tree_files` directly when

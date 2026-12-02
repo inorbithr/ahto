@@ -247,7 +247,7 @@ the property).
 - Running `spec:check` in `mise run ci`, `check` or `test`, or as a required check. The
   workflow in chunk 6 runs it on its own and is not required.
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
-- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4, still open under #286).
+- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4; dispatch is built, see the last section; data out is still open under #286).
 - PlusCal; the specs are plain TLA+.
 
 ## Built: chunk 6 (2026-12-02)
@@ -288,10 +288,10 @@ no entry signed by anyone else.
    nodes can join with it until it expires; nothing records a use. It grants nothing until
    the admin admits the peer id, so the cost is a stray settings entry, not access.
 2. `PskNetworkJoinable` (`InviteJoin.psk.cfg`): a psk network refuses invites (issue #282).
-3. `HalfJoinRecoverable` (`InviteJoin.halfjoin.cfg`): a join that stopped after the settings
+3. `HalfJoinRecoverable` (closed 2026-12-02, issue #362; now in `InviteJoin.cfg`): a join that stopped after the settings
    write cannot be run again, because `p2pJoin` refuses a network the settings file names;
    the settings must be edited by hand.
-4. `FingerprintPinned` (`InviteJoin.genesis.cfg`, with a second genesis of the same CA key):
+4. `FingerprintPinned` (closed 2026-12-02, issue #363; now in `InviteJoin.cfg`, with a second genesis of the same CA key):
    the fingerprint is checked once, in `openInvite`, and not saved. A node with no log file
    takes any genesis the config's CA key signs. The attacker needs that key, so this is
    defence in depth, not a way in.
@@ -313,3 +313,71 @@ no Go change was needed.
 **Left.** Data out, dispatch and the v2 log (#286). Closing the windows above needs a
 protocol change each: a use record for invites, psk invites (#282), a join that can resume,
 a saved fingerprint.
+
+## Built: a join that resumes and a pinned genesis (2026-12-02, issues #362, #363)
+
+**Asked.** Close two windows the invite and join spec found: `p2pJoin` refused a network
+already in the settings, so a join that crashed after the settings write was stuck (#362);
+and the invite's fingerprint was checked once in `openInvite` and never saved, so a node with
+no log file took any genesis the CA key signed (#363). Both cfgs move into the main one.
+
+**Found** (main at e7ebec3a, 2026-12-02). `cli/p2p_invite.go` `p2pJoin` returned "in network
+already" when `cfg.P2P.Networks` held the id, before the log and key writes.
+`src/p2p/members.go` `Log.check` compared the genesis key to the config's CA only, and
+`LoadLog` (called by `node.New`, `openLog` and `p2p ca init`) had no fingerprint to check.
+`Log.Fingerprint` already is the genesis hash, so no second derivation was needed. No
+duplicate of the settings save or the log load was found; the join already reuses
+`saveNetwork` and `openLog` shares `LoadLog` with the node.
+
+**Decided.**
+- The fingerprint is saved as `p2p.networks[].fingerprint` by the same `saveNetwork` call
+  that saves the CA. `Log.Pin` sets it on the log and `Log.check` refuses a genesis whose
+  hash differs; `LoadLog` takes it as an argument so the three loads (node, admin tools,
+  `ca init`, which passes the settings' value) all check it. Empty means no pin, so networks
+  written by hand or joined before this change keep working.
+- A network in the settings with no log file, or no key, is a half join. `join` then checks
+  that the invite's CA, and the settings' fingerprint when it has one, match, skips the
+  settings write, writes a missing or empty log (never one with entries) and makes the key.
+  A network with both is refused as before. The psk file is written again only when it is
+  missing.
+- A half join from before this change has no saved fingerprint, and finishing it does not
+  add one; the node checks the CA key only, as it did.
+
+**Built.** `Network.Fingerprint`, `Log.Pin`, `LoadLog(..., fingerprint)`, `checkHalfJoin` and
+the resume path in `p2pJoin`; the spec: `RerunAllowed` accepts a node with the settings and
+no log file, `Acceptable` requires the genesis the fingerprint names; `InviteJoin.halfjoin.cfg`
+and `InviteJoin.genesis.cfg` are gone and both properties are in `InviteJoin.cfg`.
+
+**Tests.** `TestLogPinsTheGenesis` (src/p2p), `TestP2PJoinFinishesAHalfJoin` and
+`TestP2PJoinHalfJoinRefusesAnotherNetworkCA` (cli); `mise run spec:check InviteJoin`: the main
+cfg passes with both properties (87,859 states, 22,885 distinct), the two remaining windows
+(`twice`, `psk`) are violated as expected.
+
+## Built: dispatch, chunk 4 (2026-12-02, issue #286)
+
+**Asked.** Issue #286: model the remaining protocols. This pull request takes dispatch.
+Data out and the v2 log stay open.
+
+**Found** (main at dfc7697c). Data out has no code yet: `Shares` has one caller,
+`agent.Server.Dispatch` (`src/p2p/shares.go` says the repository paths of RFC 0008 chunk 5
+will ask it too), so there is nothing to model data out against. Dispatch has the share check,
+`hold`, the heartbeat `Recheck` and the patch, all in `src/agent/dispatch.go` and `sandboxed.go`.
+
+**Decided.** One spec, `Dispatch`, for the state-dependent checks only: admission, the share
+list (swapped whole by a reload) and the live runs. Refusals that depend on the request alone
+(egress hosts, provider, lease, URL form) stay Go tests. Time is not modelled; a fair
+heartbeat stands for it.
+
+**Built.** `atlas/specs/Dispatch.tla`, `Dispatch.cfg` and `Dispatch.cap.cfg` (kept, 20,287
+and 10,425 states, a second each), and three windows: `unshare`, `revoke`, `rerun`. Meaning of
+each property and the mutations that break them: `docs/specs.md`. The runner globs the cfgs,
+so `scripts/spec-check.sh` needed no change.
+
+**Gaps found against the code** (not papered over; each cfg expects its violation):
+1. `FetchOnlyShared`: the share list is asked once, before the fetch (#390).
+2. `NoResultAfterRevoke`: `Recheck` runs on the heartbeat only; a patch before the next
+   beat reaches a revoked caller (#391).
+3. `PatchOncePerRequest`: the caller run id dedupes only while live. By design, no issue.
+
+**Left.** Data out (after RFC 0008 chunk 5 has code) and the v2 log with `adminAt` and
+recovery (#286).

@@ -244,7 +244,7 @@ func benchLoadV1(b *testing.B, n int) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := LoadLog(p, "acme", nil); err != nil {
+		if _, err := LoadLog(p, "acme", nil, ""); err != nil {
 			b.Fatal(err)
 		}
 	}

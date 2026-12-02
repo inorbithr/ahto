@@ -121,9 +121,9 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/files/summary"};
   }
 
-  // Lists every author of the commits that change a file or a directory along the
-  // first-parent history of a commit, the most commits first, with the author times of
-  // their first and last such commit.
+  // Lists every author of the commits that change a file or a directory in the full
+  // history reachable from a commit (not only its first-parent chain), merges left out,
+  // the most commits first, with the author times of their first and last such commit.
   rpc ListAuthors(ListAuthorsRequest) returns (ListAuthorsResponse) {
     option (google.api.http) = {get: "/v1/source/authors"};
   }
@@ -901,14 +901,15 @@ message Owner {
   google.protobuf.Timestamp last_time = 5;
   // The author's account on the forge, when known.
   Profile profile = 6;
-  // Where name came from when it is not the name the commits carry. A client shows a
-  // name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+  // Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
+  // UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+  // to stay small; an absent value there means COMMIT.
   NameSource name_source = 7;
 }
 
 // NameSource is where an Owner's name came from. Name is never empty.
 enum NameSource {
-  // The name the commits carry.
+  // Not set.
   NAME_SOURCE_UNSPECIFIED = 0;
   // The proper name the repository's .mailmap at HEAD gives the commit's name or email.
   NAME_SOURCE_MAILMAP = 1;
@@ -921,6 +922,8 @@ enum NameSource {
   NAME_SOURCE_COMMITTER = 4;
   // The commits carry no author or committer name: "unknown author".
   NAME_SOURCE_UNKNOWN = 5;
+  // The name the commits carry, as committed.
+  NAME_SOURCE_COMMIT = 6;
 }
 
 // CoChange is a file changed in the same commits as another.
@@ -1114,8 +1117,8 @@ message StreamTimeLapseResponse {
   // The newest commit of the bucket that changed the path: the tree to show at the
   // frame's end.
   string commit = 2;
-  // How many commits changed the path in the bucket, and how many distinct authors (by
-  // email) made them.
+  // How many commits changed the path in the bucket, and how many distinct authors
+  // made them.
   int64 commits = 3;
   // How many distinct authors made them.
   int64 authors = 4;
@@ -1409,7 +1412,7 @@ message ActivityBucket {
   // The first moment of the bucket, in UTC.
   google.protobuf.Timestamp start = 1;
   // How many commits changed the path in the bucket, and how many distinct authors
-  // (by email) made them.
+  // made them.
   int64 commits = 2;
   // How many distinct authors made them.
   int64 authors = 3;

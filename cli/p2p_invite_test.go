@@ -113,6 +113,82 @@ func TestP2PJoin(t *testing.T) {
 	}
 }
 
+// A join saves the invite's fingerprint with the network (issue #363), and a join that
+// stopped after the settings write is finished by running it again (issue #362): the log
+// and key come back, the settings keep one acme, and a finished join is still refused.
+func TestP2PJoinFinishesAHalfJoin(t *testing.T) {
+	f := newInviteFixture(t)
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	listen := []string{"--p2p-listen", "/ip4/127.0.0.1/tcp/0"}
+
+	out, err := ahtoAt(t, cfgPath, append([]string{"join", f.invite, "--fingerprint", f.fingerprint}, listen...)...)
+	id := regexp.MustCompile(`(?m)^peer id: (\S+)$`).FindStringSubmatch(out)
+	if err != nil || id == nil {
+		t.Fatalf("join: %q %v", out, err)
+	}
+	b, err := os.ReadFile(saved)
+	if err != nil || !strings.Contains(string(b), "fingerprint: "+f.fingerprint) {
+		t.Fatalf("the join did not save the fingerprint: %v\n%s", err, b)
+	}
+
+	// The crash: the settings are written, the log and the key are not.
+	for _, name := range []string{"acme.members", "acme.key"} {
+		if err := os.Remove(filepath.Join(keys, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err = ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint)
+	if err != nil || !strings.Contains(out, "peer id: ") || !strings.Contains(out, "finished the join") {
+		t.Fatalf("the second join: %q %v", out, err)
+	}
+	if again, err := os.ReadFile(saved); err != nil || string(again) != string(b) {
+		t.Errorf("the finished join changed the settings: %v\n%s", err, again)
+	}
+	if got, err := ahtoAt(t, cfgPath, "id", "--network", "acme"); err != nil || !strings.Contains(out, strings.TrimSpace(got)) {
+		t.Errorf("the peer id after the finished join: %q %v; join printed %q", got, err, out)
+	}
+	if got, err := ahtoAt(t, cfgPath, "network", "--network", "acme"); err != nil || !strings.Contains(got, f.fingerprint) {
+		t.Errorf("network after the finished join: %q %v", got, err)
+	}
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a join of a finished network: %v", err)
+	}
+
+	// A half join with a log that has entries keeps them; the key alone is made again.
+	if err := os.Remove(filepath.Join(keys, "acme.key")); err != nil {
+		t.Fatal(err)
+	}
+	logBefore, _ := os.ReadFile(filepath.Join(keys, "acme.members"))
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Errorf("a join with only the key missing: %v", err)
+	}
+	if logAfter, _ := os.ReadFile(filepath.Join(keys, "acme.members")); !bytes.Equal(logBefore, logAfter) {
+		t.Error("the finished join rewrote the log")
+	}
+}
+
+// A half join is finished only under the CA and fingerprint the settings hold.
+func TestP2PJoinHalfJoinRefusesAnotherNetworkCA(t *testing.T) {
+	f := newInviteFixture(t)
+	other := newInviteFixture(t) // an acme with another CA
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "laptop")))
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "saved.yaml"))
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.dir, "laptop", "acme.members")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ahtoAt(t, cfgPath, "join", other.invite, "--fingerprint", other.fingerprint); err == nil || !strings.Contains(err.Error(), "CA") {
+		t.Errorf("a half join finished under another CA: %v", err)
+	}
+}
+
 // With no SETTINGS_FILE a first join creates settings.yaml in the user config directory;
 // a blank saved file is taken as empty.
 func TestP2PJoinCreatesTheDefaultSavedFile(t *testing.T) {

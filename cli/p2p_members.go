@@ -144,7 +144,7 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 		return fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, n.CA, keyPath, ca)
 	}
 	logPath := s.LogPath(n)
-	l, err := p2p.LoadLog(logPath, n.ID, nil)
+	l, err := p2p.LoadLog(logPath, n.ID, nil, n.Fingerprint)
 	if err != nil {
 		return err
 	}
@@ -441,7 +441,7 @@ func openLog(path string, n p2p.Network) (*p2p.Log, error) {
 			return nil, err
 		}
 	}
-	return p2p.LoadLog(path, n.ID, ca)
+	return p2p.LoadLog(path, n.ID, ca, n.Fingerprint)
 }
 
 // parseExpires reads --expires relative to now: a Go duration, a number of days
