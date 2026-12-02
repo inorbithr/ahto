@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -352,7 +353,14 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	release = sync.OnceFunc(release)
 	defer release()
+	if ok, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+		return nil, s.queryError(ctx, err)
+	} else if ok {
+		release()
+		return s.runIsolated(ctx, req.GetSql(), rows)
+	}
 	res, truncated, err := engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
 		return nil, s.queryError(ctx, err)
@@ -385,10 +393,38 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	if err != nil {
 		return err
 	}
+	release = sync.OnceFunc(release)
 	defer release()
+	if ok, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+		return s.queryError(ctx, err)
+	} else if ok {
+		release()
+		return s.streamIsolated(ctx, req.GetSql(), rows, chunk, stream.Send)
+	}
+	if err := streamSelect(ctx, engine, req.GetSql(), rows, chunk, stream.Send, s.ctx.Err); err != nil {
+		var sent sendError
+		if errors.As(err, &sent) {
+			return sent.err
+		}
+		return s.queryError(ctx, err)
+	}
+	return nil
+}
+
+// sendError is a failure of send in streamSelect, which is the caller's and not the query's.
+type sendError struct{ err error }
+
+func (e sendError) Error() string { return e.err.Error() }
+
+// streamSelect runs sql on engine as Select checks it and calls send with its rows, chunk
+// rows to a message, the last one with Done set. stop is asked after each message and
+// ends the query with its error. It is what StreamQuery runs in process and what a query
+// worker runs in its own process (isolate.go). An error from send is a sendError; any
+// other is the query's.
+func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, chunk int, send func(*sourcev1.StreamQueryResponse) error, stop func() error) error {
 	msg := &sourcev1.StreamQueryResponse{}
 	var sendErr error
-	truncated, err := engine.SelectEach(ctx, req.GetSql(), rows, func(cols, types []string) error {
+	truncated, err := engine.SelectEach(ctx, sql, rows, func(cols, types []string) error {
 		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
@@ -397,20 +433,23 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 		if len(msg.Rows) < chunk {
 			return nil
 		}
-		if sendErr = stream.Send(msg); sendErr != nil {
+		if sendErr = send(msg); sendErr != nil {
 			return sendErr
 		}
 		msg = &sourcev1.StreamQueryResponse{Sent: msg.Sent}
-		return s.ctx.Err()
+		return stop()
 	})
 	switch {
 	case sendErr != nil:
-		return sendErr
+		return sendError{sendErr}
 	case err != nil:
-		return s.queryError(ctx, err)
+		return err
 	}
 	msg.Truncated, msg.Done = truncated, true
-	return stream.Send(msg)
+	if err := send(msg); err != nil {
+		return sendError{err}
+	}
+	return nil
 }
 
 // errBusy refuses a client's query in public mode while lake.limits.query_running others
@@ -498,11 +537,17 @@ func listValue(row []any) *structpb.ListValue {
 // text and carries a QueryError detail with where it points; in public mode it says
 // only its kind.
 func (s *Server) queryError(ctx context.Context, err error) error {
+	return queryStatus(ctx, s.public.Load(), err)
+}
+
+// queryStatus is queryError for a gateway that is public or not; the query worker, which
+// has no Server, answers with it too.
+func queryStatus(ctx context.Context, public bool, err error) error {
 	var qe *query.QueryError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
-	case errors.As(err, &qe) && s.public.Load():
+	case errors.As(err, &qe) && public:
 		if qe.Kind == "parser" {
 			return status.Error(codes.InvalidArgument, "the query does not parse (parser error)")
 		}
@@ -520,7 +565,7 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 		return st.Err()
 	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
 		return grpcError(err)
-	case s.public.Load():
+	case public:
 		return status.Error(codes.InvalidArgument, "the query failed")
 	}
 	return status.Error(codes.InvalidArgument, "the query failed: "+err.Error())

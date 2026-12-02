@@ -46,5 +46,16 @@ section describes the check as it is now.
 
 ## What is not built
 
-Each query does not yet run in its own process with an operating-system cap, which would
-also bound a query the check cannot foresee. RFC 0004 lists this as future work.
+Built 2026-12-02 (issue 289): each client SQL query from RunQuery and StreamQuery runs in a
+child process of the same binary with a wall-time kill, an `RLIMIT_CPU` backstop and, on
+Linux, an `RLIMIT_AS` cap, so a query the check cannot foresee ends its own process and not
+the server. RFC 0004's Client SQL section holds the design and the choices. The tests:
+`TestQueryWorkerCap` (a runaway query is stopped with a CPU-cap error and the next query
+answers; it failed before the change with a 30 s deadline error and no CPU error),
+`TestQueryWorkerSameRows` (the same rows in process and from a worker, in and out of public
+mode) and, on Linux, `TestQueryWorkerMemoryCap`; the whole `src/source` suite also passes
+through workers on macOS and on a Linux host.
+
+Not built: a memory cap by the OS on macOS (it does not enforce `RLIMIT_AS`; DuckDB's
+`memory_limit` applies), and the Arrow answer route and run-view queries, which stay in the
+server process.

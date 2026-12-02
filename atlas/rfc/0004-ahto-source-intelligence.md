@@ -1603,9 +1603,39 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
 holds each form; all five failed before the change. The decision is ADR 0026.
 
-Not built: running each client query in its own process with an OS memory and CPU cap.
-Today the time limit, the row limit and the memory limit are DuckDB's own, inside the
-server process.
+Each client query runs in its own process (built 2026-12-02, issue 289). A gateway started
+by `ahto` re-executes its own binary as `ahto __query-worker` for a client SELECT: the
+parent writes the request (settings, email salt, SQL, row and chunk limits, timeout, caps) as
+gob on the child's stdin, and the child answers with gob frames on stdout, each a marshalled
+`StreamQueryResponse` or `google.rpc.Status`, so the rows reach the client over the path
+they used before and no second cell conversion exists (`src/source/isolate.go`,
+`isolate_unix.go`). The worker opens the lake read-only with the same views and lockdown,
+and its DuckDB memory limit is the `lake.limits.query_memory` share (in public mode divided
+by `query_running`). It runs under three caps:
+
+- wall time: the parent kills the worker's process group with SIGKILL when the query's
+  deadline (the same `query_time` or timeout as before) passes;
+- CPU time: `RLIMIT_CPU` of the timeout times the core count plus 5 s, a backstop for a
+  query the wall kill would reach late;
+- memory: `RLIMIT_AS` on Linux, at 1.5 times the share plus 4 GiB (the headroom is what the
+  Go runtime and DuckDB reserve as address space; a 3 GiB cap still ran a small query on
+  Linux in test). macOS does not enforce `RLIMIT_AS`, so there the memory bound is DuckDB's
+  `memory_limit` only (this is the macOS limit; Linux holds the OS cap).
+
+A worker that dies with no answer gives the client `RESOURCE_EXHAUSTED` with the cause (CPU
+cap, kill for memory, other signal); the server and every other query go on. The stderr tail
+goes to the log, the SQL never does.
+
+Choices where the issue left room, each the nearest to existing code: the worker is the same
+binary re-executed with a hidden argument, like the askpass helper, and uses `procgroup`,
+`childenv` and `sysmem`; it lives in `src/source` beside the one place that runs client SQL;
+admission (`admitQuery`, places, `query_wait`, the timeout) stays in the parent; it is opt-in
+per process (`RunQueryWorker` in `entrypoint/main.go`), so a library user or a test binary
+stays in process unless it opts in (`src/source/main_test.go` does, so the whole package
+suite runs through workers). Still in process: built-in tools and internal queries, a query
+that reads a run view (the live run store exists only in the parent), a lake-less engine,
+and the Arrow answer route (a follow-up: its stored function is a callback into the
+parent's engine). Other operating systems than unix keep the query in process.
 
 Email addresses (2026-12-01): client SQL runs over a shadow of `commits`, `tags`,
 `path_changes` and `author_logins`, in which each email column is the first 16 hex
@@ -1627,7 +1657,8 @@ them.
 Since 2026-11-23 `ahto` is a cgo binary (owner decision). Two consequences for security:
 
 - **C code handles untrusted input.** DuckDB reads only files ahto wrote, and in Phase 1 to 4
-  only the user's own SQL, so it runs in process. Tree-sitter parses hostile blobs, so from
+  only the user's own SQL; since 2026-12-02 a client's SQL query runs in a worker
+  process under an OS cap (Client SQL). Tree-sitter parses hostile blobs, so from
   Phase 3 parsing runs in child processes of the same binary (re-executed with a hidden
   subcommand, as the askpass helper is), with the blob on stdin and the result on stdout,
   under `lake.limits.blob_scan_bytes`, a per-blob timeout and a memory limit set by the
