@@ -496,3 +496,55 @@ and no tests (the symbol has none).
 - Checked: `scripts/docs-public.sh`, and that every link target and anchor in the README
   exists.
 - The decision is recorded as ADR 0040.
+
+## Seventh pass: Quick start shows what an engineer does first (2026-12-02)
+
+### Why
+
+Quick start ended in an SQL author count and `ahto serve`. It did not show connecting a
+coding agent or any of what ahto answers, and the README had no map of the CLI.
+
+### Changed
+
+- Quick start: install, `ahto crawl`, `ahto setup`, then three engineer commands
+  (`ahto function call explain_symbol name=cleanListing`, `ahto security posture`,
+  `ahto history gotypes/weave.go`), then `ahto serve`. SQL is one sentence below it.
+- New `### What the CLI covers` table (level 3, so it stays inside the Quick start page of the
+  in-app docs; the level-2 headings and their addresses are unchanged, ADR 0040). Groups and
+  wording come from `ahto --help` of `v0.1.4-55-ga05ed396`; every command in it is in that
+  build. Notes taken from the docs, not from the README: agents are off by default and a run
+  on a peer needs Linux and Firecracker (`docs/agents.md`); lake data does not move between
+  peers yet (`docs/networking.md`). Neither doc says "experimental", so the README does not.
+- "What you get" and "The API" became tables; the `ahto setup` block left "The API" (Quick
+  start has it); "Languages" lost a sentence the table repeats. "One call, not ten" and the
+  private blocks are unchanged (diffed).
+
+### Measured (2026-12-02, Apple M-series laptop, ahto v0.1.4-55-ga05ed396, lake of golang/example)
+
+| Command | Exit | Wall time |
+|---|---|---|
+| `ahto crawl https://github.com/golang/example` (fresh lake) | 0 | 3.07 s |
+| `ahto setup --dry-run` | 0 | 1.30 s |
+| `ahto function call explain_symbol name=cleanListing` | 0 | 0.23 to 0.28 s (24 lines) |
+| `ahto security posture` | 0 | 0.76 to 1.05 s (16 lines) |
+| `ahto history gotypes/weave.go` | 0 | 0.07 to 0.18 s (5 lines) |
+| `ahto query sql "select count(*) from commits"` | 0 | prints 76 |
+
+`ahto security findings` (2 lines) and `ahto function call hot_files limit=5` also ran; they
+are not in the README. `ahto security scan .` fails on a directory with a dotted skill link,
+so it is not shown.
+
+| README.md | Before | After |
+|---|---|---|
+| Lines | 175 | 209 |
+| Words (`wc -w`, private blocks included) | 980 | 1485 |
+| Code fences (lines of three backticks) | 10 (5 blocks) | 8 (4 blocks) |
+
+The README grew because the CLI table the pass asked for is about 25 lines and 450 words;
+the other sections got shorter. Verified: `scripts/docs-public.sh` passes, every `docs/` and
+`atlas/` link and anchor in the README resolves, `keel-check` exits 0.
+
+### Duplicate found
+
+`docs/commands.md` already lists every command by the same groups. The README table is a
+shortened copy that links to it; if the two drift, `docs/commands.md` is the source.

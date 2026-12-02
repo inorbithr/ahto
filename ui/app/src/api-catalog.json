@@ -490,6 +490,13 @@
   },
   {
     "tag": "p2p",
+    "name": "GetMemberAt",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",
+    "description": "Says what the network's membership log held about one peer at a past time: the log\nentries stamped at or before `at`, applied in order. It is the question a signed\ndocument asks (\"was this key a live member when it signed?\"), so it answers about one\npeer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,\na peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not\nrun; FAILED_PRECONDITION for a network that does not admit by log."
+  },
+  {
+    "tag": "p2p",
     "name": "GetSelf",
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/self",
