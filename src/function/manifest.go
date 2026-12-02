@@ -15,6 +15,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/function/guest"
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // ManifestFile is the name of a function's manifest in its directory.
@@ -153,8 +154,7 @@ func (m Match) Matches(p, lang string, size int64) bool {
 		if !strings.Contains(pat, "/") {
 			name = path.Base(p)
 		}
-		ok, _ := path.Match(pat, name)
-		return ok
+		return repoglob.Match(pat, name)
 	})
 }
 
@@ -303,7 +303,7 @@ func (m *Manifest) check() error {
 		bad("input.match.max_bytes: negative")
 	}
 	for _, p := range m.Input.Match.Paths {
-		if _, err := path.Match(p, ""); err != nil {
+		if err := repoglob.Syntax(p); err != nil {
 			bad("input.match.paths %q: %v", p, err)
 		}
 	}

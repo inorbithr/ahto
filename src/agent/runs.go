@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
@@ -178,20 +179,13 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 	stop := make(chan struct{})
 	var renew sync.WaitGroup
 	renew.Go(func() {
-		tick := time.NewTicker(r.cfg.Lease / 3)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-tick.C:
-				if r.held != nil && !r.held() {
-					continue
-				}
+		tick.Until(context.Background(), r.cfg.Lease/3, stop, func(context.Context) bool {
+			if r.held == nil || r.held() {
 				_, err := r.st.Renew(bg, r.id, peer, r.cfg.Lease)
 				r.log(err)
 			}
-		}
+			return true
+		})
 	})
 
 	out := make(chan Event, cap(ch))
