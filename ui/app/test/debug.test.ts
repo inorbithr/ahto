@@ -1216,6 +1216,11 @@ test("funcParams passes over unnamed results with a chan or func type, and type 
   assert.deepEqual(funcParams("func f(n int) (func() int, error) {"), ["n"]);
   assert.deepEqual(funcParams("func f[F func(a int) int](n int) {"), ["n"]);
   assert.deepEqual(funcParams("func Map[K comparable, V any](m map[K]V) []K {"), ["m"]);
+  // Type arguments and an interface's methods hold no parameters of the function.
+  assert.deepEqual(funcParams("func f(x Pair[int, string], n int) {"), ["x", "n"]);
+  assert.deepEqual(funcParams("func f(x int) (Pair[a, b c], error) {"), ["x"]);
+  assert.deepEqual(funcParams("func f(a int) interface{ M(z int) } {"), ["a"]);
+  assert.deepEqual(funcParams("func f(n []int, s struct{ a, b int }) {"), ["n", "s"]);
 });
 
 test("the stepping controls move over, into and out of calls in a recording", () => {

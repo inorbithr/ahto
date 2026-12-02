@@ -4546,6 +4546,39 @@ case block, the else chain, the signature with a func-typed result, block commen
 | A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome: the snapshot at `weave.go:115` opens with line 115 in view at 1440x1000 (box at 2088 px) and at 390 px, and after a resize to 456 px; the snapshot at `cart.go:43` the same. No console errors |
 | Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
 
+#### Chunk 93, sixth review (2026-12-02)
+
+**Found:** the sixth review of #318 passed it, with nits:
+- `funcParams` still named the type arguments of a parameter's type (`x Pair[int, string]` gave `x`, `string`,
+  `n`) and the parameters of an interface's methods in a result (`interface{ M(z int) }`).
+- Two cases where no value is placed, which fails safe (the panel lists the value, the canvas shows no badge):
+  a composite literal inside an `if` header (`if v := (T{` ... `}); ok {`), also in an else chain, and a raw
+  string over several lines that holds `/*` or `{`.
+- Duplicates: `debug.ts` had its own regexp escape (`esc`) beside `escapeRe` in `functions.ts`, and the case
+  pattern was written out twice in `placeValues`.
+- The PR said main had changed no file under `ui/`; it was checked only up to 97b0b5e.
+
+**Decided:**
+- What is inside `[...]` or `{...}` in a parameter list is never a parameter and holds no list of them: type
+  parameters, type arguments and an interface's methods. In a group it stays as an empty pair, so `n []int`
+  keeps its type.
+- The two fail-safe misses stay, listed as not proven live in the PR; reading them right needs a Go parser, not
+  a line walk.
+- One `escapeRe` in `format.ts`, used by `debug.ts` and `functions.ts`; one `caseLine` in `placeValues`.
+- Main checked again through 41b2e8b: nothing under `ui/`, `sdk/` or this PRD changed since 97b0b5e.
+
+**Built:** `ui/app/src/debug.ts` (`funcParams`, `caseLine`), `ui/app/src/format.ts` (`escapeRe`),
+`ui/app/src/functions.ts` (uses it), and tests in `ui/app/test/debug.test.ts` (type arguments, an interface in a
+result, a struct-typed parameter) and `ui/app/test/format.test.ts` (`escapeRe`).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 498 tests, 497 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | on the fifth commit's `debug.ts`, `funcParams("func f(x Pair[int, string], n int) {")` gave `x`, `string`, `n`; on its `format.ts` the `escapeRe` test fails, since there is no such export. Each file was restored and compared byte for byte |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

@@ -5,6 +5,7 @@
 // test/debug.test.ts checks them on their own.
 import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
+import { escapeRe } from "./format.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
 export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
@@ -1558,15 +1559,19 @@ export function funcParams(line: string): string[] {
   let between = "";
   let groups = 0;
   let typed = false;
-  // Type parameters (`func f[F func(a int) int](n int)`) and the brackets of a result type are not parameters.
-  let square = 0;
+  // What is inside brackets and braces is never a parameter and holds no list of them: type parameters
+  // (`func f[F func(a int) int](n int)`), type arguments (`x Pair[int, string]`) and the methods of an
+  // interface type (`interface{ M(z int) }`). In a group it stays as an empty pair, so `n []int` keeps its type.
+  let inner = 0;
   for (const ch of t.slice(at, -1)) {
-    if (depth === 0 && (ch === "[" || (square > 0 && ch === "]"))) {
-      square += ch === "[" ? 1 : -1;
-      if (square === 0) between += " ";
+    if (ch === "[" || ch === "{" || (inner > 0 && (ch === "]" || ch === "}"))) {
+      const open = ch === "[" || ch === "{";
+      if (open && inner === 0 && depth === 1) group += ch === "[" ? "[]" : "{}";
+      inner += open ? 1 : -1;
+      if (inner === 0 && depth === 0) between += " ";
       continue;
     }
-    if (square > 0) continue;
+    if (inner > 0) continue;
     if (ch === "(") {
       if (depth++ === 0) {
         typed = groups++ > 0 && /\bfunc\s*$/.test(between);
@@ -1641,6 +1646,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
   const heads = new Map<number, string>();
   const control = /^\s*(?:}\s*else\s+)?(?:if|for|switch|select)\b/;
   const elseLine = /^\s*}\s*else\b/;
+  const caseLine = /^\s*(?:case\b|default\s*:)/;
   // While walking up an if chain whose `} else` holds the hit, the number of blocks closed just after that `}`: the
   // `if` line that closes it ran, and what its header declares is what the hit sees.
   let chain = -1;
@@ -1687,13 +1693,13 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     if (out) {
       open.add(n);
       // A case that opens its own block (`case 2: {`) is the hit's case; the ones above it did not run.
-      inCase = /^\s*(?:case\b|default\s*:)/.test(t);
+      inCase = caseLine.test(t);
       if (elseLine.test(t)) chain = closed;
       continue;
     }
     if (shut && closed === 0 && !inCase && !control.test(t)) heads.set(n, t.slice(0, t.indexOf("{")));
     if (closed > 0 || shut) continue;
-    if (/^\s*(?:case\b|default\s*:)/.test(t)) {
+    if (caseLine.test(t)) {
       // The first case met is the hit's own, and its line runs (`case v := <-ch:`); the ones above did not.
       if (!inCase) open.add(n);
       inCase = true;
@@ -1720,7 +1726,6 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     }
   }
   const params = start.isFunc ? funcParams(start.sig) : [];
-  const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const out = new Map<number, [string, string][]>();
   const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
   const hitLine = lines[hit - first] ?? "";
@@ -1739,7 +1744,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
       put(hit, kv);
       continue;
     }
-    const k = esc(name);
+    const k = escapeRe(name);
     const lead = `(?:^|[\\s,(;])${k}(?:\\s*,\\s*[\\w.]+)*\\s*`;
     const declares = new RegExp(`${lead}:=|\\bvar\\s+${k}\\b`);
     const sets = new RegExp(`${lead}(?::=|(?:<<|>>|&\\^|[-+*/%&|^])?=(?!=))|\\bvar\\s+${k}\\b|(?:^|[\\s;(])${k}\\s*(?:\\+\\+|--)`);
