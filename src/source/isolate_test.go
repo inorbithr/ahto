@@ -131,7 +131,7 @@ func TestQueryWorkerMemoryCap(t *testing.T) {
 		t.Fatalf("a small query under the memory cap: %s", body)
 	}
 	resp, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT list(range) FROM range(2000000000)", Timeout: durationpb.New(time.Minute)})
-	if resp.StatusCode == http.StatusOK || !strings.Contains(string(body), "memory") {
+	if resp.StatusCode == http.StatusOK || !strings.Contains(strings.ToLower(string(body)), "memory") {
 		t.Errorf("RunQuery over its memory cap: %d %s, want an error naming memory", resp.StatusCode, body)
 	}
 	workerCaps = old
