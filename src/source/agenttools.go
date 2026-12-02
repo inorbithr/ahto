@@ -26,7 +26,7 @@ import (
 // agentTools are the agent tools, for Builtins.
 func (s *Server) agentTools() []function.Builtin {
 	nameParams := []function.Param{
-		{Name: "name", Type: function.ParamString, Required: true, Description: "the symbol's name, such as Open or ServeHTTP"},
+		{Name: "name", Type: function.ParamString, Required: true, Description: "the symbol's name, such as Open or ServeHTTP; a method may be written Type.Method"},
 		{Name: "container", Type: function.ParamString, Description: "the receiver type or class of a method, or the type of a field; empty matches any"},
 		{Name: "path", Type: function.ParamPath, Description: "a directory or file the definition is at or under; empty is the whole tree"},
 	}
@@ -175,10 +175,26 @@ func isTest(col string) string {
 var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, ` + query.DeclLineSQL("s") + ` AS line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
+// symbolName is the name and container params as the symbols table has them: a leading
+// star of the container is ignored, and a name written Type.Method, as the answers print
+// a method, is split at its last dot into the name and, when no container is given, the
+// container (the segment before the dot).
+func symbolName(call function.BuiltinCall) (name, container string) {
+	name, container = call.Args["name"], strings.TrimLeft(call.Args["container"], "*")
+	if i := strings.LastIndexByte(name, '.'); i > 0 && i < len(name)-1 {
+		if container == "" {
+			container = name[strings.LastIndexByte(name[:i], '.')+1 : i]
+		}
+		name = name[i+1:]
+	}
+	return name, container
+}
+
 // nameMatch is the condition on symbols s of the name, container and path params, and
 // its args.
 func nameMatch(call function.BuiltinCall) (string, []any) {
-	name, container, path := call.Args["name"], strings.TrimLeft(call.Args["container"], "*"), call.Args["path"]
+	name, container := symbolName(call)
+	path := call.Args["path"]
 	return `s.name = ? AND (? = '' OR ltrim(coalesce(s.container, ''), '*') = ?) AND (? = '' OR f.path = ? OR starts_with(f.path, ? || '/'))`,
 		[]any{name, container, container, path, path, path}
 }
@@ -253,18 +269,18 @@ WHERE d.container IS NULL AND d.kind <> 'field' AND (
 // body, moved or touched (the file changed, the symbol did not), or NULL when the symbol
 // was in neither version. paths narrows v to the paths of d.
 func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
-	name, container := call.Args["name"], strings.TrimLeft(call.Args["container"], "*")
+	name, container := symbolName(call)
 	narrow := ""
 	if onlyD {
 		narrow = ` AND h.path IN (SELECT path FROM d)`
 	}
-	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line
+	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s")+` AS line, s.end_line::BIGINT AS end_line
 FROM h JOIN symbols s ON s.blob_oid = h.new_oid
 WHERE s.name = ? AND (? = '' OR ltrim(coalesce(s.container, ''), '*') = ?) AND s.kind <> 'field'`+narrow+`
 QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, name, container, container)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
 	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
-  v.signature, v.body_hash, v.start_line, v.end_line, v.pos IS NOT NULL AS present
+  v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
 FROM h JOIN k ON k.path = h.path
 LEFT JOIN v ON v.pos = h.pos AND v.path = h.path AND v.kind = k.kind AND v.container IS NOT DISTINCT FROM k.container`)
 	p.sql("x", `SELECT *, CASE
@@ -289,7 +305,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	p.add("h", h)
 	addHistory(p, call, false)
 	return `SELECT commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
-  path, kind, container, change, signature, start_line AS line, (end_line - start_line + 1)::BIGINT AS lines
+  path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines
 FROM x WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
 ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"]}, nil
 }
@@ -306,7 +322,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	p.sql("u", `
   SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
-    'no symbol of this name at the commit; search_code finds it as text' AS detail, 1 AS rn
+    'no symbol of this name at the commit; source_search finds it as text' AS detail, 1 AS rn
   WHERE NOT EXISTS (SELECT 1 FROM d)
   UNION ALL
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
@@ -317,7 +333,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
   UNION ALL
   SELECT 3, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY near, `+isTest("path")+`, path, line) FROM callers
+    row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT `+isTest("path")+`
   UNION ALL
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
@@ -326,13 +342,13 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path
   UNION ALL
   SELECT 5, 'reference', path, line, "user", kind || ' use of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY path, line) FROM refs
+    row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT `+isTest("path")+`
   UNION ALL
   SELECT 6, 'test', path, min(line), test, count(*) || ' use(s)', row_number() OVER (ORDER BY min(near), path, min(line))
   FROM (SELECT path, line, caller AS test, near FROM callers UNION ALL SELECT path, line, "user", 0 FROM refs)
   WHERE `+isTest("path")+` GROUP BY path, test
   UNION ALL
-  SELECT 7, 'history', path, start_line, `+query.HideEmailsSQL("author_name")+`,
+  SELECT 7, 'history', path, line, `+query.HideEmailsSQL("author_name")+`,
     change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
     row_number() OVER (ORDER BY pos, path) FROM x WHERE change IS NOT NULL AND change <> 'touched'
   UNION ALL

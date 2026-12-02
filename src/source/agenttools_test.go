@@ -209,7 +209,6 @@ func TestAgentTools(t *testing.T) {
 		{"section": "caller", "path": "pkg/a/b.go", "name": "Use"},
 		{"section": "caller", "path": "cmd/main.go", "name": "main"},
 		{"section": "caller", "path": "pkg/a/a.go", "name": "T.Run"},
-		{"section": "caller", "path": "pkg/a/a_test.go", "name": "TestOpen"},
 		{"section": "callee", "name": "helper"},
 		{"section": "callee", "name": "fmt.Println"},
 		{"section": "test", "path": "pkg/a/a_test.go", "name": "TestOpen"},
@@ -218,6 +217,10 @@ func TestAgentTools(t *testing.T) {
 		if !has(rows, want) {
 			t.Errorf("explain_symbol has no row %v in\n%v", want, rows)
 		}
+	}
+	// A test file is under test only, not also among the callers.
+	if has(rows, map[string]string{"section": "caller", "path": "pkg/a/a_test.go"}) {
+		t.Errorf("a test file is listed as a caller in\n%v", rows)
 	}
 	var history []string
 	for _, r := range rows {
@@ -235,6 +238,15 @@ func TestAgentTools(t *testing.T) {
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); len(rows) != 1 || rows[0]["section"] != "not_found" {
 		t.Errorf("a missing symbol answers %v, want one not_found row", rows)
+	}
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); strings.Contains(rows[0]["detail"], "search_code") || !strings.Contains(rows[0]["detail"], "source_search") {
+		t.Errorf("not_found names %q, want the source_search tool", rows[0]["detail"])
+	}
+	// Type.Method, as the answers print a method, finds the same as container and name.
+	dotted := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run"}))
+	split := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "container": "T"}))
+	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || len(dotted) != len(split) {
+		t.Errorf("explain_symbol T.Run = %v, want the rows of Run in T: %v", dotted, split)
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "limit": "1"})); has(rows, map[string]string{"section": "caller", "name": "main"}) &&
 		has(rows, map[string]string{"section": "caller", "name": "Use"}) {
