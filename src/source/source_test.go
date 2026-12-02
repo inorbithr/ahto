@@ -782,7 +782,7 @@ func TestContentTypeETagLRU(t *testing.T) {
 			t.Errorf("matchETag(%q) != %v", header, want)
 		}
 	}
-	c := newLRU(2)
+	c := newLRU(2, 0)
 	c.add("a", 1)
 	c.add("b", 2)
 	c.get("a")

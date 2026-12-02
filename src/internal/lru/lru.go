@@ -75,6 +75,21 @@ func (c *Cache[V]) Get(key string) (V, bool) {
 	return el.Value.(*item[V]).val, true
 }
 
+// GetFunc is Get that calls fn with the value while the lock is still held, so fn can
+// take a reference (retain a buffer) before a concurrent eviction releases it. fn must
+// not call the cache.
+func (c *Cache[V]) GetFunc(key string, fn func(V)) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.lookup(key)
+	if !ok {
+		return false
+	}
+	c.order.MoveToFront(el)
+	fn(el.Value.(*item[V]).val)
+	return true
+}
+
 // Peek is Get without touching the order.
 func (c *Cache[V]) Peek(key string) (V, bool) {
 	c.mu.Lock()

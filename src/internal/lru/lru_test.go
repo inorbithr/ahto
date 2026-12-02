@@ -217,3 +217,25 @@ func TestStats(t *testing.T) {
 		t.Fatalf("stats %+v", s)
 	}
 }
+
+// TestGetFunc runs fn under the lock on a hit, moves the entry to the front, and counts
+// the hit; a miss does not call fn.
+func TestGetFunc(t *testing.T) {
+	c := New[int](2)
+	c.Add("a", 1)
+	c.Add("b", 2)
+	got := 0
+	if !c.GetFunc("a", func(v int) { got = v }) || got != 1 {
+		t.Fatalf("GetFunc a = %d", got)
+	}
+	if c.GetFunc("x", func(int) { t.Fatal("fn called on a miss") }) {
+		t.Fatal("GetFunc x hit")
+	}
+	c.Add("c", 3) // b is now the oldest
+	if keys(c) != "ca" {
+		t.Fatalf("order %q", keys(c))
+	}
+	if s := c.Stats(); s.Hits != 1 || s.Misses != 1 {
+		t.Fatalf("stats %+v", s)
+	}
+}

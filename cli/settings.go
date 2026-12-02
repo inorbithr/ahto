@@ -649,14 +649,20 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	}
 	// Compiled modules stay in the lake's cache, so a later process (each `ahto function`
 	// command is one) loads them instead of compiling every module again.
+	answers := cfg.Lake.Limits.Answers()
+	if answers == (lake.AnswerBudget{}) {
+		answers.Builtin, answers.Wasm = -1, -1 // answer_memory 0MiB: no byte bound, not the default
+	}
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:        function.Dir(lakeDir),
-		CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm"),
-		Blobs:      src.FunctionBlobs(),
-		SQL:        src.FunctionSQL(),
-		Resolve:    src.FunctionResolve(),
-		Builtins:   src.Builtins(),
-		Logger:     log.Logger,
+		Dir:               function.Dir(lakeDir),
+		BuiltinCacheBytes: answers.Builtin,
+		WasmCacheBytes:    answers.Wasm,
+		CompileDir:        filepath.Join(lakeDir, lakedir.Cache, "wasm"),
+		Blobs:             src.FunctionBlobs(),
+		SQL:               src.FunctionSQL(),
+		Resolve:           src.FunctionResolve(),
+		Builtins:          src.Builtins(),
+		Logger:            log.Logger,
 	})
 	if err != nil {
 		_ = src.Close()
