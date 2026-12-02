@@ -47,3 +47,32 @@ repository.
 The changes above, with tests in `src/source/agenttools_test.go` and
 `src/function/builtin_test.go`, each failing before the change. Live proof is in the pull
 request.
+
+## Follow-up: four gaps from the review (2026-12-02)
+
+Found:
+
+- `pkg.Func` split into container `pkg` and name `Func`, but plain functions have no
+  container, so it answered not_found. No package symbol is indexed, so the only package
+  evidence is the directory of the file.
+- `name: "A.Run", container: "B"` looked up `Run` in `B` and dropped the prefix.
+- `T..Run`, `.Run` and `T.` were either widened to any container or taken whole.
+- The `T.Run` test compared only the row counts, and `symbol_history` and `similar_code`
+  had no dotted-name case. C++ stores the last `::` segment as the container
+  (src/parse/treesitter_lang.go), so `::` is a separator for the indexed languages too.
+
+Decided:
+
+- `symbolName` also answers whether the container came from the name only. Then the match
+  has three tiers: the container (as before); else a plain function in a directory named
+  `pkg`; else the plain function anywhere. A tier is used only when the one before it
+  finds nothing in the tree. An explicit container never falls back.
+- `::` is read as `.`. A name with an empty part, and a dotted name whose prefix is not
+  the given container (a `*` before it is ignored), are refused with InvalidArgument,
+  once, in `agentQuery`, so every agent tool refuses them the same way.
+- The same condition (`symbolCond`) serves the definitions, the callers and the history,
+  so the three cannot differ.
+
+Built: the above in src/source/agenttools.go, with tests that compare whole rows (T.Run
+against Run in T, `a.Open` against Open in `pkg/a`), the fallback tiers, the refusals for
+all three tools, and dotted names for `symbol_history` and `similar_code`.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -245,7 +246,7 @@ func TestAgentTools(t *testing.T) {
 	// Type.Method, as the answers print a method, finds the same as container and name.
 	dotted := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run"}))
 	split := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "container": "T"}))
-	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || len(dotted) != len(split) {
+	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || !reflect.DeepEqual(dotted, split) {
 		t.Errorf("explain_symbol T.Run = %v, want the rows of Run in T: %v", dotted, split)
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "limit": "1"})); has(rows, map[string]string{"section": "caller", "name": "main"}) &&
@@ -253,6 +254,35 @@ func TestAgentTools(t *testing.T) {
 		t.Errorf("limit 1 kept two callers: %v", rows)
 	} else if !has(rows, map[string]string{"section": "more", "name": "caller"}) {
 		t.Errorf("limit 1 cut the callers and says nothing: %v", rows)
+	}
+	// A package-qualified function (pkg.Func) has no container pkg: it is the function in
+	// a directory named pkg, or else the bare name; a container that exists still wins.
+	for name, want := range map[string]string{"a.Open": "pkg/a/a.go", "use.Do": "pkg/use/use.go", "elsewhere.Open": "pkg/a/a.go", "T::Run": "pkg/a/a.go"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": name}))
+		if !has(got, map[string]string{"section": "definition", "path": want}) || has(got, map[string]string{"section": "not_found"}) {
+			t.Errorf("explain_symbol %s = %v, want the definition in %s", name, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(got, must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"}))) {
+		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Nope"})); !has(got, map[string]string{"section": "not_found"}) {
+		t.Errorf("explain_symbol T.Nope = %v, want not_found (T is a container, Nope is in none)", got)
+	}
+	// A dotted name and a container that disagree are refused; ones that agree are not.
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "R"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "container") {
+		t.Errorf("name T.Run with container R = %v, want InvalidArgument naming the container", err)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "*T"})); !reflect.DeepEqual(got, split) {
+		t.Errorf("name T.Run with container *T = %v, want the rows of Run in T", got)
+	}
+	// An empty part is refused, by every tool that takes a name.
+	for _, tool := range []string{"explain_symbol", "symbol_history", "similar_code"} {
+		for _, name := range []string{"T..Run", ".Run", "T.", "T::", "::Run"} {
+			if _, err := runTool(t, f, tool, map[string]string{"name": name}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "empty part") {
+				t.Errorf("%s name %q = %v, want InvalidArgument for an empty part", tool, name, err)
+			}
+		}
 	}
 	// A method call is ranked by how near it is: through a field in a package that
 	// imports the definition's before one that only shares the name.
@@ -320,12 +350,23 @@ func TestAgentTools(t *testing.T) {
 		t.Errorf("symbol_history changes=all = %v", rows)
 	}
 
+	// A dotted name is the same for the history: T.Run is Run in T, and a.Open is Open.
+	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(got, want) {
+		t.Errorf("symbol_history T.Run = %v, want the rows of Run in T: %v", got, want)
+	}
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode" {
+		t.Errorf("symbol_history a.Open = %v, want the three changes of Open", got)
+	}
+
 	// similar_code: Copy has Open's first body? No: Open changed since, so Copy matches by
 	// calls, as Near does; Use calls none of them.
 	rows = must(runTool(t, f, "similar_code", map[string]string{"name": "Open"}))
 	if !has(rows, map[string]string{"name": "Copy", "match": "calls"}) || !has(rows, map[string]string{"name": "Near", "match": "calls"}) ||
 		has(rows, map[string]string{"name": "Use"}) || has(rows, map[string]string{"name": "Open"}) {
 		t.Errorf("similar_code Open = %v", rows)
+	}
+	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(got, rows) {
+		t.Errorf("similar_code a.Open = %v, want the rows of Open: %v", got, rows)
 	}
 	// An answer with no match says why: Use calls one name, and Nope is not there.
 	if rows := must(runTool(t, f, "similar_code", map[string]string{"name": "Use"})); len(rows) != 1 || rows[0]["match"] != "none" || rows[0]["shared_calls"] != "1" {

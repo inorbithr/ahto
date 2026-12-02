@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,7 @@ import (
 // agentTools are the agent tools, for Builtins.
 func (s *Server) agentTools() []function.Builtin {
 	nameParams := []function.Param{
-		{Name: "name", Type: function.ParamString, Required: true, Description: "the symbol's name, such as Open or ServeHTTP; a method may be written Type.Method"},
+		{Name: "name", Type: function.ParamString, Required: true, Description: "the symbol's name, such as Open or ServeHTTP; a method may be written Type.Method or Type::Method (a package function pkg.Func too); an empty part such as T..Run is refused"},
 		{Name: "container", Type: function.ParamString, Description: "the receiver type or class of a method, or the type of a field; empty matches any"},
 		{Name: "path", Type: function.ParamPath, Description: "a directory or file the definition is at or under; empty is the whole tree"},
 	}
@@ -130,6 +131,9 @@ type agentTool func(ctx context.Context, r *query.Repo, c git.OID, call function
 // query, released together.
 func agentQuery(build agentTool) lakeQuery {
 	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+		if _, _, _, err := symbolName(call); err != nil {
+			return query.Named{}, err
+		}
 		p := &parts{}
 		sel, args, err := build(ctx, r, c, call, p)
 		if err != nil {
@@ -176,27 +180,52 @@ var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS di
   s.start_line::BIGINT AS start_line, ` + query.DeclLineSQL("s") + ` AS line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // symbolName is the name and container params as the symbols table has them: a leading
-// star of the container is ignored, and a name written Type.Method, as the answers print
-// a method, is split at its last dot into the name and, when no container is given, the
-// container (the segment before the dot).
-func symbolName(call function.BuiltinCall) (name, container string) {
+// star of the container is ignored, and a name written Type.Method (or Type::Method), as
+// the answers print a method, is split at its last dot into the name and the container
+// (the segment before the dot). fromName says the container came from the name only, so
+// a package-qualified function (pkg.Func) may still match when no such container exists.
+// A name with an empty part (T..Run, .Run, T.) and a dotted name whose container
+// disagrees with the container param are refused.
+func symbolName(call function.BuiltinCall) (name, container string, fromName bool, err error) {
 	name, container = call.Args["name"], strings.TrimLeft(call.Args["container"], "*")
-	if i := strings.LastIndexByte(name, '.'); i > 0 && i < len(name)-1 {
-		if container == "" {
-			container = name[strings.LastIndexByte(name[:i], '.')+1 : i]
-		}
-		name = name[i+1:]
+	dotted := strings.ReplaceAll(name, "::", ".")
+	if !strings.Contains(dotted, ".") {
+		return name, container, false, nil
 	}
-	return name, container
+	parts := strings.Split(dotted, ".")
+	if slices.Contains(parts, "") {
+		return "", "", false, status.Errorf(codes.InvalidArgument, "name %q has an empty part; write Type.Method (or Type::Method), or the bare name", name)
+	}
+	prefix := parts[len(parts)-2]
+	if container != "" && container != prefix && container != strings.Join(parts[:len(parts)-1], ".") {
+		return "", "", false, status.Errorf(codes.InvalidArgument, "name %q is of container %q but container is %q; give one of them, or the same", name, prefix, container)
+	}
+	return parts[len(parts)-1], prefix, container == "", nil
 }
 
-// nameMatch is the condition on symbols s of the name, container and path params, and
-// its args.
+// symbolCond is the condition on the symbols table sym (its rows are in the tree f) of the
+// name and container params, and its args; path is the path column of sym's file. A name
+// written pkg.Func, where the tree has no container pkg with that name, matches the
+// function Func in a directory named pkg, or else any function Func.
+func symbolCond(sym, path string, call function.BuiltinCall) (string, []any) {
+	name, container, fromName, _ := symbolName(call)
+	cond := sym + `.name = ? AND (? = '' OR ltrim(coalesce(` + sym + `.container, ''), '*') = ?`
+	args := []any{name, container, container}
+	if fromName {
+		inDir := func(col string) string { return `(` + dirOf(col) + ` = ? OR ends_with(` + dirOf(col) + `, '/' || ?))` }
+		cond += ` OR (` + sym + `.container IS NULL
+    AND NOT EXISTS (SELECT 1 FROM f f2 JOIN symbols s2 ON s2.blob_oid = f2.oid WHERE s2.name = ? AND ltrim(coalesce(s2.container, ''), '*') = ?)
+    AND (` + inDir(path) + ` OR NOT EXISTS (SELECT 1 FROM f f3 JOIN symbols s3 ON s3.blob_oid = f3.oid WHERE s3.name = ? AND s3.container IS NULL AND ` + inDir("f3.path") + `)))`
+		args = append(args, name, container, container, container, name, container, container)
+	}
+	return cond + `)`, args
+}
+
+// nameMatch is the condition on symbols s in the tree f of the name, container and path params.
 func nameMatch(call function.BuiltinCall) (string, []any) {
-	name, container := symbolName(call)
+	cond, args := symbolCond("s", "f.path", call)
 	path := call.Args["path"]
-	return `s.name = ? AND (? = '' OR ltrim(coalesce(s.container, ''), '*') = ?) AND (? = '' OR f.path = ? OR starts_with(f.path, ? || '/'))`,
-		[]any{name, container, container, path, path, path}
+	return cond + ` AND (? = '' OR f.path = ? OR starts_with(f.path, ? || '/'))`, append(args, path, path, path)
 }
 
 // addDefinitions adds d, the definitions of the name, container and path params at the
@@ -269,15 +298,15 @@ WHERE d.container IS NULL AND d.kind <> 'field' AND (
 // body, moved or touched (the file changed, the symbol did not), or NULL when the symbol
 // was in neither version. paths narrows v to the paths of d.
 func addHistory(p *parts, call function.BuiltinCall, onlyD bool) {
-	name, container := symbolName(call)
+	cond, args := symbolCond("s", "h.path", call)
 	narrow := ""
 	if onlyD {
 		narrow = ` AND h.path IN (SELECT path FROM d)`
 	}
 	p.sql("v", `SELECT h.pos, h.path, s.kind, s.container, s.signature, s.body_hash, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s")+` AS line, s.end_line::BIGINT AS end_line
 FROM h JOIN symbols s ON s.blob_oid = h.new_oid
-WHERE s.name = ? AND (? = '' OR ltrim(coalesce(s.container, ''), '*') = ?) AND s.kind <> 'field'`+narrow+`
-QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, name, container, container)
+WHERE `+cond+` AND s.kind <> 'field'`+narrow+`
+QUALIFY row_number() OVER (PARTITION BY h.pos, h.path, s.kind, s.container ORDER BY s.start_line) = 1`, args...)
 	p.sql("k", `SELECT DISTINCT path, kind, container FROM v`)
 	p.sql("w", `SELECT h.commit_oid, h.pos, h.path, h.author_name, h.author_email, h.author_ts, h.subject, k.kind, k.container,
   v.signature, v.body_hash, v.start_line, v.line, v.end_line, v.pos IS NOT NULL AS present
