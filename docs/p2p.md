@@ -228,7 +228,9 @@ If the join stops after the settings write (a crash, a full disk), the node has 
 and no log or key. Run `ahto p2p join` again with the same invite (or a new one for the
 same network): it sees the network in the settings, checks the invite's CA and fingerprint
 against it, writes the missing log and key, and leaves the settings as they are. It keeps a
-log file that already holds entries. A network that has both a log and a key is joined, and
+log file that already holds entries. If the settings hold no `fingerprint` for the network (a
+half join from before the pin), join saves the invite's, after the CA check, so the node
+pins its genesis from then on. A network that has both a log and a key is joined, and
 join refuses it.
 
 **3. Back on the CA machine**, admit the peer ID and publish the log:

@@ -96,11 +96,15 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		}
 		return out
 	}
+	tr := &callTrace{method: "Search", start: time.Now(), search: &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}}
+	defer tr.log(s)
 	st, release, err := s.acquire(ctx)
+	tr.acquire = time.Since(tr.start)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	tr.seq = st.seq
 	var repos []*query.Repo
 	if req.GetRepo() != "" {
 		r, err := st.repo(req.GetRepo())
@@ -108,6 +112,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 			return nil, err
 		}
 		repos = []*query.Repo{r}
+		tr.repo = r.Row.RepoID
 	} else {
 		for _, row := range st.live {
 			if r, ok := st.repos[row.RepoID]; ok {
@@ -124,9 +129,11 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	}
 	k := "Search\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
+		tr.hit = true
 		return v.(*sourcev1.SearchResponse), nil
 	}
-	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget)
+	tr.search.Repos = len(repos)
+	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +149,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		g.hits = append(g.hits, p.hits...)
 		if p.short {
 			cut = true
+			tr.search.Partial = true
 			g.partial = append(g.partial, repos[p.repo].Row.DisplayName)
 		}
 	}
@@ -176,13 +184,15 @@ type part struct {
 	more, short bool
 	hits        []found
 	err         error
+	took        time.Duration // how long searchPart ran, once it had a worker
 }
 
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
 // time. In a search of all repositories one that cannot answer is left out; with one
 // repository, or once ctx ends, its error is the answer.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration) ([]part, error) {
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
 	m := newCodeMatcher(words)
+	t0 := time.Now()
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
 	failed := map[int]error{}
@@ -197,6 +207,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			parts = append(parts, part{kind: kind, repo: i})
 		}
 	}
+	tm.Head = time.Since(t0)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, searchWorkers)
 	for i := range parts {
@@ -204,11 +215,14 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			p := &parts[i]
+			t := time.Now()
+			defer func() { p.took = time.Since(t) }()
 			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, budget, p)
 		})
 	}
 	wg.Wait()
 	for _, p := range parts {
+		tm.Kind[p.kind] = max(tm.Kind[p.kind], p.took)
 		if p.err != nil && failed[p.repo] == nil {
 			failed[p.repo] = p.err
 		}

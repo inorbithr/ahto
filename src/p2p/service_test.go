@@ -106,7 +106,7 @@ func TestServerWatchPeers(t *testing.T) {
 // ListMembers lists a member that is offline, a revoked one and an expired one, and marks
 // the one that is connected; an open network has none.
 func TestServerListMembers(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
 	a, b, off1, gone, expired := keyFor(t, sa), keyFor(t, sb), randomID(t), randomID(t), randomID(t)
 	admit(t, l, key, a, "bootstrap-1")

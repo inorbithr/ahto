@@ -261,13 +261,24 @@ func benchRestoreV2(b *testing.B, n int) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	snap, t := l.EncodeTrust()
-	for _, marked := range []bool{false, true} {
-		b.Run(map[bool]string{false: "trust=full", true: "trust=marked"}[marked], func(b *testing.B) {
+	snap, t, cp := l.EncodeAll()
+	b.Run("encode-state", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			l.EncodeAll()
+		}
+		b.ReportMetric(float64(len(cp.Raw)), "checkpoint-B")
+	})
+	for _, mode := range []string{"full", "marked", "checkpoint"} {
+		marked := mode != "full"
+		b.Run("trust="+mode, func(b *testing.B) {
 			restore := func(snap []byte) *LogV2 {
 				r := NewLogV2("acme", nil, testMethods)
 				if marked {
 					r.TrustNext(&t)
+				}
+				if mode == "checkpoint" {
+					r.CheckpointNext(&cp)
 				}
 				if err := r.Restore(snap); err != nil {
 					b.Fatal(err)

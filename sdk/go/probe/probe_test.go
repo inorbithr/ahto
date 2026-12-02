@@ -2,7 +2,10 @@ package probe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -222,5 +225,44 @@ func TestStartChecksConfig(t *testing.T) {
 	}
 	if _, err := Start(ctx, Config{Service: "shop", Endpoint: "file:///etc/passwd"}); err == nil {
 		t.Error("Start with a file: endpoint worked")
+	}
+}
+
+// A site made with SiteAt before the service starts its agent follows the agent from then
+// on, and one made after Start joins it at once.
+func TestSiteAtFollowsTheAgent(t *testing.T) {
+	early := SiteAt("/b/shop/cart.go", 17)
+	if early.On() {
+		t.Fatal("a site with no agent is on")
+	}
+	early.Hit(context.Background()) // no agent: nothing happens, no panic
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/probes" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"probes": []Probe{
+				{ID: "p1", File: "shop/cart.go", Line: 17, Kind: "snapshot", MaxHits: 5, ExpireTime: time.Now().Add(time.Minute)},
+				{ID: "p2", File: "shop/cart.go", Line: 18, Kind: "snapshot", MaxHits: 5, ExpireTime: time.Now().Add(time.Minute)},
+			}})
+		}
+	}))
+	defer srv.Close()
+	a, err := Start(context.Background(), Config{Service: "shop", Endpoint: srv.URL, Poll: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := SiteAt("/b/shop/cart.go", 18)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && (!early.On() || !late.On()) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !early.On() || !late.On() {
+		t.Fatalf("early on = %v, late on = %v; both follow the agent", early.On(), late.On())
+	}
+	cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.Close(cctx); err != nil {
+		t.Logf("close: %v", err)
+	}
+	if early.On() || late.On() {
+		t.Error("a site is on after its agent closed")
 	}
 }

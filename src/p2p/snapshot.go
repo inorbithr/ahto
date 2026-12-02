@@ -971,6 +971,8 @@ type LogV2 struct {
 	changed atomic.Pointer[func()]
 	trust   atomic.Pointer[Trust]
 	skipped int // the entries the last load took on trust
+	cp      atomic.Pointer[Checkpoint]
+	started int // the entries the last load took from a state checkpoint, 0 for none
 }
 
 // Trust is what this node itself verified: the log's first N entries, whose last hashes to
@@ -986,6 +988,21 @@ type Trust struct {
 // fails is rerun in full, so trust never changes the answer. The next Restore clears it;
 // nil clears it now.
 func (l *LogV2) TrustNext(t *Trust) { l.trust.Store(t) }
+
+// CheckpointNext makes the next Restore start from c, a state checkpoint, instead of
+// applying the entries it covers. It is used only when the trust set by TrustNext covers
+// c.N entries, entry c.N-1 hashes to c.Head and the body's sum and every field decode; any
+// other checkpoint is ignored and the entries are applied, so a checkpoint never changes
+// the answer. The next Restore clears it; nil clears it now.
+func (l *LogV2) CheckpointNext(c *Checkpoint) { l.cp.Store(c) }
+
+// Started is how many entries the last Restore took from a state checkpoint and did not
+// apply; 0 when it applied every entry.
+func (l *LogV2) Started() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.started
+}
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
 // nil to take the first genesis's; methods names the roles each method needs and is never
@@ -1201,7 +1218,7 @@ func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*Lo
 	if err != nil {
 		return nil, err
 	}
-	if err := l.load(b, nil); err != nil {
+	if err := l.load(b, nil, nil); err != nil {
 		return nil, fmt.Errorf("p2p: %s: %w", path, err)
 	}
 	return l, nil
@@ -1225,7 +1242,7 @@ type checked struct {
 // flight, so memory stays bounded however long the log is. The first bad entry in log
 // order is the error. When t covers a prefix of b (see Trust), that prefix's signatures
 // are not checked again.
-func (l *LogV2) load(b []byte, t *Trust) error {
+func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	n := 0
 	for rest := b; len(rest) > 0; n++ {
 		var err error
@@ -1245,7 +1262,19 @@ func (l *LogV2) load(b []byte, t *Trust) error {
 		skip = int(t.N)
 	}
 	l.skipped = skip
-	blocks := (len(raws) + loadBlock - 1) / loadBlock
+	// A state checkpoint inside the trusted prefix replaces applying that prefix: the state
+	// is decoded, the chain resumes at its head, and only the entries after it are parsed.
+	from := 0
+	if cp != nil && skip > 0 && cp.N > 0 && cp.N <= uint64(skip) && sha256.Sum256(raws[cp.N-1]) == cp.Head {
+		if c, body, err := ParseCheckpoint(cp.Raw); err == nil && c.N == cp.N && c.Head == cp.Head {
+			if st, err := decodeState(body, l.network, l.ca); err == nil {
+				l.st, l.head, from = *st, cp.Head, int(cp.N)
+				l.raws = raws[:from]
+				l.started = from
+			}
+		}
+	}
+	blocks := (len(raws) - from + loadBlock - 1) / loadBlock
 	workers := min(runtime.GOMAXPROCS(0), blocks)
 	free := make(chan *checked, 2*workers)
 	for range cap(free) {
@@ -1274,7 +1303,7 @@ func (l *LogV2) load(b []byte, t *Trust) error {
 				if k >= blocks {
 					return
 				}
-				lo := k * loadBlock
+				lo := from + k*loadBlock
 				c.n, c.err = 0, nil
 				for _, raw := range raws[lo:min(lo+loadBlock, len(raws))] {
 					e, err := ParseV2(raw)
@@ -1328,6 +1357,15 @@ func (l *LogV2) Encode() []byte {
 // EncodeTrust is Encode with what it covers, taken under one lock. Every entry the log
 // holds was verified by this node when it was appended or loaded.
 func (l *LogV2) EncodeTrust() ([]byte, Trust) {
+	b, t, _ := l.encode(false)
+	return b, t
+}
+
+// EncodeAll is EncodeTrust with the state checkpoint of the same entries, which costs one
+// encode of the state, taken under the same lock.
+func (l *LogV2) EncodeAll() ([]byte, Trust, Checkpoint) { return l.encode(true) }
+
+func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	size := 0
@@ -1338,24 +1376,28 @@ func (l *LogV2) EncodeTrust() ([]byte, Trust) {
 	for _, r := range l.raws {
 		buf = AppendFrame(buf, r)
 	}
-	return buf, Trust{N: uint64(len(l.raws)), Head: l.head}
+	var cp Checkpoint
+	if state && len(l.raws) > 0 {
+		cp = sealCheckpoint(uint64(len(l.raws)), l.head, l.st.encode())
+	}
+	return buf, Trust{N: uint64(len(l.raws)), Head: l.head}, cp
 }
 
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
 	n := NewLogV2(l.network, l.ca, l.methods)
-	err := n.load(b, l.trust.Swap(nil))
+	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
 	if err != nil && n.skipped > 0 {
 		n = NewLogV2(l.network, l.ca, l.methods)
-		err = n.load(b, nil)
+		err = n.load(b, nil, nil)
 	}
 	if err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.raws, l.head, l.st, l.skipped = n.raws, n.head, n.st, n.skipped
+	l.raws, l.head, l.st, l.skipped, l.started = n.raws, n.head, n.st, n.skipped, n.started
 	l.publish(n.snap.Load())
 	return nil
 }
