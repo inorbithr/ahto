@@ -208,7 +208,7 @@ Join checks the invite's version, the CA's signature, the expiry, and that the f
 matches (case and spaces do not matter). A changed byte, an expired invite or a different
 fingerprint is refused and nothing is written. Then it:
 
-- adds the network (`id`, `ca`, `bootstrap`, and `listen` from `--p2p-listen`) to
+- adds the network (`id`, `ca`, `fingerprint`, `bootstrap`, and `listen` from `--p2p-listen`) to
   `p2p.networks` in the saved settings file, with no `share`, and sets `p2p.enabled: true`;
 - writes the membership log's first entry and this node's key where `serve` finds them;
 - prints the peer ID.
@@ -218,6 +218,18 @@ directory; a first join creates it. Its other keys are kept, but not its comment
 file already sets `p2p.networks`, join refuses, since the saved file would hide those networks,
 and prints the YAML to add there by hand. Give `--p2p-listen` when the node is in server mode
 and already in another network.
+
+The saved `fingerprint` pins the network: every time the node loads its membership log,
+from the file or from a peer, it refuses a genesis entry that does not hash to it, even one
+the CA signed. A network added to the settings by hand may set `fingerprint` too (the value
+`ahto p2p network` prints); without it only the CA key is checked.
+
+If the join stops after the settings write (a crash, a full disk), the node has the network
+and no log or key. Run `ahto p2p join` again with the same invite (or a new one for the
+same network): it sees the network in the settings, checks the invite's CA and fingerprint
+against it, writes the missing log and key, and leaves the settings as they are. It keeps a
+log file that already holds entries. A network that has both a log and a key is joined, and
+join refuses it.
 
 **3. Back on the CA machine**, admit the peer ID and publish the log:
 

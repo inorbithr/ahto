@@ -118,7 +118,7 @@ func New(s Settings, n Network) (*Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("p2p: network %s ca: %w", n.ID, err)
 		}
-		if l, err = LoadLog(s.LogPath(n), n.ID, ca); err != nil {
+		if l, err = LoadLog(s.LogPath(n), n.ID, ca, n.Fingerprint); err != nil {
 			return nil, err
 		}
 	}
