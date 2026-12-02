@@ -218,3 +218,8 @@ tens of thousands of them.
 ## Status log
 
 - 2026-12-02: proposed.
+- 2026-12-02: D3 answer shape built (PR perf/mcp-payload). Wire bytes per answer, `mise run bench:mcp`, before to after:
+  explain_symbol warm 9605 to 8274, cold 25989 to 21095; impact warm 8924 to 8922, cold 16526 to 16510 (about 16000
+  to 16500 on the cold fixture runs); get_file warm 3464 to 3024. Nothing was lost: the `matched` column when it is
+  "name", null cells, false flags and unspecified enums are left out, and a real 0 is kept. ns/op was too noisy on the
+  loaded laptop to compare (see study 0031, G27).
