@@ -270,20 +270,29 @@ Restart ahto serve to start the network. Until the admin admits this node, its p
 
 // joinCode reads the invite code from --code-file (a path, or - for stdin), else from
 // --code or the environment.
+// maxCodeRead caps what --code-file reads: the code is 22 characters.
+const maxCodeRead = 4096
+
 func joinCode(cmd *ucli.Command) (string, error) {
 	f := cmd.String("code-file")
 	if f == "" {
 		return cmd.String("code"), nil
 	}
-	var b []byte
-	var err error
-	if f == "-" {
-		b, err = io.ReadAll(io.LimitReader(cmd.Root().Reader, 4096))
-	} else {
-		b, err = os.ReadFile(f)
+	r := cmd.Root().Reader
+	if f != "-" {
+		file, err := os.Open(f)
+		if err != nil {
+			return "", fmt.Errorf("p2p: --code-file: %w", err)
+		}
+		defer func() { _ = file.Close() }()
+		r = file
 	}
+	b, err := io.ReadAll(io.LimitReader(r, maxCodeRead+1))
 	if err != nil {
 		return "", fmt.Errorf("p2p: --code-file: %w", err)
+	}
+	if len(b) > maxCodeRead {
+		return "", fmt.Errorf("p2p: --code-file: more than %d bytes; it holds the one-time code only", maxCodeRead)
 	}
 	return string(b), nil
 }

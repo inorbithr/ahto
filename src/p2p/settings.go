@@ -416,13 +416,12 @@ func (s Settings) Validate() error {
 			}
 		}
 		for j, b := range n.Bootstrap {
-			ai, err := peer.AddrInfoFromString(b)
-			if err != nil {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%q needs a /p2p/<peer id> part: %v", b, err)
-				continue
+			check := func(string) error { _, err := peer.AddrInfoFromString(b); return err }
+			if n.PSKFile != "" {
+				check = CheckTCPBootstrap
 			}
-			if n.PSKFile != "" && slices.ContainsFunc(ai.Addrs, isQUIC) {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", errPSKQUIC)
+			if err := check(b); err != nil {
+				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
 		}
 		if n.PSKFile != "" && nquic {

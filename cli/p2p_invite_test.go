@@ -387,6 +387,17 @@ func TestP2PJoinCodeSources(t *testing.T) {
 			}
 		})
 	}
+	t.Run("oversized file", func(t *testing.T) {
+		big := filepath.Join(f.dir, "big.txt")
+		if err := os.WriteFile(big, []byte(strings.Repeat("A", 5000)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfgPath := filepath.Join(f.dir, "big.yaml")
+		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "bigkeys")))
+		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", big); err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Errorf("join with an oversized code file: %v", err)
+		}
+	})
 	t.Run("missing file", func(t *testing.T) {
 		cfgPath := filepath.Join(f.dir, "none.yaml")
 		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "none")))
