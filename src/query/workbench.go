@@ -50,13 +50,13 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	// h counts the changes of each path once per first-parent position: a commit the lake
 	// holds twice counts once.
 	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT ` + authorKey("c") + `) AS authors,
+  count(DISTINCT ` + AuthorKeySQL("c") + `) AS authors,
   arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	if r.e.derived {
 		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT ` + authorKey("x") + `) AS authors,
+  count(DISTINCT ` + AuthorKeySQL("x") + `) AS authors,
   arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
 FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
