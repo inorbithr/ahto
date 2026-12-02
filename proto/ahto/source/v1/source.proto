@@ -1756,6 +1756,10 @@ message RunQueryResponse {
   repeated google.protobuf.ListValue rows = 2;
   // Whether the query has more rows than the limit.
   bool truncated = 3;
+  // The DuckDB type name of each column, in column order, as GetSchema names types (BIGINT,
+  // DOUBLE, VARCHAR). A client needs it to tell a whole DOUBLE from an integer, since both
+  // are JSON numbers.
+  repeated string types = 4;
 }
 
 // GetSchemaRequest is the input of GetSchema.
@@ -1812,6 +1816,8 @@ message StreamQueryResponse {
   bool truncated = 4;
   // Set on the last message.
   bool done = 5;
+  // The DuckDB type name of each column, on the first message only, as RunQuery sends it.
+  repeated string types = 6;
 }
 
 // QueryError is the error detail of a RunQuery or Arrow query that DuckDB refused, sent

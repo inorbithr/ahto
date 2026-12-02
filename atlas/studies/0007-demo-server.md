@@ -1163,6 +1163,18 @@ ready pull request, then deploy.
 - **Not deployed.** #272 (42a6fb8, the pull request body sections) merged right after. It
   changes only documents and the PR template, so the demo does not need it.
 
+## UI at 4673e41: record probes (2026-12-02)
+
+- **4673e41, deployed at 14:19 UTC.** Same path as f99774c. The server reports
+  `v0.1.4-22-g4673e41`.
+- **What it covers since f99774c.** #316 (record probes and stepping through a recording),
+  and the gateway fixes merged before it: #307, #311, #312 and #313.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `/api/healthz` answered 200. The live
+  entry script is `/assets/index-BA45k9Gf.js`, this build. The Debugger shows the public
+  page, so record probes are not shown on the demo.
+- **Public safety.** Clean on the page and its 12 asset files: no address, private marker,
+  secret or unmasked email.
+
 ## UI at 97b0b5e: record probes in the debugger (2026-12-02)
 
 - **Asked (ahto-ui session, 2026-12-02 14:10 UTC):** ship #316 to the demo with the UI.

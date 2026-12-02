@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -221,7 +222,7 @@ func memory() Memory {
 		return 0
 	}
 	m := Memory{GoBytes: u(0), HeapLiveBytes: u(1), PeakRSSBytes: peakRSS()}
-	m.MachineBytes, m.MachineAvailableBytes = machineMemory()
+	m.MachineBytes, m.MachineAvailableBytes = sysmem.Machine()
 	return m
 }
 

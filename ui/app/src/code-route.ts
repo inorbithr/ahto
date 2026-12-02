@@ -107,6 +107,18 @@ export function switchRepoHref(hash: string, repo: string): string {
   return tab ? withQuery(href, { tab }) : href;
 }
 
+/** The page at `r` with the repository named `repo` instead, the query `query` kept (a lens's tab, filters and
+ *  open record) beside what the address itself holds (a file's `vs` and lines). For a link that names the
+ *  repository by its id, sent on to the name the lake shows. */
+export function renamedHref(r: CodeRoute, repo: string, query: string): string {
+  const href = r.view === "repos" ? "#/code" : formatCode({ ...r, repo });
+  const cut = href.indexOf("#", 1);
+  const [page, lines] = cut < 0 ? [href, ""] : [href.slice(0, cut), href.slice(cut)];
+  const own = new URLSearchParams(page.split("?")[1] ?? "");
+  const kept = [...new URLSearchParams(query)].filter(([k]) => !own.has(k));
+  return withQuery(page, Object.fromEntries(kept)) + lines;
+}
+
 /** Where a relative href in the repository file `file` points, as forges read it: from the file's folder, or
  *  from the root with a leading `/`. `dir` when it names a folder (a trailing `/`, or the root); `frag` is what
  *  follows `#`. Null for anything else: a scheme, `//host`, `#anchor`, an empty href, bad escapes, or a path

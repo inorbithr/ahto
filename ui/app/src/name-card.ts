@@ -4,7 +4,7 @@
 // explain_symbol function, kept per commit, path and name.
 // Written for ahto on 2026-11-28.
 import { batchTable, callFunction } from "./functions.ts";
-import { getFile, getText, runQuery } from "./source.ts";
+import { getFile, getText, runQuery, sharedRead } from "./source.ts";
 
 /** A name the pointer can rest on: a definition, a reference or a call, placed on its line in UTF-16 columns. */
 export type Target = {
@@ -148,13 +148,9 @@ const placed = new Map<string, Promise<Map<number, Target[]>>>();
 
 /** The names of the file `path`, whose blob is `blob` and text `text`. Kept per blob; a failed read is not. */
 export function loadTargets(blob: string, path: string, text: string): Promise<Map<number, Target[]>> {
-  const key = `${blob}\n${path}`;
-  const had = placed.get(key);
-  if (had) return had;
-  const p = runQuery(targetsSql(blob), 20000).then((r) => placeTargets(text, path, r.rows as unknown as Row[]));
-  placed.set(key, p);
-  p.catch(() => placed.delete(key));
-  return p;
+  return sharedRead(placed, `${blob}\n${path}`, () =>
+    runQuery(targetsSql(blob), 20000).then((r) => placeTargets(text, path, r.rows as unknown as Row[])),
+  );
 }
 
 // ── The card ────────────────────────────────────────────────────────────────
@@ -276,15 +272,11 @@ const modules = new Map<string, Promise<string>>();
 /** The Go module `repo` declares at `commit` (go.mod's `module` line), "" when it has none. Kept per commit;
  *  a failed read is not kept. */
 export function goModule(repo: string, commit: string): Promise<string> {
-  const key = `${repo}\n${commit}`;
-  const had = modules.get(key);
-  if (had) return had;
-  const p = getFile(repo, commit, "go.mod")
-    .then((f) => (f.rawUrl ? getText(f.rawUrl) : ""))
-    .then((text) => /^module\s+(\S+)/m.exec(text)?.[1] ?? "");
-  modules.set(key, p);
-  p.catch(() => modules.delete(key));
-  return p.catch(() => "");
+  return sharedRead(modules, `${repo}\n${commit}`, () =>
+    getFile(repo, commit, "go.mod")
+      .then((f) => (f.rawUrl ? getText(f.rawUrl) : ""))
+      .then((text) => /^module\s+(\S+)/m.exec(text)?.[1] ?? ""),
+  ).catch(() => "");
 }
 
 const cards = new Map<string, Promise<Card>>();
@@ -297,19 +289,16 @@ export async function loadCard(repo: string, commit: string, file: string, t: Ta
   if ("external" in ask) return { ...cardOf(t.name, []), found: false, external: ask.external };
   const { args } = ask;
   const key = [repo, commit, args.path ?? "", args.name, args.container ?? ""].join("\n");
-  const had = cards.get(key);
-  if (had) return had;
-  const p = callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
-    if (r.error) throw new Error(r.error.message || r.error.code || "explain_symbol failed");
-    return { ...cardOf(args.name, batchTable(r.rows).rows), byNameOnly: !args.path };
-  });
-  cards.set(key, p);
-  const forget = () => {
-    if (cards.get(key) === p) cards.delete(key);
-  };
+  // A kept read is returned before sharedRead so this call's abort below never drops a read another hover started.
+  if (cards.has(key)) return cards.get(key) as Promise<Card>;
+  const p = sharedRead(cards, key, () =>
+    callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
+      if (r.error) throw new Error(r.error.message || r.error.code || "explain_symbol failed");
+      return { ...cardOf(args.name, batchTable(r.rows).rows), byNameOnly: !args.path };
+    }),
+  );
   // Forgotten at once on abort, so a hover back on the name asks again rather than getting the aborted call.
-  signal?.addEventListener("abort", forget, { once: true });
-  p.catch(forget);
+  signal?.addEventListener("abort", () => cards.get(key) === p && cards.delete(key), { once: true });
   return p;
 }
 

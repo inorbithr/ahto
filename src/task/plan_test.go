@@ -7,9 +7,11 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/internal/paging"
 )
 
 // spec is a task of a planning case: a title, its hours, due day and start day, and
@@ -267,5 +269,79 @@ func TestPlanReads(t *testing.T) {
 	// Today is the store's clock when no start_on is given.
 	if p, err := st.PlanTasks(ctx, &taskv1.PlanTasksRequest{RootId: ids["b"]}); err != nil || len(p.GetDays()) != 1 {
 		t.Errorf("plan from today: %v, %v", p, err)
+	}
+}
+
+// ListNext lists ready tasks only; PlanTasks counts every open task. When they differ,
+// ListNext says why instead of answering an empty list.
+func TestNextAgreesWithPlan(t *testing.T) {
+	st := openStore(t)
+	ctx := t.Context()
+	p := add(t, st, "", "project")
+	a := add(t, st, p.GetId(), "a")
+	add(t, st, p.GetId(), "b")
+
+	plan, err := st.PlanTasks(ctx, &taskv1.PlanTasksRequest{RootId: p.GetId(), StartOn: "2026-12-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.GetTasks()) != 0 || plan.GetPlanned() != 2 || !strings.Contains(next.GetHint(), "2 open tasks are in backlog") {
+		t.Fatalf("next = %v (hint %q), planned = %d: an empty list must say that the plan counts the backlog", next.GetTasks(), next.GetHint(), plan.GetPlanned())
+	}
+
+	if _, err := setState(st, ctx, a.GetId(), taskv1.State_STATE_READY); err != nil {
+		t.Fatal(err)
+	}
+	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId()})
+	if err != nil || len(next.GetTasks()) != 1 || next.GetHint() != "" {
+		t.Fatalf("next = %v (hint %q), %v; want the ready task and no hint", next.GetTasks(), next.GetHint(), err)
+	}
+
+	// A page past the last one is empty too, but the list is not: no hint there.
+	add(t, st, p.GetId(), "c") // a backlog task, so the hint would fire if it were not guarded
+	past := paging.Encode(paging.KindOffset, "5")
+	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId(), PageSize: 1, PageToken: past})
+	if err != nil || len(next.GetTasks()) != 0 || next.GetHint() != "" {
+		t.Fatalf("next past the last page = %v (hint %q), %v; want an empty page and no hint", next.GetTasks(), next.GetHint(), err)
+	}
+}
+
+// A backlog task that waits on an open one is planned, so the hint counts it too.
+func TestNextHintCountsBlocked(t *testing.T) {
+	st := openStore(t)
+	p := add(t, st, "", "project")
+	a := add(t, st, p.GetId(), "a")
+	b := add(t, st, p.GetId(), "b")
+	if err := link(t, st, b.GetId(), a.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := st.PlanTasks(t.Context(), &taskv1.PlanTasksRequest{RootId: p.GetId(), StartOn: "2026-12-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := st.ListNext(t.Context(), &taskv1.ListNextRequest{ParentId: p.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.GetPlanned() != 2 || !strings.Contains(next.GetHint(), "2 open tasks are in backlog") {
+		t.Fatalf("planned = %d, hint %q: the blocked task must count in both", plan.GetPlanned(), next.GetHint())
+	}
+}
+
+// A miss names its task by id and title; the plan reads the rest.
+func TestMissNamesTask(t *testing.T) {
+	st := openStore(t)
+	root, _ := build(t, st, []spec{{title: "a", hours: 8, due: "2026-11-01"}})
+	plan, err := st.PlanTasks(t.Context(), &taskv1.PlanTasksRequest{RootId: root, StartOn: "2026-12-01"})
+	if err != nil || len(plan.GetMisses()) != 1 {
+		t.Fatalf("misses = %v, %v", plan.GetMisses(), err)
+	}
+	m := plan.GetMisses()[0]
+	if got := m.GetTask(); got.GetId() == "" || !proto.Equal(got, &taskv1.Task{Id: got.GetId(), Title: "a"}) || m.GetDueOn() != "2026-11-01" {
+		t.Fatalf("miss = %v, want the task's id and title only, and its due day beside it", m)
 	}
 }

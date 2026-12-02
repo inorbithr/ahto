@@ -8,7 +8,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
@@ -21,7 +20,7 @@ type Problem struct {
 	Code string `json:"code"`
 	// Message is the backend's message.
 	Message string `json:"message"`
-	// Details are the backend's error details, each as protobuf JSON.
+	// Details are the backend's error details, each as protobuf JSON with the field names of the .proto file.
 	Details []json.RawMessage `json:"details,omitempty"`
 }
 
@@ -38,7 +37,7 @@ func FromError(err error) Problem {
 	}
 	p := Problem{Status: httpStatus(st.Code()), Code: transcode.Snake(st.Code().String()), Message: st.Message()}
 	for _, d := range st.Proto().GetDetails() {
-		raw, err := protojson.Marshal(d)
+		raw, err := transcode.MarshalOptions(true).Marshal(d)
 		if err != nil {
 			// The detail's type is not compiled in: say which type it was.
 			raw, _ = json.Marshal(map[string]string{"@type": d.GetTypeUrl()})

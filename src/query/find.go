@@ -343,8 +343,9 @@ WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
 
 // chainIn is the query of the commits of the first-parent chain from head that change
 // path, with an author time in rg, one row per position: the columns are commit_oid,
-// author_ts, author_name, subject, pos (larger is older) and author_email. release gives
-// back the chain.
+// author_ts, author_name, subject, pos (larger is older) and author_email, the commit's raw
+// email: bucketed turns it into the author key (after the .mailmap), this column is not one.
+// release gives back the chain.
 func (r *Repo) chainIn(ctx context.Context, head git.OID, path string, rg Range) (string, []any, func(), error) {
 	if err := rg.check(); err != nil {
 		return "", nil, nil, err
