@@ -4235,3 +4235,18 @@ Checks:
   paged to 30 unique names with no facets after the first page.
 - **Follow-up.** The three paging mechanisms (gateway `skip`, rpc `page_token`, `pageLines`)
   stay separate layers for now; unifying them is its own issue.
+
+#### Second review (2026-12-02): hint, columns, proof on main
+
+- **The hint was not honest.** After the first page the rest of a cut side list cannot be
+  fetched, and narrower filters on `function_list` compute the facets again: a different,
+  smaller set, not the remainder. `alsoHint` and `docs/gateway.md` now say the rest is not
+  pageable and that narrower filters give a different set, and that `_truncated.also` is the
+  only sign a side list was cut (a client that ignores `_truncated` sees `[]`).
+- **`columns` is never cut.** In a `columns` and `rows` answer a wide `columns` list could pass
+  half the cap and be cut, leaving rows without columns. `trimOthers` now exempts the top-level
+  `columns`; `TestMCPFitWideColumns` (60 columns, 50 rows, cap 2048) fails without the
+  exemption (40 columns on page one) and passes with it.
+- **Behavioural proof on main.** On the code of origin/main, `TestMCPTaskExportFit` (which uses
+  only fields that exist there) compiles and fails: "skip 0: 30131 bytes over the cap of
+  2048". With the change it passes.
