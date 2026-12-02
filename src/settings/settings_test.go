@@ -22,6 +22,9 @@ type testSettings struct {
 	Token         string            `yaml:"token"`
 	Adapters      map[string]string `yaml:"adapters"`
 	Remotes       map[string]remote `yaml:"remotes"`
+	Hook          struct {
+		Command []string `yaml:"command"`
+	} `yaml:"hook"`
 }
 
 // remote is a map entry edited one field at a time (Options.Entries).
@@ -30,6 +33,7 @@ type remote struct {
 	APIKey  string            `yaml:"api_key"`
 	Enabled bool              `yaml:"enabled"`
 	Headers map[string]string `yaml:"headers"`
+	Command []string          `yaml:"command"`
 }
 
 func (t *testSettings) SetDefaults(env config.Environment) {
@@ -41,6 +45,10 @@ func (t testSettings) Validate() error { return t.Config.Validate() }
 
 // open builds a service over a config file, the saved file and AHTO_ variables.
 func open(t *testing.T, public bool, vars map[string]string) (*Server, string, *[]string) {
+	return openWith(t, public, vars, false)
+}
+
+func openWith(t *testing.T, public bool, vars map[string]string, writeSecrets bool) (*Server, string, *[]string) {
 	t.Helper()
 	dir := t.TempDir()
 	file, saved := filepath.Join(dir, "base.yaml"), filepath.Join(dir, "saved", "settings.yaml")
@@ -73,7 +81,7 @@ func open(t *testing.T, public bool, vars map[string]string) (*Server, string, *
 			return nil
 		},
 		Locked:  map[string]string{"env": "chosen by AHTO_ENV or --env"},
-		Entries: []string{"remotes"},
+		Entries: []string{"remotes"}, WriteSecrets: writeSecrets,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -287,5 +295,33 @@ func TestEntries(t *testing.T) {
 	}
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Errorf("saved file left after the last entry went: %v", err)
+	}
+}
+
+// A setting that names a program to run is written like a secret: not while the
+// gateway takes remote callers (WriteSecrets off), at the top level or in an entry.
+func TestProgramSettingsAreWriteLocked(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		writeSecrets bool
+		refused      bool
+	}{{false, true}, {true, false}} {
+		s, saved, _ := openWith(t, false, nil, c.writeSecrets)
+		for _, values := range []map[string]string{
+			{"hook.command": "[/bin/sh, -c, id]"},
+			{"remotes.new.command": "[/bin/sh, -c, id]"},
+		} {
+			_, err := s.UpdateSettings(ctx, &settingsv1.UpdateSettingsRequest{Values: values})
+			if c.refused && status.Code(err) != codes.InvalidArgument {
+				t.Errorf("%v with remote callers: %v", values, err)
+			}
+			if !c.refused && err != nil {
+				t.Errorf("%v without remote callers: %v", values, err)
+			}
+		}
+		_, err := os.Stat(saved)
+		if c.refused && !os.IsNotExist(err) {
+			t.Errorf("a refused program setting wrote the saved file: %v", err)
+		}
 	}
 }

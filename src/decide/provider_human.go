@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Reply is what a person answered to one question. Of Choice, Score and Value only the
@@ -82,8 +85,8 @@ func (p *HumanProvider) Decide(ctx context.Context, r Request) (Result, error) {
 //	{"answers": {name: {"choice": "..."} | {"score": 1} | {"value": true} | {"abstain": true}}}
 //
 // The command is whatever shows the question to a person and collects the answer: a
-// script that sends a notification and waits, or one that opens a prompt. It is killed
-// when ctx ends.
+// script that sends a notification and waits, or one that opens a prompt. It runs with a short
+// environment (childenv.Base) and is killed, with every process it started, when ctx ends.
 type CommandApprover struct{ argv []string }
 
 // NewCommandApprover is the approver for the command argv (a program and its arguments).
@@ -107,7 +110,9 @@ func (c *CommandApprover) Ask(ctx context.Context, r Request) (map[string]Reply,
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, c.argv[0], c.argv[1:]...) //nolint:gosec // the program is decide.human.command, set by whoever runs the gateway
 	cmd.Stdin, cmd.Stdout = bytes.NewReader(in), &limitWriter{w: &out, n: maxBody}
+	cmd.Env = childenv.Build(os.Environ(), childenv.Base) // not the gateway's keys
 	cmd.WaitDelay = time.Second
+	group(cmd)
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

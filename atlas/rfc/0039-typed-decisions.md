@@ -168,6 +168,12 @@ certainty is not a measured frequency. `Settle` now keeps an abstain a provider 
 so it holds under a threshold of 0. Public mode refuses the whole service, so it refuses this
 provider as it refuses the others, and the command is never run.
 
+The command runs with a short environment (`childenv.Base`, the allow list the agent runs use, so
+the gateway's own keys do not reach it) in a process group of its own, so a timeout kills it and
+everything it started. Settings that run a program (`decide.human.command` and
+`agents.mcp.servers.<name>.command`) follow the secret rule: they are not writable by remote
+callers (`Options.WriteSecrets` off), so they are set in the config file or their variable.
+
 Not built: asking the agent first and escalating to a person only when it abstains, and
 recording a person's answer as the outcome of the model's decision. Both can use this provider.
 
@@ -202,5 +208,8 @@ decision informs and never authorizes.
   a fake approver answering yes and no, a timeout that abstains under threshold 0, a cancel,
   public mode refusing human like local, jev and agent, and the command approver end to end.
   They fail before (the types do not exist) and pass after.
+- 2026-12-02: the command gets a short environment and its own process group; settings that
+  name a program to run are write-locked like secrets for remote callers. Tests: the
+  environment, a grandchild dead after the timeout, and the settings refusal.
 - Not built: a batch call, a decision cache, any caller inside ahto, escalation from the agent to
   the human provider, a human answer recorded as an outcome.

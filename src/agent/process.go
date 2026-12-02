@@ -139,25 +139,14 @@ func feed(r io.Reader, ps parser, em *emitter) (listening bool, err error) {
 	return listening, sc.Err()
 }
 
-// agentEnv are the variables of ahto's own environment that every program an agent run
-// starts gets: what it needs to start, find the user's files and reach the network.
-// Everything else, such as cloud keys or tokens in ahto's environment, is dropped.
-var agentEnv = slices.Concat([]string{
-	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "TZ", "LANG", "LC_*",
-	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-	"SSH_AUTH_SOCK", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-	// Windows needs these to start a program and find the user's folders.
-	"SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
-}, childenv.Proxy)
-
-// childEnv is the environment of a CLI run: the agentEnv variables of ahto's own, the
+// childEnv is the environment of a CLI run: the childenv.Base variables of ahto's own, the
 // ones a CLI names in keep, the ones in set, and RunEnv.
 func childEnv(keep []string, set map[string]string) []string {
 	add := make([]string, 0, len(set)+1)
 	for _, k := range slices.Sorted(maps.Keys(set)) {
 		add = append(add, k+"="+set[k])
 	}
-	return childenv.Build(os.Environ(), slices.Concat(agentEnv, keep), append(add, RunEnv+"=1")...)
+	return childenv.Build(os.Environ(), slices.Concat(childenv.Base, keep), append(add, RunEnv+"=1")...)
 }
 
 // version runs `<path> --version` and returns its first line.

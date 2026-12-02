@@ -27,7 +27,10 @@ applies after a restart. A key that a variable or a flag sets is locked, and so 
 `agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
 an entry is taken out by unsetting its key. Secrets are locked too, except the agents' keys
 and MCP headers on a gateway no remote client can reach: those can be saved, never read
-back, and show as a fingerprint. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
+back, and show as a fingerprint. Settings that run a program (every `command`, such as
+`decide.human.command` and `agents.mcp.servers.<name>.command`) are not writable by remote
+callers either: they follow the same rule, so they are saved only on a gateway no remote
+client can reach and are otherwise set in the config file or their variable. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
 
 ## Public mode
 
@@ -186,7 +189,9 @@ runs `decide.human.command`, writes the request to its stdin as JSON (`state` an
 each with `type`, `instructions` and `options`) and reads the person's reply from its stdout:
 `{"answers": {"<question>": {"choice": "bug"} | {"score": 1} | {"value": true} | {"abstain": true}}}`.
 The command is whatever shows the question and collects the answer, for example a script that
-sends a notification and waits. The reply is checked like any provider's (an option that was
+sends a notification and waits. It runs with a short environment (`PATH`, `HOME`, `LANG`, `TMPDIR`, the
+XDG folders and the proxy settings), not the gateway's own variables, and a timeout kills it and every
+process it started. `decide.human.command` is not writable by remote callers. The reply is checked like any provider's (an option that was
 not asked is an error) and has confidence 1; a question left out, declined or unanswered when
 `decide.human.timeout` ends abstains, even with a request threshold of 0. A cancelled call is an
 error. Its answers carry `calibrated: false`. The service refuses a public gateway and, on a gateway that takes remote clients, answers a
