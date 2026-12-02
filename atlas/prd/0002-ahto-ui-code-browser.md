@@ -4195,7 +4195,7 @@ Snapshot frame.
 - A record probe follows the goroutine that ran its line. Every probe site that goroutine runs while the call
   is still on its stack is one step, a log record with `ahto.record.id`, `ahto.record.step` and
   `ahto.record.depth` (how deep below the recorded call). The first step also carries its callers
-  (`ahto.record.frames`, at most 16). Only sites are steps: the lines between them are not seen, and the
+  (`ahto.probe.frames`, at most 16). Only sites are steps: the lines between them are not seen, and the
   page says the values are the ones the sites kept.
 - Limits: a recording keeps at most 32 steps (`probe.RecordSteps`) and runs at most 2 s (`probe.RecordFor`);
   a record probe takes 64 steps over all its recordings (`RecordHits`), then it is done. One recording runs at
@@ -4211,7 +4211,13 @@ Snapshot frame.
   first three are also columns of the Steps table.
 - A root file maps when the build's folder is named like the repository (compared without case) and the
   repository has exactly one file of that name; a file deeper in the repository still needs the longer
-  suffix. Without a repository name the old rule holds.
+  suffix. Without a repository name the old rule holds. A path inside a folder that holds other modules'
+  code (`vendor`, `third_party`, `node_modules`, the Go module cache `pkg/mod`, or a `module@version`
+  folder) never maps this way, so a vendored copy of a module named like the repository is not taken for
+  the repository's own file. A repository the lake does not list is remembered as such, so the mapper does
+  not ask for the list again on every hit.
+- The callers are named `ahto.probe.frames`, not `ahto.record.frames`: the name is not yet released, and
+  snapshot hits are meant to carry the same attribute next.
 - The probe page shows Approve (while pending) and Remove (while open), the same `ProbeActions` as the list.
 
 **Built:**
@@ -4241,10 +4247,14 @@ opened in headless Chrome.
 | Step 5 of a recording (light, dark, phone) | `main.price` at `cart.go:43`, one below the recorded call; `cents = 3240` CHANGED from 3600 at step 4; the code at 6afb46b with the line marked; the call stack of step 1; no local paths, no sideways scroll, no console errors |
 | Step out from step 5 | step 6, `main.checkout` at `cart.go:30`, `i` and `sum` CHANGED |
 | Watches `cents > 3000` and `len(sku)` | per step: step 2 false and 3 (`cents` 450), steps 4 and 5 true and 3, "not kept" on steps that keep neither |
-| Masking | the customer's `PaymentToken` shows "masked" |
+| Masking | the customer's `PaymentToken` shows "masked"; `TestRecordStepRedacts` sends a secret-named value and a struct holding a secret through a step and finds neither secret in any record |
+| Root-file guard | `TestRevisionsAndPaths`: four vendored or cached paths (`vendor/`, `pkg/mod/`, `third_party/`, `foo@v1.2.0/`) under a folder named like the repository map to nothing |
 | The migration | up on a store with snapshot and logpoint rows keeps them; down drops only record probes |
 | `go test ./src/debug ./sdk/go/probe ./cli` | pass; `golangci-lint run ./src/debug/...` 0 issues |
 | `tsc --noEmit`, `node --test` (474 pass, 0 fail, 1 skipped) | clean |
+
+An independent review held the first push for the vendored-path case, the repeated repository lookup and
+the missing redaction test on steps; all three are fixed above and the tests were run again.
 
 With this chunk, the four canvas parts that were missing on 2026-12-01 are built.
 

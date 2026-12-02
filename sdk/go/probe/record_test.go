@@ -130,14 +130,14 @@ func TestRecordFollowsTheCall(t *testing.T) {
 		t.Errorf("step values: i=%q i=%q sum=%q", attr(recs[1], "var.i"), attr(recs[3], "var.i"), attr(recs[4], "var.sum"))
 	}
 
-	frames := attr(recs[0], "ahto.record.frames")
+	frames := attr(recs[0], "ahto.probe.frames")
 	if !strings.Contains(frames, ".checkout record_test.go:") || !strings.Contains(frames, "TestRecordFollowsTheCall record_test.go:") {
 		t.Errorf("frames %q", frames)
 	}
 	if strings.Contains(frames, "/sdk/go/probe/record_test.go") || strings.Contains(frames, "/Users/") {
 		t.Errorf("frames hold a local path: %q", frames)
 	}
-	if attr(recs[1], "ahto.record.frames") != "" {
+	if attr(recs[1], "ahto.probe.frames") != "" {
 		t.Error("a later step names the frames again")
 	}
 
@@ -217,5 +217,28 @@ func TestGoid(t *testing.T) {
 	x, y, me := <-ids, <-ids, goid()
 	if x <= 0 || y <= 0 || me <= 0 || x == y || x == me || y == me {
 		t.Errorf("goroutine ids %d %d %d", x, y, me)
+	}
+}
+
+func TestRecordStepRedacts(t *testing.T) {
+	a, s := newSites(t, 64)
+	ctx := context.Background()
+	type customer struct {
+		ID           int
+		PaymentToken string
+	}
+	s.between = func() { s.other.Hit(ctx, String("token", "tok-secret"), Any("c", customer{42, "pay-secret"})) }
+	s.checkout(ctx, 0)
+	recs := drain(a)
+	if len(recs) < 2 || attr(recs[1], "ahto.record.step") != "2" {
+		t.Fatalf("the call in between is not a step: %d steps", len(recs))
+	}
+	if got := attr(recs[1], "var.token"); got != redacted {
+		t.Errorf("var.token = %q, want redacted", got)
+	}
+	for _, r := range recs {
+		if s := r.String(); strings.Contains(s, "tok-secret") || strings.Contains(s, "pay-secret") {
+			t.Errorf("step %s holds a secret: %s", attr(r, "ahto.record.step"), s)
+		}
 	}
 }

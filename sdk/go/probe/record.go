@@ -74,7 +74,7 @@ func (a *Agent) begin(ctx context.Context, s *Site, p *armed, now time.Time, var
 		return
 	}
 	r.steps = 1
-	extra := []*commonpb.KeyValue{{Key: "ahto.record.frames", Value: frameList(fr)}}
+	extra := []*commonpb.KeyValue{{Key: "ahto.probe.frames", Value: frameList(fr)}}
 	a.send(a.step(ctx, s, r, fr[0].fn, 0, now, vars, extra))
 }
 

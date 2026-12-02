@@ -367,7 +367,7 @@ export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): 
 
 // Recordings (PRD 0005): a record probe's hits are steps. Each carries ahto.record.id (one recording), ahto.record.step
 // (from 1), ahto.record.depth (0 is the recorded function, 1 a function it called) and code.function.name; the
-// first step also names the callers in ahto.record.frames (sdk/go/probe/record.go).
+// first step also names the callers in ahto.probe.frames (sdk/go/probe/record.go).
 
 /** One step of a recording. `path` and `line` are the repository's when the build is in the lake, else what the
  *  agent sent. */
@@ -416,7 +416,7 @@ export function recordings(logs: LogRecord[]): Recording[] {
   const out: Recording[] = [];
   for (const [id, m] of by) {
     const steps = [...m.values()].sort((a, b) => a.step - b.step);
-    const raw = logAttr(steps[0].log, "ahto.record.frames");
+    const raw = logAttr(steps[0].log, "ahto.probe.frames");
     let frames: { fn: string; place: string }[] = [];
     try {
       const x: unknown = raw ? JSON.parse(raw) : [];

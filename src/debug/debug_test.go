@@ -168,6 +168,16 @@ func TestRevisionsAndPaths(t *testing.T) {
 	if got := bestSuffix("/build/ahto/server.go", srv, "ahto"); got != "" {
 		t.Errorf("a base name matching a deeper file maps to %q", got)
 	}
+	for _, f := range []string{
+		"/app/vendor/github.com/foo/ahto/main.go",
+		"/root/go/pkg/mod/github.com/foo/ahto/main.go",
+		"/build/third_party/ahto/main.go",
+		"/cache/github.com/foo@v1.2.0/ahto/main.go",
+	} {
+		if got := bestSuffix(f, srv, "ahto"); got != "" {
+			t.Errorf("someone else's code %s maps to %q", f, got)
+		}
+	}
 	for _, tc := range []struct {
 		file, function string
 		want           bool

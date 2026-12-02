@@ -917,7 +917,7 @@ test("recordings group the steps, newest first, each step once, with the callers
   const logs = [
     stepLog("old", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:00:00Z"),
     stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
-    stepLog("new", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:05:00Z", [], [["ahto.record.frames", frames]]),
+    stepLog("new", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:05:00Z", [], [["ahto.probe.frames", frames]]),
     stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
     stepLog("", 1, 0, "x", "x.go", 1, "2026-12-02T11:00:00Z"),
   ];
@@ -931,7 +931,7 @@ test("recordings group the steps, newest first, each step once, with the callers
   ]);
   assert.deepEqual(r[1].frames, []);
   // Frames that are not a JSON list of strings are dropped, not shown half-read.
-  const bad = recordings([stepLog("b", 1, 0, "f", "f.go", 1, "2026-12-02T10:00:00Z", [], [["ahto.record.frames", "{not json"]])]);
+  const bad = recordings([stepLog("b", 1, 0, "f", "f.go", 1, "2026-12-02T10:00:00Z", [], [["ahto.probe.frames", "{not json"]])]);
   assert.deepEqual(bad[0].frames, []);
   assert.deepEqual(frameOf("pkg.(*T).Run file.go:3"), { fn: "pkg.(*T).Run", place: "file.go:3" });
 });

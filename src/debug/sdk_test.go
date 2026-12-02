@@ -179,7 +179,7 @@ func TestSDKProbe(t *testing.T) {
 			t.Errorf("step %s: %v", n, r)
 		}
 	}
-	frames, ok := attr(steps["1"], "ahto.record.frames")
+	frames, ok := attr(steps["1"], "ahto.probe.frames")
 	if !ok || !strings.Contains(frames, "cartTotal sdk_test.go:") || strings.Contains(frames, "/build/") || strings.Contains(frames, "/Users/") {
 		t.Errorf("frames %q", frames)
 	}

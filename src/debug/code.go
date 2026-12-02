@@ -156,7 +156,10 @@ func (m *mapper) repoName(ctx context.Context, repo string) string {
 	if !ok {
 		m.repositories(ctx)
 		m.mu.Lock()
-		n = m.names[repo]
+		n, ok = m.names[repo]
+		if !ok {
+			m.names[repo] = "" // not listed: not asked again until the names are cleared
+		}
 		m.mu.Unlock()
 	}
 	return n
@@ -214,9 +217,12 @@ func (m *mapper) path(ctx context.Context, repo, commit, file string) string {
 // The base name alone is never enough: net/http/server.go is not src/protocol/server.go.
 // It is for a file at the repository's root built in a folder named as the repository
 // (a clone or a CI checkout): /work/shop/main.go is main.go of the repository "shop".
+// A folder of someone else's code (vendor/, the module cache, a module@version folder)
+// is never such a checkout: /app/vendor/github.com/foo/client/util.go is not util.go of
+// the repository "client".
 func bestSuffix(file string, files []*sourcev1.FileMatch, repoName string) string {
 	want := strings.Split(strings.Trim(file, "/"), "/")
-	inRepoDir := repoName != "" && len(want) >= 2 && strings.ToLower(want[len(want)-2]) == repoName
+	inRepoDir := repoName != "" && len(want) >= 2 && strings.ToLower(want[len(want)-2]) == repoName && !thirdParty(want)
 	best, bestN, tie := "", 0, false
 	for _, f := range files {
 		if k := f.GetKind(); k == "symlink" || k == "gitlink" {
@@ -240,6 +246,24 @@ func bestSuffix(file string, files []*sourcev1.FileMatch, repoName string) strin
 		return ""
 	}
 	return best
+}
+
+// thirdParty says whether a path is inside a folder that holds other modules' code.
+func thirdParty(elems []string) bool {
+	for i, e := range elems {
+		switch e {
+		case "vendor", "third_party", "node_modules":
+			return true
+		case "mod":
+			if i > 0 && elems[i-1] == "pkg" {
+				return true // the Go module cache, $GOPATH/pkg/mod
+			}
+		}
+		if strings.Contains(e, "@") {
+			return true // a module@version folder
+		}
+	}
+	return false
 }
 
 // ref is the CodeRef of a file, line and function a service sent, in the build b.
