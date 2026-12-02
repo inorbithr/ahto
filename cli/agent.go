@@ -270,6 +270,7 @@ func agentRuns() *ucli.Command {
 		ArgsUsage: "[run-id]",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "agent", Usage: "only the runs of this agent"},
+			&ucli.StringFlag{Name: "peer", Usage: "only the runs this peer holds or held: a dispatch peer's name"},
 			&ucli.StringSliceFlag{Name: "state", Usage: "only runs in these states: queued, assigned, running, finished, failed, lost; repeat for more"},
 			&ucli.IntFlag{Name: "limit", Value: 50, Usage: "at most this many runs"},
 			outputFlag(),
@@ -280,7 +281,7 @@ func agentRuns() *ucli.Command {
 					return printRun(ctx, cmd, ac, id)
 				}
 				out, err := ac.ListRuns(ctx, &agentv1.ListRunsRequest{
-					Agent: cmd.String("agent"), States: cmd.StringSlice("state"), PageSize: int32(cmd.Int("limit")),
+					Agent: cmd.String("agent"), Peer: cmd.String("peer"), States: cmd.StringSlice("state"), PageSize: int32(cmd.Int("limit")),
 				})
 				if err != nil {
 					return err

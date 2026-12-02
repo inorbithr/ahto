@@ -175,6 +175,15 @@ func TestRunsAreRecorded(t *testing.T) {
 	if err != nil || len(ol.GetRuns()) != 3 {
 		t.Errorf("ollama runs %v %v", ol, err)
 	}
+	// The peer filter: this server's peer id holds every run here; no other peer holds one.
+	mine, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "peer-a"})
+	if err != nil || len(mine.GetRuns()) != len(all.GetRuns()) {
+		t.Errorf("runs of peer-a %v %v", mine, err)
+	}
+	none, err := c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "elsewhere"})
+	if err != nil || len(none.GetRuns()) != 0 {
+		t.Errorf("runs of another peer %v %v", none, err)
+	}
 
 	for _, tc := range []struct {
 		name string

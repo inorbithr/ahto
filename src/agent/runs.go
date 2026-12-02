@@ -343,7 +343,7 @@ func (s *Server) ListRuns(ctx context.Context, req *agentv1.ListRunsRequest) (*a
 	if err != nil {
 		return nil, err
 	}
-	f := runs.Filter{Agent: req.GetAgent(), Newest: true, After: req.GetPageToken(), Limit: int(req.GetPageSize())}
+	f := runs.Filter{Agent: req.GetAgent(), Peer: req.GetPeer(), Newest: true, After: req.GetPageToken(), Limit: int(req.GetPageSize())}
 	if f.Limit <= 0 {
 		f.Limit = DefaultRunPage
 	}

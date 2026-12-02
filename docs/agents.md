@@ -101,7 +101,7 @@ with identity on.
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
-| `GET /v1/agents/runs` | the runs, newest first; filter by `agent` and `states`, page with `page_size` and `page_token` |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent`, `states` and `peer` (the runs a dispatch peer's sandbox ran), page with `page_size` and `page_token` |
 | `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
 | `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
 
