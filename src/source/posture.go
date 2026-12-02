@@ -214,11 +214,23 @@ func (s *Server) warm(st *state) {
 // analysis matches dependencies against: a hash of their paths, which change with every
 // write.
 func feedsOf(ms ...lake.Manifest) string {
+	return filesOf(func(t string) bool { return strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" }, ms...)
+}
+
+// loginsOf names the author_logins files of the manifests: the GitHub accounts a file's
+// owners and last change show, which a sync adds without a new snapshot (ResolveLogins).
+func loginsOf(ms ...lake.Manifest) string {
+	return filesOf(func(t string) bool { return t == lake.TableAuthorLogins }, ms...)
+}
+
+// filesOf is a hash of the paths of the files of the manifests' tables that keep selects. A
+// lake file is never rewritten, so the answers that read those tables change when it does.
+func filesOf(keep func(table string) bool, ms ...lake.Manifest) string {
 	h := sha256.New()
 	for _, m := range ms {
 		var names []string
 		for t := range m.Tables {
-			if strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" {
+			if keep(t) {
 				names = append(names, t)
 			}
 		}

@@ -34,6 +34,7 @@ const (
 	P2PService_ListPeers_FullMethodName    = "/ahto.p2p.v1.P2PService/ListPeers"
 	P2PService_WatchPeers_FullMethodName   = "/ahto.p2p.v1.P2PService/WatchPeers"
 	P2PService_ListMembers_FullMethodName  = "/ahto.p2p.v1.P2PService/ListMembers"
+	P2PService_GetMemberAt_FullMethodName  = "/ahto.p2p.v1.P2PService/GetMemberAt"
 )
 
 // P2PServiceClient is the client API for P2PService service.
@@ -69,6 +70,13 @@ type P2PServiceClient interface {
 	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
 	// this node does not run.
 	ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error)
 }
 
 type p2PServiceClient struct {
@@ -138,6 +146,16 @@ func (c *p2PServiceClient) ListMembers(ctx context.Context, in *ListMembersReque
 	return out, nil
 }
 
+func (c *p2PServiceClient) GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMemberAtResponse)
+	err := c.cc.Invoke(ctx, P2PService_GetMemberAt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // P2PServiceServer is the server API for P2PService service.
 // All implementations must embed UnimplementedP2PServiceServer
 // for forward compatibility.
@@ -171,6 +189,13 @@ type P2PServiceServer interface {
 	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
 	// this node does not run.
 	ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error)
 	mustEmbedUnimplementedP2PServiceServer()
 }
 
@@ -195,6 +220,9 @@ func (UnimplementedP2PServiceServer) WatchPeers(*WatchPeersRequest, grpc.ServerS
 }
 func (UnimplementedP2PServiceServer) ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListMembers not implemented")
+}
+func (UnimplementedP2PServiceServer) GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMemberAt not implemented")
 }
 func (UnimplementedP2PServiceServer) mustEmbedUnimplementedP2PServiceServer() {}
 func (UnimplementedP2PServiceServer) testEmbeddedByValue()                    {}
@@ -300,6 +328,24 @@ func _P2PService_ListMembers_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _P2PService_GetMemberAt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMemberAtRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_GetMemberAt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, req.(*GetMemberAtRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // P2PService_ServiceDesc is the grpc.ServiceDesc for P2PService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -322,6 +368,10 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListMembers",
 			Handler:    _P2PService_ListMembers_Handler,
+		},
+		{
+			MethodName: "GetMemberAt",
+			Handler:    _P2PService_GetMemberAt_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

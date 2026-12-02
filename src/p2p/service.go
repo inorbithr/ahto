@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -214,6 +215,48 @@ func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (
 		}
 	}
 	return &p2pv1.ListMembersResponse{Members: out}, nil
+}
+
+// GetMemberAt is what the membership log held about one peer at a past time.
+func (s *Server) GetMemberAt(_ context.Context, req *p2pv1.GetMemberAtRequest) (*p2pv1.GetMemberAtResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	id, err := peer.Decode(req.GetPeerId())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
+	if req.GetAt() == nil {
+		return nil, status.Error(codes.InvalidArgument, "at is required")
+	}
+	at := req.GetAt().AsTime()
+	if v2 := nd.LogV2(); v2 != nil {
+		past := v2.SnapshotAt(at)
+		live, named := past.AdmitsAt(id, at)
+		res := &p2pv1.GetMemberAtResponse{Found: named, Live: live, Revoked: named && !live}
+		if g, ok := past.Lookup(id); ok {
+			if g.Person != string(id) { // a workload's person is its own peer id, raw bytes
+				res.Name = g.Person
+			}
+			if g.Expires != 0 {
+				res.Expires = timestamppb.New(time.Unix(g.Expires, 0))
+			}
+		}
+		return res, nil
+	}
+	if nd.Log() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the network has no membership log")
+	}
+	m, ok := nd.Log().MemberAt(id, at)
+	if !ok {
+		return &p2pv1.GetMemberAtResponse{}, nil
+	}
+	res := &p2pv1.GetMemberAtResponse{Found: true, Live: m.Live(at), Revoked: m.Revoked, Name: m.Name, Roles: m.Roles}
+	if !m.Expires.IsZero() {
+		res.Expires = timestamppb.New(m.Expires)
+	}
+	return res, nil
 }
 
 // node is the node of network id: INVALID_ARGUMENT for an empty id, NOT_FOUND for one this

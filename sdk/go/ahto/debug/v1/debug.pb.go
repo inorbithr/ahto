@@ -3304,7 +3304,7 @@ var File_ahto_debug_v1_debug_proto protoreflect.FileDescriptor
 
 const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
-	"\x19ahto/debug/v1/debug.proto\x12\rahto.debug.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa1\x01\n" +
+	"\x19ahto/debug/v1/debug.proto\x12\rahto.debug.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa1\x01\n" +
 	"\aCodeRef\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tR\n" +
@@ -3392,9 +3392,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"page_token\x18\a \x01(\tR\tpageToken\"q\n" +
 	"\x12FindTracesResponse\x123\n" +
 	"\x06traces\x18\x01 \x03(\v2\x1b.ahto.debug.v1.TraceSummaryR\x06traces\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\",\n" +
-	"\x0fGetTraceRequest\x12\x19\n" +
-	"\btrace_id\x18\x01 \x01(\tR\atraceId\"\xa2\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"1\n" +
+	"\x0fGetTraceRequest\x12\x1e\n" +
+	"\btrace_id\x18\x01 \x01(\tB\x03\xe0A\x02R\atraceId\"\xa2\x01\n" +
 	"\x10GetTraceResponse\x125\n" +
 	"\asummary\x18\x01 \x01(\v2\x1b.ahto.debug.v1.TraceSummaryR\asummary\x12)\n" +
 	"\x05spans\x18\x02 \x03(\v2\x13.ahto.debug.v1.SpanR\x05spans\x12,\n" +
@@ -3451,11 +3451,11 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
 	"first_seen\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tfirstSeen\x127\n" +
 	"\tlast_seen\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\blastSeen\x12\x16\n" +
-	"\x06source\x18\t \x01(\tR\x06source\"\\\n" +
-	"\x12ReportCrashRequest\x12\x18\n" +
-	"\aservice\x18\x01 \x01(\tR\aservice\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
-	"\x04text\x18\x03 \x01(\tR\x04text\"H\n" +
+	"\x06source\x18\t \x01(\tR\x06source\"f\n" +
+	"\x12ReportCrashRequest\x12\x1d\n" +
+	"\aservice\x18\x01 \x01(\tB\x03\xe0A\x02R\aservice\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x17\n" +
+	"\x04text\x18\x03 \x01(\tB\x03\xe0A\x02R\x04text\"H\n" +
 	"\x13ReportCrashResponse\x121\n" +
 	"\x05crash\x18\x01 \x01(\v2\x1b.ahto.debug.v1.CrashSummaryR\x05crash\"\x9c\x01\n" +
 	"\x12ListCrashesRequest\x12\x18\n" +
@@ -3466,9 +3466,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"t\n" +
 	"\x13ListCrashesResponse\x125\n" +
 	"\acrashes\x18\x01 \x03(\v2\x1b.ahto.debug.v1.CrashSummaryR\acrashes\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"!\n" +
-	"\x0fGetCrashRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xe3\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"&\n" +
+	"\x0fGetCrashRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\xe3\x01\n" +
 	"\x10GetCrashResponse\x125\n" +
 	"\asummary\x18\x01 \x01(\v2\x1b.ahto.debug.v1.CrashSummaryR\asummary\x124\n" +
 	"\bcrashing\x18\x02 \x01(\v2\x18.ahto.debug.v1.GoroutineR\bcrashing\x125\n" +
@@ -3496,18 +3496,18 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"expireTime\x12\x12\n" +
 	"\x04hits\x18\x0f \x01(\x05R\x04hits\x12\x19\n" +
 	"\bmax_hits\x18\x10 \x01(\x05R\amaxHits\x12*\n" +
-	"\x04code\x18\x11 \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\x9e\x01\n" +
-	"\x12CreateProbeRequest\x12\x18\n" +
-	"\aservice\x18\x01 \x01(\tR\aservice\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
-	"\x04file\x18\x03 \x01(\tR\x04file\x12\x12\n" +
-	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x12\n" +
-	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x18\n" +
+	"\x04code\x18\x11 \x01(\v2\x16.ahto.debug.v1.CodeRefR\x04code\"\xb2\x01\n" +
+	"\x12CreateProbeRequest\x12\x1d\n" +
+	"\aservice\x18\x01 \x01(\tB\x03\xe0A\x02R\aservice\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x17\n" +
+	"\x04file\x18\x03 \x01(\tB\x03\xe0A\x02R\x04file\x12\x17\n" +
+	"\x04line\x18\x04 \x01(\x05B\x03\xe0A\x02R\x04line\x12\x17\n" +
+	"\x04kind\x18\x05 \x01(\tB\x03\xe0A\x02R\x04kind\x12\x18\n" +
 	"\amessage\x18\x06 \x01(\tR\amessage\"A\n" +
 	"\x13CreateProbeResponse\x12*\n" +
-	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"%\n" +
-	"\x13ApproveProbeRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"B\n" +
+	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"*\n" +
+	"\x13ApproveProbeRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"B\n" +
 	"\x14ApproveProbeResponse\x12*\n" +
 	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"\x7f\n" +
 	"\x11ListProbesRequest\x12\x18\n" +
@@ -3518,9 +3518,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"j\n" +
 	"\x12ListProbesResponse\x12,\n" +
 	"\x06probes\x18\x01 \x03(\v2\x14.ahto.debug.v1.ProbeR\x06probes\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n" +
-	"\x12RemoveProbeRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"A\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\")\n" +
+	"\x12RemoveProbeRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"A\n" +
 	"\x13RemoveProbeResponse\x12*\n" +
 	"\x05probe\x18\x01 \x01(\v2\x14.ahto.debug.v1.ProbeR\x05probe\"<\n" +
 	"\x13GetNodeStatsRequest\x12%\n" +
@@ -3557,9 +3557,9 @@ const file_ahto_debug_v1_debug_proto_rawDesc = "" +
 	"\x18ListAgentSessionsRequest\"n\n" +
 	"\x19ListAgentSessionsResponse\x127\n" +
 	"\bsessions\x18\x01 \x03(\v2\x1b.ahto.debug.v1.AgentSessionR\bsessions\x12\x18\n" +
-	"\aenabled\x18\x02 \x01(\bR\aenabled\"(\n" +
-	"\x16GetAgentSessionRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x80\x01\n" +
+	"\aenabled\x18\x02 \x01(\bR\aenabled\"-\n" +
+	"\x16GetAgentSessionRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\x80\x01\n" +
 	"\x17GetAgentSessionResponse\x125\n" +
 	"\asession\x18\x01 \x01(\v2\x1b.ahto.debug.v1.AgentSessionR\asession\x12.\n" +
 	"\x05calls\x18\x02 \x03(\v2\x18.ahto.debug.v1.AgentCallR\x05calls2\xb2\r\n" +

@@ -542,10 +542,10 @@ var File_ahto_decide_v1_decide_proto protoreflect.FileDescriptor
 
 const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1cgoogle/api/annotations.proto\"\x96\x02\n" +
+	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
 	"\rDecideRequest\x12\x14\n" +
-	"\x05state\x18\x01 \x01(\tR\x05state\x12J\n" +
-	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryR\tquestions\x12\x1a\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12O\n" +
+	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0A\x02R\tquestions\x12\x1a\n" +
 	"\bprovider\x18\x03 \x01(\tR\bprovider\x12!\n" +
 	"\tthreshold\x18\x04 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x1aV\n" +
 	"\x0eQuestionsEntry\x12\x10\n" +
@@ -571,11 +571,11 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"calibrated\x1aR\n" +
 	"\fAnswersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
-	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xc4\x01\n" +
-	"\x14RecordOutcomeRequest\x12\x1f\n" +
-	"\vdecision_id\x18\x01 \x01(\tR\n" +
-	"decisionId\x12N\n" +
-	"\boutcomes\x18\x02 \x03(\v22.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryR\boutcomes\x1a;\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xce\x01\n" +
+	"\x14RecordOutcomeRequest\x12$\n" +
+	"\vdecision_id\x18\x01 \x01(\tB\x03\xe0A\x02R\n" +
+	"decisionId\x12S\n" +
+	"\boutcomes\x18\x02 \x03(\v22.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryB\x03\xe0A\x02R\boutcomes\x1a;\n" +
 	"\rOutcomesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x17\n" +

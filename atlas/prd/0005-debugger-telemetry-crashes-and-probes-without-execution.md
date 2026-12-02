@@ -417,3 +417,20 @@ Chunk 1 is done when all of these hold:
     such a service open in the code browser.
   - The details and the proof are in PRD 0002, chunk 91. With it, the four canvas parts missing on 2026-12-01
     are all built.
+- 2026-12-02: what a live probe costs a busy service (issue 276), and the limits checked against it.
+  - **Asked:** PR 157 and chunk 3 promised a measurement; none existed. A small bench with zero, one and two probes armed at a fixed request rate, the added latency (p50, p99) and CPU, one recorded run, and `PROBE_LIMITS` checked against it.
+  - **Built:** `BenchmarkProbeOverhead` in `src/debug/probe_bench_test.go` and `mise run bench:probe` (next to `bench:mcp`; a Benchmark func, so `go test` does not run it). It runs the real Go probe SDK agent, polling and exporting over HTTP, in one service taking 1,000 requests a second for 5 s an arm. A request is a little CPU work and then two probe sites behind `On()`, as `sdk/README.md` shows. The gateway is a stub that answers the poll and drops the exports, so DuckDB work does not land on the service's CPU (a first version with the real store put 27 to 33 % CPU and 5 to 25 ms p99 on the service, all of it the store; `TestSDKProbe` already proves the real gateway answers the same way). No second harness was added; the bench reuses the SDK agent and the benchmark style of `bench:mcp`.
+  - **Two kinds of arm.** `limit` is the product: a probe takes 5 hits and is done, and the bench asks for a new one every 50 ms, so a probe is armed for five requests at a time. `every` is the worst case the hit limit prevents: a probe that never finishes, so every request takes a hit at every armed site. "Hit" columns are the requests that took a hit; the others are all requests.
+  - **Run** (2026-12-02, Apple M4 Pro, 14 cores, macOS arm64, Go 1.27.4, `-benchtime 1x -count 3`, median of the three; CPU is the whole process, so it includes the agent, the stub and the load generator):
+
+    | Arm | Requests with a hit | p50, all requests | p99, all requests | p50, hit requests | p99, hit requests | CPU |
+    |---|---|---|---|---|---|---|
+    | limit, 0 probes | 0 | 18.9 us | 199 us | n/a | n/a | 5.6 % |
+    | limit, 1 probe | about 495 of 5,000 | 19.9 us | 272 us | 48 us | 797 us | 6.3 % |
+    | limit, 2 probes | about 500 of 5,000 | 22.6 us | 1,199 us | 74 us | 2,755 us | 6.8 % |
+    | every, 1 probe | 5,000 | 49 us | 1,359 us | 49 us | 1,359 us | 10.0 % |
+    | every, 2 probes | 5,000 | 58 us | 395 us | 58 us | 395 us | 13.1 % |
+
+  - **Read:** a request does about 19 us of work here, so the numbers are the cost of a probe on a very short request. A hit adds about 30 us at p50 for one probe and 55 us for two (the capture, the call stack and the queue). While a probe is armed but nobody hits it, a request pays two atomic loads (study 0030 measured about 2 ns). The p99 columns move by a factor of three between runs (the three runs of limit, 2 probes gave 796, 1,199 and 1,199 us for all requests), so read them as "under a few milliseconds". No hit was dropped in any run (`dropped` was 0).
+  - **Limits checked, none changed.** 5 hits is at most about 5 x 75 us = 0.4 ms of added work for a probe's whole life, and at 1,000 requests a second it was 6 to 7 % CPU against 5.6 % with none, with the polling included. Even the worst case with no hit limit, which `PROBE_LIMITS` rules out, cost 4 to 7.5 points of one core and kept p50 under 60 us. 2 probes per build is within that, and 30 minutes only bounds how long a probe can wait, since the hits end it first. The numbers do not argue for raising or lowering any of the four limits, so `src/debug/probes.go` and `PROBE_LIMITS` in `ui/app/src/debug.ts` stay as they are; the comment above the limits no longer says "not measured".
+  - **Not measured:** record probes (64 steps, one recording at a time), a service on Linux, and a service whose hot path is long enough that a stack capture is not visible. Hits are sent from one goroutine per request; a service taking thousands of hits a second from one site is stopped by the 5-hit limit long before that.

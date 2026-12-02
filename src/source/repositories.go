@@ -391,18 +391,15 @@ var repoSummarySchema = arrow.NewSchema([]arrow.Field{
 // built-ins are when it is removed or has no snapshot.
 func (s *Server) repoSummary() function.Builtin {
 	return function.Builtin{
-		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, NoRepository: true,
+		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, OptionalRepository: true,
 		Description: "One row per repository the gateway lists, or the one named: commits and authors along the head's first-parent history, " +
 			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
 		Tags:   []string{"repositories", "commits", "authors", "overview"},
 		Params: []function.Param{limitParam(100)},
-		Columns: []function.Col{{Name: "repo", Type: function.Text}, {Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
-			{Name: "first_time", Type: function.Int}, {Name: "last_time", Type: function.Int},
-			{Name: "last_commit", Type: function.Text}, {Name: "last_subject", Type: function.Text}},
+		Columns: []function.Col{{Name: "repo", Type: function.Text, Description: "the repository's name"}, {Name: "commits", Type: function.Int, Description: "commits along the head's first-parent history"}, {Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
+			{Name: "first_time", Type: function.Int, Description: "author time of the first commit, Unix seconds"}, {Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"},
+			{Name: "last_commit", Type: function.Text, Description: "the head commit's id"}, {Name: "last_subject", Type: function.Text, Description: "the head commit's subject line"}},
 		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
-			if call.Commit != "" {
-				return nil, status.Error(codes.InvalidArgument, "repo_summary reads each repository's head and takes no commit")
-			}
 			st, release, err := s.acquire(ctx)
 			if err != nil {
 				return nil, err
@@ -459,20 +456,18 @@ func (s *Server) repoSummary() function.Builtin {
 // one only.
 func (s *Server) sharedAuthors() function.Builtin {
 	return function.Builtin{
-		Name: "shared_authors", Title: "Authors across repositories", Category: function.CategoryHistory, NoRepository: true,
+		Name: "shared_authors", Title: "Authors across repositories", Category: function.CategoryHistory, OptionalRepository: true,
 		Description: "The people who committed to two or more of the listed repositories, most repositories first: the repositories, " +
 			"their commits there and the author time (unix seconds) of the last one. With a repository, only the people who also committed to it. " +
 			"A fork shares its parent's commits, so the parent's authors show in both.",
 		Tags:   []string{"authors", "people", "repositories", "ownership", "multi-repo"},
 		Params: []function.Param{limitParam(100)},
-		Columns: []function.Col{{Name: "author", Type: function.Text}, {Name: "repo_count", Type: function.Int},
+		Columns: []function.Col{{Name: "author", Type: function.Text, Description: "the person, named as author counts name them"},
+			{Name: "repo_count", Type: function.Int, Description: "how many of the listed repositories they committed to"},
 			{Name: "repos", Type: function.Text, Description: "the repositories, comma separated"},
 			{Name: "commits", Type: function.Int, Description: "distinct commits across them"},
 			{Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"}},
 		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
-			if call.Commit != "" {
-				return nil, status.Error(codes.InvalidArgument, "shared_authors reads every repository and takes no commit")
-			}
 			return s.heldQuery(ctx, func(ctx context.Context) (*query.Engine, func(), string, []any, error) {
 				st, release, err := s.acquire(ctx)
 				if err != nil {

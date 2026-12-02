@@ -21,12 +21,12 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"path"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // BaseBackend is the name of the backend served from inside the process.
@@ -105,7 +105,7 @@ func (p Policy) Allows(names ...string) bool {
 	match := func(globs []string) bool {
 		for _, g := range globs {
 			for _, n := range names {
-				if ok, _ := path.Match(g, n); ok && n != "" {
+				if repoglob.Match(g, n) {
 					return true
 				}
 			}
@@ -119,7 +119,7 @@ func (p Policy) validate(key string) []error {
 	var errs []error
 	for name, globs := range map[string][]string{"allow": p.Allow, "deny": p.Deny} {
 		for _, g := range globs {
-			if _, err := path.Match(g, ""); err != nil {
+			if err := repoglob.Syntax(g); err != nil {
 				errs = append(errs, fmt.Errorf("%s.%s %q: %w", key, name, g, err))
 			}
 		}
