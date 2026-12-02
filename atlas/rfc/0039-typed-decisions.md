@@ -170,7 +170,7 @@ provider as it refuses the others, and the command is never run.
 
 The command runs with a short environment (`childenv.Base`, the allow list the agent runs use, so
 the gateway's own keys do not reach it) in a process group of its own, so a timeout kills it and
-everything it started. Settings that run a program (every `command` and `binary`, such as `decide.human.command`,
+everything it started. Settings that run a program (every `command` and `binary`, and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir`, such as `decide.human.command`,
 `agents.mcp.servers.<name>.command` and `agents.claude.binary`) follow the secret rule: they are not writable by remote
 callers (`Options.WriteSecrets` off), so they are set in the config file or their variable.
 
@@ -211,6 +211,6 @@ decision informs and never authorizes.
 - 2026-12-02: the command gets a short environment and its own process group; settings that
   name a program to run are write-locked like secrets for remote callers. Tests: the
   environment, a grandchild dead after the timeout, and the settings refusal. Later the lock also
-  covers `binary` settings, and one `procgroup.Kill` serves the agent, the MCP servers and this command.
+  covers `binary` settings and the firecracker block's program and image paths, and one `procgroup.Kill` serves the agent, the MCP servers and this command.
 - Not built: a batch call, a decision cache, any caller inside ahto, escalation from the agent to
   the human provider, a human answer recorded as an outcome.

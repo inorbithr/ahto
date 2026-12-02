@@ -33,6 +33,20 @@ type testSettings struct {
 			Binary string `yaml:"binary"`
 		} `yaml:"custom"`
 	} `yaml:"agents"`
+	Dispatch struct {
+		Firecracker struct {
+			Jailer      string `yaml:"jailer"`
+			Firecracker string `yaml:"firecracker"`
+			Mkfs        string `yaml:"mkfs"`
+			Kernel      string `yaml:"kernel"`
+			Rootfs      string `yaml:"rootfs"`
+			BaseDir     string `yaml:"base_dir"`
+		} `yaml:"firecracker"`
+		Other struct {
+			Firecracker string `yaml:"firecracker"`
+			Kernel      string `yaml:"kernel"`
+		} `yaml:"other"`
+	} `yaml:"dispatch"`
 	Lake struct {
 		Git struct {
 			Binary string `yaml:"binary"`
@@ -326,6 +340,12 @@ func TestProgramSettingsAreWriteLocked(t *testing.T) {
 			{"agents.claude.binary": "/bin/sh"},
 			{"agents.custom.kimi.binary": "/bin/sh"},
 			{"lake.git.binary": "/bin/sh"},
+			{"dispatch.firecracker.jailer": "/bin/sh"},
+			{"dispatch.firecracker.firecracker": "/bin/sh"},
+			{"dispatch.firecracker.mkfs": "/bin/sh"},
+			{"dispatch.firecracker.kernel": "/boot/x"},
+			{"dispatch.firecracker.rootfs": "/boot/x"},
+			{"dispatch.firecracker.base_dir": "/etc"},
 		} {
 			_, err := s.UpdateSettings(ctx, &settingsv1.UpdateSettingsRequest{Values: values})
 			if c.refused && status.Code(err) != codes.InvalidArgument {
@@ -338,6 +358,17 @@ func TestProgramSettingsAreWriteLocked(t *testing.T) {
 		_, err := os.Stat(saved)
 		if c.refused && !os.IsNotExist(err) {
 			t.Errorf("a refused program setting wrote the saved file: %v", err)
+		}
+	}
+}
+
+// The firecracker keys are locked inside a firecracker block only: a key that ends in
+// the same word elsewhere stays writable.
+func TestProgramLockIsNarrow(t *testing.T) {
+	s, _, _ := openWith(t, false, nil, false)
+	for _, k := range []string{"dispatch.other.firecracker", "dispatch.other.kernel"} {
+		if _, err := s.UpdateSettings(context.Background(), &settingsv1.UpdateSettingsRequest{Values: map[string]string{k: "x"}}); err != nil {
+			t.Errorf("%s was refused: %v", k, err)
 		}
 	}
 }
