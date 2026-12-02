@@ -4376,6 +4376,45 @@ build in `vite preview` on 8298, headless Chrome with nothing else on its debug 
 | Scroll hold on the recording | after Step over the box sat at 388; a wheel moved it to 88; a resize (600 to 456 px high) kept it at 88 with the hit out of view. Without the wheel it stayed at 388 with the hit in view. Step over after a wheel brought the hit back (424) |
 | Build output | no repository name, `0x19`, `pages.dev` host or token in `dist`; the only email is the docs' `git@github.com` example |
 
+#### Chunk 93, second review (2026-12-02)
+
+**Found:** the second review of #318 held it again, on these points:
+- `funcStart` took the nearest line with `func` in it. A function literal that had already closed above the hit
+  (a `sort.Slice` callback) was taken as the hit's function, and a signature over several lines lost its
+  parameters, so they were not placed on the `func` line.
+- `placeValues` did not count the `{` and `}` on the hit line itself, nor a block that opens and closes on one
+  line, so a value could still land in a closed block or miss the loop that holds the hit.
+- The step strip was keyed on the number of steps and the code box on the file and line only, so a new step on
+  the same line did not bring the box back to the hit.
+- `loadSince` deleted its entry when a read failed even if a newer read had replaced it, and kept a read whose
+  file history had failed, so "Changed since" stayed empty until the page was reloaded. `once` in `source.ts`
+  had the same delete.
+- The Crash page called `useSince` once per card, so it read `/v1/debug/targets` and the build range twice.
+
+**Decided:**
+- `funcStart` follows braces: the hit's function is the nearest `{` still open at the hit with `func` before it,
+  and a signature that runs over several lines is joined (`sig`) and handed to `funcParams`.
+- `placeValues` counts the hit line's own braces and nets out a block that opens and closes on the same line.
+- The step strip is keyed on the recording and the open step; the code box on the file, the line and the step
+  (`focus`).
+- One helper, `sharedRead` in `source.ts`, shares a read by key and drops it once it fails or once `keep`
+  refuses its answer, and only when the cache still holds that same read. `once` and `loadSince` both use it;
+  `loadSince` refuses an answer whose builds or file history failed (`sidesError`, `fileError`).
+- The Crash page calls `useSince` once and hands the result to both cards (`ChangedSinceCard`).
+
+**Built:** `ui/app/src/debug.ts` (`funcStart` with `sig`, `placeValues`), `ui/app/src/source.ts` (`sharedRead`),
+`ui/app/src/views/debugger.tsx` (`focus`, the step key, `useSince` once, `ChangedSinceCard`, `loadSince` on
+`sharedRead`), `ui/app/test/debug.test.ts` and `ui/app/test/source.test.ts`.
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 485 tests, 484 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | three of the new `debug.test.ts` cases fail on the `funcStart` and `placeValues` of fcb49a9; the `sharedRead` test fails with an unconditional delete and with eviction on failure only. `source.ts` restored and compared byte for byte |
+| Crash `#/debugger/crash/8bdc506f18fff760` (light, dark, 390 px) | one `/v1/debug/targets` request, five history reads, eight "new in/since" notes, two "Changed since" cards; no sideways scroll, no local paths or emails, no console errors |
+| Recording `01M8VH23HRS4YEXP5B7VJR57PN` | after a wheel moved the box away, Step over brought the hit line (30) back into view and the open step into the strip; no console errors |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
