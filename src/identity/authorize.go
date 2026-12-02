@@ -102,11 +102,18 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		// that repository's identity key, not on the text the caller wrote. A repo that does
 		// not resolve to exactly one repository gets no scoped role.
 		if repo := field(req, "repo"); repo != "" && s.Resolve != nil {
-			if key, ok := s.Resolve(repo); ok {
+			if id, key, ok := s.Resolve(repo); ok {
+				held := false
 				for _, sc := range g.Scoped {
 					if repoglob.Match(sc.Glob, key) {
 						roles |= sc.Roles
+						held = true
 					}
+				}
+				// The call is then served for the repository that was checked: its field
+				// becomes the repository's id, which no later lookup can read as another.
+				if held {
+					pin(req, "repo", id)
 				}
 			}
 		}
@@ -224,6 +231,14 @@ func field(req proto.Message, name protoreflect.Name) string {
 		return ""
 	}
 	return m.Get(fd).String()
+}
+
+// pin sets the string field name of req to v.
+func pin(req proto.Message, name protoreflect.Name, v string) {
+	m := req.ProtoReflect()
+	if fd := m.Descriptor().Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		m.Set(fd, protoreflect.ValueOfString(v))
+	}
 }
 
 // refused journals a call this node refused by rights and answers err.

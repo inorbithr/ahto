@@ -382,24 +382,24 @@ func (s *Server) acquire(ctx context.Context) (*state, func(), error) {
 	return st, st.users.Done, nil
 }
 
-// ResolveRepo is the identity key of the one repository that is not removed which name
+// ResolveRepo is the id and identity key of the one repository that is not removed which name
 // names, found the way every call of this service finds its repo field (Catalog.Find); false
 // when no repository, or more than one, has it, or the lake is not open. The gateway's
 // authorization matches a scoped role's glob on this key.
-func (s *Server) ResolveRepo(name string) (string, bool) {
+func (s *Server) ResolveRepo(name string) (id, key string, ok bool) {
 	if name == "" {
-		return "", false
+		return "", "", false
 	}
 	st, done, err := s.acquire(context.Background())
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	defer done()
 	row, err := st.catalog.Find(name)
 	if err != nil || row.RemovedRun != nil {
-		return "", false
+		return "", "", false
 	}
-	return row.IdentityKey, true
+	return row.RepoID, row.IdentityKey, true
 }
 
 // repo is the repository a request names, or the only one when name is empty.

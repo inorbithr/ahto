@@ -546,9 +546,9 @@ func scopeCatalog() scopeRepos {
 }
 
 // resolve is source.Server.ResolveRepo over the test catalog.
-func (r scopeRepos) resolve(repo string) (string, bool) {
+func (r scopeRepos) resolve(repo string) (id, key string, ok bool) {
 	row, err := r.c.Find(repo)
-	return row.IdentityKey, err == nil
+	return row.RepoID, row.IdentityKey, err == nil
 }
 
 // A scoped role holds for the repository a request will reach, not for the text of its repo
@@ -580,6 +580,11 @@ func TestScopedRoleMatchesResolvedRepo(t *testing.T) {
 		if got := status.Code(err); got != want {
 			t.Errorf("repo %q: %v, want %v", repo, got, want)
 		}
+	}
+	// The call is served for the repository that was checked: its field is the repo's id.
+	req := &sourcev1.SyncRepositoryRequest{Repo: "acme/x"}
+	if _, err := f.svc.Authorize(sc, rpc, req); err != nil || req.GetRepo() != "1" {
+		t.Errorf("an allowed call names %q (%v), want the id 1", req.GetRepo(), err)
 	}
 	f.svc.Resolve = nil
 	if _, err := f.svc.Authorize(sc, rpc, &sourcev1.SyncRepositoryRequest{Repo: "github.com/acme/x"}); status.Code(err) != codes.PermissionDenied {
