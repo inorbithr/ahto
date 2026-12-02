@@ -1068,6 +1068,19 @@ Proof (darwin/arm64, `-race -run 'TestMembers$' -count=200 -cpu 1,4`, 400 runs e
 The flake is rare on a laptop (CI saw it once); the deterministic test is the proof that
 the misreport is gone.
 
+## Built: `ahto p2p status` (2026-12-02)
+
+Asked in issue 283: the command that chunk 3 listed and docs/p2p.md still named as not
+built. It is a client of the running gateway, with no new RPC: `ListNetworks` for the
+networks, their peer IDs, shares and counts, then `GetSelf` and `ListPeers` for each. It
+reuses `withGateway` (the same dial and local sign-in as `ahto agent` and `ahto decide`),
+`newTable` and `printRecords`. Text prints the networks table and the peers table; csv the
+networks table; json and jsonl each network with its `self` and `peers`. `--network` picks one
+network. With p2p off the list is empty and the command prints that p2p is off and exits 0.
+Nothing secret is in the three replies, so none prints. Test: `TestP2PStatus` in
+cli/p2p_test.go over two networks. Live check on 2026-12-02: two networks on one gateway and
+a second node dialing into acme, shown in the PR.
+
 ## Risks
 
 - The membership layer is our own security code.

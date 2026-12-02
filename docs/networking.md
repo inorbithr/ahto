@@ -36,9 +36,6 @@ nothing here depends on them:
   ([RFC 0013](../atlas/rfc/0013-one-content-addressed-store-and-peer-fetch.md);
   see [checks](checks.md#a-go-build-cache));
 - links between two organizations' networks;
-- `ahto p2p status` on the command line. The gateway's read-only P2PService lists the
-  networks, this node's state in each and the peers connected right now
-  ([organizations](p2p.md#the-p2pservice-api)).
 
 ## Set up a network
 
