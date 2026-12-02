@@ -425,7 +425,9 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 	if p.left.Add(-1) < 0 {
 		return
 	}
-	s.a.send(s.a.record(ctx, s, p, now, vars))
+	rec := s.a.record(ctx, s, p, now, vars)
+	rec.Attributes = append(rec.Attributes, at(userStack(), goid(), true)...)
+	s.a.send(rec)
 }
 
 // send queues a record without blocking; with the queue full it is dropped.

@@ -79,7 +79,7 @@ func TestMCPRowsRun(t *testing.T) {
 	failed := proto.Clone(ok).(*functionv1.CallResponse)
 	failed.Run.Status, failed.Run.Error = "failed", &functionv1.Error{Message: "boom"}
 	failed.Error = &functionv1.Error{Message: "boom"}
-	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"cached":false,"run":{"id":"7","duration_ms":12,"status":"failed"}}` {
+	if got := mcpAnswer(t, failed); got != `{"error":{"message":"boom"},"cached":false,"run":{"id":"7","duration_ms":12,"status":"failed"}}` {
 		t.Errorf("failed: %s", got)
 	}
 	// A test run has no id: an ok one leaves the run out.

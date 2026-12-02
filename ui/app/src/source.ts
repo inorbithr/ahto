@@ -120,14 +120,28 @@ const refs = new Map<string, Promise<ResolveResponse>>();
 /** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
 let repositories: Promise<Repository[]> | null = null;
 
-function once<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const had = kept.get(key);
-  if (had) return had as Promise<T>;
+/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
+ *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
+ *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one. */
+export function sharedRead<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+  { keep, max }: { keep?: (v: T) => boolean; max?: number } = {},
+): Promise<T> {
+  const had = cache.get(key);
+  if (had) return had;
+  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
   const p = load();
-  kept.set(key, p);
-  p.catch(() => kept.delete(key));
+  const drop = () => {
+    if (cache.get(key) === p) cache.delete(key);
+  };
+  p.then((v) => (keep && !keep(v) ? drop() : undefined), drop);
+  cache.set(key, p);
   return p;
 }
+
+const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => sharedRead(kept as Map<string, Promise<T>>, key, load);
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));
@@ -189,13 +203,9 @@ export const listRepositoriesPage = async (q: RepoQuery, signal?: AbortSignal): 
 /** A branch, tag, HEAD ("" is HEAD) or full commit id, and a path in its tree ("" is the root),
  *  resolved once per tab until `forgetRefs`. */
 export function resolve(repo: string, rev: string, path = ""): Promise<ResolveResponse> {
-  const key = `${repo}\u0000${rev}\u0000${path}`;
-  const had = refs.get(key);
-  if (had) return had;
-  const p = call<JsonValue>(address("resolve", { repo, rev, path })).then((j) => parse(ResolveResponseSchema, j));
-  refs.set(key, p);
-  p.catch(() => refs.delete(key));
-  return p;
+  return sharedRead(refs, `${repo}\u0000${rev}\u0000${path}`, () =>
+    call<JsonValue>(address("resolve", { repo, rev, path })).then((j) => parse(ResolveResponseSchema, j)),
+  );
 }
 
 /** The commit id a ref names. A full commit id is already one and costs no request. */
@@ -653,10 +663,7 @@ export const getReview = (repo: string, commit: string): Promise<Review | null> 
  *  ListHistory answers empty and ListAuthors and ListFileStats are not served (asked 2026-11-23). `cut`
  *  says older commits exist. */
 export function walkCommits(repo: string, commit: string, max = 400): Promise<{ commits: GetCommitResponse[]; cut: boolean }> {
-  const key = `${repo}\u0000${commit}\u0000${max}`;
-  const kept = walks.get(key);
-  if (kept) return kept;
-  const p = (async () => {
+  return sharedRead(walks, `${repo}\u0000${commit}\u0000${max}`, async () => {
     const commits: GetCommitResponse[] = [];
     let at = commit;
     while (at && commits.length < max) {
@@ -665,10 +672,7 @@ export function walkCommits(repo: string, commit: string, max = 400): Promise<{ 
       at = c.parents[0] ?? "";
     }
     return { commits, cut: !!at };
-  })();
-  walks.set(key, p);
-  p.catch(() => walks.delete(key));
-  return p;
+  });
 }
 const walks = new Map<string, Promise<{ commits: GetCommitResponse[]; cut: boolean }>>();
 
