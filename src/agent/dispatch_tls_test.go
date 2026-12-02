@@ -68,8 +68,9 @@ func testCA(t *testing.T, dir, name string) (caFile string, sign func() tls.Cert
 }
 
 // TestDialPeerTLS: dialPeer trusts the peer's certificate only when it chains to the CA in
-// ca_file. A certificate signed by another CA is refused, and so is any certificate when
-// no ca_file is set (the system roots do not hold the test CA).
+// ca_file and names the host dialled. A certificate signed by another CA is refused, so is
+// one for another host name, and so is any certificate when no ca_file is set (the system
+// roots do not hold the test CA).
 func TestDialPeerTLS(t *testing.T) {
 	dir := t.TempDir()
 	goodCA, sign := testCA(t, dir, "good-ca")
@@ -103,6 +104,7 @@ func TestDialPeerTLS(t *testing.T) {
 	for name, p := range map[string]DispatchPeer{
 		"a certificate from another CA": {URL: url, CAFile: rogueCA},
 		"no ca_file":                    {URL: url},
+		"a wrong host name":             {URL: "https://localhost:" + strings.Split(lis.Addr().String(), ":")[1], CAFile: goodCA},
 	} {
 		err := call(p)
 		if got := code(err); got != codes.Unavailable || !strings.Contains(err.Error(), "failed to verify certificate: x509:") {

@@ -675,24 +675,24 @@ host as `ServerName` and `ca_file` as `RootCAs`. It had no test, because the dis
 use a `Dial` stub that skips it. No bug found in it.
 
 Built: `TestDialPeerTLS` (src/agent/dispatch_tls_test.go) serves TLS on 127.0.0.1 with a
-certificate from one CA. The right `ca_file` passes the handshake, a `ca_file` of another CA
-and no `ca_file` are refused. With verification turned off in `dialPeer` (`InsecureSkipVerify`,
-temporary) the test fails:
+certificate from one CA. The right `ca_file` passes the handshake, a `ca_file` of another CA,
+a certificate for another host name (dialled as `localhost`) and no `ca_file` are refused. With
+verification turned off in `dialPeer` (`InsecureSkipVerify`, temporary) the test fails:
 
 ```
-dispatch_tls_test.go:109: a certificate from another CA: rpc error: code = Unimplemented desc = unknown service ahto.test.v1.Probe, want Unavailable with a certificate verification error
+dispatch_tls_test.go:111: a certificate from another CA: rpc error: code = Unimplemented desc = unknown service ahto.test.v1.Probe, want Unavailable with a certificate verification error
 ```
 
-Live, on a Mac with throwaway CAs and keys that stay out of the repository: gateway B
-(127.0.0.1:18328, `protocol.tls`) and gateway A (127.0.0.1:18326, peer `box` with
-`url: https://127.0.0.1:18328`, `ca_file` the right CA, then the rogue CA).
+Live, on a Mac with throwaway CAs and keys that stay out of the repository (the test CA signs
+a leaf for 127.0.0.1): gateway B (127.0.0.1:18322, `protocol.tls` set) and gateway A
+(127.0.0.1:18321, peer `box` with `url: https://127.0.0.1:18322` and `ca_file`: first the CA
+that signed B's leaf, then a different CA).
 
 ```sh
-ahto --config a.yaml agent run --on box --commit <sha> claude https://github.com/octocat/Hello-World.git "..."
-# right CA: TLS passed, B logged the call and refused it for lack of a session
-ahto: peer box: dispatching: sign in first
-# B: WRN call code=unauthenticated rpc=/ahto.agent.v1.AgentService/Dispatch
-# rogue CA (A restarted with ca_file of the other CA): nothing reached B
+ahto --config a.yaml agent run --on box --commit <sha> claude https://github.com/octocat/Hello-World.git "say hi"
+# right CA: the handshake passed and B answered, with its own refusal (A sent no write token)
+ahto: peer box: dispatching: this write needs the gateway's write token in the Ahto-Write header: identity is off on this loopback gateway. ...
+# rogue CA (A restarted with the other ca_file): nothing reached B
 ahto: ... peer box: dispatching: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
 ```
 
