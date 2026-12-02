@@ -1186,6 +1186,53 @@ export function toolParts(kind: string, text: string): { name: string; rest: str
   return { name: "", rest: text, failed: false };
 }
 
+/** The most characters of a prompt a run's title keeps. */
+export const RUN_TITLE = 90;
+
+/** A run's title: the first line of what the agent was asked (its prompt event), on one line, masked as
+ *  `hideLocal` masks and cut to RUN_TITLE characters. "" when the run has no prompt event. */
+export function runTitle(events: Pick<RunEvent, "kind" | "text">[]): string {
+  const p = events.find((e) => e.kind === "prompt");
+  const t = oneLine(hideLocal(p?.text.split("\n").find((l) => l.trim()) ?? ""));
+  return t.length > RUN_TITLE ? `${t.slice(0, RUN_TITLE - 1).trimEnd()}…` : t;
+}
+
+/** What a run changed, read from its last patch event (PatchText in src/agent/runs.go): the files, the
+ *  commands the agent ran, the hosts its sandbox reached and the ones it was refused, each masked as
+ *  `hideLocal` masks. `tooLarge` is a diff cut at its size limit, `cut` a list cut at its cap. The diff's
+ *  hash is left out. null for a run with no patch event. */
+export type RunChanges = { files: string[]; commands: string[]; hosts: string[]; refused: string[]; tooLarge: boolean; cut: boolean };
+export function runChanges(events: Pick<RunEvent, "kind" | "text">[]): RunChanges | null {
+  const p = [...events].reverse().find((e) => e.kind === "patch");
+  if (!p) return null;
+  const out: RunChanges = { files: [], commands: [], hosts: [], refused: [], tooLarge: false, cut: false };
+  const key = { files: "files", commands: "commands", hosts: "hosts", "refused hosts": "refused" } as const;
+  for (const line of p.text.split("\n")) {
+    const m = /^(files|commands|hosts|refused hosts): (.*)$/.exec(line);
+    if (m) {
+      const k = m[1] as keyof typeof key;
+      out[key[k]] = m[2] === "none" ? [] : m[2].split(k === "commands" ? "; " : ", ").map(hideLocal);
+    } else if (line.startsWith("diff sha256: ")) out.tooLarge = line.endsWith(" (too large to send)");
+    else if (line === "some lists are cut at their cap") out.cut = true;
+  }
+  return out;
+}
+
+/** A run's tool calls: how many it made, how many answered with a failure and the newest failure's seq. */
+export function toolTally(events: Pick<RunEvent, "kind" | "text" | "seq">[]): { calls: number; failed: number; lastFailed: string } {
+  let calls = 0;
+  let failed = 0;
+  let lastFailed = "";
+  for (const e of events) {
+    if (e.kind === "tool_call") calls++;
+    else if (e.kind === "tool_result" && toolParts(e.kind, e.text).failed) {
+      failed++;
+      lastFailed = e.seq;
+    }
+  }
+  return { calls, failed, lastFailed };
+}
+
 /** int64 fields come as strings; a missing one is 0. */
 export const int = (s: string | number | null | undefined) => {
   const n = typeof s === "number" ? s : Number(s ?? 0);

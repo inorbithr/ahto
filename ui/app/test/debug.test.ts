@@ -97,6 +97,10 @@ import {
   stepBefore,
   stepMoves,
   varChanges,
+  runChanges,
+  runTitle,
+  toolTally,
+  RUN_TITLE,
 } from "../src/debug.ts";
 
 // Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
@@ -1351,4 +1355,48 @@ test("answerSummary says what a call answered in a few words", () => {
   assert.equal(ok('{"functions":[{"name":"a"', true), '{"functions":[{"name":"a"');
   assert.equal(ok("", true), "too big to keep");
   assert.equal(ok(""), "");
+});
+
+test("runTitle reads the first line of the prompt, masked and cut", () => {
+  assert.equal(runTitle([]), "");
+  assert.equal(runTitle([{ kind: "state", text: "x" }]), "");
+  assert.equal(runTitle([{ kind: "prompt", text: "\n  Fix   the build in /Users/someone/src/app\nthen test" }]), "Fix the build in ~/src/app");
+  const t = runTitle([{ kind: "prompt", text: "a".repeat(200) }]);
+  assert.equal(t.length, RUN_TITLE);
+  assert.ok(t.endsWith("…"));
+});
+
+test("runChanges reads the last patch event and never its hash", () => {
+  assert.equal(runChanges([{ kind: "answer", text: "ok" }]), null);
+  const c = runChanges([
+    { kind: "patch", text: "files: old.go\ncommands: none\nhosts: none\nbase: abc\ndiff sha256: 00" },
+    {
+      kind: "patch",
+      text: "files: a.go, b/c.ts\ncommands: go test ./...; git diff\nhosts: proxy.golang.org\nrefused hosts: evil.example\nbase: 1234\ndiff sha256: ff (too large to send)\nsome lists are cut at their cap",
+    },
+  ]);
+  assert.deepEqual(c, {
+    files: ["a.go", "b/c.ts"],
+    commands: ["go test ./...", "git diff"],
+    hosts: ["proxy.golang.org"],
+    refused: ["evil.example"],
+    tooLarge: true,
+    cut: true,
+  });
+  const none = runChanges([{ kind: "patch", text: "files: none\ncommands: none\nhosts: none\nbase: x\ndiff sha256: 00" }]);
+  assert.deepEqual(none, { files: [], commands: [], hosts: [], refused: [], tooLarge: false, cut: false });
+  assert.ok(!JSON.stringify(none).includes("sha256"));
+});
+
+test("toolTally counts calls and failures and names the last failure", () => {
+  assert.deepEqual(toolTally([]), { calls: 0, failed: 0, lastFailed: "" });
+  const t = toolTally([
+    { kind: "tool_call", text: "read_file {}", seq: "2" },
+    { kind: "tool_result", text: "read_file failed: no such file", seq: "3" },
+    { kind: "tool_call", text: "run {}", seq: "4" },
+    { kind: "tool_result", text: "run: ok", seq: "5" },
+    { kind: "tool_call", text: "run {}", seq: "6" },
+    { kind: "tool_result", text: "run failed: exit 1", seq: "7" },
+  ]);
+  assert.deepEqual(t, { calls: 3, failed: 2, lastFailed: "7" });
 });
