@@ -105,6 +105,7 @@ func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
 			if err != nil {
 				st.Err = plain(err).Error()
 				failed = append(failed, n.GetId())
+				peers = nil // a failed network lists no peers, so the count and the table agree
 			}
 			st.Peers = peers.GetPeers()
 			all = append(all, st)

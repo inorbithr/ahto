@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -308,7 +309,8 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 // fakeP2P is a P2PService over two networks, one with a peer and a share.
 type fakeP2P struct {
 	p2pv1.UnimplementedP2PServiceServer
-	nets []*p2pv1.Network
+	nets  []*p2pv1.Network
+	selfs atomic.Int32 // GetSelf calls
 }
 
 func (f *fakeP2P) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2pv1.ListNetworksResponse, error) {
@@ -316,6 +318,10 @@ func (f *fakeP2P) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2
 }
 
 func (f *fakeP2P) GetSelf(_ context.Context, r *p2pv1.GetSelfRequest) (*p2pv1.GetSelfResponse, error) {
+	f.selfs.Add(1)
+	if r.GetNetwork() == "noself" {
+		return nil, status.Error(codes.Internal, "self store down")
+	}
 	return &p2pv1.GetSelfResponse{Network: r.GetNetwork()}, nil
 }
 
@@ -323,7 +329,7 @@ func (f *fakeP2P) ListPeers(_ context.Context, r *p2pv1.ListPeersRequest) (*p2pv
 	if r.GetNetwork() == "broken" {
 		return nil, status.Error(codes.Internal, "peer store down")
 	}
-	if r.GetNetwork() != "acme" {
+	if r.GetNetwork() != "acme" && r.GetNetwork() != "noself" {
 		return &p2pv1.ListPeersResponse{}, nil
 	}
 	return &p2pv1.ListPeersResponse{Peers: []*p2pv1.Peer{{PeerId: "12D3KooWlaptop", Name: "laptop-1", Direction: "inbound", LatencyMs: 12, Addrs: []string{"/ip4/127.0.0.1/tcp/4001"}}}}, nil
@@ -343,14 +349,18 @@ func TestP2PStatus(t *testing.T) {
 		t.Cleanup(s.Stop)
 		return lis.Addr().String()
 	}
-	addr := serve(&fakeP2P{nets: []*p2pv1.Network{
+	good := &fakeP2P{nets: []*p2pv1.Network{
 		{Id: "acme", PeerId: "12D3KooWacme", Mode: "server", Reachability: "public", Admission: "list", Connected: 1,
 			Shares: []*p2pv1.Share{{Repo: "github.com/acme/*", Access: "read"}}},
 		{Id: "beta", PeerId: "12D3KooWbeta", Mode: "client", Reachability: "unknown", Admission: "list"},
-	}})
+	}}
+	addr := serve(good)
 	out, err := runCLI(t, "", "p2p", "status", "--gateway", addr)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := good.selfs.Load(); n != 0 {
+		t.Errorf("text output called GetSelf %d times", n)
 	}
 	for _, want := range []string{"acme", "12D3KooWacme", "beta", "12D3KooWbeta", "github.com/acme/* (read)", "laptop-1", "inbound", "12 ms"} {
 		if !strings.Contains(out, want) {
@@ -361,6 +371,10 @@ func TestP2PStatus(t *testing.T) {
 	if err != nil || !strings.Contains(js, `"peer_id": "12D3KooWlaptop"`) || strings.Contains(js, "beta") {
 		t.Errorf("json for acme: %q %v", js, err)
 	}
+	afterJSON := good.selfs.Load()
+	if afterJSON == 0 {
+		t.Error("json output did not call GetSelf")
+	}
 	if _, err := runCLI(t, "", "p2p", "status", "--gateway", addr, "--network", "nope"); err == nil {
 		t.Error("a network this node does not run was accepted")
 	}
@@ -368,21 +382,34 @@ func TestP2PStatus(t *testing.T) {
 	if err != nil || !strings.HasPrefix(csv, "NETWORK,PEER ID,") || !strings.Contains(csv, "beta,12D3KooWbeta") {
 		t.Errorf("csv: %q %v", csv, err)
 	}
+	if n := good.selfs.Load(); n != afterJSON {
+		t.Errorf("csv output called GetSelf %d times", n-afterJSON)
+	}
 	jl, err := runCLI(t, "", "p2p", "status", "--gateway", addr, "-o", "jsonl")
 	if err != nil || len(strings.Split(strings.TrimSpace(jl), "\n")) != 2 || !strings.Contains(jl, `"peer_id":"12D3KooWlaptop"`) {
 		t.Errorf("jsonl: %q %v", jl, err)
 	}
+	if good.selfs.Load() == afterJSON {
+		t.Error("jsonl output did not call GetSelf")
+	}
 	// One network that cannot be read does not wipe the others: it shows its error and the
 	// command fails.
 	bad := serve(&fakeP2P{nets: []*p2pv1.Network{{Id: "acme", PeerId: "12D3KooWacme"}, {Id: "broken", PeerId: "12D3KooWbroken"}}})
-	for _, format := range []string{"text", "csv", "jsonl"} {
+	for _, format := range []string{"text", "csv", "json", "jsonl"} {
 		out, err := runCLI(t, "", "p2p", "status", "--gateway", bad, "-o", format)
+		t.Logf("%s:\n%s", format, out)
 		if err == nil || !strings.Contains(err.Error(), "broken") {
 			t.Errorf("%s: a failing network did not fail the command: %v", format, err)
 		}
 		if !strings.Contains(out, "12D3KooWacme") || !strings.Contains(out, "peer store down") {
 			t.Errorf("%s: want acme and the error of broken:\n%s", format, out)
 		}
+	}
+	// GetSelf failing after ListPeers worked: the network shows its error and no peers.
+	ns := serve(&fakeP2P{nets: []*p2pv1.Network{{Id: "noself", PeerId: "12D3KooWnoself"}}})
+	nsOut, err := runCLI(t, "", "p2p", "status", "--gateway", ns, "-o", "json")
+	if err == nil || !strings.Contains(nsOut, "self store down") || strings.Contains(nsOut, "12D3KooWlaptop") {
+		t.Errorf("GetSelf failure: %q %v", nsOut, err)
 	}
 	off, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{}))
 	if err != nil || !strings.Contains(off, "p2p is off") {
