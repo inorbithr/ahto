@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -204,7 +205,7 @@ func TestOpenInvite(t *testing.T) {
 	}
 }
 
-// Invite refuses what it cannot carry or would make wrong: a psk network, no bootstrap,
+// Invite refuses what it cannot carry or would make wrong: no bootstrap,
 // a ttl out of range.
 func TestP2PInviteRefuses(t *testing.T) {
 	f := newInviteFixture(t)
@@ -221,12 +222,129 @@ func TestP2PInviteRefuses(t *testing.T) {
 	if _, err := ahtoAt(t, f.adminCfg, "invite"); err == nil || !strings.Contains(err.Error(), "no bootstrap") {
 		t.Errorf("invite with no bootstrap: %v", err)
 	}
-	psk := filepath.Join(f.dir, "acme.psk")
-	writeConfig(t, psk, "")
-	writeConfig(t, f.adminCfg, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      psk_file: %s\n      listen: [/ip4/127.0.0.1/tcp/0]\n      bootstrap: [%s]\n", keys, psk, f.boot))
-	if _, err := ahtoAt(t, f.adminCfg, "invite"); err == nil || !strings.Contains(err.Error(), "pre-shared key") {
-		t.Errorf("invite for a psk network: %v", err)
+}
+
+// pskFixture is an admin whose network acme has a pre-shared key and the TCP bootstrap.
+func newPSKFixture(t *testing.T) (f inviteFixture, hexKey string) {
+	t.Helper()
+	f = newInviteFixture(t)
+	keys := filepath.Join(f.dir, "admin")
+	writeConfig(t, f.adminCfg, fmt.Sprintf("p2p:\n  dir: %s\n  networks:\n    - id: acme\n      psk_file: acme.psk\n      listen: [/ip4/127.0.0.1/tcp/0]\n      bootstrap: [%s]\n", keys, f.boot))
+	if _, err := ahtoAt(t, f.adminCfg, "psk"); err != nil {
+		t.Fatal(err)
 	}
+	b, err := os.ReadFile(filepath.Join(keys, "acme.psk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, strings.TrimSpace(strings.Split(string(b), "\n")[2])
+}
+
+// A psk invite carries the key sealed under a one-time code: the joiner with the code gets
+// the same key file, 0600, and the settings point at it; a wrong or missing code, a second
+// join and an expired invite are refused; and the key itself shows nowhere the node prints.
+func TestP2PPSKInvite(t *testing.T) {
+	f, hexKey := newPSKFixture(t)
+	raw, _ := hex.DecodeString(hexKey)
+	leaks := []string{hexKey, base64.StdEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)}
+	noLeak := func(what, text string) {
+		t.Helper()
+		for _, l := range leaks {
+			if strings.Contains(text, l) {
+				t.Errorf("%s shows the pre-shared key", what)
+			}
+		}
+	}
+
+	out, err := ahtoAt(t, f.adminCfg, "invite")
+	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
+	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
+	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
+	if err != nil || inv == nil || code == nil || fp == nil {
+		t.Fatalf("psk invite: %q %v", out, err)
+	}
+	noLeak("invite output", out)
+	if body, _ := base64.RawURLEncoding.DecodeString(inv[1]); len(body) == 0 || strings.Contains(string(body), code[1]) {
+		t.Error("the invite carries its own code")
+	} else {
+		noLeak("invite body", string(body))
+	}
+	if !strings.Contains(out, "--code <code>") {
+		t.Errorf("the join hint does not name --code:\n%s", out)
+	}
+	if _, _, err := openInvite(inv[1], fp[1], time.Now().Add(2*time.Hour)); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("a psk invite past its 1h default life: %v", err)
+	}
+
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	writeConfig(t, saved, "")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	pskPath := filepath.Join(keys, "acme.psk")
+
+	for name, args := range map[string][]string{
+		"no code":    {"join", inv[1], "--fingerprint", fp[1]},
+		"wrong code": {"join", inv[1], "--fingerprint", fp[1], "--code", "AAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		o, err := ahtoAt(t, cfgPath, args...)
+		if err == nil || !strings.Contains(err.Error(), "--code") {
+			t.Errorf("join with %s: %q %v", name, o, err)
+			continue
+		}
+		noLeak(name+" output", o+err.Error())
+		if _, serr := os.Stat(pskPath); serr == nil {
+			t.Errorf("join with %s wrote the key file", name)
+		}
+		if b, _ := os.ReadFile(saved); strings.Contains(string(b), "acme") {
+			t.Errorf("join with %s wrote the saved file:\n%s", name, b)
+		}
+	}
+
+	out, err = ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0")
+	if err != nil || !strings.Contains(out, "peer id: ") {
+		t.Fatalf("join: %q %v", out, err)
+	}
+	noLeak("join output", out)
+	b, err := os.ReadFile(pskPath)
+	if err != nil || !strings.Contains(string(b), hexKey) {
+		t.Fatalf("the joiner's key file: %q %v", b, err)
+	}
+	if fi, _ := os.Stat(pskPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v, want 0600", fi.Mode().Perm())
+	}
+	sb, _ := os.ReadFile(saved)
+	if !strings.Contains(string(sb), "psk_file: acme.psk") {
+		t.Errorf("saved file lacks psk_file:\n%s", sb)
+	}
+	noLeak("saved settings", string(sb))
+	for _, args := range [][]string{{"network", "--network", "acme"}, {"id", "--network", "acme"}} {
+		o, err := ahtoAt(t, cfgPath, args...)
+		if err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		noLeak(args[0]+" output", o)
+	}
+
+	// The same invite again, with the right code, is refused: the node is in the network.
+	if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1]); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a reused invite: %v", err)
+	}
+	// Opened under another network's name the seal does not open.
+	if _, err := openPSK("other", code[1], mustSealed(t, inv[1])); err == nil {
+		t.Error("a seal opened under another network id")
+	}
+}
+
+func mustSealed(t *testing.T, invite string) []byte {
+	t.Helper()
+	b, _ := base64.RawURLEncoding.DecodeString(invite)
+	var inv nodeInvite
+	if err := json.Unmarshal(b, &inv); err != nil || len(inv.PSK) == 0 {
+		t.Fatalf("invite has no sealed psk: %v", err)
+	}
+	return inv.PSK
 }
 
 // TestSignatureDomainsDistinct lists every domain prefix ahto signs or hashes under. No

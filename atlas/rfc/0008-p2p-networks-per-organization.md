@@ -1083,6 +1083,43 @@ Nothing secret is in the three replies, so none prints. Test: `TestP2PStatus` in
 cli/p2p_test.go over two networks. Live check on 2026-12-02: two networks on one gateway and
 a second node dialing into acme, shown in the PR.
 
+## Built: invites for a psk network (2026-12-02)
+
+Asked: issue 282 ("p2p: invites for a psk network"). `ahto p2p invite` refused a network with
+a `psk_file`. Two answers were possible: wrap the key inside the invite, or say psk networks
+never take invites.
+
+Found (code at 12b2c4b2, read 2026-12-02): invites are one signed JSON line in
+`cli/p2p_invite.go`, offline and stateless, valid until `expires`; nothing records that one
+was used, so no invite kind is single use. The CA's signature covers the whole invite. The
+fingerprint is derived from the genesis entry that the invite carries, so it is not a secret.
+`cutIfDenied` in `src/p2p/node.go` is the only allow check and is not touched: the psk is a
+transport layer below it, and an admitted peer must still be in the membership log.
+
+Decided: wrap the key, in the same invite type. A new `psk` field holds the key sealed under a
+one-time code (HKDF-SHA256 of the code, bound to the network id, then AES-256-GCM). The code
+is 128 random bits printed as `code:` and sent apart from the invite, so the invite alone, a
+log of it or a chat history of it does not give the key. The `psk` field is inside what the CA
+signs. Expiry is the only limit on reuse, as for every invite; a psk invite defaults to 1h
+instead of 24h. A single-use token would need a node that remembers spent invites, which the
+offline design has no place for, so it is not added. Why not the key in the clear: the invite
+is long lived text that gets pasted and stored; one more secret sent apart costs the admin one
+line.
+
+Built: `nodeInvite.PSK`, `sealPSK` and `openPSK`, `--code` on `join`, and `writePSKFile`
+shared with `ahto p2p psk` (it was inline there). `join` opens the key before it saves
+anything, writes the key file, then the settings, and removes the file if the save fails.
+Tests in cli/p2p_invite_test.go: `TestP2PPSKInvite` (valid join, no code, wrong code, a second
+join, expiry, the key absent from every output, the saved settings and the invite body, and a
+seal that does not open under another network id). Before the change the test does not build
+(no `PSK` field, no `openPSK`) and the old `TestP2PInviteRefuses` asserted the refusal.
+
+Live check, 2026-12-02: two gateways on ports 18329 and 18330, all data in a worktree folder.
+The admin made the psk and the invite; a wrong code was refused and wrote nothing; the right
+code wrote the same key file (0600) and `psk_file: acme.psk`; a second join was refused; after
+`admit` both gateways showed one member and one connected peer over the psk; the key appeared
+in no log, output or settings file.
+
 ## Risks
 
 - The membership layer is our own security code.

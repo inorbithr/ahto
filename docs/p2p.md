@@ -151,11 +151,27 @@ It prints its peer ID; then here: ahto p2p admit <peer id> --network acme --name
 The invite holds the network id, the log's first entry with the CA key, the bootstrap
 addresses and an expiry. `--ttl` sets how long it is valid: 24h by default, 168h at most.
 `--bootstrap` replaces the network's bootstrap list and can repeat. `--ca-key` reads the CA key
-from another file. Invite refuses a network with a pre-shared key (copy the psk file by hand),
-a network with no bootstrap peers, a network with no membership log yet, and a CA key that
+from another file. Invite refuses a network with no bootstrap peers, a network with no membership log yet, and a CA key that
 does not match the log.
 
 Send the invite one way, and the fingerprint another: a chat message and a phone call, say.
+
+**A network with a pre-shared key.** The same command works. The invite then also holds the
+psk, sealed (AES-256-GCM) under a one-time code the command prints as `code:`. The code is 128
+random bits made for this invite; it is never inside the invite. A psk invite is valid for 1h
+unless you give `--ttl`, and its bootstrap addresses must be tcp. Send three things over
+separate channels: the invite, the fingerprint and the code. On the new node:
+
+```sh
+ahto p2p join <invite> --fingerprint <fingerprint> --code <code>
+```
+
+`join` opens the key with the code, writes it to `<p2p.dir>/<id>.psk` (mode 0600, never
+replacing a file) and saves `psk_file` in the settings. A missing or wrong code, a changed
+invite and a second join on the same node are refused with an error that names neither the
+key nor the code. Whoever holds the invite and the code can read the key, so do not send them
+together; an invite is not single use (it is signed and offline), so its short life is what
+limits a leaked pair. The key shows in no list, status or get response and in no log.
 
 **2. On the new node:**
 
@@ -241,4 +257,3 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 - Enforcing `share` on the paths that move repositories and lake data over the network
   (RFC 0008 chunk 5). Dispatched runs are enforced.
 - `WatchPeers` and `ListMembers` from RFC 0008.
-- Invites for a network with a pre-shared key.
