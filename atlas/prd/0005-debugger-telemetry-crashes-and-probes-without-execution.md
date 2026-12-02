@@ -441,3 +441,55 @@ Chunk 1 is done when all of these hold:
   - **Not built (follow-up issues):** the `-toolexec` wrapper (it must add the SDK to the importcfg), delivering the site
     table to the gateway so it refuses a probe on a line with no site, and capturing values with types.
   - The design and the reasons are in Study 0030, "The build rewriter, first chunk".
+- 2026-12-03: the build rewriter, second chunk (issues 395, 396, 397; closes 275).
+  - **Asked:** run the rewriter inside a real build, tell the gateway which lines have a site, and capture values with
+    types so nothing escapes to the heap while a site is off.
+  - **Built (395, the wrapper):** `entrypoint/probebuild` is a `-toolexec` wrapper: `go build -toolexec probebuild ./...`.
+    It rewrites the packages of the main module (limit them with `AHTO_PROBE_PACKAGES`, a comma list of import path
+    prefixes; `AHTO_PROBE_MODULE` names the module directory), writes the rewritten file to a temp dir under a
+    `//line <path>:1` first line, and adds `sdk/go/probe` and `context` (with their export data from
+    `go list -export -deps`, kept 60 s on disk) to the compile's and the link's `-importcfg`. For `compile` and `link`
+    it changes the answer to `-V=full` (a devel line with a hash of the wrapper's rewriter version and config), so the
+    build cache does not serve plain objects for a probe build. Site file names get the `-trimpath` mapping, so they are
+    the names `runtime.Caller` reports. Vendor, the module cache, the SDK itself, test, generated and cgo files, and a
+    package that fails to rewrite or type-check are compiled plain. A test builds a small app with the wrapper, with and
+    without `-trimpath`, arms a probe and sees the hits; `go vet` and a second (cached) build pass.
+  - **Built (396, the site table):** `probebuild publish -receiver <otlp address> -service S -version V [-trimpath]
+    [packages]` lists the same packages, runs the rewriter and sends the table to `POST /v1/sites` of the gateway's
+    OTLP receiver (loopback only, in batches of about 4,000 sites, a file never split). It is a command apart from the
+    build on purpose: a build served from the cache runs no compile, so a table collected by the wrapper would have gaps.
+    The gateway keeps one row per file of a build (`debug_sites`, migration 00011, pruned with the rest of the debug
+    data). `CreateProbe` refuses a line with no site in a build that has a table, and says why and which lines are
+    nearest; a build with no table (older, or made without the wrapper) is not checked. The new `GetProbeSites` RPC
+    (`GET /v1/debug/probes/sites`) lists a file's probeable lines and their captured variables, so the code view can show
+    them; the view itself is a follow-up.
+  - **Built (397, typed capture):** with go/types the rewriter captures the parameters and locals in scope at a site:
+    integers as `Int64`, floats as `Float`, bools as `Bool`, strings as `String`, and the length of a slice, map or
+    channel as `name.len`. Pointers, structs, interfaces, funcs and errors are left out. At most 8 variables per site,
+    innermost scope first. A function literal captures only its own scope; a shadowed predeclared name (a user `len`)
+    turns that capture off; any type error means no capture. Every capture is a typed argument of `Hit`, so the
+    values are not boxed unless the site is on. `TestSitesDoNotEscape` builds a file with and without sites with
+    `-gcflags=-m` and fails on a new "moved to heap".
+  - **Found while measuring:** the first full build failed on 4 files where every guard carried the function's own
+    `ctx`, which left the `context` import unused. The rewritten file now declares `var _ _ahtocontext.Context`. A unit
+    test on sample files did not hit this; a build of the whole gateway did.
+  - **Measured (2026-12-03, Apple M4 Pro, other work running, so best of four runs):** a site before every statement in
+    all of `src` (38,316 sites in 386 files, 8.1 MB of site table, made in 2 s):
+
+    | | plain | with sites |
+    | --- | --- | --- |
+    | Gateway build, cold cache | 39 s | 55 s |
+    | Gateway binary | 205.5 MB | 227.7 MB (+11 %) |
+    | `identity` Authorize | 316 ns | 415 to 428 ns |
+    | `identity` SessionGet | 11.7 ns | 28 to 33 ns |
+    | `lake` SeenHas | 70 ns | 115 to 120 ns |
+
+    Allocations did not change (0 B/op on Authorize). **Read:** a site at every statement costs a load and a branch per
+    statement, which is large on loops of a few nanoseconds and invisible next to a request. That is why a build picks
+    packages (`AHTO_PROBE_PACKAGES`) rather than everything. The numbers are from a laptop under load: treat them as a bound.
+  - **Decided:** the table is sent by a command, not by the wrapper (cache hits); capture covers only plain values (a
+    struct or pointer would need a copy or a pointer kept alive, which is the escape the issue forbids); a build with no
+    table is not checked, so older builds and plain builds keep working.
+  - **Not built (follow-up issues):** the code view marking probeable lines (UI), capturing errors and struct fields,
+    a persistent export-data cache (the 60 s one is per machine and temp dir), and a change of the SDK source not
+    invalidating the compile cache key.
