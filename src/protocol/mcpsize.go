@@ -407,12 +407,12 @@ func objectMembers(raw []byte) ([]member, bool) {
 	return out, true
 }
 
-// prune leaves out of an MCP answer the object fields that hold nothing: null, [] and
+// prune leaves out of an MCP answer the object fields that hold nothing: null, "", [] and
 // {}, at any depth, and so an object left with no fields. A list keeps every item, since
 // a place in a list means something (a column's values, its nulls). ToJSON writes every
 // field so a REST answer keeps one shape; a model reads every byte of an MCP answer, and
-// in a short rows answer the empty lists were about a quarter of it. Zeros, false and
-// empty strings stay, so a count of 0 still reads as 0.
+// in a short rows answer the empty lists were about a quarter of it. Zeros and false stay, so a
+// count of 0 still reads as 0, and so does a list item that is an empty string.
 func prune(raw []byte) []byte {
 	out, _ := pruneValue(raw)
 	return out
@@ -422,7 +422,7 @@ func prune(raw []byte) []byte {
 func pruneValue(raw []byte) ([]byte, bool) {
 	raw = bytes.TrimSpace(raw)
 	switch {
-	case string(raw) == "null":
+	case string(raw) == "null", string(raw) == `""`:
 		return raw, true
 	case len(raw) > 0 && raw[0] == '{':
 		members, ok := objectMembers(raw)

@@ -24,6 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"
 )
@@ -587,7 +588,9 @@ func taskExport() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				raw, err := protojson.MarshalOptions{UseProtoNames: true, Multiline: true}.Marshal(out.GetExport())
+				opts := transcode.MarshalOptions(true)
+				opts.Multiline = true
+				raw, err := opts.Marshal(out.GetExport())
 				if err != nil {
 					return err
 				}
@@ -801,7 +804,7 @@ func printProto[M proto.Message](cmd *ucli.Command, recs []M, doc proto.Message,
 	if textOutput(cmd) {
 		return printRecords(cmd, nil, nil, t)
 	}
-	opts := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}
+	opts := transcode.MarshalOptions(false)
 	rows := make([]json.RawMessage, 0, len(recs))
 	for _, m := range recs {
 		raw, err := opts.Marshal(m)

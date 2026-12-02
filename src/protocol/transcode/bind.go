@@ -52,7 +52,7 @@ func fieldErr(path string, err error) error {
 
 // MarshalOptions are the one set of JSON options of every answer: the field names of
 // the .proto file, and with sparse false, fields at their zero value written too, so the
-// shape of an answer does not depend on its values.
+// shape of an answer does not depend on its values. An MCP answer is ToJSON, then pruned.
 func MarshalOptions(sparse bool) protojson.MarshalOptions {
 	return protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: !sparse}
 }
@@ -60,14 +60,8 @@ func MarshalOptions(sparse bool) protojson.MarshalOptions {
 // ToJSON writes a message as JSON with the field names of the .proto file. Fields at
 // their zero value are written too, so the shape of an answer does not depend on its
 // values.
-func ToJSON(m proto.Message) ([]byte, error) { return toJSON(m, false) }
-
-// ToSparseJSON is ToJSON without the fields at their zero value: an MCP answer is read
-// by a model that pays for every byte.
-func ToSparseJSON(m proto.Message) ([]byte, error) { return toJSON(m, true) }
-
-func toJSON(m proto.Message, sparse bool) ([]byte, error) {
-	raw, err := MarshalOptions(sparse).Marshal(m)
+func ToJSON(m proto.Message) ([]byte, error) {
+	raw, err := MarshalOptions(false).Marshal(m)
 	if err != nil {
 		return nil, err
 	}

@@ -27,10 +27,10 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		return nil, err
 	}
 	state := stateName(req.GetState())
-	switch state {
-	case "":
+	if state == "" {
 		state = "backlog"
-	case "done", "dropped":
+	}
+	if isClosed(state) {
 		return nil, refusal(ruleState, "a task is added open; add it, then set it "+state+" with SetState")
 	}
 	var out *row

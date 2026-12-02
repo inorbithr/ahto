@@ -11,17 +11,23 @@ import (
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
-// An MCP answer leaves out the fields at their zero value; REST keeps writing them.
+// An MCP answer leaves out what prune leaves out (empty strings, nulls, empty lists); REST keeps writing
+// every field, and a count of 0 or a false still reads.
 func TestMCPLeavesOutEmptyFields(t *testing.T) {
 	out := &taskv1.AddTaskResponse{Task: &taskv1.Task{Id: "t1", Title: "proj", Version: "v1"}}
 	raw, err := mcpJSON(dynamic(t, out))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{`"body"`, `"size"`, `"start_on"`, `"assignee"`, `"repository_id"`, `"pr"`, `"deleted"`} {
+	raw = prune(raw)
+	for _, f := range []string{`"body"`, `"size"`, `"start_on"`, `"assignee"`, `"repository_id"`, `"pr"`} {
 		if strings.Contains(string(raw), f) {
 			t.Errorf("MCP answer has %s: %s", f, raw)
 		}
+	}
+	// A 0 and a false stay: a missing key must never stand for a value that was written.
+	if !strings.Contains(string(raw), `"hours":0`) || !strings.Contains(string(raw), `"deleted":false`) {
+		t.Errorf("MCP answer lost a zero or a false: %s", raw)
 	}
 	if !strings.Contains(string(raw), `"title":"proj"`) {
 		t.Errorf("MCP answer lost the title: %s", raw)

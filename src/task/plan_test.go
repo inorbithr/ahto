@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/internal/paging"
 )
 
 // spec is a task of a planning case: a title, its hours, due day and start day, and
@@ -298,6 +299,14 @@ func TestNextAgreesWithPlan(t *testing.T) {
 	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId()})
 	if err != nil || len(next.GetTasks()) != 1 || next.GetHint() != "" {
 		t.Fatalf("next = %v (hint %q), %v; want the ready task and no hint", next.GetTasks(), next.GetHint(), err)
+	}
+
+	// A page past the last one is empty too, but the list is not: no hint there.
+	add(t, st, p.GetId(), "c") // a backlog task, so the hint would fire if it were not guarded
+	past := paging.Encode(paging.KindOffset, "5")
+	next, err = st.ListNext(ctx, &taskv1.ListNextRequest{ParentId: p.GetId(), PageSize: 1, PageToken: past})
+	if err != nil || len(next.GetTasks()) != 0 || next.GetHint() != "" {
+		t.Fatalf("next past the last page = %v (hint %q), %v; want an empty page and no hint", next.GetTasks(), next.GetHint(), err)
 	}
 }
 

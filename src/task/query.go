@@ -396,7 +396,7 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		return nil, err
 	}
 	resp.NextPageToken = paging.Next(offset, size, total)
-	if total == 0 {
+	if total == 0 && offset == 0 {
 		// Nothing is ready: say what is open instead, so an agent knows to set a task ready.
 		hold := append([]string{`t.state = 'backlog'`}, where[1:]...)
 		var n int
@@ -404,7 +404,11 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 			return nil, err
 		}
 		if n > 0 {
-			resp.Hint = fmt.Sprintf("No task is ready. %d open tasks are in backlog (task_plan_tasks counts them): set one ready with task_set_state to list it here.", n)
+			noun := "open tasks are"
+			if n == 1 {
+				noun = "open task is"
+			}
+			resp.Hint = fmt.Sprintf("No task is ready. %d %s in backlog (PlanTasks counts them): set one ready with SetState to list it here.", n, noun)
 		}
 	}
 	return resp, nil
