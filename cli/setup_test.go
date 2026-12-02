@@ -12,7 +12,7 @@ import (
 	"github.com/inorbithr/ahto/skills"
 )
 
-const setupToken = "tok-0123456789abcdef"
+const setupToken = "test-write-token"
 
 // fakeSetup is an agentSetup over a temp home with the named commands on a fake PATH.
 // claude mcp get fails unless claudeHas, and every run is recorded.
