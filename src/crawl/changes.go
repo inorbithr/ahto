@@ -9,12 +9,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-enry/go-enry/v2"
 	"github.com/go-enry/go-enry/v2/data"
 
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/third_party/enry"
 )
 
 // Modes of a diff-tree side that are not a file version.

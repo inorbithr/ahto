@@ -17,7 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-enry/go-enry/v2"
 	pq "github.com/parquet-go/parquet-go"
 	"github.com/rs/zerolog"
 
@@ -28,6 +27,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/third_party/enry"
 )
 
 // Stats is what a Run did, by derived table.

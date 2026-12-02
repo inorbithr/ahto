@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -53,13 +55,16 @@ func WriteTable(w io.Writer, t Table) error {
 	for _, row := range t.Rows {
 		measure(row)
 	}
+	// Padding is written as one slice of spaces, not a byte at a time: for golang/go's
+	// 16,500 files that was most of the table's time (atlas/studies/0008).
+	spaces := strings.Repeat(" ", slices.Max(append(widths, 0))+2)
 	bw := bufio.NewWriterSize(w, 64<<10)
 	write := func(row []string) {
 		for i, c := range row {
 			_, _ = bw.WriteString(c)
 			if i < len(row)-1 {
-				for n := widths[i] + 2 - utf8.RuneCountInString(c); n > 0; n-- {
-					_ = bw.WriteByte(' ')
+				if n := widths[i] + 2 - utf8.RuneCountInString(c); n > 0 {
+					_, _ = bw.WriteString(spaces[:n])
 				}
 			}
 		}

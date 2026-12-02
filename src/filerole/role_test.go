@@ -3,7 +3,7 @@ package filerole
 import (
 	"testing"
 
-	"github.com/go-enry/go-enry/v2"
+	"github.com/inorbithr/ahto/third_party/enry"
 )
 
 func TestOf(t *testing.T) {

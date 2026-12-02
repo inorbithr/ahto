@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-enry/go-enry/v2"
-
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/third_party/enry"
 )
 
 // TestBenchTodoCount measures todo_count over every blob of one tree of a mirror, once in

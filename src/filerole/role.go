@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/go-enry/go-enry/v2"
+	"github.com/inorbithr/ahto/third_party/enry"
 )
 
 // The roles, from the first rule that holds to the last.
