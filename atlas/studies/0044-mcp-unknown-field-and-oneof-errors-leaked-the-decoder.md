@@ -53,3 +53,12 @@ Tests: `TestFieldPaths` (nested message, camelCase, repeated message, map value,
 list, enum in a nested message and in a list item, each with its exact path) and
 `TestKeyOrderAndLength`. With `enum.go` and `bind.go` put back to origin/main, these and the
 three first tests all failed, with the decoder text in the answer; restored, they pass.
+
+Second review (2026-12-02): an enum value was echoed whole (a 5000-character value gave a
+5145-character error); `enumError` now cuts it like a key, which covers the query-string path
+too (`TestLongEnumValue`). A map-value error (`field args: key "a": want a string, number or
+boolean`) had the decoder prefix because it was a plain error; it is a `requestError` now
+(`TestMapOfStrings`). `TestOpenShapes` pins what is not refused: any key inside a Struct or an
+Any. `TestFieldPaths` gained a recursive type (`google.api.HttpRule.additionalBindings`), with
+the path through every level. A map of strings still reads as before: a number or boolean
+becomes its text, an object is refused naming the field and key.
