@@ -27,14 +27,15 @@ library only and builds without cgo.
 
 `scripts/get.sh` installs a release for this user: it picks the binary for this machine,
 checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
-`ahto version` and `ahto doctor`. `--claude` also registers the gateway in Claude Code with
-the `Ahto-Write` header from `ahto write-token`, as `mise run mcp:add` does; the token is
-never printed. `--dry-run` says every step and changes nothing. On a terminal it
+`ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`: it registers the gateway
+with Claude Code, Codex, Gemini CLI, Cursor and VS Code, with the `Ahto-Write` header, and
+installs the skill, as `mise run mcp:add` does; the token is never printed. `--claude` does
+the same for Claude Code only. `--dry-run` says every step and changes nothing. On a terminal it
 draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour
 off); piped into a log it writes the same steps as plain lines.
 
 ```sh
-sh scripts/get.sh --dry-run --claude     # see what it would do
+sh scripts/get.sh --dry-run --setup      # see what it would do
 sh scripts/get.sh                        # the newest GitHub release
 sh scripts/get.sh --version v0.1.0       # that release
 sh scripts/get.sh --from dist            # the release `mise run release` wrote to dist/
