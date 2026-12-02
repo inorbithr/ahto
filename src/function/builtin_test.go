@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -310,6 +311,49 @@ func TestBuiltinArrowRoute(t *testing.T) {
 		if w := get(c.method, c.target); w.Code != c.want {
 			t.Errorf("%s %s = %d, want %d: %s", c.method, c.target, w.Code, c.want, w.Body.String())
 		}
+	}
+}
+
+// TestRunLogWritesBehind: a run is kept in memory at once and written to the file later,
+// once for a burst; flush writes what waits, and remove cancels a write that waits.
+func TestRunLogWritesBehind(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), RunsDir, "f.json")
+	l := &runLog{path: path}
+	for range 3 {
+		l.add(&functionv1.FunctionRun{})
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("add wrote the file at once: %v", err)
+	}
+	if err := l.flush(); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := openRunLog(filepath.Dir(filepath.Dir(path)), "f")
+	if err != nil || len(kept.runs) != 3 || kept.seq != 3 {
+		t.Fatalf("after flush the file keeps %d runs to id %d (%v), want 3 to 3", len(kept.runs), kept.seq, err)
+	}
+
+	// Without a flush the waiting write lands by itself.
+	l.add(&functionv1.FunctionRun{})
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if kept, _ = openRunLog(filepath.Dir(filepath.Dir(path)), "f"); kept.seq == 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting write never landed: the file keeps id %d, want 4", kept.seq)
+		}
+	}
+
+	l.add(&functionv1.FunctionRun{})
+	if err := l.remove(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a write that waited brought back the file of a removed log: %v", err)
 	}
 }
 
