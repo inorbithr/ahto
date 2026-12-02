@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func savedAddrs(t *testing.T, s Settings, n Network) map[string][]string {

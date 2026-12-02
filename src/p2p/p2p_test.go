@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func off() *bool { f := false; return &f }

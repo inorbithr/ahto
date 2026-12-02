@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func parseLines(p parser, lines ...string) []Event {
@@ -651,17 +653,13 @@ func TestProxyClosesWhenStartFails(t *testing.T) {
 // waitClosed fails the test unless the proxy at url stops answering soon.
 func waitClosed(t *testing.T, url string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	testwait.Eventually(t, "the proxy to stop answering after the run ended", func() bool {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/x", nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return
+			return true
 		}
 		_ = resp.Body.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("the proxy still answers after the run ended")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 }

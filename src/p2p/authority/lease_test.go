@@ -16,17 +16,14 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // leased waits for every one of ms to hold a lease.
 func leased(t *testing.T, ms ...*member) {
 	t.Helper()
 	for _, m := range ms {
-		for end := time.Now().Add(5 * time.Second); !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("no lease")
-			}
-		}
+		testwait.Eventually(t, "a lease", m.le.Leased)
 	}
 }
 
@@ -163,11 +160,7 @@ func TestLeaseWokenLaptop(t *testing.T) {
 	if le.Leased() {
 		t.Fatal("a lease outlived the sleep")
 	}
-	for end := time.Now().Add(5 * time.Second); le.renew() != nil; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("no renewal after the wake")
-		}
-	}
+	testwait.Eventually(t, "a renewal after the wake", func() bool { return le.renew() == nil })
 	if !le.Leased() {
 		t.Fatal("no lease after a renewal")
 	}
@@ -373,11 +366,7 @@ func TestLeaseServing(t *testing.T) {
 			}
 			apply(t, m, fr...)
 			install(t, m, 1, time.Now().Add(time.Hour).Unix(), ms, m)
-			for end := time.Now().Add(5 * time.Second); grantEpoch(m) != 1 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatal("no lease under the certificate")
-				}
-			}
+			testwait.Eventually(t, "a lease under the certificate", func() bool { return grantEpoch(m) == 1 && m.le.Leased() })
 			le := m.le
 			le.Close() // no renewal lands between a clock jump and the check
 			m.le = nil
@@ -433,11 +422,7 @@ func BenchmarkLeased(b *testing.B) {
 	m := leader(b, ms...)
 	apply(b, m, fr...)
 	install(b, m, 1, time.Now().Add(time.Hour).Unix(), ms, m)
-	for end := time.Now().Add(5 * time.Second); grantEpoch(m) != 1 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			b.Fatal("no lease under the certificate")
-		}
-	}
+	testwait.Eventually(b, "a lease under the certificate", func() bool { return grantEpoch(m) == 1 && m.le.Leased() })
 	for name, f := range map[string]func() bool{"Leased": m.le.Leased, "Serving": m.le.Serving} {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()

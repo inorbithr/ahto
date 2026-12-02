@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -25,6 +24,8 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // testCA is a CA key in its own directory and a log that holds only its genesis.

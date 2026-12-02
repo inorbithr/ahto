@@ -9,11 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/routing"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func inTable(nd *Node, id peer.ID) bool {

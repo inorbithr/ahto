@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // upstream is a TLS server that answers with the headers it got, and streams three
@@ -297,16 +299,11 @@ func TestCloseStopsTheListener(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s = start(t, ctx, up, "")
 	cancel()
-	deadline := time.Now().Add(5 * time.Second)
-	for answers(t, s) {
-		if time.Now().After(deadline) {
-			t.Fatal("the route still answers after its context ended")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testwait.Eventually(t, "the route to stop answering after its context ended", func() bool { return !answers(t, s) })
 
 	http.DefaultClient.CloseIdleConnections()
 	up.Client().CloseIdleConnections()
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) && runtime.NumGoroutine() > before {
 		time.Sleep(10 * time.Millisecond)
 	}

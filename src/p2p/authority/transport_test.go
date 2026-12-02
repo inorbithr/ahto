@@ -21,6 +21,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // member is one node of a test group on a real libp2p host on loopback.
@@ -143,15 +144,17 @@ func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []r
 // leader waits for one of ms to lead and returns it.
 func leader(tb testing.TB, ms ...*member) *member {
 	tb.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	var lead *member
+	testwait.Eventually(tb, "a leader", func() bool {
 		for _, m := range ms {
 			if m.g.State() == raft.Leader {
-				return m
+				lead = m
+				return true
 			}
 		}
-	}
-	tb.Fatal("no leader")
-	return nil
+		return false
+	})
+	return lead
 }
 
 // apply commits fr on m, the leader. A frame whose commit is lost with the lead is sent
@@ -177,16 +180,18 @@ func lostLead(err error) bool {
 // follows waits for m to hear of a voter that leads and returns it, m itself included.
 func follows(tb testing.TB, m *member) *member {
 	tb.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	var lead *member
+	testwait.Eventually(tb, "a voter that leads", func() bool {
 		addr, _ := m.g.LeaderWithID()
 		for _, o := range m.voters {
 			if string(addr) == o.nd.ID().String() && o.g.State() == raft.Leader {
-				return o
+				lead = o
+				return true
 			}
 		}
-	}
-	tb.Fatal("no leader")
-	return nil
+		return false
+	})
+	return lead
 }
 
 // converge waits for every member to hold want's log.
