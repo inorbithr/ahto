@@ -19,10 +19,10 @@ import (
 const cacheEntries = 1024
 
 // keptEntries is how many answers the server keeps across manifests (Server.kept): code
-// scans and security analyses by commit, repository stats by snapshot. A new manifest
-// that leaves a repository's snapshot as it was (a sync that found nothing new) reads
-// none of them again.
-const keptEntries = 256
+// scans and security analyses by commit, repository stats by snapshot, file answers by
+// snapshot and commit. A new manifest that leaves a repository's snapshot as it was (a
+// sync that found nothing new, a crawl of another repository) reads none of them again.
+const keptEntries = 1024
 
 // lru is a cache of answers that drops the least recently used, past n entries or past
 // bytes of memory together (bytes of 0 or less: no byte bound; answer_memory, RFC 0043).

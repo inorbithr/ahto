@@ -392,3 +392,39 @@ src/lake/lake_test.go.
 
 Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
 the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.
+
+## G26 follow-up: the first get_file of a new manifest (#348, 2026-12-02)
+
+What was asked: after the slow-call line, (1) refuse a `start_line` past the end of the file before paying for
+owners and co-changes, (2) make the cold `query.Repo.File` cheaper, (3) study whether a file answer is valid across
+manifests, since a busy gateway installs one about every 2 s and the per-state cache (`cached()`) starts empty each time.
+
+What was found (bench repo, `BenchmarkGetFileCold`, quiet machine, min of 8 runs of 15 iterations, cold state):
+
+- Phases of a cold whole-file read: lookup about 14 ms, entries about 35 to 42 ms (the stats query and the first
+  chain, graph and fp_chain build, all per state), owners about 24 to 26 ms, co-changes about 11 ms. Owners and
+  co-changes were read one after the other.
+- A past-end `start_line` paid all of it (62 ms min) only to be refused afterwards.
+- Validity across manifests: owners and co-changes follow the first-parent history up to the resolved commit, the
+  `.mailmap` at the repository's snapshot head, and the profiles read from `author_logins`, which a sync changes
+  without a new snapshot. So (repo, commit, path) alone is not valid; with the lake id, the repository's snapshot, the
+  `author_logins` file fingerprint, the public flag and the resolved commit it is. A new manifest for another
+  repository, or any table that does not feed the answer, leaves all of those as they were.
+
+What was decided and built:
+
+- Gate: `FileTimed` takes a gate called with the entry as soon as it is known; `GetFile` reads the blob, counts lines
+  and refuses a past-end `start_line` there. A refusal is not cached. Past-end cold call 62 to 41 ms (median 72 to 43).
+- Owners now run beside the co-changes SQL, so the phases overlap: whole-file cold call 49 to 44 ms (median 51 to 45).
+  The dominant entries phase is per-state set-up and is not cut here.
+- Carry: the answer is also kept in `Server.kept`, the existing server-level byte-bounded cache (`src/internal/lru`,
+  budget `Answers().Kept`), under lake id, repo id, snapshot, `author_logins` fingerprint, public flag, commit and
+  path. `keptEntries` went from 256 to 1024 so file answers do not push out the scans. No second cache type. The
+  manifest-file fingerprint of `feedsOf` and the new `loginsOf` are one helper, `filesOf`. A get_file on a new
+  manifest of the same snapshot (`BenchmarkGetFileNewManifest`) took about 10 ms under heavy machine load, against
+  100 ms for the cold whole file measured in the same run; the quiet cold figure is 44 ms.
+- Tests: `TestGetFileSurvivesANewManifest`, `TestGetFilePastEndSkipsOwners`, `TestLoginsOf` in
+  src/source/getfile_bench_test.go. See ADR 0041.
+
+Not done: the per-state entries phase (stats and chain build) is unchanged; the benchmarks were noisy because the
+machine was loaded by other sessions at times, so the quiet-run numbers above are the ones to trust.

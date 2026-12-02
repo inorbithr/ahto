@@ -89,7 +89,8 @@ type Server struct {
 
 	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
 	// that depend on a commit or a snapshot only (code scans, security analyses,
-	// repository stats) across manifests, since neither ever changes.
+	// repository stats) across manifests, since neither ever changes; and the answers of
+	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
@@ -118,6 +119,9 @@ type state struct {
 	// feeds names the advisory, KEV and EPSS files of the manifest (feedsOf): a security
 	// analysis depends on them and on the commit only.
 	feeds string
+	// logins names the author_logins files of the manifest (loginsOf): a file answer kept
+	// across manifests (Server.file) is read again when they change.
+	logins string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -276,7 +280,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, nil
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
