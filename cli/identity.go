@@ -21,12 +21,13 @@ import (
 // membership log, and the authority group that commits that log. close shuts all of it
 // down.
 type member struct {
-	svc   *identity.Service
-	log   *p2p.LogV2
-	group *authority.Group
-	owner []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
-	key   ed25519.PrivateKey // the node key, the delegated admin of a network founded here
-	close func()
+	network string // the id of the network whose log this identity serves
+	svc     *identity.Service
+	log     *p2p.LogV2
+	group   *authority.Group
+	owner   []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
+	key     ed25519.PrivateKey // the node key, the delegated admin of a network founded here
+	close   func()
 }
 
 // authorityMember is the identity of network n on node nd, nil (identity off) unless n's
@@ -104,7 +105,7 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	svc.Self = nd.ID().String() // the audience of its challenges, so a signature for this node signs in nowhere else
 	svc.Writer, svc.Key = g, nk // invites commit through the group, signed as the network's admin when it was founded here
-	return &member{svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
 }
 
 // founding hands g the founding log `ahto p2p ca init` wrote for n, when there is one, and

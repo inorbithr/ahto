@@ -70,6 +70,9 @@ func (s *Server) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2p
 	return &p2pv1.ListNetworksResponse{Networks: out}, nil
 }
 
+// Shares is the share lists this server reports, the same instance a reload swaps.
+func (s *Server) Shares() *Shares { return s.shares }
+
 // Fingerprint is the public fingerprint, in hex, of network id's membership log.
 func (s *Server) Fingerprint(id string) (string, error) {
 	nd, err := s.node(id)

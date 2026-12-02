@@ -51,16 +51,28 @@ a network shares nothing until you add an entry.
 | Key | What it is |
 |---|---|
 | `repo` | a glob over repository keys (`host/path`), the same globs as `agents.dispatch.repos` ([agents](agents.md)) |
-| `access` | `read`: the network may list and fetch the repository. `run`: it may also send work to run on it, which also needs the repository in `agents.dispatch.repos` |
+| `access` | `read`: the network may list and fetch the repository. `run`: it may also send work to run on it, which also needs the repository in `agents.dispatch.repos`; a dispatched run is refused without both |
 
 `run` includes `read`. A repository that matches no entry is not shared, and a repository
 shared with acme is not shared with beta. Edit the list and send SIGHUP, or restart, to apply
 it.
 
-What `share` does today: the node loads it, validates it (each error names the field, such as
-`p2p.networks[0].share[1].access`) and reports it through the API below. Nothing leaves the
-node through a network yet except membership, so there is nothing for it to block. When
-repositories, lake data and dispatch go over the network
+What `share` does today: the node loads it, validates it (each error names the field, such
+as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in one
+place: a run another peer dispatches here. The node takes that run only when the repository is
+in `agents.dispatch.repos` and the share list of the network that signed the caller in gives it
+`run` access. The network is the one with `authority.member` set, since its membership log is
+what signs callers in. Otherwise the call fails with `PERMISSION_DENIED`, naming the repository
+and the network, before any row or sandbox is made. A node with no share list, or whose list
+holds only `read` for the repository, takes no dispatched run. A reload (SIGHUP) applies to the
+next call.
+
+The gate fails closed. A node with no `authority.member` has no network to ask, so every
+dispatched run is denied, and an empty share list denies every one too.
+
+Nothing else leaves the node through a network yet except membership, so nothing else asks the
+share list. The sending side does not check it: a node that dispatches a run learns from the
+peer's refusal. When repositories and lake data go over the network
 ([RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md) chunk 5), each of those paths
 asks the same check before it sends anything.
 
@@ -207,7 +219,7 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 ## Not built yet
 
 - `ahto p2p status` on the command line; the API above is the report for now.
-- Enforcing `share` where data leaves the node, which comes with moving repositories, lake
-  data and dispatch over the network (RFC 0008 chunk 5).
+- Enforcing `share` on the paths that move repositories and lake data over the network
+  (RFC 0008 chunk 5). Dispatched runs are enforced.
 - `WatchPeers` and `ListMembers` from RFC 0008.
 - Invites for a network with a pre-shared key.

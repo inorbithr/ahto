@@ -51,9 +51,9 @@ type rule struct {
 }
 
 // Shares is what this node gives each network, compiled from settings and swapped whole on
-// reload. Allows is the check each path that lets data out of the node will ask. No such
-// path exists yet: today only membership, leases and cosigns cross a network, and the
-// paths that carry repositories (RFC 0008 chunk 5) call it when they are built.
+// reload. Allows is the check each path that lets data out of the node asks. Today one
+// does: a run dispatched here by a peer (agent.Server.Dispatch) needs AccessRun. The paths
+// that carry repositories (RFC 0008 chunk 5) will ask it too.
 type Shares struct {
 	rules atomic.Pointer[map[string][]rule]
 }
@@ -100,10 +100,10 @@ func (s *Shares) List(network string) []Share {
 }
 
 // Allows reports whether network may have access a to repo, a repository identity key.
-// An unknown network, an empty repo and AccessNone are refused. It takes no lock and
+// A nil Shares, an unknown network, an empty repo and AccessNone are refused. It takes no lock and
 // allocates nothing.
 func (s *Shares) Allows(network, repo string, a Access) bool {
-	if a == AccessNone || repo == "" {
+	if s == nil || a == AccessNone || repo == "" {
 		return false
 	}
 	m := s.rules.Load()

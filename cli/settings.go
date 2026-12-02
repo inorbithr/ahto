@@ -155,7 +155,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
@@ -389,22 +389,17 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+	return func() {}
+}
+
+// dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
 	if cmd.Name != "serve" {
-		return func() {}
+		return agent.DispatchOptions{}
 	}
-	var o agent.DispatchOptions
-	if m != nil {
-		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
-			fp, err := m.svc.Fingerprint()
-			if err != nil {
-				return "", err
-			}
-			return identity.SignIn(ctx, cc, m.key, fp, peerID)
-		}
-		// A run another peer dispatched here stops once its caller is no longer an admin.
-		o.Recheck = m.svc.Recheck
-	}
+	o := memberDispatch(m, net)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -421,8 +416,37 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		log.Warn().Msg("agents.dispatch.firecracker names the jailer's files; run `ahto sandbox host` with them " +
 			"and set host_socket instead; this peer takes no dispatched run")
 	}
-	ags.SetDispatch(o)
-	return func() {}
+	return o
+}
+
+// memberDispatch is the part of the dispatch options that comes from m, the identity of
+// this node: how it signs in at a peer, when a run it took stops, and the network and
+// share list that gate a run a peer sends it. Without identity (m nil) it is empty, and a
+// node with no identity takes no dispatched run at all.
+func memberDispatch(m *member, net *p2p.Server) agent.DispatchOptions {
+	var o agent.DispatchOptions
+	if m == nil {
+		return o
+	}
+	o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
+		fp, err := m.svc.Fingerprint()
+		if err != nil {
+			return "", err
+		}
+		return identity.SignIn(ctx, cc, m.key, fp, peerID)
+	}
+	// A run another peer dispatched here stops once its caller is no longer an admin.
+	o.Recheck = m.svc.Recheck
+	shareGate(&o, m, net)
+	return o
+}
+
+// shareGate has o ask the share list of m's network before it runs work for a caller:
+// a caller is a member of m's network, so that network's list gates its runs.
+func shareGate(o *agent.DispatchOptions, m *member, net *p2p.Server) {
+	if m != nil && net != nil {
+		o.Network, o.Shares = m.network, net.Shares()
+	}
 }
 
 // logLost logs the runs the run table marked lost.
