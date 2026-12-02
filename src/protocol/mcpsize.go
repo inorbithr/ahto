@@ -328,6 +328,8 @@ func trimOthers(members []member, subs map[int][]member, target *member, drop bo
 	var order []slot
 	for i := range members {
 		m := &members[i]
+		// "columns" is the column list of a rows answer (from mcpJSON in mcprows.go), top level
+		// only: a "columns" list inside an object is not exempt.
 		if m != target && m.key != "columns" && m.raw[0] == '[' && len(m.raw) > 2 {
 			order = append(order, slot{m.key, m, -1})
 		}

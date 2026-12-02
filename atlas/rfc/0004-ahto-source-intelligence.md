@@ -4196,7 +4196,7 @@ Checks:
   `_truncated.field` is `export.ops` there, and `trimOthers` shrinks the beside-lists.
   `TestMCPTaskExportFit` and `TestMCPFunctionListFit` (`src/protocol/mcpsize_test.go`) failed
   before and walk every op and function by `next_skip` after.
-- **Live proof (2026-12-02, 64 tasks, own gateway on a free loopback port, fresh data dir).**
+- **Live proof, first round (2026-12-02; superseded by the Revision of the same date below, whose numbers and rules hold).** 64 tasks, own gateway on a free loopback port, fresh data dir.
   `task_export` before: 38215 bytes at `{}`, 1024 and 2000, no `_truncated`. After: 837 bytes
   at 1024 (1 of 64 ops, `next_skip` 1) and 1429 bytes at 2000 (2 of 64). `function_list`
   before: 5795 bytes at both caps. After: 2165 bytes at 1024 and 2635 at 2000, with
