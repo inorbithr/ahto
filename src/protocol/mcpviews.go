@@ -20,7 +20,7 @@ import (
 // backends updates each, so a session that stays open is told of the change.
 type view struct {
 	brief  bool
-	core   bool   // keeps only coreTools, with the short coreInstructions and coreNotes
+	core   bool   // keeps only coreTools, with the short coreInstructions and coreDescriptions
 	groups string // the groups kept, sorted and comma-joined; "" keeps every tool
 }
 

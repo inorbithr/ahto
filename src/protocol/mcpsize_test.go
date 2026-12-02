@@ -429,7 +429,7 @@ func TestCoreInstructionsSchema(t *testing.T) {
 		}
 		return false
 	}
-	lists := regexp.MustCompile(`(\w+)\(([^)]*)\)`).FindAllStringSubmatch(coreNotes["source_run_query"], -1)
+	lists := regexp.MustCompile(`(\w+)\(([^)]*)\)`).FindAllStringSubmatch(coreDescriptions["source_run_query"], -1)
 	if len(lists) < 5 {
 		t.Fatalf("tables listed: %v", lists)
 	}
@@ -447,7 +447,7 @@ func TestCoreInstructionsSchema(t *testing.T) {
 		}
 		check(m[1], m[2])
 	}
-	_, rest, ok := strings.Cut(coreNotes["source_run_query"], "path_changes, the same rows with ")
+	_, rest, ok := strings.Cut(coreDescriptions["source_run_query"], "path_changes: changes plus ")
 	if !ok {
 		t.Fatal("no path_changes list")
 	}
@@ -455,24 +455,24 @@ func TestCoreInstructionsSchema(t *testing.T) {
 	check("path_changes", list)
 }
 
-// Every core note is about a tool the core view lists, and adds to its description
+// Every core description is about a tool the core view lists, and replaces its description
 // without changing the tool the full list serves.
 func TestCoreNotes(t *testing.T) {
-	for name := range coreNotes {
+	for name := range coreDescriptions {
 		if !slices.Contains(coreTools, name) {
 			t.Errorf("note for %s, which the core view does not list", name)
 		}
 	}
 	full := &mcp.Tool{Name: "source_get_blame", Description: "Says who."}
 	got := coreTool(full)
-	if got.Description != "Says who. "+coreNotes["source_get_blame"] || full.Description != "Says who." {
+	if got.Description != coreDescriptions["source_get_blame"] || full.Description != "Says who." {
 		t.Errorf("coreTool: %q, full %q", got.Description, full.Description)
 	}
 	// The core view answers the first test's questions (Study 0009) in one call each, as the
 	// full instructions do: it names the built-in and its argument.
 	for _, hint := range []string{"explain_symbol with args.name", "hot_files", "exported_api with args.container",
 		"language_breakdown with args.path"} {
-		if !strings.Contains(coreNotes["function_call"], hint) {
+		if !strings.Contains(coreDescriptions["function_call"], hint) {
 			t.Errorf("function_call's core note lacks %q", hint)
 		}
 	}
@@ -481,7 +481,7 @@ func TestCoreNotes(t *testing.T) {
 	}
 }
 
-// A core view has no describe_tools, and what it adds to its tools stays small: a client
+// A core view has no describe_tools, and what it says of its tools stays small: a client
 // sends the whole tool list with every turn of a conversation.
 func TestMCPCoreList(t *testing.T) {
 	_, url := serve(t, Settings{})
@@ -497,10 +497,10 @@ func TestMCPCoreList(t *testing.T) {
 		}
 	}
 	n := len(coreInstructions)
-	for _, note := range coreNotes {
+	for _, note := range coreDescriptions {
 		n += len(note)
 	}
-	if budget := 1700; n > budget {
+	if budget := 2100; n > budget {
 		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
 	}
 }

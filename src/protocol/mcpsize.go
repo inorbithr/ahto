@@ -85,42 +85,50 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 // coreInstructions are the instructions of a core view (/mcp?tools=core): as short as
 // they can be. A client writes a server's instructions into each new conversation, while
 // the tool list sits in the part of the prompt it caches across conversations, so what a
-// core view's tools need to say is in coreNotes, beside the tool it is about.
-var coreInstructions = `ahto answers questions about git repositories from a lake of their history. ` +
-	`An answer cut to fit has "_truncated" with next_skip (or next_start_line for file lines): call again ` +
-	`with skip (or start_line) set to it. A commit argument is optional and reads the default branch head.`
+// core view's tools need to say is in coreDescriptions, beside the tool it is about.
+var coreInstructions = `ahto answers questions about git repositories. A cut answer has "_truncated" ` +
+	`with next_skip (or next_start_line for file lines): call again with skip (or start_line) set to it. ` +
+	`A commit argument is optional and defaults to the head.`
 
-// coreNotes are added to the descriptions of a core view's tools: which tool answers
-// what, and the tables a query reads, since the core view has no source_get_schema.
-var coreNotes = map[string]string{
-	"source_list_repositories": `Call it first: the other tools take the repository ids it answers.`,
-	"source_run_query": `Counts, rankings, anything across many commits or files: one query. Tables: ` +
-		`commits(commit_oid, parent_count, author_name, author_email, author_ts, committer_ts, message); ` +
-		`repositories(repo_id, display_name host/path); changes(commit_oid, status A/D/M/T, path, old_oid, ` +
-		`new_oid) against the first parent; path_changes, the same rows with path, commit_oid, status, ` +
-		`author_name, author_email, author_ts, subject, line_count, language, is_test; ` +
-		`commit_parents(commit_oid, idx, parent_oid). head_commits(repo id or name) is what git log lists, ` +
-		`with repo_id: count from it; head_commits(NULL) is every repository's, so across repositories ` +
-		`group on repo_id or INTERSECT. A path is the whole path from the repository root: match a file ` +
-		`with path = '...'. Times are Unix seconds: ` +
-		`git log --since and --until compare committer_ts, and --no-merges is parent_count < 2. ` +
+// coreDescriptions replace the descriptions of a core view's tools: short, with which tool
+// answers what and the tables a query reads, since the core view has no source_get_schema
+// or describe_tools. A listed tool with no entry keeps its own description.
+var coreDescriptions = map[string]string{
+	"source_list_repositories": `Lists repositories. Call it first: other tools take its repository ids.`,
+	"source_run_query": `Read-only DuckDB SELECT or WITH, no recursion or schema names: counts, rankings, ` +
+		`anything across many commits or files. Tables: commits(commit_oid, parent_count, ` +
+		`author_name, author_email, author_ts, committer_ts, message); repositories(repo_id, display_name ` +
+		`host/path); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
+		`path_changes: changes plus author_name, author_email, author_ts, subject, line_count, language, ` +
+		`is_test; commit_parents(commit_oid, idx, parent_oid); head_commits(repo id or name) is git log's ` +
+		`history, with repo_id; head_commits(NULL) is every repository's, so group on repo_id ` +
+		`or INTERSECT. Paths start at the repository root. Times are Unix seconds: --since and ` +
+		`--until compare committer_ts, --no-merges is parent_count < 2. ` +
 		`author_email is a hash: group on it, show author_name.`,
-	"function_call": `explain_symbol with args.name; hot_files with args last, or since and until; ` +
-		`exported_api with args.container and args.path (a type's methods and fields); language_breakdown ` +
-		`with args.path (files and lines under a directory).`,
-	"source_list_authors": `Who owns a file or directory: this, with path.`,
-	"source_get_blame":    `Who last changed a file's lines: set authors_only.`,
-	"source_get_file":     `Read part of a file with start_line and end_line.`,
+	"function_call": `Calls a built-in; args.limit caps ranked rows. ` +
+		`explain_symbol with args.name: definition, callers, tests, history. hot_files with args.last, ` +
+		`or since and until. exported_api with args.container and args.path: a type's methods and fields. ` +
+		`language_breakdown with args.path: files and lines under a directory. co_changes: files changed ` +
+		`with a path. introduced_by: commits that added or removed a text. impact: what a diff reaches.`,
+	"source_list_authors": `Authors of commits that change a path, most commits first: who owns it.`,
+	"source_get_blame":    `The last commit per line of a file. authors_only: who last changed most lines.`,
+	"source_get_file": `One file at a commit, with top authors. content=true adds its text: read part with ` +
+		`start_line and end_line.`,
+	"source_list_history": `Commits that change a path, newest first, first-parent. ` +
+		`Page with page_token.`,
+	"source_search":     `Finds files, symbols, commits, people and code lines holding all words of text.`,
+	"source_find_files": `Files whose path contains text, ignoring case; all if text is empty.`,
 }
 
-// coreTool is the tool a core view lists: t with its note, if it has one.
+// coreTool is the tool a core view lists: t with its core description, if it has one.
 func coreTool(t *mcp.Tool) *mcp.Tool {
-	note, ok := coreNotes[t.Name]
+	desc, ok := coreDescriptions[t.Name]
 	if !ok {
 		return t
 	}
 	c := *t
-	c.Description = strings.TrimSpace(t.Description) + " " + note
+	c.Description = desc
+	c.Title = "" // for a person's menu: a model reads the name
 	return &c
 }
 
