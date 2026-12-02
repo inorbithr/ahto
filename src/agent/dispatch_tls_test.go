@@ -24,8 +24,8 @@ import (
 )
 
 // testCA makes a CA, writes its certificate as a PEM file named name in dir, and returns
-// the file with a function that makes a server certificate for 127.0.0.1 under that CA.
-func testCA(t *testing.T, dir, name string) (caFile string, sign func() tls.Certificate) {
+// the file with a function that makes a server certificate for the given IP under that CA.
+func testCA(t *testing.T, dir, name string) (caFile string, sign func(ip string) tls.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -48,7 +48,7 @@ func testCA(t *testing.T, dir, name string) (caFile string, sign func() tls.Cert
 	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return caFile, func() tls.Certificate {
+	return caFile, func(ip string) tls.Certificate {
 		leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
@@ -57,7 +57,7 @@ func testCA(t *testing.T, dir, name string) (caFile string, sign func() tls.Cert
 			SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "peer"},
 			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-			IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+			IPAddresses: []net.IP{net.ParseIP(ip)},
 		}
 		ld, err := x509.CreateCertificate(rand.Reader, leaf, ca, &leafKey.PublicKey, key)
 		if err != nil {
@@ -76,14 +76,19 @@ func TestDialPeerTLS(t *testing.T) {
 	goodCA, sign := testCA(t, dir, "good-ca")
 	rogueCA, _ := testCA(t, dir, "rogue-ca")
 
-	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// serve starts a TLS server on loopback whose certificate names ip.
+	serve := func(ip string) string {
+		lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{sign(ip)}, MinVersion: tls.VersionTLS12})))
+		go func() { _ = srv.Serve(lis) }()
+		t.Cleanup(srv.Stop)
+		return "https://" + lis.Addr().String()
 	}
-	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{sign()}, MinVersion: tls.VersionTLS12})))
-	go func() { _ = srv.Serve(lis) }()
-	t.Cleanup(srv.Stop)
-	url := "https://" + lis.Addr().String()
+	url := serve("127.0.0.1")
+	otherHost := serve("192.0.2.1") // a documentation address: the certificate names a host we do not dial
 
 	// call invokes a method the server does not have: Unimplemented when the TLS
 	// handshake passed, Unavailable when it failed.
@@ -104,7 +109,7 @@ func TestDialPeerTLS(t *testing.T) {
 	for name, p := range map[string]DispatchPeer{
 		"a certificate from another CA": {URL: url, CAFile: rogueCA},
 		"no ca_file":                    {URL: url},
-		"a wrong host name":             {URL: "https://localhost:" + strings.Split(lis.Addr().String(), ":")[1], CAFile: goodCA},
+		"a wrong host name":             {URL: otherHost, CAFile: goodCA},
 	} {
 		err := call(p)
 		if got := code(err); got != codes.Unavailable || !strings.Contains(err.Error(), "failed to verify certificate: x509:") {
