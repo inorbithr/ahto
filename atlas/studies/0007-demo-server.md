@@ -1175,6 +1175,32 @@ ready pull request, then deploy.
 - **Public safety.** Clean on the page and its 12 asset files: no address, private marker,
   secret or unmasked email.
 
+## UI at 97b0b5e: record probes in the debugger (2026-12-02)
+
+- **Asked (ahto-ui session, 2026-12-02 14:10 UTC):** ship #316 to the demo with the UI.
+- **97b0b5e, deployed at 15:50 UTC.** Same path as 1b9f243, after main's CI passed at
+  97b0b5e: `UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh` with the UI built from a
+  clean `git archive` export of `main`. The server reports `v0.1.4-25-g97b0b5e`, and the
+  service came back active with no error in its log, so migration `00010_record_probes`
+  ran on start.
+- **What it covers since f99774c.** #316 (record probes and stepping through a
+  recording in the Debugger, with migration `00010_record_probes`), #324 (one skill for
+  every coding agent: ahto setup and the MCP skills), #315 (scoped roles match on the
+  resolved repository), #307 (share lists enforced on dispatched P2P work), #312
+  (`explain_symbol` resolves `Type.Method`), #313 (MCP errors name the unknown or oneof
+  field), #311 (`task_export` and `function_list` honour `max_bytes`), #314 (the
+  GuardianQuorum spec, RFC 0036), #309 (one `eventually` helper for the tests), #308 (the
+  speed scripts read the load average from one place), #273 (the Firecracker root tests on
+  a hosted runner), and the documents #272, #310, #317 and #254.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-CSuxFIy-.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** The build had no "0x19" and no `pages.dev` before upload; its only
+  email-shaped string is one at `github.com` (printed masked; the live check allows only
+  `git@github.com` there, and passed). Live, clean on both sites (35 files on the
+  demo, 9 on ahto.dev): no address, private marker, secret or unmasked email. The live
+  check now greps for `pages.dev` too, as the `ahto-public-safety` skill asks.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
