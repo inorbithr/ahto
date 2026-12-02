@@ -110,6 +110,38 @@ func TestGuardianLockExclusive(t *testing.T) {
 	}
 }
 
+// TestGuardianRefusesLaterRenewal pins the renewal-lock window GuardianQuorum.tla finds
+// (RFC 0036): Renewal is the same body only while it is asked before NotAfter plus a day.
+// A guardian that signed the renewal then refuses the one asked a day later, so an epoch
+// whose renewal stalled past that point needs a set change, not a retry.
+func TestGuardianRefusesLaterRenewal(t *testing.T) {
+	now := time.Now()
+	c, _, err := p2p.ParseCert(certBody(t, "acme", 1, now.Add(time.Hour).Unix(), guardians[0], guardians[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Hour + p2p.EpochLifetime + time.Second)
+	early, err := c.Renewal(now.Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := c.Renewal(now.Add(time.Hour).Unix() - 1); err != nil || !bytes.Equal(again, early) {
+		t.Fatalf("renewal before NotAfter is not one body: %v", err)
+	}
+	late, err := c.Renewal(later.Unix())
+	if err != nil || bytes.Equal(late, early) {
+		t.Fatalf("renewal a day past NotAfter is the same body: %v", err)
+	}
+
+	g := NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[0])
+	if _, err := g.Sign(early, now); err != nil {
+		t.Fatalf("early: %v", err)
+	}
+	if _, err := g.Sign(late, later); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late renewal after the early one: %v", err)
+	}
+}
+
 // Renewing to the next epoch, signed by guardians from the current certificate's body, keeps
 // every lease of a 3-node group held throughout.
 func TestRenewalKeepsLeases(t *testing.T) {
