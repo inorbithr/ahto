@@ -231,6 +231,10 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 description = "The agent built-ins against git on one generated repository: cold query, cached answer and git (RFC 0042)"
 run = "go test -run '^$' -bench '^BenchmarkAgent' -benchmem -count 5 ./src/source"
 
+[tasks."bench:mcp"]
+description = "A whole tool call over MCP: gateway, Invoke, in-process gRPC, service and JSON back, warm and cold (RFC 0043 D3)"
+run = "go test -run '^$' -bench '^BenchmarkMCPCall' -benchmem -count 5 ./src/source"
+
 # ---- sandbox (RFC 0028) ----
 
 [tasks."sandbox:image"]
