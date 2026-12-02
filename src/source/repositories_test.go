@@ -214,6 +214,9 @@ func TestSharedAuthors(t *testing.T) {
 	commit(gamma, "Ann Lee <ann@example.com>", "2025-03-01T10:00:00Z")
 	commit(gamma, "bo@example.org <bo@example.org>", "2025-03-02T10:00:00Z")
 	commit(gamma, "Cy <cy@example.net>", "2025-03-03T10:00:00Z")
+	// Dee and Eve commit with no email, each to one repository: two people, not one shared.
+	commit(alpha, "Dee <>", "2025-01-17T10:00:00Z")
+	commit(beta, "Eve <>", "2025-02-02T10:00:00Z")
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
