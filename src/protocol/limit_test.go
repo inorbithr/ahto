@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -466,13 +467,17 @@ func TestIdempotencyClaim(t *testing.T) {
 // A keyed write sent twice in WebSocket frames has one effect and the same answer; the
 // same key from another client is not shared; a bad key is refused.
 func TestIdempotencyWS(t *testing.T) {
-	var runs atomic.Int32
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	var runs, runs2 atomic.Int32
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	defer release()
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	say := func(c *websocket.Conn, id, key, text string) Frame {
+	callRpc := func(c *websocket.Conn, rpc, id, key, body string) Frame {
 		t.Helper()
-		raw, _ := json.Marshal(Frame{Type: FrameCall, ID: id, Rpc: "echo.Say", IdempotencyKey: key, Body: json.RawMessage(`{"text":"` + text + `"}`)})
+		raw, _ := json.Marshal(Frame{Type: FrameCall, ID: id, Rpc: rpc, IdempotencyKey: key, Body: json.RawMessage(body)})
 		if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
 			t.Fatal(err)
 		}
@@ -497,6 +502,10 @@ func TestIdempotencyWS(t *testing.T) {
 			}
 		}
 	}
+	say := func(c *websocket.Conn, id, key, text string) Frame {
+		t.Helper()
+		return callRpc(c, "echo.Say", id, key, `{"text":"`+text+`"}`)
+	}
 	a := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.7")
 	first := say(a, "1", "k1", "a")
 	if first.Type != FrameData || !strings.Contains(string(first.Body), "echo: a") {
@@ -520,11 +529,35 @@ func TestIdempotencyWS(t *testing.T) {
 	if f := say(b, "1", "k1", "a"); f.Type != FrameData || !strings.Contains(string(f.Body), "echo: a") || runs.Load() != 2 {
 		t.Errorf("the key of another client: %+v, effects %d", f, runs.Load())
 	}
+	// The same key and body on another rpc is another request.
+	if f := say(a, "3a", "k3", ""); f.Type != FrameData {
+		t.Fatalf("empty body: %+v", f)
+	}
+	if f := callRpc(a, "other.Say", "3b", "k3", `{"text":""}`); f.Error == nil || f.Error.Code != "invalid_argument" || runs2.Load() != 0 {
+		t.Errorf("same key and body, another rpc: %+v, effects %d", f, runs2.Load())
+	}
+	// A second frame with the key of a call that is still running is refused.
+	held := make(chan Frame, 1)
+	go func() { held <- say(a2, "7", "k2", "hold") }()
+	for runs.Load() != 4 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the held call never started")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if f := say(a, "8", "k2", "hold"); f.Error == nil || f.Error.Code != "aborted" || runs.Load() != 4 {
+		t.Errorf("key of a call still running: %+v, effects %d", f, runs.Load())
+	}
+	release()
+	if f := <-held; f.Type != FrameData {
+		t.Errorf("held call: %+v", f)
+	}
 	// A call without a key, or with the key in the upgrade request only, is not keyed.
 	say(a, "4", "", "a")
 	say(a, "5", "", "a")
-	if n := runs.Load(); n != 4 {
-		t.Errorf("effects after two calls without a key: %d, want 4", n)
+	if n := runs.Load(); n != 6 {
+		t.Errorf("effects after two calls without a key: %d, want 6", n)
 	}
 	for name, key := range map[string]string{"not ASCII": "kä", "control": "k\tk", "too long": strings.Repeat("k", MaxIdempotencyKey+1)} {
 		if f := say(a, "6", key, "a"); f.Error == nil || f.Error.Code != "invalid_argument" {

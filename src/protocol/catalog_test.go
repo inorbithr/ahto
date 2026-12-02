@@ -31,18 +31,30 @@ func echo(t *testing.T, name string) Local { return echoCounting(t, name, new(at
 // echoCounting is echo with a count of the calls that reach its handler.
 func echoCounting(t *testing.T, name string, runs *atomic.Int32) Local {
 	t.Helper()
+	return echoGated(t, name, runs, nil, "")
+}
+
+// echoGated is echoCounting whose call with the text "hold" waits for gate to close. A
+// non-empty suffix gives the service its own package, so it can run beside another echo.
+func echoGated(t *testing.T, name string, runs *atomic.Int32, gate <-chan struct{}, suffix string) Local {
+	t.Helper()
+	pkg, path := "test.v1", "test/v1/echo.proto"
+	route := "/v1/echo/say"
+	if suffix != "" {
+		pkg, path, route = "test."+suffix+".v1", "test/"+suffix+"/v1/echo.proto", "/v1/"+suffix+"/say"
+	}
 	opts := &descriptorpb.MethodOptions{}
-	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Post{Post: "/v1/echo/say"}, Body: "*"})
+	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Post{Post: route}, Body: "*"})
 	text := []*descriptorpb.FieldDescriptorProto{{
 		Name: proto.String("text"), Number: proto.Int32(1), JsonName: proto.String("text"),
 		Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(), Label: descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
 	}}
 	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-		Name: proto.String("test/v1/echo.proto"), Package: proto.String("test.v1"), Syntax: proto.String("proto3"),
+		Name: proto.String(path), Package: proto.String(pkg), Syntax: proto.String("proto3"),
 		Dependency:  []string{"google/api/annotations.proto"},
 		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("SayRequest"), Field: text}, {Name: proto.String("SayResponse"), Field: text}},
 		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("EchoService"), Method: []*descriptorpb.MethodDescriptorProto{{
-			Name: proto.String("Say"), InputType: proto.String(".test.v1.SayRequest"), OutputType: proto.String(".test.v1.SayResponse"), Options: opts,
+			Name: proto.String("Say"), InputType: proto.String("." + pkg + ".SayRequest"), OutputType: proto.String("." + pkg + ".SayResponse"), Options: opts,
 		}}}},
 	}, protoregistry.GlobalFiles)
 	if err != nil {
@@ -58,9 +70,9 @@ func echoCounting(t *testing.T, name string, runs *atomic.Int32) Local {
 		Files: files,
 		Impl:  struct{}{},
 		Desc: &grpc.ServiceDesc{
-			ServiceName: "test.v1.EchoService",
+			ServiceName: pkg + ".EchoService",
 			HandlerType: (*any)(nil),
-			Metadata:    "test/v1/echo.proto",
+			Metadata:    path,
 			Methods: []grpc.MethodDesc{{MethodName: "Say", Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
 				req := dynamicpb.NewMessage(in)
 				if err := dec(req); err != nil {
@@ -70,6 +82,9 @@ func echoCounting(t *testing.T, name string, runs *atomic.Int32) Local {
 					return nil, status.Error(codes.FailedPrecondition, "asked to fail")
 				}
 				runs.Add(1)
+				if gate != nil && req.Get(in.Fields().ByName("text")).String() == "hold" {
+					<-gate
+				}
 				res := dynamicpb.NewMessage(out)
 				res.Set(out.Fields().ByName("text"), protoreflect.ValueOfString("echo: "+req.Get(in.Fields().ByName("text")).String()))
 				return res, nil
