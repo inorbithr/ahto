@@ -284,9 +284,10 @@ no entry signed by anyone else.
 
 **Windows found** (each has a cfg that expects it violated, so closing one fails its cfg):
 
-1. `InviteUsedOnce` (`InviteJoin.twice.cfg`): an invite is a bearer token. Any number of
-   nodes can join with it until it expires; nothing records a use. It grants nothing until
-   the admin admits the peer id, so the cost is a stray settings entry, not access.
+1. `InviteUsedOnce` (closed 2026-12-03, issue #361; now in `InviteJoin.cfg`): an invite was a
+   bearer token. Now an invite carries an id, `admit --invite` writes it into the log, and
+   the log refuses a second node under it. A join alone still writes nothing the admin
+   sees; the spend is at admit (RFC 0008, "an invite admits one node").
 2. `PskNetworkJoinable` (`InviteJoin.psk.cfg`): a psk network refuses invites (issue #282).
 3. `HalfJoinRecoverable` (closed 2026-12-02, issue #362; now in `InviteJoin.cfg`): a join that stopped after the settings
    write cannot be run again, because `p2pJoin` refuses a network the settings file names;

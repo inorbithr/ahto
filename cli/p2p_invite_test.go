@@ -527,3 +527,36 @@ func TestSignatureDomainsDistinct(t *testing.T) {
 		}
 	}
 }
+
+// A join prints the invite id, and `admit --invite` spends it: the log takes one peer
+// under an invite and refuses the next, in the same run and in a later one (each ahtoAt
+// reads the log file again, as a restart does).
+func TestP2PInviteAdmitsOnce(t *testing.T) {
+	f := newInviteFixture(t)
+	join := func(name string) (peerID, inviteID string) {
+		cfg := filepath.Join(f.dir, name+".yaml")
+		writeConfig(t, cfg, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, name)))
+		t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, name+"-saved.yaml"))
+		out, err := ahtoAt(t, cfg, "join", f.invite, "--fingerprint", f.fingerprint)
+		id := regexp.MustCompile(`(?m)^peer id: (\S+)$`).FindStringSubmatch(out)
+		inv := regexp.MustCompile(`--invite (\S+)`).FindStringSubmatch(out)
+		if err != nil || id == nil || inv == nil {
+			t.Fatalf("join %s: %q %v", name, out, err)
+		}
+		return id[1], inv[1]
+	}
+	p1, inv := join("one")
+	p2, inv2 := join("two")
+	if inv != inv2 {
+		t.Fatalf("one invite, two ids: %s %s", inv, inv2)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", p1, "--network", "acme", "--invite", inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", p2, "--network", "acme", "--invite", inv); err == nil || !strings.Contains(err.Error(), "spent") {
+		t.Errorf("a second peer under the invite: %v", err)
+	}
+	if out, err := ahtoAt(t, f.adminCfg, "network", "--network", "acme"); err != nil || strings.Contains(out, p2) {
+		t.Errorf("the refused peer is in the log: %q %v", out, err)
+	}
+}

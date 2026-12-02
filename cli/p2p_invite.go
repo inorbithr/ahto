@@ -50,6 +50,7 @@ const (
 // nodeInvite is what `ahto p2p invite` prints, base64url JSON.
 type nodeInvite struct {
 	V         int       `json:"v"`
+	ID        string    `json:"id,omitempty"` // random; `admit --invite` spends it in the log
 	Network   string    `json:"network"`
 	Genesis   p2p.Entry `json:"genesis"`
 	Bootstrap []string  `json:"bootstrap"`
@@ -134,6 +135,7 @@ func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
 	}
 	inv := nodeInvite{
 		V:         inviteVersion,
+		ID:        rand.Text(),
 		Network:   n.ID,
 		Genesis:   l.Since(0)[0],
 		Bootstrap: boot,
@@ -288,9 +290,9 @@ fingerprint: %s
 peer id: %s
 settings: %s
 
-Send the peer ID to the network's admin: ahto p2p admit %s --network %s --name <label>, then ahto p2p publish.
+Send the peer ID%s to the network's admin: ahto p2p admit %s --network %s%s --name <label>, then ahto p2p publish.
 Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
-`, inv.Network, l.Fingerprint(), id, saved, id, inv.Network)
+`, inv.Network, l.Fingerprint(), id, saved, withInvite(inv, " and the invite id"), id, inv.Network, withInvite(inv, " --invite "+inv.ID))
 	return err
 }
 
@@ -491,4 +493,12 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 		return "", fmt.Errorf("p2p: the settings with network %s do not hold: %w", entry["id"], err)
 	}
 	return tracer.SavedFile, settings.WriteFile(tracer.SavedFile, next)
+}
+
+// withInvite is text when the invite has an id (older invites have none, and cannot be spent).
+func withInvite(inv nodeInvite, text string) string {
+	if inv.ID == "" {
+		return ""
+	}
+	return text
 }

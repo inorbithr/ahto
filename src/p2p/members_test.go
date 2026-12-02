@@ -603,3 +603,38 @@ func TestMemberAt(t *testing.T) {
 		t.Error("the replay changed the live view")
 	}
 }
+
+// An invite admits one peer: a second peer under the same invite id is refused, by the log
+// that signed the first and by a second log that merged it (another admin, or a restart
+// that reads the file again). The same peer may be admitted again under it (a rename).
+func TestLogSpendsAnInvite(t *testing.T) {
+	key, _, l := testCA(t)
+	a, b := randomID(t), randomID(t)
+	_, err := l.Add(key, Entry{Action: ActAdmit, Peer: a.String(), Invite: "inv1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: b.String(), Invite: "inv1"}); !errors.Is(err, ErrInviteSpent) {
+		t.Errorf("a second peer under a spent invite: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: a.String(), Invite: "inv1", Name: "renamed"}); err != nil {
+		t.Errorf("the same peer under its invite: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: b.String(), Invite: "inv2"}); err != nil {
+		t.Errorf("a fresh invite: %v", err)
+	}
+
+	// Another admin holds the log with the spent entry, forged or not: the same refusal.
+	path := filepath.Join(t.TempDir(), "acme.members")
+	if err := l.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := ParseCA(l.CA())
+	again, err := LoadLog(path, "acme", pub, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Add(key, Entry{Action: ActAdmit, Peer: randomID(t).String(), Invite: "inv1"}); !errors.Is(err, ErrInviteSpent) {
+		t.Errorf("after a reload: %v", err)
+	}
+}
