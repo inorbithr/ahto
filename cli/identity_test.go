@@ -223,8 +223,10 @@ func TestServeSignIn(t *testing.T) {
 		}
 		// The p2p service links this node across its networks (RFC 0034): a member may
 		// not read it, the owner (a network admin) may.
-		if code := remote(t, h, http.MethodGet, "/v1/p2p/networks", "", secret).code; code != http.StatusForbidden {
-			t.Errorf("a member read the p2p networks: %d, want 403", code)
+		for _, path := range []string{"/v1/p2p/networks", "/v1/p2p/networks/acme/members", "/v1/p2p/networks/acme/peers/watch"} {
+			if code := remote(t, h, http.MethodGet, path, "", secret).code; code != http.StatusForbidden {
+				t.Errorf("a member read %s: %d, want 403", path, code)
+			}
 		}
 		decode(t, remote(t, h, http.MethodGet, "/v1/p2p/networks", "", owner), &p2pv1.ListNetworksResponse{})
 
