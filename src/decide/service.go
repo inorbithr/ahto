@@ -53,8 +53,14 @@ func NewServer(cfg Settings, asker Asker) *Server {
 	if asker != nil {
 		s.providers[Agent] = NewAgent(asker, cfg.Agent.Name)
 	}
+	if len(cfg.Human.Command) > 0 {
+		s.SetApprover(NewCommandApprover(cfg.Human.Command))
+	}
 	return s
 }
+
+// SetApprover turns the human provider on, asking a person through a.
+func (s *Server) SetApprover(a Approver) { s.providers[Human] = NewHuman(a) }
 
 // SetPublic turns public mode on or off.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
@@ -150,7 +156,7 @@ func (s *Server) Decide(ctx context.Context, req *decidev1.DecideRequest) (*deci
 
 // Calibrated says whether the probabilities of the provider called name are calibrated:
 // a decision model's are, a language model's own numbers (the agent provider) are not.
-func Calibrated(name string) bool { return name != Agent }
+func Calibrated(name string) bool { return name != Agent && name != Human }
 
 // threshold is where an answer abstains for req: the request's, else decide.threshold, for
 // every provider. An agent's answer under it abstains too, so a caller who sets nothing
@@ -201,8 +207,10 @@ func (s *Server) provider(name string) (Provider, error) {
 		return nil, status.Error(codes.FailedPrecondition, "the hosted provider is off: set decide.jev.api_key (AHTO_DECIDE_JEV_API_KEY) to turn it on; the state leaves this machine")
 	case Agent:
 		return nil, status.Error(codes.FailedPrecondition, errNoAgent.Error())
+	case Human:
+		return nil, status.Error(codes.FailedPrecondition, "the human provider is off: set decide.human.command to a program that asks a person")
 	}
-	return nil, status.Errorf(codes.InvalidArgument, "provider %q: want local, jev or agent", name)
+	return nil, status.Errorf(codes.InvalidArgument, "provider %q: want local, jev, agent or human", name)
 }
 
 // ask calls p within the timeout. When the local sidecar cannot answer and
@@ -210,7 +218,11 @@ func (s *Server) provider(name string) (Provider, error) {
 // answered.
 func (s *Server) ask(ctx context.Context, p Provider, r Request) (Result, Provider, error) {
 	one := func(p Provider) (Result, error) {
-		ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
+		wait := s.cfg.Timeout
+		if p.Name() == Human {
+			wait = s.cfg.Human.Timeout // a person takes longer than a model; the provider abstains at the deadline
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
 		res, err := p.Decide(ctx, r)
 		return res, s.statusOf(ctx, p, err)

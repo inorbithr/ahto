@@ -78,7 +78,7 @@ message DecideRequest {
   // The questions, by name (letters, digits, - and _, up to 64). The answers come back
   // under the same names. At most 32.
   map<string, Question> questions = 2 [(google.api.field_behavior) = REQUIRED];
-  // The provider for this call: local, jev or agent. Empty uses decide.provider.
+  // The provider for this call: local, jev, agent or human. Empty uses decide.provider.
   string provider = 3;
   // Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
   // 0 never abstains.
@@ -102,7 +102,7 @@ message Question {
 message DecideResponse {
   // One answer per question, by the question's name.
   map<string, Answer> answers = 1;
-  // The provider that answered: local, jev or agent. After a fallback, the one that
+  // The provider that answered: local, jev, agent or human. After a fallback, the one that
   // answered.
   string provider = 2;
   // The model that answered, as the provider names it.
@@ -113,8 +113,8 @@ message DecideResponse {
   // open.
   string decision_id = 5;
   // Whether the probabilities and the confidence are calibrated: true for a decision model
-  // (local, jev), false for the agent provider, whose numbers are what a language model
-  // says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+  // (local, jev), false for the agent and human providers (a language model's own numbers,
+  // or a person's certainty). Treat an uncalibrated confidence as a rough ordering, not a chance.
   bool calibrated = 6;
 }
 

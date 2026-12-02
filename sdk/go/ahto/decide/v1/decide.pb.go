@@ -105,7 +105,7 @@ type DecideRequest struct {
 	// The questions, by name (letters, digits, - and _, up to 64). The answers come back
 	// under the same names. At most 32.
 	Questions map[string]*Question `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider for this call: local, jev or agent. Empty uses decide.provider.
+	// The provider for this call: local, jev, agent or human. Empty uses decide.provider.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
 	// 0 never abstains.
@@ -251,7 +251,7 @@ type DecideResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One answer per question, by the question's name.
 	Answers map[string]*Answer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider that answered: local, jev or agent. After a fallback, the one that
+	// The provider that answered: local, jev, agent or human. After a fallback, the one that
 	// answered.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The model that answered, as the provider names it.
@@ -262,8 +262,8 @@ type DecideResponse struct {
 	// open.
 	DecisionId string `protobuf:"bytes,5,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
 	// Whether the probabilities and the confidence are calibrated: true for a decision model
-	// (local, jev), false for the agent provider, whose numbers are what a language model
-	// says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+	// (local, jev), false for the agent and human providers (a language model's own numbers,
+	// or a person's certainty). Treat an uncalibrated confidence as a rough ordering, not a chance.
 	Calibrated    bool `protobuf:"varint,6,opt,name=calibrated,proto3" json:"calibrated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
