@@ -571,6 +571,11 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	// A built-in reads no commit as HEAD, so it resolves HEAD here: the answer then has a
 	// full commit id and is cached like any other. Without it a call at HEAD ran every time,
 	// 0.7 to 1.5 s for explain_symbol against about 70 ms at an id (study 0031, G7).
+	if e.builtin != nil {
+		if err := e.builtin.refuseCommit(req.GetCommitOid()); err != nil {
+			return nil, err
+		}
+	}
 	rev := req.GetCommitOid()
 	if e.builtin != nil && rev == "" && req.GetRepository() != "" {
 		rev = "HEAD"
