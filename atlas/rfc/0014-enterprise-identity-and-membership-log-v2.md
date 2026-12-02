@@ -2927,3 +2927,43 @@ state is the other half.
 **Tests.** `TestSpillMatchesMemory` (every reader, duplicate, fork, refused entry,
 restore, checkpoint restore, close, against a memory log), `TestSpillUnreadable` (a cut
 file is an error, not a short log).
+
+## A smaller derived state (2026-12-03, issue 423)
+
+**Asked.** The other half of the heap: with entries on disk (issue 404) the derived state
+is what is left of the 10 MB target of issue 274 at 100,000 entries.
+
+**Found** (`BenchmarkRestoreV2_100k`, store=file, `retained-B`, 2026-12-03):
+
+- The state kept subslices (`e.F[...]`) of the restored snapshot bytes: the genesis CA
+  and guardians, and the epoch cert's network, keys and body. One small slice kept the
+  whole snapshot alive, which is why a marker restore kept 42.5 MB.
+- The snapshot copied a 72 B `Grant` per binding (peers and credentials), each with its
+  own roles and scopes.
+- The `binding.who` string was a second copy of the person id.
+
+**Decided and built.**
+
+- Those slices are cloned (`bytes.Clone`) where the state takes them, so the snapshot
+  bytes are freed after restore. The wire format is unchanged.
+- A binding holds a 24 B `held` (expiry, transport roles, live flag, and a pointer to a
+  per-person `view` of person, roles and scopes). All of a person's bindings share one
+  `view`; `held.grant()` rebuilds the `Grant` for a reader.
+- The principal carries its own `id`; `binding.who` is gone.
+- The two walkers of the log in `identity` (`Service.find` and `netIndex.read`) are one
+  `walkLog` that yields the raw bytes, hash and parse. The walk in
+  `p2p/authority/group.go` reads a different thing (a group's own entries) and stays.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, store=file):
+
+| mode | before | after |
+|---|---|---|
+| marker | 42.5 MB | 20.05 MB |
+| checkpoint | 23.4 MB | 20.24 MB |
+
+**Not met.** The target is 10 MB; the gap is about 10 MB. What is left is about 770 B per
+person (25,000 persons in 100,000 entries): the principal (~141 B), the peers binding with
+its peer.ID key and map slot (~169 B), the credentials binding, 64 B of grant backing per
+grant, the `held` layers (3 to 4 MB), the backrefs slab (0.75 MB) and the entries offset
+index (0.77 MB). Go map string keys also cost one allocation each. Reaching 10 MB needs a
+slab or arena layout with fixed-size keys, an open follow-up.

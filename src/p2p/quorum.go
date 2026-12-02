@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/binary"
 	"fmt"
@@ -237,7 +238,7 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 	if len(qs) >= maxOpen {
 		return QuorumError(fmt.Sprintf("%d quorum requests are open already", len(qs)))
 	}
-	s.quorums = append(qs[:len(qs):len(qs)], Quorum{Kind: e.Kind, ID: h, Keys: keys, K: int(e.Arg), Labels: labels, Created: now, Expires: int64(e.Expires)})
+	s.quorums = append(qs[:len(qs):len(qs)], Quorum{Kind: e.Kind, ID: h, Keys: bytes.Clone(keys), K: int(e.Arg), Labels: labels, Created: now, Expires: int64(e.Expires)})
 	return nil
 }
 
