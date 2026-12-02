@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -209,7 +210,6 @@ func TestAgentTools(t *testing.T) {
 		{"section": "caller", "path": "pkg/a/b.go", "name": "Use"},
 		{"section": "caller", "path": "cmd/main.go", "name": "main"},
 		{"section": "caller", "path": "pkg/a/a.go", "name": "T.Run"},
-		{"section": "caller", "path": "pkg/a/a_test.go", "name": "TestOpen"},
 		{"section": "callee", "name": "helper"},
 		{"section": "callee", "name": "fmt.Println"},
 		{"section": "test", "path": "pkg/a/a_test.go", "name": "TestOpen"},
@@ -218,6 +218,10 @@ func TestAgentTools(t *testing.T) {
 		if !has(rows, want) {
 			t.Errorf("explain_symbol has no row %v in\n%v", want, rows)
 		}
+	}
+	// A test file is under test only, not also among the callers.
+	if has(rows, map[string]string{"section": "caller", "path": "pkg/a/a_test.go"}) {
+		t.Errorf("a test file is listed as a caller in\n%v", rows)
 	}
 	var history []string
 	for _, r := range rows {
@@ -236,11 +240,83 @@ func TestAgentTools(t *testing.T) {
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); len(rows) != 1 || rows[0]["section"] != "not_found" {
 		t.Errorf("a missing symbol answers %v, want one not_found row", rows)
 	}
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); strings.Contains(rows[0]["detail"], "search_code") || !strings.Contains(rows[0]["detail"], "source_search") {
+		t.Errorf("not_found names %q, want the source_search tool", rows[0]["detail"])
+	}
+	// Type.Method, as the answers print a method, finds the same as container and name.
+	dotted := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run"}))
+	split := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "container": "T"}))
+	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || !reflect.DeepEqual(plain(dotted), plain(split)) {
+		t.Errorf("explain_symbol T.Run = %v, want the rows of Run in T: %v", dotted, split)
+	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "limit": "1"})); has(rows, map[string]string{"section": "caller", "name": "main"}) &&
 		has(rows, map[string]string{"section": "caller", "name": "Use"}) {
 		t.Errorf("limit 1 kept two callers: %v", rows)
 	} else if !has(rows, map[string]string{"section": "more", "name": "caller"}) {
 		t.Errorf("limit 1 cut the callers and says nothing: %v", rows)
+	}
+	// A package-qualified function (pkg.Func) has no container pkg: it is the function in
+	// a directory named pkg, or else the bare name; a container that exists still wins.
+	for name, want := range map[string]string{"a.Open": "pkg/a/a.go", "use.Do": "pkg/use/use.go", "T::Run": "pkg/a/a.go"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": name}))
+		if !has(got, map[string]string{"section": "definition", "path": want}) || has(got, map[string]string{"section": "not_found"}) {
+			t.Errorf("explain_symbol %s = %v, want the definition in %s", name, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
+		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
+	}
+	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
+	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
+	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
+		t.Errorf("explain_symbol nosuchpkg.Open = %v, want one not_found row with the hint", got)
+	}
+	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["match"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["name"], "call again with name") {
+		t.Errorf("similar_code nosuchpkg.Open = %v, want one not_found row with the hint", got)
+	}
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["change"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["subject"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
+		t.Errorf("symbol_history nosuchpkg.Open = %v, want one not_found row with the hint", got)
+	}
+	// The matched column says the rule, the same in the three tools.
+	for _, c := range []struct{ tool, name, container, want string }{
+		{"explain_symbol", "Open", "", "name"}, {"explain_symbol", "T.Run", "", "container"}, {"explain_symbol", "Run", "T", "container"}, {"explain_symbol", "a.Open", "", "directory"},
+		{"symbol_history", "Open", "", "name"}, {"symbol_history", "T.Run", "", "container"}, {"symbol_history", "a.Open", "", "directory"},
+		{"similar_code", "Open", "", "name"}, {"similar_code", "T.Run", "", "container"}, {"similar_code", "a.Open", "", "directory"},
+	} {
+		rows := must(runTool(t, f, c.tool, map[string]string{"name": c.name, "container": c.container}))
+		if len(rows) == 0 || !slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] == c.want }) || slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] != c.want }) {
+			t.Errorf("%s %s %s: matched = %v, want %s on every row", c.tool, c.name, c.container, rows, c.want)
+		}
+	}
+	// The path scopes the rule too: pkg/use holds no Open, so a.Open there is none, not a
+	// match of the directory pkg/a outside it.
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 1 || got[0]["matched"] != "none" {
+		t.Errorf("explain_symbol a.Open under pkg/use = %v, want one none row", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open", "path": "pkg/a"})); got[0]["matched"] != "directory" || got[0]["section"] != "definition" {
+		t.Errorf("explain_symbol a.Open under pkg/a = %v, want the directory match", got)
+	}
+	// The history is decided by the tree at the commit: a.Open reads every old version of Open.
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 1 || got[0]["change"] != "not_found" || got[0]["matched"] != "none" {
+		t.Errorf("symbol_history a.Open under pkg/use = %v, want one not_found row (no a.Open in the scope)", got)
+	}
+	if got = must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Nope"})); !has(got, map[string]string{"section": "not_found"}) {
+		t.Errorf("explain_symbol T.Nope = %v, want not_found (T is a container, Nope is in none)", got)
+	}
+	// A dotted name and a container that disagree are refused; ones that agree are not.
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "R"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "container") {
+		t.Errorf("name T.Run with container R = %v, want InvalidArgument naming the container", err)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "*T"})); !reflect.DeepEqual(plain(got), plain(split)) {
+		t.Errorf("name T.Run with container *T = %v, want the rows of Run in T", got)
+	}
+	// An empty part is refused, by every tool that takes a name.
+	for _, tool := range []string{"explain_symbol", "symbol_history", "similar_code"} {
+		for _, name := range []string{"T..Run", ".Run", "T.", "T::", "::Run"} {
+			if _, err := runTool(t, f, tool, map[string]string{"name": name}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "empty part") {
+				t.Errorf("%s name %q = %v, want InvalidArgument for an empty part", tool, name, err)
+			}
+		}
 	}
 	// A method call is ranked by how near it is: through a field in a package that
 	// imports the definition's before one that only shares the name.
@@ -308,12 +384,23 @@ func TestAgentTools(t *testing.T) {
 		t.Errorf("symbol_history changes=all = %v", rows)
 	}
 
+	// A dotted name is the same for the history: T.Run is Run in T, and a.Open is Open.
+	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(plain(got), plain(want)) {
+		t.Errorf("symbol_history T.Run = %v, want the rows of Run in T: %v", got, want)
+	}
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode" {
+		t.Errorf("symbol_history a.Open = %v, want the three changes of Open", got)
+	}
+
 	// similar_code: Copy has Open's first body? No: Open changed since, so Copy matches by
 	// calls, as Near does; Use calls none of them.
 	rows = must(runTool(t, f, "similar_code", map[string]string{"name": "Open"}))
 	if !has(rows, map[string]string{"name": "Copy", "match": "calls"}) || !has(rows, map[string]string{"name": "Near", "match": "calls"}) ||
 		has(rows, map[string]string{"name": "Use"}) || has(rows, map[string]string{"name": "Open"}) {
 		t.Errorf("similar_code Open = %v", rows)
+	}
+	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(rows)) {
+		t.Errorf("similar_code a.Open = %v, want the rows of Open: %v", got, rows)
 	}
 	// An answer with no match says why: Use calls one name, and Nope is not there.
 	if rows := must(runTool(t, f, "similar_code", map[string]string{"name": "Use"})); len(rows) != 1 || rows[0]["match"] != "none" || rows[0]["shared_calls"] != "1" {
@@ -387,4 +474,19 @@ func TestChangedRanges(t *testing.T) {
 	if _, err := changedRanges("--- a/x\n+++ b/x\n@@ nonsense @@\n"); err == nil {
 		t.Error("a bad hunk header parsed")
 	}
+}
+
+// plain is rows without the matched column, which says how the name matched and so differs
+// between two spellings of the same symbol.
+func plain(rows []map[string]string) []map[string]string {
+	out := make([]map[string]string, len(rows))
+	for i, r := range rows {
+		out[i] = map[string]string{}
+		for k, v := range r {
+			if k != "matched" {
+				out[i][k] = v
+			}
+		}
+	}
+	return out
 }

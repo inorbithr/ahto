@@ -122,12 +122,16 @@ var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // check fills the defaults of call's args and checks them against b's params.
 func (b *Builtin) check(repository, commit string, args map[string]string) (BuiltinCall, error) {
 	call := BuiltinCall{Repository: repository, Commit: commit, Args: map[string]string{}}
+	// The args are checked first: a wrong arg is the more useful answer than a missing
+	// repository, since it names the args the function takes.
+	var err error
+	if call.Args, err = checkArgs(b.Name, b.Params, args); err != nil {
+		return call, err
+	}
 	if repository == "" && !b.NoRepository {
 		return call, status.Errorf(codes.InvalidArgument, "%s needs a repository", b.Name)
 	}
-	var err error
-	call.Args, err = checkArgs(b.Name, b.Params, args)
-	return call, err
+	return call, nil
 }
 
 // checkArgs fills the defaults of args and checks them against params, for the function
