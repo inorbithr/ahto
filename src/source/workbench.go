@@ -357,7 +357,7 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	if err != nil {
 		return nil, s.queryError(ctx, err)
 	}
-	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
+	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Types: res.Types, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
 		out.Rows = append(out.Rows, listValue(row))
 	}
@@ -388,8 +388,8 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	defer release()
 	msg := &sourcev1.StreamQueryResponse{}
 	var sendErr error
-	truncated, err := engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
-		msg.Columns = cols
+	truncated, err := engine.SelectEach(ctx, req.GetSql(), rows, func(cols, types []string) error {
+		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
 		msg.Rows = append(msg.Rows, listValue(row))

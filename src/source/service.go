@@ -155,8 +155,13 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 	return out
 }
 
+// file is the entry of a file with its owners and co-changes. What it answers depends on the
+// repository, the commit and the path only: content, start_line and end_line choose the text
+// GetFile cuts from the blob afterwards. So the cache key leaves them out, and every range
+// of a file, and every refusal of one, reads the answer one call computed (RFC 0042).
 func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
-	return cached(ctx, s, "GetFile", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
+	key := &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: req.GetPath()}
+	return cached(ctx, s, "GetFile", req.GetRepo(), key, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err

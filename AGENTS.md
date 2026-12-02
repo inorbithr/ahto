@@ -12,9 +12,11 @@
 - **Which tool, when:** the `ahto-mcp` skill (`skills/ahto-mcp/SKILL.md`) says it, and the
   gateway serves the same file as `skill://ahto-mcp/SKILL.md` (`skills/list`). In short:
   `source_list_repositories` first; before changing code, `function_call` `explain_symbol`
-  for the symbol and `impact` with the diff, then run the tests it names; `source_run_query`
-  for counts and history; `source_get_file` with line ranges, never a whole file. An answer
-  over `max_bytes` says `_truncated`: call again with `skip` set to `next_skip`.
+  for the symbol, `impact` and `relevant_tests` with the diff or the name, then run the
+  commands `relevant_tests` gives; `explain_change` for why code is as it is. No `git log`,
+  `git blame`, `grep -r` or `find` when an ahto tool answers: the shell is for build, test,
+  format and edits. `source_get_file` with line ranges, never a whole file. An answer over
+  `max_bytes` says `_truncated`: call again with `skip` set to `next_skip`.
 - **Test against the running gateway first,** then read the code. A change to a tool is done
   when a call to the gateway proves it.
 - **Say what is proven and how,** and never mark your own pull request ready for review: follow

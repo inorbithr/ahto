@@ -405,3 +405,30 @@ minutes.
   `SHA256SUMS` and printed `ahto version v0.1.2`.
 - On a Mac (darwin/arm64), `ahto-darwin-arm64` was installed by the new `ahto upgrade`
   (ADR 0018), its sha256 matched `SHA256SUMS`, and it printed `ahto version v0.1.2`.
+
+## Fifth pass (2026-12-02): a problem statement and a social preview
+
+### Found (main 66af442, 2026-12-02)
+
+- The README opened by saying what ahto is, but never said what problem it solves. The
+  feature list was in "What you get", after Quick start, so a first-time visitor had to
+  work out why they would want it.
+- The repository had no custom social preview (`usesCustomOpenGraphImage` was false), so a
+  shared link showed GitHub's generic card.
+
+### Decided
+
+- Add one plain sentence on the problem and five short lines under the intro, condensed
+  from the intro and "What you get" and linked to that section, so the long list is not
+  repeated. Only lines 1 to 28 change, which keeps the change clear of edits to Quick start.
+- Make the preview from the card that ahto.dev already uses: its page (`tools/og/card.html`
+  in the site repository, rendered with headless Chrome) with the same mark, headline
+  colours and fonts, at GitHub's recommended 1280 by 640, with the one-line description and
+  the existing query screenshot from `docs/images/`.
+- The image is kept in `docs/images/social-preview.png`. Uploading it in the repository
+  settings is a separate step for the owner.
+
+### Built
+
+- `README.md`: the problem sentence and five feature lines.
+- `docs/images/social-preview.png`: 1280 by 640 PNG, 160 KB, text inside a 40 px margin.
