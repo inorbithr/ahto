@@ -78,10 +78,12 @@ ran before every query:
 - **Per-Repo memos** (`src/query/browse.go`, `src/query/find.go`) keep the head by
   kind, the tree of a commit, and whether `tree_files` has a root tree. Each was a DuckDB
   round trip of 1 to 3 ms before every agent tool's query. They are LRUs (head 2, the
-  rest 256) and never keep an error. A snapshot does not change under a Repo, so the memos
+  commit trees and the root-tree checks 4096 each, `lookEntries`) and never keep an error. A snapshot does not change under a Repo, so the memos
   need no invalidation.
-- **Doc-comment lines** are read in one grouped join over the definitions' blobs, not in
-  one subquery per definition.
+- **Declaration lines** come from `query.DeclLineSQL`, the one expression every
+  declaration view uses. A grouped join over the definitions' blobs was tried first; an
+  interleaved A/B under load showed no difference (explain cold 43 to 60 ms either way,
+  impact 25 to 34 ms), so the duplicate was folded instead of kept.
 
 These levers were measured and gave nothing, so they were dropped: prepared statements
 with `EXECUTE`, splitting the `UNION ALL`, `MATERIALIZED` CTEs, and compacting the lake
@@ -95,6 +97,9 @@ first.
 - **The run log is written behind the answer.** Before this change, a warm call spent
   7.5 to 12.7 ms writing its run record. The record is now queued and flushed every
   100 ms, and `Close` flushes what is left, so `ahto serve` loses nothing when it stops.
+  `Close` does not wait for built-in calls still running, so it also puts the log in a
+  closed mode: a run added after that is written before `add` returns. A call that ends
+  during shutdown keeps its run (review finding, fixed before merge).
 - **Advisories invalidate the right answers.** `explain_symbol` reads advisories in its
   `security` section, so a commit-only key would serve a stale answer after an advisory
   sync. `function.Builtin` gains `Version func() string`. When it is set, its value joins
@@ -135,6 +140,8 @@ Each change was broken on purpose and a test caught it:
 | Mutation | Caught by |
 |---|---|
 | `Close` does not flush | `TestRunsOutlastRestart` |
+| `add` ignores a closed log | `TestRunsKeptDuringClose` |
+| `Close` flushes without closing the log | `TestRunsKeptDuringClose` |
 | `Remove` keeps the pending write | `TestRunLogWritesBehind` |
 | The head memo keeps errors | `TestRepoKeepsLookups` |
 | No commit-tree memo | `TestRepoKeepsLookups` |
@@ -165,20 +172,23 @@ have real definitions to answer.
 
 ## Trade-offs
 
-- The memos and the cache hold memory: at most 256 answers per built-in server and 256
-  lookups per repository.
+- The memos and the cache hold memory: at most 256 answers per built-in server, and per
+  repository 2 heads and 4096 entries in each of the two lookup memos.
 - A run record can arrive up to 100 ms after its answer. A reader that lists runs right
   after a call may miss the newest one for that long.
 
 ## Follow-ups
 
-- **A duplicate to fold.** `query.DeclLineSQL` and the line computed by `addSymbols` both
-  find a declaration's own line. Fold them into one in chunk 2.
 - `security_fix_commits` and `known_exploited_fixes` can become `Pure` with the same
   Version.
-- Chunks 2 to 6 as listed under Proposal.
+- Chunks 2 to 6 as listed under Proposal. ahto builds chunk 2 and the tool side of
+  chunk 4 (with impact by symbol, a cross-repository shared-authors answer and a
+  lone-maintainer path filter); chunks 3, 5 and 6 follow on this side.
 
 ## Status log
 
 - 2026-12-02: proposed. ahto agreed to chunk 1 and to number 42, folding into what
   exists. Chunk 1 built.
+- 2026-12-02: review held chunk 1 on runs lost during `Close`; fixed with the closed
+  mode and a test. `addSymbols` folded onto `query.DeclLineSQL`. In study 0031, D9 is
+  fixed by the one co-change query and G19 is partly done. Chunk split agreed: 2 and 4 with ahto, 3, 5 and 6 here.
