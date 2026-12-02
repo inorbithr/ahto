@@ -407,10 +407,31 @@ Changed:
   absent and the message present.
 - `--header` now goes last in the refusal text and in the `claude` and `gemini` argv, with
   tests for both.
-- Left as is: `scripts/dev-all.sh` prints the per-session dev token to the developer's own
-  terminal so it can be exported; it is not a service log.
+- Left for the follow-up below: `scripts/dev-all.sh` still printed the per-session dev token
+  (issue 342).
 
 A token that was already logged should be replaced: delete the `write-token` file beside the
 lake, restart `ahto serve`, then register clients again (`ahto setup`, or the `claude mcp add`
 line in the refusal text) so they carry the new token. A token set through `$AHTO_WRITE_TOKEN`
 or the config is replaced there instead.
+
+## Follow-up (2026-12-02): `scripts/dev-all.sh` printed the dev token (issue 342)
+
+Asked: generate and export the dev token without printing it, as the gateway's first mint
+already does.
+
+Found: the script echoed `export AHTO_WRITE_TOKEN=<value>` on every start, so the value
+reached scrollback and any captured output, the same exposure the gateway log line had. The
+earlier note above called that a developer's own terminal, which is not safe once output is
+piped to a file or a CI log. No other file under `scripts/` and no `mise.toml` task prints a
+token (`webhook-forward.sh` prints the path of its secret file, never the value).
+
+Decided: the script prints that a token was created, that it is exported as
+`AHTO_WRITE_TOKEN` to the gateway and the UI dev server, and that it is not shown. A token
+already set in `$AHTO_WRITE_TOKEN` is used as it is and nothing is printed. A script cannot
+export into the shell that started it, so a client in another shell gets the same value by
+exporting its own token before running the script; the message says so.
+
+Built: the echo is replaced by that message, inside the branch that generates the token.
+Checked by running the token block with the variable unset: the 64 character value was not
+in the output (`bash -n` and shellcheck clean).

@@ -679,6 +679,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		_ = src.Close()
 		return nil, nil, nil, err
 	}
+	src.SetColumnDocs(fns.ColumnDocs)
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 

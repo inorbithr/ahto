@@ -14,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -23,6 +22,8 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
@@ -748,7 +749,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no such principal, or role bits past 32")
 		}
 		glob := string(f1) // "" is network-wide
-		if _, err := path.Match(glob, ""); err != nil {
+		if err := repoglob.Syntax(glob); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))

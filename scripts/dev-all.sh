@@ -20,14 +20,17 @@ echo "[dev] building the gateway"
 go build -ldflags=-w -o "$bin" ./entrypoint
 
 # A loopback gateway with identity off requires a write token in the Ahto-Write header on
-# every write (atlas/studies/0036). Pin one for this dev session so the gateway and the
-# clients agree, and print it to export in your MCP client's shell (.mcp.json reads
-# $AHTO_WRITE_TOKEN). The UI dev server inherits it from here.
+# every write (atlas/studies/0036). Pin one for this dev session so the gateway and the UI
+# dev server (which inherits it from here) agree. The value is never printed: it is a
+# secret, as the gateway's own first mint keeps it (ADR 0022). A token already in
+# $AHTO_WRITE_TOKEN is used as it is; .mcp.json reads the same variable in your MCP client's
+# shell.
 if [ -z "${AHTO_WRITE_TOKEN:-}" ]; then
   AHTO_WRITE_TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  echo "[dev] created a write token for this session and exported it as AHTO_WRITE_TOKEN to the gateway and the UI (not shown)." \
+    "A client in another shell needs the same value: export your own AHTO_WRITE_TOKEN there and before running this script, and it is used as it is."
 fi
 export AHTO_WRITE_TOKEN
-echo "[dev] write token: export AHTO_WRITE_TOKEN=$AHTO_WRITE_TOKEN"
 
 gw="" ui=""
 stop() {

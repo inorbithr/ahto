@@ -1201,6 +1201,24 @@ ready pull request, then deploy.
   demo, 9 on ahto.dev): no address, private marker, secret or unmasked email. The live
   check now greps for `pages.dev` too, as the `ahto-public-safety` skill asks.
 
+## UI at 0ab08ce: answer memory, MCP benchmark and debugger canvas (2026-12-02)
+
+- **0ab08ce, deployed at 20:15 UTC.** Same path as 97b0b5e, after main's CI passed at
+  0ab08ce, with the UI built from a clean `git archive` export of `main`. The server
+  reports `v0.1.4-45-g0ab08ce` and the service came back active.
+- **What it covers since 97b0b5e.** #330 (an empty `next` list, sparse MCP tasks,
+  snake_case details), #318 (callers on every debugger hit, the recording as the canvas),
+  #351 (a revoked member's late P2P connection closes at once), #325 (idempotency keys on
+  WebSocket and MQTT frames), #348's first part (the `GetFile` cache keyed by commit and
+  path), RFC 0043's first chunk (every answer cache bounded by `lake.limits.answer_memory`),
+  #347 (the end-to-end MCP benchmark), #328 (`ahto query sql --gateway`), #346, the
+  function timing and impact ranking fix, #323 (`ahto p2p status`), #321, the gateway no
+  longer logging the write token, the new `explain_change`, `relevant_tests` and
+  `shared_authors` tools, and the documents #345, #339, #337 and #331.
+- **Checks.** `https://demo.ahto.dev/` and `https://ahto.dev/` answered 200.
+- **Public safety.** The live page and its scripts (1.33 MB) had no secret, token, home
+  path, private key, unmasked email or private address.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

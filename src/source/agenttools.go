@@ -57,11 +57,11 @@ func (s *Server) agentTools() []function.Builtin {
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "changes", Type: function.ParamChoice, Default: "changed", Choices: []string{"changed", "all"}, Description: "only the commits that changed the symbol, or every commit of its file"},
 				limitParam(100)),
-			Columns: []function.Col{{Name: "commit_oid", Type: function.Text}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
-				{Name: "author", Type: function.Text}, {Name: "subject", Type: function.Text}, {Name: "path", Type: function.Text},
-				{Name: "kind", Type: function.Text}, {Name: "container", Type: function.Text},
+			Columns: []function.Col{{Name: "commit_oid", Type: function.Text, Description: "the commit's full id"}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
+				authorCol, {Name: "subject", Type: function.Text, Description: "the commit's subject line"}, {Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
+				{Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method"},
 				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched; not_found when a pkg prefix matches nothing (the hint is in subject)"},
-				{Name: "signature", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "lines", Type: function.Int}, matchedCol},
+				{Name: "signature", Type: function.Text, Description: "the symbol's signature at the commit"}, {Name: "line", Type: function.Int, Description: "the line the name was declared on at the commit"}, {Name: "lines", Type: function.Int, Description: "lines of the symbol at the commit"}, matchedCol},
 		}, agentQuery(symbolHistory)),
 		s.lake(function.Builtin{
 			Name: "similar_code", Title: "Similar code", Category: function.CategoryQuality, Pure: true,
@@ -73,9 +73,9 @@ func (s *Server) agentTools() []function.Builtin {
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "min_score", Type: function.ParamInt, Default: "50", Min: 1, Max: 100, Description: "the least overlap of called names, in percent"},
 				limitParam(50)),
-			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "name", Type: function.Text},
-				{Name: "container", Type: function.Text}, {Name: "lines", Type: function.Int}, {Name: "match", Type: function.Text},
-				{Name: "score", Type: function.Float}, {Name: "same_signature", Type: function.Bool}, {Name: "shared_calls", Type: function.Int}, matchedCol},
+			Columns: []function.Col{pathCol, {Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
+				{Name: "container", Type: function.Text, Description: "the receiver type or class of a method; empty for a function"}, {Name: "lines", Type: function.Int, Description: "lines of the function, its doc comment included"}, {Name: "match", Type: function.Text, Description: "exact (same body), calls (calls the same names), none or not_found"},
+				{Name: "score", Type: function.Float, Description: "1 for an exact copy, else the overlap of the called names, 0 to 1"}, {Name: "same_signature", Type: function.Bool, Description: "whether it has the same signature as the definition compared"}, {Name: "shared_calls", Type: function.Int, Description: "how many of the called names it calls too"}, matchedCol},
 		}, agentQuery(similarCode)),
 		s.lake(function.Builtin{
 			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
@@ -103,15 +103,18 @@ func (s *Server) agentTools() []function.Builtin {
 				"then the other test files in the changed directories. command is the go test or pytest line that runs it, empty for other languages.",
 			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
-			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "test", Type: function.Text},
-				{Name: "why", Type: function.Text}, {Name: "command", Type: function.Text}},
+			Columns: []function.Col{pathCol,
+				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
+				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
+				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
+				{Name: "command", Type: function.Text, Description: "the go test or pytest line that runs it; empty for other languages"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
 
 // sectionCols are the columns of a sectioned answer (cut).
-var sectionCols = []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
-	{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
+var sectionCols = []function.Col{{Name: "section", Type: function.Text, Description: "which part of the answer the row is in; more says how many rows a section left out"}, {Name: "path", Type: function.Text, Description: "the file the row is about"}, {Name: "line", Type: function.Int, Description: "the line the row is about"},
+	{Name: "name", Type: function.Text, Description: "the item the row is about"}, {Name: "detail", Type: function.Text, Description: "the row's value or explanation"}}
 
 // sectionLimit is limitParam for a sectioned answer: it counts per section, and every
 // section can fill it, so it caps at 500.
@@ -280,6 +283,14 @@ func noMatchHint(call function.BuiltinCall) string {
 	name, container, _, _ := symbolName(call)
 	return fmt.Sprintf("no type or directory %q holds %q; call again with name %q to search everywhere", container, name, name)
 }
+
+// The columns many built-ins share, so each says the same thing everywhere.
+var (
+	pathCol     = function.Col{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}
+	languageCol = function.Col{Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}
+	roleCol     = function.Col{Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"}
+	authorCol   = function.Col{Name: "author", Type: function.Text, Description: "the commit's author"}
+)
 
 // noSymbolHint is the detail of the not_found row of explain_symbol: the commit it read,
 // that a branch other than the one that commit is on was not read, and how to ask for
@@ -538,7 +549,7 @@ GROUP BY o.blob_oid, o.idx`)
 FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' GROUP BY 1, 2`)
 	min := strconv.Itoa(call.Int("min_score"))
 	p.sql("res", `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
-  SELECT o.path, o.start_line AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
+  SELECT o.path, `+query.DeclLineSQL("o")+` AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
     CASE WHEN o.body_hash = t.body_hash THEN 'exact' ELSE 'calls' END AS match,
     CASE WHEN o.body_hash = t.body_hash THEN 1.0
       ELSE coalesce(sh.shared, 0) / (tn.n + coalesce(own.n, 0) - coalesce(sh.shared, 0))::DOUBLE END AS score,
@@ -554,7 +565,7 @@ ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
 	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls, (SELECT rule FROM rule) AS matched FROM (
   SELECT 0 AS o, * FROM res
   UNION ALL
-  SELECT 1, t.path, t.start_line, t.name, t.container, (t.end_line - t.start_line + 1)::BIGINT, 'none', NULL, NULL, (SELECT count(*) FROM tc)
+  SELECT 1, t.path, t.line, t.name, t.container, (t.end_line - t.start_line + 1)::BIGINT, 'none', NULL, NULL, (SELECT count(*) FROM tc)
   FROM t WHERE NOT EXISTS (SELECT 1 FROM res)
   UNION ALL
   SELECT 2, NULL, NULL, CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END, NULL, NULL, 'not_found', NULL, NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM t)

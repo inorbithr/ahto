@@ -2,6 +2,7 @@ package identity
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -76,20 +78,14 @@ func (s *Service) Keep(dir string, retention time.Duration) error {
 // failures.
 func (s *Service) loop(m *mirror) {
 	defer close(m.done)
-	t := time.NewTicker(mirrorEvery)
-	defer t.Stop()
-	for {
-		select {
-		case <-m.stop:
-			return
-		case <-t.C:
-			err := s.keep(m)
-			if err != nil && !m.failing {
-				s.note("audit.mirror", "", "", "", err)
-			}
-			m.failing = err != nil
+	tick.Until(context.Background(), mirrorEvery, m.stop, func(context.Context) bool {
+		err := s.keep(m)
+		if err != nil && !m.failing {
+			s.note("audit.mirror", "", "", "", err)
 		}
-	}
+		m.failing = err != nil
+		return true
+	})
 }
 
 // keep is one pass: retention once a UTC day, then the events since the watermark.

@@ -6,25 +6,38 @@
 
 # ahto
 
-ahto is a code intelligence engine that runs on your machine. Point it at a repository and it copies the whole history to your disk as tables you can query with SQL, parses the code into symbols, imports and calls, and matches its packages against security advisories. One local port serves all of it to you, your programs and your coding agents.
+Your coding agent stops running `git log` and `grep` itself.
 
-**Every commit, queryable.**
+ahto keeps every commit, file, author and symbol of your repositories as tables on your
+disk. Your agent asks, and gets the answer fast. Nothing is uploaded.
 
-Questions about a codebase, like who changed a file, what calls a function or which package is at risk, usually mean scripting around git, a code search tool and an advisory feed. ahto answers them from one place on your machine, in SQL.
+### One call, not ten
 
-- The whole Git history as tables you can query.
-- Source parsed into symbols, imports and calls.
-- Security advisories matched to your pinned packages.
-- A web app, with a code browser and a SQL workbench, built in.
-- MCP for your coding agents and REST, gRPC and more for your programs, on one local port.
+To learn what `cleanListing` is, who calls it, who owns it and how it got here, an agent
+used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
 
-All of it is in [What you get](#what-you-get).
+```json
+{"name": "function_call",
+ "arguments": {"name": "explain_symbol", "repository": "<id>", "args": {"name": "cleanListing"}}}
+```
 
-`No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
+One answer, 22 rows in 7 sections (shortened here), measured at 55 to 88 ms on a first call:
 
-**[Try the live demo](https://demo.ahto.dev)**: the histories of Linux, Go, Rust, PHP and Node in 34
-tables, with the web app, the SQL workbench and the [API explorer](https://demo.ahto.dev/docs/api).
-More at [ahto.dev](https://ahto.dev).
+```text
+definition  internal/cmd/weave/weave.go:243  function (text string) string (33 lines)
+caller      internal/cmd/weave/weave.go:186  main
+callee      internal/cmd/weave/weave.go:252  leadingTabs
+history     7f05d217867b  2025-09-15  internal/cmd/weave: print two levels of headings in TOC
+owner       Rob Findley  3 changes, last 2025-09-15
+co_change   gotypes/weave.go  1 of 7 commits that changed it
+```
+
+Tests come as `test` rows; this symbol has none. Measured on `golang/example` (76 commits),
+loopback, an Apple M4 Pro, with ahto v0.1.4-31-gc1e364c ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
+
+No account, no cloud, one binary, a local lake.
+
+**[Try the live demo](https://demo.ahto.dev)** or go to [Quick start](#quick-start).
 
 <!-- private:start -->
 <picture>
@@ -38,12 +51,18 @@ change between releases.
 
 ## Quick start
 
-One line installs the newest release on Linux and macOS (amd64 and arm64). It checks the
-binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo:
-
 ```sh
-curl -fsSL https://ahto.dev/install.sh | sh
+curl -fsSL https://ahto.dev/install.sh | sh       # Linux and macOS, amd64 and arm64; no sudo
+ahto crawl https://github.com/golang/example
+ahto query sql "select author_name, count(*) as commits
+                from commits group by 1 order by 2 desc limit 10"
+ahto serve      # then open http://127.0.0.1:8080: the web app, with the API also below /api
 ```
+
+The install checks the binary against the release's `SHA256SUMS` and puts it in
+`~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
+building from source, upgrading and the write token. [Development](docs/development.md)
+covers building and testing.
 
 <!-- private:start -->
 `ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
@@ -53,49 +72,22 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
-Add `-s -- --setup` after `sh` to also register ahto with the coding agents on the machine
-(Claude Code, Codex, Gemini CLI, Cursor, VS Code) and install its skill.
-
-Then crawl a repository, ask it a question and start the gateway:
-
-```sh
-ahto crawl https://github.com/golang/example
-ahto query sql "select author_name, count(*) as commits
-                from commits group by 1 order by 2 desc limit 10"
-ahto serve      # then open http://127.0.0.1:8080: the web app, with the API also below /api
-```
-
-`ahto upgrade` later replaces the binary with the newest release, with the same checksum
-check. [Getting started](docs/getting-started.md) is the one install guide: prerequisites,
-building from source with [mise](https://mise.jdx.dev), connecting a coding agent and the
-write token. [Development](docs/development.md) covers building and testing.
-
 ## What you get
 
-Everything below runs on your own disk and answers on one local port.
-
-- **The whole history as tables.** Every commit, tree, blob, tag and ref, written as Parquet
-  and read with the DuckDB engine inside the binary. A second crawl adds only what is new
-  ([querying](docs/querying.md), [the lake](docs/lake.md)).
-- **Code that is understood, not only stored.** Source files are parsed into symbols,
-  imports, calls and syntax trees, once per distinct file ([parsing](docs/parsing.md)).
-- **Risk at any commit.** Advisories from OSV, CISA KEV and EPSS sit next to your code and
-  meet its pinned packages; a scan adds the secrets, dangerous calls and sensitive files
-  ([security](docs/security.md)).
-- **A web app to look around.** A code browser, a 3D city of the repository, a canvas, a SQL
-  workbench, the security pages and these docs, built into the binary
+- **The whole history as tables.** Commits, trees, blobs, tags and refs as Parquet, read
+  with the DuckDB engine inside the binary ([querying](docs/querying.md), [the lake](docs/lake.md)).
+- **Code that is understood.** Symbols, imports, calls and syntax trees ([parsing](docs/parsing.md)).
+- **Risk at any commit.** OSV, CISA KEV and EPSS advisories against your pinned packages,
+  and a scan for secrets and dangerous calls ([security](docs/security.md)).
+- **A web app.** Code browser, 3D city, canvas, SQL workbench and these docs, built in
   ([the web app](docs/gateway.md#the-web-app)).
-- **One port for people and agents.** MCP for coding agents, and REST, gRPC, JSON-RPC,
-  GraphQL, WebSocket and MQTT for programs ([the gateway](docs/gateway.md)).
-- **Agents that run from the gateway.** Claude, Codex and others can run on your machine
-  through the REST API; off by default ([agents](docs/agents.md)).
-- **Tools around your code.** `ahto check` skips CI checks whose inputs did not change,
-  `ahto task` keeps your work as a tree, and `ahto serve` takes OpenTelemetry traces and
-  crashes and maps them to commits ([checks](docs/checks.md), [how to](docs/how-to.md),
-  [debugger](docs/debugger.md)).
-- **Closed networks of your own machines.** Nodes find and admit each other by key, with a
-  signed membership log, and people sign in with a device key or a passkey. Lake data does
-  not move between peers yet ([networking](docs/networking.md), [identity](docs/identity.md)).
+- **One port.** MCP for agents; REST, gRPC, JSON-RPC, GraphQL, WebSocket and MQTT for
+  programs ([the gateway](docs/gateway.md)).
+- **Agents that run from the gateway,** off by default ([agents](docs/agents.md)).
+- **Tools around your code.** `ahto check`, `ahto task` and traces mapped to commits
+  ([checks](docs/checks.md), [how to](docs/how-to.md), [debugger](docs/debugger.md)).
+- **Networks of your own machines,** with keys, a signed membership log and sign-in; lake
+  data does not move between peers yet ([networking](docs/networking.md), [identity](docs/identity.md)).
 
 <!-- private:start -->
 <table>
@@ -129,21 +121,19 @@ Everything below runs on your own disk and answers on one local port.
 
 ## The API
 
-`ahto serve` puts every rpc on one port, `127.0.0.1:8080` by default, on every surface at
-once: MCP at `/mcp`, REST at `/v1/...`, JSON-RPC at `/rpc`, GraphQL at `/graphql`, WebSocket
-at `/ws`, MQTT over WebSocket at `/mqtt`, gRPC on any path, and Arrow streams at
-`/arrow/v1/`. `/openapi.json` describes the REST routes, and `/llms.txt` is a short guide
-for agents, built from the live catalog.
+For agents: `ahto serve` puts MCP at `http://127.0.0.1:8080/mcp` (port 8080 by default,
+loopback only). Register it with every coding agent on the machine, and install the skill:
 
 ```sh
-curl 127.0.0.1:8080/v1/source/repositories    # the repositories in the lake
-curl 127.0.0.1:8080/llms.txt                  # one line per call
+ahto setup --dry-run    # say what it would do
+ahto setup              # Claude Code, Codex, Gemini CLI, Cursor and VS Code
 ```
 
-A gateway that listens on loopback asks for no sign-in unless the node is an authority
-member. [The gateway](docs/gateway.md) covers each surface and the source service. The API
-explorer, at `/docs/api` in the web app, sends real requests and runs on the
-[live demo](https://demo.ahto.dev/docs/api).
+`ahto serve --stdio` and the older SSE transport (`/sse`) serve the same tools. For
+programs, the same port answers REST at `/v1/...`, JSON-RPC at `/rpc`, GraphQL at
+`/graphql`, WebSocket at `/ws`, MQTT over WebSocket at `/mqtt`, gRPC and Arrow streams;
+`/openapi.json` and `/llms.txt` describe them. [The gateway](docs/gateway.md) covers each
+surface, and the [API explorer](https://demo.ahto.dev/docs/api) runs on the live demo.
 
 ## Languages
 
@@ -178,12 +168,8 @@ says when files are parsed again.
 
 ## Licence
 
-ahto is licensed under the [Apache License 2.0](LICENSE). Contributions are accepted under
-the same licence; [CONTRIBUTING.md](CONTRIBUTING.md) says how a change gets merged, and
-[SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
-
-The third-party tree-sitter grammars ahto vendors keep their own licences, MIT or
-Apache-2.0, and [NOTICE](NOTICE) lists each one with its copyright. The Noir grammar is
-GPL-3.0, so it is compiled only with `-tags noir`, and the binaries ahto ships leave it out.
-A binary you build with that tag is a GPL-3.0 work
-([ADR 0006](atlas/adr/0006-ahto-is-apache-2-0-noir-only-behind-a-build-tag.md)).
+ahto is licensed under the [Apache License 2.0](LICENSE). [CONTRIBUTING.md](CONTRIBUTING.md)
+says how a change gets merged, and [SECURITY.md](SECURITY.md) how to report a vulnerability
+privately. Vendored third-party grammars keep their own licences ([NOTICE](NOTICE)); the
+GPL-3.0 Noir grammar is compiled only with `-tags noir` ([parsing](docs/parsing.md),
+[ADR 0006](atlas/adr/0006-ahto-is-apache-2-0-noir-only-behind-a-build-tag.md)).

@@ -1003,6 +1003,33 @@ func TestCapDisk(t *testing.T) {
 	}
 }
 
+// TestCapDiskStopsFetch proves the over-limit path cancels the fetch's context, the fetch sees
+// it and stops, and the watcher does not keep running it afterwards.
+func TestCapDiskStopsFetch(t *testing.T) {
+	dir := t.TempDir()
+	var sawCancel atomic.Bool
+	var calls atomic.Int32
+	over, err := capDisk(context.Background(), dir, 1<<10, 5*time.Millisecond, func(ctx context.Context) error {
+		calls.Add(1)
+		if err := os.WriteFile(filepath.Join(dir, "pack"), make([]byte, 8<<10), 0o600); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			sawCancel.Store(true)
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return errors.New("never cancelled")
+		}
+	})
+	if !over || !sawCancel.Load() || !errors.Is(err, context.Canceled) {
+		t.Fatalf("over %v, fetch saw cancel %v, err %v; want over, seen and cancelled", over, sawCancel.Load(), err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("fetch ran %d times, want 1", n)
+	}
+}
+
 // TestPeerErr proves a peer's error keeps its code and loses its control characters.
 func TestPeerErr(t *testing.T) {
 	err := peerErr("linux", "running", status.Error(codes.Internal, "boom\x1b[2J\x1b]0;t\x07\u202e"))

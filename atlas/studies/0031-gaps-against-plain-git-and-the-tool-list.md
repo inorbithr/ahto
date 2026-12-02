@@ -145,8 +145,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G16: a symbol's line is the line it declares its name on: the line after its last doc comment line, else
   `start_line` (`query.DeclLineSQL`). `source_search` (`SymbolHit.start_line`), `explain_symbol` and
   `exported_api` answer it. The meaning of `SymbolHit.start_line` changes with it, which the proto says; the
-  lake column keeps its meaning, a symbol's span with its comment. Not
-  taken here: `largest_functions` and `duplicate_functions` still answer `start_line`, the comment's line.
+  lake column keeps its meaning, a symbol's span with its comment. `largest_functions` and
+  `duplicate_functions` answer it too since 2026-12-02 (issue 294); their `lines` still count the span
+  with the comment.
+  Every built-in column has a description (issue 304), also those of `shared_authors` and `relevant_tests`
+  added after it (2026-12-02); `TestBuiltinColumnsDescribed` keeps it so.
 - G17: `hot_files` takes `last`, the newest N non-merge commits by commit time, as `git log --no-merges -n N`.
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.
@@ -353,3 +356,39 @@ risk to every answer field.
 Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before with five cached answers for one file,
 passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
 co-changes computation was found.
+
+## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
+
+What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone
+takes 15 to 86 ms (issue #348). The gateway's `call` line (src/protocol/invoke.go) has the tool, the code and the
+duration but not the repository or the phase, so the cause cannot be read from the log. The cause is not known;
+this change does not fix the slowness, it makes the next occurrence explain itself.
+
+What was found (main at 5592832): no slow-call log, timing helper or threshold for source calls existed. The nearest
+are the `took` on the warm-up lines (src/source/posture.go:179, src/source/repositories.go:231) and the `duration` on
+the call line and on the binary route (src/protocol/binary.go:136); each logs one duration only, so none was reused
+as is. `lake.limits` is the settings pattern for bounds (`query_time`, `query_wait`), so the threshold lives there.
+
+What was decided and built:
+
+- `lake.limits.slow_call`, default 250 ms (src/lake/settings.go, docs/configuration.md). Negative turns the line off,
+  0 logs every call (used by the test).
+- `cached()` (src/source/service.go) now records the acquire time, the repository id, the snapshot's manifest seq and
+  whether the cache answered. Every call that goes through it can log; `GetFile` adds the phases.
+- `query.Repo.FileTimed` takes an optional `*query.FileTimings` (lookup, entries/stats, owners, co-changes; the
+  history chain is counted with the owners). `File` calls it with nil and reads no clock, so no call that does not
+  ask pays for it. No global.
+- One Info line, `slow source call`, when the call took `slow_call` or longer. Fields: `method`, `repo` (the
+  RepoID, never a URL), `manifest_seq`, `cache_hit`, `total_ms`, `acquire_ms`, and for `GetFile` `lookup_ms`,
+  `entries_ms`, `owners_ms`, `cochanges_ms` (a cache miss only) and `blob_ms`.
+- The line never holds the path, the query text, a search pattern, a header, a token or file contents: a path or a
+  query can be a customer's data (the same rule as the call line, which logs "never the arguments or the
+  answers"). The repository id says which lake size to compare against, which is what #348 needs. The test checks
+  that the path is absent.
+
+Tests: `TestSlowSourceCallLog` (threshold 0: fields, miss then hit, no path) and `TestSlowSourceCallLogQuiet` (a
+fast call and a negative threshold log nothing), in src/source/slowcall_test.go; the default is checked in
+src/lake/lake_test.go.
+
+Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
+the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.
