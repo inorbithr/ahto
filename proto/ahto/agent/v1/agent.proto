@@ -18,6 +18,7 @@ syntax = "proto3";
 package ahto.agent.v1;
 
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1;agentv1";
@@ -133,7 +134,7 @@ message RunRequest {
   // The agent: claude, codex, grok, mistral or ollama, or "default".
   string name = 1;
   // What the agent is asked to do.
-  string prompt = 2;
+  string prompt = 2 [(google.api.field_behavior) = REQUIRED];
   // A model for this run only; empty keeps the agent's model.
   string model = 3;
   // Instructions added to the agent's own.
@@ -169,7 +170,7 @@ message AskRequest {
   // The agent: claude, codex, grok, mistral or ollama, or "default".
   string name = 1;
   // What the agent is asked to do.
-  string prompt = 2;
+  string prompt = 2 [(google.api.field_behavior) = REQUIRED];
   // A model for this run only; empty keeps the agent's model.
   string model = 3;
   // Instructions added to the agent's own.
@@ -396,7 +397,7 @@ message ListRunsResponse {
 // GetRunRequest is the input of GetRun.
 message GetRunRequest {
   // The run's id.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetRunResponse is the output of GetRun.
@@ -408,7 +409,7 @@ message GetRunResponse {
 // ListRunEventsRequest is the input of ListRunEvents.
 message ListRunEventsRequest {
   // The run's id.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // Only the events with a seq above this one; 0 reads from the first.
   int64 after_seq = 2;
   // At most this many events; 0 means 100, and more than 1000 means 1000.

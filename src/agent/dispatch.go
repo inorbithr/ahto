@@ -26,6 +26,7 @@ import (
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -213,22 +214,14 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	quiet := func() bool { return time.Since(time.Unix(0, last.Load())) >= lease }
 	watch := make(chan struct{})
 	go func() {
-		tick := time.NewTicker(min(lease/6, time.Second))
-		defer tick.Stop()
-		for {
-			select {
-			case <-watch:
-				return
-			case <-sctx.Done():
-				return
-			case <-tick.C:
-				if quiet() {
-					broken.Store(true)
-					cancel()
-					return
-				}
+		tick.Until(sctx, min(lease/6, time.Second), watch, func(context.Context) bool {
+			if quiet() {
+				broken.Store(true)
+				cancel()
+				return false
 			}
-		}
+			return true
+		})
 	}()
 
 	run := &agentv1.RunRequest{
@@ -453,27 +446,21 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	hb := make(chan struct{})
 	var revoked atomic.Pointer[error]
 	go func() {
-		tick := time.NewTicker(beat)
-		defer tick.Stop()
-		for {
-			select {
-			case <-hb:
-				return
-			case <-tick.C:
-				if rc := s.dispatch.Recheck; rc != nil {
-					if err := rc(ctx); err != nil {
-						err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
-						revoked.Store(&err)
-						cancel()
-						return
-					}
-				}
-				if send(&agentv1.DispatchResponse{}) != nil {
+		tick.Until(context.Background(), beat, hb, func(context.Context) bool {
+			if rc := s.dispatch.Recheck; rc != nil {
+				if err := rc(ctx); err != nil {
+					err = status.Errorf(codes.PermissionDenied, "the caller may no longer run agents here, so the run was stopped: %s", status.Convert(err).Message())
+					revoked.Store(&err)
 					cancel()
-					return
+					return false
 				}
 			}
-		}
+			if send(&agentv1.DispatchResponse{}) != nil {
+				cancel()
+				return false
+			}
+			return true
+		})
 	}()
 	defer close(hb)
 	var sendErr error

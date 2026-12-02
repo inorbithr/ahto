@@ -44,6 +44,7 @@ func (s *Server) agentTools() []function.Builtin {
 			Description: "Everything about one symbol in one answer: its definitions (kind, container, signature), doc, callers, callees, references, the tests that reach it, " +
 				"the commits that changed it, its owners, the files most often changed in those same commits (co_change) and the CVE or GHSA fixes among them (security). The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
 				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
+				"A caller or reference detail ends with \"of Name at path:line\" only when the name has several definitions. " +
 				"A name the tree does not define answers one not_found row.",
 			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
@@ -57,11 +58,11 @@ func (s *Server) agentTools() []function.Builtin {
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "changes", Type: function.ParamChoice, Default: "changed", Choices: []string{"changed", "all"}, Description: "only the commits that changed the symbol, or every commit of its file"},
 				limitParam(100)),
-			Columns: []function.Col{{Name: "commit_oid", Type: function.Text}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
-				{Name: "author", Type: function.Text}, {Name: "subject", Type: function.Text}, {Name: "path", Type: function.Text},
-				{Name: "kind", Type: function.Text}, {Name: "container", Type: function.Text},
+			Columns: []function.Col{{Name: "commit_oid", Type: function.Text, Description: "the commit's full id"}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
+				authorCol, {Name: "subject", Type: function.Text, Description: "the commit's subject line"}, {Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
+				{Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method"},
 				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched; not_found when a pkg prefix matches nothing (the hint is in subject)"},
-				{Name: "signature", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "lines", Type: function.Int}, matchedCol},
+				{Name: "signature", Type: function.Text, Description: "the symbol's signature at the commit"}, {Name: "line", Type: function.Int, Description: "the line the name was declared on at the commit"}, {Name: "lines", Type: function.Int, Description: "lines of the symbol at the commit"}, matchedCol},
 		}, agentQuery(symbolHistory)),
 		s.lake(function.Builtin{
 			Name: "similar_code", Title: "Similar code", Category: function.CategoryQuality, Pure: true,
@@ -73,16 +74,16 @@ func (s *Server) agentTools() []function.Builtin {
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "min_score", Type: function.ParamInt, Default: "50", Min: 1, Max: 100, Description: "the least overlap of called names, in percent"},
 				limitParam(50)),
-			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "name", Type: function.Text},
-				{Name: "container", Type: function.Text}, {Name: "lines", Type: function.Int}, {Name: "match", Type: function.Text},
-				{Name: "score", Type: function.Float}, {Name: "same_signature", Type: function.Bool}, {Name: "shared_calls", Type: function.Int}, matchedCol},
+			Columns: []function.Col{pathCol, {Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
+				{Name: "container", Type: function.Text, Description: "the receiver type or class of a method; empty for a function"}, {Name: "lines", Type: function.Int, Description: "lines of the function, its doc comment included"}, {Name: "match", Type: function.Text, Description: "exact (same body), calls (calls the same names), none or not_found"},
+				{Name: "score", Type: function.Float, Description: "1 for an exact copy, else the overlap of the called names, 0 to 1"}, {Name: "same_signature", Type: function.Bool, Description: "whether it has the same signature as the definition compared"}, {Name: "shared_calls", Type: function.Int, Description: "how many of the called names it calls too"}, matchedCol},
 		}, agentQuery(similarCode)),
 		s.lake(function.Builtin{
 			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
 			Description: "The blast radius of a change, from a unified diff (git diff), a list of paths, a symbol name or a directory: the symbols it changes, their callers, " +
 				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
-				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out.",
+				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. A caller detail ends with \"of Name at path:line\" only when several symbols match.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: append(append(append([]function.Param{}, changeParams...), function.Param{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
 				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"}), sectionLimit(50)),
@@ -103,15 +104,18 @@ func (s *Server) agentTools() []function.Builtin {
 				"then the other test files in the changed directories. command is the go test or pytest line that runs it, empty for other languages.",
 			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
 			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
-			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "test", Type: function.Text},
-				{Name: "why", Type: function.Text}, {Name: "command", Type: function.Text}},
+			Columns: []function.Col{pathCol,
+				{Name: "line", Type: function.Int, Description: "the first line in the file that calls or uses the change; empty for a test file taken from the directory"},
+				{Name: "test", Type: function.Text, Description: "the test function that calls or uses the change; empty when none is known"},
+				{Name: "why", Type: function.Text, Description: "why the test is listed: calls or uses a changed symbol, or in the directory of the change; not_found: and a hint when nothing matched"},
+				{Name: "command", Type: function.Text, Description: "the go test or pytest line that runs it; empty for other languages"}},
 		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
 
 // sectionCols are the columns of a sectioned answer (cut).
-var sectionCols = []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
-	{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
+var sectionCols = []function.Col{{Name: "section", Type: function.Text, Description: "which part of the answer the row is in; more says how many rows a section left out"}, {Name: "path", Type: function.Text, Description: "the file the row is about"}, {Name: "line", Type: function.Int, Description: "the line the row is about"},
+	{Name: "name", Type: function.Text, Description: "the item the row is about"}, {Name: "detail", Type: function.Text, Description: "the row's value or explanation"}}
 
 // sectionLimit is limitParam for a sectioned answer: it counts per section, and every
 // section can fill it, so it caps at 500.
@@ -281,6 +285,14 @@ func noMatchHint(call function.BuiltinCall) string {
 	return fmt.Sprintf("no type or directory %q holds %q; call again with name %q to search everywhere", container, name, name)
 }
 
+// The columns many built-ins share, so each says the same thing everywhere.
+var (
+	pathCol     = function.Col{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}
+	languageCol = function.Col{Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}
+	roleCol     = function.Col{Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"}
+	authorCol   = function.Col{Name: "author", Type: function.Text, Description: "the commit's author"}
+)
+
 // noSymbolHint is the detail of the not_found row of explain_symbol: the commit it read,
 // that a branch other than the one that commit is on was not read, and how to ask for
 // one. The lake crawls only the branches it was told to (the default branch, unless the
@@ -291,8 +303,16 @@ func noSymbolHint(c git.OID) string {
 		c.String()[:min(12, len(c))])
 }
 
+// ofTarget ends the detail of a caller or reference row with the definition it is of
+// ("of F at p/f.go:4") only when the tree has more than one (non-field) definition of the
+// name: with one, the definition row says it, and the sentence repeated on every row.
+const ofTarget = ` || CASE WHEN (SELECT count(*) FROM d WHERE kind <> 'field') > 1 THEN ' of ' || d_name || ' at ' || d_path || ':' || d_line ELSE '' END`
+
+// matchedSQL is the matched column: the rule of addRule, null for name, the usual one.
+const matchedSQL = `(SELECT nullif(rule, 'name') FROM rule)`
+
 // matchedCol is the column that says which rule matched the name, in the three tools that take one.
-var matchedCol = function.Col{Name: "matched", Type: function.Text, Description: "how the name matched: name, container, or directory (pkg.Func, the function in a directory named pkg); none when pkg is neither"}
+var matchedCol = function.Col{Name: "matched", Type: function.Text, Description: "how the name matched when not by name: container, or directory (pkg.Func, the function in a directory named pkg); none when pkg is neither; empty for a name"}
 
 // symbolCond is the condition on the symbols table sym of the name and container params,
 // and its args; path is the path column of sym's file. A name written pkg.Func follows
@@ -423,7 +443,7 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// (change not_found, the hint in subject), as explain_symbol and similar_code do.
 	return `SELECT commit_oid, time, author, subject, path, kind, container, change, signature, line, lines, matched FROM (
 SELECT pos, commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
-  path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, (SELECT rule FROM rule) AS matched
+  path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, ` + matchedSQL + ` AS matched
 FROM x WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
 UNION ALL
 SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
@@ -466,7 +486,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(`+query.HideEmailsSQL("doc")+`, 500),
     row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
   UNION ALL
-  SELECT 3, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
+  SELECT 3, 'caller', path, line, caller, how || ' call'`+ofTarget+`,
     row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT `+isTest("path")+`
   UNION ALL
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
@@ -475,7 +495,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx WHERE c.callee <> ''
   GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path
   UNION ALL
-  SELECT 5, 'reference', path, line, "user", kind || ' use of ' || d_name || ' at ' || d_path || ':' || d_line,
+  SELECT 5, 'reference', path, line, "user", kind || ' use'`+ofTarget+`,
     row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT `+isTest("path")+`
   UNION ALL
   SELECT 6, 'test', path, min(line), test, count(*) || ' use(s)', row_number() OVER (ORDER BY min(near), path, min(line))
@@ -498,7 +518,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
     row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
   FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call), noSymbolHint(c))
-	return cut(call, ", (SELECT rule FROM rule) AS matched"), nil, nil
+	return cut(call, ", "+matchedSQL+" AS matched"), nil, nil
 }
 
 // cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
@@ -538,7 +558,7 @@ GROUP BY o.blob_oid, o.idx`)
 FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' GROUP BY 1, 2`)
 	min := strconv.Itoa(call.Int("min_score"))
 	p.sql("res", `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
-  SELECT o.path, o.start_line AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
+  SELECT o.path, `+query.DeclLineSQL("o")+` AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
     CASE WHEN o.body_hash = t.body_hash THEN 'exact' ELSE 'calls' END AS match,
     CASE WHEN o.body_hash = t.body_hash THEN 1.0
       ELSE coalesce(sh.shared, 0) / (tn.n + coalesce(own.n, 0) - coalesce(sh.shared, 0))::DOUBLE END AS score,
@@ -551,10 +571,10 @@ WHERE match = 'exact' OR score * 100 >= `+min+`
 ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
 	// An answer with no match says why in one row: the definition compared (match none,
 	// shared_calls the names it calls), or not_found.
-	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls, (SELECT rule FROM rule) AS matched FROM (
+	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls, ` + matchedSQL + ` AS matched FROM (
   SELECT 0 AS o, * FROM res
   UNION ALL
-  SELECT 1, t.path, t.start_line, t.name, t.container, (t.end_line - t.start_line + 1)::BIGINT, 'none', NULL, NULL, (SELECT count(*) FROM tc)
+  SELECT 1, t.path, t.line, t.name, t.container, (t.end_line - t.start_line + 1)::BIGINT, 'none', NULL, NULL, (SELECT count(*) FROM tc)
   FROM t WHERE NOT EXISTS (SELECT 1 FROM res)
   UNION ALL
   SELECT 2, NULL, NULL, CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END, NULL, NULL, 'not_found', NULL, NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM t)
@@ -777,7 +797,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
   SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line) FROM d
   UNION ALL
-  SELECT 2, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
+  SELECT 2, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
     row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line)
   FROM ` + callers + `
   UNION ALL
