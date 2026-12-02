@@ -305,9 +305,23 @@ Record probes were built without the ring buffer this study expected (PRD 0005; 
 - **Known limit.** The recorded call is told apart by its callers and their lines. The same function called again from the same line, with no site run between the two calls, looks like the same call, so the recording goes on into the next call until a limit.
 - **Root files.** A build's path maps to a lake file by its longest suffix. A file at the repository root built in a folder named like the repository (`/work/shopsvc/cart.go`) now maps when the repository has one file of that name (`bestSuffix` in `src/debug/code.go`); the folder name compares without case.
 
+### The build rewriter, first chunk (2026-12-02, issue 275)
+
+The design the issue asked for, and the part of it built. `src/debug/rewrite` is the source step; the build hook is not built.
+
+- **What a site looks like.** A guard on the same line as each statement of a function body: `if _ahtoSxxxxxxxx[3].On() { _ahtoSxxxxxxxx[3].Hit(ctx) }; total += n`. Nothing moves a line, so the compiler, the code browser and the debugger see the author's lines without `//line` directives (Orchestrion needs them because it inserts whole lines). A test takes the guards out again and checks the file is the original byte for byte.
+- **Where the sites are made.** A `var` block at the end of the file calls `probe.SiteAt(file, line)` for each site, and the two imports go on the `package` line. `SiteAt` (new, `sdk/go/probe/probe.go`) is `Agent.Site` for code that runs before the service starts its agent: the site is off until `probe.Start`, which adopts every site made so far; a site made later joins at once. `Site.a` became an atomic pointer for this. No second agent or recorder was added; record probes follow these sites as they follow hand-placed ones.
+- **How a site is named.** By the path the compiler was given and the line; the agent and the gateway already match by path suffix, as for a hand-placed site. The per-file variable name carries a hash of the path, so two files of a package do not clash.
+- **One site per line.** A line with two statements has one site. A statement under a label is guarded before the label, never between it and its statement.
+- **What is left alone.** Test files, generated files, cgo files, functions with a `//go:` directive (nosplit, noescape and the like), and files with no statement. Which packages to rewrite is the build hook's choice (the main module's files, not dependencies).
+- **The site table.** `rewrite.File` returns each file's sites (file, line, function). Delivering the table to the gateway, so it can refuse a probe on a line with no site, is not built.
+- **Values.** The guard calls `Hit(ctx)` with no values: a hit carries file, line, stack and the trace id when a `context.Context` parameter is in scope, else a background context. Capturing the variables in scope needs types; without them a capture is `any`, which this study measured as a heap allocation a call. So values wait for the type-aware step, which also gets the `-gcflags=-m` test.
+- **Why not `-toolexec` yet.** A wrapper over `compile` must also add the probe package to the `-importcfg` of every package it rewrites, so it must build that package and its export data first (Orchestrion does the same). That is its own piece with its own risks (build cache keys, `-trimpath`, vet). Tracked as a follow-up.
+- **Proof.** The rewritten sample and the package's own source parse and type-check against the real SDK (`go/types` with the source importer); a test of `SiteAt` with a stub gateway shows an early site and a late site follow the agent and go off on Close.
+
 ## Open risks
 
-- **No site table yet.** Until the rewriter reports each build's sites, the code view offers Add probe on any line of a Go file, and a probe on a line with no site never fires.
+- **No site table yet.** The rewriter now returns each file's sites, but nothing delivers them to the gateway. Until it does, and the rewriter reports each build's sites, the code view offers Add probe on any line of a Go file, and a probe on a line with no site never fires.
 - **Real overhead.** The overhead with a site at every statement has not been measured on real code. 0.4 ns a site in a tight benchmark says nothing about binary size, inlining budgets or I-cache. Measure it on ahto's own gateway built with the rewriter.
 - **Escape analysis.** A capture that takes the address of a local, or takes it as `any`, moves it to the heap even when the site is off (measured: 1 allocation a call). The rewriter must capture by value into typed slots only, and a test must check `-gcflags=-m` output.
 - **Trace ids.** A site has a trace id only when a `context.Context` is in scope. Hits without one carry none.
