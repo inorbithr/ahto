@@ -79,6 +79,8 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
+	// workers holds one token for each query worker running, in every mode (isolate.go).
+	workers chan struct{}
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
@@ -156,7 +158,8 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}, nil
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
+		workers: make(chan struct{}, workerSlots(s.Limits))}, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;

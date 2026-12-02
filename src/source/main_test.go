@@ -11,5 +11,8 @@ func TestMain(m *testing.M) {
 	if RunQueryWorker(os.Args) {
 		return
 	}
+	if path := os.Getenv("AHTO_TEST_FAKE_PARENT"); path != "" {
+		fakeParent(path)
+	}
 	os.Exit(m.Run())
 }

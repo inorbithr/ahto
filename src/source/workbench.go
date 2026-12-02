@@ -363,11 +363,11 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	release = sync.OnceFunc(release)
 	defer release()
-	if ok, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return nil, s.queryError(ctx, err)
 	} else if ok {
-		release()
-		return s.runIsolated(ctx, req.GetSql(), rows)
+		defer release()
+		return s.runIsolated(ctx, engine, req.GetSql(), rows, reads)
 	}
 	res, truncated, err := engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
@@ -403,11 +403,11 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	}
 	release = sync.OnceFunc(release)
 	defer release()
-	if ok, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return s.queryError(ctx, err)
 	} else if ok {
-		release()
-		return s.streamIsolated(ctx, req.GetSql(), rows, chunk, stream.Send)
+		defer release()
+		return s.streamIsolated(ctx, engine, req.GetSql(), rows, chunk, reads, stream.Send)
 	}
 	if err := streamSelect(ctx, engine, req.GetSql(), rows, chunk, stream.Send, s.ctx.Err); err != nil {
 		var sent sendError
@@ -480,7 +480,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 		return ctx, cancel, nil
 	}
 	l := s.settings.Limits
-	if err := s.takePlace(ctx, l.QueryWait); err != nil {
+	if err := s.takePlace(ctx, s.queries, l.QueryWait); err != nil {
 		return nil, nil, err
 	}
 	most := cmp.Or(l.QueryTime, lake.DefaultQueryTime)
@@ -491,10 +491,11 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 	return ctx, func() { cancel(); <-s.queries }, nil
 }
 
-// takePlace takes one of the public-mode query places, waiting at most wait.
-func (s *Server) takePlace(ctx context.Context, wait time.Duration) error {
+// takePlace takes one of the places of the channel places (the public-mode query places,
+// or the worker slots), waiting at most wait.
+func (s *Server) takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
 	select {
-	case s.queries <- struct{}{}:
+	case places <- struct{}{}:
 		return nil
 	default:
 	}
@@ -504,7 +505,7 @@ func (s *Server) takePlace(ctx context.Context, wait time.Duration) error {
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
-	case s.queries <- struct{}{}:
+	case places <- struct{}{}:
 		return nil
 	case <-t.C:
 		return errBusy
@@ -553,6 +554,8 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 func queryStatus(ctx context.Context, public bool, err error) error {
 	var qe *query.QueryError
 	switch {
+	case isStatus(err):
+		return err // from a query worker, or the refusal of one
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
 	case errors.As(err, &qe) && public:
@@ -671,4 +674,10 @@ func jsonValue(v any) *structpb.Value {
 		return structpb.NewStructValue(st)
 	}
 	return structpb.NewStringValue(fmt.Sprint(v))
+}
+
+// isStatus is whether err is a gRPC status already.
+func isStatus(err error) bool {
+	_, ok := status.FromError(err)
+	return ok
 }

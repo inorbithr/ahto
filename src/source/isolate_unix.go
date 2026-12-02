@@ -23,7 +23,26 @@ func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, exe, WorkerArg)
 	cmd.Env = env
 	procgroup.CancelWith(cmd, syscall.SIGKILL)
+	parentDeath(cmd)
 	return cmd
+}
+
+// watchWorker ends the worker when it has used its CPU time (macOS does not always stop a
+// process at RLIMIT_CPU) or when its parent is gone (the gateway was killed), checking
+// every 100 ms. onCPU is called once for the CPU cap.
+func watchWorker(cpu time.Duration, parent int, onCPU func()) {
+	go func() {
+		for range time.Tick(100 * time.Millisecond) {
+			if parent > 0 && os.Getppid() != parent {
+				os.Exit(1)
+			}
+			var ru syscall.Rusage
+			if cpu > 0 && syscall.Getrusage(syscall.RUSAGE_SELF, &ru) == nil &&
+				time.Duration(ru.Utime.Nano()+ru.Stime.Nano()) >= cpu {
+				onCPU()
+			}
+		}
+	}()
 }
 
 func runtimeCPUs() int { return runtime.NumCPU() }

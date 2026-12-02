@@ -1619,8 +1619,15 @@ by `query_running`). It runs under three caps:
   query the wall kill would reach late;
 - memory: `RLIMIT_AS` on Linux, at 1.5 times the share plus 4 GiB (the headroom is what the
   Go runtime and DuckDB reserve as address space; a 3 GiB cap still ran a small query on
-  Linux in test). macOS does not enforce `RLIMIT_AS`, so there the memory bound is DuckDB's
-  `memory_limit` only (this is the macOS limit; Linux holds the OS cap).
+  Linux in test). The DuckDB `memory_limit` of a worker is `query_memory` divided by the
+  worker slots, so all workers together stay within `query_memory`. macOS does not enforce
+  `RLIMIT_AS`, so there the memory bound is DuckDB's `memory_limit` only (this is the macOS
+  limit; Linux holds the OS cap);
+- CPU backstop on every unix: the worker reads `getrusage` every 100 ms and ends with the
+  CPU-cap answer when it passes the limit, so the cap holds where `RLIMIT_CPU` does not
+  (a race-built worker on macOS);
+- parent death: the worker gets `Pdeathsig` SIGKILL on Linux and polls `getppid` on every
+  unix, so it ends if the gateway is killed.
 
 A worker that dies with no answer gives the client `RESOURCE_EXHAUSTED` with the cause (CPU
 cap, kill for memory, other signal); the server and every other query go on. The stderr tail
@@ -1632,10 +1639,14 @@ binary re-executed with a hidden argument, like the askpass helper, and uses `pr
 admission (`admitQuery`, places, `query_wait`, the timeout) stays in the parent; it is opt-in
 per process (`RunQueryWorker` in `entrypoint/main.go`), so a library user or a test binary
 stays in process unless it opts in (`src/source/main_test.go` does, so the whole package
-suite runs through workers). Still in process: built-in tools and internal queries, a query
-that reads a run view (the live run store exists only in the parent), a lake-less engine,
-and the Arrow answer route (a follow-up: its stored function is a callback into the
-parent's engine). Other operating systems than unix keep the query in process.
+suite runs through workers). Every path a client can reach runs in a worker: the query calls, the Arrow route (the
+worker writes Arrow IPC frames over the same pipe), stored function SQL, and queries of the
+run views (the parent reads the rows after admission and hands them to the worker). At most
+`query_running` workers run at once in every mode, with the same `takePlace` wait as the
+public places. Only the internal built-ins stay in process, and so does a program that did
+not call `RunQueryWorker`. In public mode with no worker the query is refused with
+`UNAVAILABLE`. Other operating systems than unix have no worker, so public mode refuses
+there too.
 
 Email addresses (2026-12-01): client SQL runs over a shadow of `commits`, `tags`,
 `path_changes` and `author_logins`, in which each email column is the first 16 hex

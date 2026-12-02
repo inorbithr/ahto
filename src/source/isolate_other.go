@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 )
 
 // workerSupported is false where there is no process group to kill and no rlimit: the
@@ -20,6 +21,8 @@ func workerCommand(ctx context.Context, exe string, env []string) *exec.Cmd {
 }
 
 func runtimeCPUs() int { return runtime.NumCPU() }
+
+func watchWorker(time.Duration, int, func()) {}
 
 func applyCaps(caps) error { return nil }
 
