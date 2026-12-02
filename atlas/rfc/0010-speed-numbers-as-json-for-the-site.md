@@ -72,6 +72,13 @@ The values above are an example of the shape, not measurements.
   question: `owners_12m` (who changed one file in the last year), `co_change` (files changed
   with it), `hot_spots` (most changed files), `dir_reviewers` (Reviewed-by lines under one
   folder) and `security_fixes` (commits that name a CVE).
+- Added 2026-12-02 for the tool calls an agent makes (study 0031, "G26 follow-up: source_search"):
+  `get_file_cold` (the first `source_get_file` of a fresh gateway, one run), `get_file_warm`,
+  `get_file_past_end` (a `start_line` past the end, the refusal; it has `http_status`, 400),
+  `search_symbol`, `search_phrase` and `search_author` (`source_search`, every kind, 3 hits of each).
+  `rows` is the lines returned or the hits found; `git` is `git show` for the two reads and `null`
+  for the refusal and the searches. The query texts are never in the document: the commands
+  say `<symbol>`, `<phrase>` and `<author>`.
 - A new field may be added in v1; a removed or renamed one is `ahto.speed/v2`.
 
 ## Decided
@@ -207,6 +214,19 @@ Tested on 2026-12-01:
   (1,106 commits, 1.65 s) gave `samples: []` and valid totals.
 
 `speed-publish.sh` now accepts `machine.kind` `linux`; run it there with `KIND=linux`.
+
+## Built (2026-12-02)
+
+- `scripts/speed.sh` starts a gateway of its own on a free loopback port (`serve --no-ui`), times
+  the REST routes behind `source_get_file` and `source_search` with a fresh `curl` per run (the
+  same `measure` and `row` helpers; client start-up counted), and stops it. The rows are in the
+  contract above. No schema field was needed beyond `http_status` on `get_file_past_end`.
+- `ROWS=tools` runs only these rows and leaves the others null: a quick check on an existing
+  lake, not a document for `speed-publish.sh` (which refuses a null row).
+- `SEARCH_SYMBOL`, `SEARCH_PHRASE` and `SEARCH_AUTHOR` choose the queries (the author defaults to
+  the lake's most frequent author's name, never printed).
+- Checked: `shellcheck -S warning` and `bash -n` clean; a real `ROWS=tools` run on a 69,000-commit
+  golang/go lake; no `@`, address or path in the output. No test covers `speed.sh`'s output.
 
 ## Not built yet
 

@@ -426,5 +426,40 @@ numbers are inflated; the ratio holds):
 | fresh process, queries 1-3 | 4416, 916, 676 | 335, 326, 357 |
 | quiet machine, single query | 646 | 260-300 |
 
-Not done: the bench rows for tools (RUNS median on the pin) follow in a second change; commit_ms (110-290 ms) is
-the next slowest part and was not touched.
+Bench rows for tools (2026-12-02): `scripts/speed.sh` now times the tool calls on every bench, so a slow tool
+shows up in the numbers and not only in a log line (rows: atlas/rfc/0010, "Built (2026-12-02)"). `commit_ms`
+(110-290 ms) is the next slowest search part and was not touched.
+
+Method: the script starts one gateway of its own on a free loopback port and times the REST routes behind
+`source_get_file` and `source_search` with a fresh `curl` process per run, the same `measure` helper and `row` shape
+as the other rows, so client start-up is in every number. `get_file_cold` is the first `GetFile` of a fresh gateway
+(one run); every other row is the median of 5 runs. The file is `src/runtime/proc.go`, lines 1 to 100; the past-end
+row asks for `start_line` 10,000,000; the three searches use every kind and 3 hits of each: a symbol
+(`ListenAndServeTLS`), a phrase (`func main`) and the lake's most frequent author's name. Repository: the pinned
+golang/go lake (68,999 commits, 16,513 files, one repository). Machine: a laptop (Apple M4 Pro, 48 GB), `ROWS=tools`,
+one repetition set of 5, binary built from this branch.
+
+Result, seconds, on a laptop with a load average of 25, so the absolute numbers are inflated:
+
+| Row | Median | Min to max | Answer |
+|---|---|---|---|
+| `get_file_cold` | 0.080 | one run | 100 lines |
+| `get_file_warm` | 0.013 | 0.011 to 0.024 | 100 lines (`git show` and `head`: 0.017) |
+| `get_file_past_end` | 0.015 | 0.011 to 0.024 | refused, HTTP 400 |
+| `search_symbol` | 0.516 | 0.335 to 0.644 | 8 hits |
+| `search_phrase` | 0.564 | 0.488 to 0.730 | 8 hits |
+| `search_author` | 0.444 | 0.381 to 0.598 | 7 hits |
+
+An earlier set of the same rows, a few minutes before at load 20 to 30, gave `get_file_cold` 0.093 and 0.128,
+`get_file_warm` 0.013 and 0.027, `get_file_past_end` 0.012 and 0.031, `search_symbol` 0.74, `search_phrase` 0.63 and
+`search_author` 0.58. The spread is the machine's load, not the code; compare rows only from runs at a similar load
+(the document records `load_avg`).
+
+Reading: a warm read and the refusal both cost a few milliseconds over the `curl` floor, as G26 asked, and the first
+read of a fresh gateway is 80 to 130 ms. Search is the slow tool, about half a second on a busy laptop. No query text
+is in the document: the shown commands name `<symbol>`, `<phrase>` and `<author>`.
+
+Duplicates checked: `cli/bench.go`, `entrypoint/bench` and `src/bench/history` time whole agent runs (`rec.Seconds`)
+and never a tool call, so nothing there was folded in. The server-side timer is the #350 `callTrace`; the Go
+benchmarks `BenchmarkGetFile` and `BenchmarkGetFilePastEnd` time one call in process. They measure other layers and
+none is a copy of another. Inside `speed.sh` the three curl helpers share one argument builder (`qa`).
