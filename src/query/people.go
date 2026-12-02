@@ -156,7 +156,7 @@ func (r *Repo) authorKey(ctx context.Context, alias string) (string, error) {
 	if alias != "" {
 		p = alias + "."
 	}
-	raw := "coalesce(" + p + "author_email, " + p + "author_name)"
+	raw := "coalesce(nullif(" + p + "author_email, ''), " + p + "author_name)"
 	m, err := r.mappedKeys(ctx)
 	if err != nil || m == "" {
 		return raw, err

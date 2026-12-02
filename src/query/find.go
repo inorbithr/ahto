@@ -293,7 +293,7 @@ func (r *Repo) FindFiles(ctx context.Context, commit git.OID, find, exclude stri
 var Buckets = []string{"hour", "day", "week", "month", "year"}
 
 // ActivityQuery is the commits of the first-parent chain from head that change path (every
-// commit when path is empty) and their distinct author emails, per bucket of author time,
+// commit when path is empty) and their distinct authors (as ListAuthors tells them apart), per bucket of author time,
 // oldest first. The columns are start (the bucket's first second, Unix seconds), commits,
 // authors, commit and author_ts (the newest commit of the bucket and its author time, Unix
 // seconds) and first_commit (the oldest). The newest is the first commit ListHistory gives
@@ -325,8 +325,13 @@ func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, 
 	if err != nil {
 		return "", nil, nil, err
 	}
+	key, err := r.authorKey(ctx, "t")
+	if err != nil {
+		release()
+		return "", nil, nil, err
+	}
 	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
-  t.commit_oid, t.pos, t.author_email, t.author_ts
+  t.commit_oid, t.pos, ` + key + ` AS author_email, t.author_ts
 FROM (` + q + `) t
 WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
 }

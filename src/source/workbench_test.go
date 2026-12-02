@@ -598,6 +598,16 @@ func TestMailmapCountsOneAuthor(t *testing.T) {
 		gittest.Git(t, w, "add", "pkg/a.txt")
 		gittest.Git(t, w, "commit", "-q", "-m", "change", "--author", a)
 	}
+	if err := os.MkdirAll(filepath.Join(w, "solo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range []string{"Ann <ann@example.com>", "A. Old <ann.old@example.com>"} {
+		if err := os.WriteFile(filepath.Join(w, "solo", "b.txt"), fmt.Appendf(nil, "solo %d\n", i), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "solo/b.txt")
+		gittest.Git(t, w, "commit", "-q", "-m", "solo", "--author", a)
+	}
 	if err := os.WriteFile(filepath.Join(w, ".mailmap"), []byte("Ann <ann@example.com> <ann.old@example.com>\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -623,6 +633,21 @@ func TestMailmapCountsOneAuthor(t *testing.T) {
 			f.rest(t, "/v1/source/files/stats", url.Values{"commit": {head}, "path": {"pkg"}}, &files)
 			if len(files.GetFiles()) != 1 || files.GetFiles()[0].GetAuthors() != 2 {
 				t.Errorf("ListFileStats: %v, want pkg/a.txt with 2 authors", files.GetFiles())
+			}
+			// solo/ was changed only by Ann, under two emails: one person.
+			var act sourcev1.GetActivityResponse
+			f.rest(t, "/v1/source/activity", url.Values{"commit": {head}, "path": {"solo"}, "bucket": {"year"}}, &act)
+			if len(act.GetBuckets()) != 1 || act.GetBuckets()[0].GetCommits() != 2 || act.GetBuckets()[0].GetAuthors() != 1 {
+				t.Errorf("GetActivity: %v, want 2 commits by 1 author", act.GetBuckets())
+			}
+			if duckdb.ArrowBuilt {
+				rows, err := runTool(t, f, "hot_files", map[string]string{"path": "solo", "last": "100"})
+				if err != nil {
+					t.Fatalf("hot_files: %v", err)
+				}
+				if len(rows) != 1 || rows[0]["commits"] != "2" || rows[0]["authors"] != "1" {
+					t.Errorf("hot_files: %v, want solo/b.txt with 2 commits by 1 author", rows)
+				}
 			}
 		})
 	}

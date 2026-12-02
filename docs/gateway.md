@@ -399,7 +399,7 @@ repository has one held `git cat-file` process, so its blobs are read one at a t
 `FindFiles` gives the first `limit` files and `total`, the count of every match.
 `GetActivity` counts, per bucket of author time in UTC (`hour`, `day`, `week` from
 Monday, `month` or `year`), the first-parent commits from `commit` that change `path` and
-their distinct author emails, as `git log --first-parent --no-renames -- <path>` lists
+their distinct authors (people the `.mailmap` joins count once), as `git log --first-parent --no-renames -- <path>` lists
 them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
 take an optional window of author time, `since` and `until` (RFC 3339 timestamps,
 half-open: `since` counts, `until` does not), so a zoomed chart asks only for what it shows:
