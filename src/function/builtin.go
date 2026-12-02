@@ -108,8 +108,12 @@ type Builtin struct {
 	Params      []Param
 	Columns     []Col
 	// Pure says the answer depends only on the repository, the commit and the args, so a
-	// call at a full commit id is cached. An answer that reads advisories is not pure.
+	// call at a full commit id is cached. An answer that reads advisories is pure only
+	// with a Version that changes with them.
 	Pure bool
+	// Version, when set, names the lake data beyond the commit that a pure answer reads,
+	// such as the advisory files. It joins the cache key, so a new version is a miss.
+	Version func() string
 	// NoRepository says the built-in reads no repository, such as the agent run table, so
 	// a call names none.
 	NoRepository bool
@@ -255,6 +259,9 @@ func (b *Builtin) cacheKey(call BuiltinCall) string {
 	fmt.Fprintf(&sb, "%s\x00%s\x00%s", b.Name, call.Repository, call.Commit)
 	for _, k := range slices.Sorted(maps.Keys(call.Args)) {
 		fmt.Fprintf(&sb, "\x00%s=%s", k, call.Args[k])
+	}
+	if b.Version != nil {
+		sb.WriteString("\x00v=" + b.Version())
 	}
 	return sb.String()
 }

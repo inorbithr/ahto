@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -128,6 +129,42 @@ func TestBuiltinList(t *testing.T) {
 	// No function is wasm: the kinds still show builtin, and no category or tag is counted.
 	if c := facetsOf(&functionv1.ListRequest{Kind: KindWASM}); len(c) != 1 || c["kind="+KindBuiltin] != 2 {
 		t.Errorf("facets of kind wasm = %v", c)
+	}
+}
+
+// TestBuiltinCacheVersion: a pure built-in with a Version is answered from the cache while
+// the version holds and computed again when it changes, the way explain_symbol's answers
+// follow an advisory sync.
+func TestBuiltinCacheVersion(t *testing.T) {
+	ctx := context.Background()
+	version := "feeds-1"
+	b := words()
+	b.Version = func() string { return version }
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{b}, CompileDir: compileDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	call := func() bool {
+		t.Helper()
+		out, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r", CommitOid: strings.Repeat("cd", 20), Args: map[string]string{"n": "2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.GetCached()
+	}
+	if call() {
+		t.Fatal("the first call is cached")
+	}
+	if !call() {
+		t.Fatal("a second call at the same version is not cached")
+	}
+	version = "feeds-2"
+	if call() {
+		t.Fatal("a call after the version changed is served from the cache")
+	}
+	if !call() {
+		t.Fatal("a second call at the new version is not cached")
 	}
 }
 
@@ -310,6 +347,89 @@ func TestBuiltinArrowRoute(t *testing.T) {
 		if w := get(c.method, c.target); w.Code != c.want {
 			t.Errorf("%s %s = %d, want %d: %s", c.method, c.target, w.Code, c.want, w.Body.String())
 		}
+	}
+}
+
+// TestRunLogWritesBehind: a run is kept in memory at once and written to the file later,
+// once for a burst; flush writes what waits, and remove cancels a write that waits.
+func TestRunLogWritesBehind(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), RunsDir, "f.json")
+	l := &runLog{path: path}
+	for range 3 {
+		l.add(&functionv1.FunctionRun{})
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("add wrote the file at once: %v", err)
+	}
+	if err := l.flush(); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := openRunLog(filepath.Dir(filepath.Dir(path)), "f")
+	if err != nil || len(kept.runs) != 3 || kept.seq != 3 {
+		t.Fatalf("after flush the file keeps %d runs to id %d (%v), want 3 to 3", len(kept.runs), kept.seq, err)
+	}
+
+	// Without a flush the waiting write lands by itself.
+	l.add(&functionv1.FunctionRun{})
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if kept, _ = openRunLog(filepath.Dir(filepath.Dir(path)), "f"); kept.seq == 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting write never landed: the file keeps id %d, want 4", kept.seq)
+		}
+	}
+
+	l.add(&functionv1.FunctionRun{})
+	if err := l.remove(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a write that waited brought back the file of a removed log: %v", err)
+	}
+}
+
+// TestRunsKeptDuringClose: a call still running when Close starts keeps its run. Close
+// does not wait for built-ins, so the run is added after the last flush and must be
+// written at once, not by a timer the process may not outlive.
+func TestRunsKeptDuringClose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := words()
+	slow.Name, slow.Pure = "slow", false
+	run := slow.Run
+	slow.Run = func(ctx context.Context, call BuiltinCall) (array.RecordReader, error) {
+		close(entered)
+		<-release
+		return run(ctx, call)
+	}
+	s, err := NewServer(ServerOptions{Dir: dir, Builtins: []Builtin{slow}, CompileDir: compileDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Start(ctx)
+	done := make(chan error)
+	go func() {
+		_, err := s.Call(ctx, &functionv1.CallRequest{Name: "slow", Repository: "r"})
+		done <- err
+	}()
+	<-entered
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	kept, err := openRunLog(dir, "slow")
+	if err != nil || len(kept.runs) != 1 {
+		t.Fatalf("right after the call the file keeps %d runs (%v), want 1", len(kept.runs), err)
 	}
 }
 

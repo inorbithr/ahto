@@ -107,6 +107,26 @@ On the node itself:
 curl -s http://127.0.0.1:8080/v1/p2p/networks
 ```
 
+## Status on the command line
+
+`ahto p2p status` asks the running gateway (`--gateway host:port`, else `protocol.listen`) for
+the same three calls and prints, per network, this node's peer ID, mode, reachability,
+admission, live members, shares, and then the peers connected now with name, direction,
+latency and address:
+
+```text
+NETWORK  PEER ID          MODE    REACHABILITY  ADMISSION  MEMBERS  PEERS  SHARES
+acme     12D3KooWKbWS...  server  unknown       list       0        1      github.com/acme/* (read)
+beta     12D3KooWPfhQ...  server  unknown       list       0        0      -
+
+NETWORK  PEER             NAME      DIRECTION  LATENCY  ADDRESS
+acme     12D3KooWHTeF...  laptop-1  inbound    -        /ip4/127.0.0.1/tcp/65255
+```
+
+`--network <id>` shows one network, and `-o json` gives each network with its `self` and `peers`
+as the API returns them. It prints no key. With p2p off it prints `p2p is off` and exits 0. It
+follows the API's access rules above, so with sign-in on it needs an admin.
+
 ## Invite and join
 
 Joining used to mean copying the network id, the CA key and the bootstrap addresses into the
@@ -218,7 +238,6 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 
 ## Not built yet
 
-- `ahto p2p status` on the command line; the API above is the report for now.
 - Enforcing `share` on the paths that move repositories and lake data over the network
   (RFC 0008 chunk 5). Dispatched runs are enforced.
 - `WatchPeers` and `ListMembers` from RFC 0008.

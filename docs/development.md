@@ -12,6 +12,7 @@ mise run ci             # check, then the build; the same thing the CI workflow 
 mise run proto          # regenerate sdk/go/ from proto/
 mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs the Buf Schema Registry)
 mise run bench          # benchmarks with allocation counts
+mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
 mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
@@ -27,14 +28,15 @@ library only and builds without cgo.
 
 `scripts/get.sh` installs a release for this user: it picks the binary for this machine,
 checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
-`ahto version` and `ahto doctor`. `--claude` also registers the gateway in Claude Code with
-the `Ahto-Write` header from `ahto write-token`, as `mise run mcp:add` does; the token is
-never printed. `--dry-run` says every step and changes nothing. On a terminal it
+`ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`: it registers the gateway
+with Claude Code, Codex, Gemini CLI, Cursor and VS Code, with the `Ahto-Write` header, and
+installs the skill, as `mise run mcp:add` does; the token is never printed. `--claude` does
+the same for Claude Code only. `--dry-run` says every step and changes nothing. On a terminal it
 draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour
 off); piped into a log it writes the same steps as plain lines.
 
 ```sh
-sh scripts/get.sh --dry-run --claude     # see what it would do
+sh scripts/get.sh --dry-run --setup      # see what it would do
 sh scripts/get.sh                        # the newest GitHub release
 sh scripts/get.sh --version v0.1.0       # that release
 sh scripts/get.sh --from dist            # the release `mise run release` wrote to dist/
@@ -56,6 +58,17 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
+
+### Release highlights
+
+The notes of a release start with the highlights you write by hand and go on with the notes
+GitHub generates from the merged pull requests. The highlights are the file
+`docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
+at. Write it before you push the tag: say in a few plain sentences what a user gains or must
+change, such as a new command or a breaking change. Start it at the text itself, without a
+title, because the release already has one. A tag with no file gets the generated notes only.
+Editing the file after the release is published changes nothing; edit the release on GitHub
+instead.
 
 <!-- private:start -->
 ```sh
