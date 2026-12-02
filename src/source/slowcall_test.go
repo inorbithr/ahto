@@ -100,3 +100,41 @@ func TestSlowSourceCallLogQuiet(t *testing.T) {
 		}
 	}
 }
+
+// TestSlowSearchLog forces the slow path and checks a Search's line: the repository, the
+// snapshot, the partial flag and one time per kind, and not the words searched.
+func TestSlowSearchLog(t *testing.T) {
+	srv, buf := slowServer(t, 0)
+	ctx := t.Context()
+	const word = "zqxjkwordnotinfixture"
+	for _, text := range []string{"README", word} {
+		for range 2 { // a miss, then a hit
+			if _, err := srv.Search(ctx, &sourcev1.SearchRequest{Text: text}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	lines := slowLines(t, buf)
+	if len(lines) != 4 {
+		t.Fatalf("want 4 slow lines, got %d in\n%s", len(lines), buf)
+	}
+	miss, hit := lines[0], lines[1]
+	for _, k := range []string{"method", "manifest_seq", "cache_hit", "total_ms", "acquire_ms", "repos", "partial", "head_ms",
+		"file_ms", "symbol_ms", "commit_ms", "person_ms", "code_ms"} {
+		if _, ok := miss[k]; !ok {
+			t.Errorf("miss line has no %s: %v", k, miss)
+		}
+	}
+	if miss["method"] != "Search" || miss["cache_hit"] != false || hit["cache_hit"] != true || miss["partial"] != false {
+		t.Errorf("method, cache state or partial wrong: miss %v, hit %v", miss, hit)
+	}
+	if miss["manifest_seq"].(float64) < 1 || miss["repos"].(float64) < 1 {
+		t.Errorf("snapshot or repositories missing: %v", miss)
+	}
+	if _, ok := hit["code_ms"]; ok {
+		t.Errorf("a cache hit has no phases: %v", hit)
+	}
+	if strings.Contains(buf.String(), "README") || strings.Contains(buf.String(), word) {
+		t.Errorf("the log names the query:\n%s", buf)
+	}
+}

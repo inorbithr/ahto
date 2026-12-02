@@ -389,3 +389,42 @@ src/lake/lake_test.go.
 
 Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
 the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.
+
+## G26 follow-up: source_search took about a second, and the slow phase (2026-12-02)
+
+What was asked: source_search stayed near 1.2 s on a laptop gateway after #350, and #350 times only GetFile. Time
+Search with the same timer, find the slow phase, fix it, and make measuring a task's tool latency routine.
+
+What was found (a scratch lake of golang/go pinned at 4f55df07b9744679e23218b5b277f6de9cb4bed7, one repository, a
+laptop, slow_call 0, `ListenAndServeTLS`, limit 3, kinds all):
+
+- Search now logs the same `slow source call` line with `repos`, `partial`, `head_ms` and one `<kind>_ms` per kind
+  (the slowest part of that kind). `callTrace` and `SlowCall` are the #350 timer; there is no second one. No query
+  text is logged (ADR 0039); the test checks that.
+- One line, before: `total_ms` 648, `symbol_ms` 646, `commit_ms` 110, `code_ms` 153 (the 150 ms git grep budget,
+  `partial: true`), `file_ms` 58, `person_ms` 43. The parts run in parallel, so the total is the slowest: symbol.
+- Cause, measured by timing variants of the query inside SearchSymbols (temporary, removed): the symbol join over
+  the head's files and the 16.2 million rows of `symbols` costs 100 ms without `count(*) OVER ()`, 65 ms as a bare
+  filtered count, and 550-650 ms with the window in the same SELECT. With the window DuckDB did not narrow the
+  join to the head's blobs (hypothesis: the window blocks the filter pushdown; the plan was not read).
+  A `MATERIALIZED` CTE for the matches, the window and LIMIT over it, and the doc-comment line read for the limit
+  rows only, took 260-300 ms.
+- Cold GetFile owners (about 160 ms in the brief): not reproduced. On this lake the first GetFile of a fresh
+  gateway had `owners_ms` 3.5 of 54 total. The brief's number came from another lake; it stays open until a live
+  line from that gateway shows it.
+
+What was decided and built: SearchSymbols in src/query/search.go uses the materialized CTE (same columns, same
+order: rank, NOT exported, name, path, start_line; same total). Answers are identical: the symbol answers for three
+queries are byte-equal before and after, and the Search tests in src/source/search_test.go still pass.
+
+Before and after, `symbol_ms`, same binary pair interleaved on a busy laptop (load average 40-65, so absolute
+numbers are inflated; the ratio holds):
+
+| run | before (symbol_ms) | after (symbol_ms) |
+|---|---|---|
+| fresh process, queries 1-3 | 6598, 5398, 2001 | 584, 300, 291 |
+| fresh process, queries 1-3 | 4416, 916, 676 | 335, 326, 357 |
+| quiet machine, single query | 646 | 260-300 |
+
+Not done: the bench rows for tools (RUNS median on the pin) follow in a second change; commit_ms (110-290 ms) is
+the next slowest part and was not touched.
