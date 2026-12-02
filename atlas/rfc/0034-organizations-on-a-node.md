@@ -34,7 +34,9 @@ session while this session builds the backend.
   and cosign. Lake files, snapshot announcements and forwarded rpcs are RFC 0008 chunk 5,
   not built. The `rpcs.allow` list in RFC 0008's example config is not in the code.
 - **No P2PService.** RFC 0008 planned `GetSelf`, `ListPeers`, `WatchPeers`, `ListMembers`
-  and `GetNetwork`; none is in `proto/`.
+  and `GetNetwork`; none was in `proto/` when this was written. Since then `GetSelf`,
+  `ListNetworks`, `ListPeers`, `WatchPeers` and `ListMembers` are built; `GetNetwork` is
+  folded into `ListNetworks`.
 - **Invites join a person, not a node.** `IdentityService.CreateInvite` and `AcceptInvite`
   add a person with a role to the identity log. They carry no CA, bootstrap or network id,
   and there is no `ahto p2p join`. The node invite below is a separate thing: it adds a
@@ -155,11 +157,14 @@ Access, as built:
 | `ListNetworks` | `GET /v1/p2p/networks` | per network, in config order: id, admission, CA, fingerprint, this node's peer ID, mode, reachability, live members (admitted, not revoked, not expired), connected peers, and this node's shares |
 | `GetSelf(network)` | `GET /v1/p2p/networks/{network}/self` | peer ID, mode, listen addresses, the addresses given to others (announced, observed, relayed), AutoNAT reachability, routing table size, bootstrap peers and whether each is connected, log entries |
 | `ListPeers(network)` | `GET /v1/p2p/networks/{network}/peers` | connected peers with name, addresses, direction and latency |
+| `WatchPeers(network)` | `GET /v1/p2p/networks/{network}/peers/watch` | server stream: the connected peers, then the whole list again on each change (built 2026-12-02) |
+| `ListMembers(network)` | `GET /v1/p2p/networks/{network}/members` | every member the log names, offline, revoked and expired too, with `live` and `connected` (built 2026-12-02) |
 
 `GetSelf` and `ListPeers` answer INVALID_ARGUMENT for an empty network and NOT_FOUND for one
 this node does not run. With p2p off, `ListNetworks` is empty.
 
-`WatchPeers` and `ListMembers` from RFC 0008 come later. Members' repositories appear in a
+`WatchPeers` and `ListMembers` were built on 2026-12-02 (RFC 0008, "Built: WatchPeers and
+ListMembers"). Members' repositories appear in a
 network view only once chunk 5 serves them; until then the view shows members and this node's
 own shares, and says that members' repositories are not available yet.
 

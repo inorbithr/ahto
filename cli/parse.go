@@ -40,7 +40,7 @@ func ParseCommand() *ucli.Command {
 		Name:        "parse",
 		Usage:       "parse the source files a crawl has not parsed yet",
 		Description: "Go and the tree-sitter languages go into the parsing tables. Files an older ahto parsed are parsed again; --rebuild parses them all.",
-		Category:    "Lake",
+		Category:    "Look after the lake",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "repo", Usage: "a repository, an id or a name from `ahto repo list`; repeat for more; default every repository"},
 			noSyntaxNodesFlag(),

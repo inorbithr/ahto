@@ -1083,6 +1083,85 @@ Nothing secret is in the three replies, so none prints. Test: `TestP2PStatus` in
 cli/p2p_test.go over two networks. Live check on 2026-12-02: two networks on one gateway and
 a second node dialing into acme, shown in the PR.
 
+## Built: WatchPeers and ListMembers (2026-12-02)
+
+Issue 280. RFC 0008 planned `WatchPeers` (a stream) and `ListMembers` on `P2PService`; PR 203
+built `GetSelf`, `ListNetworks` and `ListPeers` and left these two. Neither name was in
+`proto/` or `src/` on 2026-12-02. Both are in now, in `proto/ahto/p2p/v1/p2p.proto` and
+`src/p2p/service.go`, with the same access as the other calls: the service is admin only in
+`src/identity/authorize.go`, so no new rule was needed. REST, MCP and gRPC come from the one
+proto; the SDK, the descriptor and the API catalog were regenerated with `mise run proto`.
+
+- `ListMembers(network)` reads the membership log (`Log.Members()` in `src/p2p/members.go`),
+  not `Peers()`, so a member that is offline, revoked or expired is listed. Each member has
+  `live` (admitted, not revoked, not expired) and `connected` (in `Peers()` now). A network
+  that does not admit by log answers with an empty list.
+- `WatchPeers(network)` sends the connected peers, then the whole list again whenever it
+  changes. The node compares once a second, the same way `base.WatchStatus` does, and ends
+  when the caller goes away. Latency is left out of the comparison: it moves on every
+  measurement and would send a message each tick. A poll was chosen over a hook into the
+  libp2p event loop because the loop in `Node.watch` has one consumer and a second view of
+  the connection set would be a parallel copy of `Peers()`.
+- Both answer INVALID_ARGUMENT for an empty network and NOT_FOUND for one this node does not
+  run.
+- Tests: `TestServerWatchPeers` (a member that joins appears, one that leaves is gone, the
+  stream ends on cancel), `TestServerListMembers` (an offline, a revoked and an expired
+  member are listed; the connected one is marked) in `src/p2p/service_test.go`, and a member
+  refused with 403 on both routes in `TestServeSignIn` (`cli/identity_test.go`).
+
+## Built: invites for a psk network (2026-12-02)
+
+Asked: issue 282 ("p2p: invites for a psk network"). `ahto p2p invite` refused a network with
+a `psk_file`. Two answers were possible: wrap the key inside the invite, or say psk networks
+never take invites.
+
+Found (code at 12b2c4b2, read 2026-12-02): invites are one signed JSON line in
+`cli/p2p_invite.go`, offline and stateless, valid until `expires`; nothing records that one
+was used, so no invite kind is single use. The CA's signature covers the whole invite. The
+fingerprint is derived from the genesis entry that the invite carries, so it is not a secret.
+`cutIfDenied` in `src/p2p/node.go` is the only allow check and is not touched: the psk is a
+transport layer below it, and an admitted peer must still be in the membership log.
+
+Decided: wrap the key, in the same invite type. A new `psk` field holds the key sealed under a
+one-time code (HKDF-SHA256 of the code, bound to the network id, then AES-256-GCM). The code
+is 128 random bits printed as `code:` and sent apart from the invite, so the invite alone, a
+log of it or a chat history of it does not give the key. The `psk` field is inside what the CA
+signs. Expiry is the only limit on reuse, as for every invite; a psk invite defaults to 1h
+instead of 24h. A single-use token would need a node that remembers spent invites, which the
+offline design has no place for, so it is not added. Why not the key in the clear: the invite
+is long lived text that gets pasted and stored; one more secret sent apart costs the admin one
+line.
+
+Limits of the seal, stated plainly. The code is not bound to the joiner: the joiner has no key
+when the invite is made, and it needs the psk before it can connect. A holder of the invite
+and its code before expiry gets the psk, reaches the pnet layer even before admission, and the
+psk cannot be revoked per node, so rotate the psk if an invite and its code leak. A design that
+wraps the psk to the joiner's node key after admit is a follow-up, as are single-use invites.
+
+Review changes (2026-12-02): the code is no longer only a `--code` flag, which shows in `ps`
+and shell history. `join` also reads `--code-file <path|->` (`-` is stdin) and the
+`AHTO_JOIN_CODE` environment variable, and the hint printed by `invite` names the file. A
+psk network's `invite` now refuses a quic `--bootstrap` address with the same check as the
+settings validation (`p2p.CheckTCPBootstrap`).
+
+Built: `nodeInvite.PSK`, `sealPSK` and `openPSK`, `--code` on `join`, and `writePSKFile`
+shared with `ahto p2p psk` (it was inline there). `join` opens the key before it saves
+anything, writes the key file, then the settings, and removes the file if the save fails.
+Tests in cli/p2p_invite_test.go: `TestP2PPSKInvite` (valid join, no code, wrong code, a second
+join, expiry, the key absent from every output, the saved settings and the invite body, and a
+seal that does not open under another network id). Before the change the test does not build
+(no `PSK` field, no `openPSK`) and the old `TestP2PInviteRefuses` asserted the refusal. Run
+against the old code, the invite step fails with: `p2p: network acme uses a pre-shared key; an
+invite cannot carry it, so copy the psk file and the config by hand`. New tests:
+`TestP2PJoinCodeSources` (file, stdin, env, flag, file over flag, missing file) and
+`TestP2PPSKInviteRefusesQUICBootstrap`.
+
+Live check, 2026-12-02: two gateways on ports 18329 and 18330, all data in a worktree folder.
+The admin made the psk and the invite; a wrong code was refused and wrote nothing; the right
+code wrote the same key file (0600) and `psk_file: acme.psk`; a second join was refused; after
+`admit` both gateways showed one member and one connected peer over the psk; the key appeared
+in no log, output or settings file.
+
 ## Risks
 
 - The membership layer is our own security code.

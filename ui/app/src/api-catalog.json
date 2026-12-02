@@ -504,6 +504,13 @@
   },
   {
     "tag": "p2p",
+    "name": "ListMembers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members",
+    "description": "Lists the members the network's membership log names, revoked and expired ones too,\nby name then peer ID, with whether each is connected now. A member that is offline\nis listed; ListPeers shows only the connected. Empty for a network that does not\nadmit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network\nthis node does not run."
+  },
+  {
+    "tag": "p2p",
     "name": "ListNetworks",
     "method": "GET",
     "path": "/v1/p2p/networks",
@@ -515,6 +522,14 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers",
     "description": "Lists the peers connected in one network, by peer ID, with their name, addresses,\ndirection and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for\na network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchPeers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/peers/watch",
+    "description": "Streams the peers connected in one network: first the list ListPeers gives, then the\nwhole list again each time a peer joins or leaves or one changes its name, addresses\nor direction. Latency alone does not send a message. The node compares once a second.\nIt never ends by itself; it ends when the caller goes away. Over REST it is a\nserver-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "stream": true
   },
   {
     "tag": "security",

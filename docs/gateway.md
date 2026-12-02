@@ -533,7 +533,7 @@ tree: projects at the root, epics under them, and tasks to any depth. The design
 The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
 data folder). `ahto serve` opens it and holds it while it runs. In the gateway of any other
 command, or when another process holds the file, every task rpc answers `UNAVAILABLE` and says
-why. [`ahto task`](commands.md#query) opens the file itself while no process holds it, and
+why. [`ahto task`](commands.md#agents-and-peers) opens the file itself while no process holds it, and
 calls this gateway's gRPC when `ahto serve` does. In public mode every task rpc
 answers `PERMISSION_DENIED`: the tree is the owner's own.
 
