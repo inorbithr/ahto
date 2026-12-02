@@ -40,6 +40,12 @@ layout.
   scope: `feat(function): ...`, `fix(ui): ...`, `docs: ...`.
 - Breaking changes use `!` (`feat(query)!: ...`) and explain the migration in the body.
 - Keep a pull request to one change. CI must be green; the required check is `check`.
+- The body keeps the template's sections. **Not proven live** says what only a unit test, a
+  mock or another setup shows. **Follow-ups** links an issue for each piece of work left for
+  later; work named only in a pull request's text gets lost. A known security hole is fixed in
+  the pull request, never left as a follow-up.
+- A pull request leaves draft only after a review by someone other than its author. A report
+  that the work is done is checked against the diff, not taken on trust.
 - By contributing, you agree that your contribution is licensed under the
   [Apache License 2.0](LICENSE), as its section 5 says.
 

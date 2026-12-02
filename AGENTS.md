@@ -23,6 +23,9 @@
   with `skip` set to its `next_skip`, or read on from `next_start_line`.
 - **Test against the running gateway first,** then read the code. A change to a tool is done
   when a call to the gateway proves it.
+- **Say what is proven and how.** A pull request body keeps the template's sections: each
+  claim with its proof, what is not proven live, and an issue for every follow-up. Do not mark
+  your own pull request ready for review: a separate reviewer reads the diff first.
 - `mise run lint` and `mise run test` must pass. Commits follow Conventional Commits.
 - **A protocol change changes its TLA+ spec** in `atlas/specs/` in the same PR, and
   `mise run spec:check` passes (opt-in, needs Java; `docs/specs.md`, RFC 0036).
