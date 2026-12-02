@@ -126,6 +126,10 @@ const opened = new Map<string, string[]>();
 /** Whether Blame and Heat are on: they stay on from file to file for this tab's life. */
 const helpers = { blame: false, heat: false };
 export type Helpers = typeof helpers;
+/** Turns Blame on for the next file opened, as the Debugger's Blame button does before it opens the file. */
+export const blameOn = () => {
+  helpers.blame = true;
+};
 
 export const BTN =
   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] whitespace-nowrap transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent [&>svg]:size-3.5";

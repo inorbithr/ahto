@@ -21,6 +21,7 @@ import {
   listRepositories,
   rawHref,
   readmeOf,
+  sharedRead,
   sortEntries,
   type TreeEntry,
 } from "../src/source.ts";
@@ -152,6 +153,28 @@ test("forgetRefs asks the ref again but keeps the immutable answers", async () =
   );
 });
 
+test("a ref read that fails after forgetRefs leaves the newer read kept", async () => {
+  const served = globalThis.fetch;
+  let fail!: (e: Error) => void;
+  let first = true;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (first && String(input).startsWith("/api/v1/source/resolve?")) {
+      first = false;
+      asked.push(String(input));
+      return new Promise<Response>((_, rej) => (fail = rej));
+    }
+    return served(input, init);
+  }) as typeof fetch;
+  const old = commitOf(REPO, "master");
+  forgetRefs(REPO);
+  assert.equal(await commitOf(REPO, "master"), C);
+  fail(new Error("late"));
+  await old.catch(() => {});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(await commitOf(REPO, "master"), C);
+  assert.equal(asked.filter((u) => u.startsWith("/api/v1/source/resolve?")).length, 2, asked.join("\n"));
+});
+
 test("a failed request is not kept, and the server's message is the error", async () => {
   await assert.rejects(getFile(REPO, C, "missing"), /no \/api\/v1\/source\/file/);
   await assert.rejects(getFile(REPO, C, "missing"));
@@ -274,4 +297,38 @@ test("search: kinds go as repeated enum names, hits parse by kind, nothing is ke
   clearSourceCache();
   await search("xy");
   assert.equal(again, 1);
+});
+
+test("sharedRead shares one read, reads again after a failure or a refused answer, and never drops a newer entry", async () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  const cache = new Map<string, Promise<{ ok: boolean }>>();
+  let reads = 0;
+  const good = () => (reads++, Promise.resolve({ ok: true }));
+  await Promise.all([sharedRead(cache, "a", good), sharedRead(cache, "a", good)]);
+  assert.equal(reads, 1, "two callers share one read");
+
+  await sharedRead(cache, "b", () => Promise.reject(new Error("down"))).catch(() => {});
+  await settle();
+  assert.equal(cache.has("b"), false, "a failed read is dropped");
+
+  const keep = (v: { ok: boolean }) => v.ok;
+  await sharedRead(cache, "c", () => Promise.resolve({ ok: false }), { keep });
+  await settle();
+  assert.equal(cache.has("c"), false, "an answer that failed in part is dropped");
+  await sharedRead(cache, "c", () => Promise.resolve({ ok: true }), { keep });
+  await settle();
+  assert.equal(cache.has("c"), true, "a whole answer is kept");
+
+  let fail!: (e: Error) => void;
+  const old = sharedRead(cache, "d", () => new Promise((_, rej) => (fail = rej)));
+  cache.clear();
+  const fresh = sharedRead(cache, "d", () => Promise.resolve({ ok: true }));
+  fail(new Error("late"));
+  await old.catch(() => {});
+  await settle();
+  assert.equal(cache.get("d"), fresh, "the old read's failure leaves the newer entry");
+
+  const small = new Map<string, Promise<{ ok: boolean }>>();
+  for (const k of ["x", "y", "z"]) await sharedRead(small, k, good, { max: 2 });
+  assert.deepEqual([...small.keys()], ["y", "z"], "the oldest makes room");
 });
