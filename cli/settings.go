@@ -679,6 +679,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		_ = src.Close()
 		return nil, nil, nil, err
 	}
+	src.SetColumnDocs(fns.ColumnDocs)
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
@@ -703,7 +704,7 @@ func ServeCommand() *ucli.Command {
 		Name:        "serve",
 		Usage:       "run the gateway: every API and the MCP tools on one port",
 		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with sign-in only on an authority member (p2p.networks[].authority.member), and the built-in web app at / with the API also below /api (--no-ui leaves it out). --stdio serves the MCP tools over stdin and stdout instead.",
-		Category:    "Serve",
+		Category:    "Start here",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
@@ -749,7 +750,7 @@ func MCPToolsCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "mcp-tools",
 		Usage:    "print the MCP tools the gateway would list, as JSON",
-		Category: "Serve",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
 			if err != nil {
@@ -776,8 +777,8 @@ func MCPToolsCommand() *ucli.Command {
 func WriteTokenCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "write-token",
-		Usage:    "print the token a client sends in the Ahto-Write header to write to a loopback gateway",
-		Category: "Serve",
+		Usage:    "print the Ahto-Write token a client needs to write to a loopback gateway",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			t, _ := resolveWriteToken(cfg, false)

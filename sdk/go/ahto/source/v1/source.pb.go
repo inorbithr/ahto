@@ -44,7 +44,7 @@ const (
 type NameSource int32
 
 const (
-	// The name the commits carry.
+	// Not set.
 	NameSource_NAME_SOURCE_UNSPECIFIED NameSource = 0
 	// The proper name the repository's .mailmap at HEAD gives the commit's name or email.
 	NameSource_NAME_SOURCE_MAILMAP NameSource = 1
@@ -57,6 +57,8 @@ const (
 	NameSource_NAME_SOURCE_COMMITTER NameSource = 4
 	// The commits carry no author or committer name: "unknown author".
 	NameSource_NAME_SOURCE_UNKNOWN NameSource = 5
+	// The name the commits carry, as committed.
+	NameSource_NAME_SOURCE_COMMIT NameSource = 6
 )
 
 // Enum value maps for NameSource.
@@ -68,6 +70,7 @@ var (
 		3: "NAME_SOURCE_EMAIL",
 		4: "NAME_SOURCE_COMMITTER",
 		5: "NAME_SOURCE_UNKNOWN",
+		6: "NAME_SOURCE_COMMIT",
 	}
 	NameSource_value = map[string]int32{
 		"NAME_SOURCE_UNSPECIFIED":   0,
@@ -76,6 +79,7 @@ var (
 		"NAME_SOURCE_EMAIL":         3,
 		"NAME_SOURCE_COMMITTER":     4,
 		"NAME_SOURCE_UNKNOWN":       5,
+		"NAME_SOURCE_COMMIT":        6,
 	}
 )
 
@@ -3360,8 +3364,9 @@ type Owner struct {
 	LastTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
 	// The author's account on the forge, when known.
 	Profile *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Where name came from when it is not the name the commits carry. A client shows a
-	// name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+	// Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
+	// UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+	// to stay small; an absent value there means COMMIT.
 	NameSource    NameSource `protobuf:"varint,7,opt,name=name_source,json=nameSource,proto3,enum=ahto.source.v1.NameSource" json:"name_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4421,8 +4426,8 @@ type StreamTimeLapseResponse struct {
 	// The newest commit of the bucket that changed the path: the tree to show at the
 	// frame's end.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// How many commits changed the path in the bucket, and how many distinct authors (by
-	// email) made them.
+	// How many commits changed the path in the bucket, and how many distinct authors
+	// made them.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,4,opt,name=authors,proto3" json:"authors,omitempty"`
@@ -6155,7 +6160,7 @@ type ActivityBucket struct {
 	// The first moment of the bucket, in UTC.
 	Start *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=start,proto3" json:"start,omitempty"`
 	// How many commits changed the path in the bucket, and how many distinct authors
-	// (by email) made them.
+	// made them.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,3,opt,name=authors,proto3" json:"authors,omitempty"`
@@ -9010,26 +9015,26 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"repository\x18\x03 \x01(\bR\n" +
 	"repository\"B\n" +
 	"\x15AddRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"N\n" +
-	"\x15SyncRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12!\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"S\n" +
+	"\x15SyncRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12!\n" +
 	"\fwait_seconds\x18\x02 \x01(\rR\vwaitSeconds\"C\n" +
 	"\x16SyncRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"-\n" +
-	"\x17RemoveRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\">\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"2\n" +
+	"\x17RemoveRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\">\n" +
 	"\x18RemoveRepositoryResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"W\n" +
-	"\x16SetSyncScheduleRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12)\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\\\n" +
+	"\x16SetSyncScheduleRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12)\n" +
 	"\x10interval_seconds\x18\x02 \x01(\x03R\x0fintervalSeconds\"U\n" +
 	"\x17SetSyncScheduleResponse\x12:\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x1a.ahto.source.v1.RepositoryR\n" +
-	"repository\"#\n" +
-	"\x11GetSyncJobRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"?\n" +
+	"repository\"(\n" +
+	"\x11GetSyncJobRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"?\n" +
 	"\x12GetSyncJobResponse\x12)\n" +
 	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"D\n" +
 	"\x13ListSyncJobsRequest\x12\x12\n" +
@@ -9674,7 +9679,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\bboundary\x18\x06 \x01(\bR\bboundary\x12\x1a\n" +
 	"\bprevious\x18\a \x01(\tR\bprevious\x12#\n" +
 	"\rprevious_path\x18\b \x01(\tR\fpreviousPath\x121\n" +
-	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xac\x01\n" +
+	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xc4\x01\n" +
 	"\n" +
 	"NameSource\x12\x1b\n" +
 	"\x17NAME_SOURCE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -9682,7 +9687,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x19NAME_SOURCE_SIGNED_OFF_BY\x10\x02\x12\x15\n" +
 	"\x11NAME_SOURCE_EMAIL\x10\x03\x12\x19\n" +
 	"\x15NAME_SOURCE_COMMITTER\x10\x04\x12\x17\n" +
-	"\x13NAME_SOURCE_UNKNOWN\x10\x05*\x9d\x01\n" +
+	"\x13NAME_SOURCE_UNKNOWN\x10\x05\x12\x16\n" +
+	"\x12NAME_SOURCE_COMMIT\x10\x06*\x9d\x01\n" +
 	"\n" +
 	"SearchKind\x12\x1b\n" +
 	"\x17SEARCH_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +

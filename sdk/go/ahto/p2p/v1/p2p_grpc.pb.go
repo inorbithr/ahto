@@ -32,13 +32,17 @@ const (
 	P2PService_ListNetworks_FullMethodName = "/ahto.p2p.v1.P2PService/ListNetworks"
 	P2PService_GetSelf_FullMethodName      = "/ahto.p2p.v1.P2PService/GetSelf"
 	P2PService_ListPeers_FullMethodName    = "/ahto.p2p.v1.P2PService/ListPeers"
+	P2PService_WatchPeers_FullMethodName   = "/ahto.p2p.v1.P2PService/WatchPeers"
+	P2PService_ListMembers_FullMethodName  = "/ahto.p2p.v1.P2PService/ListMembers"
+	P2PService_GetMemberAt_FullMethodName  = "/ahto.p2p.v1.P2PService/GetMemberAt"
 )
 
 // P2PServiceClient is the client API for P2PService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// P2PService reports this node's networks, its own state in each and its peers.
+// P2PService reports this node's networks, its own state in each, its peers and the
+// members its network's log names.
 type P2PServiceClient interface {
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
@@ -53,6 +57,26 @@ type P2PServiceClient interface {
 	// direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
 	// a network this node does not run.
 	ListPeers(ctx context.Context, in *ListPeersRequest, opts ...grpc.CallOption) (*ListPeersResponse, error)
+	// Streams the peers connected in one network: first the list ListPeers gives, then the
+	// whole list again each time a peer joins or leaves or one changes its name, addresses
+	// or direction. Latency alone does not send a message. The node compares once a second.
+	// It never ends by itself; it ends when the caller goes away. Over REST it is a
+	// server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
+	// for a network this node does not run.
+	WatchPeers(ctx context.Context, in *WatchPeersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPeersResponse], error)
+	// Lists the members the network's membership log names, revoked and expired ones too,
+	// by name then peer ID, with whether each is connected now. A member that is offline
+	// is listed; ListPeers shows only the connected. Empty for a network that does not
+	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
+	// this node does not run.
+	ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error)
 }
 
 type p2PServiceClient struct {
@@ -93,11 +117,51 @@ func (c *p2PServiceClient) ListPeers(ctx context.Context, in *ListPeersRequest, 
 	return out, nil
 }
 
+func (c *p2PServiceClient) WatchPeers(ctx context.Context, in *WatchPeersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPeersResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &P2PService_ServiceDesc.Streams[0], P2PService_WatchPeers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchPeersRequest, WatchPeersResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type P2PService_WatchPeersClient = grpc.ServerStreamingClient[WatchPeersResponse]
+
+func (c *p2PServiceClient) ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListMembersResponse)
+	err := c.cc.Invoke(ctx, P2PService_ListMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMemberAtResponse)
+	err := c.cc.Invoke(ctx, P2PService_GetMemberAt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // P2PServiceServer is the server API for P2PService service.
 // All implementations must embed UnimplementedP2PServiceServer
 // for forward compatibility.
 //
-// P2PService reports this node's networks, its own state in each and its peers.
+// P2PService reports this node's networks, its own state in each, its peers and the
+// members its network's log names.
 type P2PServiceServer interface {
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
@@ -112,6 +176,26 @@ type P2PServiceServer interface {
 	// direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
 	// a network this node does not run.
 	ListPeers(context.Context, *ListPeersRequest) (*ListPeersResponse, error)
+	// Streams the peers connected in one network: first the list ListPeers gives, then the
+	// whole list again each time a peer joins or leaves or one changes its name, addresses
+	// or direction. Latency alone does not send a message. The node compares once a second.
+	// It never ends by itself; it ends when the caller goes away. Over REST it is a
+	// server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
+	// for a network this node does not run.
+	WatchPeers(*WatchPeersRequest, grpc.ServerStreamingServer[WatchPeersResponse]) error
+	// Lists the members the network's membership log names, revoked and expired ones too,
+	// by name then peer ID, with whether each is connected now. A member that is offline
+	// is listed; ListPeers shows only the connected. Empty for a network that does not
+	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
+	// this node does not run.
+	ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error)
 	mustEmbedUnimplementedP2PServiceServer()
 }
 
@@ -130,6 +214,15 @@ func (UnimplementedP2PServiceServer) GetSelf(context.Context, *GetSelfRequest) (
 }
 func (UnimplementedP2PServiceServer) ListPeers(context.Context, *ListPeersRequest) (*ListPeersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPeers not implemented")
+}
+func (UnimplementedP2PServiceServer) WatchPeers(*WatchPeersRequest, grpc.ServerStreamingServer[WatchPeersResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchPeers not implemented")
+}
+func (UnimplementedP2PServiceServer) ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListMembers not implemented")
+}
+func (UnimplementedP2PServiceServer) GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMemberAt not implemented")
 }
 func (UnimplementedP2PServiceServer) mustEmbedUnimplementedP2PServiceServer() {}
 func (UnimplementedP2PServiceServer) testEmbeddedByValue()                    {}
@@ -206,6 +299,53 @@ func _P2PService_ListPeers_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _P2PService_WatchPeers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchPeersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(P2PServiceServer).WatchPeers(m, &grpc.GenericServerStream[WatchPeersRequest, WatchPeersResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type P2PService_WatchPeersServer = grpc.ServerStreamingServer[WatchPeersResponse]
+
+func _P2PService_ListMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).ListMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_ListMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).ListMembers(ctx, req.(*ListMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_GetMemberAt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMemberAtRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_GetMemberAt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, req.(*GetMemberAtRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // P2PService_ServiceDesc is the grpc.ServiceDesc for P2PService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -225,7 +365,21 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListPeers",
 			Handler:    _P2PService_ListPeers_Handler,
 		},
+		{
+			MethodName: "ListMembers",
+			Handler:    _P2PService_ListMembers_Handler,
+		},
+		{
+			MethodName: "GetMemberAt",
+			Handler:    _P2PService_GetMemberAt_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchPeers",
+			Handler:       _P2PService_WatchPeers_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/p2p/v1/p2p.proto",
 }

@@ -449,8 +449,8 @@ repository has one held `git cat-file` process, so its blobs are read one at a t
 `FindFiles` gives the first `limit` files and `total`, the count of every match.
 `GetActivity` counts, per bucket of author time in UTC (`hour`, `day`, `week` from
 Monday, `month` or `year`), the first-parent commits from `commit` that change `path` and
-their distinct author emails, as `git log --first-parent --no-renames -- <path>` lists
-them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
+their distinct authors (people the `.mailmap` joins count once), as
+`git log --first-parent --no-renames -- <path>` lists them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
 take an optional window of author time, `since` and `until` (RFC 3339 timestamps,
 half-open: `since` counts, `until` does not), so a zoomed chart asks only for what it shows:
 
@@ -482,9 +482,15 @@ The developer workbench boards of the web app read five more rpcs:
   size, lines, language, and the first-parent commits that change it (`commits`, distinct
   `authors`, `last_commit` and `last_time`), the first `limit` of them and `total`. It is
   the data of the code city.
-- `ListAuthors` lists the authors of the first-parent commits from `commit` that change
-  `path`, by email: name, email, commits, and the author time of their first and last
-  change, the most commits first.
+- `ListAuthors` lists the authors of the commits in the full history reachable from
+  `commit` (not only the first-parent chain, merges left out) that change `path`, by
+  email: name, email, commits, and the author time of their first and last change, the
+  most commits first. `name_source` says where the name came from: `COMMIT` (as
+  committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
+  MCP answers leave out `COMMIT` to stay small; an absent `name_source` there means
+  `COMMIT`.
+  `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
+  `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
   change, the whole calendar months since then (`months_idle`), the authors whose last
   change is in the twelve months before `as_of`, and how many authors changed it in all.
@@ -527,7 +533,7 @@ tree: projects at the root, epics under them, and tasks to any depth. The design
 The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
 data folder). `ahto serve` opens it and holds it while it runs. In the gateway of any other
 command, or when another process holds the file, every task rpc answers `UNAVAILABLE` and says
-why. [`ahto task`](commands.md#query) opens the file itself while no process holds it, and
+why. [`ahto task`](commands.md#agents-and-peers) opens the file itself while no process holds it, and
 calls this gateway's gRPC when `ahto serve` does. In public mode every task rpc
 answers `PERMISSION_DENIED`: the tree is the owner's own.
 

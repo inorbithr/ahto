@@ -298,7 +298,7 @@ func (r *Repo) FindFiles(ctx context.Context, commit git.OID, find, exclude stri
 var Buckets = []string{"hour", "day", "week", "month", "year"}
 
 // ActivityQuery is the commits of the first-parent chain from head that change path (every
-// commit when path is empty) and their distinct author emails, per bucket of author time,
+// commit when path is empty) and their distinct authors (as ListAuthors tells them apart), per bucket of author time,
 // oldest first. The columns are start (the bucket's first second, Unix seconds), commits,
 // authors, commit and author_ts (the newest commit of the bucket and its author time, Unix
 // seconds) and first_commit (the oldest). The newest is the first commit ListHistory gives
@@ -309,14 +309,14 @@ func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket str
 	if err != nil {
 		return Named{}, err
 	}
-	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_email) AS authors,
+	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_key) AS authors,
   arg_min(commit_oid, pos) AS commit, arg_min(author_ts, pos) AS author_ts, arg_max(commit_oid, pos) AS first_commit
 FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release}, nil
 }
 
 // bucketed is the query of the commits of the first-parent chain from head that change
 // path, with an author time in rg, each with the start of its bucket: the columns are
-// start (Unix seconds), commit_oid, pos (larger is older), author_email and author_ts. ActivityQuery
+// start (Unix seconds), commit_oid, pos (larger is older), author_key and author_ts. ActivityQuery
 // counts it and TimeLapseQuery reads it, so their buckets agree. release gives back the
 // chain.
 func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, rg Range) (string, []any, func(), error) {
@@ -330,16 +330,22 @@ func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, 
 	if err != nil {
 		return "", nil, nil, err
 	}
+	key, err := r.authorKey(ctx, "t")
+	if err != nil {
+		release()
+		return "", nil, nil, err
+	}
 	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
-  t.commit_oid, t.pos, t.author_email, t.author_ts
+  t.commit_oid, t.pos, ` + key + ` AS author_key, t.author_ts
 FROM (` + q + `) t
 WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
 }
 
 // chainIn is the query of the commits of the first-parent chain from head that change
 // path, with an author time in rg, one row per position: the columns are commit_oid,
-// author_ts, author_name, subject, pos (larger is older) and author_email. release gives
-// back the chain.
+// author_ts, author_name, subject, pos (larger is older) and author_email, the commit's raw
+// email: bucketed turns it into the author key (after the .mailmap), this column is not one.
+// release gives back the chain.
 func (r *Repo) chainIn(ctx context.Context, head git.OID, path string, rg Range) (string, []any, func(), error) {
 	if err := rg.check(); err != nil {
 		return "", nil, nil, err
@@ -455,7 +461,7 @@ func (r *Repo) TimeLapseQuery(ctx context.Context, head git.OID, path, bucket st
 	// golang/go by month, measured 2026-11-24), and c reads only the repository's own lake
 	// files (scope.go). p is the frames asked for; frame and frames count all of them.
 	q := `WITH t AS (` + t + `),
-s AS (SELECT start, arg_min(commit_oid, pos) AS commit, count(*) AS commits, count(DISTINCT author_email) AS authors,
+s AS (SELECT start, arg_min(commit_oid, pos) AS commit, count(*) AS commits, count(DISTINCT author_key) AS authors,
   row_number() OVER (ORDER BY start) AS frame, count(*) OVER () AS frames FROM t GROUP BY start),
 p AS (SELECT * FROM s WHERE frame >= ? AND (? = 0 OR frame <= ?)),
 c AS (SELECT DISTINCT commit_oid, status, path, new_oid, new_mode FROM ` + changes + ` ch

@@ -228,10 +228,35 @@ Tested on 2026-12-01:
 - Checked: `shellcheck -S warning` and `bash -n` clean; a real `ROWS=tools` run on a 69,000-commit
   golang/go lake; no `@`, address or path in the output. No test covers `speed.sh`'s output.
 
+## Found (2026-12-02): the live Mac file was a week old
+
+- What the site showed: the Mac half of every speed table on ahto.dev came from the
+  2026-11-25 run, 9 rows, built from commit `7622239-dirty`. The server half was the
+  2026-12-01 run with 15 rows.
+- What existed: a full Mac run made on 2026-12-01 at 14:49 UTC, 15 rows, 5 runs per row,
+  commit `v0.1.3-130-g342f6f2`, on golang/go at 68,999 commits. It passed the
+  `speed-publish.sh` validator. It had been copied into local site checkouts but never to
+  the server's `speed/mac.json`.
+- Why: nothing on the Mac publishes. The launchd job `dev.ahto.speed` is written
+  (`scripts/speed-mac-install.sh`) but has never been loaded; see "Not built yet". Every
+  Mac file on the server so far was copied by hand.
+- Why nobody saw it: the heading shows one "Measured" date, the newer of the two files. A
+  fresh server file hid a stale Mac file.
+- Fixed by hand on 2026-12-02: the 2026-12-01 Mac file was published through the normal
+  `path.tmp` then `mv` step. Checked live: the front page shows the Mac first crawl at
+  2 min 54 s, a second crawl at 301 ms, and authors across two repositories at 112 ms
+  against 484 ms for git. `/tour/` shows both machines for that row.
+- A later partial run (`ROWS=tools`, 2026-12-02) was not published: it fills only the new
+  rows and leaves the others null, so the validator rejects it, as designed.
+
 ## Not built yet
 
 - The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
-  `scripts/speed-mac-install.sh user@host`.
+  `scripts/speed-mac-install.sh user@host`. Until it is, the Mac file goes stale (see
+  "Found (2026-12-02)"). It skips a night when the 1-minute load stays above `MAXLOAD`
+  (default 4) for its 150-minute wait; a busy Mac may need a higher value.
+- The site shows one "Measured" date for both machines. It should show each machine's
+  date, or mark a file older than a few days, so a stale file is visible.
 - The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
   live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
   public-safe, so this is a tidiness gap, not a leak.

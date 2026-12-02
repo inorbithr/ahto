@@ -37,7 +37,7 @@ func TaskCommand() *ucli.Command {
 		Name:        "task",
 		Usage:       "list, add, change and plan the tasks of this node",
 		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
-		Category:    "Query",
+		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
 		},
@@ -690,14 +690,14 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		return plain(err)
 	}
 	defer func() { _ = st.Close() }()
-	p, err := inproc.New(grpc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
+	p, err := inproc.New(inproc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	taskv1.RegisterTaskServiceServer(p.Server, task.NewServer(st, nil))
+	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil))
 	p.Serve()
-	return plain(fn(taskv1.NewTaskServiceClient(p.Conn)))
+	return plain(fn(taskv1.NewTaskServiceClient(p.Direct)))
 }
 
 // viaGateway calls fn with the task service of the gateway at addr through callGateway,

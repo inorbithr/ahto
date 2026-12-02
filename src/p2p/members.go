@@ -119,6 +119,7 @@ type Log struct {
 	mu      sync.RWMutex
 	network string
 	ca      string // ed25519:<base64>; from the config, else from the genesis
+	pin     string // the genesis hash the node saved at join; "": any genesis of ca
 	entries []Entry
 	hashes  []string
 	admins  map[string]bool
@@ -133,6 +134,15 @@ func NewLog(network string, ca ed25519.PublicKey) *Log {
 		l.ca = FormatCA(ca)
 	}
 	return l
+}
+
+// Pin makes the log refuse a genesis that does not hash to fingerprint (a log's
+// Fingerprint), the one the join saved. Empty takes any genesis the CA signed. Call it
+// before the first Merge.
+func (l *Log) Pin(fingerprint string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pin = fingerprint
 }
 
 // PublicCA is the "ed25519:<base64>" public key of a private key.
@@ -235,6 +245,28 @@ func (l *Log) Member(id peer.ID) (Member, bool) {
 	return c, true
 }
 
+// MemberAt is what the log held about id at time at: the entries stamped at or before at,
+// applied in index order by the same apply the live view uses, and no later one. Live(at)
+// on the answer says whether it could connect then. A later revoke, expiry change or
+// rename does not show; a log that never named id gives false.
+func (l *Log) MemberAt(id peer.ID, at time.Time) (Member, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	past := &Log{admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	for _, e := range l.entries {
+		if e.Time.After(at) {
+			continue
+		}
+		past.apply(e)
+	}
+	m, ok := past.members[id]
+	if !ok {
+		return Member{}, false
+	}
+	m.Roles = slices.Clone(m.Roles)
+	return *m, true
+}
+
 // Members are every peer the log names, revoked ones too, by name then id.
 func (l *Log) Members() []Member {
 	l.mu.RLock()
@@ -318,6 +350,9 @@ func (l *Log) check(e Entry) error {
 		}
 		if l.ca != "" && e.Key != l.ca {
 			return errors.New("the genesis names another CA than this node's config")
+		}
+		if l.pin != "" && e.hash() != l.pin {
+			return fmt.Errorf("the genesis hashes to %s, not the fingerprint %s this node saved when it joined", short(e.hash()), short(l.pin))
 		}
 	case ActAdmit, ActRevoke:
 		if !l.admins[e.Signer] {
@@ -452,14 +487,15 @@ func ReadEntries(path string) ([]Entry, error) {
 	return out, sc.Err()
 }
 
-// LoadLog reads the log of network at path, checking every entry. A missing file is an
-// empty log.
-func LoadLog(path, network string, ca ed25519.PublicKey) (*Log, error) {
+// LoadLog reads the log of network at path, checking every entry, and the genesis against
+// fingerprint when it is not empty (Pin). A missing file is an empty log.
+func LoadLog(path, network string, ca ed25519.PublicKey, fingerprint string) (*Log, error) {
 	entries, err := ReadEntries(path)
 	if err != nil {
 		return nil, err
 	}
 	l := NewLog(network, ca)
+	l.Pin(fingerprint)
 	if _, err := l.Merge(entries); err != nil {
 		return nil, fmt.Errorf("p2p: %s: %w", path, err)
 	}

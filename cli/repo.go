@@ -22,7 +22,7 @@ func RepoCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "repo",
 		Usage:    "list, show and remove the repositories in the lake",
-		Category: "Lake",
+		Category: "Look after the lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "list", Usage: "list the repositories in the lake",

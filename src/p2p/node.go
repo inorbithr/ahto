@@ -118,7 +118,7 @@ func New(s Settings, n Network) (*Node, error) {
 		if err != nil {
 			return nil, fmt.Errorf("p2p: network %s ca: %w", n.ID, err)
 		}
-		if l, err = LoadLog(s.LogPath(n), n.ID, ca); err != nil {
+		if l, err = LoadLog(s.LogPath(n), n.ID, ca, n.Fingerprint); err != nil {
 			return nil, err
 		}
 	}
@@ -417,6 +417,13 @@ func (nd *Node) ReloadLog() (int, error) {
 // Log is the membership log, nil unless the network admits members.
 func (nd *Node) Log() *Log { return nd.log }
 
+// LogV2 is the v2 membership log this node follows, nil before Follow.
+func (nd *Node) LogV2() *LogV2 {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	return nd.v2
+}
+
 // Follow makes the gater follow l, the network's v2 membership log: a peer l names is
 // let in while its admission is live, and every new snapshot of l closes, at once, the
 // connections of peers it no longer allows. A node follows one log; l tells only this node.
@@ -711,12 +718,21 @@ func (nd *Node) Self() Status {
 		Bootstrap:    maps.Clone(nd.boot),
 		Peers:        len(nd.h.Network().Peers()),
 		Routing:      nd.RoutingTableSize(),
-		Fingerprint:  nd.log.fingerprint(),
+		Fingerprint:  nd.fingerprint(),
 		LogLen:       nd.log.length(),
 		Admission:    nd.n.Admit(),
 		CA:           nd.ca(),
 		Members:      nd.log.live(time.Now()),
 	}
+}
+
+// fingerprint is the network's: the genesis hash of the v1 log, else of the v2 log the node
+// follows, "" with neither. The caller holds mu.
+func (nd *Node) fingerprint() string {
+	if fp := nd.log.fingerprint(); fp != "" || nd.v2 == nil {
+		return fp
+	}
+	return nd.v2.Fingerprint()
 }
 
 // ca is the CA the log was opened with, else the configured one.

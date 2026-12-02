@@ -312,6 +312,10 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		return nil, err
 	}
 	defer release()
+	var docs map[string]map[string]string
+	if s.columnDocs != nil {
+		docs = s.columnDocs()
+	}
 	for _, t := range st.engine.Derived() {
 		if req.GetTable() != "" && t != req.GetTable() {
 			continue
@@ -324,7 +328,11 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		for _, r := range cols.Rows {
 			name, _ := r[0].(string)
 			typ, _ := r[1].(string)
-			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: "written by a function of the lake"})
+			desc := docs[t][name]
+			if desc == "" {
+				desc = "written by a function of the lake"
+			}
+			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: desc})
 		}
 		out.Tables = append(out.Tables, table)
 	}
@@ -544,6 +552,7 @@ func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 
 // nameSources is the NameSource of each query.Owner NameFrom.
 var nameSources = map[string]sourcev1.NameSource{
+	query.NameCommitted:   sourcev1.NameSource_NAME_SOURCE_COMMIT,
 	query.NameMailmap:     sourcev1.NameSource_NAME_SOURCE_MAILMAP,
 	query.NameSignedOffBy: sourcev1.NameSource_NAME_SOURCE_SIGNED_OFF_BY,
 	query.NameEmail:       sourcev1.NameSource_NAME_SOURCE_EMAIL,

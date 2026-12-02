@@ -554,3 +554,34 @@ func TestIsBuiltin(t *testing.T) {
 		}
 	}
 }
+
+// TestWasmColumnDescriptions: a wasm function's column descriptions reach the function
+// listing (Get) and the descriptions ColumnDocs hands the query schema.
+func TestWasmColumnDescriptions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := builtinServer(t)
+	m, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = []byte(strings.Replace(string(m), "todos: int32", "todos: { type: int32, description: TODO comments in the blob }", 1))
+	add := &functionv1.AddRequest{Source: &functionv1.AddRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: module(t, exampleTC)}}}
+	if _, err := s.Add(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, &functionv1.GetRequest{Name: "todo_count"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := map[string]string{}
+	for _, c := range got.GetFunction().GetOutputColumns() {
+		desc[c.GetName()] = c.GetDescription()
+	}
+	if desc["todos"] != "TODO comments in the blob" || desc["fixmes"] != "" {
+		t.Errorf("Get output column descriptions = %v", desc)
+	}
+	if docs := s.ColumnDocs(); docs["fn_todo_count"]["todos"] != "TODO comments in the blob" || len(docs["fn_todo_count"]) != 1 {
+		t.Errorf("ColumnDocs = %v", docs)
+	}
+}

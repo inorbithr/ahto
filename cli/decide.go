@@ -33,7 +33,7 @@ func DecideCommand() *ucli.Command {
 			"decide.threshold) abstains, for every provider; the agent provider's confidence is not calibrated. To record what really " +
 			"happened for a decision, give --outcome <decision id> and name=value arguments (an option, a score's " +
 			"position, true or false) instead of a state.",
-		Category: "Tools",
+		Category: "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag(""),
 			&ucli.StringSliceFlag{Name: "choice", Usage: "a question to pick one option, name=a|b|c; repeat for more"},

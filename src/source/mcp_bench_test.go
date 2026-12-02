@@ -228,9 +228,11 @@ func TestMCPCallPayload(t *testing.T) {
 		checkMCPAnswer(t, tl.tool, tl.name, first, string(want))
 		again := benchToolCall(t, c, tl.tool, tl.args(coldKeys))
 		checkMCPAnswer(t, tl.tool, tl.name, again, string(want))
-		if tl.cached && (!strings.Contains(first.text, `"cached":false`) || !strings.Contains(again.text, `"cached":true`)) {
+		// A cold answer has no cached field (false is left out); a cached one says true.
+		if tl.cached && (strings.Contains(first.text, `"cached"`) || !strings.Contains(again.text, `"cached":true`)) {
 			t.Errorf("%s: cold and cached answers do not say so: %.40s, %.40s", tl.name, first.text, again.text)
 		}
+		checkMCPShape(t, tl, first)
 		if tl.cached && withoutRun(t, first.text) != withoutRun(t, again.text) {
 			t.Errorf("%s: the cached answer differs from the cold one: %s", tl.name, firstDiff(withoutRun(t, first.text), withoutRun(t, again.text)))
 		}
@@ -313,4 +315,19 @@ func firstDiff(a, b string) string {
 		i++
 	}
 	return fmt.Sprintf("at byte %d: %.80q against %.80q", i, a[max(i-20, 0):], b[max(i-20, 0):])
+}
+
+// checkMCPShape fails when an answer carries what pruning leaves out: a matched column that
+// is all "name", a null cell at the end of a row, a false flag, an unspecified enum, or the
+// definition a caller is of when the name has one definition only.
+func checkMCPShape(tb testing.TB, tl mcpTool, a mcpAnswer) {
+	tb.Helper()
+	for _, bad := range []string{`"matched"`, `":false`, `_UNSPECIFIED`, `,null]`, `"name_source"`} {
+		if strings.Contains(a.text, bad) {
+			tb.Errorf("%s: the answer holds %s: %.300s", tl.name, bad, a.text)
+		}
+	}
+	if tl.tool == "explain_symbol" && strings.Contains(a.text, ` call of `) || strings.Contains(a.text, ` use of `) {
+		tb.Errorf("%s: a caller names its definition, though the name has one: %.300s", tl.name, a.text)
+	}
 }

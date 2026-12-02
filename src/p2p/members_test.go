@@ -1,14 +1,10 @@
 package p2p
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	stdtls "crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,6 +21,7 @@ import (
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 
+	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -143,7 +140,7 @@ func TestLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err := LoadLog(path, "acme", pub)
+	back, err := LoadLog(path, "acme", pub, "")
 	if err != nil || back.Fingerprint() != l.Fingerprint() || back.Len() != l.Len() {
 		t.Errorf("load: %v %d/%d", err, back.Len(), l.Len())
 	}
@@ -151,8 +148,51 @@ func TestLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadLog(path, "acme", otherPub); err == nil {
+	if _, err := LoadLog(path, "acme", otherPub, ""); err == nil {
 		t.Error("a log of another CA loaded")
+	}
+}
+
+// A log pinned to a fingerprint takes the genesis that hashes to it and refuses a second
+// genesis the same CA key signed, whether it is merged or loaded from a file. This is the
+// FingerprintPinned invariant of atlas/specs/InviteJoin.tla (issue #363).
+func TestLogPinsTheGenesis(t *testing.T) {
+	key, ca, real := testCA(t)
+	pub, err := ParseCA(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewLog("acme", nil)
+	if _, err := other.Add(key, Entry{Action: ActGenesis, Key: ca, Time: time.Now().UTC().Add(time.Hour).Truncate(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	twin := other.Since(0)
+	if twin[0].hash() == real.Fingerprint() {
+		t.Fatal("no second genesis to test with")
+	}
+
+	pinned := NewLog("acme", pub)
+	pinned.Pin(real.Fingerprint())
+	if _, err := pinned.Merge(twin); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a second genesis of the CA key into a pinned log: %v", err)
+	}
+	if pinned.Len() != 0 {
+		t.Errorf("a refused genesis left %d entries", pinned.Len())
+	}
+	if _, err := pinned.Merge(real.Since(0)); err != nil {
+		t.Errorf("the pinned genesis: %v", err)
+	}
+
+	// The same through a file: no pin takes either, a pin only its own.
+	path := filepath.Join(t.TempDir(), "acme.members")
+	if err := other.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLog(path, "acme", pub, ""); err != nil {
+		t.Errorf("an unpinned load of a genesis the CA signed: %v", err)
+	}
+	if _, err := LoadLog(path, "acme", pub, real.Fingerprint()); err == nil {
+		t.Error("a pinned load took a genesis the fingerprint does not name")
 	}
 }
 
@@ -435,15 +475,7 @@ func TestPolicyLogDecides(t *testing.T) {
 // go-libp2p's TLS transport uses, is the post-quantum hybrid X25519MLKEM768
 // (go.dev/issue/67061). A GODEBUG or a Go change that drops it fails here.
 func TestTLSKeyExchange(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1)}, &x509.Certificate{}, &k.PublicKey, k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := stdtls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
+	cert := testcert.Leaf(t, nil, testcert.Options{}).TLS()
 	sc, cc := net.Pipe()
 	t.Cleanup(func() { _ = sc.Close(); _ = cc.Close() })
 	go func() {
@@ -532,4 +564,42 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 	close(release)
 	<-started
 	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
+}
+
+// TestMemberAt: a peer revoked at T2 was live at T1 and is revoked at T3, and one admitted
+// after T1 was not named then (RFC 0037, issue 287; the v1 log's answer).
+func TestMemberAt(t *testing.T) {
+	key, _, l := testCA(t)
+	base := time.Now().Truncate(time.Second).Add(time.Hour)
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	a, b := randomID(t), randomID(t)
+	for _, e := range []Entry{
+		{Action: ActAdmit, Peer: a.String(), Name: "a", Time: at(10)},
+		{Action: ActRevoke, Peer: a.String(), Time: at(20)},
+		{Action: ActAdmit, Peer: b.String(), Name: "b", Time: at(30)},
+	} {
+		if _, err := l.Add(key, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name        string
+		id          peer.ID
+		when        int
+		named, live bool
+	}{
+		{"before the admit", a, 5, false, false},
+		{"live, revoked later", a, 15, true, true},
+		{"after the revoke", a, 25, true, false},
+		{"another peer, before its admit", b, 25, false, false},
+		{"another peer, after", b, 35, true, true},
+	} {
+		m, named := l.MemberAt(c.id, at(c.when))
+		if named != c.named || (named && m.Live(at(c.when)) != c.live) {
+			t.Errorf("%s: named=%v live=%v, want %v %v", c.name, named, m.Live(at(c.when)), c.named, c.live)
+		}
+	}
+	if m, _ := l.Member(a); !m.Revoked {
+		t.Error("the replay changed the live view")
+	}
 }

@@ -18,6 +18,9 @@ mise run test:adapters  # adapter tests against them
 mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
+A test that needs a certificate uses `src/internal/testcert` (a CA, a leaf it signs, PEM files in a
+directory) and does not build its own with `x509.CreateCertificate`.
+
 The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
 build needs a C compiler. A target that is not this machine needs a C cross-compiler in
 `CC`, for example `CC="zig cc -target x86_64-linux-gnu" scripts/build.sh linux/amd64`;
@@ -120,7 +123,7 @@ change here shows up there.
 | `src/workspace/`, `src/runs/` | Building blocks for agents (patch workspace, run table), with no command or API yet |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
-| `src/internal/` | Small shared helpers (`digest`, `lru`) |
+| `src/internal/` | Small shared helpers (`digest`, `lru`); `testcert` makes throwaway CAs and leaf certificates and is for tests only |
 | `sdk/go/` | Generated Go code and the embedded descriptor set |
 | `sdk/python/`, `sdk/rust/`, `sdk/ts/` | Generated Python, Rust and TypeScript SDKs |
 | `proto/` | Proto sources and buf configuration |

@@ -145,8 +145,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G16: a symbol's line is the line it declares its name on: the line after its last doc comment line, else
   `start_line` (`query.DeclLineSQL`). `source_search` (`SymbolHit.start_line`), `explain_symbol` and
   `exported_api` answer it. The meaning of `SymbolHit.start_line` changes with it, which the proto says; the
-  lake column keeps its meaning, a symbol's span with its comment. Not
-  taken here: `largest_functions` and `duplicate_functions` still answer `start_line`, the comment's line.
+  lake column keeps its meaning, a symbol's span with its comment. `largest_functions` and
+  `duplicate_functions` answer it too since 2026-12-02 (issue 294); their `lines` still count the span
+  with the comment.
+  Every built-in column has a description (issue 304), also those of `shared_authors` and `relevant_tests`
+  added after it (2026-12-02); `TestBuiltinColumnsDescribed` keeps it so.
 - G17: `hot_files` takes `last`, the newest N non-merge commits by commit time, as `git log --no-merges -n N`.
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.
@@ -463,3 +466,99 @@ Duplicates checked: `cli/bench.go`, `entrypoint/bench` and `src/bench/history` t
 and never a tool call, so nothing there was folded in. The server-side timer is the #350 `callTrace`; the Go
 benchmarks `BenchmarkGetFile` and `BenchmarkGetFilePastEnd` time one call in process. They measure other layers and
 none is a copy of another. Inside `speed.sh` the three curl helpers share one argument builder (`qa`).
+
+## G27: MCP answers carried fields that said nothing (2026-12-02)
+
+Asked: make MCP tool answers as small as possible without losing information (RFC 0043 D3), measured with
+`mise run bench:mcp` before and after.
+
+Found (bench, Apple M4 Pro, count 5, wire bytes): explain_symbol 9605 warm and 25989 cold, impact 8924 warm and 16526
+cold, get_file 3464 warm. In explain_symbol, all 274 rows said `matched` "name"; owner, co_change and security rows had
+null path and line cells; caller details repeated "of F0_0_0 at p0/f0.go:4" although the name has one definition. In
+get_file every owner had `name_source` NAME_SOURCE_UNSPECIFIED and the entry had five false flags.
+
+Decided: leave the `matched` value null for a name match (the column then drops out), drop a column that is null in
+every row and trim null cells at the end of a row (`mcprows.go`), drop a false and an unspecified enum in an object
+(`prune`), and name the definition in a caller or reference detail only when the name has several. A zero is never
+dropped: proto3 cannot tell a count or line 0 from absent, so only false and unspecified enums are default-dropped.
+JSON escaping was left alone. The `compactBatch` of the backup branch `perf-bench-compact-rows-2026-12-02` is
+superseded by `mcprows.go` and was not merged.
+
+Built, after (wire bytes): explain_symbol 8274 warm and 21095 cold, impact 8922 warm and 16510 cold, get_file 3024
+warm. The impact answer is almost unchanged because its rows are mostly full. ns/op in the after run is not
+comparable to the before run (machine under other load); allocations fell (explain_symbol warm 6642 to about 6090).
+Tests: `TestPrune`, `TestMCPRowsLeaveOutNulls`, `TestMCPCallPayload` (`checkMCPShape`), and the callers-detail check in
+`agenttools_test.go`. Duplicated MCP test setup was found and left for a later PR: `serveWith` in `source_test.go`,
+the inline server in `function_test.go`, and `benchMCP`.
+||||||| 0ab08ce9
+## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
+
+What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone
+takes 15 to 86 ms (issue #348). The gateway's `call` line (src/protocol/invoke.go) has the tool, the code and the
+duration but not the repository or the phase, so the cause cannot be read from the log. The cause is not known;
+this change does not fix the slowness, it makes the next occurrence explain itself.
+
+What was found (main at 5592832): no slow-call log, timing helper or threshold for source calls existed. The nearest
+are the `took` on the warm-up lines (src/source/posture.go:179, src/source/repositories.go:231) and the `duration` on
+the call line and on the binary route (src/protocol/binary.go:136); each logs one duration only, so none was reused
+as is. `lake.limits` is the settings pattern for bounds (`query_time`, `query_wait`), so the threshold lives there.
+
+What was decided and built:
+
+- `lake.limits.slow_call`, default 250 ms (src/lake/settings.go, docs/configuration.md). Negative turns the line off,
+  0 logs every call (used by the test).
+- `cached()` (src/source/service.go) now records the acquire time, the repository id, the snapshot's manifest seq and
+  whether the cache answered. Every call that goes through it can log; `GetFile` adds the phases.
+- `query.Repo.FileTimed` takes an optional `*query.FileTimings` (lookup, entries/stats, owners, co-changes; the
+  history chain is counted with the owners). `File` calls it with nil and reads no clock, so no call that does not
+  ask pays for it. No global.
+- One Info line, `slow source call`, when the call took `slow_call` or longer. Fields: `method`, `repo` (the
+  RepoID, never a URL), `manifest_seq`, `cache_hit`, `total_ms`, `acquire_ms`, and for `GetFile` `lookup_ms`,
+  `entries_ms`, `owners_ms`, `cochanges_ms` (a cache miss only) and `blob_ms`.
+- The line never holds the path, the query text, a search pattern, a header, a token or file contents: a path or a
+  query can be a customer's data (the same rule as the call line, which logs "never the arguments or the
+  answers"). The repository id says which lake size to compare against, which is what #348 needs. The test checks
+  that the path is absent.
+
+Tests: `TestSlowSourceCallLog` (threshold 0: fields, miss then hit, no path) and `TestSlowSourceCallLogQuiet` (a
+fast call and a negative threshold log nothing), in src/source/slowcall_test.go; the default is checked in
+src/lake/lake_test.go.
+
+Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
+the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.
+
+## G26 follow-up: the first get_file of a new manifest (#348, 2026-12-02)
+
+What was asked: after the slow-call line, (1) refuse a `start_line` past the end of the file before paying for
+owners and co-changes, (2) make the cold `query.Repo.File` cheaper, (3) study whether a file answer is valid across
+manifests, since a busy gateway installs one about every 2 s and the per-state cache (`cached()`) starts empty each time.
+
+What was found (bench repo, `BenchmarkGetFileCold`, quiet machine, min of 8 runs of 15 iterations, cold state):
+
+- Phases of a cold whole-file read: lookup about 14 ms, entries about 35 to 42 ms (the stats query and the first
+  chain, graph and fp_chain build, all per state), owners about 24 to 26 ms, co-changes about 11 ms. Owners and
+  co-changes were read one after the other.
+- A past-end `start_line` paid all of it (62 ms min) only to be refused afterwards.
+- Validity across manifests: owners and co-changes follow the first-parent history up to the resolved commit, the
+  `.mailmap` at the repository's snapshot head, and the profiles read from `author_logins`, which a sync changes
+  without a new snapshot. So (repo, commit, path) alone is not valid; with the lake id, the repository's snapshot, the
+  `author_logins` file fingerprint, the public flag and the resolved commit it is. A new manifest for another
+  repository, or any table that does not feed the answer, leaves all of those as they were.
+
+What was decided and built:
+
+- Gate: `FileTimed` takes a gate called with the entry as soon as it is known; `GetFile` reads the blob, counts lines
+  and refuses a past-end `start_line` there. A refusal is not cached. Past-end cold call 62 to 41 ms (median 72 to 43).
+- Owners now run beside the co-changes SQL, so the phases overlap: whole-file cold call 49 to 44 ms (median 51 to 45).
+  The dominant entries phase is per-state set-up and is not cut here.
+- Carry: the answer is also kept in `Server.kept`, the existing server-level byte-bounded cache (`src/internal/lru`,
+  budget `Answers().Kept`), under lake id, repo id, snapshot, `author_logins` fingerprint, public flag, commit and
+  path. `keptEntries` went from 256 to 1024 so file answers do not push out the scans. No second cache type. The
+  manifest-file fingerprint of `feedsOf` and the new `loginsOf` are one helper, `filesOf`. A get_file on a new
+  manifest of the same snapshot (`BenchmarkGetFileNewManifest`) took about 10 ms under heavy machine load, against
+  100 ms for the cold whole file measured in the same run; the quiet cold figure is 44 ms.
+- Tests: `TestGetFileSurvivesANewManifest`, `TestGetFilePastEndSkipsOwners`, `TestLoginsOf` in
+  src/source/getfile_bench_test.go. See ADR 0041.
+
+Not done: the per-state entries phase (stats and chain build) is unchanged; the benchmarks were noisy because the
+machine was loaded by other sessions at times, so the quiet-run numbers above are the ones to trust.

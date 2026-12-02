@@ -117,11 +117,25 @@ type Builtin struct {
 	// NoRepository says the built-in reads no repository, such as the agent run table, so
 	// a call names none.
 	NoRepository bool
+	// OptionalRepository says the built-in reads every repository, such as repo_summary,
+	// unless a call names one (or repositories). It always reads the head, so a call that
+	// names a commit is refused (refuseCommit).
+	OptionalRepository bool
 	// Run answers the rows. The caller releases the reader.
 	Run func(ctx context.Context, call BuiltinCall) (array.RecordReader, error)
 }
 
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// refuseCommit refuses the commit a caller sent to a built-in that reads no repository or
+// every one: it answers the head. It reads the caller's commit, before resolve fills in
+// the head's id, so a call that names only a repository is not refused for it.
+func (b *Builtin) refuseCommit(commit string) error {
+	if commit != "" && (b.NoRepository || b.OptionalRepository) {
+		return status.Errorf(codes.InvalidArgument, "%s reads each repository's head and takes no commit", b.Name)
+	}
+	return nil
+}
 
 // check fills the defaults of call's args and checks them against b's params.
 func (b *Builtin) check(repository, commit string, args map[string]string) (BuiltinCall, error) {
@@ -132,7 +146,7 @@ func (b *Builtin) check(repository, commit string, args map[string]string) (Buil
 	if call.Args, err = checkArgs(b.Name, b.Params, args); err != nil {
 		return call, err
 	}
-	if repository == "" && !b.NoRepository {
+	if repository == "" && !b.NoRepository && !b.OptionalRepository {
 		return call, status.Errorf(codes.InvalidArgument, "%s needs a repository", b.Name)
 	}
 	return call, nil
@@ -275,6 +289,9 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	}
 	if e.builtin == nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%s is a wasm function; call it with Call", name)
+	}
+	if err = e.builtin.refuseCommit(commit); err != nil {
+		return nil, err
 	}
 	if repository, commit, err = s.resolve(ctx, repository, commit); err != nil {
 		return nil, err
