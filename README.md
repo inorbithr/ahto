@@ -10,6 +10,16 @@ ahto is a code intelligence engine that runs on your machine. Point it at a repo
 
 **Every commit, queryable.**
 
+Questions about a codebase, like who changed a file, what calls a function or which package is at risk, usually mean scripting around git, a code search tool and an advisory feed. ahto answers them from one place on your machine, in SQL.
+
+- The whole Git history as tables you can query.
+- Source parsed into symbols, imports and calls.
+- Security advisories matched to your pinned packages.
+- A web app, with a code browser and a SQL workbench, built in.
+- MCP for your coding agents and REST, gRPC and more for your programs, on one local port.
+
+All of it is in [What you get](#what-you-get).
+
 `No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
 **[Try the live demo](https://demo.ahto.dev)**: the histories of Linux, Go, Rust, PHP and Node in 34
