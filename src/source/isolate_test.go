@@ -32,6 +32,9 @@ func isolateFixture(t *testing.T) *fixtureServer {
 // answer says why, and the server answers the next query. Without a worker the runaway
 // query would run in the server until its wall timeout, with no CPU cap at all.
 func TestQueryWorkerCap(t *testing.T) {
+	if raceBuilt && runtime.GOOS == "darwin" {
+		t.Skip("a race-built process on macOS does not stop at RLIMIT_CPU")
+	}
 	f := isolateFixture(t)
 	if !workers.Load() {
 		t.Fatal("the test program does not run query workers")
@@ -88,12 +91,19 @@ func TestQueryWorkerSameRows(t *testing.T) {
 	f.srv.SetPublic(false)
 }
 
+// raceBuilt is true under the race detector, whose runtime reserves far more address space
+// than any cap of this test.
+var raceBuilt bool
+
 // On Linux a worker that takes more memory than its address space cap is stopped alone,
 // and the server answers a resource error and its next query. (macOS does not enforce
 // RLIMIT_AS, so the cap there is DuckDB's memory_limit alone.)
 func TestQueryWorkerMemoryCap(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("RLIMIT_AS is enforced on Linux only")
+	}
+	if raceBuilt {
+		t.Skip("the race detector reserves more address space than the cap")
 	}
 	f := isolateFixture(t)
 	old := workerCaps

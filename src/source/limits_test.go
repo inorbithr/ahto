@@ -27,7 +27,9 @@ func TestPublicQueryBounds(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	s.Limits.QueryTime, s.Limits.QueryRunning, s.Limits.QueryWait = 300*time.Millisecond, 1, 0
+	// A query runs in a worker, which opens the lake first: under the race detector that
+	// takes a good part of a second, so query_time is two seconds.
+	s.Limits.QueryTime, s.Limits.QueryRunning, s.Limits.QueryWait = 2*time.Second, 1, 0
 	crawlInto(t, s, w, true)
 	f := serveSettings(t, w, s)
 	var repos sourcev1.ListRepositoriesResponse
@@ -72,7 +74,7 @@ func TestPublicQueryBounds(t *testing.T) {
 		t.Errorf("slow RunQuery in public mode: %d %s", resp.StatusCode, body)
 	}
 	if took := time.Since(start); took > 10*time.Second {
-		t.Errorf("slow RunQuery in public mode took %s, want about 300ms", took)
+		t.Errorf("slow RunQuery in public mode took %s, want about query_time", took)
 	}
 	if n := len(f.srv.queries); n != 0 {
 		t.Errorf("%d places still taken after the queries ended", n)

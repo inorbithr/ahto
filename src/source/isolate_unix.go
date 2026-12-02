@@ -33,6 +33,7 @@ func runtimeCPUs() int { return runtime.NumCPU() }
 // applies it, so it is left unset there).
 func applyCaps(c caps) error {
 	if c.CPU > 0 {
+		// Soft and hard limit are equal: the process is stopped at the limit.
 		s := uint64(c.CPU.Seconds())
 		if err := syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: s, Max: s}); err != nil {
 			return fmt.Errorf("cpu cap: %w", err)
