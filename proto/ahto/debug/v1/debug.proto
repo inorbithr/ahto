@@ -18,6 +18,7 @@ package ahto.debug.v1;
 
 import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1";
@@ -326,7 +327,7 @@ message FindTracesResponse {
 // GetTraceRequest is the input of GetTrace.
 message GetTraceRequest {
   // The trace id, 32 hex digits.
-  string trace_id = 1;
+  string trace_id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetTraceResponse is the output of GetTrace.
@@ -452,11 +453,11 @@ message CrashSummary {
 // ReportCrashRequest is the input of ReportCrash.
 message ReportCrashRequest {
   // service.name of the service that crashed.
-  string service = 1;
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
   // The build: a commit or a service.version.
   string version = 2;
   // The panic output, at most 1 MiB.
-  string text = 3;
+  string text = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ReportCrashResponse is the output of ReportCrash.
@@ -488,7 +489,7 @@ message ListCrashesResponse {
 // GetCrashRequest is the input of GetCrash.
 message GetCrashRequest {
   // The id of a crash group, from ListCrashes or ReportCrash.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetCrashResponse is the output of GetCrash.
@@ -546,15 +547,15 @@ message Probe {
 // CreateProbeRequest is the input of CreateProbe.
 message CreateProbeRequest {
   // The service.name of the build, as ListTargets gives it.
-  string service = 1;
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
   // The service.version of the build.
   string version = 2;
   // The file as the build reports code.file.path.
-  string file = 3;
+  string file = 3 [(google.api.field_behavior) = REQUIRED];
   // The line, 1-based.
-  int32 line = 4;
+  int32 line = 4 [(google.api.field_behavior) = REQUIRED];
   // snapshot, logpoint or record.
-  string kind = 5;
+  string kind = 5 [(google.api.field_behavior) = REQUIRED];
   // A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
   string message = 6;
 }
@@ -568,7 +569,7 @@ message CreateProbeResponse {
 // ApproveProbeRequest is the input of ApproveProbe.
 message ApproveProbeRequest {
   // The id of a pending probe.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ApproveProbeResponse is the output of ApproveProbe.
@@ -600,7 +601,7 @@ message ListProbesResponse {
 // RemoveProbeRequest is the input of RemoveProbe.
 message RemoveProbeRequest {
   // The probe's id.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // RemoveProbeResponse is the output of RemoveProbe.
@@ -688,7 +689,7 @@ message ListAgentSessionsResponse {
 // GetAgentSessionRequest is the input of GetAgentSession.
 message GetAgentSessionRequest {
   // The session's id from ListAgentSessions.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetAgentSessionResponse is the output of GetAgentSession.

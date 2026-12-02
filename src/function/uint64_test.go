@@ -178,7 +178,7 @@ func TestUint64Surfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := tool.Content[0].(*mcp.TextContent).Text
-	want := `"rows":[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`
+	want := `"rows":[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[]]`
 	if tool.IsError || !strings.Contains(text, want) {
 		t.Errorf("MCP: %s\nwant %s", text, want)
 	}

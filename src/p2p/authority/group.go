@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -105,14 +107,7 @@ func hostKey(h host.Host) (ed25519.PrivateKey, error) {
 // leads.
 func (g *Group) run(every time.Duration) {
 	defer close(g.done)
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-g.stop:
-			return
-		case <-t.C:
-		}
+	tick.Until(context.Background(), every, g.stop, func(context.Context) bool {
 		if g.State() == raft.Leader {
 			if f := g.founding.Load(); f != nil {
 				_ = g.found(f, cosignWait)
@@ -124,7 +119,8 @@ func (g *Group) run(every time.Duration) {
 				_ = g.renew(r, c, snap.CertStale())
 			}
 		}
-	}
+		return true
+	})
 }
 
 // due says whether certificate c is renewed at now: at once when stale (the guardian set

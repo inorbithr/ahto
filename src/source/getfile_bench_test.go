@@ -1,12 +1,20 @@
 package source
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // GetFile on the generated repository of agenttools_bench_test.go: a hot file (the target's,
@@ -152,4 +160,203 @@ func TestGetFileRangesShareOneAnswer(t *testing.T) {
 	if n != 1 {
 		t.Errorf("the cache holds %d GetFile answers for one file, want 1", n)
 	}
+}
+
+// BenchmarkGetFileCold is the first get_file of a path on a gateway that has served nothing
+// (a new snapshot state, the case that follows each manifest a busy gateway installs). It
+// reports the phases File spent its time in (issue 348) and, as past-end, the first call that
+// asks for a line past the end of the file, which is refused.
+func BenchmarkGetFileCold(b *testing.B) {
+	w := benchRepo(b)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(b.TempDir(), "lake")
+	crawlParsed(b, s, w)
+	for _, arm := range []struct {
+		name  string
+		start int32
+	}{{"whole", 0}, {"past-end", 1 << 20}} {
+		b.Run(arm.name, func(b *testing.B) {
+			var look, ents, own, co time.Duration
+			var d time.Duration
+			for range b.N {
+				b.StopTimer()
+				srv, err := New(s, "bench", zerolog.Nop())
+				if err != nil {
+					b.Fatal(err)
+				}
+				srv.Start()
+				repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
+				if err != nil {
+					b.Fatal(err)
+				}
+				req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: benchTargetPath, StartLine: arm.start}
+				tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
+				b.StartTimer()
+				t := time.Now()
+				_, err = srv.GetFile(b.Context(), req)
+				d += time.Since(t)
+				b.StopTimer()
+				if (arm.start > 0) != (err != nil) {
+					b.Fatalf("start %d: %v", arm.start, err)
+				}
+				// The phases come from a second cold state: Timed on the same repo again would hit the cache.
+				srv2, _ := New(s, "bench", zerolog.Nop())
+				srv2.Start()
+				req2 := &sourcev1.GetFileRequest{Repo: req.Repo, Path: benchTargetPath}
+				_, _ = srv2.file(b.Context(), req2, tr, nil)
+				ft := tr.file
+				look += ft.Lookup
+				ents += ft.Entries
+				own += ft.Owners
+				co += ft.CoChanges
+				_ = srv.Close()
+				_ = srv2.Close()
+			}
+			n := float64(b.N)
+			b.ReportMetric(float64(d)/n, "call-ns")
+			b.ReportMetric(float64(look)/n, "lookup-ns")
+			b.ReportMetric(float64(ents)/n, "entries-ns")
+			b.ReportMetric(float64(own)/n, "owners-ns")
+			b.ReportMetric(float64(co)/n, "cochanges-ns")
+		})
+	}
+}
+
+// TestGetFileSurvivesANewManifest: a manifest that leaves the repository's snapshot as it was
+// (a crawl or a sync of another repository) starts a new state with a cold cache, and the
+// file answer is still the one computed before. A crawl that makes a new snapshot reads it
+// again (issue 348, ADR 0041).
+func TestGetFileSurvivesANewManifest(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	repos, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: "README.md"}
+	first, err := f.srv.file(ctx, req, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Commit = first.GetCommit()
+	before := f.srv.peek()
+
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "o.txt", "other\n", "other")
+	gittest.Git(t, other, "tag", "v1")
+	crawlInto(t, f.s, other, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.srv.peek() == before {
+		t.Fatal("the crawl of another repository made no new manifest")
+	}
+	again, err := f.srv.file(ctx, req, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != first {
+		t.Error("a new manifest on the same snapshot read the file again")
+	}
+
+	gittest.Commit(t, f.w, "new.txt", "new\n", "new")
+	crawlInto(t, f.s, f.w, true)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.srv.file(ctx, req, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next == first {
+		t.Error("a new snapshot was answered from the old one")
+	}
+}
+
+// TestGetFilePastEndSkipsOwners: a start_line past the end is refused from the entry, before
+// the owners and co-changes are read, and a gate that refuses stops FileTimed there.
+func TestGetFilePastEndSkipsOwners(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	repos, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
+	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: "README.md", StartLine: 99}
+	if _, err := f.srv.file(ctx, req, tr, func(query.Entry) error { return status.Error(codes.InvalidArgument, "past") }); err == nil {
+		t.Fatal("the gate's refusal was not returned")
+	}
+	if tr.file.Owners != 0 || tr.file.CoChanges != 0 {
+		t.Errorf("a refused call read owners %v and co-changes %v", tr.file.Owners, tr.file.CoChanges)
+	}
+	if _, err := f.srv.GetFile(ctx, req); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("GetFile past the end: %v", err)
+	}
+	tr = &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
+	if _, err := f.srv.file(ctx, &sourcev1.GetFileRequest{Repo: req.Repo, Path: "README.md"}, tr, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tr.file.Owners == 0 && tr.file.CoChanges == 0 {
+		t.Error("an answered call timed no owners or co-changes")
+	}
+}
+
+// TestLoginsOf: a file answer is kept across manifests by the author_logins files, which a
+// sync changes without a new snapshot.
+func TestLoginsOf(t *testing.T) {
+	m := lake.Manifest{Tables: map[string][]lake.File{lake.TableAuthorLogins: {{Path: "l1"}}, "commits": {{Path: "c1"}}}}
+	base := loginsOf(m)
+	m.Tables["commits"] = append(m.Tables["commits"], lake.File{Path: "c2"})
+	if loginsOf(m) != base {
+		t.Error("a new commits file changed the logins key")
+	}
+	m.Tables[lake.TableAuthorLogins] = append(m.Tables[lake.TableAuthorLogins], lake.File{Path: "l2"})
+	if loginsOf(m) == base {
+		t.Error("a new author_logins file kept the logins key")
+	}
+}
+
+// BenchmarkGetFileNewManifest is a get_file whose manifest changed since the same file was
+// last read (another repository was crawled): the state is new and its cache cold, so
+// without the cross-manifest answer it costs what BenchmarkGetFileCold/whole does.
+func BenchmarkGetFileNewManifest(b *testing.B) {
+	w := benchRepo(b)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(b.TempDir(), "lake")
+	crawlParsed(b, s, w)
+	srv, err := New(s, "bench", zerolog.Nop())
+	if err != nil {
+		b.Fatal(err)
+	}
+	srv.Start()
+	defer func() { _ = srv.Close() }()
+	repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	req := &sourcev1.GetFileRequest{Repo: repos.GetRepositories()[0].GetId(), Path: benchTargetPath}
+	if _, err := srv.GetFile(b.Context(), req); err != nil {
+		b.Fatal(err)
+	}
+	var d time.Duration
+	for range b.N {
+		b.StopTimer()
+		other := gittest.Init(b)
+		gittest.Commit(b, other, "o.txt", "other\n", "other")
+		gittest.Git(b, other, "tag", "v1")
+		crawlInto(b, s, other, true)
+		if err := srv.refresh(b.Context()); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		t := time.Now()
+		if _, err := srv.GetFile(b.Context(), req); err != nil {
+			b.Fatal(err)
+		}
+		d += time.Since(t)
+	}
+	b.ReportMetric(float64(d)/float64(b.N), "call-ns")
 }

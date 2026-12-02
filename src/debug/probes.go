@@ -9,8 +9,8 @@ import (
 	"github.com/inorbithr/ahto/src/internal/ulid"
 )
 
-// The limits on line probes (atlas/studies/0030). They are defaults, not measured: a probe
-// costs the service one atomic load per run of its line while it is not live, and a
+// The limits on line probes (atlas/studies/0030). They began as defaults; PRD 0005 records what
+// they cost (`mise run bench:probe`). A probe costs the service one atomic load per run of its line while it is not live, and a
 // capture of at most probeCaptureMax bytes for each hit.
 const (
 	// ProbesPerBuild is how many probes of one build may be pending or live at once.
