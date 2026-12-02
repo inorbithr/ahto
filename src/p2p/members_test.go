@@ -1,14 +1,10 @@
 package p2p
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	stdtls "crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -25,6 +21,7 @@ import (
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 
+	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -435,15 +432,7 @@ func TestPolicyLogDecides(t *testing.T) {
 // go-libp2p's TLS transport uses, is the post-quantum hybrid X25519MLKEM768
 // (go.dev/issue/67061). A GODEBUG or a Go change that drops it fails here.
 func TestTLSKeyExchange(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1)}, &x509.Certificate{}, &k.PublicKey, k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := stdtls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
+	cert := testcert.Leaf(t, nil, testcert.Options{}).TLS()
 	sc, cc := net.Pipe()
 	t.Cleanup(func() { _ = sc.Close(); _ = cc.Close() })
 	go func() {
