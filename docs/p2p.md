@@ -88,6 +88,8 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks` | every network the node runs, in config order: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
 | `GET /v1/p2p/networks/{network}/self` | this node in one network: peer ID, mode, listen addresses, the addresses it gives others, reachability from AutoNAT, routing table size, each bootstrap peer and whether it is connected, and the number of log entries |
 | `GET /v1/p2p/networks/{network}/peers` | the peers connected in one network: peer ID, name, addresses, direction and latency |
+| `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
+| `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
 
 `members` counts live members (admitted, not revoked, not expired), not log entries.
 `reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty
@@ -240,5 +242,4 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 
 - Enforcing `share` on the paths that move repositories and lake data over the network
   (RFC 0008 chunk 5). Dispatched runs are enforced.
-- `WatchPeers` and `ListMembers` from RFC 0008.
 - Invites for a network with a pre-shared key.

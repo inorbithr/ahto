@@ -1083,6 +1083,32 @@ Nothing secret is in the three replies, so none prints. Test: `TestP2PStatus` in
 cli/p2p_test.go over two networks. Live check on 2026-12-02: two networks on one gateway and
 a second node dialing into acme, shown in the PR.
 
+## Built: WatchPeers and ListMembers (2026-12-02)
+
+Issue 280. RFC 0008 planned `WatchPeers` (a stream) and `ListMembers` on `P2PService`; PR 203
+built `GetSelf`, `ListNetworks` and `ListPeers` and left these two. Neither name was in
+`proto/` or `src/` on 2026-12-02. Both are in now, in `proto/ahto/p2p/v1/p2p.proto` and
+`src/p2p/service.go`, with the same access as the other calls: the service is admin only in
+`src/identity/authorize.go`, so no new rule was needed. REST, MCP and gRPC come from the one
+proto; the SDK, the descriptor and the API catalog were regenerated with `mise run proto`.
+
+- `ListMembers(network)` reads the membership log (`Log.Members()` in `src/p2p/members.go`),
+  not `Peers()`, so a member that is offline, revoked or expired is listed. Each member has
+  `live` (admitted, not revoked, not expired) and `connected` (in `Peers()` now). A network
+  that does not admit by log answers with an empty list.
+- `WatchPeers(network)` sends the connected peers, then the whole list again whenever it
+  changes. The node compares once a second, the same way `base.WatchStatus` does, and ends
+  when the caller goes away. Latency is left out of the comparison: it moves on every
+  measurement and would send a message each tick. A poll was chosen over a hook into the
+  libp2p event loop because the loop in `Node.watch` has one consumer and a second view of
+  the connection set would be a parallel copy of `Peers()`.
+- Both answer INVALID_ARGUMENT for an empty network and NOT_FOUND for one this node does not
+  run.
+- Tests: `TestServerWatchPeers` (a member that joins appears, one that leaves is gone, the
+  stream ends on cancel), `TestServerListMembers` (an offline, a revoked and an expired
+  member are listed; the connected one is marked) in `src/p2p/service_test.go`, and a member
+  refused with 403 on both routes in `TestServeSignIn` (`cli/identity_test.go`).
+
 ## Risks
 
 - The membership layer is our own security code.
