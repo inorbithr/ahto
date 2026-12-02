@@ -552,6 +552,7 @@ func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 
 // nameSources is the NameSource of each query.Owner NameFrom.
 var nameSources = map[string]sourcev1.NameSource{
+	query.NameCommitted:   sourcev1.NameSource_NAME_SOURCE_COMMIT,
 	query.NameMailmap:     sourcev1.NameSource_NAME_SOURCE_MAILMAP,
 	query.NameSignedOffBy: sourcev1.NameSource_NAME_SOURCE_SIGNED_OFF_BY,
 	query.NameEmail:       sourcev1.NameSource_NAME_SOURCE_EMAIL,
