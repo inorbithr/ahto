@@ -147,11 +147,11 @@ func (o *Owner) add(b Owner) {
 
 // AuthorKeySQL is the SQL that tells one author from another in a row of commits or
 // path_changes aliased alias, as the counts of authors do: the email, or the name when the
-// email is NULL.
+// email is NULL or empty. It applies no .mailmap.
 func AuthorKeySQL(alias string) string {
 	p := ""
 	if alias != "" {
 		p = alias + "."
 	}
-	return "coalesce(" + p + "author_email, " + p + "author_name)"
+	return "coalesce(nullif(" + p + "author_email, ''), " + p + "author_name)"
 }

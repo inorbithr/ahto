@@ -69,7 +69,8 @@ output.
 head and its subject), `shared_authors` (people who committed to two or more listed
 repositories, with the repositories and their commits; `repository` keeps those who
 touched that one; a fork shares its parent's commits, so it counts as a second
-repository) and `security_fix_commits`, and the WebAssembly functions in the
+repository; one person is one author email, or the name when the email is empty, and
+no `.mailmap` is applied across repositories) and `security_fix_commits`, and the WebAssembly functions in the
 lake's `functions` folder.
 The agent built-ins answer one question in one call: `explain_symbol` gives a symbol's
 definition and doc, callers, callees, references, tests, history, owners, the files that
