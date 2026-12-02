@@ -386,8 +386,6 @@ func TestLongEnumValue(t *testing.T) {
 	}
 }
 
-// refusal checks an answer written for the caller: it names the field and the accepted
-// fields and has no decoder prefix.
 // TestQueryErrors: the query path cuts a long enum value like the JSON path, and a
 // refusal written for the caller keeps its words, gains the field name and loses the
 // "transcode:" prefix, while a plain parse error is still wrapped.
@@ -407,6 +405,8 @@ func TestQueryErrors(t *testing.T) {
 	}
 }
 
+// refusal checks an answer written for the caller: it names the field and the accepted
+// fields and has no decoder prefix.
 func refusal(t *testing.T, name string, err error, want ...string) {
 	t.Helper()
 	if err == nil {

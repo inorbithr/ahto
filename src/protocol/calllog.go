@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/inorbithr/ahto/sdk/go/probe"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // The call log's limits. A session past maxLogSessions drops the one whose last call is
@@ -141,7 +141,7 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 	text := ""
 	if err != nil {
 		text = err.Error()
-		c.Error = cut(text, 300)
+		c.Error = words.Cut(text, 300)
 	} else if r, ok := res.(*mcp.CallToolResult); ok && r != nil {
 		for _, p := range r.Content {
 			if t, ok := p.(*mcp.TextContent); ok {
@@ -149,7 +149,7 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 			}
 		}
 		if r.IsError {
-			c.Error = cut(errorText(text), 300)
+			c.Error = words.Cut(errorText(text), 300)
 		}
 	}
 	c.ResultBytes = len(text)
@@ -240,7 +240,7 @@ func sessionOf(ctx context.Context, req *mcp.CallToolRequest) (transport, key, c
 			client = strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
 		}
 	}
-	client = cut(strings.Map(printable, client), maxLogClient)
+	client = words.Cut(strings.Map(printable, client), maxLogClient)
 	switch {
 	case header == nil:
 		return "stdio", fmt.Sprintf("stdio|%p", ss), client
@@ -276,19 +276,8 @@ func keep(raw []byte, n int) (string, bool) {
 	if m, err := maskJSON(raw); err == nil {
 		s = string(m)
 	}
-	out := cut(s, n)
+	out := words.Cut(s, n)
 	return out, len(out) < len(s)
-}
-
-// cut is s cut to at most n bytes on a rune boundary.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }
 
 // errorText is the message of a tool error's JSON ({"code":..,"message":..}), else the

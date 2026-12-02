@@ -72,3 +72,8 @@ accepted. Folded: `shorten` into `words.Clip` (the echoed text is cut at 64 byte
 boundary and ends in "..."), the two name loops into `fieldNames`, the two key-sorting loops
 into `sortedKeys`. Other truncation helpers, not touched: `cut` in `src/protocol/calllog.go`,
 `shorten` in `src/bench/history`, `truncate` in the dependency watcher.
+
+Fourth review (2026-12-02): the call log's own `cut` in `src/protocol/calllog.go` was `words.Clip`
+without the "..."; it is now `words.Cut`, which `words.Clip` is built on, so one function cuts
+at a rune boundary (`TestCut`). Left for later: `shorten` in `src/bench/history/check.go` and
+`truncate` in `src/git/objects.go`.
