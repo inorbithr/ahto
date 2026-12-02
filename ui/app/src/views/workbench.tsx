@@ -81,7 +81,6 @@ import {
   historyBetween,
   landedMs,
   listHistory,
-  listRepositories,
   sortEntries,
   streamTimeLapse,
   unserved,
@@ -131,7 +130,7 @@ import {
   type Stop,
   type UpkeepState,
 } from "../workbench-data.ts";
-import { CodePage, linesText, useSourceLoad } from "./code.tsx";
+import { CodePage, linesText, useRepos, useSourceLoad } from "./code.tsx";
 import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
 import { debugOff, listProbes, LIVE_EVERY, repoProbes } from "../debug.ts";
@@ -305,7 +304,7 @@ function Workbench({
   const at = ref || "HEAD";
   const headKey = `${repo}\u0000${at}`;
   const head = useSourceLoad(() => commitOf(repo, at).then((commit) => ({ key: headKey, commit })), headKey);
-  const repos = useSourceLoad(listRepositories, "repos");
+  const repos = useRepos();
   const info = repos.data?.find((x) => x.name === repo);
   // useLoad keeps the last answer while a new key loads; on a repo or ref switch that answer is the old repo's
   // commit, and every lens asked the new repo for it (a wave of 404s). Only this place's own commit counts
@@ -793,7 +792,7 @@ export function RepoMenu({
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const box = useDismiss(open, close);
-  const repos = useSourceLoad(listRepositories, "repos");
+  const repos = useRepos();
   const ITEM = MENU_ITEM;
   return (
     <div ref={box} className="relative min-w-0 shrink">

@@ -11,7 +11,7 @@ import { BookOpen, CornerLeftUp, File, FileCode, Folder, FolderGit2, GitBranch, 
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { entriesAt, usePlay } from "../playback.ts";
-import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
+import { formatCode, parentsOf, parseCode, renamedHref, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNow } from "../pages.tsx";
@@ -40,10 +40,10 @@ export function CodePage({ rest, query = "" }: { rest: string; query?: string })
   const route = parseCode(rest, query);
   // Builds and frames name a repository by its id (the Debugger's links into the code); the address
   // takes the name the lake shows, so the header, the branch and the links read as from the lake.
-  const repos = useSourceLoad(listRepositories, "repos");
+  const repos = useRepos();
   const named = route && route.view !== "repos" ? repos.data?.find((r) => r.id === route.repo && r.name !== r.id)?.name : undefined;
   useEffect(() => {
-    if (named && route && route.view !== "repos") location.replace(formatCode({ ...route, repo: named }));
+    if (named && route && route.view !== "repos") location.replace(renamedHref(route, named, query));
   }, [named]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!route)
     return (
@@ -96,6 +96,9 @@ export function useSourceLoad<T>(load: (signal: AbortSignal) => Promise<T>, key:
   return useLoad(load, `${key}\u0000${gen}`);
 }
 
+/** The lake's repositories alone (one shared ListRepositories), for what needs no more than the list. */
+export const useRepos = () => useSourceLoad(listRepositories, "repos");
+
 /** How long "updated" shows after the lake moved. */
 const UPDATED_MS = 6000;
 
@@ -143,7 +146,7 @@ function Crumbs({ repo, rev, path, view }: { repo: string; rev: string; path: st
  *  default branch are offered and anything else is typed. */
 function RefForm({ repo, rev, path, view, commit }: { repo: string; rev: string; path: string; view: CodeView; commit?: string }) {
   const [value, setValue] = useState(rev || "HEAD");
-  const repos = useSourceLoad(listRepositories, "repos");
+  const repos = useRepos();
   const branch = repos.data?.find((r) => r.name === repo)?.defaultBranch;
   const offered = ["HEAD", ...(branch ? [shortRef(branch)] : [])];
   const go = (e: FormEvent) => {

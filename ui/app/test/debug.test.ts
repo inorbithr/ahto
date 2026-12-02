@@ -26,6 +26,7 @@ import {
   groupMatches,
   int,
   outOfRange,
+  panicNote,
   placeText,
   attrRows,
   queryOf,
@@ -84,6 +85,8 @@ import {
   hitFrames,
   hitGoroutine,
   placeValues,
+  funcParams,
+  funcStart,
   probeKind,
   recordStep,
   recordings,
@@ -421,6 +424,16 @@ test("the index and length an out-of-range panic names", () => {
   assert.deepEqual(outOfRange("runtime error: index out of range [3] with length 3"), { index: 3, length: 3 });
   assert.deepEqual(outOfRange("runtime error: index out of range [-1] with length 0"), { index: -1, length: 0 });
   assert.equal(outOfRange("runtime error: invalid memory address or nil pointer dereference"), null);
+});
+
+test("panicNote: the panic's first line without Go's lead-ins, cut short", () => {
+  assert.equal(panicNote("runtime error: index out of range [3] with length 3"), "index out of range [3] with length 3");
+  assert.equal(panicNote("panic: runtime error: invalid memory address or nil pointer dereference [recovered]\n\tpanic: again"), "invalid memory address or nil pointer dereference");
+  assert.equal(panicNote("\n  order 42 has no items\ngoroutine 1 [running]:"), "order 42 has no items");
+  assert.equal(panicNote(""), "");
+  const long = panicNote("x".repeat(300), 20);
+  assert.equal(long.length, 20);
+  assert.ok(long.endsWith("…"));
 });
 
 test("filtering goroutine groups", () => {
@@ -998,6 +1011,42 @@ test("a hit's values sit on the line that last set them in its function, or on t
   // Values of the same line keep their order.
   assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(39), [["cents", "3600"]]);
   assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(40), [["qty", "3"]]);
+});
+
+test("a value never sits on a line that cannot have set it", () => {
+  const at = (lines: string[], hit: number, vars: [string, string][]) =>
+    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+  // In a loop, a line below the hit sets sum on the pass before: the value stays on the hit line.
+  const loop = ["func f(xs []int) int {", "\tsum := 0", "\tfor _, x := range xs {", '\t\there().Hit(ctx, probe.Int("sum", sum))', "\t\tsum += x", "\t}", "\treturn sum", "}"];
+  assert.deepEqual(at(loop, 4, [["sum", "7400"], ["x", "3"]]), { sum: 4, x: 3 });
+  // A name set in a block that closed before the hit is another variable.
+  const shadow = ["func f() int {", "\ttotal := 1", "\tif ok {", "\t\ttotal := 5", "\t\t_ = total", "\t}", '\there().Hit(ctx, probe.Int("total", total))', "}"];
+  assert.deepEqual(at(shadow, 7, [["total", "1"]]), { total: 2 });
+  // A function literal is the function: the search does not go into the declaration before it.
+  const lit = [
+    "func other() {",
+    "\terr := run()",
+    "\t_ = err",
+    "}",
+    "",
+    "var handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {",
+    '\there().Hit(r.Context(), probe.Any("err", err), probe.Any("r", r))',
+    "})",
+  ];
+  assert.deepEqual(at(lit, 7, [["err", "nil"], ["r", "req"]]), { err: 7, r: 6 });
+  // A package named in a parameter's type is not a parameter.
+  assert.deepEqual(at(["func f(t time.Time) {", '\there().Hit(ctx, probe.Any("time", x), probe.Any("t", t))', "}"], 2, [["time", "x"], ["t", "now"]]), { time: 2, t: 1 });
+  // A `}` at column 0 ends the search; a brace in a string does not.
+  const two = ["}", "", "\tx := 1", '\ts := "}{"', '\there().Hit(ctx, probe.Int("x", x))'];
+  assert.deepEqual(funcStart(two, 1, 5), { line: 2, isFunc: false });
+  assert.deepEqual(at(two, 5, [["x", "1"]]), { x: 3 });
+});
+
+test("funcParams names the receiver, the parameters and named results, not their types", () => {
+  assert.deepEqual(funcParams("func (s *Shop) Pay(ctx context.Context, a, b int, f func(int) error) (n int, err error) {"), ["s", "ctx", "a", "b", "f", "n", "err"]);
+  assert.deepEqual(funcParams("func f(int, string) error {"), []);
+  assert.deepEqual(funcParams("var h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {"), ["w", "r"]);
+  assert.deepEqual(funcParams("x := 1"), []);
 });
 
 test("the stepping controls move over, into and out of calls in a recording", () => {

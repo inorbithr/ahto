@@ -141,6 +141,17 @@ func TestRecordFollowsTheCall(t *testing.T) {
 	if attr(recs[1], "ahto.probe.frames") != "" {
 		t.Error("a later step names the frames again")
 	}
+	// Every step names its goroutine, not only the first (record.go step calls at with the
+	// recording's goroutine); the UI's step strip reads it from any step.
+	g := attr(recs[0], "ahto.probe.goroutine")
+	if g == "" {
+		t.Error("step 1 names no goroutine")
+	}
+	for i, r := range recs {
+		if got := attr(r, "ahto.probe.goroutine"); got != g {
+			t.Errorf("step %d goroutine %q, want %q", i+1, got, g)
+		}
+	}
 
 	// The next call starts a new recording with its own id.
 	s.checkout(ctx, 1)
@@ -279,6 +290,12 @@ func TestSnapshotNamesWhereItRan(t *testing.T) {
 		}
 		if strings.Contains(frames, "/b/shop/") || strings.Contains(frames, "/Users/") || attr(r, "ahto.record.id") != "" {
 			t.Errorf("%s: frames hold a path or the hit is a step: %q", c.fn, frames)
+		}
+		// Each frame is "function file:line": the place after the last space is a base name.
+		for _, f := range strings.Split(frames, "|") {
+			if place := f[strings.LastIndex(f, " ")+1:]; strings.ContainsAny(place, `/\`) {
+				t.Errorf("%s: frame %q names a directory", c.fn, f)
+			}
 		}
 	}
 }

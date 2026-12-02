@@ -366,8 +366,8 @@ export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): 
 }
 
 // Recordings (PRD 0005): a record probe's hits are steps. Each carries ahto.record.id (one recording), ahto.record.step
-// (from 1), ahto.record.depth (0 is the recorded function, 1 a function it called) and code.function.name; the
-// first step also names the callers in ahto.probe.frames (sdk/go/probe/record.go).
+// (from 1), ahto.record.depth (0 is the recorded function, 1 a function it called), code.function.name and
+// ahto.probe.goroutine; the first step also names the callers in ahto.probe.frames (sdk/go/probe/record.go).
 
 /** One step of a recording. `path` and `line` are the repository's when the build is in the lake, else what the
  *  agent sent. */
@@ -1434,30 +1434,124 @@ export function agentFailure(error: string): { title: string; text: string; deta
   return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
 
-/** Where a hit's values go in the file around it, as the canvas shows them: each kept value beside the last line
- *  at or before the hit, in the function the hit ran in, that sets it (`name :=`, `name =`, `name +=`, `a, name :=`,
- *  `var name`, a `for ... range` name), or beside the function's first line when it is a parameter there. A value
- *  set nowhere the page can see, or set on the hit line, stays on the hit line. Only the text is read: a line
- *  that sets a name through a pointer or in a call is not seen, so the values are the ones kept at the hit, placed
- *  where the code last names them. `lines[0]` is line `first`. Lines are numbered from 1. */
-export function placeValues(lines: string[], first: number, hit: number, vars: [string, string][]): Map<number, [string, string][]> {
-  const text = (n: number) => (lines[n - first] ?? "").replace(/\/\/.*$/, "");
-  let top = Math.max(first, hit - 200);
+/** A Go line without its comment and with its strings and runes emptied, so their braces and names are not read. */
+function goCode(line: string): string {
+  return line
+    .replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""')
+    .replace(/\/\/.*$/, "");
+}
+
+/** The line a hit's function starts on, looking back at most 200 lines from `hit`: the nearest line above it with
+ *  `func` in it (a declaration or a function literal), with `isFunc` true. A `}` at column 0 first ends the search
+ *  (the end of the declaration before), and so does the first line given: then `line` is the line after it, or
+ *  `first`, and `isFunc` is false. */
+export function funcStart(lines: string[], first: number, hit: number): { line: number; isFunc: boolean } {
+  const top = Math.max(first, hit - 200);
   for (let n = hit; n >= top; n--) {
-    if (/^func\b/.test(text(n))) {
-      top = n;
-      break;
+    const t = goCode(lines[n - first] ?? "");
+    if (/\bfunc\b/.test(t)) return { line: n, isFunc: true };
+    if (n < hit && /^}/.test(t)) return { line: n + 1, isFunc: false };
+  }
+  return { line: top, isFunc: false };
+}
+
+/** The names of a function line's parameters, receiver and named results: of the `func` whose body opens on the
+ *  line (a func-typed parameter is skipped). The types are not names (`t time.Time` names `t`, not `time`). */
+export function funcParams(line: string): string[] {
+  const t = goCode(line);
+  const starts = [...t.matchAll(/\bfunc\b/g)].map((m) => m.index ?? 0).reverse();
+  for (const at of starts) {
+    const names: string[] = [];
+    let depth = 0;
+    let group = "";
+    let ok = false;
+    for (const ch of t.slice(at)) {
+      if (ch === "{" && depth === 0) {
+        ok = true;
+        break;
+      }
+      if (ch === "(") {
+        if (depth++ === 0) group = "";
+        else group += "_";
+      } else if (ch === ")") {
+        if (--depth < 0) break;
+        if (depth === 0) {
+          const items = group.split(",").map((x) => x.trim()).filter(Boolean);
+          if (items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
+        }
+      } else if (depth === 1) group += ch;
+    }
+    if (ok) return names.filter(Boolean);
+  }
+  return [];
+}
+
+/** Where a hit's values go in the file around it, as the canvas shows them: each kept value beside the last line
+ *  before the hit, in the function the hit ran in (funcStart) and in a block that is still open at the hit, that
+ *  sets it (`name :=`, `name =`, `name +=`, `a, name :=`, `var name`, a `for ... range` name), or beside the
+ *  function's first line when it is a parameter there (funcParams). A value stays on the hit line when it is set
+ *  nowhere the page can see, on the hit line itself, or later in a loop that holds the hit, because then it may
+ *  come from the pass before. Only the text is read: a line that sets a name through a pointer or in a call is not
+ *  seen, so the values are the ones kept at the hit, placed where the code last names them. `lines[0]` is line
+ *  `first`. Lines are numbered from 1. */
+export function placeValues(lines: string[], first: number, hit: number, vars: [string, string][]): Map<number, [string, string][]> {
+  const text = (n: number) => goCode(lines[n - first] ?? "");
+  const last = first + lines.length - 1;
+  const start = funcStart(lines, first, hit);
+  // Walk up from the hit: a line counts only when no block closes between it and the hit. Note how many blocks
+  // out each `for` whose body holds the hit is.
+  const counted: number[] = [];
+  const loops: number[] = [];
+  let closed = 0;
+  let outward = 0;
+  for (let n = hit - 1; n > start.line; n--) {
+    const t = text(n);
+    let shut = false;
+    for (let c = t.length - 1; c >= 0; c--) {
+      if (t[c] === "}") closed++;
+      else if (t[c] === "{") {
+        if (closed > 0) {
+          closed--;
+          shut = true;
+        } else {
+          outward++;
+          if (/^\s*for\b/.test(t)) loops.push(outward);
+        }
+      }
+    }
+    if (closed === 0 && !shut) counted.push(n);
+  }
+  // The lines after the hit that are still in the outermost loop holding it.
+  const after: number[] = [];
+  if (loops.length) {
+    const out = Math.max(...loops);
+    let depth = 0;
+    for (let n = hit + 1; n <= last; n++) {
+      const t = text(n);
+      let done = false;
+      for (const ch of t) {
+        if (ch === "{") depth++;
+        else if (ch === "}" && --depth <= -out) {
+          done = true;
+          break;
+        }
+      }
+      after.push(n);
+      if (done) break;
     }
   }
+  const params = start.isFunc ? funcParams(lines[start.line - first] ?? "") : [];
   const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const out = new Map<number, [string, string][]>();
   const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
   for (const kv of vars) {
     const k = esc(kv[0]);
     const sets = new RegExp(`(?:^|[\\s,(])${k}(?:\\s*,\\s*[\\w.]+)*\\s*(?::=|[-+*/%&|^]?=(?!=))|\\bvar\\s+${k}\\b`);
-    let at = 0;
-    for (let n = hit; n > top && !at; n--) if (sets.test(text(n))) at = n;
-    if (!at && new RegExp(`\\b${k}\\b`).test(text(top).slice(text(top).indexOf("("))) && /^func\b/.test(text(top))) at = top;
+    if (sets.test(text(hit)) || after.some((n) => sets.test(text(n)))) {
+      put(hit, kv);
+      continue;
+    }
+    const at = counted.find((n) => sets.test(text(n))) ?? (params.includes(kv[0]) ? start.line : 0);
     put(at || hit, kv);
   }
   return out;
@@ -1466,6 +1560,14 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
 /** The lines to show around a crashing line: `around` before and after, from line 1. */
 export function excerptOf(line: number, around = 10): { start: number; end: number } {
   return { start: Math.max(1, line - around), end: Math.max(1, line) + around };
+}
+
+/** What to write beside the line that panicked: the panic's first line, without Go's "panic:" and
+ *  "runtime error:" lead-ins, cut to `max` characters. */
+export function panicNote(panic: string, max = 120): string {
+  const first = (panic.split("\n").find((l) => l.trim()) ?? "").trim();
+  const t = first.replace(/^panic:\s*/i, "").replace(/^runtime error:\s*/i, "").replace(/\s*\[recovered\]$/, "");
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
 /** The index and the length a Go "index out of range [i] with length n" panic names; null for any other panic. */

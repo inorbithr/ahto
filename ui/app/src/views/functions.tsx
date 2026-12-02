@@ -51,7 +51,8 @@ import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { RequestCode } from "./docs-api.tsx";
 import { DESIGN_NAME, FunctionDesigner } from "./function-designer.tsx";
-import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural, useRepos as useLakeRepos } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural } from "./lake.tsx";
+import { useRepos as useLakeRepos } from "./code.tsx";
 import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The address of the list, or of one function. */

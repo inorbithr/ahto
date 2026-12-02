@@ -4316,6 +4316,66 @@ nothing else on its debug port. Record probe `01M8VH23HRS4YEXP5B7VJR57PN`, recor
 | Excerpt fit on a fresh load, old and new code | the hit line in view on all loads (`scrollTop` 570, 570, 570, 476 with the old fit) |
 | Build output | no repository name, `pages.dev` host or email in `dist` |
 
+### Chunk 93: the crash page on the canvas, and the review fixes for Chunk 92 (2026-12-02)
+
+**Asked:** the Crash page should match the debugger canvas like the recording page does: the panic beside
+the line that panicked, and the lines that are new since the last good build marked in the code. The review
+of Chunk 92 (#318) held it on six points, all fixed here.
+
+**Found:**
+- The Crash page showed the panicking line with no words beside it, and "Changed since" only in its own card.
+  It read the diff a second time for the narrow layout.
+- The review of #318:
+  - The Excerpt box and the step strip scrolled back to the hit whenever their size changed, even after the
+    person had scrolled away.
+  - `placeValues` could put a value on a line in the function before the hit's, or on a line in a loop body
+    that runs after the hit.
+  - A link that names a repository by its id lost its query (a lens's tab, filters, the open record) when it
+    was sent on to the name.
+  - `useRepos` lived in `lake.tsx`, and pages that did not need the lake view imported it from there.
+  - The claim "file base names only" for `ahto.probe.frames` had no test that would fail on a full path.
+  - The recording comment in `debug.ts` did not say that every step names its goroutine.
+
+**Decided:**
+- On the Crash page, the panic's first line (without Go's "panic:" and "runtime error:") sits beside the line
+  that panicked (`panicNote`). Lines added since the last good build read "new in <commit>" when one commit
+  added them, else "new since <build>" (`useNewLines`). One read per repository, builds and file is shared by
+  every card that asks (`loadSince`, at most 32 kept; a failed read is dropped so the next one asks again).
+- One hook, `useKeepInView` in `parts.tsx`, keeps the hit line or the open step in view. Once the person
+  scrolls the box (wheel, touch, a press or a key in it), it stays where they put it until the step or the
+  line changes.
+- `placeValues` looks only inside the hit's function (`funcStart`: the nearest `func` above the hit, or the
+  first line after a `}` at column 0) and only in blocks still open at the hit. A parameter, receiver or named
+  result (`funcParams`) sits on the `func` line. A value set later in a loop that holds the hit stays on the
+  hit line, because it may come from the pass before.
+- `renamedHref` in `code-route.ts` builds the renamed link and keeps the query and the line range.
+- `useRepos` lives in `code.tsx`, beside the code routes, and search, workbench, lake, app, functions and the
+  Debugger import it from there.
+
+**Built:**
+- `ui/app/src/debug.ts`: `funcStart`, `funcParams`, `panicNote`, and the new `placeValues` rule.
+- `ui/app/src/parts.tsx`: `useKeepInView`. `ui/app/src/code-route.ts`: `renamedHref`.
+- `ui/app/src/views/debugger.tsx`: the Crash page's Excerpt with `notes` and the panic beside its line;
+  `useSince`, `useNewLines` and the shared `loadSince`; the step strip and the Excerpt use `useKeepInView`.
+- `code.tsx` (`useRepos`, and the id-to-name redirect through `renamedHref`); `app.tsx`, `functions.tsx`,
+  `lake.tsx`, `search.tsx` and `workbench.tsx` import `useRepos` from `code.tsx`.
+- Tests: `ui/app/test/debug.test.ts` (`funcStart`, `funcParams`, `panicNote`, values kept inside the function
+  and out of a loop's later lines); `ui/app/test/code-route.test.ts` (`renamedHref` keeps the query and the
+  lines). `sdk/go/probe/record_test.go`: every step of a recording names the same goroutine, and no frame's
+  place holds a `/` or `\`.
+
+**Proven** (2026-12-02). Same setup as Chunk 92: the scratch gateway on 8295 with OTLP on 8296, a production
+build in `vite preview` on 8298, headless Chrome with nothing else on its debug port.
+
+| Check | Result |
+|---|---|
+| `go test ./sdk/go/probe/...`, `-race`, `golangci-lint run ./sdk/go/probe/...` | pass; 0 issues |
+| The two new Go checks fail when they should | full paths in `frameList`: the directory check fails; the goroutine sent on the first step only: "step 2 goroutine "" want "20"". `record.go` restored and compared byte for byte after each |
+| `tsc --noEmit`, `npm test` | clean; 481 tests, 480 pass, 0 fail, 1 skipped |
+| Crash `#/debugger/crash/8bdc506f18fff760`, recording step 9, snapshot probe (light, dark, phone) | nine shots: the panic beside its line, values beside their lines; no local paths, no sideways scroll, no console errors |
+| Scroll hold on the recording | after Step over the box sat at 388; a wheel moved it to 88; a resize (600 to 456 px high) kept it at 88 with the hit out of view. Without the wheel it stayed at 388 with the hit in view. Step over after a wheel brought the hit back (424) |
+| Build output | no repository name, `0x19`, `pages.dev` host or token in `dist`; the only email is the docs' `git@github.com` example |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4974,3 +5034,4 @@ move into Settings.
 - 2026-12-01: chunk 86 proven end to end against the real write gate (main 3c9741e): the dev server's own page writes, another origin and a direct call without the token get 403.
 - 2026-12-01: chunk 87: a run's model, tokens, turns and cost on the Debugger's run page and runs table, from #236's run fields; the agents pane's Test no longer joins token counts as text (see chunk 87).
 - 2026-12-01: chunk 87 shipped: #244 merged as 94412fe; the demo runs main e61ca57 since 15:10:54 UTC; the live bundle is clean and the public Debugger page renders without errors. Chunks 86 and 87 were renumbered from 82 and 83, which the status log had already used.
+- 2026-12-02: chunk 93: the Crash page marks the panic and the new lines in the code, and the six review points on #318 are fixed (see chunk 93).

@@ -128,7 +128,7 @@ import {
   subscribeSource,
 } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
-import { useSourceLoad } from "./code.tsx";
+import { useRepos, useSourceLoad } from "./code.tsx";
 import {
   Kv,
   LakeDot,
@@ -143,8 +143,6 @@ import {
   type RailItem,
 } from "./workbench.tsx";
 
-/** The lake's repositories alone (one shared ListRepositories), for what needs no more than the list. */
-export const useRepos = () => useSourceLoad(listRepositories, "repos");
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const monthText = (ms: number) =>

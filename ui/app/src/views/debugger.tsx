@@ -32,6 +32,7 @@ import {
   listLogs,
   listTargets,
   outOfRange,
+  panicNote,
   placeText,
   attrRows,
   RANGES,
@@ -54,6 +55,7 @@ import {
   hitFrames,
   hitGoroutine,
   placeValues,
+  funcStart,
   listProbes,
   minutesLeft,
   personText,
@@ -141,9 +143,10 @@ import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines, listHistory, type CommitSummary } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery } from "../parts.tsx";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
-import { BTN, BTN_PRI, CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, FIELD_LG, plural } from "./lake.tsx";
+import { useRepos } from "./code.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -1920,22 +1923,7 @@ function StepStrip({ rec, i, go }: { rec: Recording; i: number; go: (j: number) 
     [rec],
   );
   const box = useRef<HTMLDivElement>(null);
-  // Keep the open step in view: when it changes, and when the strip's width settles or changes.
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const fit = () => {
-      const b = el.querySelector<HTMLElement>('[aria-current="step"]');
-      if (!b || !el.clientWidth) return;
-      const l = b.offsetLeft;
-      if (l < el.scrollLeft || l + b.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = l - (el.clientWidth - b.offsetWidth) / 2;
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [rec, i]);
+  useKeepInView(box, '[aria-current="step"]', "x", `${rec.id}:${rec.steps.length}:${i}`);
   return (
     <div ref={box} className="relative overflow-x-auto px-2 py-2">
       <ol className="flex min-w-max gap-0.5" aria-label="Steps">
@@ -4064,6 +4052,7 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
   const g = c.crashing;
   const firstSeen = clockText(s?.first_seen).slice(0, 8);
   const seen = !s ? "" : s.count > 1 ? `first seen ${firstSeen}, ${num(s.count)} times since` : `seen once, at ${firstSeen}`;
+  const fresh = useNewLines(s?.service ?? "", s?.version ?? "", top?.code);
   return (
     <>
       <header className="border-destructive/25 bg-destructive/[0.06] rounded-lg border px-4 py-3">
@@ -4097,7 +4086,15 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
           <BrokeFacts c={c} now={now} />
         </div>
       </section>
-      {top?.code && codeHref(top.code) ? <Excerpt code={top.code} /> : <NotInLake version={s?.version ?? ""} />}
+      {top?.code && codeHref(top.code) ? (
+        <Excerpt
+          code={top.code}
+          notes={fresh}
+          after={s?.panic ? <span className="text-destructive/80 ml-6 font-sans text-[11.5px] italic">{panicNote(s.panic)}</span> : undefined}
+        />
+      ) : (
+        <NotInLake version={s?.version ?? ""} />
+      )}
       <section className={cn(CARD, "overflow-hidden empty:hidden xl:hidden")}>
         <ChangedSince service={s?.service ?? ""} version={s?.version ?? ""} code={s?.top?.code} now={now} />
       </section>
@@ -4107,11 +4104,25 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
 }
 
 /** The lines around the one that broke (or that a probe watched), read from the lake at the build's commit and
- *  highlighted. `probe` marks the line in the warning colour, says "the build that ran" and puts `after` on it. */
-/** The code around a line at the build that ran. `full` shows the whole file (up to 1,000 lines either side),
- *  scrolled to the line, with a dot beside the first line of the function it is in; `vars` are a hit's values,
- *  written beside the lines that set them (placeValues). */
-function Excerpt({ code, probe, after, full, vars }: { code: CodeRef; probe?: boolean; after?: ReactNode; full?: boolean; vars?: [string, string][] }) {
+ *  highlighted. `probe` marks the line in the warning colour and says "the build that ran"; `after` is written
+ *  beside the line. `full` shows the whole file (up to 1,000 lines either side), scrolled to the line, with a dot
+ *  beside the first line of the function it is in. `vars` are a hit's values, written beside the lines that set
+ *  them (placeValues); `notes` are words for other lines, such as "new in <commit>". */
+function Excerpt({
+  code,
+  probe,
+  after,
+  full,
+  vars,
+  notes,
+}: {
+  code: CodeRef;
+  probe?: boolean;
+  after?: ReactNode;
+  full?: boolean;
+  vars?: [string, string][];
+  notes?: Map<number, string>;
+}) {
   const repoName = useRepoName();
   const { start, end } = excerptOf(code.line, full ? 1000 : 10);
   const r = useLoad(() => getFileLines(code.repository, code.commit, code.path, start, end), `debug:excerpt:${code.repository}:${code.commit}:${code.path}:${start}`);
@@ -4122,28 +4133,12 @@ function Excerpt({ code, probe, after, full, vars }: { code: CodeRef; probe?: bo
   const raw = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
   const placed = useMemo(() => (vars?.length ? placeValues(raw, start, code.line, vars) : null), [raw, start, code.line, vars]);
   const fn = useMemo(() => {
-    if (!full) return 0;
-    for (let n = code.line; n >= start; n--) if (/^func\b/.test(raw[n - start] ?? "")) return n;
-    return 0;
+    if (!full || !raw.length) return 0;
+    const f = funcStart(raw, start, code.line);
+    return f.isFunc ? f.line : 0;
   }, [full, raw, start, code.line]);
   const box = useRef<HTMLDivElement>(null);
-  // Keep the line in view: when it changes, and when the box or its lines settle or change size.
-  useEffect(() => {
-    const b = box.current;
-    if (!full || !b) return;
-    const fit = () => {
-      const row = b.querySelector<HTMLElement>("[data-hit]");
-      if (!row || !b.clientHeight) return;
-      const t = row.offsetTop;
-      if (t < b.scrollTop || t + row.offsetHeight > b.scrollTop + b.clientHeight) b.scrollTop = Math.max(0, t - b.clientHeight / 3);
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(fit);
-    ro.observe(b);
-    if (b.firstElementChild) ro.observe(b.firstElementChild);
-    return () => ro.disconnect();
-  }, [full, lines.length, code.line]);
+  useKeepInView(box, "[data-hit]", "y", full ? `${code.path}:${code.line}:${lines.length}` : "");
   const parts = code.path.split("/");
   const href = codeHref(code);
   return (
@@ -4178,6 +4173,7 @@ function Excerpt({ code, probe, after, full, vars }: { code: CodeRef; probe?: bo
               const n = start + i;
               const hit = n === code.line;
               const here = placed?.get(n);
+              const note = notes?.get(n);
               return (
                 <div
                   key={n}
@@ -4197,6 +4193,7 @@ function Excerpt({ code, probe, after, full, vars }: { code: CodeRef; probe?: bo
                   <code>
                     {line.length ? <Pieces line={line} /> : " "}
                     {here?.length ? <OnLine vars={here} max={3} width={24} /> : null}
+                    {note && !(hit && after) ? <span className="text-muted-foreground ml-6 font-sans text-[11.5px] italic">{note}</span> : null}
                     {hit && after ? after : null}
                   </code>
                 </div>
@@ -4397,7 +4394,23 @@ type Since = {
   sidesError: boolean;
 };
 
-async function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
+/** One read per (repository, builds, file), shared by every card that asks: the page shows "Changed since" twice
+ *  (inspector and narrow layout) and marks the same lines in the code. The builds are commits, so a result never
+ *  goes stale; a failed read is dropped so the next asks again. */
+const sinceRead = new Map<string, Promise<Since>>();
+function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
+  const key = sinceKey(repo, bad, good, path);
+  let p = sinceRead.get(key);
+  if (!p) {
+    if (sinceRead.size >= 32) sinceRead.delete(sinceRead.keys().next().value as string);
+    p = readSince(repo, bad, good, path);
+    p.catch(() => sinceRead.delete(key));
+    sinceRead.set(key, p);
+  }
+  return p;
+}
+
+async function readSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
   const [all, touched, sides] = await Promise.all([
     listHistory(repo, bad, ".", "", SINCE_MAX),
     path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => null) : null,
@@ -4425,7 +4438,8 @@ const sinceCount = (s: Since) => (s.found ? plural(s.commits.length, "commit") :
 /** The canvas's "Changed since the last good build" on a crash or a probe hit: the build of the same service
  *  and repository that last ran clean, the commits between it and this build, and the change to the file
  *  that broke nearest the line, with the commit, why it was made, and the callers and tests of those lines. */
-function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
+/** The last good build of a service before `version`, what changed since in `code`'s file, and that file's diff. */
+function useSince(service: string, version: string, code: CodeRef | null | undefined) {
   const t = useLoad((s) => listTargets(s), "debug:targets", EVERY);
   const target = t.data?.targets.find((x) => x.service === service);
   const range = target ? lastGoodBuild(target, version) : null;
@@ -4436,6 +4450,26 @@ function ChangedSince({ service, version, code, now }: { service: string; versio
   const line = path ? code?.line || 0 : 0;
   const s = useLoad(() => (range ? loadSince(repo, bad, good, path) : Promise.resolve(null)), sinceKey(repo, bad, good, path));
   const d = useLineDiff(s.data?.sides ?? NO_SIDES);
+  return { t, target, range, repo, bad, good, path, line, s, d };
+}
+
+/** The lines of `code`'s file that are new since the last good build, each with what to write beside it:
+ *  "new in <commit>" when one commit made them, else "new since <build>". Empty until the diff is read, and when
+ *  the code is not the build that the service sent. */
+function useNewLines(service: string, version: string, code: CodeRef | null | undefined): Map<number, string> {
+  const { range, bad, path, s, d } = useSince(service, version, code);
+  return useMemo(() => {
+    const out = new Map<number, string>();
+    if (!range || !path || !d.diff || code?.commit !== bad) return out;
+    const one = s.data?.file?.length === 1 ? s.data.file[0] : null;
+    const label = one ? `new in ${shortRef(one.commit)}` : `new since ${buildName(range.good.build)}`;
+    for (const r of d.diff.rows) if (r.kind === "add" && r.b != null) out.set(r.b, label);
+    return out;
+  }, [range, path, d.diff, code?.commit, bad, s.data]);
+}
+
+function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
+  const { t, target, range, repo, bad, good, path, line, s, d } = useSince(service, version, code);
   const [open, setOpen] = useState<"why" | "callers" | null>(null);
   const title = "Changed since the last good build";
   const note = (text: ReactNode) => (

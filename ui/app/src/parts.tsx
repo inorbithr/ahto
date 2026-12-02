@@ -51,6 +51,42 @@ export function useSize<T extends Element = HTMLDivElement>() {
   return { ref: setEl, el, ...size };
 }
 
+/** Keeps the element `selector` finds inside the scrolling `box` in view along `axis`: when `key` changes, and when the
+ *  box or its content changes size. Across, the element is centred; down, it sits a third of the way down. Once the
+ *  person scrolls the box (wheel, touch, a press or a key in it), it stays where they put it until `key` changes. */
+export function useKeepInView(box: { current: HTMLElement | null }, selector: string, axis: "x" | "y", key: string) {
+  useEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    let held = false;
+    const fit = () => {
+      const el = b.querySelector<HTMLElement>(selector);
+      const size = axis === "y" ? b.clientHeight : b.clientWidth;
+      if (held || !el || !size) return;
+      const at = axis === "y" ? el.offsetTop : el.offsetLeft;
+      const len = axis === "y" ? el.offsetHeight : el.offsetWidth;
+      const pos = axis === "y" ? b.scrollTop : b.scrollLeft;
+      if (at >= pos && at + len <= pos + size) return;
+      const to = Math.max(0, axis === "y" ? at - size / 3 : at - (size - len) / 2);
+      if (axis === "y") b.scrollTop = to;
+      else b.scrollLeft = to;
+    };
+    const hold = () => {
+      held = true;
+    };
+    const ways = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    for (const w of ways) b.addEventListener(w, hold, { passive: true });
+    fit();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    ro?.observe(b);
+    if (ro && b.firstElementChild) ro.observe(b.firstElementChild);
+    return () => {
+      ro?.disconnect();
+      for (const w of ways) b.removeEventListener(w, hold);
+    };
+  }, [box, selector, axis, key]);
+}
+
 /** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */
 export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean, close: () => void) {
   const box = useRef<T>(null);
