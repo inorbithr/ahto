@@ -186,6 +186,10 @@ run = [
   "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
+[tasks."test:caps"]
+description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
+run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
+
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
@@ -314,7 +318,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"
