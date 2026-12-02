@@ -234,7 +234,7 @@ func addRule(p *parts, call function.BuiltinCall) {
 	scope, scopeArgs := inPath("f.path", call)
 	const from = `SELECT 1 FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.name = ? AND `
 	args := append([]any{name, container}, scopeArgs...)
-	args = append(args, name, container)
+	args = append(args, name, container, container)
 	p.sql("rule", `SELECT CASE WHEN EXISTS (`+from+`ltrim(coalesce(s.container, ''), '*') = ? AND `+scope+`) THEN 'container'
   WHEN EXISTS (`+from+`s.container IS NULL AND `+underDir(dirOf("f.path"), "?")+` AND `+scope+`) THEN 'directory'
   ELSE 'none' END AS rule`, append(args, scopeArgs...)...)
@@ -258,7 +258,7 @@ func symbolCond(sym, path string, call function.BuiltinCall) (string, []any) {
 		return sym + `.name = ? AND (? = '' OR ltrim(coalesce(` + sym + `.container, ''), '*') = ?)`, []any{name, container, container}
 	}
 	return sym + `.name = ? AND CASE (SELECT rule FROM rule) WHEN 'container' THEN ltrim(coalesce(` + sym + `.container, ''), '*') = ?
-    WHEN 'directory' THEN ` + sym + `.container IS NULL AND ` + underDir(dirOf(path), "?") + ` ELSE false END`, []any{name, container, container}
+    WHEN 'directory' THEN ` + sym + `.container IS NULL AND ` + underDir(dirOf(path), "?") + ` ELSE false END`, []any{name, container, container, container}
 }
 
 // nameMatch is the condition on symbols s in the tree f of the name, container and path params.

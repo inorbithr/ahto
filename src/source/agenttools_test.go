@@ -246,7 +246,7 @@ func TestAgentTools(t *testing.T) {
 	// Type.Method, as the answers print a method, finds the same as container and name.
 	dotted := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run"}))
 	split := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "container": "T"}))
-	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || !reflect.DeepEqual(dotted, split) {
+	if !has(dotted, map[string]string{"section": "definition", "name": "T.Run"}) || !reflect.DeepEqual(plain(dotted), plain(split)) {
 		t.Errorf("explain_symbol T.Run = %v, want the rows of Run in T: %v", dotted, split)
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "limit": "1"})); has(rows, map[string]string{"section": "caller", "name": "main"}) &&
@@ -263,7 +263,7 @@ func TestAgentTools(t *testing.T) {
 			t.Errorf("explain_symbol %s = %v, want the definition in %s", name, got, want)
 		}
 	}
-	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(got, must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"}))) {
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
@@ -307,7 +307,7 @@ func TestAgentTools(t *testing.T) {
 	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "R"}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "container") {
 		t.Errorf("name T.Run with container R = %v, want InvalidArgument naming the container", err)
 	}
-	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "*T"})); !reflect.DeepEqual(got, split) {
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run", "container": "*T"})); !reflect.DeepEqual(plain(got), plain(split)) {
 		t.Errorf("name T.Run with container *T = %v, want the rows of Run in T", got)
 	}
 	// An empty part is refused, by every tool that takes a name.
@@ -385,7 +385,7 @@ func TestAgentTools(t *testing.T) {
 	}
 
 	// A dotted name is the same for the history: T.Run is Run in T, and a.Open is Open.
-	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(got, want) {
+	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(plain(got), plain(want)) {
 		t.Errorf("symbol_history T.Run = %v, want the rows of Run in T: %v", got, want)
 	}
 	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode" {
@@ -399,7 +399,7 @@ func TestAgentTools(t *testing.T) {
 		has(rows, map[string]string{"name": "Use"}) || has(rows, map[string]string{"name": "Open"}) {
 		t.Errorf("similar_code Open = %v", rows)
 	}
-	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(got, rows) {
+	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(rows)) {
 		t.Errorf("similar_code a.Open = %v, want the rows of Open: %v", got, rows)
 	}
 	// An answer with no match says why: Use calls one name, and Nope is not there.
@@ -474,4 +474,19 @@ func TestChangedRanges(t *testing.T) {
 	if _, err := changedRanges("--- a/x\n+++ b/x\n@@ nonsense @@\n"); err == nil {
 		t.Error("a bad hunk header parsed")
 	}
+}
+
+// plain is rows without the matched column, which says how the name matched and so differs
+// between two spellings of the same symbol.
+func plain(rows []map[string]string) []map[string]string {
+	out := make([]map[string]string, len(rows))
+	for i, r := range rows {
+		out[i] = map[string]string{}
+		for k, v := range r {
+			if k != "matched" {
+				out[i][k] = v
+			}
+		}
+	}
+	return out
 }

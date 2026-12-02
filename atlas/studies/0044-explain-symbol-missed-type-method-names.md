@@ -96,3 +96,9 @@ Decided and built:
   found by its bare name or its type, not by `pkg.Func`; the `name` param says so.
 - `underDir` is the one helper for "equals a directory or ends in it as a segment", used by
   the rule, the callers and the references; `inPath` is the one path-scope condition.
+- CI lesson (2026-12-02): the first push of this follow-up failed `check` with "incorrect argument count": the
+  rule CTE and the directory branch of `symbolCond` bind the container three times through
+  `underDir`, which repeats its `?`. Fixed by passing the container for each placeholder. The
+  local run before the push had not run the whole package with the `duckdb_arrow` tag; every
+  proof run now names the tag. Tests that compare two spellings of one symbol drop the `matched`
+  column first (`plain`), since it differs by design.
