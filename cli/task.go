@@ -37,7 +37,7 @@ func TaskCommand() *ucli.Command {
 		Name:        "task",
 		Usage:       "list, add, change and plan the tasks of this node",
 		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
-		Category:    "Query",
+		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
 		},

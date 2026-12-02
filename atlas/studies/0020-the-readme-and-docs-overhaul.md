@@ -548,3 +548,42 @@ the other sections got shorter. Verified: `scripts/docs-public.sh` passes, every
 
 `docs/commands.md` already lists every command by the same groups. The README table is a
 shortened copy that links to it; if the two drift, `docs/commands.md` is the source.
+
+## Eighth pass: `ahto -h` groups follow the workflow and setup comes first (2026-12-02)
+
+### Why
+
+`ahto -h` printed its command groups as Lake, Query, Serve, Setup, Tools: alphabetical,
+because urfave/cli v3.14.0 sorts categories by name (`command_setup.go`) whatever order
+`Commands` has. `ahto setup`, without which no coding agent sees ahto, sat in "Serve" after
+`serve`, and "Setup" held doctor, version, config and upgrade, not `setup`. The README table
+and `docs/commands.md` copied that order.
+
+### Decided
+
+- Seven groups in the order a person meets them: Start here (setup, crawl, serve), Ask the
+  lake, Look after the lake, Gateway, Agents and peers, Look after ahto, Tools.
+- ahto prints the groups in the order of their first command in `Commands`. urfave's named
+  template `visibleCommandCategoryTemplate` cannot be redefined (it is parsed after the root
+  template), so `wrapHelp` swaps the root template's reference to it for an inline copy that
+  ranges over `groups`, a function that sorts `VisibleCategories()` by that position. No fork
+  and no new dependency.
+- Quick start runs `ahto setup` before `ahto crawl`, and the README table and
+  `docs/commands.md` use the same seven groups with `setup` first. Anchors that named the old
+  groups (`#query`, `#lake`, `#serve`) now name the new ones.
+
+### Measured (2026-12-02, Apple M-series laptop)
+
+| `ahto -h` | Before | After |
+|---|---|---|
+| Groups, in print order | Lake, Query, Serve, Setup, Tools | Start here, Ask the lake, Look after the lake, Gateway, Agents and peers, Look after ahto, Tools |
+| Where `setup` is | 3rd group, after `serve` | first command of the first group |
+| Lines over 100 columns | 1 (`write-token` usage, 104) | 0 |
+| Wall time, 5 runs | 0.07, 0.03, 0.03, 0.03, 0.03 s | 0.03 s each |
+
+### Found and fixed
+
+`TestHelp` checked the width of every subcommand's help but not the root help, so the
+104-column `write-token` line passed. The test now checks the root help the same way and
+asserts the seven groups in order with `setup` first; it failed on the old usage line and
+passes now. `go test ./cli/` passes, `scripts/docs-public.sh` passes.

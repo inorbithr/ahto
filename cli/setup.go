@@ -42,14 +42,13 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "register ahto's MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code, and install its skill",
-		Category: "Serve",
+		Usage:    "connect your coding agents (Claude Code, Codex, Gemini CLI, Cursor, VS Code) to ahto",
+		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
 			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.cursor/skills (Cursor)\n" +
 			"or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already named ahto is left\n" +
-			"as it is. Run it again after an upgrade\n" +
-			"to bring the skill up to date.",
+			"as it is. Run it again after an upgrade to bring the skill up to date.",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},

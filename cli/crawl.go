@@ -27,7 +27,7 @@ func CrawlCommand() *ucli.Command {
 		Name:        "crawl",
 		Usage:       "fetch repositories into the lake and index them",
 		Description: "Each crawl adds the new commits, then derives the read models and parses the new source files.",
-		Category:    "Lake",
+		Category:    "Start here",
 		ArgsUsage:   "<url|path>...",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "branch", Usage: "a branch, refs/heads/NAME; a glob where * does not cross /; repeat for more"},
