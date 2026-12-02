@@ -570,7 +570,7 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 // If that sync wins the race with ReloadLog, ReloadLog sees no new entry; the revoke must
 // still cut the peer at once, not at the next 30s tick (issue 408).
 func TestMembersRevokeTakenInBySave(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	admit(t, l, key, a, "bootstrap-1")
