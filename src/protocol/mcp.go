@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -31,7 +32,7 @@ func (g *Gateway) buildMCP(t *table) {
 			continue
 		}
 		tool := g.tool(rpc)
-		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), call: g.call(rpc)})
+		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), call: g.call(rpc, false), fullCall: g.call(rpc, true)})
 		t.tools = append(t.tools, tool)
 	}
 	g.setEntries(entries)
@@ -92,6 +93,9 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 			OpenWorldHint:   ow,
 		},
 	}
+	if hasOutputSchema(rpc) {
+		tool.OutputSchema = transcode.OutputSchema(rpc.Method.Output())
+	}
 	if tool.Description == "" {
 		tool.Description = strings.TrimPrefix(rpc.FullMethod(), "/")
 	}
@@ -151,7 +155,11 @@ func (nopWriteCloser) Close() error { return nil }
 // call returns the handler of a tool. A failed call is a tool result with IsError, so
 // the model reads the reason; it is never a protocol error. A server stream answers as
 // a Collected.
-func (g *Gateway) call(rpc *transcode.Rpc) mcp.ToolHandler {
+//
+// With structured set (the full view, which lists the tool's outputSchema) a JSON object
+// answer is also sent as structuredContent, as the MCP specification asks of a tool that
+// has an outputSchema. The brief view lists no outputSchema, so it sends the text only.
+func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		paged := linePaged(rpc)
 		args, maxBytes, skip, err := sizeOptions(req.Params.Arguments, paged)
@@ -170,16 +178,41 @@ func (g *Gateway) call(rpc *transcode.Rpc) mcp.ToolHandler {
 			return toolError(err), nil
 		}
 		raw = prune(raw)
-		if paged {
-			return toolResult(raw), nil
+		if !paged {
+			raw = fit(raw, maxBytes, skip)
 		}
-		return toolResult(fit(raw, maxBytes, skip)), nil
+		if structured && hasOutputSchema(rpc) {
+			return structuredResult(raw), nil
+		}
+		return toolResult(raw), nil
 	}
 }
 
-// toolResult is the answer as one text part. It is not also sent as structuredContent:
-// that would put the same JSON in the answer twice, and a tool with no outputSchema
-// needs only the text.
+// structuredResult is toolResult, with the answer also as structuredContent when it is
+// a JSON object, which is what an outputSchema describes.
+func structuredResult(raw []byte) *mcp.CallToolResult {
+	res := toolResult(raw)
+	if len(raw) > 0 && raw[0] == '{' && json.Valid(raw) {
+		res.StructuredContent = json.RawMessage(raw)
+	}
+	return res
+}
+
+// hasOutputSchema says the tool lists an outputSchema: the task and function tools
+// (issue 299) whose answer is one message. A stream is answered as a Collected and a
+// line-paged tool as text, so neither fits its own message.
+func hasOutputSchema(rpc *transcode.Rpc) bool {
+	if rpc.Streaming() || linePaged(rpc) {
+		return false
+	}
+	g := toolGroup(rpc.Tool)
+	return g == "task" || g == "function"
+}
+
+// toolResult is the answer as one text part. The brief view does not also send it as
+// structuredContent: that would put the same JSON in the answer twice, and a tool with
+// no outputSchema needs only the text. The full view of a tool with an outputSchema does
+// (see call).
 func toolResult(raw []byte) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
 }

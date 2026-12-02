@@ -13,6 +13,7 @@ package ahto.function.v1;
 
 import "ahto/function/v1/function.proto";
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/function/v1;functionv1";
@@ -219,7 +220,7 @@ message Facet {
 // GetRequest is the input of Get.
 message GetRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetResponse is the output of Get.
@@ -276,7 +277,7 @@ message AddResponse {
 // RemoveRequest is the input of Remove.
 message RemoveRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // RemoveResponse is the output of Remove.
@@ -285,7 +286,7 @@ message RemoveResponse {}
 // CallRequest is the input of Call.
 message CallRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
   // The repository read_blob reads from: its id, or its name or identity key.
   string repository = 2;
   // The commit the call is about, if any.
@@ -388,7 +389,7 @@ message FunctionRun {
 // ListRunsRequest is the input of ListRuns.
 message ListRunsRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ListRunsResponse is the output of ListRuns.
@@ -400,7 +401,7 @@ message ListRunsResponse {
 // WatchRunsRequest is the input of WatchRuns.
 message WatchRunsRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // WatchRunsResponse is one change of the runs of a function.
@@ -415,9 +416,9 @@ message WatchRunsResponse {
 // GetRunRequest is the input of GetRun.
 message GetRunRequest {
   // The function's name, as List gives it.
-  string name = 1;
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
   // The run's id, as ListRuns gives it.
-  string id = 2;
+  string id = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetRunResponse is the output of GetRun.
