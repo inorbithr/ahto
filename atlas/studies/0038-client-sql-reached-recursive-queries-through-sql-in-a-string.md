@@ -72,8 +72,14 @@ Latency, measured 2026-12-02 on a gateway at its own port: `SELECT 1` takes a me
 1.2 ms in process and 54 ms through a worker (95th percentile 58 ms). A pooled worker would
 cut that and is a follow-up.
 
-Not built: a memory cap by the OS on macOS (it does not enforce `RLIMIT_AS`; DuckDB's
-`memory_limit` applies). Only the internal built-ins and a program that does not call
+Added 2026-12-03: macOS does not enforce `RLIMIT_AS`, so the same 100 ms `getrusage` check
+also compares the peak resident memory (`Maxrss`, bytes on macOS and KiB on Linux) with a
+cap of 1.5 times the share plus 1 GiB, and ends the worker with the memory-cap answer
+(`RESOURCE_EXHAUSTED`). It covers the Go heap and the Arrow buffers, which DuckDB's
+`memory_limit` does not. A peak sampled every 100 ms can be passed by a fast allocation, so
+it is a backstop with a small overshoot, not an exact limit. Test `TestQueryWorkerRSSCap`
+(a worker holding 1 GiB of Go memory under a 600 MiB cap): without the check the query ran
+to its timeout (504), with it the worker was stopped with the memory error, on macOS. Only the internal built-ins and a program that does not call
 `RunQueryWorker` stay in process.
 
 ## Record of the 2026-12-02 change (issue 289)

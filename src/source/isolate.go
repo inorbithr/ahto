@@ -118,9 +118,22 @@ type caps struct {
 	// enforce the limit.
 	CPU time.Duration
 	// Memory is the address space the worker may map, in bytes (RLIMIT_AS; Linux only,
-	// macOS does not enforce it); 0 sets none.
+	// macOS does not enforce it, see RSS); 0 sets none.
 	Memory uint64
+	// RSS is the resident memory the worker may use, in bytes, checked by the worker on
+	// every unix (the only memory cap that applies on macOS); 0 sets none.
+	RSS uint64
 }
+
+// What a worker says when it passes a cap by its own check.
+const (
+	cpuCapMessage    = "the query used more CPU time than its cap allows; its process was stopped"
+	memoryCapMessage = "the query needs more memory than its cap allows (lake.limits.query_memory)"
+)
+
+// rssHeadroom is the resident memory a worker may use beyond the memory DuckDB may take:
+// the Go runtime, the gob frames and the Arrow buffers.
+const rssHeadroom = 1 << 30
 
 // workerFrame is one message from the worker: a StreamQueryResponse (Msg), a piece of an
 // Arrow IPC stream (Arrow), the end of an Arrow stream (Done), or the status the query
@@ -156,6 +169,7 @@ var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, c
 	}
 	n /= int64(workerSlots(l))
 	c.Memory = uint64(n)*3/2 + memoryHeadroom
+	c.RSS = uint64(n)*3/2 + rssHeadroom
 	return fmt.Sprintf("%dKiB", max(n/1024, 1)), c
 }
 
@@ -181,6 +195,15 @@ func (s *Server) isolates(ctx context.Context, engine *query.Engine, sql string)
 	return err == nil, reads, err
 }
 
+// viewNames is, for each run view, the pattern that finds its name in a SQL text.
+var viewNames = func() map[string]*regexp.Regexp {
+	m := map[string]*regexp.Regexp{}
+	for _, v := range runs.Views {
+		m[v.Name] = regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(v.Name) + `\b`)
+	}
+	return m
+}()
+
 // runViewRows is the rows of the run views sql names, for a worker, once the caller of ctx
 // is admitted to the run table. A view's rows are read by the gateway, which owns the
 // table; the worker only sees them.
@@ -191,7 +214,7 @@ func (s *Server) runViewRows(ctx context.Context, sql string) (map[string][][]an
 	}
 	var named []string
 	for _, v := range runs.Views {
-		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(v.Name) + `\b`).MatchString(sql) {
+		if viewNames[v.Name].MatchString(sql) {
 			named = append(named, v.Name)
 		}
 	}
@@ -552,8 +575,8 @@ func runWorker(in io.Reader, out io.Writer) error {
 	defer cancel()
 	fo := &frameOut{w: bufio.NewWriter(out)}
 	fo.enc = gob.NewEncoder(fo.w)
-	watchWorker(req.Caps.CPU, req.Parent, func() {
-		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, "the query used more CPU time than its cap allows; its process was stopped"))
+	watchWorker(req.Caps, req.Parent, func(reason string) {
+		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
 		os.Exit(1)
 	})
 	var engine *query.Engine
@@ -604,7 +627,7 @@ func runWorker(in io.Reader, out io.Writer) error {
 	case errors.As(err, &sent):
 		return sent.err
 	case outOfMemory(err):
-		return fo.fail(grpcstatus.Error(codes.ResourceExhausted, "the query needs more memory than its cap allows (lake.limits.query_memory)"))
+		return fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
 	}
 	return fo.fail(queryStatus(ctx, req.Public, err))
 }

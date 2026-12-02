@@ -1621,11 +1621,13 @@ by `query_running`). It runs under three caps:
   Go runtime and DuckDB reserve as address space; a 3 GiB cap still ran a small query on
   Linux in test). The DuckDB `memory_limit` of a worker is `query_memory` divided by the
   worker slots, so all workers together stay within `query_memory`. macOS does not enforce
-  `RLIMIT_AS`, so there the memory bound is DuckDB's `memory_limit` only (this is the macOS
-  limit; Linux holds the OS cap);
-- CPU backstop on every unix: the worker reads `getrusage` every 100 ms and ends with the
-  CPU-cap answer when it passes the limit, so the cap holds where `RLIMIT_CPU` does not
-  (a race-built worker on macOS);
+  `RLIMIT_AS`, so there the worker's own check ends it when its peak resident memory passes
+  1.5 times the share plus 1 GiB (see the backstop below);
+- backstop on every unix: the worker reads `getrusage` every 100 ms and ends with the
+  CPU-cap answer when it passes the CPU limit, so the cap holds where `RLIMIT_CPU` does not
+  (a race-built worker on macOS), and with the memory-cap answer when its peak resident
+  memory (`Maxrss`; bytes on macOS, KiB on Linux) passes the memory limit, which is the
+  memory cap on macOS (2026-12-03);
 - parent death: the worker gets `Pdeathsig` SIGKILL on Linux and polls `getppid` on every
   unix, so it ends if the gateway is killed.
 

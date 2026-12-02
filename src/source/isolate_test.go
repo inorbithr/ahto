@@ -140,6 +140,28 @@ func TestQueryWorkerMemoryCap(t *testing.T) {
 	}
 }
 
+// A worker whose resident memory passes its cap is stopped alone, with a resource error that
+// names memory, also where RLIMIT_AS does not apply (macOS) and for memory the engine does not
+// hold (the Go heap, the Arrow buffers). The test worker holds 1 GiB of Go memory.
+func TestQueryWorkerRSSCap(t *testing.T) {
+	f := isolateFixture(t)
+	old := workerCaps
+	defer func() { workerCaps = old }()
+	workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
+		return "", caps{CPU: time.Minute, RSS: 600 << 20}
+	}
+	t.Setenv("LC_AHTO_TEST_HOG", "1024")
+	resp, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: runaway, Timeout: durationpb.New(15 * time.Second)})
+	if resp.StatusCode == http.StatusOK || !strings.Contains(string(body), "needs more memory than its cap allows") {
+		t.Errorf("RunQuery over its RSS cap: %d %s, want the memory cap error", resp.StatusCode, body)
+	}
+	workerCaps = old
+	t.Setenv("LC_AHTO_TEST_HOG", "")
+	if _, out, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 1 AS one"}); len(out.GetRows()) != 1 {
+		t.Errorf("RunQuery after the worker was stopped: %s", body)
+	}
+}
+
 // runaway is a query that uses CPU time until it is stopped.
 const runaway = "SELECT sum(a.range * b.range) FROM range(100000000) a, range(1000000) b"
 

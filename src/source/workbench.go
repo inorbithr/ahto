@@ -366,7 +366,6 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return nil, s.queryError(ctx, err)
 	} else if ok {
-		defer release()
 		return s.runIsolated(ctx, engine, req.GetSql(), rows, reads)
 	}
 	res, truncated, err := engine.Select(ctx, req.GetSql(), rows)
@@ -406,7 +405,6 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
 		return s.queryError(ctx, err)
 	} else if ok {
-		defer release()
 		return s.streamIsolated(ctx, engine, req.GetSql(), rows, chunk, reads, stream.Send)
 	}
 	if err := streamSelect(ctx, engine, req.GetSql(), rows, chunk, stream.Send, s.ctx.Err); err != nil {
