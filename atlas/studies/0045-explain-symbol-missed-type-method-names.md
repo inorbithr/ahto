@@ -102,3 +102,9 @@ Decided and built:
   local run before the push had not run the whole package with the `duckdb_arrow` tag; every
   proof run now names the tag. Tests that compare two spellings of one symbol drop the `matched`
   column first (`plain`), since it differs by design.
+- Third review: symbol_history with an unknown prefix answered nothing, unlike the other two tools.
+  It now answers one row: change `not_found`, the same hint in `subject`, `matched` none. The
+  test that locked in the empty answer asserts the row (it failed before the change with
+  "symbol_history nosuchpkg.Open = [], want one not_found row with the hint"). A path scope
+  that holds no `a.Open` answers the same row. Race run: `go test -race -count=1 -tags
+  duckdb_arrow ./src/source/ ./src/function/ ./src/protocol/...` passed.

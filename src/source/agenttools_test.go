@@ -274,8 +274,8 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["match"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["name"], "call again with name") {
 		t.Errorf("similar_code nosuchpkg.Open = %v, want one not_found row with the hint", got)
 	}
-	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 0 {
-		t.Errorf("symbol_history nosuchpkg.Open = %v, want no rows", got)
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["change"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["subject"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
+		t.Errorf("symbol_history nosuchpkg.Open = %v, want one not_found row with the hint", got)
 	}
 	// The matched column says the rule, the same in the three tools.
 	for _, c := range []struct{ tool, name, container, want string }{
@@ -297,8 +297,8 @@ func TestAgentTools(t *testing.T) {
 		t.Errorf("explain_symbol a.Open under pkg/a = %v, want the directory match", got)
 	}
 	// The history is decided by the tree at the commit: a.Open reads every old version of Open.
-	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 0 {
-		t.Errorf("symbol_history a.Open under pkg/use = %v, want no rows", got)
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 1 || got[0]["change"] != "not_found" || got[0]["matched"] != "none" {
+		t.Errorf("symbol_history a.Open under pkg/use = %v, want one not_found row (no a.Open in the scope)", got)
 	}
 	if got = must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Nope"})); !has(got, map[string]string{"section": "not_found"}) {
 		t.Errorf("explain_symbol T.Nope = %v, want not_found (T is a container, Nope is in none)", got)

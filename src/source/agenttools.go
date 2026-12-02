@@ -53,7 +53,7 @@ func (s *Server) agentTools() []function.Builtin {
 			Columns: []function.Col{{Name: "commit_oid", Type: function.Text}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
 				{Name: "author", Type: function.Text}, {Name: "subject", Type: function.Text}, {Name: "path", Type: function.Text},
 				{Name: "kind", Type: function.Text}, {Name: "container", Type: function.Text},
-				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched"},
+				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched; not_found when a pkg prefix matches nothing (the hint is in subject)"},
 				{Name: "signature", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "lines", Type: function.Int}, matchedCol},
 		}, agentQuery(symbolHistory)),
 		s.lake(function.Builtin{
@@ -372,10 +372,16 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	addRule(p, call)
 	addHistory(p, call, false)
-	return `SELECT commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
+	// A name whose pkg prefix is neither a type nor a directory answers one not_found row
+	// (change not_found, the hint in subject), as explain_symbol and similar_code do.
+	return `SELECT commit_oid, time, author, subject, path, kind, container, change, signature, line, lines, matched FROM (
+SELECT pos, commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
   path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, (SELECT rule FROM rule) AS matched
 FROM x WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
-ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"]}, nil
+UNION ALL
+SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
+FROM rule WHERE rule = 'none'
+) ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
 }
 
 // explainSymbol is explain_symbol.
