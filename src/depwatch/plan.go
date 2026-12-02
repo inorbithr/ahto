@@ -99,15 +99,18 @@ func planWant(p Policy, w Want, rows []lake.PackageVersionRow, now time.Time) []
 	cur := w.Current
 	pre := semver.Prerelease(canon(cur)) != "" && (w.Ecosystem != deps.Go || !module.IsPseudoVersion(cur))
 	dots := strings.Count(cur, ".")
-	// Go refuses +incompatible for a module that has a go.mod, so a module not already on one
-	// never moves to one.
-	noIncompat := w.Ecosystem == deps.Go && !strings.HasSuffix(cur, "+incompatible")
+	// A Go module not already on a +incompatible version is never moved to one. Go refuses
+	// +incompatible for a module that has a go.mod, and the proxy cannot say reliably whether a
+	// module has one (it serves a made-up go.mod when none exists). A module with no go.mod could
+	// legally move from v1 to v2.0.0+incompatible, but that crosses into a major line without a
+	// /vN path, so it stays a choice a person makes by hand, never a planned update.
+	noIncompat := w.Ecosystem == deps.Go && semver.Build(cur) != "+incompatible"
 	var minor, major []candidate
 	for _, r := range rows { // oldest first
 		v := r.Version
 		if r.Yanked || !deps.IsVersion(v) || deps.Compare(w.Ecosystem, v, cur) <= 0 ||
 			(!pre && semver.Prerelease(canon(v)) != "") ||
-			(noIncompat && strings.HasSuffix(v, "+incompatible")) {
+			(noIncompat && semver.Build(v) == "+incompatible") {
 			continue
 		}
 		to := v

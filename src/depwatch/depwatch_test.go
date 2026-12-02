@@ -170,7 +170,8 @@ func TestPlan(t *testing.T) {
 
 // TestPlanIncompatible: a module whose current version is not +incompatible never moves to a
 // +incompatible one, which Go refuses for a module with a go.mod; a normal newer version
-// (same major or a /vN path) is still planned. A module already on +incompatible keeps moving.
+// (same major or a /vN path) is still planned. A v1 module (which may have no go.mod) is not
+// moved to v2.0.0+incompatible either. A module already on +incompatible keeps moving.
 func TestPlanIncompatible(t *testing.T) {
 	ix := NewIndex([]lake.PackageVersionRow{
 		row(deps.Go, "example.com/m", "v0.30.0", days(100)),
@@ -178,10 +179,13 @@ func TestPlanIncompatible(t *testing.T) {
 		row(deps.Go, "example.com/m", "v6.0.23+incompatible", days(60)),
 		row(deps.Go, "example.com/old", "v2.0.0+incompatible", days(100)),
 		row(deps.Go, "example.com/old", "v3.0.0+incompatible", days(60)),
+		row(deps.Go, "example.com/v1", "v1.4.0", days(100)),
+		row(deps.Go, "example.com/v1", "v2.0.0+incompatible", days(60)),
 	})
 	tg := Target{Repo: "o/r", Wants: []Want{
 		{Ecosystem: deps.Go, Name: "example.com/m", Current: "v0.30.0"},
 		{Ecosystem: deps.Go, Name: "example.com/old", Current: "v2.0.0+incompatible"},
+		{Ecosystem: deps.Go, Name: "example.com/v1", Current: "v1.4.0"},
 	}}
 	var got []string
 	for _, u := range Plan(tg, ix, now).Updates {
