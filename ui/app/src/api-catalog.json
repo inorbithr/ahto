@@ -642,7 +642,7 @@
     "name": "GetSchema",
     "method": "GET",
     "path": "/v1/source/schema",
-    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
+    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and\nblobs are shared by every repository; repo_commits, refs and snapshots say which\nrepository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
   },
   {
     "tag": "source",
@@ -740,7 +740,7 @@
     "name": "RunQuery",
     "method": "POST",
     "path": "/v1/source/query",
-    "description": "Runs one read-only SELECT (or WITH) statement over the views of the lake, one per\ntable, as `ahto query sql` does, and returns its first rows as JSON values. Any other\nstatement, or more than one, is refused. The rows are also at /arrow/v1/\u003crepo\u003e/query\nas Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is\nINVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message\nis DuckDB's and the error carries a QueryError detail with where it points."
+    "description": "Runs one read-only SELECT (or WITH) statement over the views of the lake, one per\ntable, as `ahto query sql` does, and returns its first rows as JSON values; the\nstatement may not recurse (WITH RECURSIVE), name a schema or catalog (commits, not\nlake.commits), use SUMMARIZE or DESCRIBE, or run past its timeout (10 s unless set, at\nmost 60 s). Any other statement, or more than one, is refused. The rows are also at /arrow/v1/\u003crepo\u003e/query\nas Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is\nINVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message\nis DuckDB's and the error carries a QueryError detail with where it points."
   },
   {
     "tag": "source",

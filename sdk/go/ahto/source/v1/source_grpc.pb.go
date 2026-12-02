@@ -151,16 +151,19 @@ type SourceServiceClient interface {
 	// immutable cache headers.
 	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
-	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
-	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+	// table, as `ahto query sql` does, and returns its first rows as JSON values; the
+	// statement may not recurse (WITH RECURSIVE), name a schema or catalog (commits, not
+	// lake.commits), use SUMMARIZE or DESCRIBE, or run past its timeout (10 s unless set, at
+	// most 60 s). Any other statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
 	// as Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is
 	// INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
 	// is DuckDB's and the error carries a QueryError detail with where it points.
 	RunQuery(ctx context.Context, in *RunQueryRequest, opts ...grpc.CallOption) (*RunQueryResponse, error)
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds; set table to read one, since all of them run to tens of kilobytes. It
-	// prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them. The tables the lake's functions
+	// prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and
+	// blobs are shared by every repository; repo_commits, refs and snapshots say which
+	// repository has them. The tables the lake's functions
 	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
@@ -738,16 +741,19 @@ type SourceServiceServer interface {
 	// immutable cache headers.
 	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
-	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
-	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+	// table, as `ahto query sql` does, and returns its first rows as JSON values; the
+	// statement may not recurse (WITH RECURSIVE), name a schema or catalog (commits, not
+	// lake.commits), use SUMMARIZE or DESCRIBE, or run past its timeout (10 s unless set, at
+	// most 60 s). Any other statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
 	// as Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is
 	// INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
 	// is DuckDB's and the error carries a QueryError detail with where it points.
 	RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error)
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds; set table to read one, since all of them run to tens of kilobytes. It
-	// prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them. The tables the lake's functions
+	// prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and
+	// blobs are shared by every repository; repo_commits, refs and snapshots say which
+	// repository has them. The tables the lake's functions
 	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as

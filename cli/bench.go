@@ -79,6 +79,8 @@ a rough price first, and asks, unless --yes.`,
 			&ucli.IntFlag{Name: "max-turns", Value: 25, Usage: "tool rounds per run"},
 			&ucli.DurationFlag{Name: "timeout", Value: 10 * time.Minute, Usage: "per run"},
 			&ucli.IntFlag{Name: "parallel", Value: 4, Usage: "runs at once"},
+			&ucli.FloatFlag{Name: "max-usd", Usage: "stop before the runs in --out could cost more dollars than this (0: no cap)"},
+			&ucli.FloatFlag{Name: "run-usd", Usage: "the most dollars one run may spend, and the cap's reserve per run (0: no limit)"},
 			&ucli.StringFlag{Name: "out", Usage: "the runs, one JSON line each (default ahto-bench-<repository>.jsonl)"},
 			&ucli.StringFlag{Name: "json", Usage: "also write the ahto.bench.history/v1 document to this file"},
 			&ucli.StringFlag{Name: "mcp", Usage: "ahto's MCP over streamable HTTP (default one this command starts)"},
@@ -214,6 +216,7 @@ func benchRun(ctx context.Context, cmd *ucli.Command) error {
 	o := bench.RunOptions{
 		Lake: cfg.Lake.Dir, MCPURL: cmd.String("mcp"), Model: cmd.String("model"), Arms: f.arms, Seeds: f.seeds,
 		MaxTurns: cmd.Int("max-turns"), Parallel: cmd.Int("parallel"), Timeout: cmd.Duration("timeout"),
+		MaxUSD: cmd.Float("max-usd"), RunUSD: cmd.Float("run-usd"),
 		Out: cmd.String("out"), Claude: cfg.Agents.Claude, NewAgent: newBenchAgent,
 	}
 	if o.Out == "" {

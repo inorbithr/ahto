@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -393,7 +394,7 @@ func maskJSON(raw []byte) ([]byte, error) {
 			after()
 		case bool:
 			before()
-			out.WriteString(fmt.Sprint(v))
+			out.WriteString(strconv.FormatBool(v))
 			after()
 		case nil:
 			before()
