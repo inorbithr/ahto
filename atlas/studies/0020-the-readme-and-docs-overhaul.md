@@ -495,3 +495,4 @@ and no tests (the symbol has none).
   Licence 11 to 7; Languages and More are unchanged.
 - Checked: `scripts/docs-public.sh`, and that every link target and anchor in the README
   exists.
+- The decision is recorded as ADR 0040.
