@@ -478,3 +478,24 @@ not built.
 - `ListNext` lists a ready parent as well as its children.
 - The migration runs on every DuckDB adapter, not only the task store; the tables are small and
   empty there.
+
+## Answers (2026-12-02)
+
+Found by an MCP retest of main on 2026-12-02 (issues 300 and 302), decided and built in one PR.
+
+- **`ListNext` and the backlog.** The RFC says `ListNext` answers ready tasks, so that stays:
+  a new task is `backlog` until someone sets it ready. `PlanTasks` counts every open task
+  (not `done`, not `dropped`, not removed). The two reads keep their meanings; the gap is
+  closed by saying so. When no task is ready and open tasks are in backlog, `ListNext` answers
+  a `hint` with how many and how to make one ready. The open states are one list, `closed` in
+  `src/task/plan.go`, used by the plan, the chain, the guards and `ListNext`.
+- **Empty fields.** Every MCP answer leaves out fields at their zero value (a bare task over MCP
+  went from 521 B to about 60 B). REST, gRPC-gateway and the other surfaces keep writing them,
+  because dropping them there changes their shape. The one place is `transcode.MarshalOptions`;
+  `mcpJSON` uses the sparse form, rows answers of `function_*` keep their own form. A number at
+  zero (a `seq` of 0) is absent over MCP, read as 0.
+- **A plan miss** names its task by `id` and `title` and gives `due_on` beside it. `hours` and the
+  rest are read with `GetTask`; `ahto task plan` shows `-` for the hours of a miss.
+- **Error details** use the proto field names (`task_ids`, `parent_id`) on every surface, like the
+  body; `FromError` is the one place details are encoded. This changes the REST details, which
+  were camelCase.

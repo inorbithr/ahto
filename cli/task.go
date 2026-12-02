@@ -492,7 +492,7 @@ func taskPlan() *ucli.Command {
 					if e := m.GetEndsOn(); e != "" {
 						note += ", ends " + e
 					}
-					t.Add("-", hours(k.GetHours()), k.GetTitle(), records.Dash(k.GetDueOn()), note, k.GetId())
+					t.Add("-", "-", k.GetTitle(), records.Dash(m.GetDueOn()), note, k.GetId())
 				}
 				if textOutput(cmd) {
 					_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%d tasks planned (%d without an estimate), the last ends on %s; %d miss\n",
@@ -567,7 +567,7 @@ func taskLate() *ucli.Command {
 				t := newTable(len(all.GetTasks()), "REASON", "ENDS", "DUE", "TITLE", "ID")
 				for _, m := range all.GetTasks() {
 					k := m.GetTask()
-					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(k.GetDueOn()), k.GetTitle(), k.GetId())
+					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(m.GetDueOn()), k.GetTitle(), k.GetId())
 				}
 				return printProto(cmd, all.GetTasks(), all, t)
 			})

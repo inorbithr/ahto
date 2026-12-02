@@ -2674,6 +2674,9 @@ type ListNextResponse struct {
 	Tasks []*Task `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Set when no task is ready but open tasks are in backlog: it says how many and how
+	// to make one ready.
+	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2718,6 +2721,13 @@ func (x *ListNextResponse) GetTasks() []*Task {
 func (x *ListNextResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListNextResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -3045,7 +3055,8 @@ func (x *PlanItem) GetDueOn() string {
 // Miss is a task that is late or cannot fit.
 type Miss struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The task that cannot be planned in time.
+	// The task that cannot be planned in time: only its id and title, read the rest
+	// with GetTask.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// overdue (its due day is before the plan starts), after_due (the plan ends it after
 	// its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
@@ -3054,7 +3065,9 @@ type Miss struct {
 	// The day the plan ends it. Empty when it is not planned.
 	EndsOn string `protobuf:"bytes,3,opt,name=ends_on,json=endsOn,proto3" json:"ends_on,omitempty"`
 	// For dependency_cycle: the tasks it waits on that cannot be ordered either.
-	TaskIds       []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
+	TaskIds []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
+	// The due day of the task. Empty when it has none.
+	DueOn         string `protobuf:"bytes,5,opt,name=due_on,json=dueOn,proto3" json:"due_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3115,6 +3128,13 @@ func (x *Miss) GetTaskIds() []string {
 		return x.TaskIds
 	}
 	return nil
+}
+
+func (x *Miss) GetDueOn() string {
+	if x != nil {
+		return x.DueOn
+	}
+	return ""
 }
 
 // GetChainRequest is the input of GetChain.
@@ -3948,10 +3968,11 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\rrepository_id\x18\x04 \x01(\tR\frepositoryId\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\"d\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\"x\n" +
 	"\x10ListNextResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa6\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\"\xa6\x01\n" +
 	"\x10PlanTasksRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
 	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
@@ -3975,12 +3996,13 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
 	"\x05hours\x18\x03 \x01(\x01R\x05hours\x12\x12\n" +
 	"\x04ends\x18\x04 \x01(\bR\x04ends\x12\x15\n" +
-	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"z\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"\x91\x01\n" +
 	"\x04Miss\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
 	"\aends_on\x18\x03 \x01(\tR\x06endsOn\x12\x19\n" +
-	"\btask_ids\x18\x04 \x03(\tR\ataskIds\"f\n" +
+	"\btask_ids\x18\x04 \x03(\tR\ataskIds\x12\x15\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"f\n" +
 	"\x0fGetChainRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +

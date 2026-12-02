@@ -167,7 +167,7 @@ func TestMCPTaskExportFit(t *testing.T) {
 	const n = 64
 	ex := &taskv1.TaskExport{Format: "ahto.task.v1", PeerId: "peer"}
 	for i := range n {
-		ex.Ops = append(ex.Ops, &taskv1.Op{OpId: fmt.Sprintf("op-%03d-%s", i, strings.Repeat("a", 50)), PeerId: "peer", Seq: int64(i), Hlc: "h", TaskId: "t", Body: strings.Repeat("b", 300)})
+		ex.Ops = append(ex.Ops, &taskv1.Op{OpId: fmt.Sprintf("op-%03d-%s", i, strings.Repeat("a", 50)), PeerId: "peer", Seq: int64(i + 1), Hlc: "h", TaskId: "t", Body: strings.Repeat("b", 300)})
 	}
 	raw, err := mcpJSON(dynamic(t, &taskv1.ExportResponse{Export: ex}))
 	if err != nil {
@@ -200,8 +200,8 @@ func TestMCPTaskExportFit(t *testing.T) {
 			t.Fatalf("skip %d: _truncated %+v", skip, c)
 		}
 		for _, o := range got.Export.Ops {
-			if o.Seq != fmt.Sprint(seen) {
-				t.Fatalf("op %s is not op %d", o.Seq, seen)
+			if o.Seq != fmt.Sprint(seen+1) {
+				t.Fatalf("op %s is not op %d", o.Seq, seen+1)
 			}
 			seen++
 		}
@@ -235,7 +235,7 @@ func TestMCPFitItemOverCap(t *testing.T) {
 	const n = 5
 	ex := &taskv1.TaskExport{Format: "ahto.task.v1", PeerId: "peer"}
 	for i := range n {
-		ex.Ops = append(ex.Ops, &taskv1.Op{OpId: fmt.Sprintf("op-%d", i), Seq: int64(i), Body: strings.Repeat("b", 1500)})
+		ex.Ops = append(ex.Ops, &taskv1.Op{OpId: fmt.Sprintf("op-%d", i), Seq: int64(i + 1), Body: strings.Repeat("b", 1500)})
 	}
 	raw, err := mcpJSON(dynamic(t, &taskv1.ExportResponse{Export: ex}))
 	if err != nil {
@@ -256,7 +256,7 @@ func TestMCPFitItemOverCap(t *testing.T) {
 		if err := json.Unmarshal(part, &got); err != nil {
 			t.Fatalf("skip %d: %v", skip, err)
 		}
-		if c := got.Cut; c == nil || len(got.Export.Ops) != 1 || c.Returned != 1 || c.Skipped != skip || got.Export.Ops[0].Seq != fmt.Sprint(seen) {
+		if c := got.Cut; c == nil || len(got.Export.Ops) != 1 || c.Returned != 1 || c.Skipped != skip || got.Export.Ops[0].Seq != fmt.Sprint(seen+1) {
 			t.Fatalf("skip %d: %d ops, _truncated %+v", skip, len(got.Export.Ops), got.Cut)
 		}
 		seen++

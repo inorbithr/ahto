@@ -25,14 +25,14 @@ var (
 // jsonval and a null as null. Its run keeps the id, and the status only when it is not
 // "ok"; the whole run is on function_get_run. A model reads every byte of an MCP answer:
 // in columns, with int64 values as strings and the whole run, a short answer was two to
-// four times the size of the same rows from source_run_query. Any other answer, and every
-// answer on the other surfaces, is ToJSON.
+// four times the size of the same rows from source_run_query. Any other answer is ToSparseJSON: the fields
+// at their zero value are left out. Every answer on the other surfaces is ToJSON.
 func mcpJSON(out proto.Message) ([]byte, error) {
 	m := out.ProtoReflect()
 	fields := m.Descriptor().Fields()
 	rowsField, runField := fields.ByName("rows"), fields.ByName("run")
 	if !isMessage(rowsField, batchMessage) {
-		return transcode.ToJSON(out)
+		return transcode.ToSparseJSON(out)
 	}
 	if !isMessage(runField, runMessage) {
 		runField = nil
