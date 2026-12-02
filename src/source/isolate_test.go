@@ -272,7 +272,7 @@ func TestStreamQueryCancelKillsWorker(t *testing.T) {
 // childPIDs are the processes the test program started and that still run.
 func childPIDs(t *testing.T) []string {
 	t.Helper()
-	out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+	out, _ := exec.CommandContext(t.Context(), "pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
 	return strings.Fields(string(out))
 }
 
@@ -286,7 +286,7 @@ func TestQueryWorkerEndsWithParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pidFile := filepath.Join(t.TempDir(), "worker.pid")
-	parent := exec.Command(exe)
+	parent := exec.CommandContext(t.Context(), exe)
 	parent.Env = append(os.Environ(), "AHTO_TEST_FAKE_PARENT="+pidFile)
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)
@@ -308,11 +308,25 @@ func TestQueryWorkerEndsWithParent(t *testing.T) {
 	_ = parent.Process.Kill()
 	_ = parent.Wait()
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if syscall.Kill(pid, 0) != nil {
+		if processGone(t, pid) {
 			return
 		}
 	}
 	t.Errorf("the worker %d still runs after its parent was killed", pid)
+}
+
+// processGone reports whether pid no longer runs. A zombie that nobody reaped, as in a
+// container without an init process, counts as gone.
+func processGone(t *testing.T, pid int) bool {
+	t.Helper()
+	if syscall.Kill(pid, 0) != nil {
+		return true
+	}
+	out, err := exec.CommandContext(t.Context(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
 // fakeParent is the test program as the parent of a worker that runs until it is stopped,

@@ -239,7 +239,7 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 	}
 	rr, err := s.selectArrow(ctx, st.engine, sql, rows)
 	if err != nil {
-		protocol.FromError(err).Write(w)
+		protocol.FromError(s.queryError(ctx, err)).Write(w)
 		return
 	}
 	defer rr.Release()

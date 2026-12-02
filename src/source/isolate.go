@@ -28,6 +28,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/lake"
@@ -306,17 +307,16 @@ func (s *Server) arrowIsolated(ctx context.Context, engine *query.Engine, sql st
 }
 
 // selectArrow is engine.SelectArrow, run in a worker where the program has them. The
-// error is a gRPC status, as queryError makes it.
+// error is a gRPC status from a worker, or the engine's own error in process; queryError
+// makes either one a status.
 func (s *Server) selectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
-	if !workerOK() {
-		if s.public.Load() {
+	// Without Arrow nothing runs, so there is nothing to cap: the engine only validates and
+	// answers ErrArrowNotBuilt, as it did before the worker.
+	if !duckdb.ArrowBuilt || !workerOK() {
+		if s.public.Load() && duckdb.ArrowBuilt {
 			return nil, errNoWorker
 		}
-		rr, err := engine.SelectArrow(ctx, sql, rows)
-		if err != nil {
-			return nil, s.queryError(ctx, err)
-		}
-		return rr, nil
+		return engine.SelectArrow(ctx, sql, rows)
 	}
 	return s.arrowIsolated(ctx, engine, sql, rows)
 }
