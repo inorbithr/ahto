@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,27 +15,46 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 )
 
+// logBuf is a log sink the server's goroutines and the test share: the warm-up and a call
+// both log, and a bytes.Buffer is not safe for that (race in CI, run 46959715914).
+type logBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuf) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // slowServer serves the fixture with a logger that writes to the returned buffer and
 // slow_call set to limit.
-func slowServer(t *testing.T, limit time.Duration) (*Server, *bytes.Buffer) {
+func slowServer(t *testing.T, limit time.Duration) (*Server, *logBuf) {
 	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	s.Limits.SlowCall = limit
 	crawlInto(t, s, fixture(t), true)
-	var buf bytes.Buffer
-	srv, err := New(s, "test", zerolog.New(&buf))
+	buf := &logBuf{}
+	srv, err := New(s, "test", zerolog.New(buf))
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.Start()
 	t.Cleanup(func() { _ = srv.Close() })
-	return srv, &buf
+	return srv, buf
 }
 
 // slowLines is the "slow source call" lines of buf, decoded.
-func slowLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+func slowLines(t *testing.T, buf *logBuf) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, l := range strings.Split(buf.String(), "\n") {
@@ -60,7 +80,7 @@ func TestSlowSourceCallLog(t *testing.T) {
 	}
 	lines := slowLines(t, buf)
 	if len(lines) != 2 {
-		t.Fatalf("want 2 slow lines, got %d in\n%s", len(lines), buf)
+		t.Fatalf("want 2 slow lines, got %d in\n%s", len(lines), buf.String())
 	}
 	miss, hit := lines[0], lines[1]
 	for _, k := range []string{"method", "repo", "manifest_seq", "cache_hit", "total_ms", "acquire_ms", "lookup_ms", "entries_ms", "owners_ms", "cochanges_ms", "blob_ms"} {
@@ -84,7 +104,7 @@ func TestSlowSourceCallLog(t *testing.T) {
 		}
 	}
 	if strings.Contains(buf.String(), "README") || strings.Contains(buf.String(), "path") {
-		t.Errorf("the log names the path:\n%s", buf)
+		t.Errorf("the log names the path:\n%s", buf.String())
 	}
 }
 

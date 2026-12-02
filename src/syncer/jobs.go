@@ -430,6 +430,12 @@ func (y *Syncer) run(id string) {
 	}
 	y.update(j, func(j *job) { j.State, j.Stage, j.Started = StateRunning, "waiting", time.Now().UTC() })
 	res, err := y.crawl(j)
+	// The schedule is saved before the job reads as done, so a caller that waits for done sees it.
+	if err == nil && j.interval != nil && res.RepoID != "" {
+		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
+			y.opt.Logger.Warn().Err(err).Str("repository", res.Repository).Msg("sync: the schedule was not saved")
+		}
+	}
 	y.update(j, func(j *job) {
 		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
 		if res.RepoID != "" {
@@ -450,11 +456,6 @@ func (y *Syncer) run(id string) {
 		ev = y.opt.Logger.Warn().Err(err)
 	}
 	ev.Str("job", id).Str("kind", j.Kind).Str("trigger", j.Trigger).Str("repository", j.RepoName).Str("status", res.Status).Msg("sync: job finished")
-	if err == nil && j.interval != nil && res.RepoID != "" {
-		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
-			y.opt.Logger.Warn().Err(err).Str("repository", res.Repository).Msg("sync: the schedule was not saved")
-		}
-	}
 }
 
 func (y *Syncer) crawl(j *job) (crawl.Result, error) {
