@@ -97,6 +97,12 @@ func gatewayQueryFlags() []ucli.Flag {
 // viaGatewayQuery reports whether the statement goes to a gateway (--gateway or
 // --remote); the flags that only a gateway takes are refused for a local read.
 func viaGatewayQuery(cmd *ucli.Command) (bool, error) {
+	if cmd.IsSet("limit") && cmd.Int("limit") < 0 {
+		return false, errors.New("--limit must not be negative")
+	}
+	if cmd.IsSet("timeout") && cmd.Duration("timeout") < 0 {
+		return false, errors.New("--timeout must not be negative")
+	}
 	if cmd.String("gateway") != "" || cmd.Bool("remote") {
 		return true, nil
 	}
@@ -104,6 +110,45 @@ func viaGatewayQuery(cmd *ucli.Command) (bool, error) {
 		return false, errors.New("--limit and --timeout apply to a gateway: add --gateway or --remote")
 	}
 	return false, nil
+}
+
+// gatewayRow turns the JSON values of a gateway row into the Go values a local read
+// scans, by the column types: a whole number of an integer column is an integer, a
+// DOUBLE stays a float. A gateway that sends no types gets the guess a whole number
+// below 1e15 was an integer.
+func gatewayRow(row []any, types []string) []any {
+	for i, v := range row {
+		switch x := v.(type) {
+		case float64:
+			if len(types) == len(row) {
+				if integerType(types[i]) {
+					row[i] = int64(x)
+				}
+			} else if x == math.Trunc(x) && math.Abs(x) < 1e15 {
+				row[i] = int64(x)
+			}
+		case string:
+			// An integer beyond 2^53 arrives as a decimal string.
+			if len(types) == len(row) && integerType(types[i]) {
+				if n, err := strconv.ParseInt(x, 10, 64); err == nil {
+					row[i] = n
+				} else if u, err := strconv.ParseUint(x, 10, 64); err == nil {
+					row[i] = u
+				}
+			}
+		}
+	}
+	return row
+}
+
+// integerType reports whether a DuckDB type name is one of the integer types a local read
+// scans as a Go integer (HUGEINT is a big number there and stays text).
+func integerType(t string) bool {
+	switch t {
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT":
+		return true
+	}
+	return false
 }
 
 // withEngine opens every lake for reading (readLakes) and one query engine over them for
@@ -131,7 +176,7 @@ func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 	}
 	if remote {
 		return withGateway(ctx, cmd, sourcev1.NewSourceServiceClient, func(ctx context.Context, c sourcev1.SourceServiceClient) error {
-			req := &sourcev1.RunQueryRequest{Sql: q, Limit: int32(min(max(cmd.Int("limit"), 0), math.MaxInt32))} //nolint:gosec // clamped
+			req := &sourcev1.RunQueryRequest{Sql: q, Limit: int32(min(cmd.Int("limit"), math.MaxInt32))} //nolint:gosec // clamped
 			if d := cmd.Duration("timeout"); d > 0 {
 				req.Timeout = durationpb.New(d)
 			}
@@ -141,19 +186,12 @@ func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 			}
 			rows := make([][]any, len(resp.GetRows()))
 			for i, r := range resp.GetRows() {
-				rows[i] = r.AsSlice()
-				for j, v := range rows[i] {
-					// A JSON number is a float64; a whole one below 1e15 prints as the integer it
-					// was. The answer has no column types, so a larger one stays a float.
-					if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1e15 {
-						rows[i][j] = int64(f)
-					}
-				}
+				rows[i] = gatewayRow(r.AsSlice(), resp.GetTypes())
 			}
 			if resp.GetTruncated() {
 				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "the gateway cut the answer at %d rows; raise --limit\n", len(rows))
 			}
-			return printResult(cmd, query.Result{Columns: resp.GetColumns(), Rows: rows})
+			return printResult(cmd, query.Result{Columns: resp.GetColumns(), Types: resp.GetTypes(), Rows: rows})
 		})
 	}
 	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {

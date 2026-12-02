@@ -327,6 +327,12 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				q.GetRows()[0].GetValues()[3].GetBoolValue() != true || resp.Header.Get("Cache-Control") == immutable {
 				t.Errorf("RunQuery count: %d %s", resp.StatusCode, body)
 			}
+			// The answer names the type of each column, so a client can tell a DOUBLE of 1e15
+			// from a BIGINT of the same size.
+			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 'x' AS s, CAST(1234567890123456 AS BIGINT) AS big, CAST(1e15 AS DOUBLE) AS d, true AS b"})
+			if want := []string{"VARCHAR", "BIGINT", "DOUBLE", "BOOLEAN"}; resp.StatusCode != http.StatusOK || !slices.Equal(q.GetTypes(), want) {
+				t.Errorf("RunQuery types: %v, want %v: %s", q.GetTypes(), want, body)
+			}
 			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1;", Limit: 3})
 			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
 				t.Errorf("RunQuery limit 3: %d %s", resp.StatusCode, body)
@@ -343,6 +349,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				parts = append(parts, &m)
 			})
 			if end != "end" || len(parts) != 2 || !slices.Equal(parts[0].GetColumns(), []string{"commit_oid"}) || len(parts[1].GetColumns()) != 0 ||
+				!slices.Equal(parts[0].GetTypes(), []string{"VARCHAR"}) || len(parts[1].GetTypes()) != 0 ||
 				len(parts[0].GetRows()) != 2 || parts[0].GetSent() != 2 || parts[0].GetDone() ||
 				len(parts[1].GetRows()) != 1 || parts[1].GetSent() != 3 || !parts[1].GetTruncated() || !parts[1].GetDone() ||
 				!proto.Equal(parts[0].GetRows()[0], q.GetRows()[0]) || !proto.Equal(parts[1].GetRows()[0], q.GetRows()[2]) {

@@ -4267,6 +4267,9 @@ views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
   and a timeout) and the same authorization as the other calls.
 - A JSON number from the gateway is a float64, and the local printer shows a whole float64
   such as 1200000 as `1.2e+06`.
+- A first version guessed: a whole float64 below 1e15 printed as an integer. That is wrong
+  for a DOUBLE 1e15 and for a BIGINT above 1e15, because the answer did not say the column
+  type. The review of 2026-12-02 asked for the type to travel with the answer.
 
 ### Decided
 
@@ -4275,8 +4278,16 @@ views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
   The local read stays the default.
 - The gateway authorizes the call, so the CLI adds no check of its own: a caller sees what
   its role allows and a refusal is the gateway's error.
-- Both paths print through one function, `printResult`, so the formats match. Whole numbers
-  from the gateway print as integers.
+- Both paths print through one function, `printResult`, so the formats match.
+- `RunQueryResponse.types` (field 4) and the first `StreamQueryResponse` message (field 6)
+  carry the DuckDB type name per column, the names `GetSchema` uses. It is filled where
+  `columns` is filled. The CLI prints each value by its column type, as a local read does:
+  BIGINT 1234567890123456 prints whole, DOUBLE 1e15 prints `1e+15`. An integer beyond 2^53
+  arrives as a decimal string and is parsed back. A gateway that sends no types keeps the
+  old guess, and the docs say so.
+- A negative `--limit` or `--timeout` is refused.
+- Known differences from a local read: a BLOB prints as base64 and the gateway hides email
+  addresses. `docs/querying.md` says so.
 - `--limit` and `--timeout` map to the request and are refused without a gateway. A cut
   answer is reported on stderr. `query explain`, `schema`, `export` and `tables` stay local.
 - `StreamQuery` is not used: the CLI prints one table, which `RunQuery` fills up to the
@@ -4284,8 +4295,11 @@ views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
 
 ### Built
 
-`gatewayQueryFlags`, `viaGatewayQuery`, `printResult` and the remote branch of `runSQL` in
-`cli/query.go`; the section "Query a running gateway" in `docs/querying.md`; the row in
+`gatewayQueryFlags`, `viaGatewayQuery`, `gatewayRow`, `printResult` and the remote branch of
+`runSQL` in `cli/query.go`; `Types` in `query.Result` (`src/query/query.go`) filled in
+`RunQuery` and `StreamQuery` (`src/source/workbench.go`); the proto field, regenerated with
+`mise run proto` and `mise run ui:proto` (the committed UI gen was stale, so unrelated
+generated lines moved); the section "Query a running gateway" in `docs/querying.md`; the row in
 `docs/commands.md`.
 
 ### Proof
@@ -4293,9 +4307,15 @@ views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
 `TestQuerySQLGateway` in `cli/query_test.go`: against a gateway that refuses a caller
 without the admin write token, an admin reads rows in text, JSON and CSV, the request
 carries the SQL, limit and timeout, a caller without rights gets the gateway's error, and
-`--limit` without a gateway is refused. Before the change it fails with `flag provided but
-not defined: -gateway`.
+`--limit` without a gateway is refused, a negative `--limit` or `--timeout` is refused, and
+BIGINT 1234567890123456 and DOUBLE 1e15 print as a local read prints them. Before the types
+change it fails with `csv:` printing `r3,big,1.234567890123456e+15,1e+15`. The server test in
+`src/source/workbench_test.go` checks `types` is filled and fails with `types: []` without
+it. A live run on a scratch gateway printed `1234567890123456,1e+15` both locally and over
+the gateway, in CSV and JSON.
 
 ### Not built
 
-Running `query explain`, `schema`, `export` and `tables` on a gateway.
+Running `query explain`, `schema`, `export` and `tables` on a gateway. Folding `viaGateway`
+(`cli/task.go`) and `postProto` (`cli/ui.go`) into `withGateway`: the first is task
+specific with no sign-in, the second is plain REST with a different sign-in.

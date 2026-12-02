@@ -179,12 +179,15 @@ ahto query sql --remote -o csv "select run_id, state, cost_usd from runs order b
 The gateway signs the caller in and authorizes the call as it does any other, so you see
 only what your role allows: a caller without rights gets the gateway's own refusal, and the
 run views answer a network admin only. The output formats are the same as for a local
-read. The gateway takes one `SELECT` or `WITH` statement (so `query file` with several
+read, and so are the values, with two differences: a BLOB prints as base64, not as a quoted
+string, and the gateway hides every email address. The gateway takes one `SELECT` or `WITH` statement (so `query file` with several
 statements is refused), at most `--limit` rows (1000 by default, 100000 at most) and runs
 for at most `--timeout` (10 seconds by default, 60 at most); an answer cut at the limit
 says so on stderr. `--limit` and `--timeout` are refused without `--gateway` or
-`--remote`.
+`--remote`, and a negative value is refused too.
 
-The gateway's answer carries no column types. A whole number below 1e15 prints as an
-integer, as a local read prints it. A larger one prints as a float (`1e+15`), also for an
-integer column; an integer beyond 2^53 arrives as a decimal string and prints whole.
+The gateway's answer names the DuckDB type of each column (`types`, as `GetSchema` names
+them), and the command prints each value by its type as a local read does: a BIGINT of
+1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier
+release sends no types; then a whole number below 1e15 prints as an integer, and a larger
+one as a float.

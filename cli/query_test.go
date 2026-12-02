@@ -190,6 +190,8 @@ ORDER BY 1`
 type fakeGatewaySource struct {
 	sourcev1.UnimplementedSourceServiceServer
 	req *sourcev1.RunQueryRequest
+	// untyped makes it answer as a gateway of an earlier release does, with no column types.
+	untyped bool
 }
 
 func (f *fakeGatewaySource) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*sourcev1.RunQueryResponse, error) {
@@ -201,11 +203,20 @@ func (f *fakeGatewaySource) RunQuery(ctx context.Context, req *sourcev1.RunQuery
 		l, _ := structpb.NewList(vs)
 		return l
 	}
-	return &sourcev1.RunQueryResponse{
-		Columns:   []string{"run_id", "state", "turns", "cost_usd"},
-		Rows:      []*structpb.ListValue{row("r1", "done", 3, 0.25), row("r2", nil, 1200000, 0), row("r3", "big", 1e15, 999999999999999)},
+	resp := &sourcev1.RunQueryResponse{
+		Columns: []string{"run_id", "state", "turns", "cost_usd"},
+		Types:   []string{"VARCHAR", "VARCHAR", "BIGINT", "DOUBLE"},
+		// A BIGINT of 1234567890123456 and a DOUBLE of 1e15 are both JSON numbers.
+		Rows: []*structpb.ListValue{
+			row("r1", "done", 3, 0.25), row("r2", nil, 1200000, 2),
+			row("r3", "big", 1234567890123456, 1e15), row("r4", "huge", "9007199254740993", 1e300),
+		},
 		Truncated: true,
-	}, nil
+	}
+	if f.untyped {
+		resp.Types = nil
+	}
+	return resp, nil
 }
 
 // `ahto query sql --gateway` sends the statement to the gateway's RunQuery and prints the
@@ -230,7 +241,7 @@ func TestQuerySQLGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "run_id,state,turns,cost_usd\nr1,done,3,0.25\nr2,NULL,1200000,0\nr3,big,1e+15,999999999999999\n"; out != want {
+	if want := "run_id,state,turns,cost_usd\nr1,done,3,0.25\nr2,NULL,1200000,2\nr3,big,1234567890123456,1e+15\nr4,huge,9007199254740993,1e+300\n"; out != want {
 		t.Errorf("csv:\n%s\nwant:\n%s", out, want)
 	}
 	if f.req.GetSql() != sql || f.req.GetLimit() != 5 || f.req.GetTimeout().AsDuration() != 3*time.Second {
@@ -242,6 +253,21 @@ func TestQuerySQLGateway(t *testing.T) {
 	}
 	if out, err = runCLI(t, admin, "query", "sql", "--gateway", addr, sql); err != nil || !strings.Contains(strings.ToLower(out), "run_id") {
 		t.Errorf("text: %q, %v", out, err)
+	}
+
+	// A gateway that sends no types gets the guess: a whole number below 1e15 is an integer.
+	f.untyped = true
+	out, err = runCLI(t, admin, "query", "sql", "--gateway", addr, "-o", "csv", sql)
+	if want := "run_id,state,turns,cost_usd\nr1,done,3,0.25\nr2,NULL,1200000,2\nr3,big,1.234567890123456e+15,1e+15\nr4,huge,9007199254740993,1e+300\n"; err != nil || out != want {
+		t.Errorf("csv without types:\n%s\nwant:\n%s (%v)", out, want, err)
+	}
+	f.untyped = false
+
+	// A negative limit or timeout is refused, not turned into the default.
+	for _, bad := range [][]string{{"--limit", "-1"}, {"--timeout", "-1s"}} {
+		if _, err = runCLI(t, admin, append([]string{"query", "sql", "--gateway", addr}, append(bad, sql)...)...); err == nil || !strings.Contains(err.Error(), "must not be negative") {
+			t.Errorf("%v: %v", bad, err)
+		}
 	}
 
 	// A caller without rights is refused with the gateway's error.
