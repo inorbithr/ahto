@@ -277,3 +277,77 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   src/source/agenttools.go:308-339, the `impact` co-change SQL at :561, `co_changes` at src/source/builtins.go:170,
   `Snapshot` at src/sandbox/sandbox.go:75, history `since` at proto/ahto/source/v1/source.proto:1005 and :1032.
   Front page numbers read from ahto.dev on 2026-12-02.
+
+## G26: source_get_file took about a second (2026-12-02)
+
+What was asked: `source_get_file` (gRPC `GetFile`) took 760 to 1160 ms for one file on a running gateway, over three
+calls in its log, where `git show` is instant. A `start_line` past the end of the file took 265 to 300 ms only to be
+refused. A read should cost a few milliseconds plus the blob read.
+
+Method: `BenchmarkGetFile`, `BenchmarkGetFilePastEnd` and `TestGetFileBreakdown` in `src/source/getfile_bench_test.go`
+use the generated repository of `agenttools_bench_test.go` (1500 commits, 100 files, parsed lake with the read
+models), the hot file `p0/f0.go` read with content and a line range. Every iteration of the benchmarks asks for a
+different range, as an agent paging through a file does, so no two requests are equal. Run on one Mac (14 cores),
+`-benchtime 200x -count 3`, on main at 82ab8ac and on the change. The test times each part of one cold read.
+
+Where the time went (one cold `GetFile`, 20 runs each):
+
+| Part | Time |
+|---|---|
+| `query.Repo.File`, whole | 15.2 ms |
+| of it: `Lookup` of the directory | 1.7 ms |
+| of it: `entries` (tree entry, `stats` over `path_changes`) | 6.5 ms |
+| of it: `owners` | 1.7 ms |
+| of it: co-changes SQL | 4.5 ms |
+| `Repo.Logins` (read once per `Repo`) | under 0.1 us |
+| blob read through the held cat-file stream | 0.06 ms |
+| `fileText` | 0.001 ms |
+| `manifestCounts` for a non-manifest file | 0.0002 ms |
+| `manifestCounts` for a `go.mod` | 0.002 ms |
+
+So the cost is `query.Repo.File`, four SQL reads over the history. The blob, `fileText`, `Logins` and
+`manifestCounts` are not the cause; the first guess (Logins on every call) was wrong, it is cached.
+
+Cause: `Server.file` (src/source/service.go) cached the answer under the whole request, including `content`,
+`start_line` and `end_line`. Those only choose the text `GetFile` cuts from the blob after `file` returns, yet each
+new range of the same file missed the cache and ran the four SQL reads again. A refusal for a `start_line` past the
+end comes after `file` returns, so each retry with a new `start_line` paid the whole cost again.
+
+Decision: key `file` by repository, commit and path only. The answer carries the same fields and the same meaning;
+nothing in the response changes. Not done, and why: a cheaper owners and co-changes computation or a lazy one would
+change the first read of a file and needs the SQL rewritten; it is a larger change with its own risk, left open
+below. Validating `start_line` before the costly work is not possible without the blob's line count, and with the
+shared key the refusal now costs a blob read.
+
+What changed, measured on the same repository (mean of three runs of 200 calls):
+
+| Call | Before | After |
+|---|---|---|
+| `GetFile` with content and a new range each call | 15.2 ms | 0.069 ms |
+| `GetFile` with `start_line` past the end (refused) | 15.1 ms | 0.065 ms |
+
+The first read of a file is unchanged by this change (15 ms on the bench repository, `query.Repo.File`). The first
+read was then measured on real repositories, cold (a file never read since the gateway started), through the REST
+and MCP surfaces of a gateway built from this branch, on one Mac with no other load:
+
+| Repository (commits) | Cold `GetFile`, read models current | Cold, base tables (read models forced off) | Eight cold reads at once |
+|---|---|---|---|
+| bench (1500) | 15 ms | not measured | not measured |
+| a Go tools clone (11053) | 19 to 28 ms | not measured | not measured |
+| the Go compiler and library (69309 commits, 379272 trees, 253019 blobs) | 28 to 60 ms (12 files over REST, hot ones included) | 54 to 86 ms | 32 to 82 ms each |
+
+Second read of the same file: 3 ms over REST. A `start_line` past the end of a file never read before: 34 ms over MCP
+(the gateway log `duration` of that call is 32.8 ms), the same cost as a cold read, since the refusal comes after
+`File`. The cold cost grows slowly with history (15 to 60 ms from 1500 to 69309 commits) and does not reach 760 ms
+on any repository tried, with read models on or off, with eight reads at once, or through MCP.
+
+Finding: the 760 to 1160 ms and 265 to 300 ms of the gateway log are not reproduced. What differs on that gateway is
+not known: its lake size, disk, other work running at the same time (a sync, a derive, other tool calls) and whether
+the call came right after a snapshot change are all candidates. The cache-key fix removes the repeated cost for sure;
+the cold cost on that gateway needs its own timing (issue linked from the PR). Not changed: `File` stays four SQL
+reads, because no repository tried shows it to be the bottleneck, and a rewrite without a measured target would add
+risk to every answer field.
+
+Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before with five cached answers for one file,
+passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
+co-changes computation was found.
