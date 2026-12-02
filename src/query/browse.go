@@ -865,6 +865,32 @@ const topN = 10
 // File is the entry at path of commit, a commit of the repository, with its owners and
 // co-changed files. path names a blob, a symlink or a gitlink, not a directory.
 func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo, error) {
+	return r.FileTimed(ctx, commit, path, nil)
+}
+
+// FileTimings is the time File spent in each of its phases. A nil *FileTimings asks for
+// none and File reads no clock.
+type FileTimings struct {
+	Lookup, Entries, Owners, CoChanges time.Duration
+}
+
+// lap adds the time since *t to *d and moves *t to now; it does nothing when ft is nil.
+func (ft *FileTimings) lap(t *time.Time, d func(*FileTimings) *time.Duration) {
+	if ft == nil {
+		return
+	}
+	now := time.Now()
+	*d(ft) += now.Sub(*t)
+	*t = now
+}
+
+// FileTimed is File that adds the time of each phase to ft when it is not nil. The chain
+// of the first-parent history is counted with the owners, which follow it.
+func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings) (FileInfo, error) {
+	var t time.Time
+	if ft != nil {
+		t = time.Now()
+	}
 	path, err := cleanPath(path)
 	if err != nil {
 		return FileInfo{}, err
@@ -877,6 +903,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		dir, name = path[:i], path[i+1:]
 	}
 	o, err := r.Lookup(ctx, commit, dir)
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -884,6 +911,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
 	}
 	es, err := r.entries(ctx, commit, o, name)
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Entries })
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -910,8 +938,10 @@ WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
 	if info.Owners, err = r.owners(ctx, commit, path, topN, Range{}); err != nil {
 		return FileInfo{}, err
 	}
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Owners })
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
 `+CoChangeSQL(changes, "t", "$3")+` ORDER BY n DESC, path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.CoChanges })
 	if err != nil {
 		return FileInfo{}, err
 	}

@@ -71,7 +71,7 @@ func TestLakeSettings(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
 	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || s.SyncInterval != 5*time.Minute || s.Limits.QueryMemory != "50%" ||
-		s.Limits.QueryTime != 10*time.Second || s.Limits.QueryRunning != 4 || s.Limits.QueryWait != 2*time.Second || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
+		s.Limits.QueryTime != 10*time.Second || s.Limits.QueryRunning != 4 || s.Limits.QueryWait != 2*time.Second || s.Limits.SlowCall != 250*time.Millisecond || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
 		t.Errorf("defaults = %+v", s)
 	}
 	t.Setenv("XDG_DATA_HOME", "/data")

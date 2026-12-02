@@ -154,6 +154,10 @@ type Limits struct {
 	// QueryWait is how long a query waits for a free place before it is refused with
 	// "too many queries are running" (HTTP 429). Default 2 seconds; 0 refuses at once.
 	QueryWait time.Duration `yaml:"query_wait"`
+	// SlowCall is how long a source call (GetFile and the others the state caches) takes
+	// before the gateway logs one "slow source call" line with its repository, snapshot and
+	// phase times. Negative turns the line off; 0 logs every call. Default 250 ms (#348).
+	SlowCall time.Duration `yaml:"slow_call"`
 }
 
 // Defaults of the public-mode query bounds (Limits).
@@ -161,6 +165,7 @@ const (
 	DefaultQueryTime    = 10 * time.Second
 	DefaultQueryRunning = 4
 	DefaultQueryWait    = 2 * time.Second
+	DefaultSlowCall     = 250 * time.Millisecond
 )
 
 // SchemaVersion is the version of the lake's tables. It is in every Parquet file's
@@ -176,7 +181,7 @@ func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
 	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%",
-		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait}
+		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait, SlowCall: DefaultSlowCall}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
