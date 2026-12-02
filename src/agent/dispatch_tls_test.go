@@ -76,7 +76,7 @@ func TestDialPeerTLS(t *testing.T) {
 	goodCA, sign := testCA(t, dir, "good-ca")
 	rogueCA, _ := testCA(t, dir, "rogue-ca")
 
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestDialPeerTLS(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer closeFn()
+		defer func() { _ = closeFn() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return conn.Invoke(ctx, "/ahto.test.v1.Probe/Ping", &emptypb.Empty{}, &emptypb.Empty{})
