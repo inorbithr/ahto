@@ -59,3 +59,23 @@ through workers on macOS and on a Linux host.
 Not built: a memory cap by the OS on macOS (it does not enforce `RLIMIT_AS`; DuckDB's
 `memory_limit` applies), and the Arrow answer route and run-view queries, which stay in the
 server process.
+
+## Record of the 2026-12-02 change (issue 289)
+
+Asked: run each client SQL query in its own process with an operating-system cap, so a
+query that outruns its limits cannot take the server with it.
+
+Found (2026-12-02, tested on macOS and Linux CI): the memory cap through an address-space
+limit is enforced on Linux only; macOS ignores it, so there DuckDB's memory_limit is the
+only memory bound. A race-built worker on macOS does not stop at the CPU limit, so the
+CPU-cap test skips there and runs on Linux under the race detector. The race runtime
+reserves more address space than the memory cap, so that test skips under race. Starting a
+worker per query costs time (about 0.7 s was seen under race); it is not yet measured in a
+normal build, so the public-mode query_time test uses 2 s.
+
+Decided: opt-in per process through RunQueryWorker, the same code path for in-process and
+worker queries (streamSelect, queryStatus), built-ins, internal queries, run views,
+lake-less engines and Arrow stay in process.
+
+Built: src/source/isolate.go, isolate_unix.go, isolate_other.go, and tests in
+isolate_test.go (CPU cap with a follow-up query, same rows, memory cap on Linux).
