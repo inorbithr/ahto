@@ -359,6 +359,15 @@ func TestAgentTools(t *testing.T) {
 	if rows := must(runTool(t, f, "exported_api", map[string]string{"path": "pkg/a/a.go"})); !has(rows, map[string]string{"name": "Open", "line": "10"}) {
 		t.Errorf("exported_api a.go = %v, want Open at its func line", rows)
 	}
+	// largest_functions and duplicate_functions answer the line of the name, as
+	// exported_api does, not the line the doc comment starts on (issue 294).
+	if rows := must(runTool(t, f, "largest_functions", map[string]string{"path": "pkg/a/a.go"})); !has(rows, map[string]string{"name": "Open", "line": "10"}) {
+		t.Errorf("largest_functions a.go = %v, want Open at its func line", rows)
+	}
+
+	if _, err := runTool(t, f, "duplicate_functions", map[string]string{"min_lines": "1"}); err != nil {
+		t.Errorf("duplicate_functions: %v", err)
+	}
 
 	// lone_maintainer: a.go has one author over many commits; the generated a.pb.go is
 	// left out though it has three.

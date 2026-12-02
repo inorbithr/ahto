@@ -302,7 +302,7 @@ ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.
 			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "name", Type: function.Text}, {Name: "container", Type: function.Text},
 				{Name: "line", Type: function.Int}, {Name: "lines", Type: function.Int}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
-			return `SELECT f.path, s.name, s.container, s.start_line::BIGINT AS line, (s.end_line - s.start_line + 1)::BIGINT AS lines
+			return `SELECT f.path, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, (s.end_line - s.start_line + 1)::BIGINT AS lines
 FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method')
 ORDER BY lines DESC, f.path, line LIMIT ` + limit(c), nil
 		})),
@@ -316,7 +316,7 @@ ORDER BY lines DESC, f.path, line LIMIT ` + limit(c), nil
 				{Name: "places", Type: function.Text, Description: "path:line name of the first 20 copies"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT s.body_hash, count(*) AS copies, max(s.end_line - s.start_line + 1)::BIGINT AS lines,
-  array_to_string(list(f.path || ':' || s.start_line || ' ' || s.name ORDER BY f.path, s.start_line)[1:20], ', ') AS places
+  array_to_string(list(f.path || ':' || ` + query.DeclLineSQL("s") + ` || ' ' || s.name ORDER BY f.path, s.start_line)[1:20], ', ') AS places
 FROM f JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind IN ('function', 'method') AND s.body_hash IS NOT NULL AND s.end_line - s.start_line + 1 >= ` + strconv.Itoa(c.Int("min_lines")) + `
 GROUP BY s.body_hash HAVING count(*) > 1 ORDER BY copies * lines DESC, s.body_hash LIMIT ` + limit(c), nil

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/big"
 	"reflect"
@@ -23,6 +24,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/internal/jsonval"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
@@ -312,6 +314,10 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		return nil, err
 	}
 	defer release()
+	docs := map[string]map[string]string{}
+	for _, l := range st.lakes {
+		maps.Copy(docs, function.ColumnDocs(function.Dir(l.Dir())))
+	}
 	for _, t := range st.engine.Derived() {
 		if req.GetTable() != "" && t != req.GetTable() {
 			continue
@@ -324,7 +330,11 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		for _, r := range cols.Rows {
 			name, _ := r[0].(string)
 			typ, _ := r[1].(string)
-			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: "written by a function of the lake"})
+			desc := docs[t][name]
+			if desc == "" {
+				desc = "written by a function of the lake"
+			}
+			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: desc})
 		}
 		out.Tables = append(out.Tables, table)
 	}

@@ -143,8 +143,9 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G16: a symbol's line is the line it declares its name on: the line after its last doc comment line, else
   `start_line` (`query.DeclLineSQL`). `source_search` (`SymbolHit.start_line`), `explain_symbol` and
   `exported_api` answer it. The meaning of `SymbolHit.start_line` changes with it, which the proto says; the
-  lake column keeps its meaning, a symbol's span with its comment. Not
-  taken here: `largest_functions` and `duplicate_functions` still answer `start_line`, the comment's line.
+  lake column keeps its meaning, a symbol's span with its comment. `largest_functions` and
+  `duplicate_functions` answer it too since 2026-12-02 (issue 294); their `lines` still count the span
+  with the comment.
 - G17: `hot_files` takes `last`, the newest N non-merge commits by commit time, as `git log --no-merges -n N`.
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.

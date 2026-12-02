@@ -1163,3 +1163,16 @@ sends it to `callAcross` in `src/function/builtin.go`, which runs each repositor
 `ahto function call --repos` and MCP's `function_call` use it. Tests:
 `TestCallAcross`, `TestMergeAcrossCut`, the two-repository part of `TestFunctionResolve`
 and `TestFunctionCommand`.
+
+## Column descriptions and a missing manifest (built 2026-12-02, issues 294 and 304)
+
+A manifest column is the type alone (`todos: int32`) or a mapping with a description
+(`todos: { type: int32, description: TODO comments in the blob }`), for `input.columns` and
+`output.columns` alike (`Columns.read`, `src/function/manifest.go`). `GetSchema` reads the
+manifests of the lake's functions folder (`function.ColumnDocs`) and gives each `fn_` column its
+description, else the fixed text "written by a function of the lake". Adding or testing a folder
+with no `function.yaml` answers "no function.yaml in <folder>", the folder as the caller wrote it,
+and a missing folder "no folder <folder>"; neither names a resolved path. Tests:
+`TestManifestColumnDescription`, `TestReadFolderMissingManifest`, `TestGetSchemaFunctionTables`.
+Not done: descriptions for the built-in output columns that have none (129 of 181 on 2026-12-02);
+the issue names it and it is a content pass over every built-in, left for its own change.

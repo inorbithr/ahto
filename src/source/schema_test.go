@@ -3,6 +3,7 @@ package source
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -40,6 +41,8 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A description beside the short type form shows in the schema.
+	m = []byte(strings.Replace(string(m), "todos: int32", "todos: { type: int32, description: TODO comments in the blob }", 1))
 	if err := os.WriteFile(filepath.Join(dir, function.ManifestFile), m, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -60,9 +63,12 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 	if err != nil || len(one.GetTables()) != 1 {
 		t.Fatalf("GetSchema fn_todo_count: %v %v", one, err)
 	}
-	cols := map[string]string{}
+	cols, docs := map[string]string{}, map[string]string{}
 	for _, c := range one.GetTables()[0].GetColumns() {
-		cols[c.GetName()] = c.GetType()
+		cols[c.GetName()], docs[c.GetName()] = c.GetType(), c.GetDescription()
+	}
+	if docs["todos"] != "TODO comments in the blob" || docs["fixmes"] != "written by a function of the lake" {
+		t.Errorf("fn_todo_count descriptions: %v", docs)
 	}
 	if cols["blob_oid"] != "VARCHAR" || cols["todos"] == "" || cols["fixmes"] == "" {
 		t.Errorf("fn_todo_count columns: %v", cols)

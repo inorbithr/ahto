@@ -76,7 +76,10 @@ ahto function call hot_files path=src/ limit=20
 ```
 
 A wasm function is a folder with a `function.yaml` and its module; `examples/functions`
-has one that counts TODO and FIXME per blob. `ahto function new <name>` writes a new one that
+has one that counts TODO and FIXME per blob. A column in `output.columns` is its type
+(`todos: int32`) or a type with a description, which `ahto query schema fn_<name>` shows:
+`todos: { type: int32, description: TODO comments in the blob }`. A folder without a
+`function.yaml` is refused with `no function.yaml in <folder>`. `ahto function new <name>` writes a new one that
 builds without an ahto checkout, and `ahto function test <folder>` runs it once without adding
 it, keeping a run or filling the cache (`run` is another name for `call`):
 

@@ -89,6 +89,9 @@ type Output struct {
 type Column struct {
 	Name string
 	Type guest.ColumnType
+	// Description says what the column holds, as Col.Description does for a built-in;
+	// it shows in the schema. Empty for the short form (name: type).
+	Description string
 }
 
 // Columns are columns in order.
@@ -120,18 +123,35 @@ func (cs *Columns) UnmarshalYAML(node *yaml.Node) error {
 	return cs.read(node, "input.columns")
 }
 
-// read reads a mapping of name to type, keeping its order.
+// read reads a mapping of name to type, keeping its order. A value is the type alone
+// (name: varchar) or a mapping with the type and a description
+// (name: {type: varchar, description: what it holds}).
+
 func (cs *Columns) read(node *yaml.Node, field string) error {
 	if node.Kind != yaml.MappingNode {
 		return errors.New(field + ": want a mapping of name to type")
 	}
 	for j := 0; j+1 < len(node.Content); j += 2 {
-		name, typ := node.Content[j].Value, node.Content[j+1].Value
+		name, v := node.Content[j].Value, node.Content[j+1]
+		typ, desc := v.Value, ""
+		if v.Kind == yaml.MappingNode {
+			typ = ""
+			for k := 0; k+1 < len(v.Content); k += 2 {
+				switch key, val := v.Content[k].Value, v.Content[k+1].Value; key {
+				case "type":
+					typ = val
+				case "description":
+					desc = val
+				default:
+					return fmt.Errorf("%s.%s: unknown field %q (want type and description)", field, name, key)
+				}
+			}
+		}
 		t, ok := columnTypes[typ]
 		if !ok {
 			return fmt.Errorf("%s.%s: unknown type %q (want varchar, int32, int64, uint64, float64, boolean or blob)", field, name, typ)
 		}
-		*cs = append(*cs, Column{Name: name, Type: t})
+		*cs = append(*cs, Column{Name: name, Type: t, Description: desc})
 	}
 	return nil
 }

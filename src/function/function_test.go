@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,7 +175,7 @@ func TestManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprint(typed.Input.Columns); got != "[{a int64} {b float64} {name varchar}]" {
+	if got := fmt.Sprint(typed.Input.Columns); got != "[{a int64 } {b float64 } {name varchar }]" {
 		t.Errorf("typed inputs in manifest order: %s", got)
 	}
 
@@ -562,5 +563,32 @@ func TestCloseDuringCompile(t *testing.T) {
 	}
 	if err := r.Close(ctx); err != nil {
 		t.Fatalf("second close: %v", err)
+	}
+}
+
+// TestManifestColumnDescription: a column is its type alone or a type and a description.
+func TestManifestColumnDescription(t *testing.T) {
+	m, err := ParseManifest([]byte("name: a\nmodule: a.wasm\ntrigger: on_call\noutput: { columns: { n: int64, s: { type: varchar, description: the name } } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Columns{{Name: "n", Type: guest.Int64}, {Name: "s", Type: guest.Varchar, Description: "the name"}}
+	if !slices.Equal(m.Output.Columns, want) {
+		t.Errorf("columns = %+v, want %+v", m.Output.Columns, want)
+	}
+	if _, err := ParseManifest([]byte("name: a\nmodule: a.wasm\ntrigger: on_call\noutput: { columns: { s: { type: varchar, note: x } } }\n")); err == nil || !strings.Contains(err.Error(), "note") {
+		t.Errorf("an unknown column field: %v", err)
+	}
+}
+
+// TestReadFolderMissingManifest: a folder without a function.yaml is named, as the caller
+// wrote it, and the error is not the operating system's.
+func TestReadFolderMissingManifest(t *testing.T) {
+	dir := t.TempDir()
+	for raw, want := range map[string]string{dir: "no function.yaml in " + dir, dir + "/nope": "no folder " + dir + "/nope"} {
+		_, _, err := readFolder(raw, nil)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "openat") || strings.Contains(err.Error(), "no such file") {
+			t.Errorf("readFolder(%q) = %v, want %q", raw, err, want)
+		}
 	}
 }
