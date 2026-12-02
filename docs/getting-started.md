@@ -101,7 +101,7 @@ coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
 [The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
 tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs. An agent opened in this
 repository finds it already (see [Agents in this repository](gateway.md#agents-in-this-repository));
-`mise run mcp:add` registers it in Claude Code for every other folder, with the
+`ahto setup` registers it with every coding agent it finds and installs its skill, with the
 [write token](gateway.md#mcp) its writes need.
 
 The web app (code browser, 3D city, SQL workbench, security pages and these docs) is built
