@@ -182,6 +182,7 @@ the property).
    - **Built (2026-12-01):** as above. All six runs take under a minute on one worker.
 2. **Invite and join (RFC 0034, chunk 3).** The invite's checks and the first sync after a
    join: a node that joins never trusts a log whose genesis the fingerprint does not name.
+   - **Built (2026-12-02, issue #286):** `InviteJoin`; see the last section.
 3. **Data out (RFC 0034, chunk 5, with RFC 0008 chunk 5).** Announce, serve, fetch and
    dispatch with the share list: nothing leaves for a repository the node does not share, in
    every interleaving with a share removed by reload. Written before that code.
@@ -246,7 +247,7 @@ the property).
 - Running `spec:check` in `mise run ci`, `check` or `test`, or as a required check. The
   workflow in chunk 6 runs it on its own and is not required.
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
-- Specs of the v2 log, leases and co-signing (chunk 5 above).
+- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4, still open under #286).
 - PlusCal; the specs are plain TLA+.
 
 ## Built: chunk 6 (2026-12-02)
@@ -255,3 +256,60 @@ the property).
 and main, for `atlas/specs/**`, `src/p2p/**`, the script and the workflow, with 120 s per cfg
 (`SPEC_CHECK_TIMEOUT`) and the jar cached. It is not required. The decision and its proof are
 in ADR 0038.
+
+## Built: invite and join, chunk 2 (2026-12-02, issue #286)
+
+**Asked.** Issue #286: model the remaining protocols as specs. This pull request takes one,
+invite and join. Data out, dispatch and the v2 log stay open.
+
+**What `InviteJoin` covers** (`atlas/specs/InviteJoin.tla`, read against main at 0ab08ce):
+
+- `p2pInvite` (`cli/p2p_invite.go`): the CA signs an invite over `ahto/p2p-invite/v1\n`;
+  at most 168 h; no invite for a psk network or for a network without bootstrap peers.
+- `openInvite`: the signature verifies under the key of the genesis the invite carries, the
+  invite has not expired, and the genesis hash equals the fingerprint handed over out of band.
+  A hostile party can send a changed invite, one signed with its own key, or a genuine
+  signature on other content; the model offers all three.
+- `p2pJoin`: refuses a network already in the settings file, then writes the settings, the
+  one-entry log and the key, in that order; a crash may stop it between any two writes.
+- The first sync (`node.New`, `Sync`, `Log.check`): a missing log file is an empty log that
+  fills from the bootstrap peers; a bootstrap peer serves only a prefix of the real log, and
+  only to a node the log admits; a hostile one serves its own log. `Log.check` makes the
+  genesis name the CA key of the config.
+
+Kept (6 invariants, plus `NoInviteForPsk`): a join happens only on a verified invite; the
+TTL is bounded; the writes go in order; an invite alone gives no log beyond the genesis
+before the admin admits the peer id; a joined node's log is rooted in its CA key and holds
+no entry signed by anyone else.
+
+**Windows found** (each has a cfg that expects it violated, so closing one fails its cfg):
+
+1. `InviteUsedOnce` (`InviteJoin.twice.cfg`): an invite is a bearer token. Any number of
+   nodes can join with it until it expires; nothing records a use. It grants nothing until
+   the admin admits the peer id, so the cost is a stray settings entry, not access.
+2. `PskNetworkJoinable` (`InviteJoin.psk.cfg`): a psk network refuses invites (issue #282).
+3. `HalfJoinRecoverable` (`InviteJoin.halfjoin.cfg`): a join that stopped after the settings
+   write cannot be run again, because `p2pJoin` refuses a network the settings file names;
+   the settings must be edited by hand.
+4. `FingerprintPinned` (`InviteJoin.genesis.cfg`, with a second genesis of the same CA key):
+   the fingerprint is checked once, in `openInvite`, and not saved. A node with no log file
+   takes any genesis the config's CA key signs. The attacker needs that key, so this is
+   defence in depth, not a way in.
+
+**Drift.** This RFC's chunk 2 text said a node "never trusts a log whose genesis the
+fingerprint does not name". The code pins the CA key, not the genesis hash. The text is now
+accurate: the fingerprint is an input to `openInvite` only.
+
+**Proof.** `mise run spec:check InviteJoin`: the kept cfg, 78,259 states generated, 22,039
+distinct, 2 to 6 s on one worker; the four windows each finish in about a second. Mutations
+on a copy: dropping the signature check, the expiry check or the fingerprint check breaks
+`JoinedOnVerifiedInvite`; dropping the CA test in `Log.Merge` breaks `JoinedLogRooted`;
+dropping the TTL bound breaks `InviteTTLBounded`. Dropping the per-entry signer test does
+not break anything: the model's hostile peer serves only whole logs rooted in a bad genesis,
+so that check is covered by `MembershipLog`, not here. The Go side already tests the
+refusals (`TestOpenInvite`, `TestP2PInviteRefuses`, `TestP2PJoinRefusesWhereItCannotSave`);
+no Go change was needed.
+
+**Left.** Data out, dispatch and the v2 log (#286). Closing the windows above needs a
+protocol change each: a use record for invites, psk invites (#282), a join that can resume,
+a saved fingerprint.
