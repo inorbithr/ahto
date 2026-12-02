@@ -27,12 +27,30 @@ for every author, and author counts that count two emails the `.mailmap` joins o
 
 - Fix the text, not the behaviour: the full history is what the UI and the `since` text rely on.
 - Append `NAME_SOURCE_COMMIT = 6`; UNSPECIFIED now means not set. Nothing is renumbered.
-- `Repo.authorKey` maps each (name, email) the `.mailmap` changes to the mapped email, else
-  the mapped name, in a constant SQL map read once per repository. A repository without a
-  mapping keeps the old expression.
+- `query.AuthorKeySQL` is the one key builder (email, else name; an empty email counts as
+  none). `Repo.authorKey` wraps it: each (name, email) the `.mailmap` changes becomes a
+  row of a `VALUES (name, email, key)` relation, read once per repository from the
+  commits of that repository (`repo_commits`), and the key looks it up in a scalar
+  subquery that DuckDB plans as one hash join. A repository without a mapping keeps the
+  plain key. The first draft used a MAP literal and `element_at` per row; it costs rows
+  times entries.
+- A NULL email and an empty one are one author: the relation holds one row for them (a MAP
+  with the key twice is an error in DuckDB).
+
+## Measured (2026-12-02, 5M rows, Apple M4 Pro, `BenchmarkMailmapKey`)
+
+| Mailmap entries | MAP and element_at | VALUES join |
+|---|---|---|
+| 100 | 135 ms | 93 ms |
+| 2000 | 2091 ms | 136 ms |
+| 10000 | 9155 ms | 430 ms |
 
 ## What was built
 
-`src/query/people.go` (`authorKey`, `mappedKeys`), `src/query/browse.go`,
-`src/query/workbench.go`, `src/source/workbench.go`, the proto and its generated code,
-`docs/gateway.md`. Tests: `TestListAuthorsMailmapAndFallbacks`, `TestMailmapCountsOneAuthor`.
+`src/query/people.go` (`AuthorKeySQL`, `authorKey`, `mappedKeys`, `mappedValues`),
+`src/query/browse.go`, `src/query/find.go` (the activity column is now `author_key`),
+`src/query/history.go`, `src/query/workbench.go`, `src/source/workbench.go`, the proto and
+its generated code, `docs/gateway.md`, `atlas/rfc/0005-code-browser-api.md`. Tests:
+`TestListAuthorsMailmapAndFallbacks`, `TestMailmapCountsOneAuthor`,
+`TestMappedValuesNullAndEmptyEmail`; benchmark `BenchmarkMailmapKey` in
+`src/query/authorkey_bench_test.go`.

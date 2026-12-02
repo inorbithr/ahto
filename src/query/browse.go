@@ -78,7 +78,7 @@ type Repo struct {
 	mmMu   sync.Mutex
 	mm     *git.Mailmap
 	mmRead bool
-	// ak is the SQL map of the authors the .mailmap joins, read once when akRead (people.go).
+	// ak is the SQL relation of the authors the .mailmap joins, read once when akRead (people.go).
 	ak     string
 	akRead bool
 
