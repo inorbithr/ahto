@@ -93,6 +93,11 @@ type Network struct {
 	// CA is the organization's CA public key, "ed25519:<base64>". Empty for a network
 	// that admits from the peer list only.
 	CA string `yaml:"ca"`
+	// Fingerprint is the hash of the network's genesis entry, as the admin sent it apart
+	// from the invite. `ahto p2p join` saves it; when set, every load of the membership
+	// log refuses a genesis that does not hash to it, even one the CA signed. Optional:
+	// a network joined or written by hand before it existed has none.
+	Fingerprint string `yaml:"fingerprint"`
 	// Admission is list or members. Default list when CA is empty, members otherwise.
 	Admission string `yaml:"admission"`
 	// KeyFile is this node's key for the network, in Dir unless absolute. Default

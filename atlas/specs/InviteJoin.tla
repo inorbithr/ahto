@@ -8,12 +8,15 @@
 (*                      the genesis, bootstrap and expiry with the CA key; *)
 (*                      openInvite: the signature by the genesis's own     *)
 (*                      key, the expiry, the genesis, the fingerprint;     *)
-(*                      p2pJoin: refuses a network the node is in, then    *)
-(*                      saveNetwork (settings file), Log.Save (the one-    *)
-(*                      entry log) and LoadKey (the node key), in turn;    *)
+(*                      p2pJoin: refuses a network the node is in with a   *)
+(*                      log and key, and finishes one that is not (a half  *)
+(*                      join, issue #362); saveNetwork (settings file,     *)
+(*                      with the fingerprint), Log.Save (the one-entry     *)
+(*                      log) and LoadKey (the node key), in turn;          *)
 (*   src/p2p/members.go Log.Merge and check: a log is accepted when its    *)
-(*                      genesis names the CA the node's config names and   *)
-(*                      every entry after it is signed by that CA;         *)
+(*                      genesis names the CA the node's config names, is   *)
+(*                      the one its saved fingerprint names (issue #363)   *)
+(*                      and every entry after it is signed by that CA;     *)
 (*   src/p2p/node.go    New: a missing log file is an empty log that       *)
 (*                      fills from the bootstrap peers; Sync;              *)
 (*   src/p2p/gater.go   Policy.Allowed: the network's peers connect a      *)
@@ -95,8 +98,9 @@ Invites ==
 \* issue: p2pInvite refuses what it cannot carry.
 IssueAllowed(ttl) == ttl >= 1 /\ ttl <= MaxTTL /\ ~Psk /\ Boots # {}
 
-\* join: the node is in the network already, by its settings file.
-RerunAllowed(n) == ~settings[n]
+\* join: the node is in the network already, by its settings file, with a log file. A node
+\* with the settings and no log file is half joined, and join finishes it (issue #362).
+RerunAllowed(n) == ~settings[n] \/ jlog[n] = <<>>
 
 \* openInvite: the signature is by the key of the genesis the invite carries, over the
 \* invite as it is, the invite has not expired, and the genesis is the one the joiner holds.
@@ -111,10 +115,10 @@ Entitled(n) ==
         /\ realLog[i].act = "admit" /\ realLog[i].subj = n
         /\ \A j \in (i + 1)..Len(realLog) : ~(realLog[j].act = "revoke" /\ realLog[j].subj = n)
 
-\* Log.Merge on a log whose config names CA key k: the first entry is a genesis of k, every
-\* later one is signed by k. The genesis hash is not compared with the fingerprint.
+\* Log.Merge on a log whose config names CA key k and the fingerprint the join saved: the
+\* first entry is the genesis the fingerprint names, of k, every later one is signed by k.
 Acceptable(s, k) ==
-    /\ s # <<>> /\ s[1].act = "genesis" /\ GenKey(s[1].g) = k
+    /\ s # <<>> /\ s[1].act = "genesis" /\ GenKey(s[1].g) = k /\ s[1].g = Fp
     /\ \A i \in 2..Len(s) : s[i].by = k
 
 Prefixes(s) == {SubSeq(s, 1, i) : i \in 1..Len(s)}
@@ -261,6 +265,18 @@ JoinedLogRooted ==
         jlog[n] # <<>> => /\ jlog[n][1].act = "genesis" /\ GenKey(jlog[n][1].g) = CA
                           /\ \A i \in 2..Len(jlog[n]) : jlog[n][i].by = CA
 
+\* A join that stopped after the settings file can be run again: p2pJoin finishes a network
+\* the settings file names when the node has no log file for it.
+HalfJoinRecoverable ==
+    \A n \in Nodes :
+        (stage[n] = "none" /\ settings[n] /\ jlog[n] = <<>>) => RerunAllowed(n)
+
+\* The genesis a node keeps is the one the fingerprint names, also for a node with no log
+\* file: the join saves the fingerprint and every log load checks the genesis against it.
+\* Only the CA can sign another genesis (ReInit says it did).
+FingerprintPinned ==
+    \A n \in Nodes : jlog[n] # <<>> => jlog[n][1].g = Fp
+
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
@@ -275,17 +291,4 @@ InviteUsedOnce ==
 \* its nodes copy the psk file and the config by hand.
 PskNetworkJoinable == time \in Nat /\ (\A ttl \in 1..MaxTTL : Psk => IssueAllowed(ttl))
 
-\* A join that stopped after the settings file can be run again. Not so: p2pJoin refuses a
-\* network the settings file names, so the node is left with the network and no log file
-\* (it still fills its log from the bootstrap peers once the admin admits it) until its
-\* settings are edited by hand.
-HalfJoinRecoverable ==
-    \A n \in Nodes :
-        (stage[n] = "none" /\ settings[n] /\ jlog[n] = <<>>) => RerunAllowed(n)
-
-\* The genesis a node keeps is the one the fingerprint names. Not so for a node left with
-\* no log file: it accepts any genesis of the CA key its config holds, the fingerprint is
-\* not saved. Only the CA can sign such a genesis (ReInit says it did).
-FingerprintPinned ==
-    \A n \in Nodes : jlog[n] # <<>> => jlog[n][1].g = Fp
 =============================================================================
