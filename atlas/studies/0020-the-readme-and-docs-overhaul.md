@@ -432,3 +432,66 @@ minutes.
 
 - `README.md`: the problem sentence and five feature lines.
 - `docs/images/social-preview.png`: 1280 by 640 PNG, 160 KB, text inside a 40 px margin.
+
+## Sixth pass (2026-12-02): the first screen says what ahto does for an agent
+
+### Found (main 0ab08ce, 2026-12-02)
+
+- The README's first screen (title to the "Quick start" heading) was 38 lines of what ahto
+  is made of: an engine description, a feature list and a pointer to "What you get". It
+  never showed an agent's question or answer, so a reader could not see what changes for
+  an agent that today runs `git log` and `grep` itself. The whole file was 189 lines.
+- Everything the long README sections said is already held by a page under `docs/`:
+  the install guide and `ahto upgrade` ([getting-started](../../docs/getting-started.md)),
+  every surface, path and port of the gateway ([gateway](../../docs/gateway.md)), `ahto setup`
+  and its agents ([getting-started](../../docs/getting-started.md#connect-a-coding-agent)),
+  and the Noir licence note ([parsing](../../docs/parsing.md)). No text had to move.
+- The in-app docs are cut from the README: each `## ` heading is a page with a fixed slug in
+  `ui/app/src/docs-data.ts` (`quick-start`, `what-you-get`, `the-api`, `languages`,
+  `licence`), and `docs/parsing.md` links to `../README.md#languages`. Renaming or dropping
+  one of those headings would change a published address.
+
+### Decided
+
+- The first screen is a title, a one-line problem, two lines on what ahto keeps, one worked
+  MCP call with its measured time, one line on what it needs (nothing) and two links.
+- Quick start, What you get, The API (which now opens with the agent endpoint and
+  `ahto setup`), Languages, More and Licence keep their headings and so their addresses.
+  Each section is cut to what a reader needs to start and links to the page that holds the
+  rest.
+- The example is a real call, not a mock-up: the numbers come from the measurement below,
+  and the answer rows are cut from a real answer.
+
+### Measured (2026-12-02)
+
+Method: `ahto crawl https://github.com/golang/example` into a fresh lake (76 commits, 91
+files parsed), `ahto serve --no-ui` on a loopback port, then `curl` (`time_total`) of the
+MCP `tools/call` `function_call` with `name: explain_symbol` and `args.name` set to one
+symbol, on an Apple M4 Pro, ahto v0.1.4-31-gc1e364c.
+
+| Symbol | First call (ms) |
+|---|---|
+| `cleanListing` | 63 |
+| `leadingTabs` | 88 |
+| `queryHandler` | 71 |
+| `addDocumentsHandler` | 55 |
+| `include` | 59 |
+| `ServeHTTP` | 79 |
+
+The first call of a symbol runs the query (55 to 88 ms, median 67 ms). A repeat of the same
+call for the same commit is answered from memory: five repeats of `cleanListing` took 1 to 7
+ms. The README states the first-call range only. This is the method of study 0008 (a fresh
+request, the process already running) on a small repository; it is not the `scripts/speed.sh`
+golang/go benchmark and says nothing about a large history. The answer for `cleanListing`
+had 22 rows: 1 definition, 1 doc, 1 caller, 5 callees, 7 history, 3 owners and 4 co-changes,
+and no tests (the symbol has none).
+
+### Built
+
+- `README.md`: 189 lines to 175. The first screen (the lines before the "Quick start"
+  heading) went from 38 lines to 51, because it now holds the example; most of the old 38
+  were a feature list that "What you get" repeats. Section bodies, in lines: Quick start 33
+  to 22, What you get 56 to 46 (including the private screenshot table), The API 17 to 15,
+  Licence 11 to 7; Languages and More are unchanged.
+- Checked: `scripts/docs-public.sh`, and that every link target and anchor in the README
+  exists.
