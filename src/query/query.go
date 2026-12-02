@@ -396,7 +396,9 @@ func (e *Engine) Close() error {
 // it into any.
 type Result struct {
 	Columns []string
-	Rows    [][]any
+	// Types is the DuckDB type name of each column (BIGINT, DOUBLE, VARCHAR).
+	Types []string
+	Rows  [][]any
 }
 
 // SQL runs q with its ? parameters bound to args and returns every row. q may hold several
@@ -427,7 +429,7 @@ func (e *Engine) Each(ctx context.Context, q string, args []any, fn func(row []a
 		return dbError(err)
 	}
 	defer func() { _ = rows.Close() }()
-	_, err = scan(rows, nil, fn)
+	_, _, err = scan(rows, nil, fn)
 	return dbError(err)
 }
 
@@ -535,27 +537,29 @@ func (e *Engine) Export(ctx context.Context, q, path, format, compression string
 
 func collect(rows *sql.Rows) (Result, error) {
 	var res Result
-	cols, err := scan(rows, nil, func(row []any) error {
+	cols, types, err := scan(rows, nil, func(row []any) error {
 		res.Rows = append(res.Rows, row)
 		return nil
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	res.Columns = cols
+	res.Columns, res.Types = cols, types
 	return res, nil
 }
 
-// scan hands head the column names, when head is not nil, then fn each row of rows, each
-// cell as database/sql scans it into any, and returns the column names.
-func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) error) ([]string, error) {
+// scan hands head the column names and their DuckDB type names, when head is not nil,
+// then fn each row of rows, each cell as database/sql scans it into any, and returns the
+// names and types.
+func scan(rows *sql.Rows, head func(cols, types []string) error, fn func(row []any) error) ([]string, []string, error) {
 	cols, err := rows.Columns()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	types := typeNames(rows, len(cols))
 	if head != nil {
-		if err := head(cols); err != nil {
-			return nil, err
+		if err := head(cols, types); err != nil {
+			return nil, nil, err
 		}
 	}
 	civil := civilColumns(rows)
@@ -566,7 +570,7 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 			ptrs[i] = &cells[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for i, layout := range civil {
 			if t, ok := cells[i].(time.Time); ok {
@@ -574,10 +578,23 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 			}
 		}
 		if err := fn(cells); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return cols, rows.Err()
+	return cols, types, rows.Err()
+}
+
+// typeNames is the DuckDB type name of each of the n columns of rows.
+func typeNames(rows *sql.Rows, n int) []string {
+	cts, err := rows.ColumnTypes()
+	if err != nil || len(cts) != n {
+		return nil
+	}
+	out := make([]string, n)
+	for i, t := range cts {
+		out[i] = t.DatabaseTypeName()
+	}
+	return out
 }
 
 // civilColumns is the layout of each DATE and TIME column of rows, by index. The driver
