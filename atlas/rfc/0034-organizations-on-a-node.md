@@ -298,4 +298,17 @@ share, and the peer's refusal is the check.
 
 Built: the check in `src/agent/dispatch.go`, `Server.Shares()` on the P2PService, the network id
 on the CLI's member, and tests in `src/agent/dispatch_test.go` (`TestDispatchNeedsShare`) and
-`src/p2p/shares_test.go`. Not proven live: no two-node run with real share lists.
+`src/p2p/shares_test.go`.
+
+Proven live (2026-12-02, a Linux test host): two `ahto serve` gateways on one host, each with its
+own port and data folder, one network (`proof`) with one genesis and CA, a root sandbox host
+(`ahto sandbox host`) for the accepting node. The sender is the network's founder, so its node
+key is the owner credential in the log both nodes hold; the accepting node holds the founding
+log as a one-node authority group. The accepting node's `share` list was changed and reloaded
+with SIGHUP between three dispatches of `ahto agent run claude --on box --provider firecracker`:
+no share and a `read` share were both refused with `repository example.test/acme/demo is not
+shared with network "proof" for run access (p2p.networks share)`, and a `run` share was
+accepted (the run got an id on the peer; it then failed at the git fetch, because the repo was a
+placeholder, which is after the gate). Limits of the run: both gateways on one host, so no
+network between hosts; the accepting node is its own one-node authority group, not a Raft voter
+of the sender's group; the model key was a placeholder and the run never reached the model.
