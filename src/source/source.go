@@ -315,6 +315,15 @@ func (s *Server) peek() *state {
 	return s.cur
 }
 
+// feedsVersion names the advisory files in force, so an answer that reads them is
+// cached per advisory sync as well as per commit.
+func (s *Server) feedsVersion() string {
+	if st := s.peek(); st != nil {
+		return st.feeds
+	}
+	return ""
+}
+
 // swap makes st current and retires the state it replaces once its calls are done.
 func (s *Server) swap(st *state) {
 	s.mu.Lock()
