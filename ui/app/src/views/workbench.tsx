@@ -985,7 +985,7 @@ function RepoProbeList({ repo }: { repo: readonly (string | undefined)[] }) {
             <span
               className={cn(
                 "block bg-[var(--brand-amber)]",
-                r.kind === "logpoint" ? "size-[7px] rotate-45 rounded-[2px]" : "size-[9px] rounded-full",
+                r.kind === "logpoint" ? "size-[7px] rotate-45 rounded-[2px]" : r.kind === "record" ? "size-[8px] rounded-[1.5px]" : "size-[9px] rounded-full",
               )}
             />
           </span>

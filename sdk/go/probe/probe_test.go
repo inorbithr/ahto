@@ -193,7 +193,7 @@ func TestArm(t *testing.T) {
 	exp := time.Now().Add(time.Minute)
 	live := []Probe{
 		{ID: "other", File: "internal/cart/total.go", Line: 18, Kind: "snapshot", MaxHits: 5, ExpireTime: exp},
-		{ID: "rec", File: "internal/cart/total.go", Line: 17, Kind: "record", MaxHits: 5, ExpireTime: exp},
+		{ID: "trace", File: "internal/cart/total.go", Line: 17, Kind: "trace", MaxHits: 5, ExpireTime: exp},
 		{ID: "p1", File: "internal/cart/total.go", Line: 17, Kind: "snapshot", Hits: 3, MaxHits: 5, ExpireTime: exp},
 	}
 	s.arm(live)

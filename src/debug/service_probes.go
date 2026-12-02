@@ -90,14 +90,12 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 		return nil, status.Error(codes.InvalidArgument, "file is required, as the build reports code.file.path")
 	case p.Line < 1:
 		return nil, status.Error(codes.InvalidArgument, "line must be 1 or more")
-	case p.Kind == "record":
-		return nil, status.Error(codes.InvalidArgument, "kind record needs the build rewriter, which is not built yet: use snapshot or logpoint")
-	case p.Kind != "snapshot" && p.Kind != "logpoint":
-		return nil, status.Error(codes.InvalidArgument, "kind must be snapshot or logpoint")
+	case p.Kind != "snapshot" && p.Kind != "logpoint" && p.Kind != "record":
+		return nil, status.Error(codes.InvalidArgument, "kind must be snapshot, logpoint or record")
 	case p.Kind == "logpoint" && strings.TrimSpace(p.Message) == "":
 		return nil, status.Error(codes.InvalidArgument, "a logpoint needs a message")
-	case p.Kind == "snapshot" && p.Message != "":
-		return nil, status.Error(codes.InvalidArgument, "a snapshot takes no message")
+	case p.Kind != "logpoint" && p.Message != "":
+		return nil, status.Errorf(codes.InvalidArgument, "a %s takes no message", p.Kind)
 	case len(p.Message) > ProbeMessageMax:
 		return nil, status.Errorf(codes.InvalidArgument, "message is over %d bytes", ProbeMessageMax)
 	}

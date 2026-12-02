@@ -11,7 +11,9 @@
 // approved for this build (GET /v1/probes). A site with no approved probe costs one atomic
 // load, and its arguments are not built. A hit sends one OTLP log record to the same
 // receiver (POST /v1/logs) carrying the probe's id; a logpoint's body is its message with
-// {name} filled in, a snapshot carries the variables as attributes. Values are copied
+// {name} filled in, a snapshot carries the variables as attributes. A record probe starts
+// a recording: the sites its goroutine runs until the call returns are sent as numbered
+// steps (see RecordSteps). Values are copied
 // within limits (MaxDepth, MaxBytes, MaxString), names that look secret are redacted, and
 // a probe stops after its hit limit or when the gateway no longer lists it. When the
 // gateway does not answer, every site is off.
@@ -28,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,6 +96,7 @@ type Agent struct {
 	done    chan struct{}
 	closed  sync.Once
 	dropped atomic.Int64
+	rec     atomic.Pointer[recording] // the call being recorded, nil when none
 }
 
 // Probe is a live probe as the gateway lists it for this build.
@@ -259,6 +263,9 @@ func (a *Agent) apply(live []Probe) {
 	for _, s := range a.sites {
 		s.arm(live)
 	}
+	if r := a.rec.Load(); r != nil && !slices.ContainsFunc(live, func(p Probe) bool { return p.ID == r.probe.id }) {
+		a.rec.CompareAndSwap(r, nil) // the probe was removed or ended
+	}
 }
 
 // report tells Logf when what failed changes.
@@ -369,14 +376,26 @@ type armed struct {
 	left              atomic.Int32
 }
 
-// On says whether a probe is set here. It is one atomic load: put the Hit call, and the
-// work of making its values, behind it.
+// On says whether a probe is set here, or a recording is running and this site may be
+// one of its steps. With neither it is two atomic loads: put the Hit call, and the work of
+// making its values, behind it.
 func (s *Site) On() bool {
 	if s == nil {
 		return false
 	}
-	p := s.armed.Load()
-	return p != nil && p.left.Load() > 0
+	if p := s.armed.Load(); p != nil && p.left.Load() > 0 {
+		return true
+	}
+	if s.a == nil {
+		return false
+	}
+	if r := s.a.rec.Load(); r != nil {
+		if time.Now().Before(r.until) {
+			return true
+		}
+		s.a.rec.CompareAndSwap(r, nil)
+	}
+	return false
 }
 
 // Hit records one hit of the probe set here, with the values in scope. It never blocks
@@ -384,6 +403,10 @@ func (s *Site) On() bool {
 // is not sent.
 func (s *Site) Hit(ctx context.Context, vars ...Var) {
 	if s == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	if r := s.a.rec.Load(); r != nil && s.a.follow(ctx, s, r, vars) {
 		return
 	}
 	p := s.armed.Load()
@@ -395,15 +418,22 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 		s.armed.CompareAndSwap(p, nil)
 		return
 	}
+	if p.kind == "record" {
+		s.a.begin(ctx, s, p, now, vars)
+		return
+	}
 	if p.left.Add(-1) < 0 {
 		return
 	}
-	defer func() { _ = recover() }()
-	rec := s.a.record(ctx, s, p, now, vars)
+	s.a.send(s.a.record(ctx, s, p, now, vars))
+}
+
+// send queues a record without blocking; with the queue full it is dropped.
+func (a *Agent) send(rec *logspb.LogRecord) {
 	select {
-	case s.a.q <- rec:
+	case a.q <- rec:
 	default:
-		s.a.dropped.Add(1)
+		a.dropped.Add(1)
 	}
 }
 
@@ -411,7 +441,7 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 // already set, and clears it when none does. The caller holds a.mu.
 func (s *Site) arm(live []Probe) {
 	for _, p := range live {
-		if p.Line != s.line || !matches(s.file, p.File) || (p.Kind != "snapshot" && p.Kind != "logpoint") {
+		if p.Line != s.line || !matches(s.file, p.File) || (p.Kind != "snapshot" && p.Kind != "logpoint" && p.Kind != "record") {
 			continue
 		}
 		if cur := s.armed.Load(); cur != nil && cur.id == p.ID {
@@ -441,6 +471,9 @@ func (a *Agent) record(ctx context.Context, s *Site, p *armed, now time.Time, va
 		{Key: "code.line.number", Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: int64(s.line)}}},
 	}
 	body := "snapshot"
+	if p.kind == "record" {
+		body = "step"
+	}
 	if p.kind == "logpoint" {
 		body = c.interpolate(p.message, vars)
 	} else {

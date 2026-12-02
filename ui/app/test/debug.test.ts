@@ -78,6 +78,15 @@ import {
   type Span,
   type Target,
   type TraceSummary,
+  type LogRecord,
+  RECORD_LIMITS,
+  frameOf,
+  probeKind,
+  recordStep,
+  recordings,
+  stepBefore,
+  stepMoves,
+  varChanges,
 } from "../src/debug.ts";
 
 // Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
@@ -860,4 +869,117 @@ test("agent session log helpers", () => {
   assert.equal(agentFailure("the agent session log is off while the gateway accepts remote clients (protocol.allow_remote)").title, "The agent log is off while remote clients are allowed");
   assert.equal(agentFailure('agent session "nope" is not in the log: the gateway restarted or dropped it').title, "This session is no longer in the log");
   assert.equal(agentFailure("boom").title, "Could not read the agent log");
+});
+
+// Record probes (PRD 0005): a record probe's hits are the steps of recordings.
+const stepLog = (rec: string, step: number, depth: number, fn: string, file: string, line: number, time: string, vars: [string, string][] = [], more: [string, string][] = []): LogRecord => ({
+  time,
+  service: "shop",
+  severity: "INFO",
+  body: "step",
+  trace_id: "",
+  span_id: "",
+  attributes: [
+    ["ahto.probe.kind", "record"],
+    ["ahto.record.id", rec],
+    ["ahto.record.step", String(step)],
+    ["ahto.record.depth", String(depth)],
+    ["code.function.name", fn],
+    ["code.file.path", file],
+    ["code.line.number", String(line)],
+    ...vars.map(([k, v]): [string, string] => [`var.${k}`, v]),
+    ...more,
+  ].map(([key, value]) => ({ key, value })),
+  code: null,
+});
+
+test("a record probe's hit is a step; any other log line is not", () => {
+  const s = recordStep(stepLog("aa", 2, 1, "shop.price", "/b/shop/price.go", 9, "2026-12-02T10:00:00.000002Z"));
+  assert.deepEqual(s && { record: s.record, step: s.step, depth: s.depth, fn: s.fn, path: s.path, line: s.line }, {
+    record: "aa",
+    step: 2,
+    depth: 1,
+    fn: "shop.price",
+    path: "/b/shop/price.go",
+    line: 9,
+  });
+  const plain = stepLog("aa", 1, 0, "f", "a.go", 1, "2026-12-02T10:00:00Z");
+  assert.equal(recordStep({ ...plain, attributes: plain.attributes.filter((a) => a.key !== "ahto.record.id") }), null);
+  assert.equal(recordStep({ ...plain, attributes: plain.attributes.map((a) => (a.key === "ahto.record.step" ? { ...a, value: "0" } : a)) }), null);
+  // A build in the lake gives the repository's path and line, never the build machine's.
+  const inLake = recordStep({ ...plain, code: { repository: "r1", commit: "c", path: "shop/cart.go", line: 40, function: "shop.total", modified: false } });
+  assert.equal(inLake?.path, "shop/cart.go");
+  assert.equal(inLake?.line, 40);
+});
+
+test("recordings group the steps, newest first, each step once, with the callers of step 1", () => {
+  const frames = JSON.stringify(["shop.total cart.go:17", "shop.handle server.go:52", "noise"]);
+  const logs = [
+    stepLog("old", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:00:00Z"),
+    stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
+    stepLog("new", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:05:00Z", [], [["ahto.probe.frames", frames]]),
+    stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
+    stepLog("", 1, 0, "x", "x.go", 1, "2026-12-02T11:00:00Z"),
+  ];
+  const r = recordings(logs);
+  assert.deepEqual(r.map((x) => x.id), ["new", "old"]);
+  assert.deepEqual(r[0].steps.map((s) => s.step), [1, 2]);
+  assert.deepEqual(r[0].frames, [
+    { fn: "shop.total", place: "cart.go:17" },
+    { fn: "shop.handle", place: "server.go:52" },
+    { fn: "noise", place: "" },
+  ]);
+  assert.deepEqual(r[1].frames, []);
+  // Frames that are not a JSON list of strings are dropped, not shown half-read.
+  const bad = recordings([stepLog("b", 1, 0, "f", "f.go", 1, "2026-12-02T10:00:00Z", [], [["ahto.probe.frames", "{not json"]])]);
+  assert.deepEqual(bad[0].frames, []);
+  assert.deepEqual(frameOf("pkg.(*T).Run file.go:3"), { fn: "pkg.(*T).Run", place: "file.go:3" });
+});
+
+test("the stepping controls move over, into and out of calls in a recording", () => {
+  // 0 total:17 (d0) → 1 price:9 (d1) → 2 tax:4 (d2) → 3 price:11 (d1) → 4 total:18 (d0) → 5 price:9 (d1)
+  const steps = [
+    { depth: 0, path: "cart.go", line: 17, fn: "total" },
+    { depth: 1, path: "price.go", line: 9, fn: "price" },
+    { depth: 2, path: "tax.go", line: 4, fn: "tax" },
+    { depth: 1, path: "price.go", line: 11, fn: "price" },
+    { depth: 0, path: "cart.go", line: 18, fn: "total" },
+    { depth: 1, path: "price.go", line: 9, fn: "price" },
+  ];
+  assert.deepEqual(stepMoves(steps, 0), { restart: null, back: null, into: 1, over: 4, out: null, again: null });
+  assert.deepEqual(stepMoves(steps, 1), { restart: 0, back: 0, into: 2, over: 3, out: 4, again: 5 });
+  assert.deepEqual(stepMoves(steps, 2), { restart: 0, back: 1, into: 3, over: 3, out: 3, again: null });
+  assert.deepEqual(stepMoves(steps, 5), { restart: 0, back: 4, into: null, over: null, out: null, again: null });
+  assert.deepEqual(stepMoves(steps, 9), { restart: null, back: null, into: null, over: null, out: null, again: null });
+  // Values compare with the step before in the same call of the same function only.
+  assert.equal(stepBefore(steps, 3), 1);
+  assert.equal(stepBefore(steps, 4), 0);
+  assert.equal(stepBefore(steps, 1), null);
+  assert.equal(stepBefore(steps, 5), null);
+  assert.equal(stepBefore(steps, 0), null);
+  assert.deepEqual(
+    [...varChanges({ fn: "price", vars: [["n", "1"], ["s", "a"]] }, { fn: "price", vars: [["n", "2"], ["s", "a"], ["t", "x"]] })],
+    ["n", "t"],
+  );
+  assert.equal(varChanges(null, { fn: "price", vars: [["n", "1"]] }).size, 0);
+  assert.equal(varChanges({ fn: "total", vars: [] }, { fn: "price", vars: [["n", "1"]] }).size, 0);
+});
+
+test("a record probe in the code tree and the form", () => {
+  assert.equal(probeKind("record"), "record");
+  assert.equal(probeKind("something"), "snapshot");
+  const p = probe("r", "live", "2026-12-02T10:00:00Z", { kind: "record", hits: 3, max_hits: 64, code: { repository: "r1", commit: "c", path: "cart/total.go", line: 17, function: "", modified: false } });
+  assert.equal(repoProbes([p], ["r1"])[0].meta, "record · 3 of 64 steps");
+  const ok = { service: "shop", version: "v1", file: "cart/total.go", line: 17, kind: "record" as const };
+  assert.equal(probeProblem(ok), "");
+  assert.equal(probeProblem({ ...ok, message: "x" }), "A record takes no message.");
+});
+
+test("the record limits the UI shows are the gateway's and the Go SDK's", () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const num = (src: string, name: string) => src.match(new RegExp(`\\b${name}\\s+= ([^\\n]+)`))?.[1].trim();
+  assert.equal(num(read("src/debug/probes.go"), "RecordHits"), String(RECORD_LIMITS.hits));
+  const sdk = read("sdk/go/probe/record.go");
+  assert.equal(num(sdk, "RecordSteps"), String(RECORD_LIMITS.steps));
+  assert.equal(num(sdk, "RecordFor"), `${RECORD_LIMITS.seconds} * time.Second`);
 });

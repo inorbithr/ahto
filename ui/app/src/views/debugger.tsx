@@ -54,6 +54,14 @@ import {
   minutesLeft,
   personText,
   PROBE_LIMITS,
+  probeKind,
+  RECORD_LIMITS,
+  recordings,
+  stepBefore,
+  stepMoves,
+  varChanges,
+  type Recording,
+  type RecordStep,
   probeOpen,
   probeOrder,
   probeStateText,
@@ -1314,6 +1322,8 @@ function Probes(p: ListProps) {
                               {x.message}
                             </div>
                           </>
+                        ) : x.kind === "record" ? (
+                          "A recording of the call, step by step"
                         ) : (
                           "The values at the line"
                         )}
@@ -1434,7 +1444,7 @@ function ProbeHits({ probe }: { probe: Probe }) {
                   </div>
                 ))}
               </dl>
-            ) : probe.kind === "snapshot" ? (
+            ) : probe.kind !== "logpoint" ? (
               <div className="text-muted-foreground mt-1.5 text-[12px]">The site sent no values.</div>
             ) : null}
           </li>
@@ -1478,14 +1488,16 @@ function ProbeView({ id }: { id: string }) {
         <Note>Loading…</Note>
       ) : !p ? (
         <Note>The gateway has no probe with this id. It keeps ended probes for a while, then drops them.</Note>
+      ) : p.kind === "record" ? (
+        <RecordBody p={p} now={now} reload={r.reload} />
       ) : (
-        <ProbeBody p={p} now={now} />
+        <ProbeBody p={p} now={now} reload={r.reload} />
       )}
     </div>
   );
 }
 
-function ProbeBody({ p, now }: { p: Probe; now: number }) {
+function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => void }) {
   const { params, set } = useHashQuery();
   const h = useLoad((s) => listLogs({ probe_id: p.id, page_size: 500 }, s), `debug:probe-hits:${p.id}:${p.hits}`);
   // The gateway answers newest first; hit 1 is the first time the line ran.
@@ -1530,7 +1542,10 @@ function ProbeBody({ p, now }: { p: Probe; now: number }) {
             ) : null}
           </p>
         </div>
-        <Pill tone={tone}>{label}</Pill>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <Pill tone={tone}>{label}</Pill>
+          <ProbeActions probe={p} done={reload} />
+        </div>
       </header>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={n <= 1} onClick={() => go(n - 1)} className={TOOL}>
@@ -1600,6 +1615,340 @@ function ProbeBody({ p, now }: { p: Probe; now: number }) {
   );
 }
 
+/** A record probe: its recordings, one open, stepped through. A step is a site the recorded call ran, with the
+ *  values in scope there; the controls move between the steps the way a debugger steps, over the recording. */
+function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => void }) {
+  const { params, set } = useHashQuery();
+  const h = useLoad((s) => listLogs({ probe_id: p.id, page_size: 500 }, s), `debug:probe-hits:${p.id}:${p.hits}`);
+  const recs = useMemo(() => recordings(h.data?.logs ?? []), [h.data]);
+  const [watches, saveWatches] = useWatches(p.id);
+  const rec = recs.find((r) => r.id === params.get("rec")) ?? recs[0];
+  const steps = rec?.steps ?? [];
+  const found = steps.findIndex((s) => String(s.step) === params.get("step"));
+  const i = found >= 0 ? found : 0;
+  const cur: RecordStep | undefined = steps[i];
+  const vars = cur ? probeVars(cur.log) : [];
+  const b = cur ? stepBefore(steps, i) : null;
+  const before = b === null ? null : steps[b];
+  const changed = cur && before ? varChanges({ fn: before.fn, vars: probeVars(before.log) }, { fn: cur.fn, vars }) : new Set<string>();
+  const moves = stepMoves(steps, i);
+  const [label, tone] = probeStateText(p.state);
+  const go = (j: number | null) => {
+    if (rec && j !== null && steps[j]) set({ rec: rec.id, step: String(steps[j].step) });
+  };
+  const name = p.file.split("/").pop() || p.file;
+  const code = cur?.log.code?.repository ? cur.log.code : null;
+  const browse = code ? codeHref(code) : "";
+  const last = steps.length ? steps[steps.length - 1].step : 0;
+  const controls: [string, number | null, string][] = [
+    ["Restart", moves.restart, "Back to step 1, where the call started"],
+    ["← Back", moves.back, "The step before this one"],
+    ["Step into", moves.into, "The next step, inside a call this step makes when it makes one"],
+    ["Step over", moves.over, "The next step in this function or a caller: the calls this step makes are run through"],
+    ["Step out", moves.out, "The next step after this function returns, in the function that called it"],
+    ["Run to line", moves.again, "The next step on this same line"],
+  ];
+  const side = rec && cur ? <RecordSide p={p} rec={rec} cur={cur} i={i} vars={vars} now={now} /> : <ProbeSide p={p} hit={undefined} n={0} of={0} vars={[]} now={now} />;
+  return (
+    <>
+      <LeftPanel>{side}</LeftPanel>
+      <header className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">
+            Recording at {name}:{p.line}
+          </h1>
+          <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
+            <span>{p.service}</span>
+            <span>·</span>
+            <span>build {shortRef(p.version)}</span>
+            <span>·</span>
+            <span>
+              {cur ? `step ${cur.step} of ${last}` : h.data ? "no recordings yet" : "reading the recordings…"}
+              {recs.length > 1 ? ` · ${plural(recs.length, "recording")}` : ""}
+            </span>
+            {cur ? (
+              <>
+                <span>·</span>
+                <When ts={cur.log.time} now={now} clock />
+              </>
+            ) : null}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <Pill tone={tone}>{label}</Pill>
+          <ProbeActions probe={p} done={reload} />
+        </div>
+      </header>
+      {cur ? (
+        <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Step through the recording">
+          {controls.map(([text, j, title]) => (
+            <button key={text} type="button" disabled={j === null} onClick={() => go(j)} title={title} className={TOOL}>
+              {text}
+            </button>
+          ))}
+          {browse ? (
+            <a href={browse} className={TOOL}>
+              Open in the code browser
+            </a>
+          ) : null}
+          <CopyButton text={typeof location === "undefined" ? "" : location.href} label="Copy link" className={COPY_SMALL} />
+        </div>
+      ) : null}
+      <div className="lg:hidden">
+        <section className={CARD}>{side}</section>
+      </div>
+      {cur ? (
+        code ? (
+          <Excerpt code={code} probe after={vars.length ? <OnLine vars={vars} /> : null} />
+        ) : (
+          <section className={cn(CARD, "px-4 py-3.5 text-[13px] leading-[1.55]")}>
+            <h2 className="font-semibold">The code for this build is not in the lake</h2>
+            <p className="text-muted-foreground mt-1">
+              The service runs build <span className="text-foreground font-mono">{p.version || "(none)"}</span>, and no repository in the lake has a commit by that
+              name, so the lines around {placeText(cur.path, cur.line)} can't be shown.
+            </p>
+          </section>
+        )
+      ) : null}
+      <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
+          <h2 className="text-[13px] font-semibold">Steps</h2>
+          <span className="text-muted-foreground font-mono text-[11px]">
+            {p.hits} of {p.max_hits || RECORD_LIMITS.hits} kept over all recordings · at most {RECORD_LIMITS.steps} a recording
+            {probeOpen(p) ? " · reading every 5 s" : ""}
+          </span>
+        </div>
+        {h.error && !h.data ? (
+          <Failed error={h.error} retry={h.reload} />
+        ) : !h.data ? (
+          <Note>Loading…</Note>
+        ) : !rec ? (
+          <Note>
+            {p.state === "pending"
+              ? "No recordings: the probe waits for a person to approve it."
+              : probeOpen(p)
+                ? "No recordings yet. One starts when the line runs after the service picks the probe up."
+                : "The line did not run while the probe was on."}
+          </Note>
+        ) : (
+          <StepTable rec={rec} i={i} watches={watches} go={go} />
+        )}
+      </section>
+      {recs.length > 1 && rec ? <RecordingList recs={recs} open={rec.id} now={now} pick={(id) => set({ rec: id, step: null })} /> : null}
+      {cur ? (
+        <section className={cn(CARD, "overflow-hidden xl:hidden")}>
+          <StepDetail p={p} cur={cur} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
+        </section>
+      ) : null}
+      {cur ? (
+        <RightPanel>
+          <InspectorHead sentence title={`Step ${cur.step} · values`} />
+          <StepDetail p={p} cur={cur} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
+        </RightPanel>
+      ) : null}
+    </>
+  );
+}
+
+/** The time a step ran after the recording's first, to the microsecond the agent sent; "" when unreadable. */
+function stepAfter(rec: Recording, s: RecordStep): string {
+  const d = usOf(s.log.time) - usOf(rec.steps[0].log.time);
+  return Number.isFinite(d) && d >= 0 ? `+${usText(d)}` : "";
+}
+
+/** A recording's steps in order, each indented by how deep it ran below the recorded call; a row opens it.
+ *  A watch's column shows it across the steps. */
+function StepTable({ rec, i, watches, go }: { rec: Recording; i: number; watches: string[]; go: (j: number) => void }) {
+  const shown = watches.slice(0, 3);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-[12.5px]">
+        <thead>
+          <tr className={HEAD}>
+            <th>#</th>
+            <th>Function</th>
+            <th>Line</th>
+            <th>After</th>
+            {shown.map((e) => (
+              <th key={`w:${e}`} className="max-w-[200px] truncate font-mono normal-case tracking-normal" title={`Watch: ${e}`}>
+                {e}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rec.steps.map((s, j) => {
+            const vars = probeVars(s.log);
+            return (
+              <tr key={s.step} className={ROW} aria-selected={j === i} onClick={() => go(j)}>
+                <td className="font-mono tabular-nums">{s.step}</td>
+                <td className="max-w-[320px] truncate font-mono" title={s.fn} style={{ paddingLeft: `${12 + Math.min(s.depth, 8) * 14}px` }}>
+                  {s.depth ? <span className="text-muted-foreground">↳ </span> : null}
+                  {funcText(s.fn) || "—"}
+                </td>
+                <td className="font-mono whitespace-nowrap">{placeText(s.path, s.line)}</td>
+                <td className="text-muted-foreground font-mono whitespace-nowrap tabular-nums">{stepAfter(rec, s) || "—"}</td>
+                {shown.map((e) => {
+                  const r = watchValue(e, vars);
+                  return (
+                    <td key={`w:${e}`} className="max-w-[200px] truncate font-mono" title={r.text}>
+                      <WatchAnswer r={r} />
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Every recording the probe kept, newest first; a row opens it. */
+function RecordingList({ recs, open, now, pick }: { recs: Recording[]; open: string; now: number; pick: (id: string) => void }) {
+  return (
+    <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
+        <h2 className="text-[13px] font-semibold">Recordings</h2>
+        <span className="text-muted-foreground font-mono text-[11px]">newest first</span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-[12.5px]">
+          <thead>
+            <tr className={HEAD}>
+              <th>Started</th>
+              <th>Steps</th>
+              <th>Function</th>
+              <th>Trace</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recs.map((r) => {
+              const first = r.steps[0];
+              return (
+                <tr key={r.id} className={ROW} aria-selected={r.id === open} onClick={() => pick(r.id)}>
+                  <td className="font-mono whitespace-nowrap">
+                    <When ts={first.log.time} now={now} clock />
+                  </td>
+                  <td className="font-mono tabular-nums">{r.steps.length}</td>
+                  <td className="max-w-[320px] truncate font-mono" title={first.fn}>
+                    {funcText(first.fn) || "—"}
+                  </td>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    {first.log.trace_id ? (
+                      <a href={traceAt(first.log.trace_id, first.log.span_id || undefined)} className={cn(LINK, "font-mono")}>
+                        {first.log.trace_id.slice(0, 8)}
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** The left panel of a recording: this step's facts, the callers when the recording started, then the probe's. */
+function RecordSide({ p, rec, cur, i, vars, now }: { p: Probe; rec: Recording; cur: RecordStep; i: number; vars: [string, string][]; now: number }) {
+  const m = hitMarks(vars);
+  const after = stepAfter(rec, cur);
+  const rows: [string, ReactNode][] = [
+    ["Recording", rec.id],
+    ["Step", `${cur.step} of ${rec.steps[rec.steps.length - 1].step}`],
+    ["Function", funcText(cur.fn) || "—"],
+    ["Depth", cur.depth ? `${cur.depth} below the recorded call` : "the recorded call"],
+    ["Time", <When key="t" ts={cur.log.time} now={now} clock />],
+    ...(i > 0 && after ? ([["After step 1", after]] as [string, ReactNode][]) : []),
+    ["Values", vars.length ? plural(vars.length, "value") : "none"],
+    ...(m.masked ? ([["Masked", `${plural(m.masked, "value")} kept back as secret`]] as [string, ReactNode][]) : []),
+    ...(m.cut ? ([["Cut", `${plural(m.cut, "value")} past the 16 KB budget`]] as [string, ReactNode][]) : []),
+  ];
+  return (
+    <>
+      <Sec title="This step">
+        <Facts rows={rows} wrap />
+      </Sec>
+      <Sec title="Call stack at step 1">
+        {rec.frames.length ? (
+          <ol className="font-mono text-[12px] leading-[1.6]">
+            {rec.frames.map((f, k) => (
+              <li key={k} className="flex min-w-0 items-baseline justify-between gap-2">
+                <span className={cn("min-w-0 truncate", k === 0 ? "font-semibold" : "")} title={f.fn}>
+                  {funcText(f.fn)}
+                </span>
+                <span className="text-muted-foreground shrink-0">{f.place}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-muted-foreground text-[12.5px]">The first step of this recording was not kept, so its callers are not known.</p>
+        )}
+      </Sec>
+      <ProbeSide p={p} hit={undefined} n={0} of={0} vars={[]} now={now} />
+    </>
+  );
+}
+
+/** The open step: its values as a tree, the ones changed since the step before in the same function marked, its
+ *  watches, then the request it ran in. */
+function StepDetail({
+  p,
+  cur,
+  before,
+  vars,
+  changed,
+  watches,
+  saveWatches,
+  now,
+}: {
+  p: Probe;
+  cur: RecordStep;
+  before: RecordStep | null;
+  vars: [string, string][];
+  changed: Set<string>;
+  watches: string[];
+  saveWatches: (next: string[]) => void;
+  now: number;
+}) {
+  const all = JSON.stringify(Object.fromEntries(vars.map(([k, v]) => [k, valueTree(v)])), null, 2);
+  const mark = <span className="text-warning shrink-0 font-sans text-[10.5px] font-medium tracking-[0.02em] uppercase">changed</span>;
+  return (
+    <>
+      <Sec title="Variables" aside={vars.length ? <CopyButton text={all} label="Copy as JSON" className={COPY_SMALL} /> : null}>
+        {vars.length ? (
+          <>
+            <ul className="font-mono text-[12px] leading-[1.7]">
+              {vars.map(([k, v]) => (
+                <ValueRow key={k} name={k} v={valueTree(v)} depth={0} mark={changed.has(k) ? mark : undefined} />
+              ))}
+            </ul>
+            <p className="text-muted-foreground mt-2 text-[11.5px]">
+              {before
+                ? changed.size
+                  ? `${plural(changed.size, "value")} new or changed since step ${before.step}, the step before in ${funcText(cur.fn) || "this function"}.`
+                  : `Nothing changed since step ${before.step}, the step before in ${funcText(cur.fn) || "this function"}.`
+                : cur.depth || cur.step > 1
+                  ? "The first step in this call of the function, so nothing to compare with."
+                  : "The values when the recorded call reached this line."}
+            </p>
+          </>
+        ) : (
+          <p className="text-muted-foreground text-[12.5px]">Step {cur.step} sent no values.</p>
+        )}
+      </Sec>
+      <Watches vars={vars} watches={watches} save={saveWatches} />
+      <RequestSec hit={cur.log} what="step" />
+      <ChangedSince service={p.service} version={p.version} code={p.code} now={now} />
+    </>
+  );
+}
+
 const TOOL =
   "border-input bg-background hover:bg-accent inline-flex h-7 items-center rounded-md border px-2.5 text-[12px] disabled:pointer-events-none disabled:opacity-50";
 
@@ -1639,10 +1988,10 @@ function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | un
         <Facts
           wrap
           rows={[
-            ["Kind", p.kind === "logpoint" ? "logpoint" : "snapshot"],
+            ["Kind", probeKind(p.kind)],
             ["Line", `${p.file}:${p.line}`],
             ["State", probeStateText(p.state)[0]],
-            ["Hits", `${p.hits} of ${p.max_hits || PROBE_LIMITS.hits}`],
+            p.kind === "record" ? ["Steps", `${p.hits} of ${p.max_hits || RECORD_LIMITS.hits}`] : ["Hits", `${p.hits} of ${p.max_hits || PROBE_LIMITS.hits}`],
             ["Asked by", personText(p.requested_by) || "—"],
             ...(p.approved_by ? ([["Approved by", personText(p.approved_by)]] as [string, ReactNode][]) : []),
             p.end_time
@@ -1892,40 +2241,47 @@ function HitDetail({
         </Sec>
       )}
       {snapshot ? <Watches vars={vars} watches={watches} save={saveWatches} /> : null}
-      <Sec title="Request">
-        {hit.trace_id ? (
-          <Facts
-            rows={[
-              [
-                "Trace",
-                <a key="t" href={traceAt(hit.trace_id)} className={LINK}>
-                  {hit.trace_id.slice(0, 16)}
-                </a>,
-              ],
-              ...(hit.span_id
-                ? ([
-                    [
-                      "Span",
-                      <a key="s" href={traceAt(hit.trace_id, hit.span_id)} className={LINK}>
-                        {hit.span_id}
-                      </a>,
-                    ],
-                  ] as [string, ReactNode][])
-                : []),
-            ]}
-          />
-        ) : (
-          <p className="text-muted-foreground text-[12.5px]">The line ran outside a traced request, so this hit has no trace.</p>
-        )}
-      </Sec>
+      <RequestSec hit={hit} what="hit" />
       <ChangedSince service={p.service} version={p.version} code={p.code} now={now} />
     </>
   );
 }
 
+/** The request a hit or a step ran in: its trace and span, each a link to the trace. */
+function RequestSec({ hit, what }: { hit: LogRecord; what: string }) {
+  return (
+    <Sec title="Request">
+      {hit.trace_id ? (
+        <Facts
+          rows={[
+            [
+              "Trace",
+              <a key="t" href={traceAt(hit.trace_id)} className={LINK}>
+                {hit.trace_id.slice(0, 16)}
+              </a>,
+            ],
+            ...(hit.span_id
+              ? ([
+                  [
+                    "Span",
+                    <a key="s" href={traceAt(hit.trace_id, hit.span_id)} className={LINK}>
+                      {hit.span_id}
+                    </a>,
+                  ],
+                ] as [string, ReactNode][])
+              : []),
+          ]}
+        />
+      ) : (
+        <p className="text-muted-foreground text-[12.5px]">The line ran outside a traced request, so this {what} has no trace.</p>
+      )}
+    </Sec>
+  );
+}
+
 /** One value in the tree: a list or a map opens to its items (the top level starts open); a masked or cut value
  *  says so rather than showing a value. */
-function ValueRow({ name, v, depth }: { name: string; v: unknown; depth: number }) {
+function ValueRow({ name, v, depth, mark }: { name: string; v: unknown; depth: number; mark?: ReactNode }) {
   const [open, setOpen] = useState(depth === 0);
   const kids = Array.isArray(v) ? v.map((x, i) => [String(i), x] as const) : v && typeof v === "object" ? Object.entries(v as Record<string, unknown>) : null;
   const leaf =
@@ -1945,6 +2301,7 @@ function ValueRow({ name, v, depth }: { name: string; v: unknown; depth: number 
           <span className="text-muted-foreground w-3 shrink-0">{open ? "▾" : "▸"}</span>
           <span className="text-[var(--tone-blue)]">{name}</span>
           <span className="text-muted-foreground">{Array.isArray(v) ? `[${kids.length}]` : `{${kids.length}}`}</span>
+          {mark}
         </button>
       ) : (
         <div className="flex gap-1.5">
@@ -1952,6 +2309,7 @@ function ValueRow({ name, v, depth }: { name: string; v: unknown; depth: number 
           <span className="text-[var(--tone-blue)] shrink-0">{name}</span>
           <span className="text-muted-foreground">=</span>
           {leaf}
+          {mark}
         </div>
       )}
       {kids && open ? (
