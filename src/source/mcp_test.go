@@ -191,13 +191,19 @@ func TestMCPLinePages(t *testing.T) {
 		t.Errorf("get_file with skip: %v %v", res, err)
 	}
 
-	// The resources: the schema, and a file by ahto://{repo}/{commit}/{+path}, on the
-	// brief and the full server. The file is whole: a resource is not cut by max_bytes,
-	// only by get_file's own caps (TestFileText), which _meta then says.
+	// The resources: the schema, the skill (src/protocol/mcpskills.go), and a file by
+	// ahto://{repo}/{commit}/{+path}, on the brief and the full server. The file is whole: a
+	// resource is not cut by max_bytes, only by get_file's own caps (TestFileText), which
+	// _meta then says.
 	for _, s := range []*mcp.ClientSession{session, full} {
 		rs, err := s.ListResources(t.Context(), nil)
-		if err != nil || len(rs.Resources) != 1 || rs.Resources[0].URI != "ahto://schema" {
-			t.Fatalf("resources/list: %v %v", rs, err)
+		var uris []string
+		for _, r := range rs.Resources {
+			uris = append(uris, r.URI)
+		}
+		slices.Sort(uris)
+		if err != nil || strings.Join(uris, " ") != "ahto://schema skill://ahto-mcp/SKILL.md" {
+			t.Fatalf("resources/list: %q %v", uris, err)
 		}
 		ts, err := s.ListResourceTemplates(t.Context(), nil)
 		if err != nil || len(ts.ResourceTemplates) != 1 || ts.ResourceTemplates[0].URITemplate != "ahto://{repo}/{commit}/{+path}" {

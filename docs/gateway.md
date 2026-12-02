@@ -171,7 +171,8 @@ that is unknown or denied answers `Unimplemented`.
 ### MCP
 
 ```sh
-mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder, with its write token
+ahto setup           # register the gateway as "ahto" with every coding agent found, with its write token, and install its skill
+mise run mcp:add      # the same from this checkout
 mise run mcp:tools    # print the tool table as JSON, serve nothing
 ```
 
@@ -258,7 +259,7 @@ browser cannot write to ahto behind your back. Reads need nothing. `ahto write-t
 the token: the gateway mints it on first use and keeps it beside the lake. Register a
 client with it, for example
 `claude mcp add --transport http --header "Ahto-Write: $(ahto write-token)" ahto http://127.0.0.1:8080/mcp`;
-`mise run mcp:add` and `scripts/get.sh --claude` do this for Claude Code. A write without the
+`ahto setup` does this for every agent it finds ([Set up coding agents](#set-up-coding-agents)). A write without the
 token is refused with a message that says the same. A session that stays open (stdio or
 SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
 and its tools appear.
@@ -294,14 +295,48 @@ the machine (ADR 0012, RFC 0019). The files are committed:
 | `CLAUDE.md` | Claude Code | `@AGENTS.md`, so both read one text |
 | `.mcp.json` | Claude Code, VS Code Copilot, Grok | the server `ahto` at `${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}` |
 | `.claude/settings.json` | Claude Code | turns `ahto` on and allows its read-only tools with no prompt |
-| `.claude/skills/ahto-mcp/` | Claude Code, Cursor, Cline, opencode, Amp, Goose | the skill: the order of calls, cut answers, what not to call |
-| `.agents/skills/ahto-mcp` | Codex, Gemini, Zed, Amp, Goose | a link to the same skill |
+| `skills/ahto-mcp/` | the `ahto` binary | the skill: the order of calls, cut answers, what not to call; embedded, served and installed from here |
+| `.claude/skills/ahto-mcp` | Claude Code, Cline, opencode, Amp, Goose | a link to `skills/ahto-mcp` |
+| `.agents/skills/ahto-mcp` | Codex, Gemini, Cursor, VS Code, Zed, Amp, Goose | a link to `skills/ahto-mcp` |
 
 Claude Code asks once whether to trust the folder; after that the server and the read-only
 tools work. The tools that change state (adding, removing or syncing a repository, adding a
 function, changing settings, running an agent) still ask each time. Set `AHTO_MCP_URL` when
 the gateway runs on another port. Personal settings go in `.claude/settings.local.json`,
 which git ignores, as it ignores every other file in `.claude/`.
+
+### Set up coding agents
+
+Outside this repository an agent needs the server registered and the skill installed once.
+`ahto setup` does both for every agent it finds on the machine, and leaves alone what is
+already there:
+
+| Agent | Found by | MCP server | Skill |
+|---|---|---|---|
+| Claude Code | `claude` on PATH | `claude mcp add --scope user` | `~/.claude/skills/ahto-mcp` |
+| Codex | `codex` on PATH | `[mcp_servers.ahto]` in `~/.codex/config.toml` | `~/.agents/skills/ahto-mcp` |
+| Gemini CLI | `gemini` on PATH | `gemini mcp add --scope user` | `~/.agents/skills/ahto-mcp` |
+| Cursor | `~/.cursor` | `mcpServers.ahto` in `~/.cursor/mcp.json` | `~/.cursor/skills/ahto-mcp` |
+| VS Code | `code` on PATH | `code --add-mcp` | `~/.agents/skills/ahto-mcp` |
+
+```sh
+ahto setup --dry-run              # say what it would do, change nothing
+ahto setup                        # every agent found
+ahto setup --agent cursor         # one agent; repeat the flag for more
+ahto setup --mcp-url http://127.0.0.1:9090/mcp
+```
+
+Each server gets the `Ahto-Write` header with the write token; the token is never printed,
+and the files that hold it are written 0600. An agent that already has a server named `ahto`
+keeps it as it is; remove it there and run `ahto setup` again to replace it. A skill folder
+that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` runs
+`ahto setup` after the install, and `--claude` runs it for Claude Code only.
+
+The skill also travels over MCP. The gateway serves the extension
+`io.modelcontextprotocol/skills` (SEP-2640): `skills/list` names each skill and its files,
+`skills/get` returns one, and each file is the resource `skill://ahto-mcp/SKILL.md`, so
+`resources/read` works for a client that does not know the extension. A client can load the
+skill from the gateway it already talks to, with nothing installed.
 
 ## The source service
 
