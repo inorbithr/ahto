@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -438,7 +439,7 @@ func TestConnectOldConnection(t *testing.T) {
 
 	nc := start(t, sc, onlyA)
 	c := open(nc)
-	eventually(t, "a closes the stranger's connection", c.IsClosed)
+	testwait.Eventually(t, "a closes the stranger's connection", c.IsClosed)
 	nc.h = staleHost{nc.h, c}
 	if err := nc.connect(t.Context(), *ai); !errors.Is(err, errRefused) {
 		t.Errorf("connect over a connection the peer closed returned %v, want a refusal", err)

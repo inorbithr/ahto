@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inorbithr/ahto/src/testwait"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 )
@@ -52,7 +53,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 	if err := nc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "c connects to b", func() bool { return connected(nc, b) })
+	testwait.Eventually(t, "c connects to b", func() bool { return connected(nc, b) })
 	const learned = "/ip4/127.0.0.1/tcp/1" // learned after the last dial run, so only Close saves it
 	nc.h.Peerstore().AddAddr(b, ma.StringCast(learned), time.Hour)
 	if err := nc.Close(); err != nil {
@@ -73,7 +74,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 	if err := nc2.Start(t.Context()); err == nil {
 		t.Fatal("Start returned nil with the only bootstrap peer down")
 	}
-	eventually(t, "c reaches b from its saved addresses", func() bool { return connected(nc2, b) })
+	testwait.Eventually(t, "c reaches b from its saved addresses", func() bool { return connected(nc2, b) })
 }
 
 // Only live members' addresses are loaded and kept, the last-known ones too once the
