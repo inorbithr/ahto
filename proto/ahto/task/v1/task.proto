@@ -14,6 +14,7 @@ package ahto.task.v1;
 
 import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -383,7 +384,7 @@ message ListTasksResponse {
 // GetTaskRequest is the input of GetTask.
 message GetTaskRequest {
   // The task.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetTaskResponse is the output of GetTask.
@@ -407,7 +408,7 @@ message GetTaskResponse {
 // GetTreeRequest is the input of GetTree.
 message GetTreeRequest {
   // The task at the top. Empty is every project.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // How many levels under it: 0 is every level. At most 100.
   int32 depth = 2;
   // Include removed tasks.
@@ -443,7 +444,7 @@ message AddTaskRequest {
   // The parent. Empty adds a project.
   string parent_id = 1;
   // A short title. Required.
-  string title = 2;
+  string title = 2 [(google.api.field_behavior) = REQUIRED];
   // What the task is, in Markdown.
   string body = 3;
   // backlog when not given. Not done or dropped.
@@ -479,14 +480,14 @@ message AddTaskResponse {
 // UpdateTaskRequest is the input of UpdateTask.
 message UpdateTaskRequest {
   // The task.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // The version the change was made on, as GetTask gave it. Empty skips the check.
   string expected_version = 2;
   // The new values of the fields update_mask names.
-  Task task = 3;
+  Task task = 3 [(google.api.field_behavior) = REQUIRED];
   // The fields to change: title, body, size, hours, start_on, due_on, labels,
   // assignee, repository_id, acceptance, evidence and pr.
-  google.protobuf.FieldMask update_mask = 4;
+  google.protobuf.FieldMask update_mask = 4 [(google.api.field_behavior) = REQUIRED];
 }
 
 // UpdateTaskResponse is the output of UpdateTask.
@@ -498,7 +499,7 @@ message UpdateTaskResponse {
 // MoveTaskRequest is the input of MoveTask.
 message MoveTaskRequest {
   // The task.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // The version read before; a stale one answers ABORTED with the task as it is.
   string expected_version = 2;
   // The new parent. Empty makes it a project.
@@ -518,11 +519,11 @@ message MoveTaskResponse {
 // SetStateRequest is the input of SetState.
 message SetStateRequest {
   // The task.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // The version read before; a stale one answers ABORTED with the task as it is.
   string expected_version = 2;
   // The new state.
-  State state = 3;
+  State state = 3 [(google.api.field_behavior) = REQUIRED];
   // Why: needed to drop a task and to leave done.
   string reason = 4;
   // Added to the task's evidence: what shows it is done.
@@ -542,11 +543,11 @@ message SetStateResponse {
 // AddLinkRequest is the input of AddLink.
 message AddLinkRequest {
   // The task the link starts at: for depends_on, the one that waits.
-  string from_id = 1;
+  string from_id = 1 [(google.api.field_behavior) = REQUIRED];
   // The task it points to.
-  string to_id = 2;
+  string to_id = 2 [(google.api.field_behavior) = REQUIRED];
   // depends_on, relates or duplicates.
-  LinkKind kind = 3;
+  LinkKind kind = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // AddLinkResponse is the output of AddLink.
@@ -558,11 +559,11 @@ message AddLinkResponse {
 // RemoveLinkRequest is the input of RemoveLink.
 message RemoveLinkRequest {
   // The task the link starts at.
-  string from_id = 1;
+  string from_id = 1 [(google.api.field_behavior) = REQUIRED];
   // The task it points to.
-  string to_id = 2;
+  string to_id = 2 [(google.api.field_behavior) = REQUIRED];
   // The kind of the link.
-  LinkKind kind = 3;
+  LinkKind kind = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // RemoveLinkResponse is the output of RemoveLink. It has no fields.
@@ -571,9 +572,9 @@ message RemoveLinkResponse {}
 // AddCommentRequest is the input of AddComment.
 message AddCommentRequest {
   // The task.
-  string task_id = 1;
+  string task_id = 1 [(google.api.field_behavior) = REQUIRED];
   // Markdown.
-  string text = 2;
+  string text = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 // AddCommentResponse is the output of AddComment.
@@ -585,7 +586,7 @@ message AddCommentResponse {
 // RemoveTaskRequest is the input of RemoveTask.
 message RemoveTaskRequest {
   // The task; its subtree goes with it.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
   // The version read before; a stale one answers ABORTED with the task as it is.
   string expected_version = 2;
   // Why, kept in the op.
@@ -802,7 +803,7 @@ message TaskExport {
 // ImportRequest is the input of Import.
 message ImportRequest {
   // What Export answered, on this node or another.
-  TaskExport export = 1;
+  TaskExport export = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ImportResponse is the output of Import.

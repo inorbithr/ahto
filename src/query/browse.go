@@ -865,7 +865,7 @@ const topN = 10
 // File is the entry at path of commit, a commit of the repository, with its owners and
 // co-changed files. path names a blob, a symlink or a gitlink, not a directory.
 func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo, error) {
-	return r.FileTimed(ctx, commit, path, nil)
+	return r.FileTimed(ctx, commit, path, nil, nil)
 }
 
 // FileTimings is the time File spent in each of its phases. A nil *FileTimings asks for
@@ -885,8 +885,12 @@ func (ft *FileTimings) lap(t *time.Time, d func(*FileTimings) *time.Duration) {
 }
 
 // FileTimed is File that adds the time of each phase to ft when it is not nil. The chain
-// of the first-parent history is counted with the owners, which follow it.
-func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings) (FileInfo, error) {
+// of the first-parent history is counted with the owners, which follow it. When gate is
+// not nil it is called with the entry as soon as the entry is known, before the owners and
+// the co-changes are read, and an error it returns ends the call: a caller that can refuse
+// a request from the entry (a line past the end of the file) does not pay for them. The
+// owners and the co-changes are read together, as they share only the chain.
+func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error) (FileInfo, error) {
 	var t time.Time
 	if ft != nil {
 		t = time.Now()
@@ -922,6 +926,11 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		return FileInfo{}, invalid("%s at %s is a directory; GetTree lists it", path, commit)
 	}
 	info := FileInfo{Entry: es[0], Owners: []Owner{}, CoChanges: []CoChange{}}
+	if gate != nil {
+		if err := gate(es[0]); err != nil {
+			return FileInfo{}, err
+		}
+	}
 	ch, start, release, err := r.chain(ctx, commit)
 	if err != nil {
 		return FileInfo{}, err
@@ -935,13 +944,28 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 	}
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	if info.Owners, err = r.owners(ctx, commit, path, topN, Range{}); err != nil {
-		return FileInfo{}, err
-	}
-	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Owners })
+	// The owners read the commit graph and the co-changes read fp_chain, so they run together.
+	var (
+		wg      sync.WaitGroup
+		ownErr  error
+		ownEnd  time.Time
+		coStart = time.Now()
+	)
+	wg.Go(func() {
+		info.Owners, ownErr = r.owners(ctx, commit, path, topN, Range{})
+		ownEnd = time.Now()
+	})
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
 `+CoChangeSQL(changes, "t", "$3")+` ORDER BY n DESC, path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
-	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.CoChanges })
+	coEnd := time.Now()
+	wg.Wait()
+	if ft != nil {
+		ft.Owners += ownEnd.Sub(coStart)
+		ft.CoChanges += coEnd.Sub(coStart)
+	}
+	if ownErr != nil {
+		return FileInfo{}, ownErr
+	}
 	if err != nil {
 		return FileInfo{}, err
 	}

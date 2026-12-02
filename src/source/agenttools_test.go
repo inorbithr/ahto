@@ -222,6 +222,23 @@ func TestAgentTools(t *testing.T) {
 			t.Errorf("explain_symbol has no row %v in\n%v", want, rows)
 		}
 	}
+	// One definition: a caller's detail does not name the definition it is of.
+	for _, r := range rows {
+		if r["section"] == "caller" && (strings.Contains(r["detail"], " of ") || !strings.HasSuffix(r["detail"], " call")) {
+			t.Errorf("a caller of the only Open names its definition: %v", r)
+		}
+	}
+	// Several definitions (T.Run and R.Run): each caller says which one it calls.
+	run := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run"}))
+	named := 0
+	for _, r := range run {
+		if r["section"] == "caller" && strings.Contains(r["detail"], " call of ") {
+			named++
+		}
+	}
+	if named == 0 {
+		t.Errorf("callers of Run, defined twice, do not name their definition in\n%v", run)
+	}
 	// A test file is under test only, not also among the callers.
 	if has(rows, map[string]string{"section": "caller", "path": "pkg/a/a_test.go"}) {
 		t.Errorf("a test file is listed as a caller in\n%v", rows)
@@ -296,11 +313,11 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["change"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["subject"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
 		t.Errorf("symbol_history nosuchpkg.Open = %v, want one not_found row with the hint", got)
 	}
-	// The matched column says the rule, the same in the three tools.
+	// The matched column says the rule, the same in the three tools; for a name it is empty (null).
 	for _, c := range []struct{ tool, name, container, want string }{
-		{"explain_symbol", "Open", "", "name"}, {"explain_symbol", "T.Run", "", "container"}, {"explain_symbol", "Run", "T", "container"}, {"explain_symbol", "a.Open", "", "directory"},
-		{"symbol_history", "Open", "", "name"}, {"symbol_history", "T.Run", "", "container"}, {"symbol_history", "a.Open", "", "directory"},
-		{"similar_code", "Open", "", "name"}, {"similar_code", "T.Run", "", "container"}, {"similar_code", "a.Open", "", "directory"},
+		{"explain_symbol", "Open", "", ""}, {"explain_symbol", "T.Run", "", "container"}, {"explain_symbol", "Run", "T", "container"}, {"explain_symbol", "a.Open", "", "directory"},
+		{"symbol_history", "Open", "", ""}, {"symbol_history", "T.Run", "", "container"}, {"symbol_history", "a.Open", "", "directory"},
+		{"similar_code", "Open", "", ""}, {"similar_code", "T.Run", "", "container"}, {"similar_code", "a.Open", "", "directory"},
 	} {
 		rows := must(runTool(t, f, c.tool, map[string]string{"name": c.name, "container": c.container}))
 		if len(rows) == 0 || !slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] == c.want }) || slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] != c.want }) {
