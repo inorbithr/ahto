@@ -30,7 +30,7 @@ func DepsCommand() *ucli.Command {
 		Usage: "plan dependency updates from the versions the registries list",
 		Description: "Go modules and npm packages from the manifests, GitHub Actions from the workflows and mise tools from mise.toml. " +
 			"The cooldown comes from .ahto/deps.yaml, else .github/dependabot.yml, else 7 days.",
-		Category: "Query",
+		Category: "Ask the lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "sync", Usage: "read the registries for the direct dependencies of repositories",

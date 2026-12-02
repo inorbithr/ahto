@@ -28,7 +28,7 @@ import (
 func UICommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "ui",
-		Category: "Serve",
+		Category: "Gateway",
 		Usage:    "print a one-time code that signs the web UI in as this node's owner",
 		Description: "With identity on, the gateway asks every caller for a session. `ahto ui` signs a " +
 			"challenge with this node's key, over loopback, and prints a code that works once, for " +
