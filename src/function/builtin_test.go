@@ -132,6 +132,42 @@ func TestBuiltinList(t *testing.T) {
 	}
 }
 
+// TestBuiltinCacheVersion: a pure built-in with a Version is answered from the cache while
+// the version holds and computed again when it changes, the way explain_symbol's answers
+// follow an advisory sync.
+func TestBuiltinCacheVersion(t *testing.T) {
+	ctx := context.Background()
+	version := "feeds-1"
+	b := words()
+	b.Version = func() string { return version }
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{b}, CompileDir: compileDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	call := func() bool {
+		t.Helper()
+		out, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r", CommitOid: strings.Repeat("cd", 20), Args: map[string]string{"n": "2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.GetCached()
+	}
+	if call() {
+		t.Fatal("the first call is cached")
+	}
+	if !call() {
+		t.Fatal("a second call at the same version is not cached")
+	}
+	version = "feeds-2"
+	if call() {
+		t.Fatal("a call after the version changed is served from the cache")
+	}
+	if !call() {
+		t.Fatal("a second call at the new version is not cached")
+	}
+}
+
 func TestBuiltinCall(t *testing.T) {
 	ctx := context.Background()
 	s := builtinServer(t)

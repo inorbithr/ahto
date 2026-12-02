@@ -33,12 +33,12 @@ func (s *Server) agentTools() []function.Builtin {
 	}
 	return append([]function.Builtin{
 		s.lake(function.Builtin{
-			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true,
+			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
 			Description: "Everything about one symbol in one answer: its definitions (kind, container, signature), doc, callers, callees, references, the tests that reach it, " +
-				"the commits that changed it and its owners. The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
+				"the commits that changed it, its owners, the files most often changed in those same commits (co_change) and the CVE or GHSA fixes among them (security). The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
 				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
 				"A name the tree does not define answers one not_found row.",
-			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests"},
+			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
 		}, agentQuery(explainSymbol)),
@@ -180,10 +180,23 @@ func isTest(col string) string {
 	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
 }
 
-// symbolCols are the columns of a definition table d: start_line counts from the doc
-// comment, line is the line of the declaration itself (a function's func line).
+// symbolCols are the columns of a definition table, read from symbols s in the tree f;
+// addSymbols adds line, the line of the declaration itself (a function's func line),
+// since start_line counts from the doc comment.
 var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, ` + query.DeclLineSQL("s") + ` AS line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+  s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+
+// addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
+// clause over f and symbols s) with line: the line after the last line of the
+// definition's doc comment, else start_line. The doc comments are read in one grouped
+// join over the definitions' blobs, not one subquery per definition.
+func addSymbols(p *parts, name, from string, args ...any) {
+	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
+	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
+  coalesce(dc.line, ds.start_line)::BIGINT AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
+FROM `+name+`_s ds LEFT JOIN (SELECT c.blob_oid, c.symbol_idx, max(c.end_line) + 1 AS line FROM comments c
+  WHERE c.blob_oid IN (SELECT blob_oid FROM `+name+`_s) GROUP BY ALL) dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
+}
 
 // symbolName is the name and container params as the symbols table has them: a leading
 // star of the container is ignored, and a name written Type.Method (or Type::Method), as
@@ -272,7 +285,7 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 // tree f: at most max, code before tests and declarations before fields.
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
-	p.sql("d", `SELECT `+symbolCols+` FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
+	addSymbols(p, "d", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
 QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line) <= `+strconv.Itoa(max), args...)
 }
 
@@ -298,7 +311,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
-    WHEN d.dir <> '' AND EXISTS (SELECT 1 FROM imports i WHERE i.blob_oid = c.blob_oid AND ` + underDir("i.path", "d.dir") + `) THEN 2
+    WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0,
   CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
     ltrim(regexp_extract_all(cs.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(cs.signature, '` + goParam + `', 1), c.qualifier)], '*')
@@ -306,6 +319,8 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
   ptype = ltrim(d.container, '*') OR ends_with(ptype, '.' || ltrim(d.container, '*')) AS fit
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
+LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
+  JOIN imports i ON ` + underDir("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + underDir("c.import_path", "d.dir") + `)
@@ -394,6 +409,18 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	addHistory(p, call, true)
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
+	// sc is the commits that changed the symbol; its co-changes are counted over the
+	// whole history, not only the path the definition was looked for under.
+	p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+	all := "h"
+	if call.Args["path"] != "" {
+		ha, err := r.ChangesQuery(ctx, c, "")
+		if err != nil {
+			return "", nil, err
+		}
+		p.add("ha", ha)
+		all = "ha"
+	}
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	p.sql("u", `
   SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
@@ -429,7 +456,16 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   UNION ALL
   SELECT 8, 'owner', NULL, NULL, `+query.HideEmailsSQL("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
-  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`, call.Args["name"], noMatchHint(call))
+  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name
+  UNION ALL
+  SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
+    row_number() OVER (ORDER BY n DESC, path)
+  FROM (`+query.CoChangeSQL(all, "sc", "SELECT path FROM d")+`)
+  UNION ALL
+  SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
+    coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
+    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
+  FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call))
 	return cut(call, ", (SELECT rule FROM rule) AS matched"), nil, nil
 }
 
@@ -455,7 +491,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	addRule(p, call)
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
-	p.sql("t", `SELECT `+symbolCols+` FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
+	addSymbols(p, "t", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
@@ -631,7 +667,7 @@ func impact(ctx context.Context, r *query.Repo, c git.OID, call function.Builtin
 	}
 	p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
 	// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-	p.sql("d", `SELECT `+symbolCols+` FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
+	addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	p.sql("callers", callersSQL)
@@ -652,7 +688,6 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
     row_number() OVER (ORDER BY n DESC, path)
-  FROM (SELECT h.path, count(DISTINCT h.commit_oid) AS n FROM h JOIN touched t ON t.commit_oid = h.commit_oid
-    WHERE h.path NOT IN (SELECT path FROM chg) GROUP BY h.path)`)
+  FROM (`+query.CoChangeSQL("h", "touched", "SELECT path FROM chg")+`)`)
 	return cut(call, ""), nil, nil
 }
