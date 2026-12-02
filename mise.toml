@@ -235,6 +235,10 @@ run = "go test -run '^$' -bench '^BenchmarkAgent' -benchmem -count 5 ./src/sourc
 description = "A whole tool call over MCP: gateway, Invoke, in-process gRPC, service and JSON back, warm and cold (RFC 0043 D3)"
 run = "go test -run '^$' -bench '^BenchmarkMCPCall' -benchmem -count 5 ./src/source"
 
+[tasks."bench:probe"]
+description = "What a live debug probe costs a busy service: a fixed request rate with zero, one and two probes armed; added latency and CPU (issue 276, PRD 0005)"
+run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3 -tags=duckdb_arrow ./src/debug"
+
 # ---- sandbox (RFC 0028) ----
 
 [tasks."sandbox:image"]
