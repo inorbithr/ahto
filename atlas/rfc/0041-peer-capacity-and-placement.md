@@ -1,6 +1,6 @@
 ---
 kind: rfc
-number: 40
+number: 41
 title: Peer capacity and placement
 status: draft
 date: 2026-12-01
