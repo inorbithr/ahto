@@ -77,3 +77,15 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 		t.Error("GetSchema of an fn_ table no function wrote: no error")
 	}
 }
+
+// Every column a built-in answers has a description, so ahto query schema and the
+// function listing say what it holds (issue 304).
+func TestBuiltinColumnsDescribed(t *testing.T) {
+	for _, b := range (&Server{}).Builtins() {
+		for _, c := range b.Columns {
+			if strings.TrimSpace(c.Description) == "" {
+				t.Errorf("built-in %s: column %s has no description", b.Name, c.Name)
+			}
+		}
+	}
+}

@@ -126,7 +126,6 @@ func (cs *Columns) UnmarshalYAML(node *yaml.Node) error {
 // read reads a mapping of name to type, keeping its order. A value is the type alone
 // (name: varchar) or a mapping with the type and a description
 // (name: {type: varchar, description: what it holds}).
-
 func (cs *Columns) read(node *yaml.Node, field string) error {
 	if node.Kind != yaml.MappingNode {
 		return errors.New(field + ": want a mapping of name to type")

@@ -392,9 +392,9 @@ func (s *Server) repoSummary() function.Builtin {
 			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
 		Tags:   []string{"repositories", "commits", "authors", "overview"},
 		Params: []function.Param{limitParam(100)},
-		Columns: []function.Col{{Name: "repo", Type: function.Text}, {Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
-			{Name: "first_time", Type: function.Int}, {Name: "last_time", Type: function.Int},
-			{Name: "last_commit", Type: function.Text}, {Name: "last_subject", Type: function.Text}},
+		Columns: []function.Col{{Name: "repo", Type: function.Text, Description: "the repository's name"}, {Name: "commits", Type: function.Int, Description: "commits along the head's first-parent history"}, {Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
+			{Name: "first_time", Type: function.Int, Description: "author time of the first commit, Unix seconds"}, {Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"},
+			{Name: "last_commit", Type: function.Text, Description: "the head commit's id"}, {Name: "last_subject", Type: function.Text, Description: "the head commit's subject line"}},
 		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
 			if call.Commit != "" {
 				return nil, status.Error(codes.InvalidArgument, "repo_summary reads each repository's head and takes no commit")

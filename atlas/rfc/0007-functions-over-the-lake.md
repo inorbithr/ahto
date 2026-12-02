@@ -1174,5 +1174,7 @@ description, else the fixed text "written by a function of the lake". Adding or 
 with no `function.yaml` answers "no function.yaml in <folder>", the folder as the caller wrote it,
 and a missing folder "no folder <folder>"; neither names a resolved path. Tests:
 `TestManifestColumnDescription`, `TestReadFolderMissingManifest`, `TestGetSchemaFunctionTables`.
-Not done: descriptions for the built-in output columns that have none (129 of 181 on 2026-12-02);
-the issue names it and it is a content pass over every built-in, left for its own change.
+Every built-in output column now has a description (129 of 181 had none on 2026-12-02), written
+from the code that fills it; `TestBuiltinColumnsDescribed` fails when a built-in column has none.
+similar_code now answers the declaration line like largest_functions and duplicate_functions
+(`query.DeclLineSQL`), with line assertions for all three in `TestAgentTools`.
