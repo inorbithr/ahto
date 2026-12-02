@@ -145,7 +145,12 @@ func (p *Policy) Name(id peer.ID) string {
 
 // gater refuses every peer the current policy does not allow. Addresses are not
 // checked: who a peer is decides, and it is known once the handshake proves the key.
-type gater struct{ policy atomic.Pointer[Policy] }
+type gater struct {
+	policy atomic.Pointer[Policy]
+	// secured, when set, runs after the gater let a secured peer in. Tests use it to hold
+	// a connection between the gater and its registration.
+	secured func(peer.ID)
+}
 
 func (g *gater) allowed(id peer.ID) bool { return g.policy.Load().Allowed(id) }
 
@@ -153,6 +158,10 @@ func (g *gater) InterceptPeerDial(id peer.ID) bool                 { return g.al
 func (g *gater) InterceptAddrDial(id peer.ID, _ ma.Multiaddr) bool { return g.allowed(id) }
 func (g *gater) InterceptAccept(network.ConnMultiaddrs) bool       { return true }
 func (g *gater) InterceptSecured(_ network.Direction, id peer.ID, _ network.ConnMultiaddrs) bool {
-	return g.allowed(id)
+	ok := g.allowed(id)
+	if ok && g.secured != nil {
+		g.secured(id)
+	}
+	return ok
 }
 func (g *gater) InterceptUpgraded(network.Conn) (bool, control.DisconnectReason) { return true, 0 }

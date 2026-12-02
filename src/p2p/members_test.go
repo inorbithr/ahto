@@ -492,3 +492,44 @@ func BenchmarkHandshake(b *testing.B) {
 		})
 	}
 }
+
+// A connection the gater let in before a revoke can register after the revoke's enforce
+// took its peer snapshot. The node closes it when it connects, not at the next tick.
+func TestMembersRevokedLateConnection(t *testing.T) {
+	key, ca, l := testCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	held, release := make(chan struct{}), make(chan struct{})
+	na.g.secured = func(id peer.ID) {
+		if id == b {
+			close(held)
+			<-release
+		}
+	}
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	started := make(chan struct{})
+	go func() { _ = nb.Start(t.Context()); close(started) }()
+
+	<-held // b passed the gater; its connection is not registered yet
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.ReloadLog(); err != nil { // enforce runs now and sees no connection
+		t.Fatal(err)
+	}
+	close(release)
+	<-started
+	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
+}
