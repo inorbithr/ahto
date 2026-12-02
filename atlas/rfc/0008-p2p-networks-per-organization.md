@@ -1106,13 +1106,29 @@ offline design has no place for, so it is not added. Why not the key in the clea
 is long lived text that gets pasted and stored; one more secret sent apart costs the admin one
 line.
 
+Limits of the seal, stated plainly. The code is not bound to the joiner: the joiner has no key
+when the invite is made, and it needs the psk before it can connect. A holder of the invite
+and its code before expiry gets the psk, reaches the pnet layer even before admission, and the
+psk cannot be revoked per node, so rotate the psk if an invite and its code leak. A design that
+wraps the psk to the joiner's node key after admit is a follow-up, as are single-use invites.
+
+Review changes (2026-12-02): the code is no longer only a `--code` flag, which shows in `ps`
+and shell history. `join` also reads `--code-file <path|->` (`-` is stdin) and the
+`AHTO_JOIN_CODE` environment variable, and the hint printed by `invite` names the file. A
+psk network's `invite` now refuses a quic `--bootstrap` address with the same check as the
+settings validation (`p2p.CheckTCPBootstrap`).
+
 Built: `nodeInvite.PSK`, `sealPSK` and `openPSK`, `--code` on `join`, and `writePSKFile`
 shared with `ahto p2p psk` (it was inline there). `join` opens the key before it saves
 anything, writes the key file, then the settings, and removes the file if the save fails.
 Tests in cli/p2p_invite_test.go: `TestP2PPSKInvite` (valid join, no code, wrong code, a second
 join, expiry, the key absent from every output, the saved settings and the invite body, and a
 seal that does not open under another network id). Before the change the test does not build
-(no `PSK` field, no `openPSK`) and the old `TestP2PInviteRefuses` asserted the refusal.
+(no `PSK` field, no `openPSK`) and the old `TestP2PInviteRefuses` asserted the refusal. Run
+against the old code, the invite step fails with: `p2p: network acme uses a pre-shared key; an
+invite cannot carry it, so copy the psk file and the config by hand`. New tests:
+`TestP2PJoinCodeSources` (file, stdin, env, flag, file over flag, missing file) and
+`TestP2PPSKInviteRefusesQUICBootstrap`.
 
 Live check, 2026-12-02: two gateways on ports 18329 and 18330, all data in a worktree folder.
 The admin made the psk and the invite; a wrong code was refused and wrote nothing; the right

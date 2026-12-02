@@ -163,15 +163,27 @@ unless you give `--ttl`, and its bootstrap addresses must be tcp. Send three thi
 separate channels: the invite, the fingerprint and the code. On the new node:
 
 ```sh
-ahto p2p join <invite> --fingerprint <fingerprint> --code <code>
+ahto p2p join <invite> --fingerprint <fingerprint> --code-file <file>
 ```
+
+Give the code from a file, from stdin (`--code-file -`) or from the `AHTO_JOIN_CODE`
+environment variable. `--code <code>` also works, but it shows in `ps` and in shell history,
+so use it only on a machine you alone use.
 
 `join` opens the key with the code, writes it to `<p2p.dir>/<id>.psk` (mode 0600, never
 replacing a file) and saves `psk_file` in the settings. A missing or wrong code, a changed
 invite and a second join on the same node are refused with an error that names neither the
 key nor the code. Whoever holds the invite and the code can read the key, so do not send them
 together; an invite is not single use (it is signed and offline), so its short life is what
-limits a leaked pair. The key shows in no list, status or get response and in no log.
+limits a leaked pair.
+
+The code is not bound to the joiner. The joiner has no key when the invite is made, and it
+needs the psk before it can connect at all. So anyone who holds the invite and its code
+before it expires gets the psk. With the psk a node reaches the pnet layer even before the
+admin admits it, and the psk cannot be revoked for one node. If an invite and its code leak,
+rotate the psk. A design that wraps the psk to the joiner's own node key after the admin
+admits it is a follow-up.
+The key shows in no list, status or get response and in no log.
 
 **2. On the new node:**
 

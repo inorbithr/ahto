@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -102,6 +103,13 @@ func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
 	if len(boot) == 0 {
 		boot = n.Bootstrap
 	}
+	if n.PSKFile != "" {
+		for _, b := range boot {
+			if err := p2p.CheckTCPBootstrap(b); err != nil {
+				return fmt.Errorf("p2p: --bootstrap: %w", err)
+			}
+		}
+	}
 	if len(boot) == 0 {
 		return fmt.Errorf("p2p: network %s has no bootstrap peers; give --bootstrap <multiaddr>/p2p/<id>", n.ID)
 	}
@@ -161,8 +169,9 @@ expires: %s
 	}
 	joinHint := "ahto p2p join <invite> --fingerprint <fingerprint>"
 	if code != "" {
-		joinHint += " --code <code>"
-		if _, err = fmt.Fprintf(w, "code: %s (opens the pre-shared key in the invite; send it apart from the invite and the fingerprint)\n", code); err != nil {
+		joinHint += " --code-file <file>"
+		if _, err = fmt.Fprintf(w, "code: %s (opens the pre-shared key in the invite; send it apart from the invite and the fingerprint)\n"+
+			"The node gives the code with --code-file <file> (or - for stdin) or %sJOIN_CODE. --code also works but shows in ps and shell history.\n", code, EnvPrefix); err != nil {
 			return err
 		}
 	}
@@ -182,7 +191,8 @@ func p2pJoinCommand() *ucli.Command {
 			"It prints the peer ID for the admin to admit. Restart `ahto serve` to start the network.",
 		ArgsUsage: "<invite>",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "code", Usage: "the one-time code that opens the pre-shared key in the invite of a psk network, sent apart from the invite"},
+			&ucli.StringFlag{Name: "code", Sources: ucli.EnvVars(EnvPrefix + "JOIN_CODE"), Usage: "the one-time code that opens the pre-shared key in the invite of a psk network, sent apart from the invite (shows in ps and shell history; prefer --code-file or " + EnvPrefix + "JOIN_CODE)"},
+			&ucli.StringFlag{Name: "code-file", Usage: "read the one-time code from this file, or from stdin when it is - (wins over --code)"},
 			&ucli.StringFlag{Name: "fingerprint", Required: true, Usage: "the network's fingerprint, from the admin, sent apart from the invite"},
 			&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "this network's own listen multiaddr; repeat for several (needed in server mode when the node is in another network)"},
 		},
@@ -204,7 +214,11 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	}
 	var psk []byte
 	if len(inv.PSK) > 0 {
-		if psk, err = openPSK(inv.Network, cmd.String("code"), inv.PSK); err != nil {
+		code, err := joinCode(cmd)
+		if err != nil {
+			return err
+		}
+		if psk, err = openPSK(inv.Network, code, inv.PSK); err != nil {
 			return err
 		}
 	}
@@ -254,6 +268,26 @@ Restart ahto serve to start the network. Until the admin admits this node, its p
 	return err
 }
 
+// joinCode reads the invite code from --code-file (a path, or - for stdin), else from
+// --code or the environment.
+func joinCode(cmd *ucli.Command) (string, error) {
+	f := cmd.String("code-file")
+	if f == "" {
+		return cmd.String("code"), nil
+	}
+	var b []byte
+	var err error
+	if f == "-" {
+		b, err = io.ReadAll(io.LimitReader(cmd.Root().Reader, 4096))
+	} else {
+		b, err = os.ReadFile(f)
+	}
+	if err != nil {
+		return "", fmt.Errorf("p2p: --code-file: %w", err)
+	}
+	return string(b), nil
+}
+
 // pskSealKey derives the key that seals a psk from the invite code. The code is 128 random
 // bits, so one HKDF step is enough; the network id binds the seal to its network.
 func pskSealKey(network, code string) ([]byte, error) {
@@ -289,7 +323,7 @@ func openPSK(network, code string, sealed []byte) ([]byte, error) {
 	errBad := errors.New("p2p: the invite's pre-shared key does not open; give the --code the admin sent apart from the invite, or ask for a new invite")
 	code = strings.TrimSpace(code)
 	if code == "" {
-		return nil, errors.New("p2p: this invite carries a pre-shared key; give --code, the one-time code the admin sent apart from the invite")
+		return nil, errors.New("p2p: this invite carries a pre-shared key; give --code-file (or - for stdin) or set " + EnvPrefix + "JOIN_CODE, the one-time code the admin sent apart from the invite")
 	}
 	k, err := pskSealKey(network, code)
 	if err != nil {

@@ -269,8 +269,11 @@ func TestP2PPSKInvite(t *testing.T) {
 	} else {
 		noLeak("invite body", string(body))
 	}
-	if !strings.Contains(out, "--code <code>") {
-		t.Errorf("the join hint does not name --code:\n%s", out)
+	if !strings.Contains(out, "--code-file <file>") || !strings.Contains(out, EnvPrefix+"JOIN_CODE") || !strings.Contains(out, "shows in ps") {
+		t.Errorf("the join hint does not prefer a file, stdin or the environment over --code:\n%s", out)
+	}
+	if strings.Contains(out, "--fingerprint <fingerprint> --code <code>") {
+		t.Errorf("the join hint puts the code on the command line:\n%s", out)
 	}
 	if _, _, err := openInvite(inv[1], fp[1], time.Now().Add(2*time.Hour)); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Errorf("a psk invite past its 1h default life: %v", err)
@@ -334,6 +337,75 @@ func TestP2PPSKInvite(t *testing.T) {
 	// Opened under another network's name the seal does not open.
 	if _, err := openPSK("other", code[1], mustSealed(t, inv[1])); err == nil {
 		t.Error("a seal opened under another network id")
+	}
+}
+
+// The code reaches join from a file, from stdin, from the environment and from --code; each
+// opens the key, and a file wins over --code.
+func TestP2PJoinCodeSources(t *testing.T) {
+	f, hexKey := newPSKFixture(t)
+	out, err := ahtoAt(t, f.adminCfg, "invite")
+	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
+	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
+	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
+	if err != nil || inv == nil || code == nil || fp == nil {
+		t.Fatalf("psk invite: %q %v", out, err)
+	}
+	codeFile := filepath.Join(f.dir, "code.txt")
+	if err := os.WriteFile(codeFile, []byte(code[1]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		args  []string
+		env   string
+		stdin string
+	}{
+		"file":           {args: []string{"--code-file", codeFile}},
+		"stdin":          {args: []string{"--code-file", "-"}, stdin: code[1] + "\n"},
+		"env":            {env: code[1]},
+		"flag":           {args: []string{"--code", code[1]}},
+		"file over flag": {args: []string{"--code-file", codeFile, "--code", "AAAAAAAAAAAAAAAAAAAAAA"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p2pEnv(t)
+			t.Setenv(EnvPrefix+"JOIN_CODE", c.env)
+			saved := filepath.Join(f.dir, name+"-saved.yaml")
+			writeConfig(t, saved, "")
+			t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+			keys := filepath.Join(f.dir, name)
+			cfgPath := filepath.Join(f.dir, name+".yaml")
+			writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+			var o, eo bytes.Buffer
+			cmd := New("test")
+			cmd.Writer, cmd.ErrWriter, cmd.Reader = &o, &eo, strings.NewReader(c.stdin)
+			args := append([]string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "join", inv[1], "--fingerprint", fp[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0"}, c.args...)
+			if err := cmd.Run(t.Context(), args); err != nil {
+				t.Fatalf("join: %v", err)
+			}
+			if b, err := os.ReadFile(filepath.Join(keys, "acme.psk")); err != nil || !strings.Contains(string(b), hexKey) {
+				t.Errorf("key file: %q %v", b, err)
+			}
+		})
+	}
+	t.Run("missing file", func(t *testing.T) {
+		cfgPath := filepath.Join(f.dir, "none.yaml")
+		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "none")))
+		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", filepath.Join(f.dir, "absent")); err == nil || !strings.Contains(err.Error(), "--code-file") {
+			t.Errorf("join with a missing code file: %v", err)
+		}
+	})
+}
+
+// A psk network takes tcp bootstrap addresses only; a quic one is refused at invite time.
+func TestP2PPSKInviteRefusesQUICBootstrap(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	quic := strings.Replace(f.boot, "/tcp/4001", "/udp/4001/quic-v1", 1)
+	out, err := ahtoAt(t, f.adminCfg, "invite", "--bootstrap", quic)
+	if err == nil || !strings.Contains(err.Error(), "TCP only") || out != "" {
+		t.Errorf("psk invite with a quic bootstrap: %q %v", out, err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "invite", "--bootstrap", f.boot); err != nil {
+		t.Errorf("psk invite with a tcp bootstrap: %v", err)
 	}
 }
 
