@@ -161,7 +161,7 @@ func P2PCommand() *ucli.Command {
 			p2pNetworkCommand(network),
 			p2pPublishCommand(network),
 			p2pPSKCommand(network),
-			p2pStatusCommand(network),
+			p2pStatusCommand(),
 		},
 	}
 }

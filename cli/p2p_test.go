@@ -18,6 +18,8 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -318,6 +320,9 @@ func (f *fakeP2P) GetSelf(_ context.Context, r *p2pv1.GetSelfRequest) (*p2pv1.Ge
 }
 
 func (f *fakeP2P) ListPeers(_ context.Context, r *p2pv1.ListPeersRequest) (*p2pv1.ListPeersResponse, error) {
+	if r.GetNetwork() == "broken" {
+		return nil, status.Error(codes.Internal, "peer store down")
+	}
 	if r.GetNetwork() != "acme" {
 		return &p2pv1.ListPeersResponse{}, nil
 	}
@@ -358,6 +363,26 @@ func TestP2PStatus(t *testing.T) {
 	}
 	if _, err := runCLI(t, "", "p2p", "status", "--gateway", addr, "--network", "nope"); err == nil {
 		t.Error("a network this node does not run was accepted")
+	}
+	csv, err := runCLI(t, "", "p2p", "status", "--gateway", addr, "-o", "csv")
+	if err != nil || !strings.HasPrefix(csv, "NETWORK,PEER ID,") || !strings.Contains(csv, "beta,12D3KooWbeta") {
+		t.Errorf("csv: %q %v", csv, err)
+	}
+	jl, err := runCLI(t, "", "p2p", "status", "--gateway", addr, "-o", "jsonl")
+	if err != nil || len(strings.Split(strings.TrimSpace(jl), "\n")) != 2 || !strings.Contains(jl, `"peer_id":"12D3KooWlaptop"`) {
+		t.Errorf("jsonl: %q %v", jl, err)
+	}
+	// One network that cannot be read does not wipe the others: it shows its error and the
+	// command fails.
+	bad := serve(&fakeP2P{nets: []*p2pv1.Network{{Id: "acme", PeerId: "12D3KooWacme"}, {Id: "broken", PeerId: "12D3KooWbroken"}}})
+	for _, format := range []string{"text", "csv", "jsonl"} {
+		out, err := runCLI(t, "", "p2p", "status", "--gateway", bad, "-o", format)
+		if err == nil || !strings.Contains(err.Error(), "broken") {
+			t.Errorf("%s: a failing network did not fail the command: %v", format, err)
+		}
+		if !strings.Contains(out, "12D3KooWacme") || !strings.Contains(out, "peer store down") {
+			t.Errorf("%s: want acme and the error of broken:\n%s", format, out)
+		}
 	}
 	off, err := runCLI(t, "", "p2p", "status", "--gateway", serve(&fakeP2P{}))
 	if err != nil || !strings.Contains(off, "p2p is off") {
