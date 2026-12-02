@@ -33,6 +33,7 @@ type runLog struct {
 	runs   []*functionv1.FunctionRun
 	seq    uint64      // the id of the newest run; ids count up per function
 	due    *time.Timer // the write that is waiting, nil when none is
+	closed bool        // set by close: a run added later is written at once, not behind
 	write  sync.Mutex  // one write of the file at a time, so a later one is never overtaken
 	report func(error) // where a write that fails is told; nil drops it
 }
@@ -60,20 +61,37 @@ func openRunLog(dir, name string) (*runLog, error) {
 }
 
 // add gives run the next id of the function and keeps it first. The file is written
-// flushAfter later, once for every run added meanwhile.
+// flushAfter later, once for every run added meanwhile. Once the log is closed, add
+// writes the file before it returns, so a call that ends during shutdown keeps its run.
 func (l *runLog) add(run *functionv1.FunctionRun) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.seq++
 	run.Id = strconv.FormatUint(l.seq, 10)
 	l.runs = append([]*functionv1.FunctionRun{run}, l.runs[:min(len(l.runs), MaxRuns-1)]...)
 	if l.path != "" && l.due == nil {
-		l.due = time.AfterFunc(flushAfter, func() {
-			if err := l.flush(); err != nil && l.report != nil {
-				l.report(err)
-			}
-		})
+		l.due = time.AfterFunc(flushAfter, l.flushReported)
 	}
+	now := l.closed
+	l.mu.Unlock()
+	if now {
+		l.flushReported()
+	}
+}
+
+// flushReported flushes and tells report when the write fails.
+func (l *runLog) flushReported() {
+	if err := l.flush(); err != nil && l.report != nil {
+		l.report(err)
+	}
+}
+
+// close writes what waits and makes every later add write at once. Close calls it before
+// the calls still running have ended.
+func (l *runLog) close() error {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	return l.flush()
 }
 
 // flush writes the file now if a write is waiting.

@@ -218,7 +218,7 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	var errs []error
 	for _, e := range fns {
-		errs = append(errs, e.runs.flush())
+		errs = append(errs, e.runs.close())
 		if e.fn == nil {
 			continue
 		}

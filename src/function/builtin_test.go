@@ -393,6 +393,46 @@ func TestRunLogWritesBehind(t *testing.T) {
 	}
 }
 
+// TestRunsKeptDuringClose: a call still running when Close starts keeps its run. Close
+// does not wait for built-ins, so the run is added after the last flush and must be
+// written at once, not by a timer the process may not outlive.
+func TestRunsKeptDuringClose(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	entered, release := make(chan struct{}), make(chan struct{})
+	slow := words()
+	slow.Name, slow.Pure = "slow", false
+	run := slow.Run
+	slow.Run = func(ctx context.Context, call BuiltinCall) (array.RecordReader, error) {
+		close(entered)
+		<-release
+		return run(ctx, call)
+	}
+	s, err := NewServer(ServerOptions{Dir: dir, Builtins: []Builtin{slow}, CompileDir: compileDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Start(ctx)
+	done := make(chan error)
+	go func() {
+		_, err := s.Call(ctx, &functionv1.CallRequest{Name: "slow", Repository: "r"})
+		done <- err
+	}()
+	<-entered
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	kept, err := openRunLog(dir, "slow")
+	if err != nil || len(kept.runs) != 1 {
+		t.Fatalf("right after the call the file keeps %d runs (%v), want 1", len(kept.runs), err)
+	}
+}
+
 // TestRunsOutlastRestart: a server over the same folder lists the runs the last one kept,
 // with ids that count per function and go on after the restart, across a replace; Remove
 // forgets them.
