@@ -246,7 +246,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
 		cfg.Protocol.WriteToken = token
 		if minted {
-			log.Info().Msgf("identity is off: minted a write token for this loopback gateway; a write needs it in the Ahto-Write header. Export it for your clients: AHTO_WRITE_TOKEN=%s", token)
+			logWriteTokenMinted()
 		}
 	}
 	opts.Local = local
@@ -257,6 +257,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// logWriteTokenMinted says a write token was created and how to read it. The token is a
+// secret that gates writes (ADR 0027), so its value is never logged: anything that
+// captures stderr (a terminal, journald, a log file) would otherwise be able to write.
+func logWriteTokenMinted() {
+	where := "it lasts this run only (no data dir)"
+	if lake := lakedir.Default(); lake != "" {
+		where = "kept at " + lakedir.WriteToken(lake)
+	}
+	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
 
 // resolveWriteToken returns the write token a loopback gateway without identity requires in

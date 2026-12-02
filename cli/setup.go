@@ -188,17 +188,17 @@ func (s *agentSetup) register(agent string) error {
 	}
 	switch agent {
 	case "claude":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http"}
+		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
 		if tok != "" {
-			args = append(args, "--header", header)
+			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
 		}
-		err = s.run("claude", append(args, "ahto", s.url)...)
+		err = s.run("claude", args...)
 	case "gemini":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http"}
+		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
 		if tok != "" {
-			args = append(args, "--header", header)
+			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
 		}
-		err = s.run("gemini", append(args, "ahto", s.url)...)
+		err = s.run("gemini", args...)
 	case "vscode":
 		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.url, "headers": headers})
 		err = s.run("code", "--add-mcp", string(b))
