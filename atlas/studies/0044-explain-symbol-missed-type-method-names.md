@@ -76,3 +76,23 @@ Decided:
 Built: the above in src/source/agenttools.go, with tests that compare whole rows (T.Run
 against Run in T, `a.Open` against Open in `pkg/a`), the fallback tiers, the refusals for
 all three tools, and dotted names for `symbol_history` and `similar_code`.
+
+## Follow-up: second review (2026-12-02)
+
+Found: the first follow-up's history query read the tree `f` without adding it (the
+history tool registered only `h`), the "any Func anywhere" tier hid a wrong prefix, the
+tier choice ignored `path`, and the directory-suffix idiom was written five times. The
+earlier targeted test run was a subset; the full package is the proof.
+
+Decided and built:
+
+- The fallback to the bare name is dropped. `pkg.Func` is a container match, else the plain
+  function in a directory named `pkg`, else not_found with a hint (no type or directory
+  `pkg` holds `Func`; call again with name `Func` to search everywhere).
+- One CTE, `rule`, decides it once per call, in the tree at the commit and inside the
+  `path` param. Every row of explain_symbol, symbol_history and similar_code carries it in
+  one `matched` column: name, container, directory, or none. The history reads older
+  versions, but the tree at the commit decides the rule, so a function deleted since is
+  found by its bare name or its type, not by `pkg.Func`; the `name` param says so.
+- `underDir` is the one helper for "equals a directory or ends in it as a segment", used by
+  the rule, the callers and the references; `inPath` is the one path-scope condition.

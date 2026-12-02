@@ -257,7 +257,7 @@ func TestAgentTools(t *testing.T) {
 	}
 	// A package-qualified function (pkg.Func) has no container pkg: it is the function in
 	// a directory named pkg, or else the bare name; a container that exists still wins.
-	for name, want := range map[string]string{"a.Open": "pkg/a/a.go", "use.Do": "pkg/use/use.go", "elsewhere.Open": "pkg/a/a.go", "T::Run": "pkg/a/a.go"} {
+	for name, want := range map[string]string{"a.Open": "pkg/a/a.go", "use.Do": "pkg/use/use.go", "T::Run": "pkg/a/a.go"} {
 		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": name}))
 		if !has(got, map[string]string{"section": "definition", "path": want}) || has(got, map[string]string{"section": "not_found"}) {
 			t.Errorf("explain_symbol %s = %v, want the definition in %s", name, got, want)
@@ -266,7 +266,41 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(got, must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"}))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
-	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Nope"})); !has(got, map[string]string{"section": "not_found"}) {
+	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
+	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
+	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
+		t.Errorf("explain_symbol nosuchpkg.Open = %v, want one not_found row with the hint", got)
+	}
+	if got := must(runTool(t, f, "similar_code", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 1 || got[0]["match"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["name"], "call again with name") {
+		t.Errorf("similar_code nosuchpkg.Open = %v, want one not_found row with the hint", got)
+	}
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "nosuchpkg.Open"})); len(got) != 0 {
+		t.Errorf("symbol_history nosuchpkg.Open = %v, want no rows", got)
+	}
+	// The matched column says the rule, the same in the three tools.
+	for _, c := range []struct{ tool, name, container, want string }{
+		{"explain_symbol", "Open", "", "name"}, {"explain_symbol", "T.Run", "", "container"}, {"explain_symbol", "Run", "T", "container"}, {"explain_symbol", "a.Open", "", "directory"},
+		{"symbol_history", "Open", "", "name"}, {"symbol_history", "T.Run", "", "container"}, {"symbol_history", "a.Open", "", "directory"},
+		{"similar_code", "Open", "", "name"}, {"similar_code", "T.Run", "", "container"}, {"similar_code", "a.Open", "", "directory"},
+	} {
+		rows := must(runTool(t, f, c.tool, map[string]string{"name": c.name, "container": c.container}))
+		if len(rows) == 0 || !slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] == c.want }) || slices.ContainsFunc(rows, func(r map[string]string) bool { return r["matched"] != c.want }) {
+			t.Errorf("%s %s %s: matched = %v, want %s on every row", c.tool, c.name, c.container, rows, c.want)
+		}
+	}
+	// The path scopes the rule too: pkg/use holds no Open, so a.Open there is none, not a
+	// match of the directory pkg/a outside it.
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 1 || got[0]["matched"] != "none" {
+		t.Errorf("explain_symbol a.Open under pkg/use = %v, want one none row", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open", "path": "pkg/a"})); got[0]["matched"] != "directory" || got[0]["section"] != "definition" {
+		t.Errorf("explain_symbol a.Open under pkg/a = %v, want the directory match", got)
+	}
+	// The history is decided by the tree at the commit: a.Open reads every old version of Open.
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open", "path": "pkg/use"})); len(got) != 0 {
+		t.Errorf("symbol_history a.Open under pkg/use = %v, want no rows", got)
+	}
+	if got = must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Nope"})); !has(got, map[string]string{"section": "not_found"}) {
 		t.Errorf("explain_symbol T.Nope = %v, want not_found (T is a container, Nope is in none)", got)
 	}
 	// A dotted name and a container that disagree are refused; ones that agree are not.

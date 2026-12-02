@@ -212,7 +212,7 @@ u0 AS (
 ),
 u AS (SELECT o, section, ` + query.HideEmailsSQL("path") + ` AS path, line, ` + query.HideEmailsSQL("name") + ` AS name, ` + query.HideEmailsSQL("detail") + ` AS detail, rn
   FROM u0 WHERE section <> 'commit' OR (detail IS NOT NULL AND detail <> ''))
-` + cut(call)
+` + cut(call, "")
 	missing := "no run has this id"
 	if id == "" {
 		missing = "the run table has no run yet"
