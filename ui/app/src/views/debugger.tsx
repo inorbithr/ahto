@@ -142,7 +142,7 @@ import { bytesText, num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { getFileLines, listHistory, type CommitSummary } from "../source.ts";
+import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
 import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
 import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
 import { BTN, BTN_PRI, CARD, FIELD_LG, plural } from "./lake.tsx";
@@ -1791,7 +1791,7 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
       ) : null}
       {cur ? (
         code ? (
-          <Excerpt code={code} probe full vars={vars} />
+          <Excerpt code={code} probe full vars={vars} focus={`${rec.id}:${cur.step}`} />
         ) : (
           <section className={cn(CARD, "px-4 py-3.5 text-[13px] leading-[1.55]")}>
             <h2 className="font-semibold">The code for this build is not in the lake</h2>
@@ -1923,7 +1923,7 @@ function StepStrip({ rec, i, go }: { rec: Recording; i: number; go: (j: number) 
     [rec],
   );
   const box = useRef<HTMLDivElement>(null);
-  useKeepInView(box, '[aria-current="step"]', "x", `${rec.id}:${rec.steps.length}:${i}`);
+  useKeepInView(box, '[aria-current="step"]', "x", `${rec.id}:${i}`);
   return (
     <div ref={box} className="relative overflow-x-auto px-2 py-2">
       <ol className="flex min-w-max gap-0.5" aria-label="Steps">
@@ -3967,6 +3967,7 @@ function CrashView({ id }: { id: string }) {
   const c = r.data;
   const s = c?.summary ?? null;
   const total = c ? c.groups.reduce((n, g) => n + g.count, 0) : 0;
+  const since = useSince(s?.service ?? "", s?.version ?? "", crashTop(c)?.code);
   return (
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
@@ -3993,10 +3994,10 @@ function CrashView({ id }: { id: string }) {
               {s?.last_seen ? ` · ${clockText(s.last_seen).slice(0, 8)}` : ""}
             </span>
           </div>
-          {tab === "panic" ? <PanicTab c={c} now={now} /> : <GoroutinesTab c={c} params={params} set={set} />}
+          {tab === "panic" ? <PanicTab c={c} now={now} since={since} /> : <GoroutinesTab c={c} params={params} set={set} />}
           <RightPanel>
             <InspectorHead sentence />
-            <WhereItBroke c={c} now={now} />
+            <WhereItBroke c={c} now={now} since={since} />
           </RightPanel>
         </>
       )}
@@ -4046,13 +4047,16 @@ function CrashList({ service, current, now }: { service: string; current: CrashS
   );
 }
 
-function PanicTab({ c, now }: { c: Crash; now: number }) {
+/** The frame that broke: the summary's, else the crashing goroutine's first. */
+const crashTop = (c: Crash | null | undefined) => c?.summary?.top ?? c?.crashing?.frames[0] ?? null;
+
+function PanicTab({ c, now, since }: { c: Crash; now: number; since: SinceState }) {
   const s = c.summary;
-  const top = s?.top ?? c.crashing?.frames[0] ?? null;
+  const top = crashTop(c);
   const g = c.crashing;
   const firstSeen = clockText(s?.first_seen).slice(0, 8);
   const seen = !s ? "" : s.count > 1 ? `first seen ${firstSeen}, ${num(s.count)} times since` : `seen once, at ${firstSeen}`;
-  const fresh = useNewLines(s?.service ?? "", s?.version ?? "", top?.code);
+  const fresh = useNewLines(since, top?.code);
   return (
     <>
       <header className="border-destructive/25 bg-destructive/[0.06] rounded-lg border px-4 py-3">
@@ -4096,7 +4100,7 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
         <NotInLake version={s?.version ?? ""} />
       )}
       <section className={cn(CARD, "overflow-hidden empty:hidden xl:hidden")}>
-        <ChangedSince service={s?.service ?? ""} version={s?.version ?? ""} code={s?.top?.code} now={now} />
+        <ChangedSinceCard since={since} service={s?.service ?? ""} version={s?.version ?? ""} now={now} />
       </section>
       <StackAndRaw c={c} />
     </>
@@ -4107,7 +4111,8 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
  *  highlighted. `probe` marks the line in the warning colour and says "the build that ran"; `after` is written
  *  beside the line. `full` shows the whole file (up to 1,000 lines either side), scrolled to the line, with a dot
  *  beside the first line of the function it is in. `vars` are a hit's values, written beside the lines that set
- *  them (placeValues); `notes` are words for other lines, such as "new in <commit>". */
+ *  them (placeValues); `notes` are words for other lines, such as "new in <commit>". `focus` names what the line
+ *  stands for (a recording's step): when it changes the line comes back into view even if the line is the same. */
 function Excerpt({
   code,
   probe,
@@ -4115,6 +4120,7 @@ function Excerpt({
   full,
   vars,
   notes,
+  focus = "",
 }: {
   code: CodeRef;
   probe?: boolean;
@@ -4122,6 +4128,7 @@ function Excerpt({
   full?: boolean;
   vars?: [string, string][];
   notes?: Map<number, string>;
+  focus?: string;
 }) {
   const repoName = useRepoName();
   const { start, end } = excerptOf(code.line, full ? 1000 : 10);
@@ -4138,7 +4145,7 @@ function Excerpt({
     return f.isFunc ? f.line : 0;
   }, [full, raw, start, code.line]);
   const box = useRef<HTMLDivElement>(null);
-  useKeepInView(box, "[data-hit]", "y", full ? `${code.path}:${code.line}:${lines.length}` : "");
+  useKeepInView(box, "[data-hit]", "y", full ? `${code.path}:${code.line}:${focus}` : "");
   const parts = code.path.split("/");
   const href = codeHref(code);
   return (
@@ -4392,28 +4399,25 @@ type Since = {
   file: CommitSummary[] | null;
   sides: Sides | null;
   sidesError: boolean;
+  fileError: boolean;
 };
 
 /** One read per (repository, builds, file), shared by every card that asks: the page shows "Changed since" twice
  *  (inspector and narrow layout) and marks the same lines in the code. The builds are commits, so a result never
- *  goes stale; a failed read is dropped so the next asks again. */
+ *  goes stale. A read that failed, in whole or in part (the file's history or its two sides), is dropped once it
+ *  settles, so the next ask reads again (sharedRead). */
 const sinceRead = new Map<string, Promise<Since>>();
 function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
-  const key = sinceKey(repo, bad, good, path);
-  let p = sinceRead.get(key);
-  if (!p) {
-    if (sinceRead.size >= 32) sinceRead.delete(sinceRead.keys().next().value as string);
-    p = readSince(repo, bad, good, path);
-    p.catch(() => sinceRead.delete(key));
-    sinceRead.set(key, p);
-  }
-  return p;
+  return sharedRead(sinceRead, sinceKey(repo, bad, good, path), () => readSince(repo, bad, good, path), {
+    keep: (r) => !r.sidesError && !r.fileError,
+    max: 32,
+  });
 }
 
 async function readSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
   const [all, touched, sides] = await Promise.all([
     listHistory(repo, bad, ".", "", SINCE_MAX),
-    path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => null) : null,
+    path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => "failed" as const) : null,
     path ? readSides(repo, bad, good, path).catch(() => "failed" as const) : null,
   ]);
   const { commits, found } = commitsSince(all.commits, good);
@@ -4423,9 +4427,10 @@ async function readSince(repo: string, bad: string, good: string, path: string):
     found,
     read: all.commits.length,
     goodId: found ? (all.commits[commits.length]?.commit ?? good) : good,
-    file: touched && found ? touched.commits.filter((c) => ids.has(c.commit)) : null,
+    file: touched && touched !== "failed" && found ? touched.commits.filter((c) => ids.has(c.commit)) : null,
     sides: sides === "failed" ? null : sides,
     sidesError: sides === "failed",
+    fileError: touched === "failed",
   };
 }
 
@@ -4450,14 +4455,15 @@ function useSince(service: string, version: string, code: CodeRef | null | undef
   const line = path ? code?.line || 0 : 0;
   const s = useLoad(() => (range ? loadSince(repo, bad, good, path) : Promise.resolve(null)), sinceKey(repo, bad, good, path));
   const d = useLineDiff(s.data?.sides ?? NO_SIDES);
-  return { t, target, range, repo, bad, good, path, line, s, d };
+  return { t, target, range, repo, bad, good, path, line, s, d, code };
 }
+type SinceState = ReturnType<typeof useSince>;
 
 /** The lines of `code`'s file that are new since the last good build, each with what to write beside it:
  *  "new in <commit>" when one commit made them, else "new since <build>". Empty until the diff is read, and when
  *  the code is not the build that the service sent. */
-function useNewLines(service: string, version: string, code: CodeRef | null | undefined): Map<number, string> {
-  const { range, bad, path, s, d } = useSince(service, version, code);
+function useNewLines(since: SinceState, code: CodeRef | null | undefined): Map<number, string> {
+  const { range, bad, path, s, d } = since;
   return useMemo(() => {
     const out = new Map<number, string>();
     if (!range || !path || !d.diff || code?.commit !== bad) return out;
@@ -4469,7 +4475,12 @@ function useNewLines(service: string, version: string, code: CodeRef | null | un
 }
 
 function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
-  const { t, target, range, repo, bad, good, path, line, s, d } = useSince(service, version, code);
+  return <ChangedSinceCard since={useSince(service, version, code)} service={service} version={version} now={now} />;
+}
+
+/** ChangedSince for a page that already read `since` (the Crash page reads it once for both cards and the code). */
+function ChangedSinceCard({ since, service, version, now }: { since: SinceState; service: string; version: string; now: number }) {
+  const { t, target, range, repo, bad, good, path, line, s, d, code } = since;
   const [open, setOpen] = useState<"why" | "callers" | null>(null);
   const title = "Changed since the last good build";
   const note = (text: ReactNode) => (
@@ -4605,14 +4616,14 @@ function ChangedSince({ service, version, code, now }: { service: string; versio
   );
 }
 
-function WhereItBroke({ c, now }: { c: Crash; now: number }) {
+function WhereItBroke({ c, now, since }: { c: Crash; now: number; since: SinceState }) {
   const href = codeHref(c.summary?.top?.code);
   return (
     <>
       <Sec sentence title="Where it broke">
         <BrokeFacts c={c} now={now} />
       </Sec>
-      <ChangedSince service={c.summary?.service ?? ""} version={c.summary?.version ?? ""} code={c.summary?.top?.code} now={now} />
+      <ChangedSinceCard since={since} service={c.summary?.service ?? ""} version={c.summary?.version ?? ""} now={now} />
       <Sec sentence title="Next">
         <ul className="grid gap-1.5 text-[12.5px]">
           {href ? (

@@ -120,14 +120,28 @@ const refs = new Map<string, Promise<ResolveResponse>>();
 /** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
 let repositories: Promise<Repository[]> | null = null;
 
-function once<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const had = kept.get(key);
-  if (had) return had as Promise<T>;
+/** One read per key in `cache`, shared by every caller. A read that fails, or whose answer `keep` refuses (one
+ *  that failed in part), is dropped once it settles so the next caller reads again; it drops only its own entry,
+ *  never a newer one made after the cache was cleared. With `max`, the oldest entry makes room for a new one. */
+export function sharedRead<T>(
+  cache: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+  { keep, max }: { keep?: (v: T) => boolean; max?: number } = {},
+): Promise<T> {
+  const had = cache.get(key);
+  if (had) return had;
+  if (max && cache.size >= max) cache.delete(cache.keys().next().value as string);
   const p = load();
-  kept.set(key, p);
-  p.catch(() => kept.delete(key));
+  const drop = () => {
+    if (cache.get(key) === p) cache.delete(key);
+  };
+  p.then((v) => (keep && !keep(v) ? drop() : undefined), drop);
+  cache.set(key, p);
   return p;
 }
+
+const once = <T,>(key: string, load: () => Promise<T>): Promise<T> => sharedRead(kept as Map<string, Promise<T>>, key, load);
 
 const immutable = <D extends DescMessage>(schema: D, path: string): Promise<MessageShape<D>> =>
   once(path, async () => parse(schema, await call<JsonValue>(path)));

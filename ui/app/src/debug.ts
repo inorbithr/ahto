@@ -1441,18 +1441,47 @@ function goCode(line: string): string {
     .replace(/\/\/.*$/, "");
 }
 
-/** The line a hit's function starts on, looking back at most 200 lines from `hit`: the nearest line above it with
- *  `func` in it (a declaration or a function literal), with `isFunc` true. A `}` at column 0 first ends the search
- *  (the end of the declaration before), and so does the first line given: then `line` is the line after it, or
- *  `first`, and `isFunc` is false. */
-export function funcStart(lines: string[], first: number, hit: number): { line: number; isFunc: boolean } {
+/** The line a hit's function starts on, looking back at most 200 lines from `hit`: the nearest line at or above it
+ *  whose `{` opens a block still open at the hit and has `func` before it (a declaration or a function literal), with
+ *  `isFunc` true and `sig` the signature from the `func` line to that `{`, joined when it runs over several lines. A
+ *  function literal that closes before the hit is not it. A `}` at column 0 first ends the search (the end of the
+ *  declaration before), and so does the first line given: then `line` is the line after it, or `first`, `isFunc` is
+ *  false and `sig` is empty. */
+export function funcStart(lines: string[], first: number, hit: number): { line: number; isFunc: boolean; sig: string } {
   const top = Math.max(first, hit - 200);
+  const text = (n: number) => goCode(lines[n - first] ?? "");
+  let closed = 0;
   for (let n = hit; n >= top; n--) {
-    const t = goCode(lines[n - first] ?? "");
-    if (/\bfunc\b/.test(t)) return { line: n, isFunc: true };
-    if (n < hit && /^}/.test(t)) return { line: n + 1, isFunc: false };
+    const t = text(n);
+    if (n < hit && /^}/.test(t)) return { line: n + 1, isFunc: false, sig: "" };
+    for (let c = t.length - 1; c >= 0; c--) {
+      if (t[c] === "}") closed++;
+      else if (t[c] === "{") {
+        if (closed > 0) {
+          closed--;
+          continue;
+        }
+        const head = t.slice(0, c);
+        // funcParams picks the `func` whose body this `{` opens, not one named in a parameter's type.
+        if (/\bfunc\b/.test(head)) return { line: n, isFunc: true, sig: head + "{" };
+        // A signature over several lines: `) error {` closes a `(` opened on a `func` line above.
+        let depth = 0;
+        for (const ch of head) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
+        if (depth > 0 && /^\s*\)/.test(head)) {
+          const parts = [head];
+          for (let m = n - 1; m >= Math.max(top, n - 30) && depth > 0; m--) {
+            const u = text(m);
+            parts.unshift(u);
+            for (const ch of u) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
+            if (depth <= 0 && /\bfunc\b/.test(u)) {
+              return { line: m, isFunc: true, sig: parts.join(" ") + "{" };
+            }
+          }
+        }
+      }
+    }
   }
-  return { line: top, isFunc: false };
+  return { line: top, isFunc: false, sig: "" };
 }
 
 /** The names of a function line's parameters, receiver and named results: of the `func` whose body opens on the
@@ -1499,18 +1528,35 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
   const last = first + lines.length - 1;
   const start = funcStart(lines, first, hit);
   // Walk up from the hit: a line counts only when no block closes between it and the hit. Note how many blocks
-  // out each `for` whose body holds the hit is.
+  // out each `for` whose body holds the hit is. The hit line's own `}` close blocks above it, and the blocks it
+  // opens are open below it.
   const counted: number[] = [];
   const loops: number[] = [];
   let closed = 0;
   let outward = 0;
+  let opened = 0;
+  const own = text(hit);
+  for (let c = own.length - 1; c >= 0; c--) {
+    if (own[c] === "}") closed++;
+    else if (own[c] === "{") {
+      if (closed > 0) closed--;
+      else opened++;
+    }
+  }
   for (let n = hit - 1; n > start.line; n--) {
     const t = text(n);
     let shut = false;
+    let local = 0;
     for (let c = t.length - 1; c >= 0; c--) {
-      if (t[c] === "}") closed++;
-      else if (t[c] === "{") {
-        if (closed > 0) {
+      if (t[c] === "}") {
+        closed++;
+        local++;
+      } else if (t[c] === "{") {
+        if (local > 0) {
+          // A block that opens and closes on this line, as `sort.Slice(xs, func(i, j int) bool { ... })`.
+          local--;
+          closed--;
+        } else if (closed > 0) {
           closed--;
           shut = true;
         } else {
@@ -1521,11 +1567,12 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     }
     if (closed === 0 && !shut) counted.push(n);
   }
-  // The lines after the hit that are still in the outermost loop holding it.
+  // The lines after the hit that are still in the outermost loop holding it. A block the hit line opens is
+  // inside that loop.
   const after: number[] = [];
   if (loops.length) {
     const out = Math.max(...loops);
-    let depth = 0;
+    let depth = opened;
     for (let n = hit + 1; n <= last; n++) {
       const t = text(n);
       let done = false;
@@ -1540,7 +1587,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
       if (done) break;
     }
   }
-  const params = start.isFunc ? funcParams(lines[start.line - first] ?? "") : [];
+  const params = start.isFunc ? funcParams(start.sig) : [];
   const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const out = new Map<number, [string, string][]>();
   const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
