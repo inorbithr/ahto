@@ -188,14 +188,12 @@ var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS di
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
 // clause over f and symbols s) with line: the line after the last line of the
-// definition's doc comment, else start_line. The doc comments are read in one grouped
-// join over the definitions' blobs, not one subquery per definition.
+// definition's doc comment, else start_line. The line comes from query.DeclLineSQL, the
+// same expression every other declaration view uses.
 func addSymbols(p *parts, name, from string, args ...any) {
 	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
 	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
-  coalesce(dc.line, ds.start_line)::BIGINT AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc
-FROM `+name+`_s ds LEFT JOIN (SELECT c.blob_oid, c.symbol_idx, max(c.end_line) + 1 AS line FROM comments c
-  WHERE c.blob_oid IN (SELECT blob_oid FROM `+name+`_s) GROUP BY ALL) dc ON dc.blob_oid = ds.blob_oid AND dc.symbol_idx = ds.idx`)
+  `+query.DeclLineSQL("ds")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc FROM `+name+`_s ds`)
 }
 
 // symbolName is the name and container params as the symbols table has them: a leading
