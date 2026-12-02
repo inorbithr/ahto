@@ -566,6 +566,47 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
 }
 
+// A sync that saves the log file takes in what an admin tool appended to it (saveLog).
+// If that sync wins the race with ReloadLog, ReloadLog sees no new entry; the revoke must
+// still cut the peer at once, not at the next 30s tick (issue 408).
+func TestMembersRevokeTakenInBySave(t *testing.T) {
+	key, ca, l := testCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	// The save a sync runs takes the revoke in before ReloadLog reads the file.
+	na.saveMu.Lock()
+	na.saved = 0
+	na.saveMu.Unlock()
+	if err := na.saveLog(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.ReloadLog(); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
+}
+
 // TestMemberAt: a peer revoked at T2 was live at T1 and is revoked at T3, and one admitted
 // after T1 was not named then (RFC 0037, issue 287; the v1 log's answer).
 func TestMemberAt(t *testing.T) {
