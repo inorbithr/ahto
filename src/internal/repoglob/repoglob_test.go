@@ -37,3 +37,12 @@ func TestValid(t *testing.T) {
 		}
 	}
 }
+
+func TestSyntax(t *testing.T) {
+	// Syntax checks the pattern only: an empty glob or one with a scheme is well formed.
+	for g, want := range map[string]bool{"refs/heads/*": true, "": true, "a://b": true, "[x": false} {
+		if got := Syntax(g) == nil; got != want {
+			t.Errorf("%q: %v, want %v", g, got, want)
+		}
+	}
+}
