@@ -188,7 +188,8 @@ The gateway signs the caller in and authorizes the call as it does any other, so
 only what your role allows: a caller without rights gets the gateway's own refusal, and the
 run views answer a network admin only. The output formats are the same as for a local
 read, and so are the values, with two differences: a BLOB prints as base64, not as a quoted
-string, and the gateway hides every email address. The gateway takes one `SELECT` or `WITH` statement (so `query file` with several
+string, and the gateway hides every email address.
+The gateway takes one `SELECT` or `WITH` statement (so `query file` with several
 statements is refused), at most `--limit` rows (1000 by default, 100000 at most) and runs
 for at most `--timeout` (10 seconds by default, 60 at most); an answer cut at the limit
 says so on stderr. `--limit` and `--timeout` are refused without `--gateway` or
