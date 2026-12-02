@@ -4565,7 +4565,7 @@ case block, the else chain, the signature with a func-typed result, block commen
 - The two fail-safe misses stay, listed as not proven live in the PR; reading them right needs a Go parser, not
   a line walk.
 - One `escapeRe` in `format.ts`, used by `debug.ts` and `functions.ts`; one `caseLine` in `placeValues`.
-- Main checked again through 41b2e8b: nothing under `ui/`, `sdk/` or this PRD changed since 97b0b5e.
+- Main checked again through 66af442 (#320): nothing under `ui/`, `sdk/` or this PRD changed since 97b0b5e.
 
 **Built:** `ui/app/src/debug.ts` (`funcParams`, `caseLine`), `ui/app/src/format.ts` (`escapeRe`),
 `ui/app/src/functions.ts` (uses it), and tests in `ui/app/test/debug.test.ts` (type arguments, an interface in a
