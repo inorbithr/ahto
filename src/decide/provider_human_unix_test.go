@@ -74,7 +74,7 @@ func TestCommandApproverKillsGrandchildren(t *testing.T) {
 // alive says whether pid runs. A killed process nobody reaped (a container without an
 // init) is a zombie: it is dead.
 func alive(pid int) bool {
-	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	out, err := exec.CommandContext(context.Background(), "ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 	st := strings.TrimSpace(string(out))
 	return err == nil && st != "" && !strings.HasPrefix(st, "Z")
 }
