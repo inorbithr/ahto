@@ -34,7 +34,7 @@ func AgentCommand() *ucli.Command {
 		Name:        "agent",
 		Usage:       "run a coding agent here or on a peer, and read its runs",
 		Description: "Calls the agent service of the gateway at protocol.listen, or at --gateway. A gateway on this machine is signed in to with this node's key.",
-		Category:    "Tools",
+		Category:    "Agents and peers",
 		Flags: []ucli.Flag{
 			gatewayFlag(""),
 		},

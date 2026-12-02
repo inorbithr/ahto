@@ -29,7 +29,7 @@ func DoctorCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "doctor",
 		Usage:    "check Git, the lake and the linked DuckDB",
-		Category: "Setup",
+		Category: "Look after ahto",
 		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
