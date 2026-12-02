@@ -1,7 +1,6 @@
 package source
 
 import (
-	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -12,29 +11,31 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // slowServer serves the fixture with a logger that writes to the returned buffer and
-// slow_call set to limit.
-func slowServer(t *testing.T, limit time.Duration) (*Server, *bytes.Buffer) {
+// slow_call set to limit. The warm-up and a call both log from their own goroutines, so
+// the buffer is a locked one (race in CI, run 46959715914).
+func slowServer(t *testing.T, limit time.Duration) (*Server, *testwait.Buffer) {
 	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	s.Limits.SlowCall = limit
 	crawlInto(t, s, fixture(t), true)
-	var buf bytes.Buffer
-	srv, err := New(s, "test", zerolog.New(&buf))
+	buf := &testwait.Buffer{}
+	srv, err := New(s, "test", zerolog.New(buf))
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.Start()
 	t.Cleanup(func() { _ = srv.Close() })
-	return srv, &buf
+	return srv, buf
 }
 
 // slowLines is the "slow source call" lines of buf, decoded.
-func slowLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+func slowLines(t *testing.T, buf *testwait.Buffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, l := range strings.Split(buf.String(), "\n") {
@@ -60,7 +61,7 @@ func TestSlowSourceCallLog(t *testing.T) {
 	}
 	lines := slowLines(t, buf)
 	if len(lines) != 2 {
-		t.Fatalf("want 2 slow lines, got %d in\n%s", len(lines), buf)
+		t.Fatalf("want 2 slow lines, got %d in\n%s", len(lines), buf.String())
 	}
 	miss, hit := lines[0], lines[1]
 	for _, k := range []string{"method", "repo", "manifest_seq", "cache_hit", "total_ms", "acquire_ms", "lookup_ms", "entries_ms", "owners_ms", "cochanges_ms", "blob_ms"} {
@@ -84,7 +85,7 @@ func TestSlowSourceCallLog(t *testing.T) {
 		}
 	}
 	if strings.Contains(buf.String(), "README") || strings.Contains(buf.String(), "path") {
-		t.Errorf("the log names the path:\n%s", buf)
+		t.Errorf("the log names the path:\n%s", buf.String())
 	}
 }
 
