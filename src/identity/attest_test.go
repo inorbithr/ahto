@@ -4,18 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
-	"math/big"
 	"slices"
 	"testing"
 	"time"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/p2p"
 	"google.golang.org/grpc/codes"
 )
@@ -38,61 +37,21 @@ func (a *attester) statement(ad, cdj []byte) map[string]any {
 	return map[string]any{"alg": -7, "sig": sig, "x5c": a.x5c}
 }
 
-// testCA is a certificate authority of an authenticator's maker.
-type testCA struct {
-	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
-}
-
-var serial int64
-
-func certify(t *testing.T, tmpl *x509.Certificate, parent *testCA) (*x509.Certificate, *ecdsa.PrivateKey) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serial++
-	tmpl.SerialNumber = big.NewInt(serial)
-	pc, pkey := tmpl, key
-	if parent != nil {
-		pc, pkey = parent.cert, parent.key
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, pc, &key.PublicKey, pkey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c, key
-}
-
 // newCA is a CA valid around now, signed by parent, or by itself when parent is nil.
-func newCA(t *testing.T, parent *testCA, now time.Time) *testCA {
+func newCA(t *testing.T, parent *testcert.Cert, now time.Time) *testcert.Cert {
 	t.Helper()
-	c, k := certify(t, &x509.Certificate{
-		Subject: pkix.Name{CommonName: "Maker CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
-	}, parent)
-	return &testCA{cert: c, key: k}
+	return testcert.NewCA(t, parent, testcert.Options{CommonName: "Maker CA", Now: now, Validity: 365 * 24 * time.Hour})
 }
 
 // leaf is an attester whose certificate ca signs for aaguid, after mut bends its template.
-func leaf(t *testing.T, ca *testCA, aaguid [16]byte, now time.Time, mut func(*x509.Certificate)) *attester {
+func leaf(t *testing.T, ca *testcert.Cert, aaguid [16]byte, now time.Time, mut func(*x509.Certificate)) *attester {
 	t.Helper()
 	ext, _ := asn1.Marshal(aaguid[:])
-	tmpl := &x509.Certificate{
-		Subject:   pkix.Name{CommonName: "Maker Authenticator", OrganizationalUnit: []string{"Authenticator Attestation"}},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0), BasicConstraintsValid: true,
-		ExtraExtensions: []pkix.Extension{{Id: idFidoAAGUID, Value: ext}},
-	}
-	if mut != nil {
-		mut(tmpl)
-	}
-	c, k := certify(t, tmpl, ca)
-	return &attester{key: k, x5c: [][]byte{c.Raw}}
+	c := testcert.Leaf(t, ca, testcert.Options{
+		Subject: &pkix.Name{CommonName: "Maker Authenticator", OrganizationalUnit: []string{"Authenticator Attestation"}},
+		Now:     now, Validity: 365 * 24 * time.Hour, Extensions: []pkix.Extension{{Id: idFidoAAGUID, Value: ext}}, Mutate: mut,
+	})
+	return &attester{key: c.Key, x5c: [][]byte{c.Raw}}
 }
 
 // Once the network names attestation roots, only a passkey whose packed attestation chains
@@ -104,7 +63,7 @@ func TestPasskeyAttestation(t *testing.T) {
 	c := ctx(origin, "")
 	root := newCA(t, nil, f.clock)
 	inter := newCA(t, root, f.clock)
-	spki := root.cert.RawSubjectPublicKeyInfo
+	spki := root.RawSubjectPublicKeyInfo
 	set := func(c context.Context, roots ...[]byte) error {
 		_, err := f.client.SetNetworkPolicy(c, &identityv1.SetNetworkPolicyRequest{Policy: &identityv1.NetworkPolicy{
 			Authenticators: &identityv1.NetworkPolicy_Authenticators{AttestationRoots: roots},
@@ -147,7 +106,7 @@ func TestPasskeyAttestation(t *testing.T) {
 
 	attested := newPasskey(t, false)
 	attested.att = leaf(t, inter, attested.aaguid, f.clock, nil)
-	attested.att.x5c = append(attested.att.x5c, inter.cert.Raw)
+	attested.att.x5c = append(attested.att.x5c, inter.Raw)
 	_, secret = f.join(t, as, attested)
 	if pk, ok := f.log.Snapshot().Passkey(attested.id); !ok || pk.Root != p2p.RootTag(spki) {
 		t.Fatalf("passkey %+v, want root %x", pk, p2p.RootTag(spki))
@@ -163,7 +122,7 @@ func TestPasskeyAttestation(t *testing.T) {
 		"other root": {func(pk *passkey) *attester { return leaf(t, other, pk.aaguid, f.clock, nil) }, codes.PermissionDenied},
 		"broken chain": {func(pk *passkey) *attester {
 			a := leaf(t, inter, pk.aaguid, f.clock, nil)
-			a.x5c = append(a.x5c, other.cert.Raw)
+			a.x5c = append(a.x5c, other.Raw)
 			return a
 		}, codes.PermissionDenied},
 		"no intermediate": {func(pk *passkey) *attester { return leaf(t, inter, pk.aaguid, f.clock, nil) }, codes.PermissionDenied},

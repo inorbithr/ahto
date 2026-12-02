@@ -430,8 +430,10 @@ var unspecified = regexp.MustCompile(`^"[A-Z][A-Z0-9_]*_UNSPECIFIED"$`)
 
 // isDefaultFlag reports whether v, an object field's value, is false or an unspecified
 // enum: the proto default, which the answer's reader takes for a field that is not there.
+// NAME_SOURCE_COMMIT, the name the commits carry, is left out the same way: an Owner with
+// no name_source has the name as committed (REST and gRPC answers state it).
 func isDefaultFlag(v []byte) bool {
-	return string(v) == "false" || unspecified.Match(v)
+	return string(v) == "false" || unspecified.Match(v) || string(v) == `"NAME_SOURCE_COMMIT"`
 }
 
 // pruneValue is raw pruned, and whether it holds nothing.

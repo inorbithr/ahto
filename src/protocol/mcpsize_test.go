@@ -147,6 +147,8 @@ func TestPrune(t *testing.T) {
 		{`{"a":[],"b":null,"c":{},"d":0,"e":true,"f":""}`, `{"d":0,"e":true}`},
 		// A false flag and an unspecified enum are the proto default: left out of an object, kept in a list.
 		{`{"binary":false,"vendored":true,"name_source":"NAME_SOURCE_UNSPECIFIED","kind":"NAME_SOURCE_GIT","o":{"x":false}}`, `{"vendored":true,"kind":"NAME_SOURCE_GIT"}`},
+		// The name the commits carry is the default of an owner's name_source: left out too.
+		{`{"name":"Bo","name_source":"NAME_SOURCE_COMMIT","other":"NAME_SOURCE_MAILMAP"}`, `{"name":"Bo","other":"NAME_SOURCE_MAILMAP"}`},
 		{`{"flags":[false,true],"text":"NAME_SOURCE_UNSPECIFIED here","s":"UNSPECIFIED"}`, `{"flags":[false,true],"text":"NAME_SOURCE_UNSPECIFIED here","s":"UNSPECIFIED"}`},
 		// A zero is a value: a line 0, a count 0 and a size "0" stay.
 		{`{"line":0,"commits":"0","size":0,"truncated":false}`, `{"line":0,"commits":"0","size":0}`},

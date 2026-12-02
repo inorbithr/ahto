@@ -78,6 +78,9 @@ type Repo struct {
 	mmMu   sync.Mutex
 	mm     *git.Mailmap
 	mmRead bool
+	// ak is the SQL relation of the authors the .mailmap joins, read once when akRead (people.go).
+	ak     string
+	akRead bool
 
 	// lg is the repository's author_logins, read once when lgRead (logins.go).
 	lgMu   sync.Mutex
@@ -1109,6 +1112,10 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
 		return err
 	}
 	defer release()
+	key, err := r.authorKey(ctx, "c")
+	if err != nil {
+		return err
+	}
 	cond, args := "starts_with(x.path, $3)", []any{ch.id, start, prefix}
 	if only != "" {
 		cond, args = "(x.path = $3 OR starts_with(x.path, $4))", []any{ch.id, start, prefix + only, prefix + only + "/"}
@@ -1118,19 +1125,22 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
   FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 ), g AS (
-  SELECT x.name, count(*) AS n, count(DISTINCT ` + AuthorKeySQL("c") + `) AS a, min(x.pos) AS p
+  SELECT x.name, count(*) AS n, count(DISTINCT ` + key + `) AS a, min(x.pos) AS p
   FROM x JOIN commits c ON c.commit_oid = x.commit_oid GROUP BY x.name
 )
 SELECT g.name, g.n, g.a, c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), NULL
 FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.commit_oid = ch.commit_oid`
 	if r.e.derived {
+		if key, err = r.authorKey(ctx, ""); err != nil {
+			return err
+		}
 		// One pass over the rows of path_changes under prefix, which it holds together.
 		q = `WITH x AS (
   SELECT x.*, ch.pos, substr(x.path, length($3) + 1) AS rest
   FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 )
-SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` + AuthorKeySQL("") + `),
+SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` + key + `),
   arg_min(struct_pack(commit_oid, author_ts, author_name, subject), pos) AS last,
   arg_min(struct_pack(new_oid, new_mode, size, line_count, is_binary, utf8_valid, language, is_vendor,
     is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f
