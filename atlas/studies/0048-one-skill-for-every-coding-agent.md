@@ -96,3 +96,32 @@ on a machine to the gateway, Cursor included, and a cleanup of what already exis
 - Move to go-sdk's native skills extension when it is released.
 - Zed, opencode, Amp and Goose read `.agents/skills` in a repository; `ahto setup` can add
   their MCP registration when someone asks for it.
+
+## Install docs review (2026-12-02)
+
+Asked: review the install description as a new user, and document how to register the gateway
+with the write header by hand.
+
+Found, checked against the code and `--help` of a binary built from `main` (66af442):
+- `docs/gateway.md` and the refusal text in `src/protocol/invoke.go` give
+  `claude mcp add --transport http --header "..." ahto <url>`. `claude mcp add` declares
+  `--header <header...>`, so the name and URL after it are read as more headers and the
+  command fails. The working form puts the name and URL first and `--header` last.
+- Install steps were written three times (README, getting-started, development) and the
+  prerequisites twice, each a little different. The by-hand path, where the token is kept, how
+  to replace it, and that a project `.mcp.json` entry is overridden by a local-scope add were
+  nowhere.
+- `ahto setup` runs the agent's command with its stdout discarded, so it does not echo the
+  token. `claude mcp add` run by hand prints it, and Claude Code stores it in `~/.claude.json`.
+- A first `ahto serve` that mints the write token logs it in an info line on stderr
+  (`cli/settings.go`). Not changed here.
+
+Decided: `docs/getting-started.md` is the one install guide; the README keeps the one-liner
+and links to it, and `docs/development.md` keeps only the `get.sh` reference. The by-hand
+registration is a subsection of `docs/gateway.md` under "Set up coding agents", with the
+working command, the token's storage, how to replace it (delete `write-token`, restart,
+register again), and `/mcp` to reconnect.
+
+Built: docs only. Left for follow-up: the refusal text in `src/protocol/invoke.go` still shows
+the failing argument order; the token in the serve log line.
+

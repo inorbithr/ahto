@@ -26,14 +26,13 @@ library only and builds without cgo.
 
 ## Install from a release
 
-`scripts/get.sh` installs a release for this user: it picks the binary for this machine,
-checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
-`ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`: it registers the gateway
-with Claude Code, Codex, Gemini CLI, Cursor and VS Code, with the `Ahto-Write` header, and
-installs the skill, as `mise run mcp:add` does; the token is never printed. `--claude` does
-the same for Claude Code only. `--dry-run` says every step and changes nothing. On a terminal it
-draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour
-off); piped into a log it writes the same steps as plain lines.
+`scripts/get.sh` is what `curl ... | sh` runs ([getting started](getting-started.md#install)):
+it picks the binary for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin`
+without sudo, then runs `ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`
+([set up coding agents](gateway.md#set-up-coding-agents)); `--claude` does the same for Claude
+Code only. `--dry-run` says every step and changes nothing. On a terminal it draws a progress
+bar for the download and colours its steps (`NO_COLOR=1` turns colour off); piped into a log it
+writes the same steps as plain lines.
 
 ```sh
 sh scripts/get.sh --dry-run --setup      # see what it would do

@@ -29,9 +29,7 @@ change between releases.
 ## Quick start
 
 One line installs the newest release on Linux and macOS (amd64 and arm64). It checks the
-binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo.
-Add `-s -- --setup` after `sh` to register ahto with the coding agents on the machine
-(Claude Code, Codex, Gemini CLI, Cursor, VS Code) and install its skill as well:
+binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo:
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh
@@ -45,6 +43,9 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
+Add `-s -- --setup` after `sh` to also register ahto with the coding agents on the machine
+(Claude Code, Codex, Gemini CLI, Cursor, VS Code) and install its skill.
+
 Then crawl a repository, ask it a question and start the gateway:
 
 ```sh
@@ -55,18 +56,9 @@ ahto serve      # then open http://127.0.0.1:8080: the web app, with the API als
 ```
 
 `ahto upgrade` later replaces the binary with the newest release, with the same checksum
-check. To build from source you need Git 2.42.0 or newer, a C compiler (ahto uses cgo for
-DuckDB and the parsers) and [mise](https://mise.jdx.dev):
-
-<!-- private:start -->
-```sh
-git clone https://github.com/inorbithr/ahto && cd ahto
-```
-<!-- private:end -->
-
-In the checkout, `mise install` is the only setup step: it installs the pinned tools, builds
-ahto and puts it in `~/.local/bin`. [Getting started](docs/getting-started.md) walks through
-each step, and [Development](docs/development.md) covers building and testing.
+check. [Getting started](docs/getting-started.md) is the one install guide: prerequisites,
+building from source with [mise](https://mise.jdx.dev), connecting a coding agent and the
+write token. [Development](docs/development.md) covers building and testing.
 
 ## What you get
 
