@@ -50,6 +50,8 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
+| `DataOut` | 1 kept (4 invariants, 2 properties), 3 windows, a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
+| `LogV2` | 2 kept (8 invariants), 3 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
 
 ## Reading a trace
 
@@ -137,10 +139,38 @@ What each `Dispatch` property means:
 | `NoResultAfterRevoke` | A caller revoked mid-run gets no patch. `Recheck` runs on the heartbeat only, so a patch before the next beat is sent (#391). | Window, `Dispatch.revoke` |
 | `PatchOncePerRequest` | A caller run id is answered once. It dedupes only while live; after the release the same id is a new request. By design (RFC 0030). | Window, `Dispatch.rerun` |
 
+What each `DataOut` property means:
+
+| Property | Meaning | Kept or window |
+| --- | --- | --- |
+| `ConnNeedsAllowed`, `StreamsNeedConn` | A connection exists only for a peer the gater admits (or until the next `enforce`); a stream needs its connection. | Kept |
+| `AuthOpensForVoter` | An authority stream opens only for a current voter, or one whose removal is awaiting the next lease-loop `cut`. | Kept |
+| `RepoOnlyShared` | Repository data is served only while the repository is shared. A rule for the code of RFC 0008 chunk 5; there is no Go to cite yet. | Kept |
+| `RevokeEndsConn`, `RemovalEndsAuth` | A revoked peer is disconnected, and a removed voter's stream ends (with `enforce` and `cut` fair). | Kept |
+| `NoLogAfterRevoke` | The members log is not sent to a revoked peer. `handleSync` has no per-stream `Allowed` check, so it is sent until `enforce` cuts the peer. | Window, `DataOut.revoke` |
+| `LogOnlyToNamed` | The log goes only to a peer the log names. A bootstrap node sends it to an unnamed peer, by design. | Window, `DataOut.unnamed` |
+| `NoAuthAfterRemoval` | An authority stream ends the moment its voter is removed. It ends at the next `cut`, called from the lease loop only. | Window, `DataOut.voter` |
+
+What each `LogV2` property means:
+
+| Property | Meaning | Kept or window |
+| --- | --- | --- |
+| `SignedByAdmin`, `OnlyCADelegates`, `GenesisFirst`, `TimeMonotonic` | Each entry in an accepted log was signed by an admin at its index, only the CA delegates, the genesis is first and times do not go back. | Kept |
+| `AdminTimelineMatches` | The flip-count `adminAt` agrees with replaying the log. | Kept |
+| `ClassifiedByIndex` | An entry offered at a held index is a fork when it differs, and a gap when it skips. | Kept |
+| `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
+| `ForkAlwaysIncident` | A fork is always reported as a fork. A key delegated only on the other branch gives a bad entry, not a fork, so no incident is raised (the same window as v1, kept in v2). | Window, `LogV2.forkclass` |
+| `NewSetRecoverable` | A guardian set the log accepts can recover. `CheckGuardians` takes any k above n/2; `RecoveryReady` is checked only by the CLI. | Window, `LogV2.recovery` |
+| `CompromisedCAReplaced` | A compromised CA can be replaced in the log. No entry kind changes the CA after the genesis. | Window, `LogV2.carekey` |
+
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at
 accept or no admission test breaks `AcceptNeedsAdmissionAndShare` (exit 12), no cap breaks
 `AtMostMaxRuns` (exit 12), no dedupe breaks `OneLiveRunPerCallerRun` (exit 12), and a
 heartbeat that never stops a run breaks `RevokedRunEnds` (exit 13).
+
+Two more were shown to fail: dropping the `shared` guard from `ServeRepo` in `DataOut` breaks
+`RepoOnlyShared` (exit 12), and counting a flip at the entry's own index in `AdminAt` in
+`LogV2` (`<=` for `<`) breaks `ClassifiedByIndex` (exit 12).
 
 ## What TLC does not tell you
 

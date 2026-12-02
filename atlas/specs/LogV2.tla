@@ -1,0 +1,229 @@
+------------------------------- MODULE LogV2 --------------------------------
+(***************************************************************************)
+(* The v2 membership log's admin timeline and its recovery rule (RFC 0036, *)
+(* chunk 5; RFC 0014). Modelled on src/p2p:                                *)
+(*   - state.adminAt (snapshot.go:526) and setAdmin (snapshot.go:534): a   *)
+(*     key's admin status is the parity of the flips recorded before an   *)
+(*     entry index, and a flip at index i takes effect from entry i+1.     *)
+(*   - state.apply (snapshot.go:636, :645): the time may not go back, and  *)
+(*     the signer must be an admin at the entry's index. Delegate and      *)
+(*     Undelegate (snapshot.go:694-707) are the CA's alone and never name  *)
+(*     the CA's own key.                                                   *)
+(*   - LogV2.append (snapshot.go:1112): an entry at a held index that      *)
+(*     differs is ErrFork when its signer is an admin at that index in     *)
+(*     this log, ErrBadEntry when not; an entry past the next index is     *)
+(*     ErrGap; an entry at the next index must chain on the head.          *)
+(*   - CheckGuardians (quorum.go:97) is all the log asks of a guardian set *)
+(*     (openQuorum, quorum.go:209). RecoveryReady (quorum.go:117) is the   *)
+(*     recovery rule; its only caller is cli/p2p_guardian.go:174. A new    *)
+(*     set clears the rehearsal (quorum.go:317).                           *)
+(*   - Genesis (snapshot.go:662) fixes the CA. No entry kind changes it.   *)
+(*                                                                         *)
+(* GuardianQuorum.tla models the quorum protocol (open, sign, cancel,      *)
+(* epochs, locks); this spec does not repeat it. It models what that spec  *)
+(* leaves out: adminAt, the fork class at an index, and the recovery rule. *)
+(*                                                                         *)
+(* Abstractions:                                                           *)
+(*   - Index is the position in the sequence, from 1 (the genesis). The    *)
+(*     flip rule is the same shifted by one.                               *)
+(*   - Signatures are valid by construction; an entry offered to a node is *)
+(*     one another node holds, so it was valid in that node's log.         *)
+(*   - The chain check (prev equals the head) is the prefix check: the     *)
+(*     entry's branch up to it equals this log.                            *)
+(*   - Kinds: delegate, undelegate, and other (any kind an admin signs     *)
+(*     with no effect on the admin set). Admissions, revokes and the       *)
+(*     last-admin rule (ErrLastAdmin) are left out.                        *)
+(*   - A guardian set is (n, k); the entry that installs it is the quorum  *)
+(*     GuardianQuorum models. Rehearsal is a flag cleared by a new set.    *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences, FiniteSets, Common
+
+CONSTANTS
+    Nodes,      \* nodes, each with its own copy of the log
+    Delegates,  \* keys the CA may delegate to
+    CA,         \* the CA key, fixed by the genesis
+    MaxLen,     \* the longest log, genesis included
+    MaxT,       \* entry times are 1..MaxT
+    MaxN        \* the most guardians in a set
+
+ASSUME CA \notin Delegates /\ MaxLen \in Nat \ {0} /\ MaxT \in Nat \ {0} /\ MaxN \in Nat \ {0}
+
+Keys == Delegates \cup {CA}
+
+Entries ==
+    {[act |-> a, subj |-> s, by |-> b, t |-> t] :
+        a \in {"delegate", "undelegate"}, s \in Delegates, b \in Keys, t \in 1..MaxT}
+    \cup {[act |-> "other", subj |-> CA, by |-> b, t |-> t] : b \in Keys, t \in 1..MaxT}
+
+Genesis == [act |-> "genesis", subj |-> CA, by |-> CA, t |-> 1]
+
+VARIABLES
+    log,        \* log[n]: the entries of node n
+    fl,         \* fl[n][k]: the indexes at which key k's admin status flipped (state.admins)
+    gn, gk,     \* the guardian set in the log: n guardians, threshold k
+    rehearsed,  \* a rehearsal passed under the current set
+    rehSet,     \* the set the last rehearsal passed under
+    compromised,\* the CA key is compromised
+    quiet,      \* a fork was classified as a bad entry
+    weak,       \* the log took a guardian set that RecoveryReady refuses on k and n
+    misclass    \* a differing entry was classified against its signer's status at its index
+
+vars == <<log, fl, gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+
+-----------------------------------------------------------------------------
+(* state.adminAt, setAdmin, apply *)
+
+\* adminAt: an odd count of flips before index i.
+AdminAt(f, k, i) == Cardinality({j \in 1..Len(f[k]) : f[k][j] < i}) % 2 = 1
+
+\* setAdmin: a flip is recorded only when the status changes.
+SetAdmin(f, k, i, on) ==
+    IF (Len(f[k]) % 2 = 1) # on THEN [f EXCEPT ![k] = Append(@, i)] ELSE f
+
+LastT(l) == l[Len(l)].t
+
+\* The checks apply makes of an entry e at index i, after the genesis.
+Ok(l, f, e, i) ==
+    /\ e.t >= LastT(l)
+    /\ AdminAt(f, e.by, i)
+    /\ e.act \in {"delegate", "undelegate"} => e.by = CA
+
+\* The flips e leaves.
+Effect(f, e, i) ==
+    IF e.act = "delegate" THEN SetAdmin(f, e.subj, i, TRUE)
+    ELSE IF e.act = "undelegate" THEN SetAdmin(f, e.subj, i, FALSE)
+    ELSE f
+
+Genesis0 == [k \in Keys |-> IF k = CA THEN <<1>> ELSE <<>>]
+
+Init ==
+    /\ log = [n \in Nodes |-> <<Genesis>>]
+    /\ fl = [n \in Nodes |-> Genesis0]
+    /\ gn = 1 /\ gk = 1 /\ rehearsed = FALSE /\ rehSet = <<0, 0>>
+    /\ compromised = FALSE /\ quiet = FALSE /\ weak = FALSE /\ misclass = FALSE
+
+-----------------------------------------------------------------------------
+(* Actions *)
+
+\* An admin signs e into node n's log (the admin tools call Log.Add, which runs apply).
+Sign(n, e) ==
+    LET i == Len(log[n]) + 1 IN
+    /\ i <= MaxLen
+    /\ Ok(log[n], fl[n], e, i)
+    /\ log' = [log EXCEPT ![n] = Append(@, e)]
+    /\ fl' = [fl EXCEPT ![n] = Effect(@, e, i)]
+    /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+
+\* LogV2.append of the entry node a holds at index i, offered to node b.
+Offer(a, b, i) ==
+    LET e == log[a][i]
+        h == Len(log[b])
+    IN
+    /\ a # b /\ i <= Len(log[a])
+    /\ \/ \* below the head and the same: already held
+          /\ i <= h /\ log[b][i] = e
+          /\ UNCHANGED vars
+       \/ \* below the head and different: a fork when the signer was an admin there, else bad
+          /\ i <= h /\ log[b][i] # e
+          /\ LET fork == AdminAt(fl[b], e.by, i) IN
+             /\ quiet' = (quiet \/ ~fork)
+             /\ misclass' = (misclass \/ (fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
+          /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
+       \/ \* the next index: it must chain on the head and pass apply
+          /\ i = h + 1 /\ i <= MaxLen
+          /\ IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
+          /\ Ok(log[b], fl[b], e, i)
+          /\ log' = [log EXCEPT ![b] = Append(@, e)]
+          /\ fl' = [fl EXCEPT ![b] = Effect(@, e, i)]
+          /\ UNCHANGED <<gn, gk, rehearsed, rehSet, compromised, quiet, weak, misclass>>
+
+\* A guardian set enters the log. CheckGuardians: 0 < k <= n and k above half of n.
+SetGuardians(n, k) ==
+    /\ n \in 1..MaxN /\ 2 * k > n /\ k <= n
+    /\ (n # gn \/ k # gk)
+    /\ gn' = n /\ gk' = k
+    /\ rehearsed' = FALSE
+    /\ weak' = (weak \/ ~(k < n /\ 2 * k - n > 1))
+    /\ UNCHANGED <<log, fl, rehSet, compromised, quiet, misclass>>
+
+\* A rehearsal passes under the current set.
+Rehearse ==
+    /\ ~rehearsed
+    /\ rehearsed' = TRUE /\ rehSet' = <<gn, gk>>
+    /\ UNCHANGED <<log, fl, gn, gk, compromised, quiet, weak, misclass>>
+
+\* The CA's key leaks.
+Compromise ==
+    /\ ~compromised
+    /\ compromised' = TRUE
+    /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, quiet, weak, misclass>>
+
+Next ==
+    \/ \E n \in Nodes, e \in Entries : Sign(n, e)
+    \/ \E a, b \in Nodes, i \in 1..MaxLen : Offer(a, b, i)
+    \/ \E n \in 1..MaxN, k \in 1..MaxN : SetGuardians(n, k)
+    \/ Rehearse \/ Compromise
+
+Spec == Init /\ [][Next]_vars
+
+-----------------------------------------------------------------------------
+(* What the code keeps *)
+
+TypeOK ==
+    /\ \A n \in Nodes : log[n] \in Seq(Entries \cup {Genesis}) /\ Len(log[n]) <= MaxLen
+    /\ {rehearsed, compromised, quiet, weak, misclass} \subseteq BOOLEAN
+    /\ gn \in 1..MaxN /\ gk \in 1..MaxN
+
+\* Every entry is signed by the CA, or by a key the CA delegated in the entries before it
+\* and has not taken back. Stated on the entries, not on the flips, so the flip rule is
+\* what is tested.
+SignedByAdmin ==
+    \A n \in Nodes : \A i \in 2..Len(log[n]) :
+        LET e == log[n][i] IN
+        e.by = CA \/ DelegatedAt(log[n], e.by, i)
+
+\* Only the CA delegates or takes a delegation back, and never of its own key.
+OnlyCADelegates ==
+    \A n \in Nodes : \A i \in 2..Len(log[n]) :
+        log[n][i].act \in {"delegate", "undelegate"} => log[n][i].by = CA /\ log[n][i].subj # CA
+
+\* The flip list reads the same as the entries: key k is an admin after the last entry
+\* exactly when the CA is k, or the entries delegated it last.
+AdminTimelineMatches ==
+    \A n \in Nodes : \A k \in Keys :
+        AdminAt(fl[n], k, Len(log[n]) + 1) = (k = CA \/ DelegatedAt(log[n], k, Len(log[n]) + 1))
+
+\* Entry times never go back.
+TimeMonotonic ==
+    \A n \in Nodes : \A i \in 2..Len(log[n]) : log[n][i].t >= log[n][i - 1].t
+
+\* The genesis is first and only first, and it names the CA.
+GenesisFirst ==
+    \A n \in Nodes : log[n][1] = Genesis /\ \A i \in 2..Len(log[n]) : log[n][i].act # "genesis"
+
+\* A differing entry is a fork exactly when its signer was an admin at its index in this
+\* log, not when it is one now: a key demoted since still counts for the index it signed at.
+ClassifiedByIndex == ~misclass
+
+\* A new guardian set clears the rehearsal, which proved the old set.
+NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
+
+-----------------------------------------------------------------------------
+(* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
+
+\* Every fork is an ErrFork. The receiver asks whether the signer is an admin at the index in
+\* its own log (snapshot.go:1123). A key the other branch delegated is not, so that entry
+\* reads as a bad entry, a warning, and no fork incident is raised (the v1 window, kept).
+ForkAlwaysIncident == ~quiet
+
+\* The log takes only a guardian set that survives one lost and one compromised guardian
+\* (RecoveryReady: k < n, 2k - n > 1). CheckGuardians accepts any k above half of n, and
+\* RecoveryReady is asked by the CLI alone (cli/p2p_guardian.go:174), so the log takes
+\* a set it cannot recover with, and a rehearsal is no part of it.
+NewSetRecoverable == ~weak
+
+\* A compromised CA is replaced in the log. No kind sets the CA after the genesis
+\* (snapshot.go:672): recovery of the CA key is a new network, not an entry.
+CompromisedCAReplaced ==
+    compromised => \A n \in Nodes : log[n][1].subj # CA
+=============================================================================
