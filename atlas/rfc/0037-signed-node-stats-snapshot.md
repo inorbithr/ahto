@@ -250,6 +250,45 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
   site's build check instead of checking the signature themselves. Publishing the key so
   anyone can check it would be a separate decision, with its own review.
 
+## Built: verify checks membership at measured_at (issue 287)
+
+**Asked.** `ahto node stats verify` proved the signature but not that the key belonged to a
+live member of the network when the figures were measured. Issue 287 asked for a membership
+query by time, `verify` using it when a node is reachable, and a plain statement when none
+is.
+
+**Found (2026-12-02).**
+- Membership lives in two logs. The v1 `Log` holds hash-chained entries with a time each. The
+  v2 `LogV2` is what identity networks (`authority.member`) use, with entry times that never go
+  back. `Log.Members()` and `Snapshot.Admits` answered only "now".
+- For an identity network `GetSelf` and `ListNetworks` gave no fingerprint, because only the v1
+  log reported one, while the stats document carries the v2 genesis hash. A fingerprint match
+  needs both to agree.
+- Open draft PR 335 adds `ListMembers` and `WatchPeers`, both about now.
+
+**Decided.**
+- Replay the held entries up to the time, with the same apply the live view uses, instead of a
+  second reader: `Log.MemberAt` (v1) and `LogV2.SnapshotAt` with `Snapshot.AdmitsAt` (v2).
+  Entries were verified when they came in, so the replay checks no signature. Expiry is judged
+  against the asked time, not the clock.
+- One new read-only RPC, `GetMemberAt` (`GET /v1/p2p/networks/{network}/members/{peer_id}/at`),
+  admin only like the rest of P2PService. It has its own messages and defines no `Member`, so
+  it does not clash with 335. If `ListMembers` later wants a time, it can take the same `at`.
+- `verify` refuses on an answer from the log (never named, revoked, or expired by then). With
+  no node reachable, no node in that network, or an error from the node, it keeps its old
+  answer and prints `membership:  not checked (reason)`, so a reader never mistakes a skipped
+  check for a passed one. The gateway is the one on this machine (`--listen`), reached the same
+  way `node stats` reaches it.
+- `Node.Self().Fingerprint` now falls back to the v2 genesis hash (`LogV2.Fingerprint`, which
+  the identity service uses too), so `ListNetworks` names identity networks and verify can find
+  the network by the document's fingerprint.
+
+**Built.** The RPC and messages, `Log.MemberAt`, `LogV2.SnapshotAt`, `Snapshot.AdmitsAt`,
+`Node.LogV2`, the `verify` check, and tests: a key revoked before `measured_at` is refused, a
+key live then and revoked later verifies, a key measured after its revoke or before its admit
+is refused, a key the log never named is refused, and with no node reachable `verify` says
+membership was not checked.
+
 ## Not in this plan
 
 - A public stats endpoint, a stream, or a history of snapshots over time.

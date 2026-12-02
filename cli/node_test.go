@@ -3,6 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/nodestats"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // runNode runs `ahto node <args>` against the gateway at listen, with stdin as standard
@@ -125,6 +131,123 @@ func TestNodeStatsCommandWithoutSignIn(t *testing.T) {
 		_, err := runNode(t.Context(), strings.TrimPrefix(srv.URL, "http://"), "", "stats", "--window", "1s")
 		if err == nil || !strings.Contains(err.Error(), "this node has no key to sign stats with") {
 			t.Fatalf("stats without a key answered %v", err)
+		}
+	})
+}
+
+// signStats makes a stats document of network fingerprint fp that key signed, measured at at.
+func signStats(t *testing.T, key ed25519.PrivateKey, fp string, at time.Time) nodestats.Document {
+	t.Helper()
+	body, err := json.Marshal(nodestats.Body{MeasuredAt: at.UTC().Format(time.RFC3339), WindowSeconds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := p2p.KeyV2(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := p2p.SignDomain(key, nodestats.Domain, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return nodestats.Document{Schema: nodestats.Schema, Body: string(body), Fingerprint: fp,
+		Key: hex.EncodeToString(pub), Signature: base64.StdEncoding.EncodeToString(sig)}
+}
+
+// TestNodeStatsVerifyMembership: verify asks the membership log whether the key was a live
+// member at measured_at (RFC 0037, issue 287). A key revoked before that time is refused, a
+// key that was live then and revoked later still verifies, a key the log never named is
+// refused, and with no node reachable verify keeps its answer and says it did not check.
+func TestNodeStatsVerifyMembership(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+		listen := strings.TrimPrefix(srv.URL, "http://")
+		raw, err := runNode(ctx, listen, "", "stats", "--window", "1s", "--json")
+		if err != nil {
+			t.Fatalf("stats --json: %v", err)
+		}
+		var own nodestats.Document
+		if err := json.Unmarshal([]byte(raw), &own); err != nil {
+			t.Fatal(err)
+		}
+
+		base := uint64(time.Now().Unix()) + 1000 // entry times only move forward
+		at := func(s uint64) time.Time { return time.Unix(int64(base+s), 0) }
+		keys := map[string]ed25519.PrivateKey{}
+		admit := func(name string, when uint64) []byte {
+			_, k, err := ed25519.GenerateKey(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys[name] = k
+			pub, _ := p2p.KeyV2(k)
+			id := p2p.KeyID(pub[1:])
+			rawEntry, err := m.log.Add(m.key, p2p.Draft{Kind: p2p.KindAdmit, Time: base + when, F: [][]byte{[]byte(id), []byte(name), nil}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := sha256.Sum256(rawEntry)
+			return h[:]
+		}
+		revoke := func(name string, hash []byte, when uint64) {
+			pub, _ := p2p.KeyV2(keys[name])
+			if _, err := m.log.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeNode, Time: base + when, F: [][]byte{[]byte(p2p.KeyID(pub[1:])), hash}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		early := admit("early", 10)
+		later := admit("later", 11)
+		revoke("early", early, 20)
+		revoke("later", later, 40)
+		_, keys["stranger"], _ = ed25519.GenerateKey(nil)
+
+		file := filepath.Join(t.TempDir(), "stats.json")
+		verify := func(name string, when uint64, args ...string) (string, error) {
+			t.Helper()
+			b, err := json.Marshal(signStats(t, keys[name], own.Fingerprint, at(when)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return runNode(ctx, listen, "", append([]string{"stats", "verify", file}, args...)...)
+		}
+
+		if _, err := verify("early", 30); err == nil || !strings.Contains(err.Error(), "revoked") {
+			t.Errorf("a key revoked before measured_at verified: %v", err)
+		}
+		out, err := verify("later", 30)
+		if err != nil || !strings.Contains(out, "membership:  live member of acme at measured_at") {
+			t.Errorf("a key live at measured_at and revoked later did not verify: %v\n%s", err, out)
+		}
+		if _, err := verify("later", 50); err == nil || !strings.Contains(err.Error(), "revoked") {
+			t.Errorf("a key measured after its revoke verified: %v", err)
+		}
+		if _, err := verify("early", 5); err == nil || !strings.Contains(err.Error(), "not a member") {
+			t.Errorf("a key measured before it was admitted verified: %v", err)
+		}
+		if _, err := verify("stranger", 30); err == nil || !strings.Contains(err.Error(), "not a member") {
+			t.Errorf("a key the log never named verified: %v", err)
+		}
+
+		// No node reachable: the signature check stands and the line says membership was not checked.
+		b, _ := json.Marshal(signStats(t, keys["early"], own.Fingerprint, at(30)))
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err = runNode(ctx, "127.0.0.1:1", "", "stats", "verify", file)
+		if err != nil || !strings.Contains(out, "signature:   ok") || !strings.Contains(out, "membership:  not checked (no node reachable") {
+			t.Errorf("verify with no node reachable: %v\n%s", err, out)
+		}
+		// A node of another network leaves the key unchecked too.
+		b, _ = json.Marshal(signStats(t, keys["early"], strings.Repeat("ab", 32), at(30)))
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err = runNode(ctx, listen, "", "stats", "verify", file); err != nil || !strings.Contains(out, "not checked (the node") {
+			t.Errorf("verify against another network: %v\n%s", err, out)
 		}
 	})
 }
