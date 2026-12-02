@@ -1292,8 +1292,34 @@ test("hideLocal keeps no folder, file: URL or address of this machine, and JSON 
   assert.equal(hideLocal("D:/src/a/b/c/d.go"), "…/b/c/d.go");
 });
 
+test("hideLocal keeps JSON valid and hides the name in every home-folder form", () => {
+  // A quoted path inside a JSON string, and a text with an escaped newline or tab.
+  for (const v of [
+    { content: 'const p = "/Users/sam/x"\n' },
+    { msg: 'file "/home/sam/a/b/c/d" missing' },
+    { a: "line\nsam@example.com", b: "a\tsam@example.com" },
+  ]) {
+    const out = hideLocal(JSON.stringify(v));
+    assert.doesNotThrow(() => JSON.parse(out), out);
+    assert.doesNotMatch(out, /sam/, out);
+  }
+  for (const p of [
+    "C:\\Users\\Jane Doe\\x",
+    "/Users/Jane Doe/x",
+    "/mnt/c/Users/sam/x",
+    "/usr/home/sam/x",
+    "/var/home/sam/x",
+    "cd ~sam/work",
+    "-I/Users/sam/inc",
+  ]) assert.doesNotMatch(hideLocal(p), /sam|Doe/, p);
+  // An address cut at the end of a kept text.
+  assert.equal(hideLocal("from name.surname@exa"), "from (email hidden)");
+});
+
 test("attrRows writes a short path under a home as ~", () => {
   assert.deepEqual(attrRows([{ key: "note", value: "in /Users/x/dev/p" }], null), [["note", "in ~/dev/p"]]);
+  const [[, file]] = attrRows([{ key: "code.filepath", value: "C:/Users/sam/p/main.go" }], null);
+  assert.doesNotMatch(file, /sam/);
 });
 
 test("argsLine puts a call's arguments on one line as key=value, masked", () => {
@@ -1304,6 +1330,9 @@ test("argsLine puts a call's arguments on one line as key=value, masked", () => 
   assert.equal(argsLine('{"path":"/Users/x/work/app/main.go","text":"dev@example.com file:///Users/x/work/app"}'), 'path=~/work/app/main.go text="(email hidden) ~/work/app"');
   // Cut arguments are not one JSON value: kept on one line as they were, masked.
   assert.equal(argsLine('{"text":"a\n  b /Users/x/q'), '{"text":"a b ~/q');
+  // A key or a string that is not one bare word is quoted, so the line reads back.
+  assert.equal(argsLine('{"a b":1}'), '"a b"=1');
+  assert.equal(argsLine('{"s":"say\\"hi\\""}'), 's="say\\"hi\\""');
 });
 
 test("answerSummary says what a call answered in a few words", () => {
@@ -1315,6 +1344,9 @@ test("answerSummary says what a call answered in a few words", () => {
   assert.equal(ok('{"commit":"6afb","entry":{"path":"main.go","lines":"54"},"content":"x"}'), "main.go, 54 lines");
   assert.equal(ok('{"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
   assert.equal(ok('{"repositories":[{"id":"1"}]}'), "repositories: 1");
+  // An empty list first, a total sent as text: the list with items, counted.
+  assert.equal(ok('{"warnings":[],"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
+  assert.equal(ok('{"files":[{"path":"a.go"}],"total":null}'), "files: 1");
   assert.equal(ok('{"ok":true}'), '{"ok":true}');
   assert.equal(ok('{"functions":[{"name":"a"', true), '{"functions":[{"name":"a"');
   assert.equal(ok("", true), "too big to keep");

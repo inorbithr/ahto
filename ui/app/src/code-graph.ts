@@ -12,6 +12,7 @@
 //                name in the imported folder.
 //   local, predeclared and calls through values or methods need types to resolve; they are counted, not drawn.
 import { Graph, layout } from "@dagrejs/dagre";
+import { oneLine } from "./format.ts";
 
 // ── Ids ──────────────────────────────────────────────────────────────────────
 
@@ -775,7 +776,7 @@ export type SignatureParts = { params: { name: string; type: string }[]; results
  * brackets or generics do not cut. Null when it has no parameter list to cut.
  */
 export function splitSignature(sig: string): SignatureParts | null {
-  const s = sig.replace(/\s+/g, " ").trim();
+  const s = oneLine(sig);
   const open = s.indexOf("(");
   if (open < 0) return null;
   const params: string[] = [];

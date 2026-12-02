@@ -3142,7 +3142,7 @@ function EventDetail({ e, t0 }: { e: RunEvent; t0: number }) {
         />
       </Sec>
       <Sec sentence title="Row" aside={<CopyButton text={row} className={COPY_SMALL} />}>
-        <pre className="bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all">{row}</pre>
+        <pre className={PRE}>{row}</pre>
       </Sec>
     </>
   );
@@ -3455,7 +3455,9 @@ function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: 
   );
 }
 
-const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all";
+/** A JSON or text block in an inspector: it wraps at spaces, and breaks a word only when the word is longer
+ *  than a line. */
+const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** The inspector for one call: what the agent asked, what the gateway answered, when, and what the log left out. */
 function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {

@@ -5,8 +5,8 @@
 // test/debug.test.ts checks them on their own.
 import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
-import { hideEmails } from "./commit-message.ts";
-import { escapeRe } from "./format.ts";
+import { EMAIL_HIDDEN, hideEmails } from "./commit-message.ts";
+import { escapeRe, oneLine } from "./format.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
 export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
@@ -1339,7 +1339,7 @@ const FILE_KEYS = new Set(["code.file.path", "code.filepath"]);
 /** A folder on a build or run machine inside a value: under a home, build or system root, or a Windows
  *  drive, up to the next space, quote or ":line". A URL path ("/v1/source/file") is not one. */
 const DISK_PATH =
-  /(?<![\w.~/-])(?:\/(?:home|Users|root|tmp|private|var|opt|srv|mnt|usr|go|build|builds|workspace|workspaces|runner|github)\/|[A-Za-z]:[\\/])[^\s"'():]+/g;
+  /(?<![\w.~/-])(?:\/(?:home|Users|root|tmp|private|var|opt|srv|mnt|usr|go|build|builds|workspace|workspaces|runner|github)\/|[A-Za-z]:[\\/]|~[\\/])[^\s"'():]+/g;
 
 /** Attributes that hold an address or a route rather than a file. */
 const NOT_A_FILE = /^(http|url|server|client|network|rpc|messaging)\./;
@@ -1351,7 +1351,7 @@ const HOME = /^(?:\/(?:Users|home)\/[^/\\]+|\/root|[A-Za-z]:[\\/]+Users[\\/]+[^\
 /** A path without the machine's folders: cut to its last three segments after "…/" when it has more, and
  *  a home folder written "~", so a short path under a home never shows the person's name. */
 const lastSegs = (p: string) => {
-  const home = HOME.exec(p)?.[0] ?? "";
+  const home = HOME.exec(p)?.[0] ?? (/^~(?=[\\/]|$)/.test(p) ? "~" : "");
   const segs = p.slice(home.length).split(/[\/\\]/).filter(Boolean);
   if (segs.length > 3) return `…/${segs.slice(-3).join("/")}`;
   return home ? ["~", ...segs].join("/") : p;
@@ -1360,16 +1360,52 @@ const lastSegs = (p: string) => {
 /** A file: URL's scheme, so the path in it is read as a path on a disk. */
 const FILE_URL = /\bfile:\/\/(?:localhost)?(?=\/)/gi;
 
-/** Text with nothing of this machine in it: a file: URL loses its scheme, a folder on a disk is cut as
- *  `lastSegs` cuts it, and an email address is hidden (`hideEmails`). Text that was JSON stays JSON. */
-export const hideLocal = (s: string) => hideEmails(s.replace(FILE_URL, "").replace(DISK_PATH, lastSegs));
+/** A home folder anywhere in a path, with the folders before it on the same path: "/Users/<name>",
+ *  "/home/<name>", "/mnt/c/Users/<name>", "/var/home/<name>", "-I/Users/<name>" and "C:\\Users\\<name>". A
+ *  name with spaces ("Jane Doe") runs to the next separator or the end of the text. */
+const HOME_ANY =
+  /(?:[A-Za-z]:[\\/]+[Uu]sers|(?:[\\/][\w.-]+)*?[\\/]+(?:Users|home))[\\/]+(?:[\w.-]+(?: [\w.-]+)+(?=[\\/]|$)|[^\s\\/"'<>|:*?()]+)/g;
 
-/** A kept text on one line, for a table cell. */
-export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** Another person's home written the shell's way: "~sam/work". */
+const TILDE_USER = /(?<![\w~])~[A-Za-z_][\w.-]*(?=[\\/])/g;
 
-/** A call's arguments on one line as `key=value`: a string as it is (quoted when it holds a space), any
- *  other value as its JSON. Text that is not one JSON object (an argument list cut short) is kept on one
- *  line as it was. Masked first, so no path or address of this machine shows. */
+/** The start of an address that a byte limit cut ("name.surname@exa"), at the end of a kept text. */
+const CUT_EMAIL = /[\w.!#$%&'*+=?^`{|}~-]+@[\w.-]*$/;
+
+/** One text with nothing of this machine in it: a file: URL loses its scheme, a home folder and the
+ *  folders before it read "~", another folder on a disk is cut as `lastSegs` cuts it, and an email
+ *  address is hidden (`hideEmails`). */
+const hideText = (s: string) =>
+  hideEmails(s.replace(FILE_URL, "").replace(TILDE_USER, "~").replace(HOME_ANY, "~").replace(DISK_PATH, lastSegs));
+
+/** A JSON string, a run of text without quotes, or a lone quote (a string a byte limit cut). */
+const PIECES = /"(?:[^"\\\n]|\\.)*"|[^"]+|"/g;
+
+/** Text with nothing of this machine in it, as `hideText` masks it. Each JSON string is decoded, masked
+ *  and written back, so an escape next to a path ("\"/Users/x\"", "\\n<addr>") is never cut and text
+ *  that was JSON stays JSON. An address a byte limit cut at the end of the text is hidden too. */
+export const hideLocal = (s: string) =>
+  s
+    .replace(PIECES, (m) => {
+      if (m.length > 1 && m.startsWith('"') && m.endsWith('"')) {
+        try {
+          const v: unknown = JSON.parse(m);
+          if (typeof v === "string") return JSON.stringify(hideText(v));
+        } catch {
+          // Not a JSON string (text with a quote in it): masked as text.
+        }
+      }
+      return hideText(m);
+    })
+    .replace(CUT_EMAIL, EMAIL_HIDDEN);
+
+/** A key or a string an argument line shows bare: not empty, no space, quote or "=" in it. */
+const bare = (x: string) => x !== "" && !/[\s"=]/.test(x);
+
+/** A call's arguments on one line as `key=value`: a string as it is (as JSON when it holds a space, a quote
+ *  or "=", and a key the same), any other value as its JSON. Text that is not one JSON object (an argument
+ *  list cut short) is kept on one line as it was. Masked first, so no path or address of this machine
+ *  shows. */
 export function argsLine(s: string): string {
   const text = hideLocal(s);
   let v: unknown;
@@ -1380,13 +1416,14 @@ export function argsLine(s: string): string {
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return oneLine(text);
   return Object.entries(v)
-    .map(([k, x]) => `${k}=${typeof x === "string" && !/\s/.test(x) && x !== "" ? x : JSON.stringify(x)}`)
+    .map(([k, x]) => `${bare(k) ? k : JSON.stringify(k)}=${typeof x === "string" && bare(x) ? x : JSON.stringify(x)}`)
     .join(" ");
 }
 
-/** What a call answered, in a few words: the failure; "N rows" for a query; the total or the length of the
- *  answer's first list ("files: 2"); the path of a file it read; else the kept text on one line. Masked as
- *  `hideLocal` masks. An answer too big to keep says so. */
+/** What a call answered, in a few words: the failure; "N rows" for a query; the path of a file it read;
+ *  the answer's first list that has items, with its length or, when it is the only list, the answer's
+ *  whole-number `total` ("files: 2"); else the kept text on one line. Masked as `hideLocal` masks. An
+ *  answer too big to keep says so. */
 export function answerSummary(c: Pick<AgentCall, "error" | "result" | "result_cut">): string {
   if (c.error) return oneLine(hideLocal(c.error));
   if (!c.result) return c.result_cut ? "too big to keep" : "";
@@ -1406,10 +1443,12 @@ export function answerSummary(c: Pick<AgentCall, "error" | "result" | "result_cu
   }
   const entry = o.entry as { path?: unknown; lines?: unknown } | undefined;
   if (entry && typeof entry.path === "string") return entry.lines ? `${entry.path}, ${entry.lines} lines` : entry.path;
-  const list = Object.entries(o).find(([, x]) => Array.isArray(x));
+  const lists = Object.entries(o).filter((e): e is [string, unknown[]] => Array.isArray(e[1]));
+  const list = lists.find(([, x]) => x.length) ?? lists[0];
   if (list) {
-    const total = Number(o.total);
-    return `${list[0]}: ${Number.isFinite(total) && o.total !== undefined && o.total !== "" ? total : (list[1] as unknown[]).length}`;
+    const t = o.total;
+    const total = typeof t === "number" ? t : typeof t === "string" && /^\d+$/.test(t) ? Number(t) : NaN;
+    return `${list[0]}: ${lists.length === 1 && Number.isInteger(total) ? total : list[1].length}`;
   }
   return oneLine(text);
 }
@@ -1422,10 +1461,10 @@ export function attrRows(attrs: { key: string; value: string }[], code: CodeRef 
   const file = attrs.find((a) => FILE_KEYS.has(a.key))?.value ?? "";
   const rel = code?.path ?? "";
   const root = rel && file.endsWith(`/${rel}`) ? file.slice(0, file.length - rel.length) : "";
-  const tidy = (v: string) => v.replace(DISK_PATH, (p) => (root && p.startsWith(root) ? p.slice(root.length) : lastSegs(p)));
+  const tidy = (v: string) => hideText(root ? v.split(root).join("") : v);
   return attrs.map((a) => {
-    if (FILE_KEYS.has(a.key)) return [a.key, root || a.value === rel ? rel || a.value : /^(\/|[A-Za-z]:\\)/.test(a.value) ? lastSegs(a.value) : a.value];
-    return [a.key, NOT_A_FILE.test(a.key) ? a.value : tidy(a.value)];
+    if (FILE_KEYS.has(a.key)) return [a.key, root || a.value === rel ? rel || a.value : hideText(a.value)];
+    return [a.key, NOT_A_FILE.test(a.key) ? hideEmails(a.value) : tidy(a.value)];
   });
 }
 
