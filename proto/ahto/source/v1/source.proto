@@ -165,9 +165,9 @@ service SourceService {
   }
 
   // Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
-  // what it holds; set table to read one, since all of them run to tens of kilobytes. It
-  // prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and
-  // blobs are shared by every repository; repo_commits, refs and snapshots say which
+  // what it holds; set table to the ones a query needs, comma separated, since all of
+  // them run to tens of kilobytes. It prints what `ahto query schema` prints. Read it
+  // before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits, refs and snapshots say which
   // repository has them. The tables the lake's functions
   // wrote (fn_<name>) come last, with the columns their manifests gave them.
   rpc GetSchema(GetSchemaRequest) returns (GetSchemaResponse) {
@@ -1603,11 +1603,12 @@ message SearchRequest {
   string repo = 2;
   // The kinds to find. Empty finds every kind.
   repeated SearchKind kinds = 3;
-  // The most hits of each kind: 8 when 0, at most 100.
+  // The most hits of each kind: 8 when 0, at most 100 (more is taken as 100).
   int32 limit = 4;
   // How long the search of code may run in each repository, a duration such as "2s":
-  // 150 ms when unset (the UI searches while someone types), at most 10 s. A big
-  // repository needs seconds; when the time runs out the CODE group is partial.
+  // 2 s when unset, at most 10 s (a longer one is taken as 10 s). The UI's search field
+  // sends 150 ms, since it searches while someone types. When the time runs out the CODE
+  // group is partial.
   google.protobuf.Duration timeout = 5;
 }
 
@@ -1758,7 +1759,8 @@ message RunQueryResponse {
 
 // GetSchemaRequest is the input of GetSchema.
 message GetSchemaRequest {
-  // One table by name. Empty lists every table.
+  // One table by name, or several separated by commas ("commits,repo_commits") to read
+  // every table a query joins in one call. Empty lists every table.
   string table = 1;
 }
 

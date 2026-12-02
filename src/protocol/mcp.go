@@ -38,10 +38,14 @@ func (g *Gateway) buildMCP(t *table) {
 	slices.SortFunc(t.tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
 }
 
-// newMCP is one MCP server of the gateway, with its instructions; a brief one also has
-// describe_tools.
+// newMCP is one MCP server of the gateway, with its instructions (the short ones for a
+// core view); a brief one also has describe_tools.
 func (g *Gateway) newMCP(v view) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: instructions, Capabilities: skillCapabilities()})
+	text := instructions
+	if v.core {
+		text = coreInstructions
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: text, Capabilities: skillCapabilities()})
 	addPrompts(s)
 	addSkills(s)
 	// A session that stays open passes the HTTP guard once, or never (stdio), so every

@@ -234,6 +234,12 @@ func TestEnumNames(t *testing.T) {
 	if out, _ := ToJSON(msg); !strings.Contains(string(out), `"kinds":["SEARCH_KIND_FILE","SEARCH_KIND_SYMBOL","SEARCH_KIND_CODE"]`) {
 		t.Errorf("several kinds: %s", out)
 	}
+	// A code search finds lines: "lines" and "line" are the code kind.
+	if msg, err := FromJSON(md, []byte(`{"kinds":["lines","Line"]}`)); err != nil {
+		t.Errorf("lines: %v", err)
+	} else if out, _ := ToJSON(msg); !strings.Contains(string(out), `"kinds":["SEARCH_KIND_CODE","SEARCH_KIND_CODE"]`) {
+		t.Errorf("lines: %s", out)
+	}
 	for _, bad := range []string{`{"kinds":["tags"]}`, `{"kinds":[""]}`} {
 		if _, err := FromJSON(md, []byte(bad)); err == nil || !strings.Contains(err.Error(), "SEARCH_KIND_COMMIT") {
 			t.Errorf("%s: %v, want an error that lists the names", bad, err)

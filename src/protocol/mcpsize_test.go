@@ -3,11 +3,16 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 func TestFit(t *testing.T) {
@@ -404,5 +409,73 @@ func TestMCPFitWideColumns(t *testing.T) {
 	}
 	if seen != 50 {
 		t.Errorf("read %d rows of 50", seen)
+	}
+}
+
+// The core view's source_run_query note lists tables and columns so an agent skips
+// source_get_schema; every one they name must be a column of that lake table, and the
+// columns path_changes lists after "the same rows with" must be its own.
+func TestCoreInstructionsSchema(t *testing.T) {
+	has := func(table, col string) bool {
+		cols, err := lake.Columns(table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cols {
+			if c.Name == col {
+				return true
+			}
+		}
+		return false
+	}
+	lists := regexp.MustCompile(`(\w+)\(([^)]*)\)`).FindAllStringSubmatch(coreNotes["source_run_query"], -1)
+	if len(lists) < 5 {
+		t.Fatalf("tables listed: %v", lists)
+	}
+	check := func(table, list string) {
+		for _, f := range strings.Split(list, ",") {
+			col := strings.Fields(f)[0]
+			if !has(table, col) {
+				t.Errorf("%s has no column %q", table, col)
+			}
+		}
+	}
+	for _, m := range lists {
+		if m[1] == "head_commits" { // a table macro over commits, named with its argument
+			continue
+		}
+		check(m[1], m[2])
+	}
+	_, rest, ok := strings.Cut(coreNotes["source_run_query"], "path_changes, the same rows with ")
+	if !ok {
+		t.Fatal("no path_changes list")
+	}
+	list, _, _ := strings.Cut(rest, ";")
+	check("path_changes", list)
+}
+
+// Every core note is about a tool the core view lists, and adds to its description
+// without changing the tool the full list serves.
+func TestCoreNotes(t *testing.T) {
+	for name := range coreNotes {
+		if !slices.Contains(coreTools, name) {
+			t.Errorf("note for %s, which the core view does not list", name)
+		}
+	}
+	full := &mcp.Tool{Name: "source_get_blame", Description: "Says who."}
+	got := coreTool(full)
+	if got.Description != "Says who. "+coreNotes["source_get_blame"] || full.Description != "Says who." {
+		t.Errorf("coreTool: %q, full %q", got.Description, full.Description)
+	}
+	// The core view answers the first test's questions (Study 0009) in one call each, as the
+	// full instructions do: it names the built-in and its argument.
+	for _, hint := range []string{"explain_symbol with args.name", "hot_files", "exported_api with args.container",
+		"language_breakdown with args.path"} {
+		if !strings.Contains(coreNotes["function_call"], hint) {
+			t.Errorf("function_call's core note lacks %q", hint)
+		}
+	}
+	if other := (&mcp.Tool{Name: "source_get_tree"}); coreTool(other) != other {
+		t.Error("coreTool changed a tool with no note")
 	}
 }

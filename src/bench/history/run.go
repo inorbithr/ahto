@@ -27,14 +27,16 @@ import (
 // Arms of the bench.
 const (
 	FilesGit     = "files_git"      // a clean clone at the pin, and read-only git in a shell
-	FilesGitAhto = "files_git_ahto" // the same, and ahto's history profile
+	FilesGitAhto = "files_git_ahto" // the same, and ahto's read-only tools
 	AhtoOnly     = "ahto_only"      // ahto's read-only tools, and nothing else
 )
 
 // Arms in report order.
 var Arms = []string{FilesGit, FilesGitAhto, AhtoOnly}
 
-// profile is the ahto tools the files_git_ahto arm adds: the few a history question needs.
+// profile is the ahto tools both ahto arms must find served: the few every history question
+// can be answered with. The arms get every read-only tool beside them (ahtoDenied refuses only the writers): an
+// arm that lacks source_search or source_list_authors falls back to many git calls.
 var profile = []string{
 	"source_list_repositories", "source_get_schema", "source_run_query", "source_get_blame",
 	"source_list_history", "source_get_commit", "source_get_file", "function_call",
@@ -48,16 +50,19 @@ var profile = []string{
 // at a shell would run.
 var filesTools = []string{"Bash", "Read", "Grep", "Glob"}
 
-// ahtoGroups are the tool groups the ahto arms' MCP lists (?tools=, protocol/mcpviews.go):
-// every profile tool is in them, and the model reads no other group's tools.
-const ahtoGroups = "source,function"
+// ahtoGroups is the view the ahto arms' MCP lists (?tools=, protocol/mcpviews.go): core,
+// the tools agents call, every profile tool among them, with the short instructions.
+const ahtoGroups = "core"
 
-// ahtoSystem is what the ahto arms are told of the lake on top of the tools' own words, so
-// that a model reads one table's columns rather than the whole schema (36 KB, about
-// 10k tokens) before its first query.
-const ahtoSystem = "ahto's lake: commits holds one row per commit, shared by every repository; " +
-	"repo_commits says which repository has which commit. Read one table's columns with " +
-	"source_get_schema and table set; with no table it returns every table, about 36 KB."
+// ahtoSystem is what the ahto-only arm is told on top of ahto's own MCP instructions:
+// nothing, so the arm measures what the product says of itself.
+const ahtoSystem = ""
+
+// bothSystem tells the arm with git and ahto which to reach for first, so the model does not
+// walk history with git log one commit at a time.
+const bothSystem = "For history and code (who wrote or owns a file, which commits or files changed, " +
+	"counts and rankings, dependencies, past code, where a symbol is) call ahto first: one call " +
+	"answers what takes many git, grep or file reads. Use git or files only for what ahto does not answer."
 
 // filesDeny keeps the clone at its pin: no git command that fetches, moves HEAD or writes
 // refs. A wrapped spelling can slip past a prefix rule; checkClone after each run catches it.
@@ -477,26 +482,27 @@ func (b *bench) task(t Task, arm string) (agent.Task, agent.Agent) {
 		return at, b.plain
 	case FilesGitAhto:
 		b.files(&at, t)
-		at.System = ahtoSystem
-		for _, n := range profile {
-			at.Allow = append(at.Allow, "mcp__ahto__"+n)
-		}
-		for _, n := range b.ahtoTools {
-			if !contains(profile, n) {
-				at.Deny = append(at.Deny, "mcp__ahto__"+n)
-			}
-		}
+		at.System = bothSystem
+		at.Allow = append(at.Allow, "mcp__ahto")
+		at.Deny = append(at.Deny, b.ahtoDenied()...)
 		return at, b.withAhto
 	default: // AhtoOnly
 		at.Dir, at.Tools, at.Allow, at.System = b.ahtoDir, []string{}, []string{"mcp__ahto"}, ahtoSystem
-		for _, n := range b.ahtoTools {
-			// function_call runs ahto's built-in readers, such as explain_symbol.
-			if !b.readOnly[n] && n != "function_call" {
-				at.Deny = append(at.Deny, "mcp__ahto__"+n)
-			}
-		}
+		at.Deny = b.ahtoDenied()
 		return at, b.withAhto
 	}
+}
+
+// ahtoDenied is the ahto tools both ahto arms are refused: every one that writes.
+// function_call stays: it runs ahto's built-in readers, such as explain_symbol.
+func (b *bench) ahtoDenied() []string {
+	var deny []string
+	for _, n := range b.ahtoTools {
+		if !b.readOnly[n] && n != "function_call" {
+			deny = append(deny, "mcp__ahto__"+n)
+		}
+	}
+	return deny
 }
 
 // run does one run. A run that failed before the model answered (no reply and no usage:

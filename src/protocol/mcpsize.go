@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The size of an MCP answer. A tool answer goes into a model's context, so the gateway
@@ -64,15 +66,64 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`time, head): repo_summary. Who `+
 	`made the most commits under a path is source_list_authors with path; the commit that added a file is the `+
 	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. The packages `+
-	`a go.mod, package.json or other manifest requires, their versions and how many: `+
-	`security_list_dependencies with ecosystem and direct_only (its total is the count; do not count lines); source_get_file of a manifest also answers manifest with the direct and indirect counts. Who last changed `+
+	`a go.mod, package.json or other manifest requires and their versions: `+
+	`security_list_dependencies with ecosystem and direct_only. How many a manifest requires: source_get_file `+
+	`of it answers manifest with the direct and indirect counts, its every require line (do not count lines). Who last changed `+
 	`most lines of a file is source_get_blame with authors_only. For agent runs, call run_summary for one line `+
 	`per run and run_changes for what one run changed, rather than SQL over run_events. Any other count, `+
 	`ranking or question across many commits or files is source_run_query (DuckDB SQL, read only) after `+
-	`source_get_schema with table set to each table it needs; function_list names the other built-ins. Reading `+
+	`one source_get_schema call with table set to every table it needs, comma separated (commits,repo_commits); `+
+	`head_commits(repo_id or name) is the default branch's history, what git log lists, with a repo_id `+
+	`column; head_commits(NULL) is every repository's, so a question across repositories groups on repo_id `+
+	`or uses INTERSECT in one query. Use it, not repo_commits, which holds every branch; in SQL `+
+	`a repository is repo_id IN (SELECT repo_id FROM repositories WHERE display_name LIKE '%%/name'), so a query `+
+	`needs no source_list_repositories first. function_list names the other built-ins. Reading `+
 	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
 	`prompts ahto_start, ahto_explain and ahto_review start these tasks.`,
 	DefaultMaxBytes, 1024, MaxMaxBytes)
+
+// coreInstructions are the instructions of a core view (/mcp?tools=core): as short as
+// they can be. A client writes a server's instructions into each new conversation, while
+// the tool list sits in the part of the prompt it caches across conversations, so what a
+// core view's tools need to say is in coreNotes, beside the tool it is about.
+var coreInstructions = `ahto answers questions about git repositories from a lake of their history. ` +
+	`An answer cut to fit has "_truncated" with next_skip (or next_start_line for file lines): call again ` +
+	`with skip (or start_line) set to it. A commit argument is optional and reads the default branch head.`
+
+// coreNotes are added to the descriptions of a core view's tools: which tool answers
+// what, and the tables a query reads without source_get_schema first.
+var coreNotes = map[string]string{
+	"source_list_repositories": `Call it first: the other tools take the repository ids it answers.`,
+	"source_run_query": `Counts, rankings, anything across many commits or files: one query. Tables, ` +
+		`no source_get_schema needed: commits(commit_oid, parent_count, author_name, author_email, author_ts, ` +
+		`committer_ts, message); repositories(repo_id, display_name host/path); repo_commits(repo_id, ` +
+		`commit_oid); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
+		`path_changes, the same rows with path, commit_oid, status, author_name, author_email, author_ts, ` +
+		`subject, line_count, language, is_test; commit_parents(commit_oid, idx, parent_oid). ` +
+		`head_commits(repo id or name) is the default branch's commits, what git log lists, with repo_id: ` +
+		`count and rank from it, not from repo_commits (every branch). head_commits(NULL) is every ` +
+		`repository's: compare repositories in one query by grouping on repo_id or with INTERSECT. Times are Unix seconds; author_email is a hash: group on it, show author_name. Match a file ` +
+		`with path = 'dir/file'. Hot files: function_call hot_files; files or lines under a directory: ` +
+		`language_breakdown.`,
+	"function_call": `Call explain_symbol with args.name; hot_files with the commit and args last, or ` +
+		`since and until, along the commit's ancestors. A type's exported methods and fields: exported_api ` +
+		`with args.container and args.path. Files and lines under a directory, at any depth: ` +
+		`language_breakdown with args.path.`,
+	"source_list_authors": `Who owns a file or directory: this, with path.`,
+	"source_get_blame":    `Who last changed a file's lines: set authors_only.`,
+	"source_get_file":     `Read part of a file with start_line and end_line.`,
+}
+
+// coreTool is the tool a core view lists: t with its note, if it has one.
+func coreTool(t *mcp.Tool) *mcp.Tool {
+	note, ok := coreNotes[t.Name]
+	if !ok {
+		return t
+	}
+	c := *t
+	c.Description = strings.TrimSpace(t.Description) + " " + note
+	return &c
+}
 
 // Truncated is the "_truncated" field of an answer the gateway cut.
 type Truncated struct {

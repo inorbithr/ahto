@@ -35,7 +35,7 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 		return nil, err
 	}
 	defer release()
-	r, err := st.repo(req.GetRepo())
+	r, err := st.repoAt(ctx, req.GetRepo(), req.GetRev())
 	if err != nil {
 		return nil, err
 	}
@@ -140,19 +140,11 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 		}
 		return b
 	}
-	ds, err := deps.Parse(p, data, sib)
+	direct, indirect, err := deps.Counts(p, data, sib)
 	if err != nil {
 		return nil
 	}
-	out := &sourcev1.ManifestCounts{Ecosystem: eco}
-	for _, d := range ds {
-		if d.Direct {
-			out.Direct++
-		} else {
-			out.Indirect++
-		}
-	}
-	return out
+	return &sourcev1.ManifestCounts{Ecosystem: eco, Direct: int32(direct), Indirect: int32(indirect)} //nolint:gosec // a manifest's lines
 }
 
 func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
@@ -389,7 +381,11 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 		return zero, err
 	}
 	defer release()
-	r, err := st.repo(repo)
+	var commit string
+	if c, ok := req.(interface{ GetCommit() string }); ok {
+		commit = c.GetCommit()
+	}
+	r, err := st.repoAt(ctx, repo, commit)
 	if err != nil {
 		return zero, err
 	}

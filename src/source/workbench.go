@@ -281,11 +281,27 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 }
 
 // GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
-// lake: the schema is the code's.
+// lake: the schema is the code's. table names one table, or several separated by commas,
+// so an agent reads every table a query joins in one call; empty lists every table.
 func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
 	out := &sourcev1.GetSchemaResponse{}
-	if !strings.HasPrefix(req.GetTable(), lake.DerivedPrefix) {
-		tables, err := lake.Schema(req.GetTable())
+	var names, derived []string
+	for _, n := range strings.Split(req.GetTable(), ",") {
+		if n = strings.TrimSpace(n); n == "" {
+			continue
+		}
+		if strings.HasPrefix(n, lake.DerivedPrefix) {
+			derived = append(derived, n)
+		} else {
+			names = append(names, n)
+		}
+	}
+	all := len(names) == 0 && len(derived) == 0
+	if all {
+		names = []string{""}
+	}
+	for _, n := range names {
+		tables, err := lake.Schema(n)
 		if err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
@@ -296,9 +312,9 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 			}
 			out.Tables = append(out.Tables, st)
 		}
-		if req.GetTable() != "" {
-			return out, nil
-		}
+	}
+	if !all && len(derived) == 0 {
+		return out, nil
 	}
 	// The tables the lake's functions wrote (fn_<name>): their columns are what the
 	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
@@ -306,16 +322,18 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 	// The lake's own tables need no open lake, so the whole listing answers without one.
 	st, release, err := s.acquire(ctx)
 	if err != nil {
-		if req.GetTable() == "" {
+		if all {
 			return out, nil
 		}
 		return nil, err
 	}
 	defer release()
+	found := 0
 	for _, t := range st.engine.Derived() {
-		if req.GetTable() != "" && t != req.GetTable() {
+		if !all && !slices.Contains(derived, t) {
 			continue
 		}
+		found++
 		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
 		if err != nil {
 			return nil, s.queryError(ctx, err)
@@ -328,8 +346,8 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		}
 		out.Tables = append(out.Tables, table)
 	}
-	if len(out.Tables) == 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", req.GetTable())
+	if !all && found < len(derived) {
+		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", strings.Join(derived, ","))
 	}
 	return out, nil
 }

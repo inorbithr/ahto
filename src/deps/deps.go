@@ -71,6 +71,36 @@ func Kind(p string) (string, bool) {
 	return "", false
 }
 
+// Counts is how many direct and indirect dependencies the manifest at p names, as its
+// reader counts its lines. A go.mod counts every require, those a replace points at a
+// local folder too: Parse leaves those out, being the project's own code, but the file
+// still requires them.
+func Counts(p string, data []byte, sib Sibling) (direct, indirect int, err error) {
+	if path.Base(p) == "go.mod" {
+		f, err := goModFile(data)
+		if err != nil {
+			return 0, 0, fmt.Errorf("%s: %w", p, err)
+		}
+		for _, r := range f.Require {
+			if r.Indirect {
+				indirect++
+			} else {
+				direct++
+			}
+		}
+		return direct, indirect, nil
+	}
+	ds, err := Parse(p, data, sib)
+	for _, d := range ds {
+		if d.Direct {
+			direct++
+		} else {
+			indirect++
+		}
+	}
+	return direct, indirect, err
+}
+
 // skipped are directories whose manifests are not the project's own: installed packages,
 // vendored copies and test fixtures.
 var skipped = map[string]bool{"node_modules": true, "vendor": true, "testdata": true, ".git": true,

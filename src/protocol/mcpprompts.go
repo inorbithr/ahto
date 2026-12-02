@@ -21,7 +21,7 @@ const (
 // instructions also give, as a message the agent reads.
 const startText = `Use the ahto MCP tools to answer questions about git repositories.
 1. Call source_list_repositories: every other tool takes the repository id it answers.
-2. For a count, a ranking or anything across many commits or files, call source_get_schema once, then source_run_query (DuckDB SQL, read only).
+2. For a count, a ranking or anything across many commits or files, call source_get_schema once with table set to every table the query needs, comma separated, then source_run_query (DuckDB SQL, read only; it names a repository through the repositories table, no id needed).
 3. For one symbol, call function_call with name explain_symbol and args {"name": "<symbol>"}; function_list names the other built-ins (impact, symbol_history, similar_code, hot_files, stale_files).
 4. To read code, call source_find_files or source_search, then source_get_file with start_line and end_line.
 5. For security, call security_get_posture, then security_list_findings.

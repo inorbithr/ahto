@@ -4357,7 +4357,8 @@ export const RunQueryResponseSchema: GenMessage<RunQueryResponse> = /*@__PURE__*
  */
 export type GetSchemaRequest = Message<"ahto.source.v1.GetSchemaRequest"> & {
   /**
-   * One table by name. Empty lists every table.
+   * One table by name, or several separated by commas ("commits,repo_commits") to read
+   * every table a query joins in one call. Empty lists every table.
    *
    * @generated from field: string table = 1;
    */

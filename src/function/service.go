@@ -72,10 +72,11 @@ type ServerOptions struct {
 
 // repo is the id of a call's repository, through Repos; "" stays "".
 func (s *Server) resolve(ctx context.Context, repository, commit string) (string, string, error) {
-	if repository == "" && commit != "" {
+	if repository == "" && commit != "" && s.opts.Resolve == nil {
 		return "", "", status.Errorf(codes.InvalidArgument, "commit %s needs the repository it is a commit of", commit)
 	}
-	if repository == "" || s.opts.Resolve == nil {
+	// A commit without its repository resolves to the one repository that holds it.
+	if (repository == "" && commit == "") || s.opts.Resolve == nil {
 		return repository, commit, nil
 	}
 	id, full, err := s.opts.Resolve(ctx, repository, commit)

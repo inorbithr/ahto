@@ -7121,11 +7121,12 @@ type SearchRequest struct {
 	Repo string `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
 	// The kinds to find. Empty finds every kind.
 	Kinds []SearchKind `protobuf:"varint,3,rep,packed,name=kinds,proto3,enum=ahto.source.v1.SearchKind" json:"kinds,omitempty"`
-	// The most hits of each kind: 8 when 0, at most 100.
+	// The most hits of each kind: 8 when 0, at most 100 (more is taken as 100).
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	// How long the search of code may run in each repository, a duration such as "2s":
-	// 150 ms when unset (the UI searches while someone types), at most 10 s. A big
-	// repository needs seconds; when the time runs out the CODE group is partial.
+	// 2 s when unset, at most 10 s (a longer one is taken as 10 s). The UI's search field
+	// sends 150 ms, since it searches while someone types. When the time runs out the CODE
+	// group is partial.
 	Timeout       *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8060,7 +8061,8 @@ func (x *RunQueryResponse) GetTruncated() bool {
 // GetSchemaRequest is the input of GetSchema.
 type GetSchemaRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One table by name. Empty lists every table.
+	// One table by name, or several separated by commas ("commits,repo_commits") to read
+	// every table a query joins in one call. Empty lists every table.
 	Table         string `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

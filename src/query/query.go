@@ -59,6 +59,11 @@ type Engine struct {
 	macroOnce sync.Once
 	macroErr  error
 
+	// head_reach, the commits each repository's default branch reaches (heads.go), made
+	// on first use; headFilled holds the repositories it has rows for.
+	headMu     sync.Mutex
+	headFilled map[string]bool
+
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
 	l      *lake.Lake
@@ -98,6 +103,11 @@ var latest = map[string]struct{ key, order string }{
 //     other, oid the blob or the commit of a gitlink. path is NULL when the path is not
 //     valid UTF-8 (tree_files keeps the bytes in path_raw).
 //   - commits_of(repo): the columns of commits, for each commit the repository reaches.
+//   - head_commits(repo): repo_id and the columns of commits, for each commit the default
+//     branch of the repository's last snapshot reaches: the commits git log lists at HEAD,
+//     where commits_of has every crawled branch's too (heads.go fills head_reach first).
+//     repo is an id or a name; NULL is every repository's, one row per repository and
+//     commit, so a query compares repositories by grouping on repo_id.
 //   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
 //     repository's last snapshot points at.
 //   - head_files(repo): the columns of files_at, for head_tree(repo).
@@ -122,6 +132,9 @@ WHERE e.kind <> 'tree')`,
 	`CREATE MACRO commits_of(repo) AS TABLE
 SELECT c.* FROM commits c JOIN repo_commits rc ON rc.commit_oid = c.commit_oid
 WHERE rc.repo_id = repo`,
+	`CREATE MACRO head_commits(repo) AS TABLE
+SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
+WHERE h.arg = repo OR (repo IS NULL AND h.arg = h.repo_id)`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
@@ -134,7 +147,7 @@ SELECT * FROM files_at(head_tree(repo))`,
 }
 
 // macroNames are the names of macros, in lower case.
-var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
+var macroNames = []string{"files_at", "commits_of", "head_commits", "head_tree", "head_files"}
 
 // withMacros creates the macros once per engine when q may call one: q holds the name of
 // a macro in any case (a name in a string or a comment creates them too, which is harmless).
@@ -153,6 +166,11 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	}
 	e.macroOnce.Do(func() {
 		ctx := context.WithoutCancel(ctx)
+		// head_commits binds head_reach, so the table is there before the macros.
+		if _, err := e.db.ExecContext(ctx, headReachTable); err != nil {
+			e.macroErr = fmt.Errorf("query: head_reach: %w", err)
+			return
+		}
 		// One call runs them all: a call per statement cost about 1.5 ms each in cgo and
 		// DuckDB's per-call setup. Only when it fails, one at a time names the statement
 		// that did.
@@ -166,7 +184,10 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 			}
 		}
 	})
-	return e.macroErr
+	if e.macroErr != nil || !strings.Contains(lower, "head_commits") {
+		return e.macroErr
+	}
+	return e.headReach(ctx, headCommitsArgs(q))
 }
 
 // Open reads the lake's current manifest and opens an engine over it. A table with no

@@ -116,11 +116,15 @@ func TestListRepositoriesBoard(t *testing.T) {
 	}
 
 	for _, bad := range []*sourcev1.ListRepositoriesRequest{
-		{OrderBy: "stars"}, {State: "broken"}, {PageSize: -1}, {PageSize: maxLimit + 1}, {PageToken: "x"}, {PageToken: "3"},
+		{OrderBy: "stars"}, {State: "broken"}, {PageSize: -1}, {PageToken: "x"}, {PageToken: "3"},
 	} {
 		if _, err := f.srv.ListRepositories(ctx, bad); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("ListRepositories(%v): %v, want InvalidArgument", bad, err)
 		}
+	}
+	// An oversized page is the largest one (AIP-158), not an error.
+	if _, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{PageSize: maxLimit + 1}); err != nil {
+		t.Errorf("ListRepositories(page_size %d): %v", maxLimit+1, err)
 	}
 }
 

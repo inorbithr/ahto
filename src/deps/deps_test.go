@@ -284,3 +284,39 @@ func ExampleNormalName() {
 	fmt.Println(NormalName(PyPI, "Zope.Interface__x"), NormalName(NPM, "React"))
 	// Output: zope-interface-x React
 }
+
+// Counts counts a go.mod's requires as the file lists them, those a replace points at a
+// local folder too, which Parse leaves out.
+func TestCounts(t *testing.T) {
+	mod := []byte(`module example.com/m
+
+go 1.23
+
+require (
+	example.com/a v1.0.0
+	example.com/local v0.2.0
+	example.com/b v1.1.0 // indirect
+	example.com/gone v0.0.0-00010101000000-000000000000 // indirect
+)
+
+require example.com/c v1.2.0
+
+replace example.com/local => ../local
+
+replace example.com/gone => ../../gone
+`)
+	direct, indirect, err := Counts("go.mod", mod, nil)
+	if err != nil || direct != 3 || indirect != 2 {
+		t.Errorf("go.mod: %d direct, %d indirect, %v", direct, indirect, err)
+	}
+	ds, _ := Parse("go.mod", mod, nil)
+	if len(ds) != 3 {
+		t.Errorf("Parse kept %d, want the 3 not replaced by a folder", len(ds))
+	}
+	lock := []byte(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.0.0"},"node_modules/b":{"version":"2.0.0"}}}`)
+	pkg := []byte(`{"dependencies":{"a":"1"}}`)
+	direct, indirect, err = Counts("package-lock.json", lock, func(string) []byte { return pkg })
+	if err != nil || direct != 1 || indirect != 1 {
+		t.Errorf("package-lock: %d direct, %d indirect, %v", direct, indirect, err)
+	}
+}

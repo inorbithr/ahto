@@ -36,7 +36,9 @@ caps a list that has no next page; it is not paging.
   - one token codec: base64url (no padding) of a one-letter kind and a value, `o` and an
     offset, `c` and a commit id. Clients treat it as opaque;
   - one size rule, `paging.Size(field, n, def, max)`: 0 means the rpc's default, 1 to max is
-    taken, anything else is `invalid_argument` "`<field>` N is not 0 to MAX". Each rpc keeps
+    taken, more than max is max (revised 2026-12-02 to AIP-158: a caller that asks for
+    everything gets a full page and a `next_page_token`, not an error and a second call), and
+    a negative size is `invalid_argument` "`<field>` N is not 0 or more". Each rpc keeps
     its own default and maximum;
   - one error for a token this server did not give: `invalid_argument` "page_token is not
     one this server gave".

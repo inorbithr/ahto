@@ -268,7 +268,7 @@ func TestCap(t *testing.T) {
 
 func TestWithGroups(t *testing.T) {
 	for in, want := range map[string]string{
-		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=source%2Cfunction",
+		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=core",
 		"http://127.0.0.1:1/mcp?tools=full": "http://127.0.0.1:1/mcp?tools=full",
 	} {
 		if got, err := withGroups(in); err != nil || got != want {

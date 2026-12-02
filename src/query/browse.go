@@ -270,6 +270,24 @@ func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
 	return "", invalid("%s names more than one commit of %s; give more digits", p, r.Row.DisplayName)
 }
 
+// HoldersOf is the ids of the repositories with a commit whose id is or starts with id (at
+// least MinPrefix hex digits), at most two: a call that names a commit but no repository
+// reads the one repository that holds it. An id that is not hex has none.
+func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
+	if _, _, err := git.ParseOID(id); err != nil && !isHexPrefix(id) {
+		return nil, nil
+	}
+	res, err := e.SQL(ctx, "SELECT DISTINCT repo_id FROM repo_commits WHERE starts_with(commit_oid, ?) LIMIT 2", strings.ToLower(id))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, row[0].(string))
+	}
+	return out, nil
+}
+
 // Head is the snapshot's default branch peeled to to. The snapshot records every ref the
 // remote advertised, crawled or not (atlas/rfc/0004, Phase 2, slice B): when the default
 // branch was not crawled, as after crawl --commit <id> --baseline none, Head is the one

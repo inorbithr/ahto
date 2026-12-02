@@ -427,6 +427,25 @@ func (st *state) repo(name string) (*query.Repo, error) {
 	return r, nil
 }
 
+// repoAt is repo, except that a request that names no repository but a commit id while
+// the lake has several reads the one repository holding that commit: an agent that read
+// the id from one answer often leaves the repository out of the next call. A commit of
+// none or of several repositories keeps repo's error.
+func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, error) {
+	r, err := st.repo(name)
+	if err == nil || name != "" || commit == "" || commit == "HEAD" {
+		return r, err
+	}
+	ids, herr := st.engine.HoldersOf(ctx, commit)
+	if herr != nil || len(ids) != 1 {
+		return nil, err
+	}
+	if h, ok := st.repos[ids[0]]; ok {
+		return h, nil
+	}
+	return nil, err
+}
+
 // grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad
 // argument InvalidArgument, anything else Internal.
 func grpcError(err error) error {
