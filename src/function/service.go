@@ -218,6 +218,7 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	var errs []error
 	for _, e := range fns {
+		errs = append(errs, e.runs.close())
 		if e.fn == nil {
 			continue
 		}
@@ -236,6 +237,9 @@ func (s *Server) runLog(name string) *runLog {
 	l, err := openRunLog(s.opts.Dir, name)
 	if err != nil {
 		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the kept runs do not read")
+	}
+	l.report = func(err error) {
+		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the runs are not written")
 	}
 	return l
 }
@@ -685,9 +689,7 @@ func (s *Server) exec(ctx context.Context, fn *Function, req *functionv1.CallReq
 // record gives a run of e its id, keeps it and wakes every WatchRuns. A run that cannot be
 // written is still kept in memory, and the next one writes the file again.
 func (s *Server) record(e *entry, run *functionv1.FunctionRun) {
-	if err := e.runs.add(run); err != nil {
-		s.opts.Logger.Warn().Err(err).Str("function", run.GetFunction()).Msg("function: the run is not written")
-	}
+	e.runs.add(run)
 	s.mu.Lock()
 	if !s.closed {
 		s.notify()

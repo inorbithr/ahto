@@ -17,7 +17,6 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/parse"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -93,7 +92,13 @@ func Near(name string) {
 	gittest.Commit(t, w, "pkg/a/b.go", strings.Replace(b, "func Use()", "// Use opens y.\nfunc Use()", 1), "Use and its test")
 	gittest.Commit(t, w, "cmd/main.go", "package main\n\nimport \"example.com/m/pkg/a\"\n\nfunc main() { _ = a.Open(\"w\") }\n", "add main")
 	gittest.Commit(t, w, "pkg/a/a.go", open("name string", "\n\tfmt.Print()"), "Open prints <dev@example.com>")
-	gittest.Commit(t, w, "pkg/a/a.go", open("name string, mode int", "\n\tfmt.Print()"), "Open takes a mode")
+	// The signature change adds mode.go beside it and names a CVE: explain_symbol shows a
+	// co-change and a security row for Open.
+	if err := os.WriteFile(filepath.Join(w, "pkg/a/mode.go"), []byte("package a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "--", "pkg/a/mode.go")
+	gittest.Commit(t, w, "pkg/a/a.go", open("name string, mode int", "\n\tfmt.Print()"), "Open takes a mode (CVE-2026-0042)")
 	s := strings.Replace(open("name string, mode int", "\n\tfmt.Print()"), "func helper() {}", "func helper() { _ = 1 }", 1)
 	gittest.Commit(t, w, "pkg/a/a.go", s, "helper")
 	// Two documented copies of one body: duplicate_functions answers their name lines.
@@ -175,17 +180,7 @@ func TestAgentTools(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	crawlInto(t, s, w, true)
-	l, err := lake.Open(t.Context(), s, lake.Write)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Close(); err != nil {
-		t.Fatal(err)
-	}
+	crawlParsed(t, s, w)
 	f := serveSettings(t, w, s)
 	must := func(rows []map[string]string, err error) []map[string]string {
 		t.Helper()
@@ -216,6 +211,9 @@ func TestAgentTools(t *testing.T) {
 		{"section": "callee", "name": "fmt.Println"},
 		{"section": "test", "path": "pkg/a/a_test.go", "name": "TestOpen"},
 		{"section": "doc", "name": "Open"},
+		// mode.go changed with Open once; a.go, where Open is, is not its own co-change.
+		{"section": "co_change", "path": "pkg/a/mode.go", "detail": "1 of 3 commits that changed it"},
+		{"section": "security", "name": "CVE-2026-0042"},
 	} {
 		if !has(rows, want) {
 			t.Errorf("explain_symbol has no row %v in\n%v", want, rows)
@@ -238,6 +236,17 @@ func TestAgentTools(t *testing.T) {
 	}
 	if !slices.Equal(history, []string{"signature", "body", "added"}) {
 		t.Errorf("explain_symbol history = %v, want signature, body, added", history)
+	}
+	if has(rows, map[string]string{"section": "co_change", "path": "pkg/a/a.go"}) || has(rows, map[string]string{"section": "co_change", "path": "pkg/a/a.pb.go"}) {
+		t.Errorf("explain_symbol lists its own file or one changed apart from it as a co-change: %v", rows)
+	}
+	// A path narrows the definitions, not the co-changes: mode.go is outside pkg/a/a.go.
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a/a.go"})); !has(rows, map[string]string{"section": "co_change", "path": "pkg/a/mode.go"}) {
+		t.Errorf("explain_symbol path=pkg/a/a.go lost the co-change outside the path: %v", rows)
+	}
+	// A symbol whose commits name no id has no security row.
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Use"})); slices.ContainsFunc(rows, func(r map[string]string) bool { return r["section"] == "security" }) {
+		t.Errorf("explain_symbol Use has a security row: %v", rows)
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); len(rows) != 1 || rows[0]["section"] != "not_found" {
 		t.Errorf("a missing symbol answers %v, want one not_found row", rows)
@@ -388,7 +397,7 @@ func TestAgentTools(t *testing.T) {
 			t.Errorf("an email address is not masked: %v", r)
 		}
 	}
-	if !slices.Equal(changes, []string{"signature", "body", "added"}) || rows[0]["signature"] == "" || rows[0]["subject"] != "Open takes a mode" {
+	if !slices.Equal(changes, []string{"signature", "body", "added"}) || rows[0]["signature"] == "" || rows[0]["subject"] != "Open takes a mode (CVE-2026-0042)" {
 		t.Errorf("symbol_history = %v", rows)
 	}
 	if rows := must(runTool(t, f, "symbol_history", map[string]string{"name": "Open", "changes": "all"})); len(rows) != 4 || rows[0]["change"] != "touched" {
@@ -399,7 +408,7 @@ func TestAgentTools(t *testing.T) {
 	if got, want := must(runTool(t, f, "symbol_history", map[string]string{"name": "T.Run"})), must(runTool(t, f, "symbol_history", map[string]string{"name": "Run", "container": "T"})); len(got) == 0 || !reflect.DeepEqual(plain(got), plain(want)) {
 		t.Errorf("symbol_history T.Run = %v, want the rows of Run in T: %v", got, want)
 	}
-	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode" {
+	if got := must(runTool(t, f, "symbol_history", map[string]string{"name": "a.Open"})); len(got) != 3 || got[0]["subject"] != "Open takes a mode (CVE-2026-0042)" {
 		t.Errorf("symbol_history a.Open = %v, want the three changes of Open", got)
 	}
 
@@ -453,6 +462,11 @@ func TestAgentTools(t *testing.T) {
 	}
 	if has(rows, map[string]string{"section": "symbol", "name": "helper"}) || has(rows, map[string]string{"section": "symbol", "name": "T.Run"}) {
 		t.Errorf("impact counts symbols the diff does not reach: %v", rows)
+	}
+	// T.Run calls Open from a.go itself: the change already lists that file, so it is no
+	// caller row.
+	if has(rows, map[string]string{"section": "caller", "path": "pkg/a/a.go"}) {
+		t.Errorf("impact lists a caller in a changed file: %v", rows)
 	}
 	rows = must(runTool(t, f, "impact", map[string]string{"paths": "pkg/a/b.go"}))
 	if !has(rows, map[string]string{"section": "symbol", "name": "Copy"}) || !has(rows, map[string]string{"section": "co_change"}) {
