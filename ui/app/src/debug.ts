@@ -1443,18 +1443,28 @@ function goCode(line: string): string {
 
 /** Where in `t`, which ends with the `{` that opens a block, the `func` whose body that `{` opens starts, or -1.
  *  The `func` must reach the `{` with its parentheses closed and no other brace on the way, so a func-typed
- *  parameter (`cb func(int) error`) and a func type in a literal (`[]func() error{a, b}`) are not it. */
+ *  parameter (`cb func(int) error`) and a func type in a literal (`[]func() error{a, b}`) are not it. The braces of
+ *  an `interface{...}` or `struct{...}` type on the way are passed over (`map[string]interface{} {`). The first
+ *  such `func` is it, so a func-typed result (`func mk(n int) func() int {`) is not taken for the function. */
 function bodyFunc(t: string): number {
   const end = t.length - 1;
-  const starts = [...t.matchAll(/\bfunc\b/g)].map((m) => m.index ?? 0).reverse();
-  for (const at of starts) {
+  for (const m of t.matchAll(/\bfunc\b/g)) {
+    const at = m.index ?? 0;
     let depth = 0;
     let c = at;
     for (; c < end; c++) {
       const ch = t[c];
       if (ch === "(") depth++;
       else if (ch === ")" && --depth < 0) break;
-      else if ((ch === "{" || ch === "}") && depth === 0) break;
+      else if (ch === "{" && /\b(?:interface|struct)\s*$/.test(t.slice(at, c))) {
+        let inner = 0;
+        for (; c < end; c++) {
+          if (t[c] === "{") inner++;
+          else if (t[c] === "}" && --inner === 0) break;
+        }
+        if (c >= end) c = -1;
+        if (c < 0) break;
+      } else if ((ch === "{" || ch === "}") && depth === 0) break;
     }
     if (c === end && depth === 0) return at;
   }
@@ -1513,16 +1523,24 @@ export function funcParams(line: string): string[] {
   const names: string[] = [];
   let depth = 0;
   let group = "";
+  // The text between groups, to tell a func-typed result's own parameters (`func(a int) int`) from the function's.
+  let between = "";
+  let groups = 0;
+  let typed = false;
   for (const ch of t.slice(at, -1)) {
     if (ch === "(") {
-      if (depth++ === 0) group = "";
-      else group += "_";
+      if (depth++ === 0) {
+        typed = groups++ > 0 && /\bfunc\s*$/.test(between);
+        group = "";
+      } else group += "_";
     } else if (ch === ")") {
       if (--depth === 0) {
+        between = "";
         const items = group.split(",").map((x) => x.trim()).filter(Boolean);
-        if (items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
+        if (!typed && items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
       }
     } else if (depth === 1) group += ch;
+    else if (depth === 0) between += ch;
   }
   return names.filter(Boolean);
 }
@@ -1609,11 +1627,14 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
         }
       }
     }
-    if (closed > 0 || shut) continue;
+    // A line that opens a block holding the hit ran, even when it first closes another (`} else if y := g(); y > 0 {`).
     if (out) {
       inCase = false;
       open.add(n);
-    } else if (/^\s*(?:case\b|default\s*:)/.test(t)) {
+      continue;
+    }
+    if (closed > 0 || shut) continue;
+    if (/^\s*(?:case\b|default\s*:)/.test(t)) {
       // The first case met is the hit's own, and its line runs (`case v := <-ch:`); the ones above did not.
       if (!inCase) open.add(n);
       inCase = true;
@@ -1644,6 +1665,15 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
   const out = new Map<number, [string, string][]>();
   const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
   const hitLine = lines[hit - first] ?? "";
+  // A line's text without the blocks that open and close on it: a setter in one (`defer func() { x = 2 }()`,
+  // `if ok { x = 2 }`) may not have run before the hit.
+  const flat = (s: string) => {
+    for (let p = ""; p !== s; ) {
+      p = s;
+      s = s.replace(/\{[^{}]*\}/g, "");
+    }
+    return s;
+  };
   for (const kv of vars) {
     const name = labelName(hitLine, kv[0]);
     if (!name) {
@@ -1662,7 +1692,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     for (let n = hit - 1; n > start.line; n--) {
       const t = text(n);
       if (!sets.test(t)) continue;
-      if (open.has(n)) at = n;
+      if (open.has(n) && sets.test(flat(t))) at = n;
       else if (declares.test(t)) continue;
       else at = hit;
       break;

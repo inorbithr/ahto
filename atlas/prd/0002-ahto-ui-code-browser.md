@@ -4469,6 +4469,43 @@ strip and the code box use it), `ui/app/src/debug.ts` (`labelName`, the open-lin
 | The pages render as the canvas | nine shots again (crash, recording, snapshot; light, dark, 390 px): no console errors, no local paths, no sideways scroll; values beside their lines, a parameter on the `func` line |
 | Nothing private in the build | the built `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example; the only `/Users/` strings are the docs' `/Users/you` example and the code that hides local paths |
 
+#### Chunk 93, fourth review (2026-12-02)
+
+**Found:** the fourth review of #318 held it on four points in how `placeValues` reads the code:
+- A regression from the third review: `bodyFunc` stopped at any brace before the body's `{`, so a function whose
+  result type holds braces (`func load(path string) map[string]interface{} {`) was not found. Its parameters
+  stayed on the hit line, and the excerpt lost its function bounds.
+- A `} else if y := g(); y > 0 {` line opens the block that holds the hit, but its `}` made it count as closed.
+  Its `:=` was passed over, and the value went beside an outer `y := 1` that the branch shadows.
+- A setter inside a block that opens and closes on one line (`defer func() { x = 2 }()`, `if ok { x = 2 }`)
+  counted as having run before the hit.
+- `funcParams` took a func-typed result for the function: `func mk(n int) func() int {` gave no names. This
+  was older than the PR.
+- A nit: `name-card.ts` checks its cache before `sharedRead`, which looked redundant.
+
+**Decided:**
+- `bodyFunc` passes over the braces of an `interface{...}` or `struct{...}` type, and takes the first `func`
+  that reaches the `{`, not the last, so a func-typed result is never the function.
+- `funcParams` skips the parameter list of a func type after the function's own lists.
+- A line whose `{` opens a block that holds the hit ran, even when it first closes another block.
+- A setter only inside a block that opens and closes on its line may not have run: the value stays on the hit
+  line, and a `:=` there is a new variable and is passed over.
+- The name card's early return stays: it keeps a second hover's abort from dropping the read the first hover
+  started. A comment now says so.
+
+**Built:** `ui/app/src/debug.ts` (`bodyFunc`, `funcParams`, the walk and the setter test in `placeValues`),
+`ui/app/src/name-card.ts` (the comment) and `ui/app/test/debug.test.ts` (two tests: a result type with braces or
+a func type, and the else-if line with one-line blocks).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 491 tests, 490 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | both new tests fail on 6230116's `debug.ts`. Case by case, old then new: `interface{}` result: not a function, value on line 2, then a function, value on line 1; else-if: line 2, then 5; one-line closure: line 3, then the hit line 4; `func mk(n int) func() int {`: no names, then `n`. The file was restored and compared byte for byte |
+| A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome, no click: the snapshot at `weave.go:115` opens with the code box at 2088 px and line 115 in view, at 1440x1000 and at phone width, and after a resize to 456 px. No console errors |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

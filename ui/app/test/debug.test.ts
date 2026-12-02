@@ -1155,6 +1155,33 @@ test("funcParams names the receiver, the parameters and named results, not their
   assert.deepEqual(funcParams("x := 1"), []);
 });
 
+test("a result type with braces or a func type does not hide the function's parameters", () => {
+  const at = (lines: string[], hit: number, vars: [string, string][]) =>
+    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+  const load = ["func load(path string) map[string]interface{} {", '\there().Hit(ctx, probe.Str("path", path))', "\treturn nil", "}"];
+  assert.equal(funcStart(load, 1, 2).isFunc, true);
+  assert.deepEqual(funcParams(funcStart(load, 1, 2).sig), ["path"]);
+  assert.deepEqual(at(load, 2, [["path", "/tmp"]]), { path: 1 });
+  assert.deepEqual(funcParams("func pair(a int) struct{ x, y int } {"), ["a"]);
+  assert.deepEqual(funcParams("func mk(n int) func() int {"), ["n"]);
+  assert.deepEqual(funcParams("func mk(n int) func(a int) int {"), ["n"]);
+  assert.deepEqual(funcParams("return func(w http.ResponseWriter, r *http.Request) {"), ["w", "r"]);
+});
+
+test("an else-if line that opens the hit's block ran, and a one-line closure may not have", () => {
+  const at = (lines: string[], hit: number, vars: [string, string][]) =>
+    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+  const elseIf = ["func f(a bool) {", "\ty := 1", "\tif a {", "\t\treturn", "\t} else if y := g(); y > 0 {", '\t\there().Hit(ctx, probe.Int("y", y))', "\t}", "}"];
+  assert.deepEqual(at(elseIf, 6, [["y", "5"]]), { y: 5 });
+  const closure = ["func f() {", "\tx := 0", "\tdefer func() { x = 2 }()", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(at(closure, 4, [["x", "0"]]), { x: 4 });
+  const oneLineIf = ["func f(ok bool) {", "\tx := 0", "\tif ok { x = 2 }", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(at(oneLineIf, 4, [["x", "2"]]), { x: 4 });
+  // A new variable inside a one-line closure is passed over; a literal on the setting line still counts.
+  const inner = ["func f() {", "\tx := T{a: 1}", "\tgo func() { x := 2; _ = x }()", '\there().Hit(ctx, probe.Any("x", x))', "}"];
+  assert.deepEqual(at(inner, 4, [["x", "{1}"]]), { x: 2 });
+});
+
 test("the stepping controls move over, into and out of calls in a recording", () => {
   // 0 total:17 (d0) → 1 price:9 (d1) → 2 tax:4 (d2) → 3 price:11 (d1) → 4 total:18 (d0) → 5 price:9 (d1)
   const steps = [

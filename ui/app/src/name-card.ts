@@ -289,6 +289,7 @@ export async function loadCard(repo: string, commit: string, file: string, t: Ta
   if ("external" in ask) return { ...cardOf(t.name, []), found: false, external: ask.external };
   const { args } = ask;
   const key = [repo, commit, args.path ?? "", args.name, args.container ?? ""].join("\n");
+  // A kept read is returned before sharedRead so this call's abort below never drops a read another hover started.
   if (cards.has(key)) return cards.get(key) as Promise<Card>;
   const p = sharedRead(cards, key, () =>
     callFunction("explain_symbol", { repository: repo, commit, args }, signal).then((r) => {
