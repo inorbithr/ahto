@@ -69,7 +69,8 @@ output.
 head and its subject), `shared_authors` (people who committed to two or more listed
 repositories, with the repositories and their commits; `repository` keeps those who
 touched that one; a fork shares its parent's commits, so it counts as a second
-repository) and `security_fix_commits`, and the WebAssembly functions in the
+repository; one person is one author email, or the name when the email is empty, and
+no `.mailmap` is applied across repositories) and `security_fix_commits`, and the WebAssembly functions in the
 lake's `functions` folder.
 The agent built-ins answer one question in one call: `explain_symbol` gives a symbol's
 definition and doc, callers, callees, references, tests, history, owners, the files that
@@ -116,7 +117,8 @@ through the gateway's query calls: `source_run_query` and `source_stream_query` 
 or `POST /v1/source/query` and `GET /v1/source/query/stream`. The run table is not in the
 lake, so a gateway that only dispatches agents and has crawled nothing answers these views
 too (any other table is missing there). `ahto query sql` reads the lake files on this
-machine, not the gateway, so it does not see them.
+machine, so it does not see them unless you send the statement to the gateway with
+`--gateway` or `--remote` ([below](#query-a-running-gateway)).
 
 | View | One row per |
 |---|---|
@@ -180,3 +182,31 @@ a tree or a history. A crawl brings them up to date after it publishes, and
 
 The parsing tables (symbols, imports, calls and the syntax trees) are in
 [parsing](parsing.md), and the advisory tables in [security](security.md).
+
+## Query a running gateway
+
+`ahto query sql` and `ahto query file` read the lake files on this machine. Add
+`--gateway host:port`, or `--remote` for the gateway at `protocol.listen`, and the
+statement goes to that gateway's `RunQuery` call instead, the one `source_run_query` and
+`POST /v1/source/query` use:
+
+```sh
+ahto query sql --remote -o csv "select run_id, state, cost_usd from runs order by created_at desc limit 5"
+```
+
+The gateway signs the caller in and authorizes the call as it does any other, so you see
+only what your role allows: a caller without rights gets the gateway's own refusal, and the
+run views answer a network admin only. The output formats are the same as for a local
+read, and so are the values, with two differences: a BLOB prints as base64, not as a quoted
+string, and the gateway hides every email address.
+The gateway takes one `SELECT` or `WITH` statement (so `query file` with several
+statements is refused), at most `--limit` rows (1000 by default, 100000 at most) and runs
+for at most `--timeout` (10 seconds by default, 60 at most); an answer cut at the limit
+says so on stderr. `--limit` and `--timeout` are refused without `--gateway` or
+`--remote`, and a negative value is refused too.
+
+The gateway's answer names the DuckDB type of each column (`types`, as `GetSchema` names
+them), and the command prints each value by its type as a local read does: a BIGINT of
+1234567890123456 prints whole, a DOUBLE of 1e15 prints `1e+15`. A gateway of an earlier
+release sends no types; then a whole number below 1e15 prints as an integer, and a larger
+one as a float.

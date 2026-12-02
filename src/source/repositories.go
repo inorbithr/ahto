@@ -206,6 +206,10 @@ type statsEntry struct {
 	stats *repoStats
 }
 
+// cacheSize is the size of a statsEntry in the kept cache. It is added empty and filled
+// once, so the weight is the size of a filled one: about a kilobyte, with a month each.
+func (*statsEntry) cacheSize() int64 { return 2048 }
+
 // repoStats is the stats of a repository in st for the current month, read once per
 // snapshot and month and kept across manifests (Server.kept); nil when the repository has
 // no snapshot or its stats cannot be read. A failed read is dropped, so the next call

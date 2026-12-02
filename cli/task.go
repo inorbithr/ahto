@@ -38,7 +38,7 @@ func TaskCommand() *ucli.Command {
 		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
 		Category:    "Query",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of a running gateway to call instead of opening the store"},
+			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
 		},
 		Commands: []*ucli.Command{
 			taskList(), taskTree(), taskGet(), taskAdd(), taskUpdate(), taskMove(), taskState(),
@@ -675,12 +675,12 @@ func pages(page func(token string) (string, error)) error {
 func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServiceClient) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if addr := cmd.String("gateway"); addr != "" {
-		return plain(viaGateway(addr, cfg.Protocol.TLS.CertFile, fn))
+		return plain(viaGateway(ctx, cfg, addr, fn))
 	}
 	st, openErr := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
 	if openErr != nil {
 		addr := gatewayAddr(cfg.Protocol.Listen)
-		err := viaGateway(addr, cfg.Protocol.TLS.CertFile, fn)
+		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
 			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))
 		}
@@ -697,15 +697,10 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 	return plain(fn(taskv1.NewTaskServiceClient(p.Conn)))
 }
 
-// viaGateway calls fn with the task service of the gateway at addr: plaintext gRPC
-// (h2c), or TLS trusting certFile when the gateway serves one.
-func viaGateway(addr, certFile string, fn func(taskv1.TaskServiceClient) error) error {
-	conn, err := gatewayConn(addr, certFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	return fn(taskv1.NewTaskServiceClient(conn))
+// viaGateway calls fn with the task service of the gateway at addr through callGateway,
+// without a sign-in: the task commands never sent one.
+func viaGateway(ctx context.Context, cfg Settings, addr string, fn func(taskv1.TaskServiceClient) error) error {
+	return callGateway(ctx, cfg, addr, false, taskv1.NewTaskServiceClient, func(_ context.Context, c taskv1.TaskServiceClient) error { return fn(c) })
 }
 
 // gatewayConn is a client of the gateway at addr: plaintext gRPC (h2c), or TLS trusting

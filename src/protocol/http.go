@@ -80,7 +80,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		if _, set := r.Header[HeaderIdempotencyKey]; set && !validKey(v.key) {
-			writeProblem(w, FromError(status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", HeaderIdempotencyKey, MaxIdempotencyKey)))
+			writeProblem(w, FromError(errBadKey(HeaderIdempotencyKey)))
 			return
 		}
 		g.refreshSoon()

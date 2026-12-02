@@ -85,7 +85,7 @@ func TestRunViews(t *testing.T) {
 		t.Errorf("reversed events %v, %v; want the address hidden", res.Rows, err)
 	}
 	var n int
-	if _, err := e.SelectEach(ctx, "SELECT * FROM run_events", 100, func([]string) error { return nil }, func([]any) error { n++; return nil }); err != nil || n != 6 {
+	if _, err := e.SelectEach(ctx, "SELECT * FROM run_events", 100, func(_, _ []string) error { return nil }, func([]any) error { n++; return nil }); err != nil || n != 6 {
 		t.Errorf("SelectEach: %d events, %v", n, err)
 	}
 }
@@ -109,7 +109,7 @@ func TestRunViewsDenied(t *testing.T) {
 			if !errors.Is(err, query.ErrDenied) {
 				t.Errorf("%s: %s: %v, want ErrDenied", name, sql, err)
 			}
-			_, err = e.SelectEach(ctx, sql, 10, func([]string) error { return nil }, func([]any) error { return nil })
+			_, err = e.SelectEach(ctx, sql, 10, func(_, _ []string) error { return nil }, func([]any) error { return nil })
 			if !errors.Is(err, query.ErrDenied) {
 				t.Errorf("%s: SelectEach %s: %v, want ErrDenied", name, sql, err)
 			}

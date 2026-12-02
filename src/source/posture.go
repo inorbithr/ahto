@@ -30,6 +30,36 @@ type analysis struct {
 	repo string
 }
 
+// cacheSize estimates the memory of an analysis for the kept cache: its manifests,
+// packages, findings and the paths they name, each with a rough fixed cost.
+func (a *analysis) cacheSize() int64 {
+	if a.Analysis == nil {
+		return unknownSize
+	}
+	n := int64(256 + len(a.repo) + 96*len(a.Manifests))
+	for _, p := range a.Packages {
+		n += 128 + int64(len(p.Name)+len(p.Version))
+		for _, path := range p.Paths {
+			n += int64(len(path)) + 16
+		}
+	}
+	findings := func(fs []query.Finding) int64 {
+		var m int64
+		for _, f := range fs {
+			m += 512 + int64(len(f.Package))
+			for _, path := range f.Paths {
+				m += int64(len(path)) + 16
+			}
+		}
+		return m
+	}
+	n += findings(a.Findings)
+	if a.Code != nil {
+		n += findings(a.Code.Findings)
+	}
+	return n
+}
+
 // analyse is the analysis of repo at rev (a full id, a ref, or empty for the default
 // branch head), read once per commit and lake manifest and shared by the calls that ask
 // at the same time (flight.go). seq is that manifest.
