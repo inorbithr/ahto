@@ -149,3 +149,54 @@ func TestCommandApprover(t *testing.T) {
 		t.Error("provider human with no command is valid")
 	}
 }
+
+// A call that names agent then human asks the person only the questions the agent
+// abstained on, and the person's reply is stored as the outcome of the agent's row.
+func TestEscalateAgentToHuman(t *testing.T) {
+	// The agent is sure of urgent (0.95) and unsure of the rest.
+	const text = `{"answers":{"kind":{"choice":"bug","probabilities":{"bug":0.5,"feature":0.5}},"risk":{"score":1,"probabilities":{"1":0.4}},"urgent":{"probability":0.95}}}`
+	f := &fakeApprover{replies: map[string]Reply{"kind": {Choice: "feature"}, "risk": {Score: 2}}}
+	s := humanServer(f, time.Minute)
+	s.providers[Agent] = NewAgent(&fakeAsker{text: text}, "default")
+	l := &memLog{}
+	s.SetLog(l, nil)
+
+	resp, err := decide(t, s, Agent+","+Human, "the build is red")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, asked := f.asked.Questions["urgent"]; len(f.asked.Questions) != 2 || asked {
+		t.Errorf("the person was asked %v, want kind and risk only", f.asked.Questions)
+	}
+	a := resp.GetAnswers()
+	if a["kind"].GetChoice() != "feature" || a["risk"].GetScore() != 2 || a["urgent"].GetAbstained() || !a["urgent"].GetValue() {
+		t.Errorf("answers: %v", a)
+	}
+	if resp.GetProvider() != "agent,human" || resp.GetCalibrated() {
+		t.Errorf("provider %q calibrated %v", resp.GetProvider(), resp.GetCalibrated())
+	}
+	// One row, the agent's, with the person's reply as its outcome.
+	if len(l.rows) != 1 || l.rows[0].Provider != Agent || !l.rows[0].Abstained {
+		t.Fatalf("rows: %+v", l.rows)
+	}
+	if got := l.rows[0].Outcomes; got != `{"kind":"feature","risk":2}` {
+		t.Errorf("outcomes: %s", got)
+	}
+
+	// When the agent is sure of everything the person is never asked.
+	f2 := &fakeApprover{}
+	s2 := humanServer(f2, time.Minute)
+	s2.providers[Agent] = NewAgent(&fakeAsker{text: localAnswer}, "default")
+	if _, err := decide(t, s2, Agent+","+Human, "x"); err != nil || f2.asked.State != "" {
+		t.Errorf("asked %q, err %v", f2.asked.State, err)
+	}
+	if _, err := decide(t, s2, Agent+","+Agent, "x"); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("twice: %v", err)
+	}
+	// Public mode refuses the whole order and never asks.
+	s.SetPublic(true)
+	f.asked = Request{}
+	if _, err := decide(t, s, Agent+","+Human, "x"); status.Code(err) != codes.PermissionDenied || f.asked.State != "" {
+		t.Errorf("public: %v", err)
+	}
+}

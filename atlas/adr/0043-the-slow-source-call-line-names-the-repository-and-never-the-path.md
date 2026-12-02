@@ -1,12 +1,14 @@
 ---
 kind: adr
-number: 39
+number: 43
 title: The slow source call line names the repository and never the path
 status: accepted
 date: 2026-12-02
 public: true
 summary: "A source call slower than lake.limits.slow_call (250 ms) logs one line with repo id, manifest seq, cache hit and phase times. It holds no path, query or content."
 ---
+
+> Renumbered 2026-12-03: this ADR was 0039, a number three ADRs took at once (issue 409). The MCP tool schemas ADR keeps 0039 because an open PR touches it. This one is now 0043.
 
 ## Context
 

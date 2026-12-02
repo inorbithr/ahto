@@ -41,7 +41,7 @@ func DecideCommand() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "bool", Usage: "a yes or no question by name; repeat for more"},
 			&ucli.StringSliceFlag{Name: "instructions", Usage: "what to weigh for a question, name=text; repeat for more"},
 			&ucli.StringFlag{Name: "outcome", Usage: "a decision id: record what really happened with name=value arguments, instead of deciding"},
-			&ucli.StringFlag{Name: "provider", Usage: "local, jev, agent or human; default decide.provider"},
+			&ucli.StringFlag{Name: "provider", Usage: "local, jev, agent or human, or an order such as agent,human (the person is asked only what the agent abstained on); default decide.provider"},
 			&ucli.FloatFlag{Name: "threshold", Usage: "abstain below this confidence, 0 to 1; default decide.threshold (none for the agent provider)"},
 			outputFlag(),
 		},

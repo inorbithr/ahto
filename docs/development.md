@@ -20,6 +20,7 @@ mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA25
 
 A test that needs a certificate uses `src/internal/testcert` (a CA, a leaf it signs, PEM files in a
 directory) and does not build its own with `x509.CreateCertificate`.
+`testCA` names a certificate authority only; the mesh CA key and log helper in `src/p2p` is `testMeshCA` (issue #381, 2026-12-02), so a search for `testCA` finds certificates only.
 
 The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
 build needs a C compiler. A target that is not this machine needs a C cross-compiler in

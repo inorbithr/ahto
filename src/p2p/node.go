@@ -380,21 +380,33 @@ func (nd *Node) changed(from peer.ID) {
 // waits for a save in progress and skips the write when the file holds every entry, so
 // a caller that returns after it knows the log is on disk.
 func (nd *Node) saveLog() error {
+	added, err := nd.saveLocked()
+	if added > 0 {
+		// Entries the admin tool appended came in with this save, not through a sync or
+		// ReloadLog, so nothing else applies them: a revoke must cut its peer now.
+		nd.changed("")
+	}
+	return err
+}
+
+// saveLocked is saveLog under saveMu; it returns how many entries it took from the file.
+func (nd *Node) saveLocked() (int, error) {
 	nd.saveMu.Lock()
 	defer nd.saveMu.Unlock()
 	if nd.log.Len() == nd.saved {
-		return nil
+		return 0, nil
 	}
 	path := nd.s.LogPath(nd.n)
+	added := 0
 	if on, err := ReadEntries(path); err == nil {
-		_, _ = nd.log.Merge(on)
+		added, _ = nd.log.Merge(on)
 	}
 	n := nd.log.Len()
 	if err := nd.log.Save(path); err != nil {
-		return err
+		return added, err
 	}
 	nd.saved = n
-	return nil
+	return added, nil
 }
 
 // ReloadLog takes in what an admin tool appended to the log file, as on SIGHUP, and

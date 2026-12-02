@@ -2800,7 +2800,7 @@ Decided and built:
   snapshot the signed entries are read from, which the log keeps to serve them, and about
   23 MiB is the state: principals and bindings, the snapshot layer's maps (about 6 MB,
   copies of the credential and peer maps) and the entry headers. The target needs both the
-  state checkpoint (step 2), where a node keeps the derived state and reads old entries from
+  state checkpoint (step 2, built 2026-12-02 in "A state checkpoint", which does not shrink the heap), where a node keeps the derived state and reads old entries from
   disk when asked, and a smaller state, starting with the layer's copies.
 
 ## Addendum 2026-12-01: v1 stays, the gater reads both through one view
@@ -2813,3 +2813,74 @@ not read-only history and is not retired here. Decided: the gater asks one small
 names as before. Liveness rules are left apart: v1 compares times (`Member.Live`), v2
 compares whole seconds and also honours a blocked snapshot, so a v1 expiry inside a second
 differs; one helper would change one of them. Test: `TestMemberViewBothLogs`.
+
+## A state checkpoint (2026-12-02, issue 274)
+
+**The problem.** A restart that has the verified marker still applies every entry: it
+decodes each one, runs its rule and builds the state. Measured now (M4 Pro, benchtime 3x,
+100,000 entries, `BenchmarkRestoreV2_100k`):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| full check (`trust=full`) | 555 ms | 44.1 MB | 245,751 |
+| marker (`trust=marked`) | 51 ms | 44.1 MB | 245,746 |
+
+The kept heap is about 44 MB: half is the entries' raw bytes (20 MB of file plus 2.4 MB of
+slice headers), half is the derived state.
+
+**Options.**
+1. *Signed checkpoint entry.* The group signs a `KindCheckpoint` entry whose hash commits
+   to the canonical state. Any node can trust it without having verified the prefix, even
+   after an install from the leader. It changes the protocol and the entry kinds, so it is
+   its own chunk (follow-up).
+2. *Local checkpoint bound to the marker.* A canonical encoding of the state, written
+   beside the marker at each snapshot, used only for the prefix this node already verified.
+   No protocol change.
+3. *Put it inside the snapshot file.* One file, but the Raft snapshot is also what the
+   leader sends. A follower would take a state from the network with no entry check.
+   Refused.
+
+**Choice: option 2.** It fits the trust model that exists. The marker already says "this
+node verified N entries with head H". The checkpoint is the state after those entries and
+is never trusted on its own:
+- Format: `ahCP`, version, N, head, SHA-256 of the body, body. The body is the state with
+  maps in key order and principals numbered by first use, so equal states give equal
+  bytes. Derivable data (back references, dirty marks, the snapshot layers) is left out.
+- Stored: file `checkpoint` in the group dir, under a MAC with the same secret, verifier
+  version, network and node id as the marker. A copied or relabelled file fails the MAC.
+- Written: with the marker, after the snapshot is stored (`fileForm.Persist`), from the
+  same lock as the snapshot bytes (`LogV2.EncodeAll`), so N and head match the entries.
+  A failed write costs only the next start's apply.
+- Used: only in a start that has a marker. `Restore` checks, in order: the trust covers
+  N, entry N-1 hashes to the checkpoint head, the body sum matches and every field decodes
+  (counts are bounded by the bytes left, an unknown or trailing byte refuses). Then the
+  first N entries are only framed and hashed, not applied, and the entries after N are
+  verified and applied as before. Any failure is logged and the whole log is applied, so a
+  checkpoint can change the time of a start and never its answer.
+- A snapshot installed later from the leader takes neither trust nor checkpoint.
+
+**Built.** `src/p2p/checkpoint.go` (encode, decode, seal, parse), `LogV2.EncodeAll`,
+`CheckpointNext`, `Started`, the restore path in `snapshot.go`, and the file, MAC and
+logging in `authority/marker.go`, `fsm.go`, `group.go`.
+
+**Results** (same run as the table):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| marker | 51 ms | 44.1 MB | 245,746 |
+| marker and checkpoint | 34 ms | 45.0 MB | 342,366 |
+
+A restart on the checkpoint is 1.5x faster than on the marker alone and applies none of
+the 100,000 entries. The checkpoint is 5.8 MB; encoding it at each snapshot costs 29 ms
+and 64 MB of transient allocation. The kept heap does not fall, it grows 0.9 MB: the
+entries' raw bytes are still held in memory.
+
+**Tests.** `TestCheckpointSkipsApplying` (count of entries applied after a restart, and
+equal state and answers to a full replay, including later entries), `TestCheckpointFallsBack`
+(a changed, cut, wrongly numbered, wrong-head or wrong-trust checkpoint, and a body with a
+fixed-up sum and a changed field, each falls back to a full replay with the same result),
+`TestCheckpointRestart` (the file, its MAC, version and node binding, and the log line).
+
+**Not met.** The 10 MB heap target. The raws are half the heap and need to live on disk,
+read when a peer asks for an entry: that is the next chunk. A signed `KindCheckpoint`
+(option 1) is the second follow-up, for nodes with no marker.

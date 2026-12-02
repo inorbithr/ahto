@@ -38,6 +38,7 @@ import (
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // fixturePaths are the 20 paths the fixture commits to, in a few directories, with a
@@ -205,14 +206,7 @@ func gatewayURL(t testing.TB, version string, locals []protocol.Local, surfaces 
 // *mcp.Server, so the transport is streamable HTTP against the httptest server.
 func mcpSession(t testing.TB, base, query string, hc *http.Client) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
-		Endpoint: base + "/mcp" + query, DisableStandaloneSSE: true, HTTPClient: hc}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return testmcp.Session(t, base+"/mcp"+query, hc)
 }
 
 // answer is the status and headers of an answer whose body was read and closed.

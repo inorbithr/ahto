@@ -1246,6 +1246,23 @@ public half printed by `join`), a grant format with its own domain string and a 
 the CA, a change to `join` into two steps, and a spec for the new state. Issue 374 stays open
 with this design recorded.
 
+## Built: a revoke taken in by a save cuts at once (2026-12-03, issue 408)
+
+Asked: `TestMembers` timed out in CI at "a cuts b off" (10s), twice on one run, never on a
+quiet machine.
+
+Found: `saveLog`, which every sync runs, first merges what an admin tool appended to the
+log file. It merged silently. If that save ran between the admin's file write and
+`ReloadLog`, `ReloadLog` saw zero new entries and skipped `changed`, so nothing enforced
+the revoke until the 30 second `expire` tick. A real product race, not a test wait: an
+admin who appends a revoke and sends SIGHUP could leave the peer connected for up to 30s.
+Reproduced on demand by calling `saveLog` between the file write and `ReloadLog`
+(`TestMembersRevokeTakenInBySave`, failed 3 of 3 before the fix).
+
+Decided: the save reports how many entries it took from the file and, when any, runs
+`changed` (enforce, dial members, sync peers), the same path as a sync or a reload. No
+timeout was raised.
+
 ## Risks
 
 - The membership layer is our own security code.

@@ -341,8 +341,12 @@ duplicate of the settings save or the log load was found; the join already reuse
   settings write, writes a missing or empty log (never one with entries) and makes the key.
   A network with both is refused as before. The psk file is written again only when it is
   missing.
-- A half join from before this change has no saved fingerprint, and finishing it does not
-  add one; the node checks the CA key only, as it did.
+- A half join from before this change has no saved fingerprint. Finishing it saved none at
+  first (#383); since 2026-12-02 it does: with an empty fingerprint in the settings, join
+  writes the invite's after the CA check (`pinNetworkFingerprint`, sharing the saved-file
+  edit with `saveNetwork` through `editNetworks`), so the node pins its genesis from then on.
+  Test: `TestP2PJoinHalfJoinSavesTheFingerprint`. The spec is unchanged: it already models
+  the pinned state, and an unpinned old node is outside the model.
 
 **Built.** `Network.Fingerprint`, `Log.Pin`, `LoadLog(..., fingerprint)`, `checkHalfJoin` and
 the resume path in `p2pJoin`; the spec: `RerunAllowed` accepts a node with the settings and
