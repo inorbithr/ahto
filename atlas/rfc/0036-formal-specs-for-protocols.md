@@ -247,7 +247,7 @@ the property).
 - Running `spec:check` in `mise run ci`, `check` or `test`, or as a required check. The
   workflow in chunk 6 runs it on its own and is not required.
 - Closing the windows the first spec found; each is a protocol change with its own RFC.
-- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4, still open under #286).
+- Specs of the v2 log, leases and co-signing (chunk 5 above), data out and dispatch (chunks 3 and 4; dispatch is built, see the last section; data out is still open under #286).
 - PlusCal; the specs are plain TLA+.
 
 ## Built: chunk 6 (2026-12-02)
@@ -340,8 +340,12 @@ duplicate of the settings save or the log load was found; the join already reuse
   settings write, writes a missing or empty log (never one with entries) and makes the key.
   A network with both is refused as before. The psk file is written again only when it is
   missing.
-- A half join from before this change has no saved fingerprint, and finishing it does not
-  add one; the node checks the CA key only, as it did.
+- A half join from before this change has no saved fingerprint. Finishing it saved none at
+  first (#383); since 2026-12-02 it does: with an empty fingerprint in the settings, join
+  writes the invite's after the CA check (`pinNetworkFingerprint`, sharing the saved-file
+  edit with `saveNetwork` through `editNetworks`), so the node pins its genesis from then on.
+  Test: `TestP2PJoinHalfJoinSavesTheFingerprint`. The spec is unchanged: it already models
+  the pinned state, and an unpinned old node is outside the model.
 
 **Built.** `Network.Fingerprint`, `Log.Pin`, `LoadLog(..., fingerprint)`, `checkHalfJoin` and
 the resume path in `p2pJoin`; the spec: `RerunAllowed` accepts a node with the settings and
@@ -352,3 +356,32 @@ and `InviteJoin.genesis.cfg` are gone and both properties are in `InviteJoin.cfg
 `TestP2PJoinHalfJoinRefusesAnotherNetworkCA` (cli); `mise run spec:check InviteJoin`: the main
 cfg passes with both properties (87,859 states, 22,885 distinct), the two remaining windows
 (`twice`, `psk`) are violated as expected.
+
+## Built: dispatch, chunk 4 (2026-12-02, issue #286)
+
+**Asked.** Issue #286: model the remaining protocols. This pull request takes dispatch.
+Data out and the v2 log stay open.
+
+**Found** (main at dfc7697c). Data out has no code yet: `Shares` has one caller,
+`agent.Server.Dispatch` (`src/p2p/shares.go` says the repository paths of RFC 0008 chunk 5
+will ask it too), so there is nothing to model data out against. Dispatch has the share check,
+`hold`, the heartbeat `Recheck` and the patch, all in `src/agent/dispatch.go` and `sandboxed.go`.
+
+**Decided.** One spec, `Dispatch`, for the state-dependent checks only: admission, the share
+list (swapped whole by a reload) and the live runs. Refusals that depend on the request alone
+(egress hosts, provider, lease, URL form) stay Go tests. Time is not modelled; a fair
+heartbeat stands for it.
+
+**Built.** `atlas/specs/Dispatch.tla`, `Dispatch.cfg` and `Dispatch.cap.cfg` (kept, 20,287
+and 10,425 states, a second each), and three windows: `unshare`, `revoke`, `rerun`. Meaning of
+each property and the mutations that break them: `docs/specs.md`. The runner globs the cfgs,
+so `scripts/spec-check.sh` needed no change.
+
+**Gaps found against the code** (not papered over; each cfg expects its violation):
+1. `FetchOnlyShared`: the share list is asked once, before the fetch (#390).
+2. `NoResultAfterRevoke`: `Recheck` runs on the heartbeat only; a patch before the next
+   beat reaches a revoked caller (#391).
+3. `PatchOncePerRequest`: the caller run id dedupes only while live. By design, no issue.
+
+**Left.** Data out (after RFC 0008 chunk 5 has code) and the v2 log with `adminAt` and
+recovery (#286).

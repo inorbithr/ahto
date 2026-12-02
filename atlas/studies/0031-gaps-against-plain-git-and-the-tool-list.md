@@ -357,6 +357,116 @@ Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before
 passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
 co-changes computation was found.
 
+## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
+
+What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone
+takes 15 to 86 ms (issue #348). The gateway's `call` line (src/protocol/invoke.go) has the tool, the code and the
+duration but not the repository or the phase, so the cause cannot be read from the log. The cause is not known;
+this change does not fix the slowness, it makes the next occurrence explain itself.
+
+What was found (main at 5592832): no slow-call log, timing helper or threshold for source calls existed. The nearest
+are the `took` on the warm-up lines (src/source/posture.go:179, src/source/repositories.go:231) and the `duration` on
+the call line and on the binary route (src/protocol/binary.go:136); each logs one duration only, so none was reused
+as is. `lake.limits` is the settings pattern for bounds (`query_time`, `query_wait`), so the threshold lives there.
+
+What was decided and built:
+
+- `lake.limits.slow_call`, default 250 ms (src/lake/settings.go, docs/configuration.md). Negative turns the line off,
+  0 logs every call (used by the test).
+- `cached()` (src/source/service.go) now records the acquire time, the repository id, the snapshot's manifest seq and
+  whether the cache answered. Every call that goes through it can log; `GetFile` adds the phases.
+- `query.Repo.FileTimed` takes an optional `*query.FileTimings` (lookup, entries/stats, owners, co-changes; the
+  history chain is counted with the owners). `File` calls it with nil and reads no clock, so no call that does not
+  ask pays for it. No global.
+- One Info line, `slow source call`, when the call took `slow_call` or longer. Fields: `method`, `repo` (the
+  RepoID, never a URL), `manifest_seq`, `cache_hit`, `total_ms`, `acquire_ms`, and for `GetFile` `lookup_ms`,
+  `entries_ms`, `owners_ms`, `cochanges_ms` (a cache miss only) and `blob_ms`.
+- The line never holds the path, the query text, a search pattern, a header, a token or file contents: a path or a
+  query can be a customer's data (the same rule as the call line, which logs "never the arguments or the
+  answers"). The repository id says which lake size to compare against, which is what #348 needs. The test checks
+  that the path is absent.
+
+Tests: `TestSlowSourceCallLog` (threshold 0: fields, miss then hit, no path) and `TestSlowSourceCallLogQuiet` (a
+fast call and a negative threshold log nothing), in src/source/slowcall_test.go; the default is checked in
+src/lake/lake_test.go.
+
+Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
+the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.
+
+## G26 follow-up: source_search took about a second, and the slow phase (2026-12-02)
+
+What was asked: source_search stayed near 1.2 s on a laptop gateway after #350, and #350 times only GetFile. Time
+Search with the same timer, find the slow phase, fix it, and make measuring a task's tool latency routine.
+
+What was found (a scratch lake of golang/go pinned at 4f55df07b9744679e23218b5b277f6de9cb4bed7, one repository, a
+laptop, slow_call 0, `ListenAndServeTLS`, limit 3, kinds all):
+
+- Search now logs the same `slow source call` line with `repos`, `partial`, `head_ms` and one `<kind>_ms` per kind
+  (the slowest part of that kind). `callTrace` and `SlowCall` are the #350 timer; there is no second one. No query
+  text is logged (ADR 0039); the test checks that.
+- One line, before: `total_ms` 648, `symbol_ms` 646, `commit_ms` 110, `code_ms` 153 (the 150 ms git grep budget,
+  `partial: true`), `file_ms` 58, `person_ms` 43. The parts run in parallel, so the total is the slowest: symbol.
+- Cause, measured by timing variants of the query inside SearchSymbols (temporary, removed): the symbol join over
+  the head's files and the 16.2 million rows of `symbols` costs 100 ms without `count(*) OVER ()`, 65 ms as a bare
+  filtered count, and 550-650 ms with the window in the same SELECT. With the window DuckDB did not narrow the
+  join to the head's blobs (hypothesis: the window blocks the filter pushdown; the plan was not read).
+  A `MATERIALIZED` CTE for the matches, the window and LIMIT over it, and the doc-comment line read for the limit
+  rows only, took 260-300 ms.
+- Cold GetFile owners (about 160 ms in the brief): not reproduced. On this lake the first GetFile of a fresh
+  gateway had `owners_ms` 3.5 of 54 total. The brief's number came from another lake; it stays open until a live
+  line from that gateway shows it.
+
+What was decided and built: SearchSymbols in src/query/search.go uses the materialized CTE (same columns, same
+order: rank, NOT exported, name, path, start_line; same total). Answers are identical: the symbol answers for three
+queries are byte-equal before and after, and the Search tests in src/source/search_test.go still pass.
+
+Before and after, `symbol_ms`, same binary pair interleaved on a busy laptop (load average 40-65, so absolute
+numbers are inflated; the ratio holds):
+
+| run | before (symbol_ms) | after (symbol_ms) |
+|---|---|---|
+| fresh process, queries 1-3 | 6598, 5398, 2001 | 584, 300, 291 |
+| fresh process, queries 1-3 | 4416, 916, 676 | 335, 326, 357 |
+| quiet machine, single query | 646 | 260-300 |
+
+Bench rows for tools (2026-12-02): `scripts/speed.sh` now times the tool calls on every bench, so a slow tool
+shows up in the numbers and not only in a log line (rows: atlas/rfc/0010, "Built (2026-12-02)"). `commit_ms`
+(110-290 ms) is the next slowest search part and was not touched.
+
+Method: the script starts one gateway of its own on a free loopback port and times the REST routes behind
+`source_get_file` and `source_search` with a fresh `curl` process per run, the same `measure` helper and `row` shape
+as the other rows, so client start-up is in every number. `get_file_cold` is the first `GetFile` of a fresh gateway
+(one run); every other row is the median of 5 runs. The file is `src/runtime/proc.go`, lines 1 to 100; the past-end
+row asks for `start_line` 10,000,000; the three searches use every kind and 3 hits of each: a symbol
+(`ListenAndServeTLS`), a phrase (`func main`) and the lake's most frequent author's name. Repository: the pinned
+golang/go lake (68,999 commits, 16,513 files, one repository). Machine: a laptop (Apple M4 Pro, 48 GB), `ROWS=tools`,
+one repetition set of 5, binary built from this branch.
+
+Result, seconds, on a laptop with a load average of 25, so the absolute numbers are inflated:
+
+| Row | Median | Min to max | Answer |
+|---|---|---|---|
+| `get_file_cold` | 0.080 | one run | 100 lines |
+| `get_file_warm` | 0.013 | 0.011 to 0.024 | 100 lines (`git show` and `head`: 0.017) |
+| `get_file_past_end` | 0.015 | 0.011 to 0.024 | refused, HTTP 400 |
+| `search_symbol` | 0.516 | 0.335 to 0.644 | 8 hits |
+| `search_phrase` | 0.564 | 0.488 to 0.730 | 8 hits |
+| `search_author` | 0.444 | 0.381 to 0.598 | 7 hits |
+
+An earlier set of the same rows, a few minutes before at load 20 to 30, gave `get_file_cold` 0.093 and 0.128,
+`get_file_warm` 0.013 and 0.027, `get_file_past_end` 0.012 and 0.031, `search_symbol` 0.74, `search_phrase` 0.63 and
+`search_author` 0.58. The spread is the machine's load, not the code; compare rows only from runs at a similar load
+(the document records `load_avg`).
+
+Reading: a warm read and the refusal both cost a few milliseconds over the `curl` floor, as G26 asked, and the first
+read of a fresh gateway is 80 to 130 ms. Search is the slow tool, about half a second on a busy laptop. No query text
+is in the document: the shown commands name `<symbol>`, `<phrase>` and `<author>`.
+
+Duplicates checked: `cli/bench.go`, `entrypoint/bench` and `src/bench/history` time whole agent runs (`rec.Seconds`)
+and never a tool call, so nothing there was folded in. The server-side timer is the #350 `callTrace`; the Go
+benchmarks `BenchmarkGetFile` and `BenchmarkGetFilePastEnd` time one call in process. They measure other layers and
+none is a copy of another. Inside `speed.sh` the three curl helpers share one argument builder (`qa`).
+
 ## G27: MCP answers carried fields that said nothing (2026-12-02)
 
 Asked: make MCP tool answers as small as possible without losing information (RFC 0043 D3), measured with

@@ -28,8 +28,8 @@ func (f FSM) Apply(l *raft.Log) any {
 
 // Snapshot captures the log.
 func (f FSM) Snapshot() (raft.FSMSnapshot, error) {
-	b, t := f.Log.EncodeTrust()
-	return fileForm{b, t, f.mark}, nil
+	b, t, cp := f.Log.EncodeAll()
+	return fileForm{b, t, cp, f.mark}, nil
 }
 
 // Restore replaces the log with a snapshot, checked as a log file is checked on load.
@@ -45,10 +45,11 @@ func (f FSM) Restore(rc io.ReadCloser) error {
 type fileForm struct {
 	b    []byte
 	t    p2p.Trust
+	cp   p2p.Checkpoint
 	mark *marker
 }
 
-// Persist writes the snapshot and, once it is stored, the marker.
+// Persist writes the snapshot and, once it is stored, the state checkpoint and the marker.
 func (f fileForm) Persist(sink raft.SnapshotSink) error {
 	if _, err := sink.Write(f.b); err != nil {
 		_ = sink.Cancel()
@@ -57,6 +58,7 @@ func (f fileForm) Persist(sink raft.SnapshotSink) error {
 	if err := sink.Close(); err != nil {
 		return err
 	}
+	f.mark.writeCheckpoint(f.cp)
 	f.mark.write(f.t)
 	return nil
 }

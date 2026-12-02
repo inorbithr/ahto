@@ -44,7 +44,8 @@ program always gets `--model`; a claude with no model is an error. `codex` is pi
 tokens, cost and turns. `sandbox` is
 `read_only` or `workspace_write`: the second lets the agent change files. `agents.mcp.servers`
 lists MCP servers, each a `command` (spoken to over stdio) with an `env` map, or a `url`
-(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`.
+(streamable HTTP) with a `headers` map. A server is on unless it sets `enabled: false`. A
+`command`, an agent's `binary` and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir` are not writable by remote callers: set them in the config file when the gateway takes them. An MCP server's process group is killed with the run.
 
 `claude` and `codex` in `api_key` mode also take `base_url`, to reach the API through another
 host. The key still never enters the program: ahto's key proxy sets it on the way out.

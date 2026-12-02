@@ -49,6 +49,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `MembershipLog` | 2 kept, 4 windows, under a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
+| `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 
 ## Reading a trace
 
@@ -123,6 +124,23 @@ the `twoopen` cfg: with one request open at a time, no other request is left to 
 
 In the code, `TestGuardianRefusesLaterRenewal` fails when `Renewal` never moves its end past
 `now`, the step the `renewlock` window turns on.
+
+What each `Dispatch` property means:
+
+| Property | Meaning | Kept or window |
+| --- | --- | --- |
+| `AtMostMaxRuns` | No more than `agents.dispatch.max_runs` dispatched runs are live (`hold`). | Kept (`cap` and main cfg) |
+| `OneLiveRunPerCallerRun` | One caller run id is live in one run only (`hold`, ALREADY_EXISTS). | Kept |
+| `AcceptNeedsAdmissionAndShare` | A run is taken only for an admitted caller and a repository shared with run access. | Kept |
+| `RevokedRunEnds` | A run whose caller was revoked ends: the heartbeat stops it or it finishes. | Kept (liveness, fair heartbeat) |
+| `FetchOnlyShared` | The repository is fetched only while it is shared. Dispatch asks `Shares` once, before the fetch; a reload between the two does not stop it (#390). | Window, `Dispatch.unshare` |
+| `NoResultAfterRevoke` | A caller revoked mid-run gets no patch. `Recheck` runs on the heartbeat only, so a patch before the next beat is sent (#391). | Window, `Dispatch.revoke` |
+| `PatchOncePerRequest` | A caller run id is answered once. It dedupes only while live; after the release the same id is a new request. By design (RFC 0030). | Window, `Dispatch.rerun` |
+
+Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at
+accept or no admission test breaks `AcceptNeedsAdmissionAndShare` (exit 12), no cap breaks
+`AtMostMaxRuns` (exit 12), no dedupe breaks `OneLiveRunPerCallerRun` (exit 12), and a
+heartbeat that never stops a run breaks `RevokedRunEnds` (exit 13).
 
 ## What TLC does not tell you
 

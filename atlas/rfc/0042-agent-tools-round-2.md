@@ -322,3 +322,4 @@ The default brief list has no outputSchema. Streaming and line-paged tools have 
     `mcpsize_test.go` and `protocol_test.go`; with `tests=direct` only those three
     remain. Test: `TestAgentTools`.
 - 2026-12-02: issue 299 built: required on 42 tools, short enum names, outputSchema on 26 tools in the full list (ADR 0039).
+- 2026-12-02: issue 378 built: the source tests and the MCP benchmark build their gateway with one helper (`gatewayURL`) and open MCP sessions with one helper (`mcpSession`), and the protocol tests list tools through one helper (`listTools`, which `toolNames` uses). A new option or header now reaches every caller. No product code changed.

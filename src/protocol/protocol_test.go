@@ -78,14 +78,21 @@ func connectTo(t *testing.T, endpoint string) *mcp.ClientSession {
 	return session
 }
 
-func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+// listTools is the tools/list answer of a session: the one place the tests list the
+// tools, with their descriptions and schemas.
+func listTools(t *testing.T, session *mcp.ClientSession) []*mcp.Tool {
 	t.Helper()
 	list, err := session.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return list.Tools
+}
+
+func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
 	var names []string
-	for _, tool := range list.Tools {
+	for _, tool := range listTools(t, session) {
 		names = append(names, tool.Name)
 	}
 	return names
@@ -227,11 +234,7 @@ func TestMCP(t *testing.T) {
 		t.Error("a denied tool was callable")
 	}
 
-	list, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range list.Tools {
+	for _, tool := range listTools(t, session) {
 		// Watch is a POST, but its rpc says NO_SIDE_EFFECTS, so a client may call it freely.
 		if tool.Name == "base_watch" && (!tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint) {
 			t.Errorf("base_watch is not read-only: %+v", tool.Annotations)

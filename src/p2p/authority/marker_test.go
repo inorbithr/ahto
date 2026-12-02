@@ -275,7 +275,7 @@ func TestMarkerSecret(t *testing.T) {
 	wantLogged(t, &logs, "verified marker off")
 	var none *marker
 	none.write(p2p.Trust{N: 1})
-	none.started(&p2p.Trust{N: 1}, 1)
+	none.started(&p2p.Trust{N: 1}, 1, 0)
 	if none.trust() != nil {
 		t.Fatal("a nil marker trusts")
 	}
@@ -296,4 +296,88 @@ func snapshots(t *testing.T, dir string) []string {
 		ids[i] = m.ID
 	}
 	return ids
+}
+
+// A snapshot leaves a state checkpoint beside the marker. A restart on both starts from it
+// and applies none of the entries it covers; a checkpoint that is changed, cut, from another
+// secret or of another verifier version is ignored, logged, and every entry is applied, to
+// the same log and the same answers.
+func TestCheckpointRestart(t *testing.T) {
+	logs := logTo(t)
+	fr, id := frames(t)
+	dir := t.TempDir()
+	want := p2p.NewLogV2("acme", nil, methods)
+	g := openGroup(t, dir, want)
+	for _, f := range fr {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Snapshot().Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, dir)
+	good, err := root.ReadFile(checkpointFile)
+	if err != nil {
+		t.Fatalf("a snapshot left no checkpoint: %v", err)
+	}
+	put := func(b []byte) {
+		t.Helper()
+		if err := root.WriteFile(checkpointFile, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() (*p2p.LogV2, int) {
+		t.Helper()
+		logs.Reset()
+		got := p2p.NewLogV2("acme", nil, methods)
+		g := openGroup(t, dir, got)
+		if err := g.Barrier(time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+		n := got.Started()
+		sameLog(t, got, want)
+		if !got.Authorize(id, "read") {
+			t.Fatal("after the start the granted node is denied")
+		}
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return got, n
+	}
+
+	if _, n := start(); n != int(want.Len()) {
+		t.Fatalf("a restart on the checkpoint took %d of %d entries from it", n, want.Len())
+	}
+	wantLogged(t, logs, "verified marker used", "from_checkpoint="+strconv.FormatUint(want.Len(), 10))
+
+	flip := func(i int) []byte { b := bytes.Clone(good); b[i] ^= 1; return b }
+	for name, bad := range map[string][]byte{
+		"version":   flip(0),
+		"mac":       flip(5),
+		"body":      flip(len(good) - 1),
+		"cut":       good[:len(good)-7],
+		"short":     good[:10],
+		"empty":     nil,
+		"appended":  append(bytes.Clone(good), 0),
+		"zero-body": good[:4+32],
+	} {
+		put(bad)
+		if _, n := start(); n != 0 {
+			t.Fatalf("%s: a bad checkpoint took %d entries from it", name, n)
+		}
+		wantLogged(t, logs, "state checkpoint ignored")
+	}
+
+	// Another node's checkpoint fails under this node's secret; a restart without the
+	// checkpoint file applies every entry and says nothing about one.
+	if err := os.Remove(filepath.Join(dir, checkpointFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, n := start(); n != 0 {
+		t.Fatalf("no checkpoint: %d entries taken from it", n)
+	}
 }

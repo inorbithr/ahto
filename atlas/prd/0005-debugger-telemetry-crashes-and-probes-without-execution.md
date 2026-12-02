@@ -443,3 +443,10 @@ Chunk 1 is done when all of these hold:
   - **Built:** the `peer` field, its use in `ListRuns` (`src/agent/runs.go`), the `--peer` flag (`cli/agent.go`), a test in `TestRunsAreRecorded`, and the line in `docs/agents.md`.
   - **Verified (2026-12-02, macOS arm64):** a scratch gateway (own data dir, free port) with the `ollama` agent pointed at a fake OpenAI-style model that answers a tool call and then "Done.". `ahto agent run` showed `> ls {"dir":"."}`, the tool error and the answer. `GET /v1/agents/runs` listed the run as `finished`, agent `ollama`, model `m1`, 2 turns, 8 in and 3 out tokens. `?peer=<this peer>` returned 1 run, `?peer=elsewhere` returned 0. The events were 1 to 8: queued, assigned, running, prompt, tool_call, tool_result, answer, finished.
   - **Not verified:** a run on a real sandbox VM. Firecracker needs Linux with KVM; this Mac has neither. `TestSandboxedRun` and `TestDispatchTwoPeers` cover the host side with a fake sandbox. The Runs tab does not yet filter by peer, and the run row has no tool-call count (follow-up issues).
+- 2026-12-02: the build rewriter, first chunk (issue 275, still open).
+  - **Built:** `src/debug/rewrite` puts a guarded probe site before every statement of a Go file, on the same line, so
+    no line moves, and returns the file's site table. `probe.SiteAt` in the SDK makes a site before the service starts
+    its agent; `probe.Start` adopts it. Record probes follow these sites like hand-placed ones.
+  - **Not built (follow-up issues):** the `-toolexec` wrapper (it must add the SDK to the importcfg), delivering the site
+    table to the gateway so it refuses a probe on a line with no site, and capturing values with types.
+  - The design and the reasons are in Study 0030, "The build rewriter, first chunk".

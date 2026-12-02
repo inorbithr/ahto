@@ -29,3 +29,7 @@ func CancelWith(cmd *exec.Cmd, sig syscall.Signal) {
 		return Signal(cmd.Process.Pid, sig)
 	}
 }
+
+// Kill starts cmd in its own process group and makes cancelling kill the whole group
+// with SIGKILL, so the tools it started die with it.
+func Kill(cmd *exec.Cmd) { CancelWith(cmd, syscall.SIGKILL) }
