@@ -394,3 +394,12 @@ Chunk 1 is done when all of these hold:
   - Watches are kept per probe in the browser, at most 12. The details and the proof are in PRD 0002, chunk 89.
   - **Still missing from the canvas:** a log of each agent session's MCP calls, and recording probes with
     stepping through a recording (whose frame carries the same watches).
+- 2026-12-02: a log of each agent session's MCP calls, the third of the four canvas parts.
+  - **Built:** the Agents tab lists the agent sessions on this gateway, newest first, and opens one as a
+    timeline of its MCP tool calls: the tool, the time, how long it took, what it was asked and what it
+    answered. Two rpcs serve it: `debug.ListAgentSessions` and `debug.GetAgentSession`.
+  - The log is in memory only (100 sessions, 1,000 calls), kept only on a loopback gateway, never offered as an
+    MCP tool. Secret-looking values are masked before they are kept, and sign-in tools keep no text. The details
+    and the proof are in PRD 0002, chunk 90.
+  - **Still missing from the canvas:** recording probes with stepping through a recording (whose frame carries
+    the same watches).

@@ -4117,6 +4117,61 @@ on 8297 in front of it, opened in headless Chrome with four watches kept in the 
 | Every shot | no local paths, no sideways scroll, no console errors |
 | `tsc --noEmit`, `node --test` (468 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
 
+### Chunk 90: a log of each agent session's MCP calls (2026-12-02)
+
+**Asked:** the third of the four missing canvas parts. The canvas Agents frame lists agent sessions and opens
+one as a timeline of its MCP tool calls: which tool, when, how long it took, what it was asked and what it
+answered, with one call open in the side panel.
+
+**Found** (origin/main 0c72dda, 2026-12-02):
+- The MCP middleware in `src/protocol/mcp.go` only called `refreshSoon`. Nothing kept a tool call: not its
+  arguments, its answer, its time or which client sent it. Agent runs (`/v1/agents/runs`) are runs ahto starts,
+  not the calls an outside agent makes.
+- The streamable HTTP transport sends no session for a stateless client, so "a session" has to be made from
+  the client (its `User-Agent`) and the gaps between its calls. stdio and SSE are one connection each.
+- The probe SDK already decides which names look secret (`probe.Secret`); the debugger masks probe values with
+  it. The debug service already refuses every rpc on a public gateway and on one taking remote clients.
+
+**Decided:**
+- The gateway keeps the log in memory only (`protocol.CallLog`): the 100 newest sessions, 1,000 calls in all,
+  2 KB of arguments and 4 KB of answer per call. A restart empties it. Nothing goes to disk.
+- An HTTP client's calls are one session until it rests 30 minutes; stdio and SSE are one session per
+  connection.
+- Every object key `probe.Secret` matches is kept as `[masked]`, in the arguments and in the answer, before
+  anything is cut. That also masks harmless keys such as `next_page_token`; a masked value too many is better
+  than a token kept. Text that is not JSON is cut but not masked, and a body over 256 KB keeps only its size.
+  `identity_*` tools keep no text at all.
+- Only a loopback gateway keeps the log: on a public gateway or with `protocol.allow_remote` the log is never
+  made and both rpcs answer PERMISSION_DENIED. The rpcs are not MCP tools: an agent never reads another
+  agent's calls.
+- Two rpcs: `debug.ListAgentSessions` (`GET /v1/debug/agent/sessions`) and `debug.GetAgentSession`
+  (`GET /v1/debug/agent/sessions/{id}`).
+
+**Built:**
+- `src/protocol/calllog.go` and `calllog_test.go`: the log, the masking and the caps, and a test over the
+  gateway's streamable HTTP. `src/protocol/mcp.go` and `registry.go`: the middleware records each call when
+  `Options.Calls` is set. `sdk/go/probe/capture.go`: `Secret` exported for the log.
+- `proto/ahto/debug/v1/debug.proto`, the regenerated SDK and catalog; `src/debug/agent.go`, `service.go` and
+  `agent_test.go`: the two rpcs and their refusals. `cli/settings.go`: the log is made only on a loopback
+  gateway, and the two rpcs are left out of MCP.
+- `ui/app/src/debug.ts` (`listAgentSessions`, `getAgentSession`, `agentSessionAt`, `AGENT_LIMITS`) and
+  `ui/app/src/views/debugger.tsx`: the Agents tab (`AgentSessions`, with the limits in the side panel), a
+  session (`AgentView`, `CallRow`, `CallDetail`, `AgentSide`, `AgentFacts`), read every 5 s, with the call in
+  `?call=` so a link opens it. `ui/app/test/debug.test.ts` and `seo.test.ts`.
+
+**Proven** (2026-12-02). A scratch gateway built from this branch on 8295 with a lake of
+`github.com/golang/example`, three MCP clients calling it over streamable HTTP (14, 4 and 1 calls, some with a
+`token` argument and some failing), and a scratch dev server on 8298 in front of it, opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| Agents tab | three sessions, newest first: `preview-agent/1.0` 4 calls 3 errors, `claude-code/2.1` 14 / 9, `cursor/1.4` 1 / 0; the side panel lists the limits |
+| A session, call 2 open (light, dark, phone) | the timeline with times from the first call; call 2 `source_search` shows the request, "Failed" with the gateway's message, took under 1 ms, 128 B |
+| Masking | 3 `[masked]` values on the page, among them the `api_token` argument of call 4 and `next_page_token` in call 1's answer; the gateway's own answer holds the same masks, so the secret never reached the browser |
+| Every shot | no local paths, no write token, no sideways scroll, no console errors |
+| `go test ./src/protocol ./src/debug ./sdk/go/... ./cli` | pass; `mise run lint` 0 issues |
+| `tsc --noEmit`, `node --test` (469 pass, 0 fail, 1 skipped) | clean |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

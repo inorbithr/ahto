@@ -134,6 +134,22 @@ service DebugService {
       idempotent: true
     };
   }
+  // Lists the MCP sessions this gateway has served since it started, newest call first,
+  // without their calls. The log is kept in memory on a loopback gateway only: a public
+  // gateway or one that allows remote callers keeps none. MCP clients never see this rpc.
+  // SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
+  // grouped into a session until 30 minutes pass with no call.
+  rpc ListAgentSessions(ListAgentSessionsRequest) returns (ListAgentSessionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/sessions"};
+  }
+  // One MCP session with the tool calls the log still keeps, oldest first. Arguments and
+  // results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
+  // masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
+  rpc GetAgentSession(GetAgentSessionRequest) returns (GetAgentSessionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/agent/sessions/{id}"};
+  }
 }
 
 // Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -611,4 +627,72 @@ message GetNodeStatsResponse {
   string key = 4;
   // The base64 ed25519 signature over SHA-256 of "ahto/node-stats/v1\n" followed by body.
   string signature = 5;
+}
+
+// One MCP session the gateway served.
+message AgentSession {
+  // The session's id in the log (not the transport's own session id).
+  string id = 1;
+  // stdio, sse or http.
+  string transport = 2;
+  // The client's name and version from initialize, or its User-Agent; empty when it sent
+  // neither.
+  string client = 3;
+  // The first call.
+  google.protobuf.Timestamp start_time = 4;
+  // The latest call.
+  google.protobuf.Timestamp last_time = 5;
+  // Tool calls made in the session, including those the log no longer keeps.
+  int32 calls = 6;
+  // Of those, the calls that failed.
+  int32 errors = 7;
+}
+
+// One tool call in an MCP session.
+message AgentCall {
+  // The call's number in its session, from 1.
+  int32 seq = 1;
+  // When the call came in.
+  google.protobuf.Timestamp time = 2;
+  // The tool's MCP name, such as source_get_file.
+  string tool = 3;
+  // How long the call took, in milliseconds.
+  int64 duration_ms = 4;
+  // The error the tool answered, empty when it succeeded.
+  string error = 5;
+  // The arguments as JSON, secret-looking values masked; empty for identity tools.
+  string arguments = 6;
+  // True when arguments was cut.
+  bool arguments_cut = 7;
+  // The result's text, secret-looking values masked; empty for identity tools.
+  string result = 8;
+  // True when result was cut.
+  bool result_cut = 9;
+  // The size of the whole result, in bytes.
+  int64 result_bytes = 10;
+}
+
+// ListAgentSessionsRequest is the input of ListAgentSessions.
+message ListAgentSessionsRequest {}
+
+// ListAgentSessionsResponse is the output of ListAgentSessions.
+message ListAgentSessionsResponse {
+  // The sessions, newest call first.
+  repeated AgentSession sessions = 1;
+  // False when this gateway keeps no call log (public, or remote callers allowed).
+  bool enabled = 2;
+}
+
+// GetAgentSessionRequest is the input of GetAgentSession.
+message GetAgentSessionRequest {
+  // The session's id from ListAgentSessions.
+  string id = 1;
+}
+
+// GetAgentSessionResponse is the output of GetAgentSession.
+message GetAgentSessionResponse {
+  // The session.
+  AgentSession session = 1;
+  // The calls the log still keeps, oldest first.
+  repeated AgentCall calls = 2;
 }

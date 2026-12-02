@@ -111,10 +111,20 @@ import {
   WATCH_MAX,
   WATCHES_MAX,
   type WatchResult,
+  agentFailure,
+  agentSessionAt,
+  AGENT_LIMITS,
+  getAgentSession,
+  indentJSON,
+  listAgentSessions,
+  maskedCount,
+  MASKED,
+  type AgentCall,
+  type AgentSession,
 } from "../debug.ts";
 import { localStore, writeSafe } from "../local.ts";
 import { hunkNear, type Row } from "../diff.ts";
-import { num, whenText } from "../format.ts";
+import { bytesText, num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
@@ -130,7 +140,7 @@ const PAGE = 50;
 const EVERY = 15_000;
 
 type Tab = DebugTab;
-const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs"];
+const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes", "runs", "agents"];
 
 
 /** Milliseconds since the epoch from an RFC 3339 time; NaN when there is none. */
@@ -166,7 +176,7 @@ export function DebuggerPage({ rest }: { rest: string }) {
   if (debugOff(info)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
   return (
     <RepoNames.Provider value={names}>
-      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : kind === "run" && id ? <RunView id={id} /> : kind === "probe" && id ? <ProbeView id={id} /> : <Lists />}
+      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : kind === "run" && id ? <RunView id={id} /> : kind === "probe" && id ? <ProbeView id={id} /> : kind === "agent" && id ? <AgentView id={id} /> : <Lists />}
     </RepoNames.Provider>
   );
 }
@@ -380,9 +390,9 @@ function Lists() {
   const keep = (k: string) => (params.get(k) ? { [k]: params.get(k) as string } : {});
   const tabs = TABS.map((k) => ({
     key: k,
-    href: debuggerAt(k, k === "overview" || k === "runs" ? {} : keep("service")),
+    href: debuggerAt(k, k === "overview" || k === "runs" || k === "agents" ? {} : keep("service")),
     text: k[0].toUpperCase() + k.slice(1),
-    count: k === "overview" || k === "probes" || k === "runs" || !t.data ? undefined : total(ts, k),
+    count: k === "overview" || k === "probes" || k === "runs" || k === "agents" || !t.data ? undefined : total(ts, k),
   }));
   if (tab === "overview")
     return (
@@ -402,15 +412,23 @@ function Lists() {
     return debuggerAt(tab, Object.fromEntries(q));
   };
   const timed = tab === "traces" || tab === "logs" || tab === "crashes";
-  const title = tab === "runs" ? "Agent runs" : `${TAB_TITLES[tab]}${service ? ` from ${service}` : ""}`;
+  const title = tab === "runs" ? "Agent runs" : tab === "agents" ? "Agent sessions" : `${TAB_TITLES[tab]}${service ? ` from ${service}` : ""}`;
   return (
     <Workspace
       title={title}
-      sub={tab === "runs" ? "newest first · admins only" : statusText(t.data)}
+      sub={tab === "runs" ? "newest first · admins only" : tab === "agents" ? "MCP calls, newest session first · kept in memory until the gateway restarts" : statusText(t.data)}
       aside={timed ? <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} /> : null}
       tabs={<TabNav label="Debugger" tabs={tabs} current={tab} className="px-4" />}
     >
-      {tab === "runs" ? (
+      {tab === "agents" ? (
+        // The call log is the gateway's own memory, not the debug store: it shows even when the store does not answer.
+        <>
+          <LeftPanel>
+            <AgentLimits />
+          </LeftPanel>
+          <AgentSessions />
+        </>
+      ) : tab === "runs" ? (
         // Runs come from the run table, not the debug store: they show even when the store does not answer.
         <>
           <LeftPanel>
@@ -445,7 +463,7 @@ function Lists() {
   );
 }
 
-const TAB_TITLES: Record<Exclude<Tab, "overview" | "runs">, string> = { traces: "Traces", logs: "Logs", crashes: "Crashes", probes: "Probes" };
+const TAB_TITLES: Record<Exclude<Tab, "overview" | "runs" | "agents">, string> = { traces: "Traces", logs: "Logs", crashes: "Crashes", probes: "Probes" };
 
 /** The mono line under a list's title: how many services report, where OTLP comes in, how long it is kept. */
 const statusText = (d: Targets | null) =>
@@ -2633,6 +2651,420 @@ function Back({ href, text }: { href: string; text: string }) {
       <ArrowLeft className="size-3.5" />
       {text}
     </a>
+  );
+}
+
+/** How a person names an MCP transport the call log records (src/protocol/calllog.go). */
+const transportText = (t: string) => (t === "http" ? "Streamable HTTP" : t === "sse" ? "SSE" : t === "stdio" ? "stdio" : t || "—");
+/** Sign-in tools keep no argument or answer text in the log. */
+const keepsNoText = (tool: string) => tool.startsWith("identity_");
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+const SIDE_SESSIONS = 8;
+
+/** What the call log keeps and for how long, as the canvas's Agent session board lists it on the left. */
+function AgentLimits({ top }: { top?: boolean }) {
+  const L = AGENT_LIMITS;
+  const rows: [string, string][] = [
+    ["Sessions", `${L.sessions} newest`],
+    ["Calls", `${num(L.calls)} in all`],
+    ["Arguments", `${bytesText(L.argumentBytes)} a call`],
+    ["Answers", `${bytesText(L.resultBytes)} a call`],
+    ["HTTP session", `ends after ${L.restMinutes} min idle`],
+  ];
+  return (
+    <div className={cn("px-3.5 py-3", top && "border-t")}>
+      <h3 className="text-[13px] font-semibold">Kept for agents</h3>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[12px]">
+        {rows.map(([k, v]) => (
+          <Fragment key={k}>
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="font-mono">{v}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <p className="text-muted-foreground mt-2 text-[11.5px] leading-[1.45]">
+        Kept in memory: a restart empties it. A value whose key looks secret (a token, a password, a key) is kept as{" "}
+        <span className="text-foreground font-mono">{MASKED}</span>; sign-in tools keep no text at all.
+      </p>
+    </div>
+  );
+}
+
+/** The Agent sessions tab: every MCP session the gateway logged, the newest call first, read every 5 s. */
+function AgentSessions() {
+  const now = useNow();
+  const r = useLoad((s) => listAgentSessions(s), "debug:agents", LIVE_EVERY);
+  const d = r.data;
+  return (
+    <>
+      <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
+        Every MCP tool call an agent made on this gateway, per session: which tool, how long it took, what it was asked and what it
+        answered. A stdio or SSE connection is one session; an HTTP client&apos;s calls are one session until it rests{" "}
+        {AGENT_LIMITS.restMinutes} minutes. Only a gateway that listens on this machine keeps the log.
+      </p>
+      <section className={cn(CARD, "relative overflow-x-auto")}>
+        {r.error && !d ? (
+          <Failed error={r.error} retry={r.reload} read={agentFailure} />
+        ) : !d ? (
+          <Note>Loading…</Note>
+        ) : !d.enabled ? (
+          <Note>This gateway keeps no agent log.</Note>
+        ) : !d.sessions.length ? (
+          <Note>
+            No agent has called a tool since the gateway started. Point an agent at its <span className="font-mono">/mcp</span> address and
+            each call shows here.
+          </Note>
+        ) : (
+          <table className={TABLE}>
+            <thead>
+              <tr className={HEAD}>
+                <th>Client</th>
+                <th>Transport</th>
+                <th>Started</th>
+                <th>Last call</th>
+                <th className="text-right">Calls</th>
+                <th className="text-right">Errors</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.sessions.map((s) => (
+                <tr key={s.id} className={ROW} onClick={() => (location.hash = agentSessionAt(s.id))}>
+                  <td className="max-w-[420px]">
+                    <a href={agentSessionAt(s.id)} className={cn(LINK, "font-medium break-all")} onClick={(e) => e.stopPropagation()}>
+                      {s.client || "Unnamed client"}
+                    </a>
+                    <span className="text-muted-foreground ml-2 font-mono text-[11.5px]">{s.id}</span>
+                  </td>
+                  <td className="whitespace-nowrap">{transportText(s.transport)}</td>
+                  <td>
+                    <When ts={s.start_time} now={now} />
+                  </td>
+                  <td>
+                    <When ts={s.last_time} now={now} />
+                  </td>
+                  <td className="text-right tabular-nums">{num(s.calls)}</td>
+                  <td className={cn("text-right tabular-nums", s.errors > 0 ? "text-destructive" : "text-muted-foreground")}>{num(s.errors)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
+
+/** One agent session, read every 5 s while it is open. */
+function AgentView({ id }: { id: string }) {
+  const now = useNow();
+  const r = useLoad((s) => getAgentSession(id, s), `debug:agent:${id}`, LIVE_EVERY);
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
+      <Back href={debuggerAt("agents")} text="Agent sessions" />
+      {r.error && !r.data ? (
+        <Failed error={r.error} retry={r.reload} read={agentFailure} />
+      ) : !r.data ? (
+        <Note>Loading…</Note>
+      ) : (
+        <AgentBody s={r.data.session} calls={r.data.calls} now={now} />
+      )}
+    </div>
+  );
+}
+
+/** The call the inspector opens on: the last one that failed, else the newest. */
+function focusCall(calls: AgentCall[]): number {
+  for (let i = calls.length - 1; i >= 0; i--) if (calls[i].error) return calls[i].seq;
+  return calls.length ? calls[calls.length - 1].seq : 0;
+}
+
+/** A session as the canvas's Agent session board draws it: the sessions, this session's facts and what the log
+ *  keeps on the left; its calls as a table in the middle; the call picked, asked and answered, on the right.
+ *  `?call=<seq>` picks a call and `?call=none` closes the inspector. Below xl the call sits under the table;
+ *  below lg the facts sit above it. */
+function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now: number }) {
+  const { params, set } = useHashQuery();
+  const asked = params.get("call") ?? "";
+  const pick = asked === "none" ? 0 : calls.some((c) => String(c.seq) === asked) ? Number(asked) : focusCall(calls);
+  const picked = calls.find((c) => c.seq === pick);
+  const choose = (seq: number) => set({ call: seq === pick ? "none" : String(seq) });
+  const close = () => set({ call: "none" });
+  const t0 = msOf(s.start_time);
+  const dropped = s.calls - calls.length;
+  return (
+    <>
+      <AgentSide s={s} now={now} />
+      <header className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[18px] font-semibold tracking-[-0.01em] break-all">{s.client || "Unnamed client"}</h1>
+          <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
+            <span>session {s.id}</span>
+            <CopyButton text={s.id} label="Copy id" className={COPY_SMALL} />
+            <span>·</span>
+            <span>{transportText(s.transport)}</span>
+            {s.start_time ? (
+              <>
+                <span>·</span>
+                <span>started {clockText(s.start_time).slice(0, 8)} UTC</span>
+              </>
+            ) : null}
+            <span>·</span>
+            <span>{plural(s.calls, "call")}</span>
+          </p>
+        </div>
+        {s.errors > 0 ? <Pill tone="bad">{plural(s.errors, "error")}</Pill> : <Pill tone="info">No errors</Pill>}
+      </header>
+      <section className={cn(CARD, "lg:hidden")}>
+        <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">This session</h2>
+        <div className="px-4 py-3">
+          <AgentFacts s={s} now={now} />
+        </div>
+      </section>
+      <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
+          <h2 className="text-[13px] font-semibold">Calls</h2>
+          <span className="text-muted-foreground font-mono text-[11px]">
+            {dropped > 0 ? `${num(calls.length)} of ${plural(s.calls, "call")} kept` : plural(calls.length, "call")} · reading every 5 s · times from the
+            first call
+          </span>
+        </div>
+        {!calls.length ? (
+          <Note>The log keeps none of this session&apos;s calls: newer calls took their place.</Note>
+        ) : (
+          <>
+            {dropped > 0 ? (
+              <p className="text-muted-foreground border-b px-4 py-2 text-[12px]">
+                The first {plural(dropped, "call")} of this session {dropped === 1 ? "is" : "are"} no longer kept: the log keeps{" "}
+                {num(AGENT_LIMITS.calls)} calls in all, the newest.
+              </p>
+            ) : null}
+            <div role="row" className={cn(CALL_GRID, "text-muted-foreground border-b py-2 text-[12px]")}>
+              <span role="columnheader">#</span>
+              <span role="columnheader">Time</span>
+              <span role="columnheader">Tool</span>
+              <span role="columnheader" className="max-md:hidden">
+                Arguments
+              </span>
+              <span role="columnheader" className="max-md:hidden">
+                Answer
+              </span>
+              <span role="columnheader" className="text-right">
+                Size
+              </span>
+            </div>
+            <ol role="rowgroup">
+              {calls.map((c) => (
+                <CallRow key={c.seq} c={c} t0={t0} picked={c.seq === pick} onPick={choose} />
+              ))}
+            </ol>
+          </>
+        )}
+      </section>
+      {picked ? (
+        <section className={cn(CARD, "overflow-hidden xl:hidden")}>
+          <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+            <h2 className="min-w-0 truncate text-[13px] font-semibold">
+              Call {picked.seq} · {picked.tool}
+            </h2>
+            <button type="button" onClick={close} className="text-muted-foreground hover:text-foreground text-[12px]">
+              Close
+            </button>
+          </div>
+          <CallDetail c={picked} t0={t0} />
+        </section>
+      ) : null}
+      {picked ? (
+        <RightPanel>
+          <InspectorHead sentence title={`Call ${picked.seq} · ${picked.tool}`} onClose={close} />
+          <CallDetail c={picked} t0={t0} />
+        </RightPanel>
+      ) : null}
+    </>
+  );
+}
+
+/** The calls table's columns: number, time since the first call, tool, arguments and answer (from md), size. */
+const CALL_GRID =
+  "grid grid-cols-[32px_60px_minmax(0,1fr)_64px] items-baseline gap-x-3 px-4 md:grid-cols-[32px_64px_minmax(0,160px)_minmax(0,1fr)_minmax(0,1fr)_64px]";
+
+/** A kept text on one line, for a table cell. */
+const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: boolean; onPick: (seq: number) => void }) {
+  const bad = !!c.error;
+  const quiet = keepsNoText(c.tool);
+  const args = oneLine(c.arguments);
+  const answer = bad ? oneLine(c.error) : oneLine(c.result);
+  return (
+    <li role="row" aria-selected={picked}>
+      <button
+        type="button"
+        onClick={() => onPick(c.seq)}
+        className={cn(
+          CALL_GRID,
+          "hover:bg-accent/50 w-full border-b py-2 text-left text-[12.5px]",
+          picked && "bg-warning/10 shadow-[inset_3px_0_0_var(--color-warning)] hover:bg-warning/15",
+        )}
+      >
+        <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums">{c.seq}</span>
+        <span className="text-muted-foreground font-mono text-[11.5px] tabular-nums" title={c.time ? `${clockText(c.time)} UTC` : undefined}>
+          {sinceText(msOf(c.time), t0)}
+        </span>
+        <span className={cn("min-w-0 truncate font-mono text-[12px] font-medium", bad && "text-destructive")} title={c.tool}>
+          {c.tool}
+        </span>
+        <span className="text-muted-foreground min-w-0 truncate font-mono text-[11.5px] max-md:hidden" title={args || undefined}>
+          {quiet ? "not kept" : args || "—"}
+        </span>
+        <span className={cn("min-w-0 truncate font-mono text-[11.5px] max-md:hidden", bad ? "text-destructive" : "text-muted-foreground")} title={answer || undefined}>
+          {quiet && !bad ? "not kept" : answer || (c.result_cut ? "too big to keep" : "—")}
+        </span>
+        <span className="text-muted-foreground text-right font-mono text-[11.5px] tabular-nums">{bytesText(Number(c.result_bytes) || 0)}</span>
+      </button>
+    </li>
+  );
+}
+
+const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all";
+
+/** The inspector for one call: what the agent asked, what the gateway answered, when, and what the log left out. */
+function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
+  const quiet = keepsNoText(c.tool);
+  const args = indentJSON(c.arguments, c.arguments_cut);
+  const result = indentJSON(c.result, c.result_cut);
+  const size = Number(c.result_bytes) || 0;
+  const kept = utf8Bytes(c.result);
+  const masked = maskedCount(c.arguments) + maskedCount(c.result);
+  const out: string[] = [];
+  if (quiet) out.push("The arguments and the answer: sign-in tools keep neither.");
+  if (masked) out.push(`${plural(masked, "value")} masked: ${masked === 1 ? "its key looks" : "their keys look"} secret.`);
+  if (c.arguments_cut) out.push(`The arguments past the first ${bytesText(AGENT_LIMITS.argumentBytes)}.`);
+  if (c.result_cut && c.result) out.push(`The answer past the first ${bytesText(AGENT_LIMITS.resultBytes)}: ${bytesText(Math.max(0, size - kept))} not kept.`);
+  if (c.result_cut && !c.result) out.push(`The whole answer: at ${bytesText(size)} it is too big to mask, so only its size is kept.`);
+  return (
+    <>
+      <Sec sentence title="Request" aside={c.arguments ? <CopyButton text={args} className={COPY_SMALL} /> : undefined}>
+        {quiet ? (
+          <p className="text-muted-foreground text-[12px]">Not kept: sign-in tools keep no text.</p>
+        ) : c.arguments ? (
+          <pre className={PRE}>{args}</pre>
+        ) : (
+          <p className="text-muted-foreground text-[12px]">No arguments.</p>
+        )}
+        {c.arguments_cut ? <p className="text-muted-foreground mt-1.5 text-[11.5px]">Cut at {bytesText(AGENT_LIMITS.argumentBytes)}.</p> : null}
+      </Sec>
+      <Sec
+        sentence
+        title={c.error ? "Failed" : "Response"}
+        aside={
+          c.result_cut && c.result ? (
+            <span className="text-muted-foreground font-mono text-[11px]">
+              kept {bytesText(kept)} of {bytesText(size)}
+            </span>
+          ) : c.result ? (
+            <CopyButton text={result} className={COPY_SMALL} />
+          ) : undefined
+        }
+      >
+        {c.error ? <p className="text-destructive mb-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{c.error}</p> : null}
+        {quiet ? (
+          <p className="text-muted-foreground text-[12px]">Not kept: sign-in tools keep no text.</p>
+        ) : c.result ? (
+          <pre className={PRE}>{result}</pre>
+        ) : c.result_cut ? (
+          <p className="text-muted-foreground text-[12px]">Not kept: at {bytesText(size)} the answer is too big to mask.</p>
+        ) : !c.error ? (
+          <p className="text-muted-foreground text-[12px]">No answer text.</p>
+        ) : null}
+        {c.result_cut && c.result ? (
+          <div className="mt-1.5">
+            <CopyButton text={c.result} label="Copy kept part" className={COPY_SMALL} />
+          </div>
+        ) : null}
+      </Sec>
+      <Sec sentence title="When">
+        <Kv
+          rows={[
+            ["Number", `#${c.seq}`],
+            ["Into the session", sinceText(msOf(c.time), t0)],
+            ["Time", c.time ? `${clockText(c.time)} UTC` : "—"],
+            ["Took", Number(c.duration_ms) >= 1 ? tookText(Number(c.duration_ms)) : "under 1 ms"],
+            ["Answer size", bytesText(size)],
+          ]}
+        />
+      </Sec>
+      <Sec sentence title="Kept out of the log">
+        {out.length ? (
+          <ul className="flex list-disc flex-col gap-1 pl-4 text-[12.5px] leading-relaxed">
+            {out.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[12.5px]">Nothing: the call is kept whole.</p>
+        )}
+      </Sec>
+    </>
+  );
+}
+
+/** The left panel of a session: the newest sessions (this one marked), this session's facts and what the log keeps. */
+function AgentSide({ s, now }: { s: AgentSession; now: number }) {
+  const r = useLoad((sig) => listAgentSessions(sig), "debug:agents", LIVE_EVERY);
+  const list = (r.data?.sessions ?? []).slice(0, SIDE_SESSIONS);
+  return (
+    <LeftPanel>
+      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
+        <h3 className="text-[13px] font-semibold">Agent sessions</h3>
+        <a href={debuggerAt("agents")} className={cn(LINK, "text-[12px]")}>
+          All sessions
+        </a>
+      </div>
+      {list.length ? (
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+          {list.map((v) => (
+            <li key={v.id}>
+              <a href={agentSessionAt(v.id)} aria-current={v.id === s.id ? "true" : undefined} className={cn(SIDE_ROW, "flex-col items-stretch gap-1")}>
+                <span className="min-w-0 truncate text-[12.5px] font-medium" title={v.client}>
+                  {v.client || "Unnamed client"}
+                </span>
+                <span className="text-muted-foreground flex min-w-0 items-center gap-2 font-mono text-[11px]">
+                  <span>{plural(v.calls, "call")}</span>
+                  {v.errors > 0 ? <span className="text-destructive">{plural(v.errors, "error")}</span> : null}
+                  <span className="ml-auto shrink-0">
+                    <When ts={v.last_time} now={now} />
+                  </span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground px-3.5 pb-3 text-[12px]">{r.error ? "The sessions could not be read." : r.data ? "No sessions." : "Loading…"}</p>
+      )}
+      <div className="border-t px-3.5 py-3">
+        <h3 className="mb-2 text-[13px] font-semibold">This session</h3>
+        <AgentFacts s={s} now={now} />
+      </div>
+      <AgentLimits top />
+    </LeftPanel>
+  );
+}
+
+function AgentFacts({ s, now }: { s: AgentSession; now: number }) {
+  return (
+    <Facts
+      sans
+      wrap
+      rows={[
+        ["Client", <span key="c" className="break-all">{s.client || "—"}</span>],
+        ["Transport", transportText(s.transport)],
+        ["Started", <When key="s" ts={s.start_time} now={now} />],
+        ["Last call", <When key="l" ts={s.last_time} now={now} />],
+        ["Calls", num(s.calls)],
+        ["Errors", s.errors > 0 ? <span key="e" className="text-destructive">{num(s.errors)}</span> : "0"],
+      ]}
+    />
   );
 }
 

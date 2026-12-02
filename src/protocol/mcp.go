@@ -51,6 +51,9 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
+	if g.opts.Calls != nil {
+		s.AddReceivingMiddleware(g.opts.Calls.middleware)
+	}
 	if v.brief {
 		s.AddTool(describeTool(), g.describe)
 	}

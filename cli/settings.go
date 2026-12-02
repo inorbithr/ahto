@@ -192,7 +192,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	// A probe goes live only when a person approves it in the browser: an agent may ask
 	// for one, never approve it (atlas/studies/0030).
-	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe")
+	// The agent session log is what agents called: the Debugger reads it, an agent never
+	// reads another one's calls. Only a loopback gateway keeps it (atlas/prd/0005).
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe", "debug.ListAgentSessions", "debug.GetAgentSession")
+	var calls *protocol.CallLog
+	if !cfg.Public && !cfg.Protocol.AllowRemote {
+		calls = protocol.NewCallLog()
+	}
+	dbg.SetCalls(calls)
 	if m != nil {
 		dbg.SetAudit(func(action, person, target string, err error) { m.svc.Note(action, person, target, err) })
 		dbg.RequireSignIn(true)
@@ -222,6 +229,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
 		UI:          webApp(cmd),
+		Calls:       calls,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
