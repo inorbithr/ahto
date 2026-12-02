@@ -184,3 +184,7 @@ statements is refused), at most `--limit` rows (1000 by default, 100000 at most)
 for at most `--timeout` (10 seconds by default, 60 at most); an answer cut at the limit
 says so on stderr. `--limit` and `--timeout` are refused without `--gateway` or
 `--remote`.
+
+The gateway's answer carries no column types. A whole number below 1e15 prints as an
+integer, as a local read prints it. A larger one prints as a float (`1e+15`), also for an
+integer column; an integer beyond 2^53 arrives as a decimal string and prints whole.

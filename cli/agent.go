@@ -36,7 +36,7 @@ func AgentCommand() *ucli.Command {
 		Description: "Calls the agent service of the gateway at protocol.listen, or at --gateway. A gateway on this machine is signed in to with this node's key.",
 		Category:    "Tools",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of the gateway to call instead of the one at protocol.listen"},
+			gatewayFlag(""),
 		},
 		Commands: []*ucli.Command{agentRun(), agentRuns()},
 	}
@@ -337,6 +337,15 @@ func stamp(ts *timestamppb.Timestamp) string {
 		return "-"
 	}
 	return ts.AsTime().Local().Format(time.DateTime)
+}
+
+// gatewayFlag is the --gateway flag of a command that calls a gateway; usage says what it
+// replaces, and is the default text when empty.
+func gatewayFlag(usage string) ucli.Flag {
+	if usage == "" {
+		usage = "host:port of the gateway to call instead of the one at protocol.listen"
+	}
+	return &ucli.StringFlag{Name: "gateway", Usage: usage}
 }
 
 // withAgents calls fn with the agent service of the gateway at --gateway or at

@@ -87,7 +87,7 @@ func queryFile(ctx context.Context, cmd *ucli.Command) error {
 func gatewayQueryFlags() []ucli.Flag {
 	return []ucli.Flag{
 		outputFlag(),
-		&ucli.StringFlag{Name: "gateway", Usage: "host:port of a running gateway to send the SQL to instead of reading the lake"},
+		gatewayFlag("host:port of a running gateway to send the SQL to instead of reading the lake"),
 		&ucli.BoolFlag{Name: "remote", Usage: "send the SQL to the gateway at protocol.listen instead of reading the lake"},
 		&ucli.IntFlag{Name: "limit", Usage: "gateway only: the most rows in the answer (the gateway's default is 1000, at most 100000)"},
 		&ucli.DurationFlag{Name: "timeout", Usage: "gateway only: how long the query may run (the gateway's default is 10s, at most 60s)"},
@@ -143,8 +143,9 @@ func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 			for i, r := range resp.GetRows() {
 				rows[i] = r.AsSlice()
 				for j, v := range rows[i] {
-					// A JSON number is a float64; a whole one prints as the integer it was.
-					if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1<<53 {
+					// A JSON number is a float64; a whole one below 1e15 prints as the integer it
+					// was. The answer has no column types, so a larger one stays a float.
+					if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1e15 {
 						rows[i][j] = int64(f)
 					}
 				}

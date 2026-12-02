@@ -203,7 +203,7 @@ func (f *fakeGatewaySource) RunQuery(ctx context.Context, req *sourcev1.RunQuery
 	}
 	return &sourcev1.RunQueryResponse{
 		Columns:   []string{"run_id", "state", "turns", "cost_usd"},
-		Rows:      []*structpb.ListValue{row("r1", "done", 3, 0.25), row("r2", nil, 1200000, 0)},
+		Rows:      []*structpb.ListValue{row("r1", "done", 3, 0.25), row("r2", nil, 1200000, 0), row("r3", "big", 1e15, 999999999999999)},
 		Truncated: true,
 	}, nil
 }
@@ -230,7 +230,7 @@ func TestQuerySQLGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "run_id,state,turns,cost_usd\nr1,done,3,0.25\nr2,NULL,1200000,0\n"; out != want {
+	if want := "run_id,state,turns,cost_usd\nr1,done,3,0.25\nr2,NULL,1200000,0\nr3,big,1e+15,999999999999999\n"; out != want {
 		t.Errorf("csv:\n%s\nwant:\n%s", out, want)
 	}
 	if f.req.GetSql() != sql || f.req.GetLimit() != 5 || f.req.GetTimeout().AsDuration() != 3*time.Second {
