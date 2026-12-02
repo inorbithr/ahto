@@ -39,12 +39,16 @@ const (
 // bytes and the data frames hold is the Binary's to say. A format the rpc lacks is
 // refused.
 type Frame struct {
-	Type   string          `json:"type"`
-	ID     string          `json:"id,omitempty"`
-	Rpc    string          `json:"rpc,omitempty"`
-	Format string          `json:"format,omitempty"`
-	Body   json.RawMessage `json:"body,omitempty"`
-	Error  *Problem        `json:"error,omitempty"`
+	Type   string `json:"type"`
+	ID     string `json:"id,omitempty"`
+	Rpc    string `json:"rpc,omitempty"`
+	Format string `json:"format,omitempty"`
+	// IdempotencyKey is the Idempotency-Key of a call (see the HTTP header): the same key
+	// and the same request again within the store's ttl get the first answer, with no
+	// second effect. It is kept per client and signed-in person, as over HTTP.
+	IdempotencyKey string          `json:"idempotency_key,omitempty"`
+	Body           json.RawMessage `json:"body,omitempty"`
+	Error          *Problem        `json:"error,omitempty"`
 }
 
 // wsHandler serves the WebSocket surface.
@@ -130,7 +134,16 @@ func (g *Gateway) wsHandler() http.Handler {
 					send(Frame{Type: FrameError, ID: f.ID, Error: &p})
 					continue
 				}
-				cctx, stopCall := context.WithCancel(ctx)
+				kv, err := callVisit(ctx, f.IdempotencyKey, "idempotency_key")
+				if err == nil && f.IdempotencyKey != "" && bin.Serve != nil {
+					err = status.Error(codes.InvalidArgument, "idempotency_key does not apply to a binary format")
+				}
+				if err != nil {
+					p := FromError(err)
+					send(Frame{Type: FrameError, ID: f.ID, Error: &p})
+					continue
+				}
+				cctx, stopCall := context.WithCancel(withVisit(ctx, kv))
 				mu.Lock()
 				_, taken := calls[f.ID]
 				full := len(calls) >= MaxSocketCalls

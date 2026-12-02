@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,7 +26,10 @@ import (
 
 // echo is a gRPC service that exists only in this test: test.v1.EchoService with one
 // rpc, Say, at POST /v1/echo/say. It stands for a service a program adds in process.
-func echo(t *testing.T, name string) Local {
+func echo(t *testing.T, name string) Local { return echoCounting(t, name, new(atomic.Int32)) }
+
+// echoCounting is echo with a count of the calls that reach its handler.
+func echoCounting(t *testing.T, name string, runs *atomic.Int32) Local {
 	t.Helper()
 	opts := &descriptorpb.MethodOptions{}
 	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Post{Post: "/v1/echo/say"}, Body: "*"})
@@ -65,6 +69,7 @@ func echo(t *testing.T, name string) Local {
 				if req.Get(in.Fields().ByName("text")).String() == "fail" {
 					return nil, status.Error(codes.FailedPrecondition, "asked to fail")
 				}
+				runs.Add(1)
 				res := dynamicpb.NewMessage(out)
 				res.Set(out.Fields().ByName("text"), protoreflect.ValueOfString("echo: "+req.Get(in.Fields().ByName("text")).String()))
 				return res, nil

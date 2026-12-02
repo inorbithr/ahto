@@ -157,9 +157,11 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 	}
 	b := &h.g.broker
 	ctx := h.g.ctx
+	v := &visit{key: userProperty(pk, HeaderIdempotencyKey)}
 	if vc, ok := cl.Net.Conn.(visitConn); ok {
-		ctx = withVisit(ctx, &visit{client: vc.client})
+		v.client = vc.client
 	}
+	ctx = withVisit(ctx, v)
 	call := mqttCall{
 		g:           h.g,
 		ctx:         ctx,
@@ -178,6 +180,16 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 		go call.fail(status.Error(codes.ResourceExhausted, "the broker runs too many calls"))
 	}
 	return pk, packets.CodeSuccessIgnore
+}
+
+// userProperty is the value of the first user property of the packet with this key.
+func userProperty(pk packets.Packet, key string) string {
+	for _, u := range pk.Properties.User {
+		if u.Key == key {
+			return u.Val
+		}
+	}
+	return ""
 }
 
 // mqttCall is one request.
@@ -225,6 +237,10 @@ func (c mqttCall) run() {
 	req, err := Decode(rpc, c.body)
 	if err != nil {
 		c.fail(err)
+		return
+	}
+	if v := visitOf(c.ctx); v.key != "" && !validKey(v.key) {
+		c.fail(errBadKey(HeaderIdempotencyKey))
 		return
 	}
 	if !rpc.Streaming() {

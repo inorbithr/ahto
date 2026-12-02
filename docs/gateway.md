@@ -140,6 +140,9 @@ The gateway answers each call with zero or more `data` frames, then one `end` or
 `{"type":"cancel","id":"1"}` stops a call. The `id` is yours to choose. One connection holds
 up to 64 open calls, and a stream is sent in full as it comes.
 
+A write may carry `"idempotency_key":"7f6c2e"` in its call frame, so a retry has one effect
+([idempotency keys](#idempotency-keys)).
+
 ### MQTT
 
 Connect an MQTT client to `ws://127.0.0.1:8080/mqtt` and publish the request message as JSON
@@ -155,6 +158,9 @@ to `rpc/<name>`, for example `rpc/base.Ping`.
 The correlation data of the request is echoed. A client may subscribe to anything and may
 publish only to `rpc/<name>`. A request is never handed to other subscribers: this is a
 request and reply surface, not a message bus.
+
+A write may carry the user property `Idempotency-Key`, so a retry has one effect
+([idempotency keys](#idempotency-keys)).
 
 ### gRPC
 
@@ -586,15 +592,25 @@ A write sent over REST, JSON-RPC, GraphQL, gRPC or MCP with an `Idempotency-Key`
 curl 127.0.0.1:8080/v1/tasks -H 'Idempotency-Key: 7f6c2e' -d '{"title":"Ship it"}'
 ```
 
+On WebSocket the key is the `idempotency_key` field of the call frame, and on MQTT it is the
+`Idempotency-Key` user property of the request. Each call of a connection has its own key;
+a key in the upgrade request names none. Both use the same store, key rules, limits and
+expiry as the header:
+
+```json
+{"type":"call","id":"1","rpc":"task.AddTask","idempotency_key":"7f6c2e","body":{"title":"Ship it"}}
+```
+
 - The same key and the same request again within `ttl` return the first answer. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
 - A call that fails keeps nothing, so a retry runs it again.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
+- A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
+- The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
 
-Reads, streams, WebSocket and MQTT calls ignore the key. A read changes nothing, and a
-socket carries many calls under one header. The answers kept use at most `max_bytes`. An
+Reads and streams ignore the key. A read changes nothing. The answers kept use at most `max_bytes`. An
 answer larger than a sixteenth of it is not kept, and the oldest go first.
 
 ## Extend the gateway from Go

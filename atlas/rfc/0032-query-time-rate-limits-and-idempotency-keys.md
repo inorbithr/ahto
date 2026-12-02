@@ -208,14 +208,17 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
 - `TestIdempotencyBatch`: a JSON-RPC batch of two writes under one key runs the first and refuses the second.
 - `TestIdempotencyClaim`:
   - A key still running gets `aborted`, and a finished one replays.
-  - A WebSocket call is not keyed.
+  - A WebSocket or MQTT call is keyed by the key of its own frame (2026-12-02).
   - A too-large answer is not kept, and an expired key is free again.
   - 5,000 failed keyed calls do not grow the store's order past twice its live entries.
 
 ## Not done
 
-- Idempotency for single calls on WebSocket and MQTT. A key would have to travel in the
-  frame or the MQTT user properties, not the connection's header.
+- (Done 2026-12-02, issue 293.) Idempotency for single calls on WebSocket and MQTT. The key
+  travels in the call frame (`idempotency_key`) or the MQTT user property `Idempotency-Key`,
+  not the connection's header. It uses the same store, key check, size limits, expiry and
+  scope (client, person, key) as HTTP; `TestIdempotencyWS` and `TestIdempotencyMQTT` send
+  the same keyed write twice and see one effect.
 - The gRPC passthrough is not tested on its own for the calls bucket. It shares the
   `invoke` path that REST tests.
 - A client that can reach ahto's loopback port can claim any address through
