@@ -98,11 +98,25 @@ Docs only; no code until this RFC is chosen.
    candidates. Listing a peer so that people can name it does not let unnamed work reach it.
 5. **The rule is a filter, then a sort:** filter by agent, model and provider with a free slot;
    sort by most free slots, then least load, then name.
-6. **A full peer is retried once.** Only `RESOURCE_EXHAUSTED` from the first choice moves the
-   run to the next candidate, once. No queue.
+6. **A full peer is retried once.** Only a `RESOURCE_EXHAUSTED` answered by the `Dispatch` call
+   itself moves the run to the next candidate, once, and that candidate must also have
+   `auto: true`. `RESOURCE_EXHAUSTED` is also what the gateway rate limiter returns
+   (`src/protocol/limit.go:262`) and what `hold` returns (`dispatch.go:514`); from sign-in or from
+   the capacity pull it means "left out", never a retry. No queue.
 7. **Only opted-in configured peers, only as a signed-in admin, and a peer's numbers decide
    order and nothing else.** Placement never discovers peers itself, adds no gate and skips
-   none: the chosen peer runs every check it runs for a named run.
+   none: the chosen peer runs every check it runs for a named run. Opting in has two
+   consequences, stated here as such: a prompt may reach two opted-in peers (the first that
+   answered full, then the second), and an opted-in peer that lies about its numbers can win
+   every sort and so receive the unnamed runs. Do not set `auto: true` on a peer you would not
+   send the prompt to by name.
+8. **Where it lives in the code.** The `auto` bool is a new field of `DispatchPeer`
+   (`src/agent/settings.go:124`); the reserved name `auto` is refused in `Dispatch.validate`
+   (`:584`, next to the `ValidID` check at `:587`). The placement function calls the existing body of
+   `dispatchTo` (`src/agent/dispatch.go:164-239`) for the chosen peer and does not copy it. The
+   recorder step that stops after `Refuse` is made by splitting `declined`
+   (`src/agent/runs.go:149`) into a refuse part and a fail part, which `declined` then calls in
+   turn, so a named run behaves as before and there is one implementation.
 
 ## Design
 
@@ -141,7 +155,7 @@ A `capacity` object in the body of `ahto.node.stats/v1`, signed with the rest of
   does not know.
 
 `GetNodeStatsRequest` today has only `window_seconds`, and `Snapshot` always waits out the window
-(never below 1 s). A
+(never below 1 s: `MinWindow` is 1 at `src/nodestats/nodestats.go:39`, applied by `Window` at `:127-132`). A
 capacity-only pull would add a request field (`sections: ["capacity"]` on `GetNodeStatsRequest`)
 that skips the measuring window, so a placement pull answers at once instead of after 10 s. With no
 `sections`, 0037's behaviour is unchanged.
@@ -162,7 +176,7 @@ What a peer's numbers decide, and what they never decide:
   or provider of the run.
 - A peer that lies can attract unnamed runs that would have gone to another opted-in peer. It
   receives nothing a named run to it would not: the same request, and the same checks at the
-  peer. This is why a peer is a candidate only when its entry opts in, so an owner decides
+  peer. This is why a peer is a candidate only when its entry opts in, so the operator decides
   per peer whether it may receive work it was not named for. A peer that claims room it lacks
   costs one retry (below).
 - The body is bounded before it is read: at most 16 KiB, 4 providers, 8 agents and 32 models
@@ -323,7 +337,7 @@ the run is sent is reported as it is today.
 - **Stale numbers.** A 10 s cache can send a run to a peer that just filled. The one retry
   covers the common case; a second miss is an error, not a loop.
 - **A lying peer.** It can claim room to attract unnamed runs, or claim a model it will not run.
-  The per-peer `auto: true` opt-in limits that to peers the owner chose to trust with unnamed
+  The per-peer `auto: true` opt-in limits that to peers the operator chose to trust with unnamed
   work, the bounds above keep its text out of the caller, and the peer itself still enforces
   its own limits. A refused run costs the retry. The caller never runs anything a peer did not
   accept. A peer that is opted in and sees the prompt is the same exposure as `--on <name>`.
@@ -343,7 +357,7 @@ the run is sent is reported as it is today.
 
 ## Not decided
 
-- Whether the owner of RFC 0037 accepts the `sections` request field; if not, capacity moves to
+- Whether the maintainers of RFC 0037 accept the `sections` request field; if not, capacity moves to
   its own RPC with the same fields (see Alternatives). Nothing else in 0037 changes.
 - Repository-aware placement. Capacity cannot know whether a peer's share list allows a repo,
   so a pick can land on a peer that refuses it. Asking each peer first would need a check
@@ -366,5 +380,5 @@ the run is sent is reported as it is today.
 
 ## Checked
 
-2026-12-02 against main at 7567d73: every file and line in "What exists" was read on main, the
+2026-12-02 against main at 7567d73 , re-checked after review (rate-limiter, `DispatchPeer` and window lines added): every file and line in "What exists" was read on main, the
 relative links to RFCs 0030, 0036 and 0037 resolve, and number 0041 is unused on main.
