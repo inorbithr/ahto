@@ -533,3 +533,41 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 	<-started
 	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
 }
+
+// TestMemberAt: a peer revoked at T2 was live at T1 and is revoked at T3, and one admitted
+// after T1 was not named then (RFC 0037, issue 287; the v1 log's answer).
+func TestMemberAt(t *testing.T) {
+	key, _, l := testCA(t)
+	base := time.Now().Truncate(time.Second).Add(time.Hour)
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	a, b := randomID(t), randomID(t)
+	for _, e := range []Entry{
+		{Action: ActAdmit, Peer: a.String(), Name: "a", Time: at(10)},
+		{Action: ActRevoke, Peer: a.String(), Time: at(20)},
+		{Action: ActAdmit, Peer: b.String(), Name: "b", Time: at(30)},
+	} {
+		if _, err := l.Add(key, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name        string
+		id          peer.ID
+		when        int
+		named, live bool
+	}{
+		{"before the admit", a, 5, false, false},
+		{"live, revoked later", a, 15, true, true},
+		{"after the revoke", a, 25, true, false},
+		{"another peer, before its admit", b, 25, false, false},
+		{"another peer, after", b, 35, true, true},
+	} {
+		m, named := l.MemberAt(c.id, at(c.when))
+		if named != c.named || (named && m.Live(at(c.when)) != c.live) {
+			t.Errorf("%s: named=%v live=%v, want %v %v", c.name, named, m.Live(at(c.when)), c.named, c.live)
+		}
+	}
+	if m, _ := l.Member(a); !m.Revoked {
+		t.Error("the replay changed the live view")
+	}
+}

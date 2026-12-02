@@ -936,3 +936,39 @@ func TestCheckPolicy(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotAt: a node revoked at T2 was live at T1 and is gone at T3, and a node admitted
+// after T1 was not a member at T1 (RFC 0037, issue 287).
+func TestSnapshotAt(t *testing.T) {
+	f := newV2(t)
+	base := uint64(time.Now().Unix()) + 100
+	at := func(s uint64) time.Time { return time.Unix(int64(base+s), 0) }
+	gone, late := randomID(t), randomID(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, Time: base, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	adm := f.add(t, f.admin, Draft{Kind: KindAdmit, Time: base + 10, F: [][]byte{[]byte(gone), []byte("laptop"), []byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, Time: base + 20, F: [][]byte{[]byte(gone), hashOf(adm)}})
+	f.add(t, f.admin, Draft{Kind: KindAdmit, Time: base + 30, F: [][]byte{[]byte(late), []byte("laptop"), []byte("p1")}})
+	for _, c := range []struct {
+		name        string
+		id          peer.ID
+		when        uint64
+		live, named bool
+	}{
+		{"before it was admitted", gone, 5, false, false},
+		{"live, revoked later", gone, 15, true, true},
+		{"after the revoke", gone, 25, false, true},
+		{"another node, before its admit", late, 25, false, false},
+		{"another node, after its admit", late, 35, true, true},
+	} {
+		live, named := f.log.SnapshotAt(at(c.when)).AdmitsAt(c.id, at(c.when))
+		if live != c.live || named != c.named {
+			t.Errorf("%s: live=%v named=%v, want %v %v", c.name, live, named, c.live, c.named)
+		}
+	}
+	if f.log.SnapshotAt(time.Unix(0, 0)) != nil {
+		t.Error("a time before the log began has a snapshot")
+	}
+	if live, _ := f.log.Snapshot().Admits(gone); live {
+		t.Error("the current snapshot changed by the replay")
+	}
+}

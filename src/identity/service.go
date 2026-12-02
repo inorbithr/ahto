@@ -164,11 +164,11 @@ func (s *Service) limits() (idle, life time.Duration) {
 // Fingerprint is the network's: the hash of its genesis entry, in hex, as its sign-in
 // challenges name it.
 func (s *Service) Fingerprint() (string, error) {
-	h, ok := s.log.HeadAt(1)
-	if !ok {
+	fp := s.log.Fingerprint()
+	if fp == "" {
 		return "", status.Error(codes.FailedPrecondition, "the network has no genesis yet")
 	}
-	return hex.EncodeToString(h[:]), nil
+	return fp, nil
 }
 
 // SignKeyChallenge is the key proof of a sign-in challenge: k signs

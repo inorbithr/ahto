@@ -235,6 +235,28 @@ func (l *Log) Member(id peer.ID) (Member, bool) {
 	return c, true
 }
 
+// MemberAt is what the log held about id at time at: the entries stamped at or before at,
+// applied in index order by the same apply the live view uses, and no later one. Live(at)
+// on the answer says whether it could connect then. A later revoke, expiry change or
+// rename does not show; a log that never named id gives false.
+func (l *Log) MemberAt(id peer.ID, at time.Time) (Member, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	past := &Log{admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	for _, e := range l.entries {
+		if e.Time.After(at) {
+			continue
+		}
+		past.apply(e)
+	}
+	m, ok := past.members[id]
+	if !ok {
+		return Member{}, false
+	}
+	m.Roles = slices.Clone(m.Roles)
+	return *m, true
+}
+
 // Members are every peer the log names, revoked ones too, by name then id.
 func (l *Log) Members() []Member {
 	l.mu.RLock()
