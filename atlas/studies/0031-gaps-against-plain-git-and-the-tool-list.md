@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Eighteen gaps (G1 to G18) and eight duplicates (D1 to D8) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) G14 (blame by author), G16 (a symbol's line is its declaration line), G17 (hot_files over the last N commits) and G18 (exported_api for one type) are fixed; the rest are planned here."
+summary: "Eighteen gaps (G1 to G18) and eight duplicates (D1 to D8) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) G14 (blame by author), G16 (a symbol's line is its declaration line), G17 (hot_files over the last N commits) and G18 (exported_api for one type) are fixed; the rest are planned here. G19 to G25 and D9 (2026-12-02) extend the list to general coding work: what to know before an edit, tests to run, history since a ref, own runs, edit scope and snapshots; planned."
 ---
 
 ## What was asked
@@ -40,6 +40,13 @@ unless a line says otherwise.
 | G16 | A symbol's line | History bench, lookup family, definition kind, 2026-12-01: ahto alone was wrong 6 of 6 times, each by the length of the doc comment | `symbols.start_line` counts from the doc comment; `source_search`, `explain_symbol` and `exported_api` each answered it as the symbol's line |
 | G17 | The last N commits | lookup family, recent hot kind: ahto alone read the history in one large answer, $0.050 a run against git's $0.021 | `hot_files` took a time window but not a count of commits, so `git log -n N` had no built-in |
 | G18 | One type's methods | lookup family, methods kind: ahto alone took 6.3 turns and $0.049 a run against git's 2.7 and $0.028 | `exported_api` listed a whole path; nothing kept one type's members, so agents read files and wrote SQL |
+| G19 | Before changing a symbol or file | read on main at 5b28328, 2026-12-02 | `explain_symbol` answers definition, callers, callees, references, tests, history and owners, but has no co-change or security section, and takes a symbol name, not a path |
+| G20 | Which tests to run | read on main at 5b28328, 2026-12-02 | `impact` and `explain_symbol` list test files reached by calls or references, not what to run (package and test names); `ahto check plan` takes no set of changed paths |
+| G21 | History since a commit or tag | read on main at 5b28328, 2026-12-02 | `since` on `source_list_history` and `source_stream_history` is a time only (proto/ahto/source/v1/source.proto:1005, :1032) |
+| G22 | Why a line exists | read on main at 5b28328, 2026-12-02 | the `history` section of `explain_symbol` has commit subjects, not bodies |
+| G23 | An agent's own runs | read on main at 5b28328, 2026-12-02 | `run_changes` and `run_summary` answer admins only, so an agent cannot read its own earlier runs |
+| G24 | Edit scope of a run | read on main at 5b28328, 2026-12-02 | a run's patch is refused for `.git`, submodule and escaping-symlink paths, but a run cannot be held to the paths it said it would change |
+| G25 | Snapshots | read on main at 5b28328, 2026-12-02 | `Capabilities.Snapshot` (src/sandbox/sandbox.go:75) is set by no provider (RFC 0028) |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -56,6 +63,19 @@ started with `source_get_schema` and no table, an answer of about 36 KB (around 
 uncached input), then one to three SQL queries. The regression family took 7.4 turns a run against git's 2
 to 3, walking `source_list_history` and `source_get_commit` where git runs one `git log -S`.
 
+G19 to G25 in detail: on 2026-12-02 the list was extended from history questions to general coding work,
+where an agent reads code, edits it and runs tests until they pass. Most of its calls go to what it must know
+before an edit, what else the edit touches, which tests to run and what a run did. Most of the engines exist:
+`explain_symbol`, `impact` (diff or paths in; changed symbols, callers, tests and co-changed files out), `co_changes`,
+`symbol_history`, `run_changes`, the workspace patch check (RFC 0023) and the egress gate (RFC 0022). The gaps are
+the sections and inputs above. Across repositories, built-ins already run over up to 50 (ADR 0030); lake sharing
+between peers is RFC 0008 chunk 5 and is not built.
+
+The front page shows a History bench run of 2026-12-01 (ahto alone 100.0% pass@1, $0.008 and 7.5 s a try; files
+and git 99.3%, $0.023 and 13.2 s). RFC 0031 holds the full run of 2026-11-30, where ahto alone was behind (0.943,
+$0.060, 12 s), and the Proof below holds the 2026-12-01 family runs. The full 2026-12-01 run is not in the atlas
+yet, so the front page cites numbers no document here holds.
+
 ### Duplicates
 
 The speed side reported these; the places were looked up on 2026-11-30, and each is checked again when it is taken.
@@ -70,6 +90,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 | D6 | Two MCP code paths | src/protocol/mcp.go and src/agent/mcp.go |
 | D7 | `repo` and `repository` for the same field | the proto |
 | D8 | Three readers of a symbol's line, each from `start_line` | `SearchSymbols` (src/query/search.go), `explain_symbol` and `exported_api` (src/source/agenttools.go, builtins.go); folded into `query.DeclLineSQL` with G16 |
+| D9 | Co-change computed twice | `query.CoChangesQuery` behind `co_changes` (src/source/builtins.go:170), and inline SQL in `impact` (src/source/agenttools.go:561); they can disagree on renames, merges and side branches |
 
 ## What was decided
 
@@ -128,6 +149,19 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.
 - G16 to G18: the server instructions name one tool per question kind of the lookup family.
+- D9 then G19: `impact` uses `CoChangesQuery`. `explain_symbol` gains a `co_change` section from the same query and
+  a `security` section from the findings for the definition's path; a path target routes to `impact` with `paths`.
+- G20: each test row of `impact` also says what to run (for Go, the package and a `-run` pattern of the tests
+  reached), and `ahto check plan` takes `--paths` or a diff and names the checks those paths feed.
+- G21: `since` also takes a commit or tag, read as commits reachable from `commit` and not from `since`.
+- G22: the `history` section adds the first paragraph of the commit body, bounded.
+- G23: `run_changes` and `run_summary` answer a caller's own runs to that caller; other runs stay admin only.
+- G24: a run may name the paths it will change; the workspace check refuses a patch outside them before Apply and
+  records the refused paths in the run's events.
+- G25 waits for a provider that can snapshot. A run is discardable already: its patch reaches the tree only when
+  it is applied.
+- G19 to G25 rank in that order by benefit for the cost. Check `similar_code` across repositories before building
+  anything new for it. The full 2026-12-01 History bench run goes into RFC 0031 with its date and build.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -239,3 +273,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   48 of 48 (was 42 of 48) in 2.02 turns at $0.015 a run (was 3.27 and $0.028), 5.9 s a run. Git alone passes
   46 of 48 in 2.25 turns at $0.024, 6.3 s. Details in Study 0009. `go test -tags duckdb_arrow ./src/source/
   ./src/query/ ./src/protocol/... ./src/function/... ./src/bench/...` passes.
+- G19 to G25 and D9 read on main at 5b28328 on 2026-12-02: `explain_symbol` sections at
+  src/source/agenttools.go:308-339, the `impact` co-change SQL at :561, `co_changes` at src/source/builtins.go:170,
+  `Snapshot` at src/sandbox/sandbox.go:75, history `since` at proto/ahto/source/v1/source.proto:1005 and :1032.
+  Front page numbers read from ahto.dev on 2026-12-02.
