@@ -128,13 +128,7 @@ func TestPeerList(t *testing.T) {
 	if cut := a.SetPeers(listA); len(cut) != 1 || cut[0] != b || connected(a, b) {
 		t.Errorf("SetPeers cut %v, a still has %v", cut, a.Peers())
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for connected(nb, a.ID()) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if connected(nb, a.ID()) {
-		t.Error("b still sees a after the cut")
-	}
+	testwait.Eventually(t, "b sees the cut", func() bool { return !connected(nb, a.ID()) })
 	if err := nb.Start(t.Context()); err == nil {
 		t.Error("b got back in after it was disabled")
 	}

@@ -19,6 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // The rate limits and idempotency keys of the protocol surfaces (atlas/rfc/0032).
@@ -275,14 +277,7 @@ func TestCallLimit(t *testing.T) {
 
 	t.Run("mcp", func(t *testing.T) {
 		url := gateway(t)
-		mc := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		tr := &mcp.StreamableClientTransport{Endpoint: url + "/mcp", DisableStandaloneSSE: true,
-			HTTPClient: &http.Client{Transport: headerTransport{http.Header{proxied: {"203.0.113.7"}}}}}
-		session, err := mc.Connect(t.Context(), tr, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = session.Close() }()
+		session := testmcp.Session(t, url+"/mcp", &http.Client{Transport: headerTransport{http.Header{proxied: {"203.0.113.7"}}}})
 		call := func() (string, bool) {
 			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "x"}})
 			if err != nil {

@@ -28,7 +28,10 @@ func (f FSM) Apply(l *raft.Log) any {
 
 // Snapshot captures the log.
 func (f FSM) Snapshot() (raft.FSMSnapshot, error) {
-	b, t, cp := f.Log.EncodeAll()
+	b, t, cp, err := f.Log.EncodeAll()
+	if err != nil {
+		return nil, err
+	}
 	return fileForm{b, t, cp, f.mark}, nil
 }
 

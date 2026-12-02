@@ -38,8 +38,15 @@ Loops that stayed, and why:
   length used by the test, and the bound is part of what is checked.
 - `src/sandbox/guest/server_test.go` `waitGone`: its failure message reports the process
   state, which the helper would drop.
-- `src/p2p/p2p_test.go` (b still sees a after the cut): reports with `t.Error` and the test
-  carries on, where the helper stops the test.
+- `src/p2p/dht_test.go` (a 200 ms sleep, then a check that b did not come back): it proves
+  something stays absent, so there is nothing to wait for; Eventually cannot say it.
 - Per-round dial retries and loops that do work each round: `src/vsock/forward_test.go`
   (3), `src/source` (3), `src/protocol/protocol_test.go`. Each has its own shape, so they
   stay until one of them is touched.
+
+Update 2026-12-03 (issue 415): the two revoke waits in `src/p2p/follow_test.go` and the
+cut wait in `src/p2p/p2p_test.go` now use `testwait.Eventually` (10 s, longer than the
+old 5 s and `EnforceEvery/10` bounds, and a failure still says what was awaited). The
+`t.Error` exception above is gone: stopping the test there is fine, the redial check that
+followed needs the close first. The other p2p test waits are channel selects with their
+own timeout (`service_test.go`), not sleep loops.
