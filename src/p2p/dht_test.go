@@ -24,7 +24,7 @@ func inTable(nd *Node, id peer.ID) bool {
 // Members find each other through the network's private DHT: C knows only the bootstrap
 // node A and is never given B's address, yet finds B and connects to it directly.
 func TestDHTFindsMembers(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeClient)
 	a, b, c := keyFor(t, sa), keyFor(t, sb), keyFor(t, sc)
 	admit(t, l, key, a, "bootstrap")
@@ -132,7 +132,7 @@ func TestDHTFindsMembers(t *testing.T) {
 // A stranger never enters the routing table, a revoked member leaves it, and a node of
 // another network, though its keys are valid here, gets no DHT answer.
 func TestDHTAdmission(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sx, so := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeServer)
 	a, b, x, o := keyFor(t, sa), keyFor(t, sb), keyFor(t, sx), keyFor(t, so)
 	admit(t, l, key, a, "bootstrap")
@@ -291,7 +291,7 @@ func TestReachedMsg(t *testing.T) {
 // maxMemberDials such members is still dialed in the same run, without waiting for a
 // routing table that cannot fill.
 func TestDialBudgetSkipsUnroutable(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer)
 	b, c := keyFor(t, sb), keyFor(t, sc)
 	for i := range maxMemberDials + 4 {
