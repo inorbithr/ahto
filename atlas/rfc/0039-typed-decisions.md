@@ -147,15 +147,29 @@ happened so the calibration can be measured later.
 - The default threshold is one number for every question. A family of questions that needs a
   stricter bar sets `threshold` on the request.
 
-## Human provider (proposed)
+## Human provider (built 2026-12-02)
 
-Not built. A `human` provider would send the same typed questions to the owner through the
-approvals lane, which already reaches the phone, and return the answer through the same
-`Decide` with the same validation. The agent could ask the model first and escalate to the
-human only when the model abstains, so a person sees only the unsure questions. A human answer
-is also the true outcome for that state, so it would be recorded as an outcome and feed the
-calibration of the model's answers. Open before building: how long a call may wait for a
-person, and what a timed-out call answers (abstain is the safe default).
+Built. `decide.provider: human` (or `provider: human` on one call) sends the same typed
+questions to a person and returns their reply through the same `Settle`, so a reply that is
+not one of the options is an error like any provider's.
+
+The code has no other way to ask a person (the debug probe approval is a different thing: it
+approves a probe, it does not carry a question), so `src/decide/provider_human.go` adds a small
+`Approver` interface and one real implementation, `CommandApprover`: it runs
+`decide.human.command`, writes the request to stdin as JSON and reads
+`{"answers": {name: {"choice"|"score"|"value": ..., or "abstain": true}}}` from stdout. What a
+person answers with is whatever that command shows them. The provider is on only when a command
+is set.
+
+Decided: a call waits `decide.human.timeout` (default 10m, in place of `decide.timeout` for this
+provider) and then abstains every question; a cancelled call is an error; a declined or missing
+reply abstains. A reply has confidence 1 and `calibrated` is false, because a person's
+certainty is not a measured frequency. `Settle` now keeps an abstain a provider already made,
+so it holds under a threshold of 0. Public mode refuses the whole service, so it refuses this
+provider as it refuses the others, and the command is never run.
+
+Not built: asking the agent first and escalating to a person only when it abstains, and
+recording a person's answer as the outcome of the model's decision. Both can use this provider.
 
 ## Open questions
 
@@ -164,7 +178,7 @@ person, and what a timed-out call answers (abstain is the safe default).
 
 ## Decision
 
-Draft. One service, one validator, three providers, a hash-only log, and the rule that a
+Draft. One service, one validator, four providers, a hash-only log, and the rule that a
 decision informs and never authorizes.
 
 ## Status log
@@ -183,4 +197,10 @@ decision informs and never authorizes.
   every provider when the request sets none. Added Limits and the proposed human provider.
   Tests: an agent bool at 0.55 abstains under the 0.6 default; p 0.75 with a stated 0.65 gives
   0.75; a request threshold of 0 answers. PRD 0009, ADR 0035, study 0043.
-- Not built: a batch call, a decision cache, any caller inside ahto, the human provider.
+- 2026-12-02: built the human provider: `Approver`, `CommandApprover`, `decide.human.command`
+  and `decide.human.timeout`, abstain on timeout, `Settle` keeps a provider's abstain. Tests:
+  a fake approver answering yes and no, a timeout that abstains under threshold 0, a cancel,
+  public mode refusing human like local, jev and agent, and the command approver end to end.
+  They fail before (the types do not exist) and pass after.
+- Not built: a batch call, a decision cache, any caller inside ahto, escalation from the agent to
+  the human provider, a human answer recorded as an outcome.

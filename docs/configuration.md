@@ -164,7 +164,7 @@ below `decide.threshold` abstains instead of guessing.
 
 ```yaml
 decide:
-  provider: agent                  # agent (default), local or jev
+  provider: agent                  # agent (default), local, jev or human
   base_url: http://127.0.0.1:8786  # the local sidecar, used when provider is local; it must be on this machine
   threshold: 0.6                   # abstain under this confidence, 0 to 1, for every provider unless the request sets one
   timeout: 10s
@@ -174,11 +174,22 @@ decide:
     model: typesafe/jev-latest
   agent:
     name: default                  # asks through the agent's ask_model, see agents.md
+  human:
+    command: []                    # a program that asks a person; it turns the human provider on
+    timeout: 10m                   # a person who has not answered by then abstains
 ```
 
 `ahto decide --choice kind=bug|feature --bool urgent "the build is red"` calls it. The hosted
 provider sends the state to a third party, so it is off without a key and is never a fallback.
-The service refuses a public gateway and, on a gateway that takes remote clients, answers a
+The human provider (`--provider human`) puts the questions to a person instead of a model. It
+runs `decide.human.command`, writes the request to its stdin as JSON (`state` and `questions`,
+each with `type`, `instructions` and `options`) and reads the person's reply from its stdout:
+`{"answers": {"<question>": {"choice": "bug"} | {"score": 1} | {"value": true} | {"abstain": true}}}`.
+The command is whatever shows the question and collects the answer, for example a script that
+sends a notification and waits. The reply is checked like any provider's (an option that was
+not asked is an error) and has confidence 1; a question left out, declined or unanswered when
+`decide.human.timeout` ends abstains, even with a request threshold of 0. A cancelled call is an
+error. Its answers carry `calibrated: false`. The service refuses a public gateway and, on a gateway that takes remote clients, answers a
 signed-in admin only. Every call is a row of the `decisions` view ([querying](querying.md#agent-runs))
 holding a keyed hash (HMAC-SHA256 under a key file beside the runs database) of the state, never the state; `runs.keep` prunes them with the runs. A decision
 informs a choice. The agent's probabilities are the model's own words, so its answers carry `calibrated: false`; its confidence is derived from its probabilities (`max(p, 1-p)` for a bool), and like every provider it abstains under `decide.threshold` unless the request sets its own. `ahto decide --outcome` (or `decide_record_outcome`, `POST /v1/decide/{decision_id}/outcome`) records what happened so calibration can be measured. The jev provider is experimental: it pins the alpha shape, fails closed on a change and logs unknown field names. A decision does not replace a rule: egress, permissions and sandbox admission stay
