@@ -27,7 +27,7 @@ func QueryCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "query",
 		Usage:    "run SQL over the lake and list its tables",
-		Category: "Query",
+		Category: "Ask the lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "sql", Usage: "run SQL over a view per lake table", ArgsUsage: "<SQL>",

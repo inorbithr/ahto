@@ -26,7 +26,7 @@ func SecurityCommand() *ucli.Command {
 		Name:        "security",
 		Usage:       "check repositories against vulnerability advisories",
 		Description: "The OSV, CISA KEV and FIRST EPSS feeds are kept in the lake.",
-		Category:    "Query",
+		Category:    "Ask the lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "sync", Usage: "download the feeds and replace the advisory tables",

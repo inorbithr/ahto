@@ -23,7 +23,7 @@ func StorageCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "storage",
 		Usage:    "look after the lake on disk",
-		Category: "Lake",
+		Category: "Look after the lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "status", Usage: "the lake's manifest, tables, files and mirror sizes",

@@ -25,7 +25,7 @@ func VersionCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "version",
 		Usage:    "print the versions of ahto, Go, Git, DuckDB and the lake schema",
-		Category: "Setup",
+		Category: "Look after ahto",
 		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)

@@ -28,7 +28,7 @@ import (
 func NodeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "node",
-		Category: "Serve",
+		Category: "Gateway",
 		Usage:    "what this node reports about itself",
 		Commands: []*ucli.Command{nodeStatsCommand()},
 	}

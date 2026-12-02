@@ -20,6 +20,16 @@ func TestHelp(t *testing.T) {
 		}
 	}
 	twice := regexp.MustCompile(`\(or (AHTO_[A-Z_]+)\).*\[\$AHTO_`)
+	reads := func(p []string, out string) {
+		for _, line := range strings.Split(out, "\n") {
+			if len(line) > 100 {
+				t.Errorf("ahto %s: %d columns: %q", strings.Join(p, " "), len(line), line)
+			}
+			if strings.Contains(line, "atlas/") || twice.MatchString(line) {
+				t.Errorf("ahto %s: %q", strings.Join(p, " "), line)
+			}
+		}
+	}
 	var walk func(path []string, cmds []*ucli.Command)
 	walk = func(path []string, cmds []*ucli.Command) {
 		for _, c := range cmds {
@@ -27,25 +37,33 @@ func TestHelp(t *testing.T) {
 				continue
 			}
 			p := append(append([]string{}, path...), c.Name)
-			out := help(t, p...)
-			for _, line := range strings.Split(out, "\n") {
-				if len(line) > 100 {
-					t.Errorf("%s: %d columns: %q", strings.Join(p, " "), len(line), line)
-				}
-				if strings.Contains(line, "atlas/") || twice.MatchString(line) {
-					t.Errorf("%s: %q", strings.Join(p, " "), line)
-				}
-			}
+			reads(p, help(t, p...))
 			walk(p, c.Commands)
 		}
 	}
 	walk(nil, root.Commands)
 
 	out := help(t)
-	for _, want := range []string{"code intelligence engine", "Start here:", "Lake:", "Query:", "Serve:", "Setup:", "Tools:"} {
+	reads(nil, out)
+
+	for _, want := range []string{"code intelligence engine", "First steps:", "  ahto setup "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("root help lacks %q:\n%s", want, out)
 		}
+	}
+	// The groups print in this order, and setup is the first command a reader meets:
+	// without it no coding agent sees ahto.
+	at := 0
+	for _, group := range []string{"Start here:", "Ask the lake:", "Look after the lake:", "Gateway:",
+		"Agents and peers:", "Look after ahto:", "Tools:"} {
+		i := strings.Index(out[at:], "\n   "+group+"\n")
+		if i < 0 {
+			t.Fatalf("root help lacks group %q after offset %d:\n%s", group, at, out)
+		}
+		at += i + 1
+	}
+	if first := strings.Fields(out[strings.Index(out, "\n   Start here:\n")+len("\n   Start here:\n"):])[0]; first != "setup" {
+		t.Errorf("the first command in Start here is %q, want setup", first)
 	}
 }
 
