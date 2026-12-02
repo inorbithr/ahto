@@ -367,3 +367,42 @@ func TestMCPFunctionListFit(t *testing.T) {
 		t.Errorf("read %d functions of %d", seen, n)
 	}
 }
+
+// The columns of a rows answer are never cut, even when they alone are over half the cap:
+// rows without their columns cannot be read.
+func TestMCPFitWideColumns(t *testing.T) {
+	var cols, rows []string
+	for i := range 60 {
+		cols = append(cols, fmt.Sprintf(`"column_%02d_%s"`, i, strings.Repeat("c", 12)))
+	}
+	for i := range 50 {
+		rows = append(rows, fmt.Sprintf(`[%d,"%s"]`, i, strings.Repeat("r", 60)))
+	}
+	raw := []byte(`{"columns":[` + strings.Join(cols, ",") + `],"rows":[` + strings.Join(rows, ",") + `]}`)
+	seen := 0
+	for skip := 0; ; {
+		part := fit(raw, 2048, skip)
+		var got struct {
+			Columns []string            `json:"columns"`
+			Rows    [][]json.RawMessage `json:"rows"`
+			Cut     *Truncated          `json:"_truncated"`
+		}
+		if err := json.Unmarshal(part, &got); err != nil {
+			t.Fatalf("skip %d: %v %s", skip, err, part)
+		}
+		if len(got.Columns) != 60 || len(got.Rows) == 0 || got.Cut == nil || got.Cut.Field != "rows" {
+			t.Fatalf("skip %d: %d columns, %d rows, _truncated %+v", skip, len(got.Columns), len(got.Rows), got.Cut)
+		}
+		if len(got.Cut.Also) != 0 {
+			t.Errorf("skip %d: columns reported cut: %+v", skip, got.Cut.Also)
+		}
+		seen += len(got.Rows)
+		if got.Cut.NextSkip == 0 {
+			break
+		}
+		skip = got.Cut.NextSkip
+	}
+	if seen != 50 {
+		t.Errorf("read %d rows of 50", seen)
+	}
+}

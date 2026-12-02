@@ -305,14 +305,14 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 }
 
 // alsoHint is what _truncated says when "also" is set.
-const alsoHint = "The lists in also have no skip: they are sent with the first page only, cut from their " +
-	"ends. To read the rest, call again with narrower filters."
+const alsoHint = "The lists in also are cut and have no skip: they come with the first page only, and the rest " +
+	"of them cannot be paged. Narrower filters give a different, smaller set, not the remainder."
 
 // trimOthers cuts the lists of the answer other than target (the field fit cuts): those
 // at the top, and those in a top-level object. They are cut from their ends, the largest
 // first, until the answer with target empty is within budget or they are all empty. A
-// list that stays whole is kept on every page (the columns of a rows answer are read with
-// each). One that was cut is, with drop set (a page after the first), left out, so no
+// list that stays whole is kept on every page. The columns of a rows answer are never cut:
+// rows cannot be read without them. One that was cut is, with drop set (a page after the first), left out, so no
 // page repeats the same cut prefix. It says which it cut: the target is empty on every
 // page, so every page decides the same.
 func trimOthers(members []member, subs map[int][]member, target *member, drop bool, budget int) []Cut {
@@ -328,7 +328,7 @@ func trimOthers(members []member, subs map[int][]member, target *member, drop bo
 	var order []slot
 	for i := range members {
 		m := &members[i]
-		if m != target && m.raw[0] == '[' && len(m.raw) > 2 {
+		if m != target && m.key != "columns" && m.raw[0] == '[' && len(m.raw) > 2 {
 			order = append(order, slot{m.key, m, -1})
 		}
 		for j := range subs[i] {

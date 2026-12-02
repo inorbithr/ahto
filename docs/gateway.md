@@ -222,10 +222,13 @@ set to `next_skip`, as for every tool. One item larger than the cap is still ret
 `next_skip` always moves on; that answer is over the cap. When the other lists of an answer
 (the facets of `function_list`, or a list beside the cut one in the same object) would take more
 than half the cap, they are cut from their end too, largest first. `_truncated.also` names each
-with its total and how many came back, and `hint` says what to do. Those lists have no `skip`:
-they come with the first page only, and a page after it leaves a cut list out instead of
-repeating the same prefix. To read the rest of one, call again with narrower filters. A list
-that stays whole is kept on every page.
+with its total and how many came back, and `hint` says what that means. Those lists have no
+`skip`: they come with the first page only, and a page after it leaves a cut list out instead of
+repeating the same prefix. The rest of a cut list cannot be paged, and narrower filters show a
+different, smaller set (the facets are computed again), not the remainder. `_truncated.also` is
+the only sign that a side list was cut: a client that ignores `_truncated` sees an empty list
+(`[]`) on a later page. A list that stays whole is kept on every page, and the `columns` of a
+`rows` answer are never cut.
 
 The server's `instructions` say which tool to call when: `source_list_repositories` first, since
 the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
