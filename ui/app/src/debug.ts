@@ -1434,11 +1434,40 @@ export function agentFailure(error: string): { title: string; text: string; deta
   return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
 
-/** A Go line without its comment and with its strings and runes emptied, so their braces and names are not read. */
+/** A Go line without its comments and with its strings and runes emptied, so their braces and names are not read. */
 function goCode(line: string): string {
   return line
     .replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""')
+    .replace(/\/\*.*?\*\//g, " ")
     .replace(/\/\/.*$/, "");
+}
+
+/** goCode for each line, and a `/* ... *\/` comment over several lines is dropped too. */
+function goLines(lines: string[]): string[] {
+  let inComment = false;
+  return lines.map((raw) => {
+    let s = raw;
+    if (inComment) {
+      const end = s.indexOf("*/");
+      if (end < 0) return "";
+      s = s.slice(end + 2);
+      inComment = false;
+    }
+    s = goCode(s);
+    const open = s.indexOf("/*");
+    if (open >= 0) {
+      inComment = true;
+      s = s.slice(0, open);
+    }
+    return s;
+  });
+}
+
+/** How many more `)` than `(` a text has. */
+function parens(s: string): number {
+  let d = 0;
+  for (const ch of s) d += ch === ")" ? 1 : ch === "(" ? -1 : 0;
+  return d;
 }
 
 /** Where in `t`, which ends with the `{` that opens a block, the `func` whose body that `{` opens starts, or -1.
@@ -1480,7 +1509,8 @@ function bodyFunc(t: string): number {
  *  where the lake's symbol spans are not loaded. */
 export function funcStart(lines: string[], first: number, hit: number): { line: number; isFunc: boolean; sig: string } {
   const top = Math.max(first, hit - 200);
-  const text = (n: number) => goCode(lines[n - first] ?? "");
+  const code = goLines(lines);
+  const text = (n: number) => code[n - first] ?? "";
   let closed = 0;
   for (let n = hit; n >= top; n--) {
     const t = text(n);
@@ -1493,20 +1523,21 @@ export function funcStart(lines: string[], first: number, hit: number): { line: 
           continue;
         }
         const head = t.slice(0, c);
-        if (bodyFunc(head + "{") >= 0) return { line: n, isFunc: true, sig: head + "{" };
-        // A signature over several lines: the `)` before this `{` closes a `(` opened on a `func` line above.
-        let depth = 0;
-        for (const ch of head) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
+        // A signature over several lines: the `)` before this `{` closes a `(` opened on a `func` line above. That is
+        // tried first, so `) func(http.Handler) http.Handler {` ends a signature and is not taken for a literal.
+        let depth = parens(head);
         if (depth > 0) {
           const parts = [head];
           for (let m = n - 1; m >= Math.max(top, n - 30) && depth > 0; m--) {
             const u = text(m);
             parts.unshift(u);
-            for (const ch of u) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
+            depth += parens(u);
             const sig = parts.join(" ") + "{";
-            if (depth <= 0 && bodyFunc(sig) >= 0) return { line: m, isFunc: true, sig };
+            const at = bodyFunc(sig);
+            if (depth <= 0 && at >= 0 && at < sig.length - head.length - 1) return { line: m, isFunc: true, sig };
           }
         }
+        if (bodyFunc(head + "{") >= 0) return { line: n, isFunc: true, sig: head + "{" };
       }
     }
   }
@@ -1527,17 +1558,25 @@ export function funcParams(line: string): string[] {
   let between = "";
   let groups = 0;
   let typed = false;
+  // Type parameters (`func f[F func(a int) int](n int)`) and the brackets of a result type are not parameters.
+  let square = 0;
   for (const ch of t.slice(at, -1)) {
+    if (depth === 0 && (ch === "[" || (square > 0 && ch === "]"))) {
+      square += ch === "[" ? 1 : -1;
+      if (square === 0) between += " ";
+      continue;
+    }
+    if (square > 0) continue;
     if (ch === "(") {
       if (depth++ === 0) {
         typed = groups++ > 0 && /\bfunc\s*$/.test(between);
         group = "";
-      } else group += "_";
+      } else group += "()";
     } else if (ch === ")") {
       if (--depth === 0) {
         between = "";
         const items = group.split(",").map((x) => x.trim()).filter(Boolean);
-        if (!typed && items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
+        if (!typed && items.some((x) => /^(?!(?:chan|func|map|struct|interface)\b)[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
       }
     } else if (depth === 1) group += ch;
     else if (depth === 0) between += ch;
@@ -1581,7 +1620,8 @@ export function labelName(line: string, label: string): string {
  *  gives its label (labelName); one given as an expression stays on the hit line. `lines[0]` is line `first`. Lines
  *  are numbered from 1. */
 export function placeValues(lines: string[], first: number, hit: number, vars: [string, string][]): Map<number, [string, string][]> {
-  const text = (n: number) => goCode(lines[n - first] ?? "");
+  const code = goLines(lines);
+  const text = (n: number) => code[n - first] ?? "";
   const last = first + lines.length - 1;
   const start = funcStart(lines, first, hit);
   // Walk up from the hit: a line ran before the hit only when no block closes between it and the hit and it is not
@@ -1595,6 +1635,15 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
   // Whether the case the hit is in has been passed at this many blocks out: the lines above it, up to the switch's
   // `{`, are in other cases.
   let inCase = false;
+  // The lines whose block opened and closed above the hit, at the hit's level, and what they hold before their first
+  // `{`: that part ran (`body, err := json.Marshal(Req{` over several lines). An `if`, `for`, `switch` or `select`
+  // header is not one: what it declares lives only in its blocks.
+  const heads = new Map<number, string>();
+  const control = /^\s*(?:}\s*else\s+)?(?:if|for|switch|select)\b/;
+  const elseLine = /^\s*}\s*else\b/;
+  // While walking up an if chain whose `} else` holds the hit, the number of blocks closed just after that `}`: the
+  // `if` line that closes it ran, and what its header declares is what the hit sees.
+  let chain = -1;
   const own = text(hit);
   for (let c = own.length - 1; c >= 0; c--) {
     if (own[c] === "}") closed++;
@@ -1608,6 +1657,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     let shut = false;
     let local = 0;
     let out = false;
+    let linked = false;
     for (let c = t.length - 1; c >= 0; c--) {
       if (t[c] === "}") {
         closed++;
@@ -1618,6 +1668,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
           local--;
           closed--;
         } else if (closed > 0) {
+          if (closed === chain) linked = true;
           closed--;
           shut = true;
         } else {
@@ -1628,11 +1679,19 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
       }
     }
     // A line that opens a block holding the hit ran, even when it first closes another (`} else if y := g(); y > 0 {`).
-    if (out) {
-      inCase = false;
+    if (linked) {
       open.add(n);
+      chain = elseLine.test(t) ? closed : -1;
       continue;
     }
+    if (out) {
+      open.add(n);
+      // A case that opens its own block (`case 2: {`) is the hit's case; the ones above it did not run.
+      inCase = /^\s*(?:case\b|default\s*:)/.test(t);
+      if (elseLine.test(t)) chain = closed;
+      continue;
+    }
+    if (shut && closed === 0 && !inCase && !control.test(t)) heads.set(n, t.slice(0, t.indexOf("{")));
     if (closed > 0 || shut) continue;
     if (/^\s*(?:case\b|default\s*:)/.test(t)) {
       // The first case met is the hit's own, and its line runs (`case v := <-ch:`); the ones above did not.
@@ -1692,7 +1751,9 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     for (let n = hit - 1; n > start.line; n--) {
       const t = text(n);
       if (!sets.test(t)) continue;
+      const head = heads.get(n);
       if (open.has(n) && sets.test(flat(t))) at = n;
+      else if (head !== undefined && sets.test(head)) at = n;
       else if (declares.test(t)) continue;
       else at = hit;
       break;

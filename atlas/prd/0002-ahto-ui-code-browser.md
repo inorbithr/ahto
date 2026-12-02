@@ -4505,6 +4505,46 @@ a func type, and the else-if line with one-line blocks).
 | The new tests fail on the old code | both new tests fail on 6230116's `debug.ts`. Case by case, old then new: `interface{}` result: not a function, value on line 2, then a function, value on line 1; else-if: line 2, then 5; one-line closure: line 3, then the hit line 4; `func mk(n int) func() int {`: no names, then `n`. The file was restored and compared byte for byte |
 | A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome, no click: the snapshot at `weave.go:115` opens with the code box at 2088 px and line 115 in view, at 1440x1000 and at phone width, and after a resize to 456 px. No console errors |
 | Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+#### Chunk 93, fifth review (2026-12-02)
+
+**Found:** the fifth review of #318 held it on five points in how `placeValues` and `funcStart` read the code, plus two nits:
+- The braces of a composite literal over several lines (`body, err := json.Marshal(Req{` ... `})`) counted as a
+  closed block, so the value went to an earlier line that set the same name.
+- A `case 2: {` line that holds the hit reset the case tracking, so a setter in the case above counted as run.
+- In `} else {` after `if err := b(); err != nil {`, the header's `err` is the one the hit sees, but the walk
+  passed over it and put the value on an outer `err`.
+- `funcStart` took `) func(http.Handler) http.Handler {`, the last line of a signature over several lines, for a
+  function literal, so the function's parameters were lost.
+- `goCode` kept `/* ... */` comments, so a name or a brace inside one was read as code.
+- Nits: `funcParams` named `chan` and `error` in `(chan int, error)`, and the parameters of a func type inside
+  type parameters (`func f[F func(a int) int](n int)`).
+- Duplicates: the same test helper was written out in seven tests, and the paren count twice in `funcStart`.
+
+**Decided:**
+- A block that opened and closed above the hit, at the hit's level, ran up to its first `{`: what that part sets
+  counts. An `if`, `for`, `switch` or `select` header is not one, since what it declares lives only in its blocks.
+- A case line that opens the hit's block is the hit's case.
+- Walking up an if chain from a `} else` that holds the hit, every `if` and `} else if` line of that chain ran, and
+  what its header declares is in scope.
+- In `funcStart`, a `)` that closes a `(` from a line above is tried as a signature first.
+- Comments are dropped before any line is read, `/* ... */` too, also over several lines (`goLines`).
+- `funcParams` skips `[...]` at the top level, and an unnamed item that starts with `chan`, `func`, `map`,
+  `struct` or `interface`.
+- One test helper (`placedAt`) and one paren count (`parens`). The backward brace walks of `funcStart` and
+  `placeValues` stay apart: they count the same braces but decide different things at each one.
+
+**Built:** `ui/app/src/debug.ts` (`goCode`, `goLines`, `parens`, `funcStart`, `funcParams` and the walk and the
+per-value search in `placeValues`) and `ui/app/test/debug.test.ts` (`placedAt`, and six tests: the literal, the
+case block, the else chain, the signature with a func-typed result, block comments, and the parameter nits).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 497 tests, 496 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | all six fail on 38322f5's `debug.ts`. Old, then new: the literal put `err` on line 2 and `body` on the hit line 8, then both on 4; the case block put `x` on 5, then on the hit line 7; the else chain put `err` on 2, then 3; the signature started on line 3, then 1; the block comment put `x` on 3, then 2; `(chan int, error)` gave `n`, `chan`, `error`, then `n`. The file was restored and compared byte for byte |
+| A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome: the snapshot at `weave.go:115` opens with line 115 in view at 1440x1000 (box at 2088 px) and at 390 px, and after a resize to 456 px; the snapshot at `cart.go:43` the same. No console errors |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 

@@ -968,6 +968,10 @@ test("a snapshot hit names its callers and its goroutine; bad or missing ones re
   assert.equal(hitGoroutine(log([["ahto.probe.goroutine", "-3"]])), 0);
 });
 
+/** Where placeValues puts each value: its name and the line it sits on. */
+const placedAt = (lines: string[], hit: number, vars: [string, string][], first = 1) =>
+  Object.fromEntries([...placeValues(lines, first, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+
 test("a hit's values sit on the line that last set them in its function, or on the hit line", () => {
   // cart.go of the scratch shop service, lines 24 to 52.
   const lines = [
@@ -1002,27 +1006,24 @@ test("a hit's values sit on the line that last set them in its function, or on t
     "\treturn t",
     "}",
   ];
-  const at = (hit: number, vars: [string, string][]) => Object.fromEntries([...placeValues(lines, 24, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   // cents was last set on 42; sku is a field, never assigned, so it stays on the hit line.
-  assert.deepEqual(at(43, [["sku", "\"A-1\""], ["cents", "3240"]]), { sku: 43, cents: 42 });
+  assert.deepEqual(placedAt(lines, 43, [["sku", "\"A-1\""], ["cents", "3240"]], 24), { sku: 43, cents: 42 });
   // The loop sets i; += sets sum. The search does not go above the function's own line.
-  assert.deepEqual(at(30, [["i", "2"], ["sum", "7400"]]), { i: 27, sum: 29 });
+  assert.deepEqual(placedAt(lines, 30, [["i", "2"], ["sum", "7400"]], 24), { i: 27, sum: 29 });
   // A parameter sits on the func line. The label tax is t in the call, and t is set on 50.
-  assert.deepEqual(at(51, [["sum", "9000"], ["tax", "2250"]]), { sum: 49, tax: 50 });
+  assert.deepEqual(placedAt(lines, 51, [["sum", "9000"], ["tax", "2250"]], 24), { sum: 49, tax: 50 });
   // Values of the same line keep their order.
   assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(39), [["cents", "3600"]]);
   assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(40), [["qty", "3"]]);
 });
 
 test("a value never sits on a line that cannot have set it", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   // In a loop, a line below the hit sets sum on the pass before: the value stays on the hit line.
   const loop = ["func f(xs []int) int {", "\tsum := 0", "\tfor _, x := range xs {", '\t\there().Hit(ctx, probe.Int("sum", sum))', "\t\tsum += x", "\t}", "\treturn sum", "}"];
-  assert.deepEqual(at(loop, 4, [["sum", "7400"], ["x", "3"]]), { sum: 4, x: 3 });
+  assert.deepEqual(placedAt(loop, 4, [["sum", "7400"], ["x", "3"]]), { sum: 4, x: 3 });
   // A `:=` in a block that closed before the hit makes another variable: it is passed over.
   const shadow = ["func f() int {", "\ttotal := 1", "\tif ok {", "\t\ttotal := 5", "\t\t_ = total", "\t}", '\there().Hit(ctx, probe.Int("total", total))', "}"];
-  assert.deepEqual(at(shadow, 7, [["total", "1"]]), { total: 2 });
+  assert.deepEqual(placedAt(shadow, 7, [["total", "1"]]), { total: 2 });
   // A function literal is the function: the search does not go into the declaration before it.
   const lit = [
     "func other() {",
@@ -1034,40 +1035,38 @@ test("a value never sits on a line that cannot have set it", () => {
     '\there().Hit(r.Context(), probe.Any("err", err), probe.Any("r", r))',
     "})",
   ];
-  assert.deepEqual(at(lit, 7, [["err", "nil"], ["r", "req"]]), { err: 7, r: 6 });
+  assert.deepEqual(placedAt(lit, 7, [["err", "nil"], ["r", "req"]]), { err: 7, r: 6 });
   // A package named in a parameter's type is not a parameter.
-  assert.deepEqual(at(["func f(t time.Time) {", '\there().Hit(ctx, probe.Any("time", x), probe.Any("t", t))', "}"], 2, [["time", "x"], ["t", "now"]]), { time: 2, t: 1 });
+  assert.deepEqual(placedAt(["func f(t time.Time) {", '\there().Hit(ctx, probe.Any("time", x), probe.Any("t", t))', "}"], 2, [["time", "x"], ["t", "now"]]), { time: 2, t: 1 });
   // A `}` at column 0 ends the search; a brace in a string does not.
   const two = ["}", "", "\tx := 1", '\ts := "}{"', '\there().Hit(ctx, probe.Int("x", x))'];
   assert.deepEqual(funcStart(two, 1, 5), { line: 2, isFunc: false, sig: "" });
-  assert.deepEqual(at(two, 5, [["x", "1"]]), { x: 3 });
+  assert.deepEqual(placedAt(two, 5, [["x", "1"]]), { x: 3 });
 });
 
 test("a value stays on the hit line when the line that last set it may not have run", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   // A plain `=` in a block that closed before the hit may have run: the hit line, not the `:=`.
   const wrap = ["func f() error {", "\terr := a()", "\tif err != nil {", '\t\terr = fmt.Errorf("a: %w", err)', "\t}", '\there().Hit(ctx, probe.Any("err", err))', "\treturn err", "}"];
-  assert.deepEqual(at(wrap, 6, [["err", "a: no"]]), { err: 6 });
+  assert.deepEqual(placedAt(wrap, 6, [["err", "a: no"]]), { err: 6 });
   // `++` in a loop that ended before the hit.
   const count = ["func f(xs []int) int {", "\tcount := 0", "\tfor range xs {", "\t\tcount++", "\t}", '\there().Hit(ctx, probe.Int("count", count))', "\treturn count", "}"];
-  assert.deepEqual(at(count, 6, [["count", "3"]]), { count: 6 });
+  assert.deepEqual(placedAt(count, 6, [["count", "3"]]), { count: 6 });
   // `++`, `<<=` and `&^=` straight after the declaration set the name: the value sits on them.
   const ops = ["func f() {", "\tn := 1", "\tn++", "\tx := 1", "\tx <<= 2", "\tm := 7", "\tm &^= 2", "\tk := 9", "\tk--", '\there().Hit(ctx, probe.Int("n", n), probe.Int("x", x), probe.Int("m", m), probe.Int("k", k))', "}"];
-  assert.deepEqual(at(ops, 10, [["n", "2"], ["x", "4"], ["m", "5"], ["k", "8"]]), { n: 3, x: 5, m: 7, k: 9 });
+  assert.deepEqual(placedAt(ops, 10, [["n", "2"], ["x", "4"], ["m", "5"], ["k", "8"]]), { n: 3, x: 5, m: 7, k: 9 });
   // Another case of the switch that holds the hit did not run before it: a `=` there leaves the value on the hit
   // line, on its own line or after the label; a `:=` there is another variable and is passed over.
   const sw = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1:", "\t\tn = 5", "\tcase 2:", '\t\there().Hit(ctx, probe.Int("n", n))', "\t}", "}"];
-  assert.deepEqual(at(sw, 7, [["n", "0"]]), { n: 7 });
+  assert.deepEqual(placedAt(sw, 7, [["n", "0"]]), { n: 7 });
   const one = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1: n = 5", "\tcase 2:", '\t\there().Hit(ctx, probe.Int("n", n))', "\t}", "}"];
-  assert.deepEqual(at(one, 6, [["n", "0"]]), { n: 6 });
+  assert.deepEqual(placedAt(one, 6, [["n", "0"]]), { n: 6 });
   const fresh = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1:", "\t\tn := 5", "\t\t_ = n", "\tdefault:", "\t\tif k > 2 {", '\t\t\there().Hit(ctx, probe.Int("n", n))', "\t\t}", "\t}", "}"];
-  assert.deepEqual(at(fresh, 9, [["n", "0"]]), { n: 2 });
+  assert.deepEqual(placedAt(fresh, 9, [["n", "0"]]), { n: 2 });
   // A type switch and a select: the hit's own case line runs, the ones above it did not.
   const ts = ["func f(x any) {", "\tn := 0", "\tswitch v := x.(type) {", "\tcase int:", "\t\tn = v", "\tcase string:", '\t\there().Hit(ctx, probe.Int("n", n), probe.Any("v", v))', "\t}", "}"];
-  assert.deepEqual(at(ts, 7, [["n", "0"], ["v", "\"a\""]]), { n: 7, v: 3 });
+  assert.deepEqual(placedAt(ts, 7, [["n", "0"], ["v", "\"a\""]]), { n: 7, v: 3 });
   const sel = ["func f(a, b chan int) {", "\tselect {", "\tcase v := <-a:", "\t\t_ = v", "\tcase v := <-b:", '\t\there().Hit(ctx, probe.Int("v", v))', "\t}", "}"];
-  assert.deepEqual(at(sel, 6, [["v", "2"]]), { v: 5 });
+  assert.deepEqual(placedAt(sel, 6, [["v", "2"]]), { v: 5 });
 });
 
 test("a value is looked for under the name its probe call gives the label", () => {
@@ -1076,14 +1075,12 @@ test("a value is looked for under the name its probe call gives the label", () =
   assert.equal(labelName('\there().Hit(ctx, probe.Int("size", len(xs)))', "size"), "");
   assert.equal(labelName('\there().Hit(ctx, probe.Int("k", f(a, b)), probe.Int("m", m))', "k"), "");
   assert.equal(labelName("\there().Hit(ctx,", "sum"), "sum");
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   // Another variable is named like the label: the value goes beside `total`, not beside `sum`.
   const sum = ["func f(xs []int) int {", "\tsum := len(xs)", "\ttotal := 0", "\ttotal += 3", '\there().Hit(ctx, probe.Int("sum", total), probe.Int("size", len(xs)))', "\treturn sum + total", "}"];
-  assert.deepEqual(at(sum, 5, [["sum", "3"], ["size", "2"]]), { sum: 4, size: 5 });
+  assert.deepEqual(placedAt(sum, 5, [["sum", "3"], ["size", "2"]]), { sum: 4, size: 5 });
   // A call over two lines: the label is taken for the name.
   const two = ["func f() {", "\tn := 2", "\there().Hit(ctx,", '\t\tprobe.Int("n", n))', "}"];
-  assert.deepEqual(at(two, 3, [["n", "2"]]), { n: 2 });
+  assert.deepEqual(placedAt(two, 3, [["n", "2"]]), { n: 2 });
 });
 
 test("funcStart finds a function's body, not a func type in the code before it", () => {
@@ -1096,12 +1093,10 @@ test("funcStart finds a function's body, not a func type in the code before it",
   assert.equal(funcStart(run, 1, 3).line, 1);
   assert.deepEqual(funcParams(funcStart(run, 1, 3).sig), ["a", "b"]);
   assert.deepEqual(funcParams("for _, g := range []func() error{a, b} {"), []);
-  assert.deepEqual(Object.fromEntries([...placeValues(run, 1, 3, [["g", "f"], ["a", "f1"]])].flatMap(([n, kv]) => kv.map(([k]) => [k, n]))), { g: 2, a: 1 });
+  assert.deepEqual(placedAt(run, 3, [["g", "f"], ["a", "f1"]]), { g: 2, a: 1 });
 });
 
 test("a function literal that closed above the hit is not the hit's function", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   const handler = [
     "func h(w http.ResponseWriter, r *http.Request) {",
     '\tid := r.URL.Query().Get("id")',
@@ -1110,7 +1105,7 @@ test("a function literal that closed above the hit is not the hit's function", (
     "}",
   ];
   assert.equal(funcStart(handler, 1, 4).line, 1);
-  assert.deepEqual(at(handler, 4, [["id", "7"], ["r", "req"]]), { id: 2, r: 1 });
+  assert.deepEqual(placedAt(handler, 4, [["id", "7"], ["r", "req"]]), { id: 2, r: 1 });
   // A loop's `i` is set by the loop, not by the closure's parameter of the same name.
   const sorted = [
     "func f(xs []int) {",
@@ -1121,22 +1116,20 @@ test("a function literal that closed above the hit is not the hit's function", (
     "}",
   ];
   assert.equal(funcStart(sorted, 1, 4).line, 1);
-  assert.deepEqual(at(sorted, 4, [["i", "2"]]), { i: 2 });
+  assert.deepEqual(placedAt(sorted, 4, [["i", "2"]]), { i: 2 });
   // A line that sets a name and closes its own literal still sets it.
   const set = ["func f() {", "\tn := count(func() { _ = 1 })", '\there().Hit(ctx, probe.Int("n", n))', "}"];
-  assert.deepEqual(at(set, 3, [["n", "4"]]), { n: 2 });
+  assert.deepEqual(placedAt(set, 3, [["n", "4"]]), { n: 2 });
 });
 
 test("a hit line that opens a block is still in the loop that holds it", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   const loop = ["func f(xs []int) int {", "\ttotal := 0", "\tfor _, x := range xs {", "\t\tif x > 10 {", "\t\t\tx = 10", "\t\t}", "\t\ttotal += x", "\t}", "\treturn total", "}"];
-  assert.deepEqual(at(loop, 4, [["total", "42"]]), { total: 4 });
+  assert.deepEqual(placedAt(loop, 4, [["total", "42"]]), { total: 4 });
   // `} else {` closes the block above it: what that block set is out of reach, the loop still holds the hit.
   const branch = ["func f(xs []int) int {", "\tn := 0", "\tfor _, x := range xs {", "\t\tif x > 0 {", "\t\t\tn := 1", "\t\t\t_ = n", "\t\t} else {", "\t\t\tx = -x", "\t\t}", "\t\tn += x", "\t}", "\treturn n", "}"];
-  assert.deepEqual(at(branch, 7, [["n", "3"]]), { n: 7 });
+  assert.deepEqual(placedAt(branch, 7, [["n", "3"]]), { n: 7 });
   const after = ["func f(xs []int) int {", "\tn := 0", "\tfor _, x := range xs {", "\t\tif x > 0 {", "\t\t\tn := 1", "\t\t\t_ = n", "\t\t} else {", "\t\t\tx = -x", "\t\t}", "\t}", "\treturn n", "}"];
-  assert.deepEqual(at(after, 7, [["n", "3"]]), { n: 2 });
+  assert.deepEqual(placedAt(after, 7, [["n", "3"]]), { n: 2 });
 });
 
 test("the parameters of a signature over several lines sit on its func line", () => {
@@ -1144,7 +1137,7 @@ test("the parameters of a signature over several lines sit on its func line", ()
   assert.equal(funcStart(sig, 1, 5).line, 1);
   assert.equal(funcStart(sig, 1, 5).isFunc, true);
   assert.deepEqual(funcParams(funcStart(sig, 1, 5).sig), ["ctx", "req"]);
-  const where = Object.fromEntries([...placeValues(sig, 1, 5, [["ctx", "c"], ["req", "r"]])].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+  const where = placedAt(sig, 5, [["ctx", "c"], ["req", "r"]]);
   assert.deepEqual(where, { ctx: 1, req: 1 });
 });
 
@@ -1156,12 +1149,10 @@ test("funcParams names the receiver, the parameters and named results, not their
 });
 
 test("a result type with braces or a func type does not hide the function's parameters", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   const load = ["func load(path string) map[string]interface{} {", '\there().Hit(ctx, probe.Str("path", path))', "\treturn nil", "}"];
   assert.equal(funcStart(load, 1, 2).isFunc, true);
   assert.deepEqual(funcParams(funcStart(load, 1, 2).sig), ["path"]);
-  assert.deepEqual(at(load, 2, [["path", "/tmp"]]), { path: 1 });
+  assert.deepEqual(placedAt(load, 2, [["path", "/tmp"]]), { path: 1 });
   assert.deepEqual(funcParams("func pair(a int) struct{ x, y int } {"), ["a"]);
   assert.deepEqual(funcParams("func mk(n int) func() int {"), ["n"]);
   assert.deepEqual(funcParams("func mk(n int) func(a int) int {"), ["n"]);
@@ -1169,17 +1160,62 @@ test("a result type with braces or a func type does not hide the function's para
 });
 
 test("an else-if line that opens the hit's block ran, and a one-line closure may not have", () => {
-  const at = (lines: string[], hit: number, vars: [string, string][]) =>
-    Object.fromEntries([...placeValues(lines, 1, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
   const elseIf = ["func f(a bool) {", "\ty := 1", "\tif a {", "\t\treturn", "\t} else if y := g(); y > 0 {", '\t\there().Hit(ctx, probe.Int("y", y))', "\t}", "}"];
-  assert.deepEqual(at(elseIf, 6, [["y", "5"]]), { y: 5 });
+  assert.deepEqual(placedAt(elseIf, 6, [["y", "5"]]), { y: 5 });
   const closure = ["func f() {", "\tx := 0", "\tdefer func() { x = 2 }()", '\there().Hit(ctx, probe.Int("x", x))', "}"];
-  assert.deepEqual(at(closure, 4, [["x", "0"]]), { x: 4 });
+  assert.deepEqual(placedAt(closure, 4, [["x", "0"]]), { x: 4 });
   const oneLineIf = ["func f(ok bool) {", "\tx := 0", "\tif ok { x = 2 }", '\there().Hit(ctx, probe.Int("x", x))', "}"];
-  assert.deepEqual(at(oneLineIf, 4, [["x", "2"]]), { x: 4 });
+  assert.deepEqual(placedAt(oneLineIf, 4, [["x", "2"]]), { x: 4 });
   // A new variable inside a one-line closure is passed over; a literal on the setting line still counts.
   const inner = ["func f() {", "\tx := T{a: 1}", "\tgo func() { x := 2; _ = x }()", '\there().Hit(ctx, probe.Any("x", x))', "}"];
-  assert.deepEqual(at(inner, 4, [["x", "{1}"]]), { x: 2 });
+  assert.deepEqual(placedAt(inner, 4, [["x", "{1}"]]), { x: 2 });
+});
+
+test("a block that opened and closed above the hit at its level ran up to its first brace", () => {
+  // The literal's braces close on line 6; the call on line 4 ran and set err.
+  const lit = ["func f(u string) error {", "\tresp, err := http.Get(u)", "\t_ = resp", "\tbody, err := json.Marshal(Req{", "\t\tURL: u,", "\t})", "\t_ = body", '\there().Hit(ctx, probe.Err("err", err))', "}"];
+  assert.deepEqual(placedAt(lit, 8, [["err", "nil"], ["body", "[]"]]), { err: 4, body: 4 });
+  const cfg = ["func f() {", "\tcfg := Config{", "\t\tN: 1,", "\t}", '\there().Hit(ctx, probe.Any("cfg", cfg))', "}"];
+  assert.deepEqual(placedAt(cfg, 5, [["cfg", "{1}"]]), { cfg: 2 });
+  // What an if header declares lives only in its blocks: err here is the one from line 2.
+  const header = ["func f() {", "\terr := a()", "\tif err := b(); err != nil {", "\t\treturn", "\t}", '\there().Hit(ctx, probe.Err("err", err))', "}"];
+  assert.deepEqual(placedAt(header, 6, [["err", "nil"]]), { err: 2 });
+});
+
+test("a case that opens its own block is the hit's case; the cases above it did not run", () => {
+  const sw = ["func f(n int) {", "\tx := 0", "\tswitch n {", "\tcase 1:", "\t\tx = 1", "\tcase 2: {", '\t\there().Hit(ctx, probe.Int("x", x))', "\t}", "\t}", "}"];
+  assert.deepEqual(placedAt(sw, 7, [["x", "0"]]), { x: 7 });
+});
+
+test("a hit in an else block sees what the if headers of its chain declared", () => {
+  const chain = ["func f() {", "\terr := a()", "\tif err := b(); err != nil {", "\t\treturn", "\t} else {", '\t\there().Hit(ctx, probe.Err("err", err))', "\t}", "}"];
+  assert.deepEqual(placedAt(chain, 6, [["err", "nil"]]), { err: 3 });
+  const long = ["func f() {", "\tif x := a(); x > 0 {", "\t\tfor {", "\t\t\tbreak", "\t\t}", "\t} else if y := b(); y > 0 {", "\t\treturn", "\t} else {", '\t\there().Hit(ctx, probe.Int("x", x), probe.Int("y", y))', "\t}", "}"];
+  assert.deepEqual(placedAt(long, 9, [["x", "0"], ["y", "0"]]), { x: 2, y: 6 });
+});
+
+test("a signature over several lines with a func-typed result is the function, not a literal", () => {
+  const mw = ["func New(", "\tlog *Logger,", ") func(http.Handler) http.Handler {", "\tn := 0", '\there().Hit(ctx, probe.Int("n", n))', "}"];
+  const start = funcStart(mw, 1, 5);
+  assert.equal(start.line, 1);
+  assert.equal(start.isFunc, true);
+  assert.deepEqual(funcParams(start.sig), ["log"]);
+  assert.deepEqual(placedAt(mw, 5, [["log", "{}"], ["n", "0"]]), { log: 1, n: 4 });
+});
+
+test("a block comment is not code, on one line or over several", () => {
+  const one = ["func f() {", "\tx := 1", "\t/* x = 9 */", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(one, 4, [["x", "1"]]), { x: 2 });
+  const many = ["func f() {", "\tx := 1", "\t/*", "\tx = 9", "\t}", "\t*/", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(many, 7, [["x", "1"]]), { x: 2 });
+  assert.deepEqual(funcParams("func f(a int /* , b int */) {"), ["a"]);
+});
+
+test("funcParams passes over unnamed results with a chan or func type, and type parameters", () => {
+  assert.deepEqual(funcParams("func f(n int) (chan int, error) {"), ["n"]);
+  assert.deepEqual(funcParams("func f(n int) (func() int, error) {"), ["n"]);
+  assert.deepEqual(funcParams("func f[F func(a int) int](n int) {"), ["n"]);
+  assert.deepEqual(funcParams("func Map[K comparable, V any](m map[K]V) []K {"), ["m"]);
 });
 
 test("the stepping controls move over, into and out of calls in a recording", () => {
