@@ -1,0 +1,54 @@
+# Model-checks the TLA+ specs in atlas/specs with TLC (RFC 0036, chunk 6) through
+# scripts/spec-check.sh: every cfg must pass, and a cfg that states a known window
+# (`\* expect: violated <Name>`) must break exactly that invariant. A workflow of its own,
+# apart from ci.yml, because ci.yml runs in a container with no Java and this check is not
+# part of `mise run ci`. It runs only when a spec, src/p2p or the check itself changes, and
+# it is not a required check, so a skipped run never blocks a merge. The runner's JDK runs
+# TLC; the script fetches one pinned tla2tools.jar and checks its SHA-256 on every run, so
+# a restored cache entry cannot change what runs. Actions are pinned to commits (tags read
+# 2026-12-02).
+name: tla
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "atlas/specs/**"
+      - "src/p2p/**"
+      - "scripts/spec-check.sh"
+      - ".github/workflows/tla.yml"
+  pull_request:
+    paths:
+      - "atlas/specs/**"
+      - "src/p2p/**"
+      - "scripts/spec-check.sh"
+      - ".github/workflows/tla.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tla-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  spec-check:
+    name: spec check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The jar the script downloads (XDG_CACHE_HOME is unset on the runner, so it lands in
+      # ~/.cache/ahto/tla). The key holds the script's hash, which holds the jar's version
+      # and SHA-256; the script checks the restored file again before it runs it.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ahto/tla
+          key: tla2tools-${{ hashFiles('scripts/spec-check.sh') }}
+      - run: java -version
+      # Each cfg gets 120 s; one that runs longer fails the job.
+      - run: scripts/spec-check.sh
+        env:
+          SPEC_CHECK_TIMEOUT: "120"

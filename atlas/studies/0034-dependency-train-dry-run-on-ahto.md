@@ -129,6 +129,8 @@ The same clone and lake, rebuilt, recrawled and run again without `--each`:
   - The pnpm direct-version bug (fixed here).
   - `go-libp2p` is planned as a major to `v6.0.23+incompatible`. That tag is an old
     pre-modules release, not a successor of the module ahto uses. The Go reader should skip
-    `+incompatible` versions when the module in use has a `go.mod`. Open.
+    `+incompatible` versions when the module in use has a `go.mod`. Fixed on 2026-12-02 in
+    `planWant` (src/depwatch/plan.go): a Go dependency not already on a `+incompatible`
+    version never plans one. `TestPlanIncompatible` covers it (issue 290).
 - Chunk 3 (the GitHub App writer and the rolling pull request) can take the train as it is.
   The dry run already gives it the commits, the breakers and the held majors.

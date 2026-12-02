@@ -68,6 +68,14 @@ output.
 `repo_summary` (one row per listed repository: commits, authors, first and last time,
 head and its subject) and `security_fix_commits`, and the WebAssembly functions in the
 lake's `functions` folder.
+The agent built-ins answer one question in one call: `explain_symbol` gives a symbol's
+definition and doc, callers, callees, references, tests, history, owners, the files that
+change with its file (`co_change`) and the CVE or GHSA fix commits among the commits that
+changed its file (`security`); `impact` gives what a commit's change reaches. Both are
+cached per full commit id, so a second call for the same commit is answered from memory;
+`explain_symbol` is also cached per advisory sync, so a sync never leaves its `security`
+section stale. A call's run record is written behind the
+answer, at most 100 ms later, and `ahto serve` writes what is left when it stops.
 `ahto function call <name> [key=value...]` runs one and prints its rows:
 
 ```sh

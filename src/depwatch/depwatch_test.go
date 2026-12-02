@@ -168,6 +168,35 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+// TestPlanIncompatible: a module whose current version is not +incompatible never moves to a
+// +incompatible one, which Go refuses for a module with a go.mod; a normal newer version
+// (same major or a /vN path) is still planned. A v1 module (which may have no go.mod) is not
+// moved to v2.0.0+incompatible either. A module already on +incompatible keeps moving.
+func TestPlanIncompatible(t *testing.T) {
+	ix := NewIndex([]lake.PackageVersionRow{
+		row(deps.Go, "example.com/m", "v0.30.0", days(100)),
+		row(deps.Go, "example.com/m", "v0.31.0", days(40)),
+		row(deps.Go, "example.com/m", "v6.0.23+incompatible", days(60)),
+		row(deps.Go, "example.com/old", "v2.0.0+incompatible", days(100)),
+		row(deps.Go, "example.com/old", "v3.0.0+incompatible", days(60)),
+		row(deps.Go, "example.com/v1", "v1.4.0", days(100)),
+		row(deps.Go, "example.com/v1", "v2.0.0+incompatible", days(60)),
+	})
+	tg := Target{Repo: "o/r", Wants: []Want{
+		{Ecosystem: deps.Go, Name: "example.com/m", Current: "v0.30.0"},
+		{Ecosystem: deps.Go, Name: "example.com/old", Current: "v2.0.0+incompatible"},
+		{Ecosystem: deps.Go, Name: "example.com/v1", Current: "v1.4.0"},
+	}}
+	var got []string
+	for _, u := range Plan(tg, ix, now).Updates {
+		got = append(got, fmt.Sprintf("%s %s->%s", u.Name, u.From, u.To))
+	}
+	want := []string{"example.com/m v0.30.0->v0.31.0", "example.com/old v2.0.0+incompatible->v3.0.0+incompatible"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("updates\n got %q\nwant %q", got, want)
+	}
+}
+
 // fakeGo serves a module proxy and its index.
 func fakeGo(t *testing.T, infos *atomic.Int32) *httptest.Server {
 	mux := http.NewServeMux()
