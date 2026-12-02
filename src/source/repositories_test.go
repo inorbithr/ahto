@@ -6,11 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -175,6 +178,35 @@ func TestRepoSummary(t *testing.T) {
 	}
 	if rows, err := callBuiltin(t, f.srv.Builtins(), "", "repo_summary", map[string]string{"limit": "1"}); err != nil || len(rows) != 1 {
 		t.Fatalf("repo_summary limit 1: %v %v", rows, err)
+	}
+
+	// Through the function service, as function_call reaches it: the service resolves the
+	// named repository to its head, which must not read as a commit the caller sent
+	// (issue 341). A commit the caller does send is still refused.
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(ctx) })
+	one, err := fns.Call(ctx, &functionv1.CallRequest{Name: "repo_summary", Repository: alphaRow.GetId()})
+	if err != nil || one.GetRows().GetRows() != 1 || one.GetRows().GetColumns()[0].GetStrings()[0] != alphaRow.GetName() {
+		t.Fatalf("Call repo_summary with repository: %v %v", one, err)
+	}
+	both, err := fns.Call(ctx, &functionv1.CallRequest{Name: "repo_summary", Repositories: []string{alphaRow.GetId(), betaRow.GetId()}})
+	if err != nil || both.GetRows().GetRows() != 2 || both.GetRows().GetColumns()[0].GetName() != "repository" {
+		t.Fatalf("Call repo_summary with repositories: %v %v", both, err)
+	}
+	all, err := fns.Call(ctx, &functionv1.CallRequest{Name: "repo_summary"})
+	if err != nil || all.GetRows().GetRows() != 2 {
+		t.Fatalf("Call repo_summary with neither: %v %v", all, err)
+	}
+	for _, name := range []string{"repo_summary", "shared_authors"} {
+		if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: name, Repository: alphaRow.GetId(), CommitOid: head}); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "takes no commit") {
+			t.Errorf("Call %s with a commit: %v, want InvalidArgument takes no commit", name, err)
+		}
+		if _, err := fns.Call(ctx, &functionv1.CallRequest{Name: name, Repository: alphaRow.GetId()}); err != nil {
+			t.Errorf("Call %s with repository: %v", name, err)
+		}
 	}
 
 	if _, err := f.srv.RemoveRepository(ctx, &sourcev1.RemoveRepositoryRequest{Repo: betaRow.GetId()}); err != nil {
