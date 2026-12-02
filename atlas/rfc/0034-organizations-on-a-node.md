@@ -279,3 +279,23 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
 - Links between organizations (RFC 0008 chunk 6).
 - Organization-wide policy that narrows what members accept.
 - Recalling shared copies.
+
+## Update 2026-12-02: dispatch asks the share list
+
+Found 2026-12-02: `Shares.Allows` had no production caller. A run dispatched here by a peer
+was gated only by `agents.dispatch.repos`, so a `share` list that was shown in the API and
+the UI was not enforced. The "no such path exists yet" note in `src/p2p/shares.go` was wrong
+once dispatch existed (RFC 0030).
+
+Decided: the accepting side enforces it. `agent.Server.Dispatch` refuses with
+`PERMISSION_DENIED` unless `Shares.Allows(network, repo, AccessRun)`, after the
+`agents.dispatch.repos` check and before any row, sandbox or fetch. The network is the one
+whose membership log signs callers in, the network with `authority.member` (at most one per
+node), so `DispatchOptions` carries that id and the one `Shares` instance that the P2PService
+reports and SIGHUP swaps. A nil `Shares` shares nothing. The sending side is not changed: a
+dispatch peer in `agents.dispatch.peers` is not tied to a network, so it cannot pick peers by
+share, and the peer's refusal is the check.
+
+Built: the check in `src/agent/dispatch.go`, `Server.Shares()` on the P2PService, the network id
+on the CLI's member, and tests in `src/agent/dispatch_test.go` (`TestDispatchNeedsShare`) and
+`src/p2p/shares_test.go`. Not proven live: no two-node run with real share lists.

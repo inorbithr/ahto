@@ -142,6 +142,9 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
 - `<repo>` is a folder or a repository URL. For a folder, ahto sends its `origin` URL and its
   `HEAD` commit, never its path or its files: push the commit first. Uncommitted changes stay on
   the laptop, and the command says so. For a URL, give `--commit` with the full hash.
+- The peer takes the run only when the repository is in its `agents.dispatch.repos` and shared
+  with the caller's network at `run` access in `p2p.networks[].share` ([p2p](p2p.md)). Otherwise
+  it answers `PERMISSION_DENIED` naming the repository and the network.
 - The peer fetches that commit by URL, unpacks it at `/work` in a fresh microVM and runs the
   agent there. The microVM reaches the model API (`api.anthropic.com`) and nothing else; each
   `--egress-host` adds one more host by name, and only a host the peer lists in its
