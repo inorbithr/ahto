@@ -171,6 +171,47 @@ func TestP2PJoinFinishesAHalfJoin(t *testing.T) {
 	}
 }
 
+// A half join from before the pin has no fingerprint saved: finishing it saves the invite's
+// (issue #383), after the CA check, and the node then checks its log against it.
+func TestP2PJoinHalfJoinSavesTheFingerprint(t *testing.T) {
+	f := newInviteFixture(t)
+	keys := filepath.Join(f.dir, "laptop")
+	cfgPath := filepath.Join(f.dir, "laptop.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
+	saved := filepath.Join(f.dir, "saved.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	if _, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	// The old half join: no fingerprint in the settings, no log, no key.
+	b, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`(?m)^\s*fingerprint: \S+\n`).ReplaceAll(b, nil)
+	if bytes.Equal(old, b) {
+		t.Fatalf("no fingerprint line to remove:\n%s", b)
+	}
+	if err := os.WriteFile(saved, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"acme.members", "acme.key"} {
+		if err := os.Remove(filepath.Join(keys, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := ahtoAt(t, cfgPath, "join", f.invite, "--fingerprint", f.fingerprint); err != nil || !strings.Contains(out, "peer id: ") {
+		t.Fatalf("finishing the old half join: %q %v", out, err)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil || strings.Count(string(got), "id: acme") != 1 || !strings.Contains(string(got), "fingerprint: "+f.fingerprint) {
+		t.Errorf("the finished join did not save the fingerprint once: %v\n%s", err, got)
+	}
+	if _, err := ahtoAt(t, cfgPath, "network", "--network", "acme"); err != nil {
+		t.Errorf("network after the pinned finish: %v", err)
+	}
+}
+
 // A half join is finished only under the CA and fingerprint the settings hold.
 func TestP2PJoinHalfJoinRefusesAnotherNetworkCA(t *testing.T) {
 	f := newInviteFixture(t)

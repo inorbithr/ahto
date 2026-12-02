@@ -215,6 +215,7 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	s.Networks = slices.Clone(s.Networks)
 	have := slices.IndexFunc(s.Networks, func(n p2p.Network) bool { return n.ID == inv.Network })
 	resume := have >= 0
+	saved := "unchanged (the network was in it already; this finished the join)"
 	if !resume {
 		pn := p2p.Network{ID: inv.Network, CA: inv.Genesis.Key, Fingerprint: l.Fingerprint()}
 		if len(inv.PSK) > 0 {
@@ -234,6 +235,14 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 		if err := checkHalfJoin(s, n, inv, l); err != nil {
 			return err
 		}
+		// A half join from before the pin has no fingerprint saved: the invite's was just
+		// checked, so save it (issue #383).
+		if n.Fingerprint == "" {
+			if saved, err = pinNetworkFingerprint(ctx, inv.Network, n.CA, l.Fingerprint()); err != nil {
+				return err
+			}
+			n.Fingerprint = l.Fingerprint()
+		}
 	}
 	var psk []byte
 	if len(inv.PSK) > 0 && (!resume || !pskPresent(s, n)) {
@@ -245,7 +254,6 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 			return err
 		}
 	}
-	saved := "unchanged (the network was in it already; this finished the join)"
 	if !resume {
 		entry := map[string]any{"id": inv.Network, "ca": inv.Genesis.Key, "fingerprint": l.Fingerprint(), "bootstrap": inv.Bootstrap}
 		if psk != nil {
@@ -450,6 +458,28 @@ func openInvite(text, fingerprint string, now time.Time) (nodeInvite, *p2p.Log, 
 // p2p.networks, since the saved file would then hide those networks. It returns the
 // file's path.
 func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string, error) {
+	return editNetworks(ctx, entry, enable, func(list []any) ([]any, error) { return append(list, entry), nil })
+}
+
+// pinNetworkFingerprint sets the fingerprint of network id, which the saved settings file
+// already holds, so a half join that predates the pin gets one (issue #383).
+func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (string, error) {
+	entry := map[string]any{"id": id, "ca": ca, "fingerprint": fingerprint}
+	return editNetworks(ctx, entry, false, func(list []any) ([]any, error) {
+		for _, it := range list {
+			if m, ok := it.(map[string]any); ok && m["id"] == id {
+				m["fingerprint"] = fingerprint
+				return list, nil
+			}
+		}
+		return nil, fmt.Errorf("p2p: network %s is not in the saved settings file; add fingerprint: %s to it by hand", id, fingerprint)
+	})
+}
+
+// editNetworks is the shared edit of the saved settings file: apply changes the saved
+// p2p.networks list, and entry is what the by-hand hint shows when a config file sets
+// p2p.networks.
+func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply func([]any) ([]any, error)) (string, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok || tracer.SavedFile == "" {
 		return "", errors.New("p2p: no saved settings file; set " + EnvPrefix + "SETTINGS_FILE, or add the network to your config by hand")
@@ -479,7 +509,11 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 	if p, ok := tree["p2p"].(map[string]any); ok {
 		list, _ = p["networks"].([]any)
 	}
-	values := map[string]any{"p2p.networks": append(list, entry)}
+	list, err = apply(list)
+	if err != nil {
+		return "", err
+	}
+	values := map[string]any{"p2p.networks": list}
 	if enable {
 		values["p2p.enabled"] = true
 	}
