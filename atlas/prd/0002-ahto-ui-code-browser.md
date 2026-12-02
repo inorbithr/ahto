@@ -4258,6 +4258,327 @@ the missing redaction test on steps; all three are fixed above and the tests wer
 
 With this chunk, the four canvas parts that were missing on 2026-12-01 are built.
 
+### Chunk 92: callers on every hit, and the recording laid out like the canvas (2026-12-02)
+
+**Asked:** the Debugger's recording page should match the debugger canvas: the steps as a strip above
+the code, the code with each value beside the line that set it, a side card with the calls and the frames,
+and the probe's own page should open its line at the default branch and ask for a record probe on it.
+Snapshot and logpoint hits should name their callers like the first step of a recording does.
+
+**Found:**
+- Snapshot and logpoint hits sent no `ahto.probe.frames`, no goroutine and no function name; only the
+  first step of a recording did (Chunk 91 left this as the next step).
+- A recording made before the attribute's rename carries `ahto.record.frames`; its page now reads "The
+  agent sent no callers for this call." That name was never released, so it is not read.
+- The Debugger links a repository by its id; when the lake knows it by another name, the Code page showed
+  nothing. `functions.tsx` loaded the repository list on its own with `listRepositories`, a second copy of
+  `useRepos` in `lake.tsx`.
+- The Steps toolbar read "Stepover" on narrow widths: the flex gap swallowed the space between the words.
+- The Excerpt box looked as if it stayed at line 1 on a phone. Measured again in a fresh headless Chrome
+  (nothing left on the debug port), the old fit already scrolled the hit line into view (`scrollTop` 570,
+  570, 570 and 476 on four loads). The earlier reading came from a Chrome left running on the debug port:
+  a hash-only navigate does not reload the page, so it measured the old bundle.
+
+**Decided:**
+- Every hit says where it ran with one helper, `at()`: `code.function.name`, `ahto.probe.goroutine`, and
+  `ahto.probe.frames` (at most 16, file base names only) on snapshots, logpoints and a recording's first step.
+- Values sit beside the line that last set them in the hit's function, or on the `func` line for parameters
+  (`placeValues`); a value set nowhere in the excerpt is written on the hit line. (This line said "stays in the
+  table only" until the third review of #318 found it untrue.)
+- The Excerpt box scrolls only when the hit line is out of view, to a third of the box's height, and fits
+  again when its size settles (a `ResizeObserver`, the same as the step strip). Kept as a guard and to match
+  the step strip, not as a fix: the bug did not reproduce on a fresh load.
+- A route that names a repository by id is replaced by its name (`location.replace`), so links keep working.
+- `functions.tsx` uses `useRepos` from `lake.tsx`; the duplicate list call is gone.
+
+**Built:**
+- `sdk/go/probe/record.go`: `at()`; `step` uses it. `probe.go`: snapshot and logpoint hits append it with
+  the frames. `record_test.go`: `TestSnapshotNamesWhereItRan` (goroutine, frames in order, no build path,
+  no `ahto.record.id` on a hit).
+- `ui/app/src/debug.ts`: `hitFrames`, `hitGoroutine`, `placeValues`; `recordings` reads the frames with
+  `hitFrames`.
+- `ui/app/src/views/debugger.tsx`: `StepStrip` (replaces the recordings list), `RecordSide` (the calls,
+  call 1 the oldest, and the frames at step 1), `CallStack` links frames in the probe's own file, the
+  "Open at the default branch" tip, `RecordButton` (asks for a record probe on the line; it still needs
+  approval), "same values" on repeated snapshots, the Excerpt fit, short toolbar labels on a phone, the
+  side card after the step on a phone, the Steps section sticky only on wide screens.
+- `code.tsx` (id to name), `code-file.tsx` (`blameOn`, used by the Debugger's Blame), `functions.tsx`
+  (`useRepos`). `ui/app/test/debug.test.ts`: two tests (frames and goroutine read from a hit; where values sit).
+
+**Proven** (2026-12-02). The scratch gateway on 8295 with OTLP on 8296 and the `shopsvc` service from
+Chunk 91, rebuilt with this SDK; a production build served by `vite preview` on 8298; headless Chrome with
+nothing else on its debug port. Record probe `01M8VH23HRS4YEXP5B7VJR57PN`, recording `84ea98fce99057e7`.
+
+| Check | Result |
+|---|---|
+| `go test ./sdk/go/probe/... ./src/debug/...`, `-race` on the SDK, `golangci-lint run ./sdk/go/probe/...` | pass; 0 issues (on `origin/main` 7567d73 plus these files) |
+| `tsc --noEmit`, `npm test` | clean; 476 pass, 0 fail, 1 skipped |
+| Step 9 of the recording (light, dark, phone) | `main.tax` at `cart.go:51`, line 51 in view, values beside their lines, the calls and frames in the side card; no local paths, no sideways scroll, no console errors |
+| Excerpt fit on a fresh load, old and new code | the hit line in view on all loads (`scrollTop` 570, 570, 570, 476 with the old fit) |
+| Build output | no repository name, `pages.dev` host or email in `dist` |
+
+### Chunk 93: the crash page on the canvas, and the review fixes for Chunk 92 (2026-12-02)
+
+**Asked:** the Crash page should match the debugger canvas like the recording page does: the panic beside
+the line that panicked, and the lines that are new since the last good build marked in the code. The review
+of Chunk 92 (#318) held it on six points, all fixed here.
+
+**Found:**
+- The Crash page showed the panicking line with no words beside it, and "Changed since" only in its own card.
+  It read the diff a second time for the narrow layout.
+- The review of #318:
+  - The Excerpt box and the step strip scrolled back to the hit whenever their size changed, even after the
+    person had scrolled away.
+  - `placeValues` could put a value on a line in the function before the hit's, or on a line in a loop body
+    that runs after the hit.
+  - A link that names a repository by its id lost its query (a lens's tab, filters, the open record) when it
+    was sent on to the name.
+  - `useRepos` lived in `lake.tsx`, and pages that did not need the lake view imported it from there.
+  - The claim "file base names only" for `ahto.probe.frames` had no test that would fail on a full path.
+  - The recording comment in `debug.ts` did not say that every step names its goroutine.
+
+**Decided:**
+- On the Crash page, the panic's first line (without Go's "panic:" and "runtime error:") sits beside the line
+  that panicked (`panicNote`). Lines added since the last good build read "new in <commit>" when one commit
+  added them, else "new since <build>" (`useNewLines`). One read per repository, builds and file is shared by
+  every card that asks (`loadSince`, at most 32 kept; a failed read is dropped so the next one asks again).
+- One hook, `useKeepInView` in `parts.tsx`, keeps the hit line or the open step in view. Once the person
+  scrolls the box (wheel, touch, a press or a key in it), it stays where they put it until the step or the
+  line changes.
+- `placeValues` looks only inside the hit's function (`funcStart`: the nearest `func` above the hit, or the
+  first line after a `}` at column 0) and only in blocks still open at the hit. A parameter, receiver or named
+  result (`funcParams`) sits on the `func` line. A value set later in a loop that holds the hit stays on the
+  hit line, because it may come from the pass before.
+- `renamedHref` in `code-route.ts` builds the renamed link and keeps the query and the line range.
+- `useRepos` lives in `code.tsx`, beside the code routes, and search, workbench, lake, app, functions and the
+  Debugger import it from there.
+
+**Built:**
+- `ui/app/src/debug.ts`: `funcStart`, `funcParams`, `panicNote`, and the new `placeValues` rule.
+- `ui/app/src/parts.tsx`: `useKeepInView`. `ui/app/src/code-route.ts`: `renamedHref`.
+- `ui/app/src/views/debugger.tsx`: the Crash page's Excerpt with `notes` and the panic beside its line;
+  `useSince`, `useNewLines` and the shared `loadSince`; the step strip and the Excerpt use `useKeepInView`.
+- `code.tsx` (`useRepos`, and the id-to-name redirect through `renamedHref`); `app.tsx`, `functions.tsx`,
+  `lake.tsx`, `search.tsx` and `workbench.tsx` import `useRepos` from `code.tsx`.
+- Tests: `ui/app/test/debug.test.ts` (`funcStart`, `funcParams`, `panicNote`, values kept inside the function
+  and out of a loop's later lines); `ui/app/test/code-route.test.ts` (`renamedHref` keeps the query and the
+  lines). `sdk/go/probe/record_test.go`: every step of a recording names the same goroutine, and no frame's
+  place holds a `/` or `\`.
+
+**Proven** (2026-12-02). Same setup as Chunk 92: the scratch gateway on 8295 with OTLP on 8296, a production
+build in `vite preview` on 8298, headless Chrome with nothing else on its debug port.
+
+| Check | Result |
+|---|---|
+| `go test ./sdk/go/probe/...`, `-race`, `golangci-lint run ./sdk/go/probe/...` | pass; 0 issues |
+| The two new Go checks fail when they should | full paths in `frameList`: the directory check fails; the goroutine sent on the first step only: "step 2 goroutine "" want "20"". `record.go` restored and compared byte for byte after each |
+| `tsc --noEmit`, `npm test` | clean; 481 tests, 480 pass, 0 fail, 1 skipped |
+| Crash `#/debugger/crash/8bdc506f18fff760`, recording step 9, snapshot probe (light, dark, phone) | nine shots: the panic beside its line, values beside their lines; no local paths, no sideways scroll, no console errors |
+| Scroll hold on the recording | after Step over the box sat at 388; a wheel moved it to 88; a resize (600 to 456 px high) kept it at 88 with the hit out of view. Without the wheel it stayed at 388 with the hit in view. Step over after a wheel brought the hit back (424) |
+| Build output | no repository name, `0x19`, `pages.dev` host or token in `dist`; the only email is the docs' `git@github.com` example |
+
+#### Chunk 93, second review (2026-12-02)
+
+**Found:** the second review of #318 held it again, on these points:
+- `funcStart` took the nearest line with `func` in it. A function literal that had already closed above the hit
+  (a `sort.Slice` callback) was taken as the hit's function, and a signature over several lines lost its
+  parameters, so they were not placed on the `func` line.
+- `placeValues` did not count the `{` and `}` on the hit line itself, nor a block that opens and closes on one
+  line, so a value could still land in a closed block or miss the loop that holds the hit.
+- The step strip was keyed on the number of steps and the code box on the file and line only, so a new step on
+  the same line did not bring the box back to the hit.
+- `loadSince` deleted its entry when a read failed even if a newer read had replaced it, and kept a read whose
+  file history had failed, so "Changed since" stayed empty until the page was reloaded. `once` in `source.ts`
+  had the same delete.
+- The Crash page called `useSince` once per card, so it read `/v1/debug/targets` and the build range twice.
+
+**Decided:**
+- `funcStart` follows braces: the hit's function is the nearest `{` still open at the hit with `func` before it,
+  and a signature that runs over several lines is joined (`sig`) and handed to `funcParams`.
+- `placeValues` counts the hit line's own braces and nets out a block that opens and closes on the same line.
+- The step strip is keyed on the recording and the open step; the code box on the file, the line and the step
+  (`focus`).
+- One helper, `sharedRead` in `source.ts`, shares a read by key and drops it once it fails or once `keep`
+  refuses its answer, and only when the cache still holds that same read. `once` and `loadSince` both use it;
+  `loadSince` refuses an answer whose builds or file history failed (`sidesError`, `fileError`).
+- The Crash page calls `useSince` once and hands the result to both cards (`ChangedSinceCard`).
+
+**Built:** `ui/app/src/debug.ts` (`funcStart` with `sig`, `placeValues`), `ui/app/src/source.ts` (`sharedRead`),
+`ui/app/src/views/debugger.tsx` (`focus`, the step key, `useSince` once, `ChangedSinceCard`, `loadSince` on
+`sharedRead`), `ui/app/test/debug.test.ts` and `ui/app/test/source.test.ts`.
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 485 tests, 484 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | three of the new `debug.test.ts` cases fail on the `funcStart` and `placeValues` of fcb49a9; the `sharedRead` test fails with an unconditional delete and with eviction on failure only. `source.ts` restored and compared byte for byte |
+| Crash `#/debugger/crash/8bdc506f18fff760` (light, dark, 390 px) | one `/v1/debug/targets` request, five history reads, eight "new in/since" notes, two "Changed since" cards; no sideways scroll, no local paths or emails, no console errors |
+| Recording `01M8VH23HRS4YEXP5B7VJR57PN` | after a wheel moved the box away, Step over brought the hit line (30) back into view and the open step into the strip; no console errors |
+
+#### Chunk 93, third review (2026-12-02)
+
+**Found:** the third review of #318 held it on six points:
+- `useKeepInView` took a ref object, whose identity never changes. The box is drawn only once the code arrives,
+  so the hook could run before the box existed and not run again, and nothing kept the hit in view.
+- `placeValues` could still put a value on a line that may not have run before the hit: an `=` in a block that
+  closed above the hit (an `if` that may not have been taken), or a setter in another `case` of the `switch` or
+  `select` that holds the hit. A `:=` there makes a new variable but was still taken for the hit's.
+- `funcStart` took a `func` type in the code above a function (`for _, f := range []func() error{a, b}`) for a
+  function, and a receiver written over several lines lost its parameters.
+- Five more caches deleted their entry on failure without checking that it was still theirs: `refs` and
+  `walks` in `source.ts`, the targets, modules and cards in `name-card.ts`, and the spans in
+  `selection-bar.ts`. After `forgetRefs`, a late failure of the older read dropped the newer one.
+- A value was looked for under its label only, while the probe call can give the label another variable
+  (`probe.Snapshot("tax", t)`).
+- The PR said `useRepos` had one home while `functions.tsx` kept a wrapper with the same name, and Chunk 92's
+  "Decided" said a value set nowhere stays in the table only, while it is written on the hit line.
+
+**Decided:**
+- `useKeepInView` returns a callback ref, so the box's arrival runs it again.
+- A line ran before the hit when no block closed between them and it is not in another case. A value goes on
+  the last such line that sets it. A `:=` or `var` in a closed block or another case makes a new variable and
+  is passed over. Any other setter there, a setter on the hit line, or one after it in a loop that holds the
+  hit keeps the value on the hit line. Parameters still go on the `func` line.
+- `funcStart` takes a `{` as the function's body only when the text up to it, joined over several lines when
+  the signature runs over them, is a function's (`bodyFunc`): a declaration or a function literal, not a `func`
+  type in front of a composite literal.
+- Every promise cache in the UI uses `sharedRead`: `once`, `refs`, `walks`, `loadSince`, the name card's
+  targets, modules and cards, and the selection bar's spans. A card read aborted by its page is dropped only
+  while it is still the cached one.
+- `labelName` reads the name the hit line's probe call gives a label. A label given as an expression stays
+  on the hit line.
+- `useRepos` has one home, `code.tsx`. The functions page keeps a small view of it for its picker, renamed
+  `useRepoNames`, so no two hooks share a name.
+
+**Built:** `ui/app/src/parts.tsx` (`useKeepInView` returns the ref), `ui/app/src/views/debugger.tsx` (the step
+strip and the code box use it), `ui/app/src/debug.ts` (`labelName`, the open-lines rule in `placeValues`,
+`funcStart`), `ui/app/src/source.ts` (`resolve` and `walkCommits` on `sharedRead`), `ui/app/src/name-card.ts`,
+`ui/app/src/selection-bar.ts`, `ui/app/src/views/functions.tsx` (`useRepoNames`), `ui/app/test/debug.test.ts`
+(three tests: values that stay on the hit line, the label's name, `funcStart` past a `func` type) and
+`ui/app/test/source.test.ts` (a ref read that fails after `forgetRefs` leaves the newer read kept).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 489 tests, 488 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | on d56169b's `debug.ts` (with a `labelName` that returns the label, so the file loads) four of the new and changed cases fail; on its `source.ts` the `forgetRefs` test fails with 3 reads against 2. Both files restored and compared byte for byte |
+| A fresh load shows a hit far down | production build in `vite preview`, headless Chrome, no click: the snapshot at `weave.go:115` opens with the code box at 2088 px and line 115 in view at 1440x1000 and at 390 px; the record and snapshot probes at `cart.go:43` the same. No console errors |
+| The box still holds still after the person scrolls | same page: a wheel moved the box from 2088 to 1788, and a resize from 600 to 456 px kept it at 1788 |
+| The pages render as the canvas | nine shots again (crash, recording, snapshot; light, dark, 390 px): no console errors, no local paths, no sideways scroll; values beside their lines, a parameter on the `func` line |
+| Nothing private in the build | the built `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example; the only `/Users/` strings are the docs' `/Users/you` example and the code that hides local paths |
+
+#### Chunk 93, fourth review (2026-12-02)
+
+**Found:** the fourth review of #318 held it on four points in how `placeValues` reads the code:
+- A regression from the third review: `bodyFunc` stopped at any brace before the body's `{`, so a function whose
+  result type holds braces (`func load(path string) map[string]interface{} {`) was not found. Its parameters
+  stayed on the hit line, and the excerpt lost its function bounds.
+- A `} else if y := g(); y > 0 {` line opens the block that holds the hit, but its `}` made it count as closed.
+  Its `:=` was passed over, and the value went beside an outer `y := 1` that the branch shadows.
+- A setter inside a block that opens and closes on one line (`defer func() { x = 2 }()`, `if ok { x = 2 }`)
+  counted as having run before the hit.
+- `funcParams` took a func-typed result for the function: `func mk(n int) func() int {` gave no names. This
+  was older than the PR.
+- A nit: `name-card.ts` checks its cache before `sharedRead`, which looked redundant.
+
+**Decided:**
+- `bodyFunc` passes over the braces of an `interface{...}` or `struct{...}` type, and takes the first `func`
+  that reaches the `{`, not the last, so a func-typed result is never the function.
+- `funcParams` skips the parameter list of a func type after the function's own lists.
+- A line whose `{` opens a block that holds the hit ran, even when it first closes another block.
+- A setter only inside a block that opens and closes on its line may not have run: the value stays on the hit
+  line, and a `:=` there is a new variable and is passed over.
+- The name card's early return stays: it keeps a second hover's abort from dropping the read the first hover
+  started. A comment now says so.
+
+**Built:** `ui/app/src/debug.ts` (`bodyFunc`, `funcParams`, the walk and the setter test in `placeValues`),
+`ui/app/src/name-card.ts` (the comment) and `ui/app/test/debug.test.ts` (two tests: a result type with braces or
+a func type, and the else-if line with one-line blocks).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 491 tests, 490 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | both new tests fail on 6230116's `debug.ts`. Case by case, old then new: `interface{}` result: not a function, value on line 2, then a function, value on line 1; else-if: line 2, then 5; one-line closure: line 3, then the hit line 4; `func mk(n int) func() int {`: no names, then `n`. The file was restored and compared byte for byte |
+| A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome, no click: the snapshot at `weave.go:115` opens with the code box at 2088 px and line 115 in view, at 1440x1000 and at phone width, and after a resize to 456 px. No console errors |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+#### Chunk 93, fifth review (2026-12-02)
+
+**Found:** the fifth review of #318 held it on five points in how `placeValues` and `funcStart` read the code, plus two nits:
+- The braces of a composite literal over several lines (`body, err := json.Marshal(Req{` ... `})`) counted as a
+  closed block, so the value went to an earlier line that set the same name.
+- A `case 2: {` line that holds the hit reset the case tracking, so a setter in the case above counted as run.
+- In `} else {` after `if err := b(); err != nil {`, the header's `err` is the one the hit sees, but the walk
+  passed over it and put the value on an outer `err`.
+- `funcStart` took `) func(http.Handler) http.Handler {`, the last line of a signature over several lines, for a
+  function literal, so the function's parameters were lost.
+- `goCode` kept `/* ... */` comments, so a name or a brace inside one was read as code.
+- Nits: `funcParams` named `chan` and `error` in `(chan int, error)`, and the parameters of a func type inside
+  type parameters (`func f[F func(a int) int](n int)`).
+- Duplicates: the same test helper was written out in seven tests, and the paren count twice in `funcStart`.
+
+**Decided:**
+- A block that opened and closed above the hit, at the hit's level, ran up to its first `{`: what that part sets
+  counts. An `if`, `for`, `switch` or `select` header is not one, since what it declares lives only in its blocks.
+- A case line that opens the hit's block is the hit's case.
+- Walking up an if chain from a `} else` that holds the hit, every `if` and `} else if` line of that chain ran, and
+  what its header declares is in scope.
+- In `funcStart`, a `)` that closes a `(` from a line above is tried as a signature first.
+- Comments are dropped before any line is read, `/* ... */` too, also over several lines (`goLines`).
+- `funcParams` skips `[...]` at the top level, and an unnamed item that starts with `chan`, `func`, `map`,
+  `struct` or `interface`.
+- One test helper (`placedAt`) and one paren count (`parens`). The backward brace walks of `funcStart` and
+  `placeValues` stay apart: they count the same braces but decide different things at each one.
+
+**Built:** `ui/app/src/debug.ts` (`goCode`, `goLines`, `parens`, `funcStart`, `funcParams` and the walk and the
+per-value search in `placeValues`) and `ui/app/test/debug.test.ts` (`placedAt`, and six tests: the literal, the
+case block, the else chain, the signature with a func-typed result, block comments, and the parameter nits).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 497 tests, 496 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | all six fail on 38322f5's `debug.ts`. Old, then new: the literal put `err` on line 2 and `body` on the hit line 8, then both on 4; the case block put `x` on 5, then on the hit line 7; the else chain put `err` on 2, then 3; the signature started on line 3, then 1; the block comment put `x` on 3, then 2; `(chan int, error)` gave `n`, `chan`, `error`, then `n`. The file was restored and compared byte for byte |
+| A fresh load still shows the hit | rebuilt production build in `vite preview`, headless Chrome: the snapshot at `weave.go:115` opens with line 115 in view at 1440x1000 (box at 2088 px) and at 390 px, and after a resize to 456 px; the snapshot at `cart.go:43` the same. No console errors |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+
+#### Chunk 93, sixth review (2026-12-02)
+
+**Found:** the sixth review of #318 passed it, with nits:
+- `funcParams` still named the type arguments of a parameter's type (`x Pair[int, string]` gave `x`, `string`,
+  `n`) and the parameters of an interface's methods in a result (`interface{ M(z int) }`).
+- Two cases where no value is placed, which fails safe (the panel lists the value, the canvas shows no badge):
+  a composite literal inside an `if` header (`if v := (T{` ... `}); ok {`), also in an else chain, and a raw
+  string over several lines that holds `/*` or `{`.
+- Duplicates: `debug.ts` had its own regexp escape (`esc`) beside `escapeRe` in `functions.ts`, and the case
+  pattern was written out twice in `placeValues`.
+- The PR said main had changed no file under `ui/`; it was checked only up to 97b0b5e.
+
+**Decided:**
+- What is inside `[...]` or `{...}` in a parameter list is never a parameter and holds no list of them: type
+  parameters, type arguments and an interface's methods. In a group it stays as an empty pair, so `n []int`
+  keeps its type.
+- The two fail-safe misses stay, listed as not proven live in the PR; reading them right needs a Go parser, not
+  a line walk.
+- One `escapeRe` in `format.ts`, used by `debug.ts` and `functions.ts`; one `caseLine` in `placeValues`.
+- Main checked again through 66af442 (#320): nothing under `ui/`, `sdk/` or this PRD changed since 97b0b5e.
+
+**Built:** `ui/app/src/debug.ts` (`funcParams`, `caseLine`), `ui/app/src/format.ts` (`escapeRe`),
+`ui/app/src/functions.ts` (uses it), and tests in `ui/app/test/debug.test.ts` (type arguments, an interface in a
+result, a struct-typed parameter) and `ui/app/test/format.test.ts` (`escapeRe`).
+
+**Proven** (2026-12-02, same setup as above):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 498 tests, 497 pass, 0 fail, 1 skipped |
+| The new tests fail on the old code | on the fifth commit's `debug.ts`, `funcParams("func f(x Pair[int, string], n int) {")` gave `x`, `string`, `n`; on its `format.ts` the `escapeRe` test fails, since there is no such export. Each file was restored and compared byte for byte |
+| Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4916,3 +5237,6 @@ move into Settings.
 - 2026-12-01: chunk 86 proven end to end against the real write gate (main 3c9741e): the dev server's own page writes, another origin and a direct call without the token get 403.
 - 2026-12-01: chunk 87: a run's model, tokens, turns and cost on the Debugger's run page and runs table, from #236's run fields; the agents pane's Test no longer joins token counts as text (see chunk 87).
 - 2026-12-01: chunk 87 shipped: #244 merged as 94412fe; the demo runs main e61ca57 since 15:10:54 UTC; the live bundle is clean and the public Debugger page renders without errors. Chunks 86 and 87 were renumbered from 82 and 83, which the status log had already used.
+- 2026-12-02: chunk 93: the Crash page marks the panic and the new lines in the code, and the six review points on #318 are fixed (see chunk 93).
+- 2026-12-02: chunk 93, second review: `funcStart` by braces, the step key, `sharedRead` and one `useSince` on the Crash page (see chunk 93).
+- 2026-12-02: chunk 93, third review: the scroll hook takes a callback ref, values go only on lines that ran before the hit, every promise cache uses `sharedRead`, labels are read under their probe call's name (see chunk 93).

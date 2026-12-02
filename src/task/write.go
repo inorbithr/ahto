@@ -27,10 +27,10 @@ func (st *Store) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*task
 		return nil, err
 	}
 	state := stateName(req.GetState())
-	switch state {
-	case "":
+	if state == "" {
 		state = "backlog"
-	case "done", "dropped":
+	}
+	if isClosed(state) {
 		return nil, refusal(ruleState, "a task is added open; add it, then set it "+state+" with SetState")
 	}
 	var out *row
@@ -211,7 +211,7 @@ func (st *Store) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*ta
 	out, err := st.change(ctx, req.GetId(), req.GetExpectedVersion(), func(w *writer, r *row) error {
 		if next == "doing" {
 			deps, err := w.ids(`SELECT l.to_id FROM task_links l JOIN tasks d ON d.id = l.to_id
-				WHERE l.from_id = ? AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN ('done', 'dropped')
+				WHERE l.from_id = ? AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN `+closed+`
 				ORDER BY l.to_id`, r.ID)
 			if err != nil {
 				return err
@@ -221,7 +221,7 @@ func (st *Store) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*ta
 			}
 		}
 		if next == "done" {
-			kids, err := w.ids(`SELECT id FROM tasks WHERE parent_id = ? AND NOT deleted AND state NOT IN ('done', 'dropped') ORDER BY rank, id`, r.ID)
+			kids, err := w.ids(`SELECT id FROM tasks WHERE parent_id = ? AND NOT deleted AND state NOT IN `+closed+` ORDER BY rank, id`, r.ID)
 			if err != nil {
 				return err
 			}

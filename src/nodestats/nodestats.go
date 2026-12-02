@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -214,7 +215,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 func memory() Memory {
 	total, heap := perf.GoMemory()
 	m := Memory{GoBytes: total, HeapLiveBytes: heap, PeakRSSBytes: peakRSS()}
-	m.MachineBytes, m.MachineAvailableBytes = machineMemory()
+	m.MachineBytes, m.MachineAvailableBytes = sysmem.Machine()
 	return m
 }
 

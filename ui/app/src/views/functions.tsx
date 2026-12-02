@@ -47,11 +47,12 @@ import {
 import { useNow } from "../pages.tsx";
 import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
-import { commitOf, listRepositories, walkFiles } from "../source.ts";
+import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { RequestCode } from "./docs-api.tsx";
 import { DESIGN_NAME, FunctionDesigner } from "./function-designer.tsx";
 import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural } from "./lake.tsx";
+import { useRepos } from "./code.tsx";
 import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The address of the list, or of one function. */
@@ -716,14 +717,14 @@ function valueFor(column: string, c: { path: string; oid: string; size: number; 
   }
 }
 
-/** The lake's repositories by name, for the repository picker. */
-function useRepos() {
-  const repos = useLoad(() => listRepositories(), "repositories");
+/** The lake's repositories (the shared useRepos) by name, for the repository picker. */
+function useRepoNames() {
+  const repos = useRepos();
   const names = useMemo(() => (repos.data ?? []).map((r) => r.name).sort(), [repos.data]);
   const empty = repos.error ? "The lake did not answer" : repos.data ? "The lake holds no repository" : "Reading…";
   return { names, empty, loaded: !!repos.data };
 }
-type Repos = ReturnType<typeof useRepos>;
+type Repos = ReturnType<typeof useRepoNames>;
 
 /** Which repository a call reads, and optionally at which branch, tag or commit. */
 function RepoAt({ repos, at, rev, onRepo, onRev }: { repos: Repos; at: string; rev: string; onRepo: (n: string) => void; onRev: (v: string) => void }) {
@@ -767,7 +768,7 @@ function RepoAt({ repos, at, rev, onRepo, onRev }: { repos: Repos; at: string; r
 
 /** A built-in called from its page: a repository, a commit and its parameters, never rows. */
 function BuiltinTry({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefined) => void }) {
-  const repos = useRepos();
+  const repos = useRepoNames();
   const [repo, setRepo] = useState("");
   const [rev, setRev] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
@@ -886,7 +887,7 @@ function ParamField({ p, value, onChange }: { p: FnParam; value: string; onChang
 }
 
 function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefined) => void }) {
-  const repos = useRepos();
+  const repos = useRepoNames();
   const names = repos.names;
   const [repo, setRepo] = useState("");
   const [rev, setRev] = useState("");

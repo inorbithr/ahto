@@ -587,10 +587,16 @@ func (r *countingReader) Release() {
 }
 
 // batchCache keeps the answers of pure built-ins, the oldest out first: it reads with
-// Peek and adds with AddIfAbsent, so the order is the order of insertion.
+// Peek and adds with AddIfAbsent, so the order is the order of insertion. It is bound by
+// entries and by the bytes of the batches (proto.Size).
 type batchCache struct{ c *lru.Cache[*functionv1.Batch] }
 
-func newBatchCache(max int) *batchCache { return &batchCache{c: lru.New[*functionv1.Batch](max)} }
+func newBatchCache(entries int, bytes int64) *batchCache {
+	return &batchCache{c: lru.NewWith(lru.Options[*functionv1.Batch]{
+		Entries: entries, Bytes: bytes,
+		Size: func(b *functionv1.Batch) int64 { return int64(proto.Size(b)) },
+	})}
+}
 
 func (c *batchCache) get(key string) (*functionv1.Batch, bool) {
 	if key == "" {

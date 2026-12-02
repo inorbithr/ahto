@@ -22,7 +22,7 @@ var (
 // mcpJSON is an answer as an MCP tool gives it. An answer with rows in a Batch (the
 // answer of function_call and function_test) gives them as source_run_query does: the
 // column names in "columns" and each row as a list in "rows", with the values of
-// jsonval and a null as null. Its run keeps the id, and the status only when it is not
+// jsonval and a null as null. Its run keeps the id and duration_ms, and the status only when it is not
 // "ok"; the whole run is on function_get_run. A model reads every byte of an MCP answer:
 // in columns, with int64 values as strings and the whole run, a short answer was two to
 // four times the size of the same rows from source_run_query. Any other answer, and every
@@ -156,16 +156,23 @@ func cell(c *functionv1.Column, r int) *structpb.Value {
 	return structpb.NewNullValue()
 }
 
-// shortRun is what an agent needs of a run to follow it up: its id, and its status
-// when it is not "ok" (the answer's error says why). Nil when that is nothing.
+// shortRun is what an agent needs of a run to follow it up: its id, how long the call
+// took in milliseconds (0 for a cached answer; function_get_run keeps the same number),
+// and its status when it is not "ok" (the answer's error says why). Nil when that is
+// nothing.
 func shortRun(run *functionv1.FunctionRun) []byte {
 	if run == nil {
 		return nil
 	}
 	short := struct {
-		ID     string `json:"id,omitempty"`
-		Status string `json:"status,omitempty"`
+		ID         string `json:"id,omitempty"`
+		DurationMs *int64 `json:"duration_ms,omitempty"`
+		Status     string `json:"status,omitempty"`
 	}{ID: run.GetId()}
+	if run.GetId() != "" {
+		ms := run.GetDurationMs()
+		short.DurationMs = &ms
+	}
 	if run.GetStatus() != "ok" {
 		short.Status = run.GetStatus()
 	}

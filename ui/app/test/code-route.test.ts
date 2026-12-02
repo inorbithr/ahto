@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, isCommitId, monthHref,
-  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, repoPathOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
+  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, renamedHref, repoLinkOf, repoPathOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -141,6 +141,19 @@ test("withQuery and queryOf: a lens's tab and open record travel in its address,
   assert.equal(withQuery(withQuery(h, { month: "2024-03" }), { tab: "overview" }), "#/code/r/security/HEAD?month=2024-03&tab=overview");
   assert.equal(withQuery(tab, { tab: null }), h);
   assert.equal(queryOf(h, "tab"), null);
+});
+
+test("renamedHref: a repository named by its id goes to its name with the tab, filters, vs and lines kept", () => {
+  const id = "0123456789abcdef";
+  const at = (hash: string) => {
+    const [rest, query = ""] = hash.replace(/^#\/code\//, "").split("?");
+    const [q, lines = ""] = query.split("#");
+    return renamedHref(parseCode(lines ? `${rest}#${lines}` : rest, q)!, "shop", q);
+  };
+  assert.equal(at(`#/code/${id}/security/HEAD?tab=findings&fq=pion`), "#/code/shop/security/HEAD?tab=findings&fq=pion");
+  assert.equal(at(`#/code/${id}/blob/abc/cart.go#L51`), "#/code/shop/blob/abc/cart.go#L51");
+  assert.equal(at(`#/code/${id}/blob/abc/cart.go?vs=main#L5-L9`), "#/code/shop/blob/abc/cart.go?vs=main#L5-L9");
+  assert.equal(at(`#/code/${id}`), "#/code/shop");
 });
 
 test("switchRepoHref: picking another repository keeps the lens and its tab, drops what belongs to the old one", () => {

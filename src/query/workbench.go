@@ -50,13 +50,13 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	// h counts the changes of each path once per first-parent position: a commit the lake
 	// holds twice counts once.
 	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT ` + authorKey("c") + `) AS authors,
+  count(DISTINCT ` + AuthorKeySQL("c") + `) AS authors,
   arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	if r.e.derived {
 		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT ` + authorKey("x") + `) AS authors,
+  count(DISTINCT ` + AuthorKeySQL("x") + `) AS authors,
   arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
 FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
@@ -661,11 +661,11 @@ func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, 
 	return res, truncated, nil
 }
 
-// SelectEach runs sql as Select checks it and hands head the column names, then fn each of
+// SelectEach runs sql as Select checks it and hands head the column names and types, then fn each of
 // its first rows rows in order, keeping none, so a stream sends the first rows before
 // DuckDB has read the last; truncated is whether sql has more. An error from head or fn
 // stops the query and is returned as it is; a failure of sql itself is a *QueryError.
-func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func(cols []string) error, fn func(row []any) error) (truncated bool, err error) {
+func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func(cols, types []string) error, fn func(row []any) error) (truncated bool, err error) {
 	q, c, at, err := e.limited(ctx, sql, rows+1)
 	if err != nil {
 		return false, err
@@ -680,7 +680,7 @@ func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func
 	defer func() { _ = res.Close() }()
 	var n int
 	var ours error
-	_, err = scan(res, func(cols []string) error { ours = head(cols); return ours }, func(row []any) error {
+	_, _, err = scan(res, func(cols, types []string) error { ours = head(cols, types); return ours }, func(row []any) error {
 		if n++; n > rows {
 			truncated = true
 			return errEnough

@@ -642,6 +642,9 @@ message ListNextResponse {
   repeated Task tasks = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;
+  // Set when no task is ready but open tasks are in backlog: it says how many and how
+  // to make one ready.
+  string hint = 3;
 }
 
 // PlanTasksRequest is the input of PlanTasks.
@@ -701,7 +704,8 @@ message PlanItem {
 
 // Miss is a task that is late or cannot fit.
 message Miss {
-  // The task that cannot be planned in time.
+  // The task that cannot be planned in time: only its id and title, read the rest
+  // with GetTask.
   Task task = 1;
   // overdue (its due day is before the plan starts), after_due (the plan ends it after
   // its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
@@ -711,6 +715,8 @@ message Miss {
   string ends_on = 3;
   // For dependency_cycle: the tasks it waits on that cannot be ordered either.
   repeated string task_ids = 4;
+  // The due day of the task. Empty when it has none.
+  string due_on = 5;
 }
 
 // GetChainRequest is the input of GetChain.

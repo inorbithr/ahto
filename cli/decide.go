@@ -35,7 +35,7 @@ func DecideCommand() *ucli.Command {
 			"position, true or false) instead of a state.",
 		Category: "Tools",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of the gateway to call instead of the one at protocol.listen"},
+			gatewayFlag(""),
 			&ucli.StringSliceFlag{Name: "choice", Usage: "a question to pick one option, name=a|b|c; repeat for more"},
 			&ucli.StringSliceFlag{Name: "score", Usage: "a question to rate on levels, name=low|mid|high; repeat for more"},
 			&ucli.StringSliceFlag{Name: "bool", Usage: "a yes or no question by name; repeat for more"},

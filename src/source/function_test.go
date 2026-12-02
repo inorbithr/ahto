@@ -536,12 +536,12 @@ func TestBuiltinArgTypes(t *testing.T) {
 			}
 		} else {
 			var got struct {
-				Columns []string          `json:"columns"`
-				Rows    [][]any           `json:"rows"`
-				Run     map[string]string `json:"run"`
+				Columns []string       `json:"columns"`
+				Rows    [][]any        `json:"rows"`
+				Run     map[string]any `json:"run"`
 			}
 			if code != http.StatusOK || json.Unmarshal([]byte(text), &got) != nil || len(got.Rows) != 1 ||
-				len(got.Rows[0]) != len(got.Columns) || len(got.Run) != 1 || got.Run["id"] == "" {
+				len(got.Rows[0]) != len(got.Columns) || got.Run["id"] == nil || got.Run["duration_ms"] == nil {
 				t.Errorf("%s limit 1: %d %s", name, code, text)
 			}
 		}

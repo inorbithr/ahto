@@ -169,7 +169,7 @@ surface can be reached around it:
 - `callerOf` reads the header into `Caller.WriteToken`; the gateway never forwards it to a
   backend. `Settings.WriteToken` carries it; the CLI mints one for a loopback gateway without
   identity (config, else `$AHTO_WRITE_TOKEN`, else persisted `0600` under the data dir) and
-  logs it once.
+  says once that it made one (never the value; see the 2026-12-02 section).
 - Clients send it: `.mcp.json` sets the header from `$AHTO_WRITE_TOKEN`, `scripts/dev-all.sh`
   pins and exports one for the dev session. The UI's own `api.ts` header wiring is handed to
   the UI session (it owns `ui/app`).
@@ -382,3 +382,35 @@ path). The gateway's untrusted-input surfaces are, on this evidence, well-harden
 already threat-modeled by their authors. No further golden fix is warranted from this review;
 a later pass could examine idempotency/replay of writes and the identity/p2p multi-party
 admission path, which this review did not reach.
+
+## Follow-up (2026-12-02): the write token was logged, and the registration hint failed
+
+Found:
+
+- The first mint of the write token logged its value at info level to stderr
+  (`AHTO_WRITE_TOKEN=<token>`, cli/settings.go). It fired on `ahto serve` and on any command
+  that builds a gateway. With no data dir a fresh token was minted and logged on every run.
+- The refusal text for a write without the token (src/protocol/invoke.go) and the argv that
+  `ahto setup` runs for Claude Code and Gemini CLI put `--header` before the server name.
+  `--header` takes several values, so it swallowed the name and URL and the command failed.
+
+Why it matters: the token is the write gate (ADR 0027, RFC 0035) and MCP headers are secrets
+(ADR 0022). Anyone who could read the logs, such as a terminal, journald or a log file, could
+write to the gateway.
+
+Changed:
+
+- The log line now says a write token was created, where it is kept (the file beside the
+  lake, or that it lasts this run when there is no data dir) and that `ahto write-token`
+  prints it. The value is never logged. `ahto write-token` still prints it on stdout, on
+  purpose. A test mints a token with the logger writing to a buffer and asserts the value is
+  absent and the message present.
+- `--header` now goes last in the refusal text and in the `claude` and `gemini` argv, with
+  tests for both.
+- Left as is: `scripts/dev-all.sh` prints the per-session dev token to the developer's own
+  terminal so it can be exported; it is not a service log.
+
+A token that was already logged should be replaced: delete the `write-token` file beside the
+lake, restart `ahto serve`, then register clients again (`ahto setup`, or the `claude mcp add`
+line in the refusal text) so they carry the new token. A token set through `$AHTO_WRITE_TOKEN`
+or the config is replaced there instead.
