@@ -81,7 +81,7 @@ func TestV2RoundTrip(t *testing.T) {
 		!bytes.Equal(e.F[0], node) || string(e.F[1]) != "laptop" || len(e.F[2]) != 0 || e.Signer[0] != KeyP256 || len(e.Sig) != sigLen {
 		t.Fatalf("parsed %+v", e)
 	}
-	if !bytes.Equal(e.Prev, f.log.raws[1][:0:0]) && sha256.Sum256(f.log.raws[1]) != [32]byte(e.Prev) {
+	if !bytes.Equal(e.Prev, f.log.raws()[1][:0:0]) && sha256.Sum256(f.log.raws()[1]) != [32]byte(e.Prev) {
 		t.Fatal("prev is not the hash of the entry before")
 	}
 	// The fields are views of the input, not copies.
@@ -131,7 +131,7 @@ func TestV2Malformed(t *testing.T) {
 func TestV2SignatureCoversEveryByte(t *testing.T) {
 	f := newV2(t)
 	for _, raw := range [][]byte{
-		f.log.raws[0], // ed25519 signer
+		f.log.raws()[0], // ed25519 signer
 		f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}), // P-256 signer
 	} {
 		dom := newDomainV2("acme")
@@ -164,7 +164,7 @@ func FuzzParseV2(f *testing.F) {
 	fx.add(f, fx.admin, Draft{Kind: KindMinReader, Arg: mldsaReader})
 	fx.add(f, fx.ca, Draft{Kind: KindDelegate, F: [][]byte{pqKey}})
 	fx.add(f, pq, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), make([]byte, maxField)}})
-	for _, r := range fx.log.raws {
+	for _, r := range fx.log.raws() {
 		f.Add(r)
 	}
 	dom := newDomainV2("acme")

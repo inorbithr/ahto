@@ -2884,3 +2884,46 @@ fixed-up sum and a changed field, each falls back to a full replay with the same
 **Not met.** The 10 MB heap target. The raws are half the heap and need to live on disk,
 read when a peer asks for an entry: that is the next chunk. A signed `KindCheckpoint`
 (option 1) is the second follow-up, for nodes with no marker.
+
+## Raw entries on disk (2026-12-03, issue 404)
+
+**Asked.** Keep the log's raw entries out of the heap. They were half of the 44 MB kept
+heap at 100,000 entries (20 MB of bytes, 2.4 MB of slice headers).
+
+**Found.** Every reader of the raws goes through a few methods: `Since`, `HeadAt`,
+`SnapshotAt`, `Encode`, `append` (duplicate check) and `take`. So the store can change
+behind them. A Raft snapshot file cannot be the store: Raft keeps only the newest
+snapshot and prunes the rest, so an offset into it can go stale.
+
+**Decided.** The log owns a small spill file, `entries`, in the group dir.
+- One type, `entries` (`logv2_store.go`), with two modes: memory (as before, and for a
+  log that was never spilled) and file (framed entries as in the snapshot, plus an
+  in-memory list of frame offsets, about 8 bytes per entry).
+- The file is a cache, not a record. `Restore` rewrites it, and Raft replay refills it
+  at start. It carries no trust: entries read back are the ones this node already held.
+- `Group.Open` spills, `Group.Close` brings the entries back into memory (`LogV2.Close`),
+  so a log reused after a close still works.
+- A read error is never a short log: `EncodeAll` returns it, so `Persist` cannot write a
+  snapshot with entries missing. Plain readers (`Since`, `Encode`) answer empty and log.
+- `take` adds the entry, applies it, and pops it again if the apply fails.
+- `Encode`, `EncodeTrust` and `Save` are now one `encode`.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, `BenchmarkRestoreV2_100k`, new
+`store=mem|file` dimension):
+
+| mode | store | time | kept heap |
+|---|---|---|---|
+| marker | mem | 39 ms | 44.1 MB |
+| marker | file | 46 ms | 42.5 MB |
+| checkpoint | mem | 26 ms | 45.0 MB |
+| checkpoint | file | 40 ms | 23.4 MB |
+
+With a checkpoint the kept heap falls by 21.6 MB, about half. A restart is 14 ms slower,
+the cost of writing the file. With a marker only, the heap barely falls: the applied
+state keeps slices into the entry bytes, so the snapshot stays alive. That is the
+"smaller state" follow-up, and also what keeps the 10 MB target out of reach: the
+state is the other half.
+
+**Tests.** `TestSpillMatchesMemory` (every reader, duplicate, fork, refused entry,
+restore, checkpoint restore, close, against a memory log), `TestSpillUnreadable` (a cut
+file is an error, not a short log).
