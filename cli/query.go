@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/protobuf/types/known/durationpb"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
@@ -28,11 +31,13 @@ func QueryCommand() *ucli.Command {
 		Commands: []*ucli.Command{
 			{
 				Name: "sql", Usage: "run SQL over a view per lake table", ArgsUsage: "<SQL>",
-				Flags: []ucli.Flag{outputFlag()}, Action: querySQL,
+				Description: "Reads the lake files on this machine. With --gateway or --remote the statement goes to a running gateway instead, under the caller's own rights, and sees the views it serves, such as the run views.",
+				Flags:       gatewayQueryFlags(), Action: querySQL,
 			},
 			{
 				Name: "file", Usage: "run every statement of a SQL file and print the last result", ArgsUsage: "<file.sql>",
-				Flags: []ucli.Flag{outputFlag()}, Action: queryFile,
+				Description: "With --gateway or --remote the gateway takes one SELECT or WITH statement.",
+				Flags:       gatewayQueryFlags(), Action: queryFile,
 			},
 			{
 				Name: "explain", Usage: "run SQL and print DuckDB's profile of it", Description: "The same as EXPLAIN ANALYZE.", ArgsUsage: "<SQL>",
@@ -77,6 +82,30 @@ func queryFile(ctx context.Context, cmd *ucli.Command) error {
 	return runSQL(ctx, cmd, string(b))
 }
 
+// gatewayQueryFlags are the flags of a query that can go to a gateway: the output format
+// and the ones that choose the gateway and its limits.
+func gatewayQueryFlags() []ucli.Flag {
+	return []ucli.Flag{
+		outputFlag(),
+		&ucli.StringFlag{Name: "gateway", Usage: "host:port of a running gateway to send the SQL to instead of reading the lake"},
+		&ucli.BoolFlag{Name: "remote", Usage: "send the SQL to the gateway at protocol.listen instead of reading the lake"},
+		&ucli.IntFlag{Name: "limit", Usage: "gateway only: the most rows in the answer (the gateway's default is 1000, at most 100000)"},
+		&ucli.DurationFlag{Name: "timeout", Usage: "gateway only: how long the query may run (the gateway's default is 10s, at most 60s)"},
+	}
+}
+
+// viaGatewayQuery reports whether the statement goes to a gateway (--gateway or
+// --remote); the flags that only a gateway takes are refused for a local read.
+func viaGatewayQuery(cmd *ucli.Command) (bool, error) {
+	if cmd.String("gateway") != "" || cmd.Bool("remote") {
+		return true, nil
+	}
+	if cmd.IsSet("limit") || cmd.IsSet("timeout") {
+		return false, errors.New("--limit and --timeout apply to a gateway: add --gateway or --remote")
+	}
+	return false, nil
+}
+
 // withEngine opens every lake for reading (readLakes) and one query engine over them for
 // fn.
 func withEngine(ctx context.Context, fn func([]*lake.Lake, *query.Engine) error) error {
@@ -93,8 +122,39 @@ func withEngine(ctx context.Context, fn func([]*lake.Lake, *query.Engine) error)
 	return fn(ls, e)
 }
 
-// runSQL runs q and prints its last result.
+// runSQL runs q on the lake, or on a gateway when --gateway or --remote says so, and
+// prints its last result.
 func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
+	remote, err := viaGatewayQuery(cmd)
+	if err != nil {
+		return err
+	}
+	if remote {
+		return withGateway(ctx, cmd, sourcev1.NewSourceServiceClient, func(ctx context.Context, c sourcev1.SourceServiceClient) error {
+			req := &sourcev1.RunQueryRequest{Sql: q, Limit: int32(min(max(cmd.Int("limit"), 0), math.MaxInt32))} //nolint:gosec // clamped
+			if d := cmd.Duration("timeout"); d > 0 {
+				req.Timeout = durationpb.New(d)
+			}
+			resp, err := c.RunQuery(ctx, req)
+			if err != nil {
+				return err
+			}
+			rows := make([][]any, len(resp.GetRows()))
+			for i, r := range resp.GetRows() {
+				rows[i] = r.AsSlice()
+				for j, v := range rows[i] {
+					// A JSON number is a float64; a whole one prints as the integer it was.
+					if f, ok := v.(float64); ok && f == math.Trunc(f) && math.Abs(f) < 1<<53 {
+						rows[i][j] = int64(f)
+					}
+				}
+			}
+			if resp.GetTruncated() {
+				_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "the gateway cut the answer at %d rows; raise --limit\n", len(rows))
+			}
+			return printResult(cmd, query.Result{Columns: resp.GetColumns(), Rows: rows})
+		})
+	}
 	return withEngine(ctx, func(_ []*lake.Lake, e *query.Engine) error {
 		endSQL := perf.Span(ctx, "sql")
 		res, err := e.SQL(ctx, q)
@@ -103,27 +163,32 @@ func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 			return err
 		}
 		defer perf.Span(ctx, "print")()
-		if !textOutput(cmd) {
-			records := make([]map[string]any, len(res.Rows))
-			for r, row := range res.Rows {
-				rec := make(map[string]any, len(row))
-				for i, v := range row {
-					rec[res.Columns[i]] = v
-				}
-				records[r] = rec
-			}
-			return printRecords(cmd, records, nil, table{})
-		}
-		t := newTable(len(res.Rows), res.Columns...)
-		for _, row := range res.Rows {
-			at := len(t.Cells)
-			for _, v := range row {
-				t.Cells = append(t.Cells, cell(v))
-			}
-			t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
-		}
-		return printRecords(cmd, nil, nil, t)
+		return printResult(cmd, res)
 	})
+}
+
+// printResult prints the columns and rows of a query, as text, JSON, JSON lines or CSV.
+func printResult(cmd *ucli.Command, res query.Result) error {
+	if !textOutput(cmd) {
+		records := make([]map[string]any, len(res.Rows))
+		for r, row := range res.Rows {
+			rec := make(map[string]any, len(row))
+			for i, v := range row {
+				rec[res.Columns[i]] = v
+			}
+			records[r] = rec
+		}
+		return printRecords(cmd, records, nil, table{})
+	}
+	t := newTable(len(res.Rows), res.Columns...)
+	for _, row := range res.Rows {
+		at := len(t.Cells)
+		for _, v := range row {
+			t.Cells = append(t.Cells, cell(v))
+		}
+		t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
+	}
+	return printRecords(cmd, nil, nil, t)
 }
 
 func queryExplain(ctx context.Context, cmd *ucli.Command) error {

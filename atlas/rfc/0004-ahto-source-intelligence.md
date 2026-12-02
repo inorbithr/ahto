@@ -4250,3 +4250,52 @@ Checks:
 - **Behavioural proof on main.** On the code of origin/main, `TestMCPTaskExportFit` (which uses
   only fields that exist there) compiles and fails: "skip 0: 30131 bytes over the cap of
   2048". With the change it passes.
+
+## ahto query sql through the gateway (2026-12-02)
+
+### Asked
+
+Issue 295: `ahto query sql` read the local lake files only, so it could not see the run
+views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
+
+### Found
+
+- `cli/query.go` opened the local lakes for every query command.
+- `withGateway` in `cli/agent.go` already dials the gateway (`--gateway`, else
+  `protocol.listen`), sends the loopback write token and signs in with the node key. `agent`
+  and `decide` use it. The source service already has `RunQuery` (one SELECT, a row limit
+  and a timeout) and the same authorization as the other calls.
+- A JSON number from the gateway is a float64, and the local printer shows a whole float64
+  such as 1200000 as `1.2e+06`.
+
+### Decided
+
+- `query sql` and `query file` take `--gateway host:port` or `--remote` (the gateway at
+  `protocol.listen`) and call `RunQuery` through `withGateway`. No new RPC, no second client.
+  The local read stays the default.
+- The gateway authorizes the call, so the CLI adds no check of its own: a caller sees what
+  its role allows and a refusal is the gateway's error.
+- Both paths print through one function, `printResult`, so the formats match. Whole numbers
+  from the gateway print as integers.
+- `--limit` and `--timeout` map to the request and are refused without a gateway. A cut
+  answer is reported on stderr. `query explain`, `schema`, `export` and `tables` stay local.
+- `StreamQuery` is not used: the CLI prints one table, which `RunQuery` fills up to the
+  100000-row limit.
+
+### Built
+
+`gatewayQueryFlags`, `viaGatewayQuery`, `printResult` and the remote branch of `runSQL` in
+`cli/query.go`; the section "Query a running gateway" in `docs/querying.md`; the row in
+`docs/commands.md`.
+
+### Proof
+
+`TestQuerySQLGateway` in `cli/query_test.go`: against a gateway that refuses a caller
+without the admin write token, an admin reads rows in text, JSON and CSV, the request
+carries the SQL, limit and timeout, a caller without rights gets the gateway's error, and
+`--limit` without a gateway is refused. Before the change it fails with `flag provided but
+not defined: -gateway`.
+
+### Not built
+
+Running `query explain`, `schema`, `export` and `tables` on a gateway.
