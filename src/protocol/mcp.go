@@ -41,8 +41,9 @@ func (g *Gateway) buildMCP(t *table) {
 // newMCP is one MCP server of the gateway, with its instructions; a brief one also has
 // describe_tools.
 func (g *Gateway) newMCP(v view) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: instructions})
+	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: instructions, Capabilities: skillCapabilities()})
 	addPrompts(s)
+	addSkills(s)
 	// A session that stays open passes the HTTP guard once, or never (stdio), so every
 	// message retries a backend that is down, as the guard does per request.
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {

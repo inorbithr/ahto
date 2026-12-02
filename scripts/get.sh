@@ -1,10 +1,10 @@
 #!/bin/sh
-# Installs ahto for this user from a release, and optionally sets it up for Claude Code.
+# Installs ahto for this user from a release, and optionally sets it up for coding agents.
 # It is written to be fetched and run in one line, and it reads the same from a checkout:
 #
 #   sh scripts/get.sh --dry-run                    say every step, change nothing
 #   sh scripts/get.sh                              install the newest GitHub release
-#   sh scripts/get.sh --version v0.1.0 --claude    that release, and register it in Claude Code
+#   sh scripts/get.sh --version v0.1.0 --setup     that release, and register it with every agent found
 #   sh scripts/get.sh --from dist                  the release `mise run release` wrote to dist/
 #   sh scripts/get.sh --binary dist/ahto           install a binary you built (scripts/install.sh)
 #
@@ -17,8 +17,9 @@
 #   --from <url|dir>   where the release is, instead of GitHub (AHTO_DOWNLOAD_URL)
 #   --bin-dir <dir>    where ahto goes, default ~/.local/bin (AHTO_BIN_DIR)
 #   --binary <file>    install this file instead of downloading
-#   --claude           register the gateway in Claude Code for every folder with its write
-#                      token, as `mise run mcp:add`
+#   --setup            run `ahto setup`: register the gateway with Claude Code, Codex, Gemini
+#                      CLI, Cursor and VS Code, with its write token, and install its skill
+#   --claude           the same for Claude Code only (`ahto setup --agent claude`)
 #   --mcp-url <url>    the gateway's MCP address, default http://127.0.0.1:8080/mcp (AHTO_MCP_URL)
 #   --no-doctor        skip `ahto doctor` after the install
 #   --dry-run          print what would happen and change nothing (AHTO_DRY_RUN=1)
@@ -37,7 +38,7 @@ main() {
 	version="${AHTO_VERSION:-}"
 	bin_dir="${AHTO_BIN_DIR:-$HOME/.local/bin}"
 	binary=""
-	claude=0
+	setup=""
 	mcp_url="${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}"
 	doctor=1
 	dry="${AHTO_DRY_RUN:-0}"
@@ -48,15 +49,16 @@ main() {
 		--version) version="${2:?--version needs a version, such as v0.1.0}"; shift ;;
 		--bin-dir) bin_dir="${2:?--bin-dir needs a directory}"; shift ;;
 		--binary) binary="${2:?--binary needs a file}"; shift ;;
-		--claude) claude=1 ;;
+		--setup) setup=all ;;
+		--claude) [ "$setup" = all ] || setup=claude ;;
 		--mcp-url) mcp_url="${2:?--mcp-url needs a URL}"; shift ;;
 		--no-doctor) doctor=0 ;;
 		--dry-run | -n) dry=1 ;;
 		-h | --help)
 			if [ -f "$0" ]; then
-				sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+				sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
 			else
-				say "options: --version <v> --from <url|dir> --bin-dir <dir> --binary <file> --claude --mcp-url <url> --no-doctor --dry-run"
+				say "options: --version <v> --from <url|dir> --bin-dir <dir> --binary <file> --setup --claude --mcp-url <url> --no-doctor --dry-run"
 			fi
 			return 0
 			;;
@@ -122,7 +124,7 @@ main() {
 		fi
 	fi
 
-	[ "$claude" = 1 ] && setup_claude "$mcp_url" "$ahto"
+	[ -n "$setup" ] && setup_agents "$mcp_url" "$ahto" "$setup"
 
 	say ""
 	if [ "$dry" = 1 ]; then
@@ -291,32 +293,20 @@ path_hint() {
 	esac
 }
 
-# setup_claude <mcp-url> <ahto> registers the gateway in Claude Code for every folder, once,
-# with the write token a loopback gateway without identity asks of every write. The token
-# goes straight from `ahto write-token` to Claude Code's config and is never printed.
-setup_claude() {
-	if ! command -v claude >/dev/null 2>&1; then
-		note "Claude Code (claude) is not installed; skipped --claude"
-		return 0
-	fi
-	if claude mcp get ahto >/dev/null 2>&1; then
-		ok "Claude Code already has an MCP server named ahto; left it as it is"
-		note "if its writes are refused, run: claude mcp remove --scope user ahto, then this with --claude again"
-		return 0
-	fi
+# setup_agents <mcp-url> <ahto> <all|claude> runs `ahto setup`, which registers the gateway
+# with the agents it finds, with the write token a loopback gateway without identity asks of
+# every write (never printed), and installs ahto's skill where each agent reads skills.
+setup_agents() {
+	if [ "$3" = all ]; then set -- "$1" "$2"; else set -- "$1" "$2" --agent "$3"; fi
+	url="$1" bin="$2"
+	shift 2
 	if [ "$dry" = 1 ]; then
-		step "would run: claude mcp add --scope user --transport http --header \"Ahto-Write: \$(ahto write-token)\" ahto $1"
+		step "would run: $(pretty "$bin") setup --mcp-url $url $*"
 		return 0
 	fi
-	token="$(AHTO_LOG_LEVEL=error "$2" write-token 2>/dev/null)" || token=""
-	if [ -n "$token" ]; then
-		claude mcp add --scope user --transport http --header "Ahto-Write: $token" ahto "$1" >/dev/null
-		ok "registered ahto in Claude Code with its write token; it answers while 'ahto serve' runs"
-	else
-		claude mcp add --scope user --transport http ahto "$1" >/dev/null
-		note "registered ahto in Claude Code without a write token: ahto write-token printed none, so the gateway's writes may be refused"
-	fi
-	token=""
+	step "setting up the coding agents with ahto setup"
+	AHTO_LOG_LEVEL="${AHTO_LOG_LEVEL:-warn}" "$bin" setup --mcp-url "$url" "$@" ||
+		note "ahto setup could not finish; it said why above, and you can run it again any time"
 }
 
 main "$@"
