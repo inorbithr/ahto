@@ -326,9 +326,27 @@ What changed, measured on the same repository (mean of three runs of 200 calls):
 | `GetFile` with content and a new range each call | 15.2 ms | 0.069 ms |
 | `GetFile` with `start_line` past the end (refused) | 15.1 ms | 0.065 ms |
 
-The first read of a file is unchanged (15 ms here, `query.Repo.File`); the gateway log's 760 to 1160 ms was on a
-larger repository and was not reproduced, so the first read of each file there may still be slow. Open item: make `File` cheaper (one
-pass for entry, owners and co-changes) or compute owners and co-changes lazily.
+The first read of a file is unchanged by this change (15 ms on the bench repository, `query.Repo.File`). The first
+read was then measured on real repositories, cold (a file never read since the gateway started), through the REST
+and MCP surfaces of a gateway built from this branch, on one Mac with no other load:
+
+| Repository (commits) | Cold `GetFile`, read models current | Cold, base tables (read models forced off) | Eight cold reads at once |
+|---|---|---|---|
+| bench (1500) | 15 ms | not measured | not measured |
+| a Go tools clone (11053) | 19 to 28 ms | not measured | not measured |
+| the Go compiler and library (69309 commits, 379272 trees, 253019 blobs) | 28 to 60 ms (12 files over REST, hot ones included) | 54 to 86 ms | 32 to 82 ms each |
+
+Second read of the same file: 3 ms over REST. A `start_line` past the end of a file never read before: 34 ms over MCP
+(the gateway log `duration` of that call is 32.8 ms), the same cost as a cold read, since the refusal comes after
+`File`. The cold cost grows slowly with history (15 to 60 ms from 1500 to 69309 commits) and does not reach 760 ms
+on any repository tried, with read models on or off, with eight reads at once, or through MCP.
+
+Finding: the 760 to 1160 ms and 265 to 300 ms of the gateway log are not reproduced. What differs on that gateway is
+not known: its lake size, disk, other work running at the same time (a sync, a derive, other tool calls) and whether
+the call came right after a snapshot change are all candidates. The cache-key fix removes the repeated cost for sure;
+the cold cost on that gateway needs its own timing (issue linked from the PR). Not changed: `File` stays four SQL
+reads, because no repository tried shows it to be the bottleneck, and a rewrite without a measured target would add
+risk to every answer field.
 
 Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before with five cached answers for one file,
 passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
