@@ -59,6 +59,17 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
+### Release highlights
+
+The notes of a release start with the highlights you write by hand and go on with the notes
+GitHub generates from the merged pull requests. The highlights are the file
+`docs/releases/<tag>.md` (for example `docs/releases/v0.1.5.md`) in the commit the tag points
+at. Write it before you push the tag: say in a few plain sentences what a user gains or must
+change, such as a new command or a breaking change. Start it at the text itself, without a
+title, because the release already has one. A tag with no file gets the generated notes only.
+Editing the file after the release is published changes nothing; edit the release on GitHub
+instead.
+
 <!-- private:start -->
 ```sh
 gh attestation verify ahto-linux-amd64 --repo inorbithr/ahto   # check a downloaded binary

@@ -34,7 +34,7 @@ search description were weak.
 
 | Feature | Built and reachable | Not built |
 |---|---|---|
-| Networks (RFC 0008) | `ahto p2p` init, id, ca, admit, revoke, network, publish, psk; list and members admission; private DHT; log sync between two nodes (run: log line "membership log updated entries=5") | Lake over P2P, links between organizations, `ahto p2p status`, a gateway p2p service, relay use and AutoNAT reporting |
+| Networks (RFC 0008) | `ahto p2p` init, id, ca, admit, revoke, network, publish, psk, status; list and members admission; private DHT; log sync between two nodes (run: log line "membership log updated entries=5") | Lake over P2P, links between organizations, a gateway p2p service, relay use and AutoNAT reporting |
 | Identity (RFC 0014) | authority group, v2 log, sessions, invites, roles, audit export, guardians (`ahto p2p guardian`), `ahto ui`; REST under `/v1/identity` | not run end to end for the docs; RFC status is still "proposed" |
 | CAS and build cache (RFC 0013) | `ahto cas gocacheprog` (run: 0 hits then 28 hits) | peer fetch (its phases 2 to 5) |
 | Checks (RFC 0015) | `ahto check plan`, `run`, `key` (run) | `check mtime` not run |
