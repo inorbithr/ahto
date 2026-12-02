@@ -12,7 +12,7 @@ permissions: {}
 
 jobs:
   sections:
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -22,7 +22,7 @@ jobs:
         run: |
           missing=0
           for h in "## Proof" "## Not proven live" "## Follow-ups"; do
-            if ! printf '%s\n' "$BODY" | tr -d '\r' | grep -qxF "$h"; then
+            if ! printf '%s\n' "$BODY" | tr -d '\r' | sed 's/[[:space:]]*$//' | grep -qxF "$h"; then
               echo "::error::The pull request body has no \"$h\" section (see .github/PULL_REQUEST_TEMPLATE.md)."
               missing=1
             fi
