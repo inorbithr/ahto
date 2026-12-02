@@ -1,0 +1,106 @@
+# Runs the Firecracker sandbox tests that need root and KVM (src/sandbox/firecracker,
+# RFC 0028): TestLive and TestLiveHost boot real microVMs through the jailer. The `check`
+# job in ci.yml runs in a container with neither, so they skip there. This job runs on the
+# runner's own VM, makes /dev/kvm usable, builds the sandbox image (`mise run
+# sandbox:image`, every download pinned by SHA-256) and runs the package twice: as root
+# for the live tests, and as an ordinary user for the tests that skip as root. It fails if
+# a root test skips, so a green run means the microVMs booted. Actions are pinned to
+# commits (tags read 2026-12-02).
+name: sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/sandbox/**"
+      - "scripts/sandbox-image.sh"
+      - ".github/workflows/sandbox.yml"
+  pull_request:
+    paths:
+      - "src/sandbox/**"
+      - "scripts/sandbox-image.sh"
+      - ".github/workflows/sandbox.yml"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  root-tests:
+    name: firecracker root tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: go
+          cache: false
+      # Hosted Linux runners expose /dev/kvm to root only; the udev rule opens it to the
+      # runner user. A runner without it fails the job here instead of skipping the tests.
+      - name: enable KVM
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm is missing: this runner cannot boot Firecracker microVMs"
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          uname -r
+      - name: image tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fakeroot squashfs-tools e2fsprogs xz-utils dpkg
+      # The downloads only: each is checked against its pinned SHA-256 by the script, so a
+      # restored entry cannot change what the image holds.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/sandbox/cache
+          key: sandbox-image-${{ hashFiles('scripts/sandbox-image.sh') }}
+      - name: build the image
+        run: mise run sandbox:image
+      - name: build the test binary
+        run: mise exec -- go test -c -o dist/firecracker.test ./src/sandbox/firecracker/
+      # As root, through sudo as the runner user: TestLiveHost starts its gateway as
+      # SUDO_UID. The binary was built as the user, so no Go cache is root's.
+      - name: root tests
+        working-directory: src/sandbox/firecracker
+        env:
+          AHTO_FIRECRACKER_LIVE: "1"
+          IMAGE_DIR: ${{ github.workspace }}/dist/sandbox
+          TEST_BIN: ${{ github.workspace }}/dist/firecracker.test
+        run: |
+          set -o pipefail
+          sudo -E env "AHTO_FIRECRACKER_IMAGE=$IMAGE_DIR" "$TEST_BIN" -test.v -test.count=1 -test.timeout=20m |
+            tee "$RUNNER_TEMP/root.log"
+          # A root test that skipped proved nothing. TestLiveHostGateway is the child that
+          # TestLiveHost starts; run alone it skips by design.
+          for t in TestLive TestLiveHost; do
+            grep -q -- "^--- PASS: $t " "$RUNNER_TEMP/root.log" || { echo "::error::$t did not pass"; exit 1; }
+          done
+          if grep -E -- '^\s*--- SKIP: (TestLive|TestLiveHost) ' "$RUNNER_TEMP/root.log"; then
+            echo "::error::a root test skipped"
+            exit 1
+          fi
+      # As the runner user, with no live env: the tests that skip as root (the squatter
+      # must not be root) run here.
+      - name: non-root tests
+        working-directory: src/sandbox/firecracker
+        env:
+          TEST_BIN: ${{ github.workspace }}/dist/firecracker.test
+        run: |
+          set -o pipefail
+          "$TEST_BIN" -test.v -test.count=1 -test.timeout=10m | tee "$RUNNER_TEMP/user.log"
+          grep -q -- '^--- PASS: TestGatewayRefusesASquatter ' "$RUNNER_TEMP/user.log" ||
+            { echo "::error::TestGatewayRefusesASquatter did not pass as a user"; exit 1; }
