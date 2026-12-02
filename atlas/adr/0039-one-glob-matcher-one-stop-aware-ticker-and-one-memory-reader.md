@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 38
+number: 39
 title: One glob matcher, one stop-aware ticker and one memory reader
 status: accepted
 date: 2026-12-02

@@ -112,4 +112,18 @@ func TestUntil(t *testing.T) {
 			})
 		})
 	})
+
+	t.Run("ends when fn returns false with a stop channel set", func(t *testing.T) {
+		stop := make(chan struct{})
+		var calls atomic.Int32
+		ended(t, func() {
+			Until(t.Context(), time.Millisecond, stop, func(context.Context) bool {
+				calls.Add(1)
+				return false
+			})
+		})
+		if n := calls.Load(); n != 1 {
+			t.Errorf("%d calls, want 1", n)
+		}
+	})
 }
