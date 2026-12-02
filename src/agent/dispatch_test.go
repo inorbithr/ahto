@@ -1072,3 +1072,30 @@ func TestDispatchNeedsShare(t *testing.T) {
 		})
 	}
 }
+
+// TestDispatchFollowsReload: the share list is one instance that a reload (SIGHUP, cli/p2p.go)
+// changes with Shares.Set; the next dispatch follows the new rule, both ways.
+func TestDispatchFollowsReload(t *testing.T) {
+	srv, _ := newPeer(t, peerSettings(), &fakeBox{})
+	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork}})
+	srv.dispatch.Shares = shares
+	try := func() codes.Code {
+		stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(nil))
+		if err == nil {
+			_, err = drain[*agentv1.DispatchResponse](stream)
+		}
+		return code(err)
+	}
+	grant := []p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "example.com/acme/*", Access: "run"}}}}
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("before the reload: %v, want PermissionDenied", got)
+	}
+	shares.Set(grant)
+	if got := try(); got != codes.OK {
+		t.Fatalf("after a reload that grants run: %v, want OK", got)
+	}
+	shares.Set([]p2p.Network{{ID: testNetwork}})
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("after a reload that revokes: %v, want PermissionDenied", got)
+	}
+}

@@ -25,6 +25,7 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -304,6 +305,26 @@ func TestUICode(t *testing.T) {
 		defer srv.Close()
 		if _, err := mintCode(ctx, srv.URL); err == nil || !strings.Contains(err.Error(), "one-time codes are off") {
 			t.Errorf("a code from a gateway that allows remote callers: %v", err)
+		}
+	})
+}
+
+// TestShareGateNetwork: the network that gates a dispatched run is the authority member's
+// network id and is never empty with identity on, and the share list is the one instance
+// a reload changes (RFC 0034, finding of 2026-12-02).
+func TestShareGateNetwork(t *testing.T) {
+	serveIdentity(t, false, false, func(_ context.Context, m *member, _ http.Handler) {
+		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+		var o agent.DispatchOptions
+		shareGate(&o, m, p2p.NewServer(nil, shares))
+		if o.Network == "" || o.Network != "acme" {
+			t.Errorf("Network = %q, want the authority member's network %q", o.Network, "acme")
+		}
+		if o.Shares != shares {
+			t.Error("Shares is not the instance a reload updates")
+		}
+		if !o.Shares.Allows(o.Network, "example.com/a/b", p2p.AccessRun) {
+			t.Error("the member's network does not reach its share")
 		}
 	})
 }

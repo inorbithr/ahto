@@ -396,10 +396,7 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		}
 		// A run another peer dispatched here stops once its caller is no longer an admin.
 		o.Recheck = m.svc.Recheck
-		// A caller is a member of m's network, so that network's share list gates its runs.
-		if net != nil {
-			o.Network, o.Shares = m.network, net.Shares()
-		}
+		shareGate(&o, m, net)
 	}
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
@@ -419,6 +416,14 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	}
 	ags.SetDispatch(o)
 	return func() {}
+}
+
+// shareGate has o ask the share list of m's network before it runs work for a caller:
+// a caller is a member of m's network, so that network's list gates its runs.
+func shareGate(o *agent.DispatchOptions, m *member, net *p2p.Server) {
+	if m != nil && net != nil {
+		o.Network, o.Shares = m.network, net.Shares()
+	}
 }
 
 // logLost logs the runs the run table marked lost.
