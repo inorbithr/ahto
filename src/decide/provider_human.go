@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/childenv"
+	"github.com/inorbithr/ahto/src/internal/procgroup"
 )
 
 // Reply is what a person answered to one question. Of Choice, Score and Value only the
@@ -112,7 +113,7 @@ func (c *CommandApprover) Ask(ctx context.Context, r Request) (map[string]Reply,
 	cmd.Stdin, cmd.Stdout = bytes.NewReader(in), &limitWriter{w: &out, n: maxBody}
 	cmd.Env = childenv.Build(os.Environ(), childenv.Base) // not the gateway's keys
 	cmd.WaitDelay = time.Second
-	group(cmd)
+	procgroup.Kill(cmd)
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

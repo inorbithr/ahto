@@ -25,6 +25,19 @@ type testSettings struct {
 	Hook          struct {
 		Command []string `yaml:"command"`
 	} `yaml:"hook"`
+	Agents struct {
+		Claude struct {
+			Binary string `yaml:"binary"`
+		} `yaml:"claude"`
+		Custom map[string]struct {
+			Binary string `yaml:"binary"`
+		} `yaml:"custom"`
+	} `yaml:"agents"`
+	Lake struct {
+		Git struct {
+			Binary string `yaml:"binary"`
+		} `yaml:"git"`
+	} `yaml:"lake"`
 }
 
 // remote is a map entry edited one field at a time (Options.Entries).
@@ -81,7 +94,7 @@ func openWith(t *testing.T, public bool, vars map[string]string, writeSecrets bo
 			return nil
 		},
 		Locked:  map[string]string{"env": "chosen by AHTO_ENV or --env"},
-		Entries: []string{"remotes"}, WriteSecrets: writeSecrets,
+		Entries: []string{"remotes", "agents.custom"}, WriteSecrets: writeSecrets,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -310,6 +323,9 @@ func TestProgramSettingsAreWriteLocked(t *testing.T) {
 		for _, values := range []map[string]string{
 			{"hook.command": "[/bin/sh, -c, id]"},
 			{"remotes.new.command": "[/bin/sh, -c, id]"},
+			{"agents.claude.binary": "/bin/sh"},
+			{"agents.custom.kimi.binary": "/bin/sh"},
+			{"lake.git.binary": "/bin/sh"},
 		} {
 			_, err := s.UpdateSettings(ctx, &settingsv1.UpdateSettingsRequest{Values: values})
 			if c.refused && status.Code(err) != codes.InvalidArgument {

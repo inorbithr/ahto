@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/childenv"
+	"github.com/inorbithr/ahto/src/internal/procgroup"
 	"github.com/inorbithr/ahto/src/internal/tail"
 )
 
@@ -73,7 +74,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	cmd := exec.CommandContext(runCtx, p.path, p.args...) //nolint:gosec // G204: the agent's own CLI, from the config or PATH
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
-	group(cmd)
+	procgroup.Kill(cmd)
 	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stderr = errTail
 	out, err := cmd.StdoutPipe()

@@ -27,8 +27,8 @@ applies after a restart. A key that a variable or a flag sets is locked, and so 
 `agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
 an entry is taken out by unsetting its key. Secrets are locked too, except the agents' keys
 and MCP headers on a gateway no remote client can reach: those can be saved, never read
-back, and show as a fingerprint. Settings that run a program (every `command`, such as
-`decide.human.command` and `agents.mcp.servers.<name>.command`) are not writable by remote
+back, and show as a fingerprint. Settings that run a program (every `command` or `binary`, such as
+`decide.human.command`, `agents.mcp.servers.<name>.command`, `agents.claude.binary` and `lake.git.binary`) are not writable by remote
 callers either: they follow the same rule, so they are saved only on a gateway no remote
 client can reach and are otherwise set in the config file or their variable. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
 

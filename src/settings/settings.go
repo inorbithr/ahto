@@ -434,10 +434,17 @@ func (s *Server) withheld(key string) string {
 	return ""
 }
 
-// runsProgram reports a key that names a program the gateway runs: one called command,
-// such as decide.human.command or agents.mcp.servers.<name>.command.
+// runsProgram reports a key that names a program the gateway runs: one called command
+// or binary, such as decide.human.command, agents.mcp.servers.<name>.command,
+// agents.<name>.binary or lake.git.binary, or one of the sandbox provider's programs
+// (jailer, firecracker, mkfs).
 func runsProgram(key string) bool {
-	return key == "command" || strings.HasSuffix(key, ".command")
+	last := key[strings.LastIndex(key, ".")+1:]
+	switch last {
+	case "command", "binary", "jailer", "mkfs":
+		return true
+	}
+	return last == "firecracker" && strings.Contains(key, "firecracker.")
 }
 
 // holds reports an entry of the map t that the loaded settings hold.
