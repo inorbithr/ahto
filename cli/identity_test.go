@@ -328,3 +328,26 @@ func TestShareGateNetwork(t *testing.T) {
 		}
 	})
 }
+
+// TestMemberDispatchSetsShareGate: the options `ahto serve` hands the agent service carry the
+// member's network and the live share list, so a dispatched run is gated (RFC 0034). A node
+// with no identity, or no p2p server, carries neither: Network "" and nil Shares, which the
+// agent service refuses for every dispatched run.
+func TestMemberDispatchSetsShareGate(t *testing.T) {
+	serveIdentity(t, false, false, func(_ context.Context, m *member, _ http.Handler) {
+		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+		o := memberDispatch(m, p2p.NewServer(nil, shares))
+		if o.Network != "acme" || o.Shares != shares {
+			t.Errorf("Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
+		}
+		if o.SignIn == nil || o.Recheck == nil {
+			t.Error("the member's sign-in and recheck are not set")
+		}
+		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {
+			t.Errorf("without a p2p server: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+	})
+	if o := memberDispatch(nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
+		t.Errorf("without identity the options are not empty: %+v", o)
+	}
+}

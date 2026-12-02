@@ -67,6 +67,9 @@ and the network, before any row or sandbox is made. A node with no share list, o
 holds only `read` for the repository, takes no dispatched run. A reload (SIGHUP) applies to the
 next call.
 
+The gate fails closed. A node with no `authority.member` has no network to ask, so every
+dispatched run is denied, and an empty share list denies every one too.
+
 Nothing else leaves the node through a network yet except membership, so nothing else asks the
 share list. The sending side does not check it: a node that dispatches a run learns from the
 peer's refusal. When repositories and lake data go over the network

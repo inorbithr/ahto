@@ -385,19 +385,7 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	if cmd.Name != "serve" {
 		return func() {}
 	}
-	var o agent.DispatchOptions
-	if m != nil {
-		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
-			fp, err := m.svc.Fingerprint()
-			if err != nil {
-				return "", err
-			}
-			return identity.SignIn(ctx, cc, m.key, fp, peerID)
-		}
-		// A run another peer dispatched here stops once its caller is no longer an admin.
-		o.Recheck = m.svc.Recheck
-		shareGate(&o, m, net)
-	}
+	o := memberDispatch(m, net)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -416,6 +404,28 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 	}
 	ags.SetDispatch(o)
 	return func() {}
+}
+
+// memberDispatch is the part of the dispatch options that comes from m, the identity of
+// this node: how it signs in at a peer, when a run it took stops, and the network and
+// share list that gate a run a peer sends it. Without identity (m nil) it is empty, and a
+// node with no identity takes no dispatched run at all.
+func memberDispatch(m *member, net *p2p.Server) agent.DispatchOptions {
+	var o agent.DispatchOptions
+	if m == nil {
+		return o
+	}
+	o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
+		fp, err := m.svc.Fingerprint()
+		if err != nil {
+			return "", err
+		}
+		return identity.SignIn(ctx, cc, m.key, fp, peerID)
+	}
+	// A run another peer dispatched here stops once its caller is no longer an admin.
+	o.Recheck = m.svc.Recheck
+	shareGate(&o, m, net)
+	return o
 }
 
 // shareGate has o ask the share list of m's network before it runs work for a caller:
