@@ -357,6 +357,30 @@ Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before
 passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
 co-changes computation was found.
 
+## G27: MCP answers carried fields that said nothing (2026-12-02)
+
+Asked: make MCP tool answers as small as possible without losing information (RFC 0043 D3), measured with
+`mise run bench:mcp` before and after.
+
+Found (bench, Apple M4 Pro, count 5, wire bytes): explain_symbol 9605 warm and 25989 cold, impact 8924 warm and 16526
+cold, get_file 3464 warm. In explain_symbol, all 274 rows said `matched` "name"; owner, co_change and security rows had
+null path and line cells; caller details repeated "of F0_0_0 at p0/f0.go:4" although the name has one definition. In
+get_file every owner had `name_source` NAME_SOURCE_UNSPECIFIED and the entry had five false flags.
+
+Decided: leave the `matched` value null for a name match (the column then drops out), drop a column that is null in
+every row and trim null cells at the end of a row (`mcprows.go`), drop a false and an unspecified enum in an object
+(`prune`), and name the definition in a caller or reference detail only when the name has several. A zero is never
+dropped: proto3 cannot tell a count or line 0 from absent, so only false and unspecified enums are default-dropped.
+JSON escaping was left alone. The `compactBatch` of the backup branch `perf-bench-compact-rows-2026-12-02` is
+superseded by `mcprows.go` and was not merged.
+
+Built, after (wire bytes): explain_symbol 8274 warm and 21095 cold, impact 8922 warm and 16510 cold, get_file 3024
+warm. The impact answer is almost unchanged because its rows are mostly full. ns/op in the after run is not
+comparable to the before run (machine under other load); allocations fell (explain_symbol warm 6642 to about 6090).
+Tests: `TestPrune`, `TestMCPRowsLeaveOutNulls`, `TestMCPCallPayload` (`checkMCPShape`), and the callers-detail check in
+`agenttools_test.go`. Duplicated MCP test setup was found and left for a later PR: `serveWith` in `source_test.go`,
+the inline server in `function_test.go`, and `benchMCP`.
+||||||| 0ab08ce9
 ## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
 
 What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone
