@@ -12,7 +12,7 @@ import (
 )
 
 // An MCP answer leaves out what prune leaves out (empty strings, nulls, empty lists); REST keeps writing
-// every field, and a count of 0 or a false still reads.
+// every field, and a count of 0 still reads and a false is left out.
 func TestMCPLeavesOutEmptyFields(t *testing.T) {
 	out := &taskv1.AddTaskResponse{Task: &taskv1.Task{Id: "t1", Title: "proj", Version: "v1"}}
 	raw, err := mcpJSON(dynamic(t, out))
@@ -25,9 +25,10 @@ func TestMCPLeavesOutEmptyFields(t *testing.T) {
 			t.Errorf("MCP answer has %s: %s", f, raw)
 		}
 	}
-	// A 0 and a false stay: a missing key must never stand for a value that was written.
-	if !strings.Contains(string(raw), `"hours":0`) || !strings.Contains(string(raw), `"deleted":false`) {
-		t.Errorf("MCP answer lost a zero or a false: %s", raw)
+	// A 0 stays: a missing key must never stand for a value that was written. A false is
+	// the proto default and is left out.
+	if !strings.Contains(string(raw), `"hours":0`) || strings.Contains(string(raw), `"deleted"`) {
+		t.Errorf("MCP answer lost a zero or kept a false: %s", raw)
 	}
 	if !strings.Contains(string(raw), `"title":"proj"`) {
 		t.Errorf("MCP answer lost the title: %s", raw)

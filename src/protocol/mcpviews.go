@@ -34,7 +34,8 @@ var groupWord = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 type toolEntry struct {
 	rpc         *transcode.Rpc
 	full, brief *mcp.Tool
-	call        mcp.ToolHandler
+	call        mcp.ToolHandler // the handler of the brief view
+	fullCall    mcp.ToolHandler // the handler of the full view: also sends structuredContent
 }
 
 // toolGroup is the group of a tool: its name up to the first "_".
@@ -112,11 +113,11 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 		if !v.has(e.full.Name) {
 			continue
 		}
-		tool := e.full
+		tool, call := e.full, e.fullCall
 		if v.brief {
-			tool = e.brief
+			tool, call = e.brief, e.call
 		}
-		s.AddTool(tool, e.call)
+		s.AddTool(tool, call)
 		listed[tool.Name] = e.rpc
 	}
 	var gone []string

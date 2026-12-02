@@ -72,7 +72,7 @@ p2p:
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			m, _, stop, err := serveP2P(ctx)
+			m, net, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
@@ -80,7 +80,7 @@ p2p:
 			if m == nil {
 				return fmt.Errorf("authority.member set, identity off")
 			}
-			g, _, closeAll, err := gateway(ctx, cmd, m, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, m, net)
 			if err != nil {
 				return err
 			}

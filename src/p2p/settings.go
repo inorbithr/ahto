@@ -416,13 +416,12 @@ func (s Settings) Validate() error {
 			}
 		}
 		for j, b := range n.Bootstrap {
-			ai, err := peer.AddrInfoFromString(b)
-			if err != nil {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%q needs a /p2p/<peer id> part: %v", b, err)
-				continue
+			check := func(string) error { _, err := peer.AddrInfoFromString(b); return err }
+			if n.PSKFile != "" {
+				check = CheckTCPBootstrap
 			}
-			if n.PSKFile != "" && slices.ContainsFunc(ai.Addrs, isQUIC) {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "psk_file works over TCP only; give a tcp address")
+			if err := check(b); err != nil {
+				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
 		}
 		if n.PSKFile != "" && nquic {
@@ -450,6 +449,21 @@ func (s Settings) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+var errPSKQUIC = errors.New("psk_file works over TCP only; give a tcp address")
+
+// CheckTCPBootstrap says whether b, a bootstrap multiaddr ending in /p2p/<id>, can serve a
+// network with a psk: it is refused when it reads wrong or has a quic address.
+func CheckTCPBootstrap(b string) error {
+	ai, err := peer.AddrInfoFromString(b)
+	if err != nil {
+		return fmt.Errorf("%q needs a /p2p/<peer id> part: %w", b, err)
+	}
+	if slices.ContainsFunc(ai.Addrs, isQUIC) {
+		return fmt.Errorf("%q: %w", b, errPSKQUIC)
+	}
+	return nil
 }
 
 func isQUIC(m ma.Multiaddr) bool {

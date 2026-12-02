@@ -5,11 +5,11 @@ package crawl
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // Selection is what the crawl flags ask for.
@@ -70,14 +70,14 @@ func selectRefs(a git.Advertisement, s Selection) (Selected, error) {
 
 	globs := func(flag, prefix string, patterns []string) {
 		for _, g := range patterns {
-			if _, err := path.Match(g, ""); err != nil {
+			if err := repoglob.Syntax(g); err != nil {
 				errs = append(errs, fmt.Errorf("--%s %q: %w", flag, g, err))
 				continue
 			}
 			full := prefix + g
 			matched := false
 			for _, r := range a.Refs {
-				if ok, _ := path.Match(full, r.Name); ok && (prefix == "" || strings.HasPrefix(r.Name, prefix)) {
+				if repoglob.Match(full, r.Name) && (prefix == "" || strings.HasPrefix(r.Name, prefix)) {
 					pick(r)
 					matched = true
 				}

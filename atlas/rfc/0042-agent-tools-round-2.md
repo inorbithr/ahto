@@ -222,6 +222,45 @@ than git by 7 ms but answers owners and history in one call with emails hidden. 
 three benchmarks now share one helper (`benchArms`) instead of three copies of the same
 arms.
 
+## Tool schemas: required, enum names, outputSchema (issue 299)
+
+### Asked (issue 299, 2026-12-02)
+
+`tools/list` lacked `required`, parameter descriptions and `outputSchema`, and the enums
+disagreed with what the server accepts.
+
+### Found
+
+Measured over all 135 catalog tools (`TestMCPToolSchemas`), before and after:
+
+| | before | after |
+|---|---|---|
+| tools with `required` | 8 | 42 |
+| full list | 160,955 B | 189,509 B |
+| brief list (default) | 58,189 B | 63,471 B |
+| tools with `outputSchema` | 0 | 26 (full list only) |
+
+- The full schema already held a description for every proto field with a comment (703
+  arguments); the brief list dropped them all.
+- Enums listed `TASK_STATE_DOING`; `enumValue` also takes `doing`, `depends_on`, singular
+  or plural, any case.
+- A tool with an outputSchema must send structuredContent, which doubles the answer. The
+  answer-size work is on another branch, so the brief list keeps text only.
+
+### Decided and built
+
+ADR 0039. REQUIRED added to the request fields of the task, function, agent, debug,
+decide and source services (generated Go and descriptor regenerated). Short enum names in
+the input schema. The brief list keeps a first sentence for required and enum arguments
+(reusing `firstSentence`, the text describe_tools returns). `transcode.OutputSchema`
+and `structuredResult` give the task and function tools their outputSchema in the full
+list. The brief list grew 5.3 KB (9 percent) and the full list 28.5 KB; the full growth is
+the schemas and the doubled enum lists.
+
+### Not done
+
+The default brief list has no outputSchema. Streaming and line-paged tools have none.
+
 ## Alternatives considered
 
 - **Give `CoChangesQuery` a form over a set of paths** (the study's first suggestion).
@@ -282,3 +321,4 @@ arms.
     `src/protocol/mcpsize.go` the 19 listed tests start with `mcprows_test.go`,
     `mcpsize_test.go` and `protocol_test.go`; with `tests=direct` only those three
     remain. Test: `TestAgentTools`.
+- 2026-12-02: issue 299 built: required on 42 tools, short enum names, outputSchema on 26 tools in the full list (ADR 0039).

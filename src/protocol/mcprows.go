@@ -22,7 +22,8 @@ var (
 // mcpJSON is an answer as an MCP tool gives it. An answer with rows in a Batch (the
 // answer of function_call and function_test) gives them as source_run_query does: the
 // column names in "columns" and each row as a list in "rows", with the values of
-// jsonval and a null as null. Its run keeps the id and duration_ms, and the status only when it is not
+// jsonval and a null as null (batchRows leaves out the columns that are all null and the
+// nulls that end a row). Its run keeps the id and duration_ms, and the status only when it is not
 // "ok"; the whole run is on function_get_run. A model reads every byte of an MCP answer:
 // in columns, with int64 values as strings and the whole run, a short answer was two to
 // four times the size of the same rows from source_run_query. Any other answer, and every
@@ -100,18 +101,42 @@ func convert(m protoreflect.Message, to proto.Message) error {
 }
 
 // batchRows is a Batch as source_run_query answers rows: the column names, and each
-// row as a list of JSON values. A null, and a value a column lacks, is null.
+// row as a list of JSON values. A null, and a value a column lacks, is null. Two things
+// carry no information and are left out: a column that is null in every row (of a batch
+// with rows) is not listed, and a row ends after its last value that is not null, so
+// a row may be shorter than columns and the cells it lacks are null.
 func batchRows(b *functionv1.Batch) (columns, rows []byte, err error) {
-	names := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
-	for i, c := range b.GetColumns() {
-		names.Values[i] = structpb.NewStringValue(c.GetName())
-	}
 	n := int(b.GetRows())
+	cells := make([][]*structpb.Value, len(b.GetColumns()))
+	var keep []int
+	for i, c := range b.GetColumns() {
+		cells[i] = make([]*structpb.Value, n)
+		used := n == 0
+		for r := range n {
+			cells[i][r] = cell(c, r)
+			if _, null := cells[i][r].GetKind().(*structpb.Value_NullValue); !null {
+				used = true
+			}
+		}
+		if used {
+			keep = append(keep, i)
+		}
+	}
+	names := &structpb.ListValue{Values: make([]*structpb.Value, len(keep))}
+	for k, i := range keep {
+		names.Values[k] = structpb.NewStringValue(b.GetColumns()[i].GetName())
+	}
 	list := &structpb.ListValue{Values: make([]*structpb.Value, n)}
 	for r := range n {
-		row := &structpb.ListValue{Values: make([]*structpb.Value, len(b.GetColumns()))}
-		for i, c := range b.GetColumns() {
-			row.Values[i] = cell(c, r)
+		row := &structpb.ListValue{Values: make([]*structpb.Value, len(keep))}
+		for k, i := range keep {
+			row.Values[k] = cells[i][r]
+		}
+		for len(row.Values) > 0 {
+			if _, null := row.Values[len(row.Values)-1].GetKind().(*structpb.Value_NullValue); !null {
+				break
+			}
+			row.Values = row.Values[:len(row.Values)-1]
 		}
 		list.Values[r] = structpb.NewListValue(row)
 	}

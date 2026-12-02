@@ -48,6 +48,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | --- | --- | --- |
 | `MembershipLog` | 2 kept, 4 windows, under a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
 | `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
+| `InviteJoin` | 1 kept (7 invariants), 4 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 
 ## Reading a trace
 

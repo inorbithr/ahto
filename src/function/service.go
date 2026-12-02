@@ -224,6 +224,28 @@ func (s *Server) Start(ctx context.Context) {
 	}
 }
 
+// ColumnDocs are the column descriptions the loaded functions give, by output table then
+// column, for the query schema. A column with no description is left out.
+func (s *Server) ColumnDocs() map[string]map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]map[string]string{}
+	for _, e := range s.fns {
+		if e.fn == nil {
+			continue
+		}
+		m := e.fn.Manifest
+		docs := map[string]string{}
+		for _, c := range m.Output.Columns {
+			if c.Description != "" {
+				docs[c.Name] = c.Description
+			}
+		}
+		out[m.Output.Table] = docs
+	}
+	return out
+}
+
 // Close frees every function and the runtime.
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
@@ -473,12 +495,17 @@ func readFolder(raw string, roots []string) (manifest, module []byte, err error)
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "no folder %s", raw)
+	}
 	if err != nil {
-		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, nil, status.Errorf(codes.InvalidArgument, "cannot open the folder %s", raw)
 	}
 	defer func() { _ = root.Close() }()
-	if manifest, err = root.ReadFile(ManifestFile); err != nil {
-		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	if manifest, err = root.ReadFile(ManifestFile); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "no %s in %s", ManifestFile, raw)
+	} else if err != nil {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "cannot read %s in %s", ManifestFile, raw)
 	}
 	m, err := ParseManifest(manifest)
 	if err != nil {
@@ -486,7 +513,7 @@ func readFolder(raw string, roots []string) (manifest, module []byte, err error)
 	}
 	st, err := root.Stat(path.Clean(m.Module))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, dir)
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, raw)
 	}
 	if err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
@@ -788,7 +815,7 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 func columnInfo(cs Columns) []*functionv1.OutputColumn {
 	out := make([]*functionv1.OutputColumn, len(cs))
 	for i, c := range cs {
-		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
+		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type), Description: c.Description}
 	}
 	return out
 }

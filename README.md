@@ -53,16 +53,61 @@ change between releases.
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh       # Linux and macOS, amd64 and arm64; no sudo
-ahto crawl https://github.com/golang/example
-ahto query sql "select author_name, count(*) as commits
-                from commits group by 1 order by 2 desc limit 10"
+ahto setup                                        # connect your coding agents: do this first
+ahto crawl https://github.com/golang/example      # copy the history to your disk and parse it
+ahto function call explain_symbol name=cleanListing   # what a symbol is, who calls it, who owns it
+ahto security posture                             # grade the repository's safety at its head
+ahto history gotypes/weave.go                     # the commits that changed a path
 ahto serve      # then open http://127.0.0.1:8080: the web app, with the API also below /api
 ```
+
+`ahto setup` registers the MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS
+Code and installs the `ahto-mcp` skill (`--dry-run` changes nothing). Agents reach it while
+`ahto serve` runs. SQL stays one command away: `ahto query sql "select count(*) from
+commits"` ([querying](docs/querying.md)).
 
 The install checks the binary against the release's `SHA256SUMS` and puts it in
 `~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
+
+### What the CLI covers
+
+Start with `ahto setup`: it connects your coding agents, and without it they do not see
+ahto. The groups and their order are the ones `ahto --help` prints;
+[commands](docs/commands.md) has every subcommand.
+
+| Command | What it does | Docs |
+|---|---|---|
+| **Start here** | | |
+| **`setup`** | connect your coding agents to ahto: the MCP server and its skill | [set up coding agents](docs/gateway.md#set-up-coding-agents) |
+| `crawl` | fetch repositories into the lake and index them | [getting started](docs/getting-started.md#choosing-what-to-crawl) |
+| `serve` | run the gateway: every API and the MCP tools on one port | [the gateway](docs/gateway.md) |
+| **Ask the lake** | | |
+| `function` | list, call, test and start functions over the lake | [querying](docs/querying.md#functions) |
+| `query` | run SQL over the lake and list its tables | [querying](docs/querying.md) |
+| `files`, `history`, `inspect` | files at a ref, commits that change a path, one commit, tree, blob or tag | [commands](docs/commands.md#ask-the-lake) |
+| `security` | check repositories against vulnerability advisories, and files for secrets | [security](docs/security.md) |
+| `deps` | plan dependency updates from the versions the registries list | [security](docs/security.md#keeping-dependencies-current) |
+| **Look after the lake** | | |
+| `repo` | list, show and remove the repositories in the lake | [commands](docs/commands.md#look-after-the-lake) |
+| `login` | show, check or keep the login for an https remote | [private repositories](docs/private-repositories.md) |
+| `parse` | parse the source files a crawl has not parsed yet | [parsing](docs/parsing.md) |
+| `storage` | look after the lake on disk | [the lake](docs/lake.md) |
+| **Gateway** | | |
+| `mcp-tools`, `write-token`, `ui` | the MCP tool list, the write token, a web sign-in code | [commands](docs/commands.md#gateway) |
+| `node`, `migrate` | what this node reports; schema migrations | [commands](docs/commands.md#gateway) |
+| **Agents and peers** | | |
+| `agent` | run a coding agent here or on a peer, and read its runs; off by default, and a run on a peer needs Linux and Firecracker | [agents](docs/agents.md) |
+| `task` | list, add, change and plan the tasks of this node | [the task service](docs/gateway.md#the-task-service) |
+| `decide` | typed questions about a state, answered with probabilities | [configuration](docs/configuration.md#decisions) |
+| `p2p` | a peer-to-peer node and its network's members | [networking](docs/networking.md) |
+| **Look after ahto** | | |
+| `doctor`, `version`, `config` | check Git, the lake and DuckDB; versions; settings in effect | [configuration](docs/configuration.md) |
+| `upgrade` | replace this ahto with the newest release | [getting started](docs/getting-started.md) |
+| **Tools** | | |
+| `check`, `cas` | run checks, skipping the unchanged ones; a content-addressed store and Go build cache | [checks](docs/checks.md) |
+| `bench`, `sandbox` | measure what ahto saves an agent on a history; the root sandbox host | [commands](docs/commands.md#tools) |
 
 <!-- private:start -->
 `ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
@@ -74,20 +119,16 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 
 ## What you get
 
-- **The whole history as tables.** Commits, trees, blobs, tags and refs as Parquet, read
-  with the DuckDB engine inside the binary ([querying](docs/querying.md), [the lake](docs/lake.md)).
-- **Code that is understood.** Symbols, imports, calls and syntax trees ([parsing](docs/parsing.md)).
-- **Risk at any commit.** OSV, CISA KEV and EPSS advisories against your pinned packages,
-  and a scan for secrets and dangerous calls ([security](docs/security.md)).
-- **A web app.** Code browser, 3D city, canvas, SQL workbench and these docs, built in
-  ([the web app](docs/gateway.md#the-web-app)).
-- **One port.** MCP for agents; REST, gRPC, JSON-RPC, GraphQL, WebSocket and MQTT for
-  programs ([the gateway](docs/gateway.md)).
-- **Agents that run from the gateway,** off by default ([agents](docs/agents.md)).
-- **Tools around your code.** `ahto check`, `ahto task` and traces mapped to commits
-  ([checks](docs/checks.md), [how to](docs/how-to.md), [debugger](docs/debugger.md)).
-- **Networks of your own machines,** with keys, a signed membership log and sign-in; lake
-  data does not move between peers yet ([networking](docs/networking.md), [identity](docs/identity.md)).
+| You get | Docs |
+|---|---|
+| The whole history as Parquet tables, read by the DuckDB engine inside the binary | [querying](docs/querying.md), [the lake](docs/lake.md) |
+| Symbols, imports, calls and syntax trees | [parsing](docs/parsing.md) |
+| Risk at any commit: OSV, CISA KEV and EPSS advisories against your pinned packages, and a scan for secrets and dangerous calls | [security](docs/security.md) |
+| A web app: code browser, 3D city, canvas, SQL workbench and these docs | [the web app](docs/gateway.md#the-web-app) |
+| One port: MCP for agents; REST, gRPC, JSON-RPC, GraphQL, WebSocket and MQTT for programs | [the gateway](docs/gateway.md) |
+| Agents that run from the gateway (off by default) | [agents](docs/agents.md) |
+| `ahto check`, `ahto task` and traces mapped to commits | [checks](docs/checks.md), [how to](docs/how-to.md), [debugger](docs/debugger.md) |
+| Networks of your own machines: keys, a signed membership log and sign-in (lake data does not move between peers yet) | [networking](docs/networking.md), [identity](docs/identity.md) |
 
 <!-- private:start -->
 <table>
@@ -121,25 +162,23 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 
 ## The API
 
-For agents: `ahto serve` puts MCP at `http://127.0.0.1:8080/mcp` (port 8080 by default,
-loopback only). Register it with every coding agent on the machine, and install the skill:
+`ahto serve` listens on `127.0.0.1:8080` (loopback only by default). One port, every surface:
 
-```sh
-ahto setup --dry-run    # say what it would do
-ahto setup              # Claude Code, Codex, Gemini CLI, Cursor and VS Code
-```
+| Surface | Where | For |
+|---|---|---|
+| MCP | `/mcp` (`/sse` is the older transport; `ahto serve --stdio` for a client that starts ahto) | coding agents, set up by `ahto setup` |
+| REST, JSON-RPC, GraphQL | `/v1/...`, `/rpc`, `/graphql` | programs |
+| WebSocket, MQTT over WebSocket | `/ws`, `/mqtt` | programs |
+| gRPC, Arrow streams | the same port | programs |
+| `/openapi.json`, `/llms.txt` | the same port | descriptions of all of the above |
 
-`ahto serve --stdio` and the older SSE transport (`/sse`) serve the same tools. For
-programs, the same port answers REST at `/v1/...`, JSON-RPC at `/rpc`, GraphQL at
-`/graphql`, WebSocket at `/ws`, MQTT over WebSocket at `/mqtt`, gRPC and Arrow streams;
-`/openapi.json` and `/llms.txt` describe them. [The gateway](docs/gateway.md) covers each
-surface, and the [API explorer](https://demo.ahto.dev/docs/api) runs on the live demo.
+[The gateway](docs/gateway.md) covers each surface, and the
+[API explorer](https://demo.ahto.dev/docs/api) runs on the live demo.
 
 ## Languages
 
-ahto parses these languages into symbols, imports, calls, comments and syntax trees. Go uses
-Go's own `go/parser`; every other language uses a tree-sitter grammar compiled into the
-binary.
+Symbols, imports, calls, comments and syntax trees. Go uses Go's own `go/parser`; every
+other language uses a tree-sitter grammar compiled into the binary.
 
 | Language | Extensions |
 |---|---|

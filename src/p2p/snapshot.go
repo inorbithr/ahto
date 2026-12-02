@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +14,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
@@ -251,8 +253,21 @@ func CheckPolicy(profile string, outage time.Duration) error {
 }
 
 // live reports whether a grant counts: found, live, unexpired, and the log readable here.
-func (s *Snapshot) live(g Grant, ok bool) bool {
-	return ok && !s.blocked && g.Live && (g.Expires == 0 || time.Now().Unix() < g.Expires)
+func (s *Snapshot) live(g Grant, ok bool) bool { return s.liveAt(g, ok, time.Now()) }
+
+// liveAt is live as of at: the grant's expiry is judged against at, not now.
+func (s *Snapshot) liveAt(g Grant, ok bool, at time.Time) bool {
+	return ok && !s.blocked && g.Live && (g.Expires == 0 || at.Unix() < g.Expires)
+}
+
+// AdmitsAt is Admits judged on the grant as the log stood at at: build s with
+// LogV2.SnapshotAt(at), so a later revoke or expiry change does not count.
+func (s *Snapshot) AdmitsAt(id peer.ID, at time.Time) (live, named bool) {
+	if s == nil || s.blocked {
+		return false, false
+	}
+	g, ok := s.peers.get(id)
+	return s.liveAt(g, ok, at), ok
 }
 
 // Admits says whether the log lets peer id connect, and whether it decides at all: named is
@@ -734,7 +749,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no such principal, or role bits past 32")
 		}
 		glob := string(f1) // "" is network-wide
-		if _, err := path.Match(glob, ""); err != nil {
+		if err := repoglob.Syntax(glob); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
@@ -1046,6 +1061,16 @@ func (l *LogV2) HeadAt(n uint64) (h [32]byte, ok bool) {
 	return h, true
 }
 
+// Fingerprint is the hash of the genesis entry in hex, "" while the log is empty: the
+// network's identity, the same definition as Log.Fingerprint.
+func (l *LogV2) Fingerprint() string {
+	h, ok := l.HeadAt(1)
+	if !ok {
+		return ""
+	}
+	return hex.EncodeToString(h[:])
+}
+
 // Since is the entries from index n on, nil when there are none. The entries are the
 // log's; the caller must not change them.
 func (l *LogV2) Since(n uint64) [][]byte {
@@ -1107,6 +1132,30 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	l.raws = append(l.raws, e.Raw)
 	l.head = h
 	return nil
+}
+
+// SnapshotAt is the snapshot the log had at at: the entries made at or before at, applied
+// in order, so a peer revoked later is still live in it. It replays held entries, which were
+// verified when they came in, so it checks no signature. Entry times never go back, so the
+// replay stops at the first later entry. Nil when no entry is that old.
+func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
+	l.mu.Lock()
+	raws := slices.Clone(l.raws)
+	l.mu.Unlock()
+	past := NewLogV2(l.network, l.ca, l.methods)
+	for _, raw := range raws {
+		e, err := ParseV2(raw)
+		if err != nil || at.Unix() < 0 || e.Time > uint64(at.Unix()) {
+			break
+		}
+		if past.take(e, sha256.Sum256(raw)) != nil {
+			return nil
+		}
+	}
+	if len(past.raws) == 0 {
+		return nil
+	}
+	return past.st.snapshot(past.methods)
 }
 
 // Add signs d as the next entry with key and appends it, filling index, prev, signer and,

@@ -12,6 +12,7 @@ syntax = "proto3";
 package ahto.p2p.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1";
 
@@ -38,6 +39,16 @@ service P2PService {
   rpc ListPeers(ListPeersRequest) returns (ListPeersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/p2p/networks/{network}/peers"};
+  }
+  // Says what the network's membership log held about one peer at a past time: the log
+  // entries stamped at or before `at`, applied in order. It is the question a signed
+  // document asks ("was this key a live member when it signed?"), so it answers about one
+  // peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+  // a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+  // run; FAILED_PRECONDITION for a network that does not admit by log.
+  rpc GetMemberAt(GetMemberAtRequest) returns (GetMemberAtResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/p2p/networks/{network}/members/{peer_id}/at"};
   }
 }
 
@@ -144,4 +155,30 @@ message Peer {
   string direction = 4;
   // The smoothed round-trip time in milliseconds. 0 before the first measurement.
   uint32 latency_ms = 5;
+}
+
+// GetMemberAtRequest is the input of GetMemberAt.
+message GetMemberAtRequest {
+  // The network id.
+  string network = 1;
+  // The peer ID to look up.
+  string peer_id = 2;
+  // The time to look at. Required.
+  google.protobuf.Timestamp at = 3;
+}
+
+// GetMemberAtResponse is what the log held about one peer at a time.
+message GetMemberAtResponse {
+  // Whether the log named the peer by then. False for a peer admitted later or never.
+  bool found = 1;
+  // Whether it could connect then: named, not revoked, not expired.
+  bool live = 2;
+  // Whether the log had revoked it by then.
+  bool revoked = 3;
+  // Its name in the log then.
+  string name = 4;
+  // Its roles then.
+  repeated string roles = 5;
+  // When its admission ended, as the log then said. Unset when it never did.
+  google.protobuf.Timestamp expires = 6;
 }
