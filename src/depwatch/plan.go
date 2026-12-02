@@ -99,11 +99,15 @@ func planWant(p Policy, w Want, rows []lake.PackageVersionRow, now time.Time) []
 	cur := w.Current
 	pre := semver.Prerelease(canon(cur)) != "" && (w.Ecosystem != deps.Go || !module.IsPseudoVersion(cur))
 	dots := strings.Count(cur, ".")
+	// Go refuses +incompatible for a module that has a go.mod, so a module not already on one
+	// never moves to one.
+	noIncompat := w.Ecosystem == deps.Go && !strings.HasSuffix(cur, "+incompatible")
 	var minor, major []candidate
 	for _, r := range rows { // oldest first
 		v := r.Version
 		if r.Yanked || !deps.IsVersion(v) || deps.Compare(w.Ecosystem, v, cur) <= 0 ||
-			(!pre && semver.Prerelease(canon(v)) != "") {
+			(!pre && semver.Prerelease(canon(v)) != "") ||
+			(noIncompat && strings.HasSuffix(v, "+incompatible")) {
 			continue
 		}
 		to := v
