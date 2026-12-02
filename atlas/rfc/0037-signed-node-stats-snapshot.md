@@ -89,7 +89,7 @@ of starting another.
 {
   "schema": "ahto.node.stats/v1",
   "body": "{\"measured_at\":\"2026-12-01T15:00:00Z\",...}",
-  "fingerprint": "sha256:9f2c...",
+  "fingerprint": "9f2c...",
   "key": "01...",
   "signature": "base64..."
 }
@@ -123,7 +123,7 @@ out; the answer says which stores timed out.
 
 ### The command
 
-- `ahto node stats` prints the snapshot as a table; `-json` prints the document;
+- `ahto node stats` prints the snapshot as a table; `--json` prints the document;
   `--window 10s` sets the window. It calls the gateway on the same machine, the way `ahto ui`
   does.
 - `ahto node stats verify <file>` checks the schema, the domain prefix and the signature, and
@@ -152,6 +152,82 @@ old, it says how old. The demo's operator writes the file; nobody else deploys t
    document's schema. Tests: the command against a real `serve` on port 0 writes a document that
    `verify` accepts; `verify` refuses a changed body, another fingerprint and another schema.
 3. **The proof page** (the site's repository): it reads the file and checks it at build.
+
+## Built: chunk 1 (2026-12-01)
+
+- **What landed.** `GetNodeStats` on DebugService and `GET /v1/debug/node/stats`, the
+  `src/nodestats` package (Linux, macOS, and a fallback that leaves out what it cannot read),
+  and the access rules above. Every chunk 1 test in the list is in the PR, plus the full access
+  table through a real gateway with sign-in on and off.
+- **Where it differs from the text above.**
+  - The fingerprint is the bare hex that `p2p` already answers for a network, with no `sha256:`
+    prefix, so it matches what every other surface shows.
+  - A node with no network key answers `UNAVAILABLE` (HTTP 503), and so does a gateway with no
+    p2p server (`serve --stdio`, `mcp-tools`).
+  - Which stores timed out is `disk.timed_out`, inside the signed body, so a reader cannot be
+    told a smaller list than the node measured.
+  - A store that is one file (not a folder) is measured with one `stat`, not walked.
+- **An access-control change.** With sign-in on, a public or remote gateway used to deny
+  DebugService with the glob `debug.*`. It now denies each DebugService method by name except
+  `GetNodeStats`, which the admin-only rule guards instead. DebugService has no streaming
+  methods, so no method escapes the list; a test lists them.
+- **Duplicates found, left for their own change.** Domain-prefixed signing existed in three
+  places (the invite, the sign-in challenge and this snapshot); the fold below joins two of them.
+  `src/perf` reads `runtime/metrics` with an unexported helper; `nodestats` reads its two
+  metrics directly rather than export it.
+
+## Built: one domain signer (2026-12-01)
+
+- **What landed.** `p2p.SignDomain(k, domain, msg)` signs SHA-256 of the domain followed by the
+  message with any log key (ed25519, P-256, ML-DSA-65), through the same `sign` the membership
+  log uses. `p2p.VerifyDomain` and `p2p.DomainDigest` go with it. The snapshot's `Build` and
+  `Verify`, `identity.SignKeyChallenge` and the sign-in verifier now call them. No signature
+  changes: a test pins one ed25519 signature made the old way.
+- **A bug it fixed.** `SignKeyChallenge` with a P-256 device key answered an ASN.1 (DER)
+  signature, which the verifier refuses, so such a key could not sign in through it. It now
+  answers `r || s` with the low `s`, as the log does. The new test fails on the old code.
+- **The seven domains**, and why five stay where they are:
+
+  | Domain | Where | Through `SignDomain` |
+  |---|---|---|
+  | `ahto/signin/v2\n` | `identity.SignContext` | yes |
+  | `ahto/node-stats/v1\n` | `nodestats.Domain` | yes |
+  | `ahto/p2p-invite/v1\n` | `cli` invite | no: raw ed25519 over the bytes with the CA key, not a digest |
+  | `ahto/members/v1\n` | `p2p` log v1 | no: part of the log's stored format |
+  | `ahto/members/v2\x00` | `p2p` log v2 | no: part of the log's stored format |
+  | `ahto/person/v1\n` | `identity` invites | no: a hash, never signed |
+  | `ahto-poc` | `identity.PossessionContext` | no: only verified here; the browser signs it |
+
+- **The guard.** A test in `cli` lists all seven and fails if one equals or begins another, so a
+  message signed under one domain cannot pass under another. `p2p` pins its two unexported log
+  domains so that list cannot drift.
+
+## Built: chunk 2 (2026-12-01)
+
+- **What landed.** `ahto node stats` asks the gateway on this machine for `GetNodeStats`, checks
+  the answer with `nodestats.Verify` like any saved file, and prints a table or, with `--json`,
+  the signed document. `--window` takes whole seconds from 1 to 60; anything else is refused
+  before the call. A field the OS cannot measure prints as "not measured", a store walk that
+  stopped prints as "timed out".
+- **Sign-in.** The command asks over loopback with no session first. Only a 401 makes it sign in
+  as the node's owner, the way `ahto ui` does; a 503 (no key, no p2p server) is shown as the
+  handler's own message. `callProto` now returns a typed `gatewayError` with the status, so the
+  fallback reads the status instead of matching text.
+- **`ahto node stats verify <file|->`** checks the schema, the domain and the signature, and prints
+  `signature`, `fingerprint`, `peer` (derived from an ed25519 key; other key types print none)
+  and `measured_at`. `--fingerprint` refuses a document from another network, ignoring case.
+  Standard input is read up to 1 MiB.
+- **Reuse, not copies.** The table formats bytes with `perf.ByteSize` (exported for this) rather
+  than a second formatter, and the command verifies with `nodestats.Verify` rather than its own
+  check.
+- **Docs.** `docs/debugger.md` has a "Node stats" section (the document, who can ask, what
+  verify proves and what it does not); `docs/commands.md` lists the command.
+- **Deferred.** The live-member check (on a node in the same network, refuse a key that was not
+  a member of the log at `measured_at`) is not built: it needs the log's history by time, which
+  the CLI cannot read without a running node. It comes with chunk 3 or its own change.
+- **Proof.** Grouped CLI tests through a real gateway, with sign-in on and off; five mutations
+  (the 401 condition, the fingerprint compare, skipping `Verify`, fractional windows, `keyPeer`
+  answering none) each fail them.
 
 ## Risks
 

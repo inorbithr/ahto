@@ -191,3 +191,19 @@ export function changesOf(rows: Row[]): { at: number[]; count: number } {
   }
   return { at, count };
 }
+
+/** The run of changed rows, with `context` unchanged rows around it, nearest to line `line` of the new text:
+ *  what a crash page shows of a file's changes beside the line that broke. Null when nothing changed. */
+export function hunkNear(rows: Row[], line: number, context = 2): Row[] | null {
+  let best: Row[] | null = null;
+  let gap = Infinity;
+  for (const p of foldRows(rows, context)) {
+    if (p.kind !== "rows" || !p.rows.some((r) => r.kind !== "same")) continue;
+    const bs = p.rows.flatMap((r) => (r.b == null ? [] : [r.b]));
+    const lo = Math.min(...bs);
+    const hi = Math.max(...bs);
+    const d = !bs.length ? Infinity : line < lo ? lo - line : line > hi ? line - hi : 0;
+    if (!best || d < gap) [best, gap] = [p.rows, d];
+  }
+  return best;
+}

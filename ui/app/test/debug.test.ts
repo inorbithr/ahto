@@ -7,8 +7,15 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
 import {
+  agentFailure,
+  agentSessionAt,
+  indentJSON,
+  maskedCount,
   attrOf,
   buildsOf,
+  commitsSince,
+  lastGoodBuild,
+  ranClean,
   codeHref,
   focusOf,
   httpStatusOf,
@@ -58,6 +65,10 @@ import {
   runUsage,
   usdText,
   seqGaps,
+  parseWatches,
+  watchProblem,
+  watchValue,
+  WATCH_MAX,
   toolParts,
   type AgentRun,
   type Build,
@@ -67,6 +78,15 @@ import {
   type Span,
   type Target,
   type TraceSummary,
+  type LogRecord,
+  RECORD_LIMITS,
+  frameOf,
+  probeKind,
+  recordStep,
+  recordings,
+  stepBefore,
+  stepMoves,
+  varChanges,
 } from "../src/debug.ts";
 
 // Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
@@ -470,6 +490,36 @@ test("builds: one row per service and commit, the newest first", () => {
   );
 });
 
+test("lastGoodBuild: the newest earlier build of the same repository that ran clean", () => {
+  const b = (commit: string, version: string, first: string, n: Partial<Build> = {}): Build => ({ commit, version, repository: "r1", modified: false, first_seen: first, last_seen: first, ...n });
+  const t: Target = {
+    service: "shop",
+    traces: "0",
+    errors: "0",
+    logs: "0",
+    crashes: "0",
+    last_seen: null,
+    builds: [
+      b("bad", "v4", "2026-11-30T12:00:00Z", { traces: "9", errors: "2", crashes: "1" }),
+      b("later", "v5", "2026-11-30T13:00:00Z", { traces: "4" }),
+      b("fails", "v3", "2026-11-30T11:00:00Z", { traces: "3", errors: "1" }),
+      b("other", "v2b", "2026-11-30T10:30:00Z", { traces: "3", repository: "r2" }),
+      b("silent", "v2a", "2026-11-30T10:15:00Z"),
+      b("good", "v2", "2026-11-30T10:00:00Z", { logs: "5" }),
+      b("good", "v2-pseudo", "2026-11-30T09:00:00Z", { traces: "1" }),
+      b("old", "v1", "2026-11-30T08:00:00Z", { traces: "7" }),
+    ],
+  };
+  const r = lastGoodBuild(t, "v4");
+  assert.equal(r?.bad.build.commit, "bad");
+  assert.equal(r?.good.build.commit, "good", "not a later build, one that failed, another repository's or one that sent nothing");
+  assert.deepEqual([r?.good.versions, r?.good.build.traces, r?.good.build.logs], [2, "1", "5"], "the counts of a commit's versions add up");
+  assert.ok(ranClean(r!.good.build) && !ranClean(r!.bad.build));
+  assert.equal(lastGoodBuild(t, "v1"), null, "nothing before the oldest");
+  assert.equal(lastGoodBuild({ ...t, builds: [b("", "e2e", "2026-11-30T12:00:00Z")] }, "e2e"), null, "a build with no commit has no range");
+  assert.equal(lastGoodBuild(t, "missing"), null);
+});
+
 test("attrOf and httpStatusOf read the first attribute a span carries, new names before old", () => {
   const s = { ...span("a", "", 0, 1), attributes: [{ key: "http.status_code", value: "404" }, { key: "db.system", value: "" }] };
   assert.equal(httpStatusOf(s), "404");
@@ -708,4 +758,228 @@ test("a value on the code line is short: a list or a map by its size, text cut w
   assert.equal(valueShort('{"a":1}'), "{1 field}");
   assert.equal(valueShort("abcdef", 4), "abc…");
   assert.equal(valueShort("abc", 4), "abc");
+});
+
+test("commitsSince: the commits after the good one, or all with found false", () => {
+  const h = ["c4", "c3", "c2", "c1"].map((id) => ({ commit: `${id}aaaaaaaa` }));
+  assert.deepEqual(commitsSince(h, "c2aaaaaaaa"), { commits: h.slice(0, 2), found: true });
+  assert.deepEqual(commitsSince(h, "c2aa"), { commits: h.slice(0, 2), found: true });
+  assert.deepEqual(commitsSince(h, "c4aaaaaaaa"), { commits: [], found: true });
+  assert.deepEqual(commitsSince(h, "c9"), { commits: h, found: false });
+  assert.deepEqual(commitsSince(h, ""), { commits: h, found: false });
+});
+
+// Watches (the canvas's Snapshot frame): worked out in the browser from what one hit kept, the values encoded as the
+// Go SDK writes them (sdk/go/probe/capture.go) and the gateway sends them (src/debug/otlp.go: scalars as text).
+test("watchValue reads the canvas's watches from a snapshot hit", () => {
+  const vars: [string, string][] = [
+    ["total", JSON.stringify({ Cents: -499, Currency: "EUR" })],
+    ["c", JSON.stringify({ ID: "c-1", Coupons: [{ Code: "SAMPLE50" }, { Code: "SAMPLE10" }], Owner: "nil" })],
+    ["cp", JSON.stringify({ Code: "SAMPLE50", Pct: 50 })],
+    ["n", "-499"],
+    ["ok", "true"],
+    ["name", "basket"],
+    ["token", "[redacted]"],
+    ["body", "[cut]"],
+  ];
+  const w = (e: string) => watchValue(e, vars);
+  assert.deepEqual(w("total.Cents"), { kind: "value", text: "-499" });
+  assert.deepEqual(w("len(c.Coupons)"), { kind: "value", text: "2" });
+  assert.deepEqual(w("cp.Code"), { kind: "value", text: '"SAMPLE50"' });
+  assert.deepEqual(w("total.Cents < 0"), { kind: "value", text: "true" });
+  assert.deepEqual(w("c.Coupons[1].Code == \"SAMPLE10\" && cp.Pct * 2 == 100"), { kind: "value", text: "true" });
+  assert.deepEqual(w("c.Owner == nil"), { kind: "value", text: "true" });
+  assert.deepEqual(w("n + 1"), { kind: "value", text: "-498" });
+  assert.deepEqual(w("!ok || name == `basket`"), { kind: "value", text: "true" });
+  assert.deepEqual(w("total"), { kind: "value", text: "{2 fields}" });
+  assert.deepEqual(w("c.Coupons"), { kind: "value", text: "[2 items]" });
+  assert.deepEqual(w("c[\"ID\"] + \"/x\""), { kind: "value", text: '"c-1/x"' });
+  assert.equal(w("token").kind, "masked");
+  assert.equal(w("len(token)").kind, "masked");
+  assert.equal(w("body").kind, "cut");
+  // Short-circuit: the right side is never read.
+  assert.deepEqual(w("false && token == \"x\""), { kind: "value", text: "false" });
+  const unset = w("missing.Field");
+  assert.equal(unset.kind, "unset");
+  assert.match(unset.text, /missing is not among/);
+  assert.match(w("cp.Nope").text, /has no field Nope/);
+  assert.match(w("c.Coupons[5]").text, /out of range: c.Coupons has 2 items/);
+  assert.match(w("name.Len").text, /text, so it has no field Len/);
+  assert.match(w("c.Owner.X").text, /c.Owner is nil/);
+  assert.match(w("total == 1").text, /compared with nil/);
+  assert.match(w("ok + 1").text, /cannot work on/);
+  assert.match(w("!n").text, /needs a bool/);
+});
+
+test("watchValue knows what the SDK cut", () => {
+  const vars: [string, string][] = [
+    ["items", JSON.stringify([1, 2, 3, "[+61 more]"])],
+    ["m", JSON.stringify({ a: 1, "…": "[+9 more]" })],
+    ["s", "abc…"],
+    ["big", "18446744073709551615"],
+    ["f", "1.5"],
+  ];
+  const w = (e: string) => watchValue(e, vars);
+  assert.deepEqual(w("len(items)"), { kind: "value", text: "64" });
+  assert.deepEqual(w("items[2]"), { kind: "value", text: "3" });
+  assert.equal(w("items[10]").kind, "cut");
+  assert.equal(w("items[64]").kind, "error");
+  assert.deepEqual(w("len(m)"), { kind: "value", text: "10" });
+  assert.equal(w("m.zz").kind, "cut");
+  assert.deepEqual(w("items"), { kind: "value", text: "[64 items]" });
+  assert.equal(w("len(s)").kind, "cut");
+  assert.deepEqual(w("big"), { kind: "value", text: "18446744073709551615" });
+  assert.deepEqual(w("big - 1 > 18446744073709551613"), { kind: "value", text: "true" });
+  assert.deepEqual(w("big == 18446744073709551615"), { kind: "value", text: "true" });
+  assert.match(w("big + f").text, /fraction/);
+  assert.deepEqual(w("f * 2"), { kind: "value", text: "3" });
+});
+
+test("watchProblem checks a watch before it is kept, and parseWatches reads what was kept", () => {
+  assert.equal(watchProblem("a.b[0] == \"x\""), "");
+  assert.equal(watchProblem(" "), "Write an expression.");
+  assert.match(watchProblem("a +"), /Expected a value at the end/);
+  assert.match(watchProblem("a b"), /Unexpected at "b" \(column 3\)/);
+  assert.match(watchProblem("a # b"), /"#" at column 3/);
+  assert.match(watchProblem("\"open"), /no closing quote/);
+  assert.match(watchProblem("a."), /field name/);
+  assert.match(watchProblem("x".repeat(WATCH_MAX + 1)), /at most/);
+  assert.equal(watchValue("(".repeat(5000) + "1" + ")".repeat(5000), []).kind, "error");
+  assert.deepEqual(parseWatches(JSON.stringify(["a", " a ", "b", 3, "", "x".repeat(WATCH_MAX + 1)])), ["a", "b"]);
+  assert.deepEqual(parseWatches("{"), []);
+  assert.deepEqual(parseWatches(null), []);
+  assert.deepEqual(parseWatches('{"a":1}'), []);
+});
+
+test("agent session log helpers", () => {
+  assert.equal(agentSessionAt("7ca1 x"), "#/debugger/agent/7ca1%20x");
+  assert.equal(agentSessionAt("7ca1", 3), "#/debugger/agent/7ca1?call=3");
+  assert.equal(maskedCount('{"token":"[masked]","a":{"password":"[masked]"},"b":"[masked] text"}'), 2);
+  assert.equal(maskedCount(""), 0);
+  // Every token stays as it was: 1.50 and a 20-digit number are not re-read.
+  assert.equal(indentJSON('{"n":1.50,"big":12345678901234567890,"s":"a, {b}: \\"c\\"","e":{},"l":[ ],"x":[1,{"y":null}]}'),
+    '{\n  "n": 1.50,\n  "big": 12345678901234567890,\n  "s": "a, {b}: \\"c\\"",\n  "e": {},\n  "l": [],\n  "x": [\n    1,\n    {\n      "y": null\n    }\n  ]\n}');
+  assert.equal(indentJSON('{"a":1}', true), '{"a":1}');
+  assert.equal(indentJSON('{"a":'), '{"a":');
+  assert.equal(indentJSON("not json"), "not json");
+  assert.equal(indentJSON(""), "");
+  assert.equal(JSON.stringify(JSON.parse(indentJSON('[{"k":"v w"},2]'))), '[{"k":"v w"},2]');
+  assert.equal(agentFailure("no route matches GET /v1/debug/agent/sessions").title, "This gateway keeps no agent log");
+  assert.equal(agentFailure("the agent session log is kept on a loopback gateway only; this gateway is public").title, "The agent log is off on a public gateway");
+  assert.equal(agentFailure("the agent session log is off while the gateway accepts remote clients (protocol.allow_remote)").title, "The agent log is off while remote clients are allowed");
+  assert.equal(agentFailure('agent session "nope" is not in the log: the gateway restarted or dropped it').title, "This session is no longer in the log");
+  assert.equal(agentFailure("boom").title, "Could not read the agent log");
+});
+
+// Record probes (PRD 0005): a record probe's hits are the steps of recordings.
+const stepLog = (rec: string, step: number, depth: number, fn: string, file: string, line: number, time: string, vars: [string, string][] = [], more: [string, string][] = []): LogRecord => ({
+  time,
+  service: "shop",
+  severity: "INFO",
+  body: "step",
+  trace_id: "",
+  span_id: "",
+  attributes: [
+    ["ahto.probe.kind", "record"],
+    ["ahto.record.id", rec],
+    ["ahto.record.step", String(step)],
+    ["ahto.record.depth", String(depth)],
+    ["code.function.name", fn],
+    ["code.file.path", file],
+    ["code.line.number", String(line)],
+    ...vars.map(([k, v]): [string, string] => [`var.${k}`, v]),
+    ...more,
+  ].map(([key, value]) => ({ key, value })),
+  code: null,
+});
+
+test("a record probe's hit is a step; any other log line is not", () => {
+  const s = recordStep(stepLog("aa", 2, 1, "shop.price", "/b/shop/price.go", 9, "2026-12-02T10:00:00.000002Z"));
+  assert.deepEqual(s && { record: s.record, step: s.step, depth: s.depth, fn: s.fn, path: s.path, line: s.line }, {
+    record: "aa",
+    step: 2,
+    depth: 1,
+    fn: "shop.price",
+    path: "/b/shop/price.go",
+    line: 9,
+  });
+  const plain = stepLog("aa", 1, 0, "f", "a.go", 1, "2026-12-02T10:00:00Z");
+  assert.equal(recordStep({ ...plain, attributes: plain.attributes.filter((a) => a.key !== "ahto.record.id") }), null);
+  assert.equal(recordStep({ ...plain, attributes: plain.attributes.map((a) => (a.key === "ahto.record.step" ? { ...a, value: "0" } : a)) }), null);
+  // A build in the lake gives the repository's path and line, never the build machine's.
+  const inLake = recordStep({ ...plain, code: { repository: "r1", commit: "c", path: "shop/cart.go", line: 40, function: "shop.total", modified: false } });
+  assert.equal(inLake?.path, "shop/cart.go");
+  assert.equal(inLake?.line, 40);
+});
+
+test("recordings group the steps, newest first, each step once, with the callers of step 1", () => {
+  const frames = JSON.stringify(["shop.total cart.go:17", "shop.handle server.go:52", "noise"]);
+  const logs = [
+    stepLog("old", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:00:00Z"),
+    stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
+    stepLog("new", 1, 0, "shop.total", "cart.go", 17, "2026-12-02T10:05:00Z", [], [["ahto.probe.frames", frames]]),
+    stepLog("new", 2, 1, "shop.price", "price.go", 9, "2026-12-02T10:05:00.000010Z"),
+    stepLog("", 1, 0, "x", "x.go", 1, "2026-12-02T11:00:00Z"),
+  ];
+  const r = recordings(logs);
+  assert.deepEqual(r.map((x) => x.id), ["new", "old"]);
+  assert.deepEqual(r[0].steps.map((s) => s.step), [1, 2]);
+  assert.deepEqual(r[0].frames, [
+    { fn: "shop.total", place: "cart.go:17" },
+    { fn: "shop.handle", place: "server.go:52" },
+    { fn: "noise", place: "" },
+  ]);
+  assert.deepEqual(r[1].frames, []);
+  // Frames that are not a JSON list of strings are dropped, not shown half-read.
+  const bad = recordings([stepLog("b", 1, 0, "f", "f.go", 1, "2026-12-02T10:00:00Z", [], [["ahto.probe.frames", "{not json"]])]);
+  assert.deepEqual(bad[0].frames, []);
+  assert.deepEqual(frameOf("pkg.(*T).Run file.go:3"), { fn: "pkg.(*T).Run", place: "file.go:3" });
+});
+
+test("the stepping controls move over, into and out of calls in a recording", () => {
+  // 0 total:17 (d0) → 1 price:9 (d1) → 2 tax:4 (d2) → 3 price:11 (d1) → 4 total:18 (d0) → 5 price:9 (d1)
+  const steps = [
+    { depth: 0, path: "cart.go", line: 17, fn: "total" },
+    { depth: 1, path: "price.go", line: 9, fn: "price" },
+    { depth: 2, path: "tax.go", line: 4, fn: "tax" },
+    { depth: 1, path: "price.go", line: 11, fn: "price" },
+    { depth: 0, path: "cart.go", line: 18, fn: "total" },
+    { depth: 1, path: "price.go", line: 9, fn: "price" },
+  ];
+  assert.deepEqual(stepMoves(steps, 0), { restart: null, back: null, into: 1, over: 4, out: null, again: null });
+  assert.deepEqual(stepMoves(steps, 1), { restart: 0, back: 0, into: 2, over: 3, out: 4, again: 5 });
+  assert.deepEqual(stepMoves(steps, 2), { restart: 0, back: 1, into: 3, over: 3, out: 3, again: null });
+  assert.deepEqual(stepMoves(steps, 5), { restart: 0, back: 4, into: null, over: null, out: null, again: null });
+  assert.deepEqual(stepMoves(steps, 9), { restart: null, back: null, into: null, over: null, out: null, again: null });
+  // Values compare with the step before in the same call of the same function only.
+  assert.equal(stepBefore(steps, 3), 1);
+  assert.equal(stepBefore(steps, 4), 0);
+  assert.equal(stepBefore(steps, 1), null);
+  assert.equal(stepBefore(steps, 5), null);
+  assert.equal(stepBefore(steps, 0), null);
+  assert.deepEqual(
+    [...varChanges({ fn: "price", vars: [["n", "1"], ["s", "a"]] }, { fn: "price", vars: [["n", "2"], ["s", "a"], ["t", "x"]] })],
+    ["n", "t"],
+  );
+  assert.equal(varChanges(null, { fn: "price", vars: [["n", "1"]] }).size, 0);
+  assert.equal(varChanges({ fn: "total", vars: [] }, { fn: "price", vars: [["n", "1"]] }).size, 0);
+});
+
+test("a record probe in the code tree and the form", () => {
+  assert.equal(probeKind("record"), "record");
+  assert.equal(probeKind("something"), "snapshot");
+  const p = probe("r", "live", "2026-12-02T10:00:00Z", { kind: "record", hits: 3, max_hits: 64, code: { repository: "r1", commit: "c", path: "cart/total.go", line: 17, function: "", modified: false } });
+  assert.equal(repoProbes([p], ["r1"])[0].meta, "record · 3 of 64 steps");
+  const ok = { service: "shop", version: "v1", file: "cart/total.go", line: 17, kind: "record" as const };
+  assert.equal(probeProblem(ok), "");
+  assert.equal(probeProblem({ ...ok, message: "x" }), "A record takes no message.");
+});
+
+test("the record limits the UI shows are the gateway's and the Go SDK's", () => {
+  const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const num = (src: string, name: string) => src.match(new RegExp(`\\b${name}\\s+= ([^\\n]+)`))?.[1].trim();
+  assert.equal(num(read("src/debug/probes.go"), "RecordHits"), String(RECORD_LIMITS.hits));
+  const sdk = read("sdk/go/probe/record.go");
+  assert.equal(num(sdk, "RecordSteps"), String(RECORD_LIMITS.steps));
+  assert.equal(num(sdk, "RecordFor"), `${RECORD_LIMITS.seconds} * time.Second`);
 });

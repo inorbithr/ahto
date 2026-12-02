@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -136,6 +137,59 @@ func TestSDKProbe(t *testing.T) {
 		t.Fatalf("a removed probe left the site on (err %v)", err)
 	}
 
+	// A record probe follows the call that ran its line: each site the call runs, in it or
+	// in what it calls, is one step, until the call returns.
+	c, err = s.CreateProbe(ctx, &debugv1.CreateProbeRequest{Service: "shop", Version: "v1.2.0", File: "internal/cart/total.go", Line: 17, Kind: "record"})
+	if err != nil || c.GetProbe().GetMaxHits() != RecordHits {
+		t.Fatalf("record probe: %v %v", c, err)
+	}
+	id = c.GetProbe().GetId()
+	if _, err := s.ApproveProbe(browser(ctx, "p1"), &debugv1.ApproveProbeRequest{Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Refresh(ctx); err != nil || !site.On() {
+		t.Fatalf("record probe not on (err %v)", err)
+	}
+	after := a.Site("/build/shop/internal/cart/total.go", 40)
+	if cartTotal(ctx, site, other, 2) != 10 {
+		t.Fatal("cartTotal")
+	}
+	after.Hit(ctx, probe.Int("x", 1)) // the call returned: not a step
+	if err := a.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ls, err = s.ListLogs(ctx, &debugv1.ListLogsRequest{ProbeId: id})
+	if err != nil || len(ls.GetLogs()) != 3 {
+		t.Fatalf("recording: %v %v", ls, err)
+	}
+	steps := map[string]*debugv1.LogRecord{}
+	for _, r := range ls.GetLogs() {
+		n, _ := attr(r, "ahto.record.step")
+		steps[n] = r
+	}
+	rid, _ := attr(steps["1"], "ahto.record.id")
+	for n, want := range map[string]struct{ depth, fn, v, val string }{
+		"1": {"0", ".cartTotal", "var.items", "2"}, "2": {"1", ".cartItem", "var.i", "0"}, "3": {"1", ".cartItem", "var.i", "1"},
+	} {
+		r := steps[n]
+		d, _ := attr(r, "ahto.record.depth")
+		v, _ := attr(r, want.v)
+		gid, _ := attr(r, "ahto.record.id")
+		if r == nil || r.GetBody() != "step" || d != want.depth || !strings.HasSuffix(r.GetCode().GetFunction(), want.fn) || v != want.val || gid != rid || len(rid) != 16 {
+			t.Errorf("step %s: %v", n, r)
+		}
+	}
+	frames, ok := attr(steps["1"], "ahto.probe.frames")
+	if !ok || !strings.Contains(frames, "cartTotal sdk_test.go:") || strings.Contains(frames, "/build/") || strings.Contains(frames, "/Users/") {
+		t.Errorf("frames %q", frames)
+	}
+	if _, err := s.RemoveProbe(ctx, &debugv1.RemoveProbeRequest{Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Refresh(ctx); err != nil || site.On() {
+		t.Fatalf("a removed record probe left the site on (err %v)", err)
+	}
+
 	// The gateway gone: the agent fails closed.
 	c, err = s.CreateProbe(ctx, &debugv1.CreateProbeRequest{Service: "shop", Version: "v1.2.0", File: "internal/cart/total.go", Line: 17, Kind: "snapshot"})
 	if err != nil {
@@ -157,4 +211,23 @@ func TestSDKProbe(t *testing.T) {
 	if site.On() {
 		t.Fatal("a closed agent left a site on")
 	}
+}
+
+// cartTotal and cartItem are a call for a record probe to follow: the entry site, then
+// one item site per item, one call deeper.
+//
+//go:noinline
+func cartTotal(ctx context.Context, entry, item *probe.Site, n int) int {
+	entry.Hit(ctx, probe.Int("items", n))
+	sum := 0
+	for i := range n {
+		sum += cartItem(ctx, item, i)
+	}
+	return sum
+}
+
+//go:noinline
+func cartItem(ctx context.Context, item *probe.Site, i int) int {
+	item.Hit(ctx, probe.Int("i", i))
+	return i * 10
 }

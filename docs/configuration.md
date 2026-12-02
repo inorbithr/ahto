@@ -149,6 +149,34 @@ takes them from peers ([agents](agents.md#run-on-another-peer)). The
 [debugger](debugger.md) takes OTLP on `127.0.0.1:4318` (`--otlp-listen`, `AHTO_OTLP_LISTEN`) and
 keeps what it gets for `retention_days`.
 
+## Decisions
+
+The decide service answers typed questions about a state: pick one of up to 255 options, rate
+on 2 to 10 levels, or say yes or no. Each answer has probabilities and a confidence, and one
+below `decide.threshold` abstains instead of guessing.
+
+```yaml
+decide:
+  provider: agent                  # agent (default), local or jev
+  base_url: http://127.0.0.1:8786  # the local sidecar, used when provider is local; it must be on this machine
+  threshold: 0.6                   # abstain under this confidence, 0 to 1, for every provider unless the request sets one
+  timeout: 10s
+  fallback: ""                     # "agent": ask the agent when the sidecar cannot answer
+  jev:                             # EXPERIMENTAL (alpha endpoint); hosted, off until it has a key (AHTO_DECIDE_JEV_API_KEY)
+    base_url: https://api.edenai.run
+    model: typesafe/jev-latest
+  agent:
+    name: default                  # asks through the agent's ask_model, see agents.md
+```
+
+`ahto decide --choice kind=bug|feature --bool urgent "the build is red"` calls it. The hosted
+provider sends the state to a third party, so it is off without a key and is never a fallback.
+The service refuses a public gateway and, on a gateway that takes remote clients, answers a
+signed-in admin only. Every call is a row of the `decisions` view ([querying](querying.md#agent-runs))
+holding a keyed hash (HMAC-SHA256 under a key file beside the runs database) of the state, never the state; `runs.keep` prunes them with the runs. A decision
+informs a choice. The agent's probabilities are the model's own words, so its answers carry `calibrated: false`; its confidence is derived from its probabilities (`max(p, 1-p)` for a bool), and like every provider it abstains under `decide.threshold` unless the request sets its own. `ahto decide --outcome` (or `decide_record_outcome`, `POST /v1/decide/{decision_id}/outcome`) records what happened so calibration can be measured. The jev provider is experimental: it pins the alpha shape, fails closed on a change and logs unknown field names. A decision does not replace a rule: egress, permissions and sandbox admission stay
+deterministic ([RFC 0039](../atlas/rfc/0039-typed-decisions.md)). Changing `decide` needs a restart.
+
 ## The gateway, adapters and peers
 
 - `protocol`: the gateway's address, TLS, backends, allowed rpcs, streams, surfaces and MCP

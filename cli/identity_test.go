@@ -21,11 +21,15 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // remoteOrigin is the site a remote browser calls the gateway from.
@@ -81,9 +85,9 @@ p2p:
 				return err
 			}
 			defer closeAll()
-			waitFor(t, m, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
+			testwait.Eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
 			if found {
-				waitFor(t, m, "the founding did not commit", func() bool { // its last entry is the first certificate
+				testwait.Eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
 					return m.log.Snapshot().Cert().Epoch == 1 &&
 						m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
 				})
@@ -95,16 +99,6 @@ p2p:
 	args := []string{"ahto", "--config", cfgPath, "--log-level", "error", "--lake", filepath.Join(dir, "lake")}
 	if err := cmd.Run(t.Context(), args); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// waitFor polls ok for ten seconds, failing with what and the group's state.
-func waitFor(t *testing.T, m *member, what string, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %v %v", what, m.group.State(), m.svc.AuthorityStatus())
-		}
 	}
 }
 
@@ -234,6 +228,27 @@ func TestServeSignIn(t *testing.T) {
 		}
 		decode(t, remote(t, h, http.MethodGet, "/v1/p2p/networks", "", owner), &p2pv1.ListNetworksResponse{})
 
+		// The node's stats name its build, memory and disk (RFC 0037): admin only, signed
+		// by the node, and the debug methods that read its data stay denied remotely.
+		if code := remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", secret).code; code != http.StatusForbidden {
+			t.Errorf("a member read the node stats: %d, want 403", code)
+		}
+		if code := remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", "").code; code != http.StatusUnauthorized {
+			t.Errorf("node stats without a session: %d, want 401", code)
+		}
+		var stats debugv1.GetNodeStatsResponse
+		decode(t, remote(t, h, http.MethodGet, "/v1/debug/node/stats?window_seconds=1", "", owner), &stats)
+		if _, err := nodestats.Verify(&nodestats.Document{Schema: stats.GetSchema(), Body: stats.GetBody(), Fingerprint: stats.GetFingerprint(), Key: stats.GetKey(), Signature: stats.GetSignature()}); err != nil {
+			t.Errorf("the owner's node stats do not verify: %v", err)
+		}
+		var gi basev1.GetInfoResponse
+		decode(t, remote(t, h, http.MethodGet, "/v1/base/info", "", owner), &gi)
+		for _, d := range gi.GetDeniedRpcs() {
+			if strings.HasSuffix(d, "GetNodeStats") {
+				t.Errorf("denied_rpcs lists GetNodeStats on a signed-in gateway: %v", gi.GetDeniedRpcs())
+			}
+		}
+
 		if _, err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
 			t.Fatal(err)
 		}
@@ -292,4 +307,35 @@ func TestUICode(t *testing.T) {
 			t.Errorf("a code from a gateway that allows remote callers: %v", err)
 		}
 	})
+}
+
+// TestDispatchShareGate: what `ahto serve` hands the agent service carries the authority
+// member's network (never empty with identity on) and the one share list a reload changes,
+// so a dispatched run is gated (RFC 0034, finding of 2026-12-02). A command that is not serve,
+// a node with no p2p server and a node with no identity carry neither: Network "" and nil
+// Shares, which the agent service refuses for every dispatched run.
+func TestDispatchShareGate(t *testing.T) {
+	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
+		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+		net := p2p.NewServer(nil, shares)
+		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
+		if o.Network != "acme" || o.Shares != shares {
+			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
+		}
+		if !o.Shares.Allows(o.Network, "example.com/a/b", p2p.AccessRun) {
+			t.Error("the member's network does not reach its share")
+		}
+		if o.SignIn == nil || o.Recheck == nil {
+			t.Error("the member's sign-in and recheck are not set")
+		}
+		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
+			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {
+			t.Errorf("without a p2p server: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+	})
+	if o := memberDispatch(nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
+		t.Errorf("without identity the options are not empty: %+v", o)
+	}
 }

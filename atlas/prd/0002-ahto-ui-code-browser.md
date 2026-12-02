@@ -4002,6 +4002,262 @@ The scratch servers were stopped by PID afterwards.
 
 The two chunks before this one were first numbered 82 and 83, numbers the status log had already given to the People and trend chart fixes the same day. They are 86 and 87 now.
 
+### Chunk 88: changed since the last good build (2026-12-01)
+
+**Asked:** the Debugger canvas has four parts still missing. The first is "Changed since the last good build":
+- on a crash and on a probe hit, the inspector names the build that last ran clean;
+- it shows the commits since that build and the change to the file that broke, near the line;
+- the Main tab's "Builds running now" table gets the columns Last good build, Changed since and What changed.
+
+**Found** (origin/main 49a6ea8, 2026-12-01):
+- `ListTargets` sent each build's service, version, commit and repository, but nothing on how it ran. So the UI
+  could not tell a clean build from a failing one.
+- The store already counts spans, error spans, logs and crashes per service. A second `GROUP BY` per version
+  would scan the same tables again.
+- The code browser already has all the pieces needed: `readSides` and `useLineDiff` (`views/code-file.tsx`),
+  `Why` and `LineCallers` (`views/selection-bar.tsx`, which calls `explain_symbol`), and `listHistory`.
+- The dev server adds the write token to a call only when its Origin is `127.0.0.1:<AHTO_UI_PORT>` or
+  `localhost:<AHTO_UI_PORT>`. #224 put that on main. A preview started with `--port` but without
+  `AHTO_UI_PORT` sends `explain_symbol` without the token. The gateway then answers 403, and the panel says
+  "this write needs the gateway's write token". That fault was in how the preview was started, not in the app.
+
+**Decided:**
+- `Build` gets `traces`, `errors`, `logs` and `crashes` (fields 7 to 10). The store counts them in the same
+  query as the per-service counts, with `GROUPING SETS ((service), (service, version))`.
+- A build "ran clean" when it sent spans or logs, with no error span and no crash. A build that sent nothing
+  is not called clean.
+- The last good build is the newest earlier build of the same service and repository that ran clean
+  (`lastGoodBuild`). The range is worked out only for a failing build. A clean row says "this build / ran clean".
+- The failures go on a red second line under the version, for example "1 error · 1 crash".
+- The commits come from the failing build's history, up to 200 (`SINCE_MAX`). When 200 are read without
+  reaching the good build, the panel says "more than 200 commits". When the good build is not an ancestor of
+  the failing one, the panel says so and draws no line of commits between them.
+- The inspector shows up to 12 rows of the change around the crash line, with the crash line marked. It has the
+  buttons Open the commit(s), Why, Callers & tests and The whole change.
+- On a phone the inspector is hidden, so the crash page carries the same section inline (`xl:hidden`).
+- The UI only reads data here. No call is made that the gateway does not already serve.
+
+**Built:**
+- `proto/ahto/debug/v1/debug.proto`: the four counts on `Build`, plus the regenerated
+  `sdk/go/ahto/debug/v1/debug.pb.go` and `sdk/go/descriptor.binpb`.
+- `src/debug/store.go` and `src/debug/service.go`: the counts per build. `src/debug/builds_test.go`
+  (`TestBuildCounts`) covers a clean build (one trace, no error) and a failing one (an error span and its crash),
+  and the service totals over both.
+- `ui/app/src/debug.ts`: `ranClean`, `lastGoodBuild` and `commitsSince`. `ui/app/src/diff.ts`: `hunkNear`.
+- `ui/app/src/views/code-file.tsx` and `views/selection-bar.tsx` export the diff and line helpers they already
+  had, so nothing is built twice.
+- `ui/app/src/views/debugger.tsx`: `ChangedSince` in the crash and probe-hit inspectors and inline on a phone,
+  and the three new columns in the builds table.
+- Tests: `ui/app/test/debug.test.ts` and `test/diff.test.ts`.
+
+**Proven** (2026-12-01). The setup was a scratch gateway built from this tree, with its own home and a lake of
+`github.com/golang/example`. It had three test services, sent over OTLP. Two builds of `weave` came from two
+commits: v0.3.0 sent three clean traces, and v0.5.0 sent an index-out-of-range panic at
+`internal/cmd/weave/weave.go:115`. A scratch dev server on 8297 ran in front of it, opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| `GET /v1/debug/targets` | weave v0.5.0: 1 trace, 1 error, 1 crash; v0.3.0: 3 traces, 0 errors |
+| Crash page, light, dark, phone | "ca271338190d ran clean … 2 commits since. Lines 112 to 122 are new since the last good build. Line 115, where it broke, is one of them.", the change with line 115 marked |
+| Callers & tests | `explain_symbol` answers 200 through the dev server; the function, its last change and its owners show |
+| Builds table, dark | "1 commit / 2 commits", "Open the commit(s)", "this build / ran clean", the red "1 error · 1 crash" line |
+| Every shot | no local paths, no sideways scroll, no console errors |
+| `go build`, `go test ./src/debug ./src/protocol` | pass |
+| `tsc --noEmit`, `node --test` (465 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
+
+### Chunk 89: watches on a snapshot hit (2026-12-01)
+
+**Asked:** the second of the four missing canvas parts. The canvas Snapshot frame has a Watches section under
+the variables: expressions such as `total.Cents`, `len(c.Coupons)` and `cp.Code`, each with its answer on the hit
+in view ("Worked out from the kept values. Nothing runs in the service."). The Recording frame has the same
+section; it comes with record probes, the fourth part.
+
+**Found** (origin/main 39390a8, 2026-12-01):
+- A snapshot hit is an OTLP log record. Its values are the `var.<name>` attributes, read by `probeVars`. The
+  gateway turns a map or a list into JSON text; a scalar stays plain text.
+- The Go SDK (`sdk/go/probe`) writes nil as the text `nil`, a masked value as `[redacted]` and a value cut for
+  its budget as `[cut]`. It ends a list cut short with the item `[+n more]` and a map cut short with the key `…`.
+- Nothing in the UI read an expression. The gateway has no call to keep watches, and the canvas does not ask for
+  one: a watch belongs to the person looking, not to the probe.
+- `local.ts` already has `localStore` and `writeSafe` for settings kept in this browser.
+
+**Decided:**
+- A watch is worked out in the browser, from the values the hit already kept. Nothing runs in the service, no
+  call is made and no new data leaves the page. So a watch cannot reach a value the probe did not keep.
+- The grammar is a small Go-like one read by hand, never by `eval`: names and paths (`total.Cents`,
+  `c.Coupons[0]`, `m["key"]`), `len(x)`, true, false, nil, numbers and strings, `!` and unary `-`, `+ - *`, the
+  six comparisons, `&&` and `||`.
+- An answer says when it cannot be trusted rather than guess: "masked" (with the lock) when it reads a masked
+  value, "cut" when it reads a value cut short, "not kept" when a name was not kept, and "can't work out" with
+  the reason otherwise (for example a field of nil).
+- Watches are kept per probe in this browser (`ahto.debug.watches.<probe id>`), at most 12, each at most 200
+  characters, no duplicates. They are not sent to the gateway.
+- The first three watches also show as columns of the Hits table, so they can be read across hits.
+
+**Built:**
+- `ui/app/src/debug.ts`: `watchProblem`, `watchValue`, `watchText`, `watchesKey`, `parseWatches`, `WATCH_MAX`
+  and `WATCHES_MAX`. `ui/app/test/debug.test.ts`: the grammar, the answers on masked, cut and missing values,
+  and the stored list.
+- `ui/app/src/views/debugger.tsx`: `useWatches`, `WatchAnswer` and the `Watches` section on a snapshot hit (in
+  the right panel and inline on a phone), with Add, the checks before a watch is kept, and Remove; and the
+  watch columns of the Hits table.
+
+**Proven** (2026-12-01). A scratch gateway built from main with a lake of `github.com/golang/example`, and a
+snapshot probe on `weave` v0.5.0 at `internal/cmd/weave/weave.go:115`, approved, with three hits sent over OTLP
+as the SDK encodes them (`total`, `c`, `cp` and a masked `card`; `cp` is nil on one hit). A scratch dev server
+on 8297 in front of it, opened in headless Chrome with four watches kept in the browser.
+
+| Check | Result |
+|---|---|
+| Hit 2, light, dark, phone | `total.Cents → -499`, `len(c.Coupons) → 2`, `cp.Code → "SAMPLE50"`, `card → masked` |
+| Add `cp.Code` again | "That watch is already on the list."; Add watch is disabled |
+| Add `total.Cents <` | "Expected a value at the end."; Add watch is disabled |
+| Add `total.Cents < 0`, Enter | `total.Cents < 0 → true`; kept in the browser as the fifth watch |
+| Hits table | columns `total.Cents`, `len(c.Coupons)`, `cp.Code`: 0 / 0 / can't work out (cp is nil), -499 / 2 / "SAMPLE50", 1999 / 1 / "WELCOME10"; it scrolls inside its card |
+| Every shot | no local paths, no sideways scroll, no console errors |
+| `tsc --noEmit`, `node --test` (468 pass, 0 fail, 1 skipped), `vite build` | clean; the build holds no repository link, no `pages.dev` host and no write token; the only email-shaped string is the docs' `git@github.com` |
+
+### Chunk 90: a log of each agent session's MCP calls (2026-12-02)
+
+**Asked:** the third of the four missing canvas parts. The canvas Agents frame lists agent sessions and opens
+one as a timeline of its MCP tool calls: which tool, when, how long it took, what it was asked and what it
+answered, with one call open in the side panel.
+
+**Found** (origin/main 0c72dda, 2026-12-02):
+- The MCP middleware in `src/protocol/mcp.go` only called `refreshSoon`. Nothing kept a tool call: not its
+  arguments, its answer, its time or which client sent it. Agent runs (`/v1/agents/runs`) are runs ahto starts,
+  not the calls an outside agent makes.
+- The streamable HTTP transport sends no session for a stateless client, so "a session" has to be made from
+  the client (its `User-Agent`) and the gaps between its calls. stdio and SSE are one connection each.
+- The probe SDK already decides which names look secret (`probe.Secret`); the debugger masks probe values with
+  it. The debug service already refuses every rpc on a public gateway and on one taking remote clients.
+
+**Decided:**
+- The gateway keeps the log in memory only (`protocol.CallLog`): the 100 newest sessions, 1,000 calls in all,
+  2 KB of arguments and 4 KB of answer per call. A restart empties it. Nothing goes to disk.
+- An HTTP client's calls are one session until it rests 30 minutes; stdio and SSE are one session per
+  connection.
+- Every object key `probe.Secret` matches is kept as `[masked]`, in the arguments and in the answer, before
+  anything is cut. That also masks harmless keys such as `next_page_token`; a masked value too many is better
+  than a token kept. Text that is not JSON is cut but not masked, and a body over 256 KB keeps only its size.
+  `identity_*` tools keep no text at all.
+- Only a loopback gateway keeps the log: on a public gateway or with `protocol.allow_remote` the log is never
+  made and both rpcs answer PERMISSION_DENIED. The rpcs are not MCP tools: an agent never reads another
+  agent's calls.
+- Two rpcs: `debug.ListAgentSessions` (`GET /v1/debug/agent/sessions`) and `debug.GetAgentSession`
+  (`GET /v1/debug/agent/sessions/{id}`).
+
+**Built:**
+- `src/protocol/calllog.go` and `calllog_test.go`: the log, the masking and the caps, and a test over the
+  gateway's streamable HTTP. `src/protocol/mcp.go` and `registry.go`: the middleware records each call when
+  `Options.Calls` is set. `sdk/go/probe/capture.go`: `Secret` exported for the log.
+- `proto/ahto/debug/v1/debug.proto`, the regenerated SDK and catalog; `src/debug/agent.go`, `service.go` and
+  `agent_test.go`: the two rpcs and their refusals. `cli/settings.go`: the log is made only on a loopback
+  gateway, and the two rpcs are left out of MCP.
+- `ui/app/src/debug.ts` (`listAgentSessions`, `getAgentSession`, `agentSessionAt`, `AGENT_LIMITS`) and
+  `ui/app/src/views/debugger.tsx`: the Agents tab (`AgentSessions`, with the limits in the side panel), a
+  session (`AgentView`, `CallRow`, `CallDetail`, `AgentSide`, `AgentFacts`), read every 5 s, with the call in
+  `?call=` so a link opens it. `ui/app/test/debug.test.ts` and `seo.test.ts`.
+
+**Proven** (2026-12-02). A scratch gateway built from this branch on 8295 with a lake of
+`github.com/golang/example`, three MCP clients calling it over streamable HTTP (14, 4 and 1 calls, some with a
+`token` argument and some failing), and a scratch dev server on 8298 in front of it, opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| Agents tab | three sessions, newest first: `preview-agent/1.0` 4 calls 3 errors, `claude-code/2.1` 14 / 9, `cursor/1.4` 1 / 0; the side panel lists the limits |
+| A session, call 2 open (light, dark, phone) | the timeline with times from the first call; call 2 `source_search` shows the request, "Failed" with the gateway's message, took under 1 ms, 128 B |
+| Masking | 3 `[masked]` values on the page, among them the `api_token` argument of call 4 and `next_page_token` in call 1's answer; the gateway's own answer holds the same masks, so the secret never reached the browser |
+| Every shot | no local paths, no write token, no sideways scroll, no console errors |
+| `go test ./src/protocol ./src/debug ./sdk/go/... ./cli` | pass; `mise run lint` 0 issues |
+| `tsc --noEmit`, `node --test` (469 pass, 0 fail, 1 skipped) | clean |
+
+### Chunk 91: record probes, and stepping through a recording with watches (2026-12-02)
+
+**Asked:** the last of the four missing canvas parts. The canvas Recording frame steps through a recorded call
+line by line (Restart, Back, Step into, Step over, Step out, Run to line), with the values at each step, what
+changed since the step before, the call stack, the code at the build that ran, and the same watches as the
+Snapshot frame.
+
+**Found** (6b355a9, 2026-12-02):
+- The gateway refused a record probe: `src/debug/service_probes.go` answered "kind record needs the build
+  rewriter, which is not built yet", and `debug_probes` had `CHECK (kind IN ('snapshot', 'logpoint'))`.
+  DuckDB changes no CHECK on a table already there.
+- The Go probe SDK (`sdk/go/probe`) already sends each hit as an OTLP log record with the values in scope,
+  masks secret-looking names and keeps the caps of study 0028. A site is one atomic load when no probe is set.
+- The code mapper (`src/debug/code.go`, `bestSuffix`) maps a build's absolute path to a repository file by its
+  longest matching suffix. A file at the repository root, built in a folder named like the repository
+  (`/work/shopsvc/cart.go`), matched one path element only and was refused, so no step of such a service
+  opened in the code browser.
+- The probe page had no Approve or Remove button: they were only in the probes list.
+
+**Decided:**
+- A record probe follows the goroutine that ran its line. Every probe site that goroutine runs while the call
+  is still on its stack is one step, a log record with `ahto.record.id`, `ahto.record.step` and
+  `ahto.record.depth` (how deep below the recorded call). The first step also carries its callers
+  (`ahto.probe.frames`, at most 16). Only sites are steps: the lines between them are not seen, and the
+  page says the values are the ones the sites kept.
+- Limits: a recording keeps at most 32 steps (`probe.RecordSteps`) and runs at most 2 s (`probe.RecordFor`);
+  a record probe takes 64 steps over all its recordings (`RecordHits`), then it is done. One recording runs at
+  a time per agent. While one runs, every site is on and each hit reads its goroutine's id; only the followed
+  goroutine's hits become steps, so the extra cost (a few more value copies) lasts at most 2 s.
+- The migration makes `debug_probes` again with the wider check and copies the rows (`00010_record_probes.sql`);
+  its Down keeps every probe but the record ones.
+- Stepping is worked out in the browser from the kept steps (`stepMoves`): Step over goes to the next step at
+  the same depth or above, Step into to the next step, Step out to the first step above, Run to line to the
+  next step on the same line. CHANGED compares a value only with the step before in the same call of the
+  same function (`stepBefore`, `varChanges`), so a new call never shows every value as changed.
+- Watches on a recording are the snapshot watches (`watchValue`, kept per probe), worked out per step; the
+  first three are also columns of the Steps table.
+- A root file maps when the build's folder is named like the repository (compared without case) and the
+  repository has exactly one file of that name; a file deeper in the repository still needs the longer
+  suffix. Without a repository name the old rule holds. A path inside a folder that holds other modules'
+  code (`vendor`, `third_party`, `node_modules`, the Go module cache `pkg/mod`, or a `module@version`
+  folder) never maps this way, so a vendored copy of a module named like the repository is not taken for
+  the repository's own file. A repository the lake does not list is remembered as such, so the mapper does
+  not ask for the list again on every hit.
+- The callers are named `ahto.probe.frames`, not `ahto.record.frames`: the name is not yet released, and
+  snapshot hits are meant to carry the same attribute next.
+- The probe page shows Approve (while pending) and Remove (while open), the same `ProbeActions` as the list.
+
+**Built:**
+- `sdk/go/probe/record.go` and `record_test.go`: the recording, its follow rule, its limits and the steps.
+  `sdk/go/probe/probe.go`: `Site.On` is also true while a recording runs; a record probe's hit begins one.
+- `src/debug/probes.go` (`RecordHits`), `service_probes.go` (record accepted; a snapshot or record takes no
+  message), `migrations/duckdb/00010_record_probes.sql`, `probes_test.go`, `sdk_test.go` (a record probe end
+  to end through the gateway), `cli/cli_test.go` (the migration up and down). `code.go`: `mapper.repositories`
+  and `repoName` (cached), and `bestSuffix` takes the repository's name; `debug_test.go` has the new cases.
+- `proto/ahto/debug/v1/debug.proto` (comments on kind and message), the regenerated SDK and catalog.
+- `ui/app/src/debug.ts`: `recordStep`, `recordings`, `frameOf`, `stepMoves`, `stepBefore`, `varChanges`,
+  `RECORD_LIMITS`, `probeKind`. `ui/app/src/views/debugger.tsx`: `RecordBody` (the stepping controls, the code
+  at the build that ran with the step's values beside the line, `StepTable`, `StepDetail` with Variables,
+  Watches, Request and Changed since the last good build), and `ProbeActions` on both probe pages.
+  `code-file.tsx`: Record in the probe form with its limits; `workbench.tsx`: the record mark in the tree.
+  `ui/app/test/debug.test.ts`: five tests, one of which reads the limits from the Go sources.
+
+**Proven** (2026-12-02). A scratch gateway built from this branch on 8295 with OTLP on 8296, a lake holding a
+scratch repository `shopsvc` (commit 6afb46b, `cart.go` and `main.go` at the root), the shop service built
+from it with probe sites on each line and running against the gateway, and a scratch dev server on 8298,
+opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| Two record probes on `cart.go:25`, each approved with the probe page's Approve button | each went live and ended Done at 64 of 64 steps: 7 recordings, six of 10 steps and the last cut to 4 by the probe's limit (read back from `GET /v1/debug/logs?probe_id=`) |
+| Step mapping | all 128 steps map to `shopsvc`, commit 6afb46b, `cart.go`; a recording's lines are 25, 40, 30, 40, 43, 30, 40, 30, 51, 33: the order the code runs them |
+| Step 5 of a recording (light, dark, phone) | `main.price` at `cart.go:43`, one below the recorded call; `cents = 3240` CHANGED from 3600 at step 4; the code at 6afb46b with the line marked; the call stack of step 1; no local paths, no sideways scroll, no console errors |
+| Step out from step 5 | step 6, `main.checkout` at `cart.go:30`, `i` and `sum` CHANGED |
+| Watches `cents > 3000` and `len(sku)` | per step: step 2 false and 3 (`cents` 450), steps 4 and 5 true and 3, "not kept" on steps that keep neither |
+| Masking | the customer's `PaymentToken` shows "masked"; `TestRecordStepRedacts` sends a secret-named value and a struct holding a secret through a step and finds neither secret in any record |
+| Root-file guard | `TestRevisionsAndPaths`: four vendored or cached paths (`vendor/`, `pkg/mod/`, `third_party/`, `foo@v1.2.0/`) under a folder named like the repository map to nothing |
+| The migration | up on a store with snapshot and logpoint rows keeps them; down drops only record probes |
+| `go test ./src/debug ./sdk/go/probe ./cli` | pass; `golangci-lint run ./src/debug/...` 0 issues |
+| `tsc --noEmit`, `node --test` (474 pass, 0 fail, 1 skipped) | clean |
+
+An independent review held the first push for the vendored-path case, the repeated repository lookup and
+the missing redaction test on steps; all three are fixed above and the tests were run again.
+
+With this chunk, the four canvas parts that were missing on 2026-12-01 are built.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

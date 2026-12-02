@@ -100,6 +100,9 @@ type Task struct {
 	// temp folder, no network, and no unsandboxed escape. Bash then runs without asking;
 	// Allow and Deny still decide every other tool.
 	Sandboxed bool
+	// BudgetUSD is the most dollars the run may spend; claude stops it past that. Zero is
+	// no limit.
+	BudgetUSD float64
 }
 
 // DefaultMaxTurns bounds the tool rounds of a chat agent.

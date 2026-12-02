@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // The size of an MCP answer. A tool answer goes into a model's context, so the gateway
 // caps it: every tool takes the two arguments below, which no request message has. An
-// answer over max_bytes keeps its largest top-level list (or text) only as far as fits,
+// answer over max_bytes keeps its largest list (or text) only as far as fits,
 // and says so in a "_truncated" field with the skip to ask for next.
 const (
 	// ArgMaxBytes is the argument that sets the cap of one answer, in bytes of JSON.
@@ -61,7 +62,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`Commits by weekday and hour: commit_heatmap; one line per repository (commits, authors, first and last `+
 	`time, head): repo_summary. Who `+
 	`made the most commits under a path is source_list_authors with path; the commit that added a file is the `+
-	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. Who last changed `+
+	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. The packages `+
+	`a go.mod, package.json or other manifest requires, their versions and how many: `+
+	`security_list_dependencies with ecosystem and direct_only (its total is the count; do not count lines); source_get_file of a manifest also answers manifest with the direct and indirect counts. Who last changed `+
 	`most lines of a file is source_get_blame with authors_only. For agent runs, call run_summary for one line `+
 	`per run and run_changes for what one run changed, rather than SQL over run_events. Any other count, `+
 	`ranking or question across many commits or files is source_run_query (DuckDB SQL, read only) after `+
@@ -72,8 +75,8 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 
 // Truncated is the "_truncated" field of an answer the gateway cut.
 type Truncated struct {
-	// Field is the top-level field that was cut; Unit is "items" for a list and "lines"
-	// for a text.
+	// Field is the field that was cut, "outer.inner" when it sits in a top-level object;
+	// Unit is "items" for a list and "lines" for a text.
 	Field string `json:"field"`
 	Unit  string `json:"unit"`
 	// Total is how many items (or lines) the field has; Skipped how many the call's skip
@@ -85,6 +88,19 @@ type Truncated struct {
 	NextSkip int `json:"next_skip"`
 	// MaxBytes is the cap that applied.
 	MaxBytes int `json:"max_bytes"`
+	// Also lists the other lists that were cut to leave room, from their ends, or left out
+	// of a page after the first; Hint says how to read the rest of them.
+	Also []Cut  `json:"also,omitempty"`
+	Hint string `json:"hint,omitempty"`
+}
+
+// Cut is a list that was cut beside the one the _truncated field is about. Total is the
+// items it has and Returned the ones this answer holds: none on a page after the first,
+// which leaves it out and still names it.
+type Cut struct {
+	Field    string `json:"field"`
+	Total    int    `json:"total"`
+	Returned int    `json:"returned"`
 }
 
 // sizeOptions takes max_bytes and skip out of the arguments of a call; a line-paged
@@ -146,12 +162,21 @@ type member struct {
 	raw json.RawMessage
 }
 
-// fit cuts raw, a JSON answer, to maxBytes: the largest top-level list keeps the items
-// after skip that fit, or, when the largest field is a string, the lines after skip that
-// fit. An answer that fits, and one that is not an object, comes back as it is, with
-// skip applied. Only one field is cut, and at least one item (or line) of it comes back,
-// so next_skip always moves on; an answer whose other fields pass the cap on their own
-// stays over it.
+// fit cuts raw, a JSON answer, to maxBytes: the largest list after skip that fits, or,
+// when the largest field is a string, the lines after skip that fit. The field is a
+// top-level one, or one inside a top-level object ("export.ops" when the answer is
+// {"export":{"ops":[...]}}): a tool whose answer wraps its list in one message is cut
+// like the others. An answer that fits, and one that is not an object, comes back as it
+// is, with skip applied. Only one field is cut, and at least one item (or line) of it
+// comes back, so next_skip always moves on: a single item larger than the cap is still
+// returned whole, and the answer is then over the cap.
+//
+// The other lists, at the top and in the objects at the top, are kept whole, unless
+// together they would take more than half the cap: they are then cut from the end to
+// leave room, largest first. A list cut so is sent on the first page only (on a page
+// after it, skip above 0, it is left out, so no page repeats the same prefix). "also" in
+// _truncated says which were cut, and its hint says how to read the rest: those lists
+// have no skip, so the call has to ask for less (narrower filters).
 func fit(raw []byte, maxBytes, skip int) []byte {
 	if len(raw) <= maxBytes && skip == 0 {
 		return raw
@@ -160,24 +185,48 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 	if !ok {
 		return raw
 	}
-	big, size := -1, 0
+	// subs holds the fields of every top-level object, so a list one object down is
+	// reached and written back through its object.
+	subs := map[int][]member{}
+	// The largest list or string, at the top or one object down.
+	big, inner, size := -1, -1, 0
 	for i, m := range members {
-		if c := m.raw[0]; (c == '[' || c == '"') && len(m.raw) > size {
-			big, size = i, len(m.raw)
+		switch c := m.raw[0]; c {
+		case '[', '"':
+			if len(m.raw) > size {
+				big, inner, size = i, -1, len(m.raw)
+			}
+		case '{':
+			sub, ok := objectMembers(m.raw)
+			if !ok {
+				continue
+			}
+			subs[i] = sub
+			for j, sm := range sub {
+				if c := sm.raw[0]; (c == '[' || c == '"') && len(sm.raw) > size {
+					big, inner, size = i, j, len(sm.raw)
+				}
+			}
 		}
 	}
 	if big < 0 {
 		return raw
 	}
+	target := &members[big]
+	field := target.key
+	if inner >= 0 {
+		target = &subs[big][inner]
+		field += "." + target.key
+	}
 	var parts []json.RawMessage
 	unit := "items"
-	if members[big].raw[0] == '[' {
-		if json.Unmarshal(members[big].raw, &parts) != nil {
+	if target.raw[0] == '[' {
+		if json.Unmarshal(target.raw, &parts) != nil {
 			return raw
 		}
 	} else {
 		var s string
-		if json.Unmarshal(members[big].raw, &s) != nil {
+		if json.Unmarshal(target.raw, &s) != nil {
 			return raw
 		}
 		unit = "lines"
@@ -188,24 +237,39 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 			}
 		}
 	}
-	t := Truncated{Field: members[big].key, Unit: unit, Total: len(parts), Skipped: min(skip, len(parts)), MaxBytes: maxBytes}
+	t := Truncated{Field: field, Unit: unit, Total: len(parts), Skipped: min(skip, len(parts)), MaxBytes: maxBytes}
 	parts = parts[t.Skipped:]
 
-	// What the answer costs without the cut field, and with a _truncated of the widest
-	// numbers it can hold.
-	note, _ := json.Marshal(Truncated{Field: t.Field, Unit: unit, Total: t.Total, Skipped: t.Total, Returned: t.Total, NextSkip: t.Total, MaxBytes: maxBytes})
-	fixed := 2 + len(`"_truncated":`) + len(note) + 1
-	for i, m := range members {
-		if i != big {
-			fixed += len(m.key) + 3 + len(m.raw) + 1
+	// set puts v in the cut field; the answer is then written from members.
+	set := func(v json.RawMessage) {
+		target.raw = v
+		if inner >= 0 {
+			members[big].raw = writeMembers(subs[big])
 		}
 	}
-	fixed += len(t.Field) + 3 + 2 // the key and the brackets (or quotes) of the cut field
-	n, used := 0, fixed
+	empty := json.RawMessage("[]")
+	if unit == "lines" {
+		empty = json.RawMessage(`""`)
+	}
+	set(empty)
+	t.Also = trimOthers(members, subs, target, skip > 0, maxBytes/2)
+	if len(t.Also) > 0 {
+		t.Hint = alsoHint
+	}
+
+	// What the answer costs with the cut field empty, and with a _truncated of the widest
+	// numbers it can hold.
+	wide := t
+	wide.Skipped, wide.Returned, wide.NextSkip = t.Total, t.Total, t.Total
+	note, _ := json.Marshal(wide)
+	used := len(writeMembers(append(slices.Clone(members), member{"_truncated", note})))
+	n := 0
 	for _, p := range parts {
-		cost := len(p) + 1
+		cost := len(p) // an item after the first has a comma before it
 		if unit == "lines" {
-			cost = len(p) - 2 // the quotes are counted once
+			cost -= 2 // the quotes are counted once
+		} else if n > 0 {
+			cost++
 		}
 		if used+cost > maxBytes {
 			break
@@ -213,7 +277,7 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 		used += cost
 		n++
 	}
-	if n == len(parts) && t.Skipped == 0 {
+	if n == len(parts) && t.Skipped == 0 && len(t.Also) == 0 {
 		return raw // it fits after all
 	}
 	if n == 0 && len(parts) > 0 {
@@ -235,9 +299,73 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 		}
 		cut, _ = json.Marshal(b.String())
 	}
-	members[big].raw = cut
+	set(cut)
 	note, _ = json.Marshal(t)
 	return writeMembers(append(members, member{"_truncated", note}))
+}
+
+// alsoHint is what _truncated says when "also" is set.
+const alsoHint = "The lists in also are cut and have no skip: they come with the first page only, and the rest " +
+	"of them cannot be paged. Narrower filters give a different, smaller set, not the remainder."
+
+// trimOthers cuts the lists of the answer other than target (the field fit cuts): those
+// at the top, and those in a top-level object. They are cut from their ends, the largest
+// first, until the answer with target empty is within budget or they are all empty. A
+// list that stays whole is kept on every page. The columns of a rows answer are never cut:
+// rows cannot be read without them. One that was cut is, with drop set (a page after the first), left out, so no
+// page repeats the same cut prefix. It says which it cut: the target is empty on every
+// page, so every page decides the same.
+func trimOthers(members []member, subs map[int][]member, target *member, drop bool, budget int) []Cut {
+	over := len(writeMembers(members)) - budget
+	if over <= 0 {
+		return nil
+	}
+	type slot struct {
+		name   string
+		m      *member
+		parent int // index of the object that holds it, -1 at the top
+	}
+	var order []slot
+	for i := range members {
+		m := &members[i]
+		// "columns" is the column list of a rows answer (from mcpJSON in mcprows.go), top level
+		// only: a "columns" list inside an object is not exempt.
+		if m != target && m.key != "columns" && m.raw[0] == '[' && len(m.raw) > 2 {
+			order = append(order, slot{m.key, m, -1})
+		}
+		for j := range subs[i] {
+			sm := &subs[i][j]
+			if sm != target && sm.raw[0] == '[' && len(sm.raw) > 2 {
+				order = append(order, slot{m.key + "." + sm.key, sm, i})
+			}
+		}
+	}
+	slices.SortStableFunc(order, func(a, b slot) int { return len(b.m.raw) - len(a.m.raw) })
+	var out []Cut
+	for _, s := range order {
+		if over <= 0 {
+			break
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(s.m.raw, &items) != nil {
+			continue
+		}
+		keep := len(items)
+		for keep > 0 && over > 0 {
+			keep--
+			over -= len(items[keep]) + 1
+		}
+		cut := keep
+		if drop {
+			cut = 0 // the first page had its first items; this one leaves the list out
+		}
+		s.m.raw, _ = json.Marshal(items[:cut])
+		if s.parent >= 0 {
+			members[s.parent].raw = writeMembers(subs[s.parent])
+		}
+		out = append(out, Cut{Field: s.name, Total: len(items), Returned: cut})
+	}
+	return out
 }
 
 // writeMembers writes the fields as one JSON object, in their order.

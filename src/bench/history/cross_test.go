@@ -103,7 +103,9 @@ func TestMakeCross(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ts) != 2 || ts[0].ID != "cross_repo-a-b-01" || ts[1].Kind != SharedPeople || len(ts[0].With) != 1 || ts[0].Date == "" {
+	// a has a .mailmap and b none.
+	if len(ts) != 2 || ts[0].ID != "cross_repo-a-b-01" || ts[1].Kind != SharedPeople || len(ts[0].With) != 1 || ts[0].Date == "" ||
+		ts[0].NoMailmap || !ts[0].With[0].NoMailmap {
 		t.Fatalf("got %+v", ts)
 	}
 	if _, err := MakeCross(ctx, lake, ps[:1]); err == nil {
@@ -120,6 +122,13 @@ func TestCrossPrompt(t *testing.T) {
 		if !strings.Contains(p, w) {
 			t.Errorf("the prompt lacks %q:\n%s", w, p)
 		}
+	}
+	if strings.Contains(p, "no .mailmap") {
+		t.Errorf("a pin with a .mailmap is said to have none:\n%s", p)
+	}
+	task.With[0].NoMailmap = true
+	if !strings.Contains(task.Prompt(), "folder b; it has no .mailmap") || strings.Contains(task.Prompt(), "folder a; it has no") {
+		t.Errorf("the pin without a .mailmap:\n%s", task.Prompt())
 	}
 	task.Kind = SharedPeople
 	if !strings.Contains(task.Prompt(), `ANSWER: {"count": "..."}`) {

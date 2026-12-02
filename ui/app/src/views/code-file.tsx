@@ -20,7 +20,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type R
 import { ApiError, RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
 import { useAllowed, useNotifications } from "../notifications.tsx";
-import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, type Probe, type ProbeKind } from "../debug.ts";
+import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, RECORD_LIMITS, type Probe, type ProbeKind } from "../debug.ts";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -421,12 +421,15 @@ function ProbeForm({ repo, commit, path, line, close }: { repo: string; commit: 
             options={[
               ["snapshot", "Snapshot"],
               ["logpoint", "Logpoint"],
+              ["record", "Record"],
             ]}
           />
           <p className="text-muted-foreground mt-2 text-[12.5px]">
             {kind === "snapshot"
               ? "Records the values the service passes at this line, each time it runs."
-              : "Writes one log line each time this line runs, with {name} filled from the values the service passes."}
+              : kind === "record"
+                ? `When this line runs, follows that call: each probe site it runs, in this function or the ones it calls, is one step with its values, for up to ${RECORD_LIMITS.steps} steps or ${RECORD_LIMITS.seconds} s. Step through it afterwards.`
+                : "Writes one log line each time this line runs, with {name} filled from the values the service passes."}
           </p>
           {kind === "logpoint" ? (
             <input
@@ -496,7 +499,7 @@ function ProbeForm({ repo, commit, path, line, close }: { repo: string; commit: 
           <Facts
             sans
             rows={[
-              ["Hits", `${PROBE_LIMITS.hits}`],
+              kind === "record" ? ["Steps", `${RECORD_LIMITS.hits} over all its recordings`] : ["Hits", `${PROBE_LIMITS.hits}`],
               ["Time", `${PROBE_LIMITS.minutes} min after approval`],
               ["Approval", `waits up to ${PROBE_LIMITS.minutes} min`],
               ["Per build", `${PROBE_LIMITS.perBuild} probes at once`],
@@ -880,12 +883,12 @@ function Gutter({ repo, path, l }: { repo: string; path: string; l?: BlameLine }
 
 /** A row's tint: green for an added line, red for a removed one, layered over the row's own background so
  *  the sticky line numbers stay opaque. */
-const tint = (kind: Row["kind"] | undefined) => {
+export const tint = (kind: Row["kind"] | undefined) => {
   if (kind !== "add" && kind !== "del") return undefined;
   const c = `color-mix(in oklab, var(${kind === "add" ? "--tone-green" : "--tone-red"}) 16%, transparent)`;
   return `linear-gradient(${c}, ${c})`;
 };
-const MARK = { same: " ", add: "+", del: "−" } as const;
+export const MARK = { same: " ", add: "+", del: "−" } as const;
 export const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
 
 /** Why a side has no text to compare (a submodule, a binary file, one too large to read); null when it is

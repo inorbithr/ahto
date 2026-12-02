@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/bench/history/historytest"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Answers is a stub's reply to each task's prompt: the truth's first answer, or a wrong
@@ -119,9 +122,14 @@ func TestBenchOnARepository(t *testing.T) {
 	}
 	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, wrongs), Cost: 0.04}
 	ahto := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.01}
+	o.WriteToken = "t0k"
 	o.NewAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
 		if servers == nil {
 			return plain, nil
+		}
+		// function_call is a write: ahto's arms carry the gateway's write token.
+		if h := servers["ahto"].Headers[protocol.WriteHeader]; h != "t0k" {
+			t.Errorf("ahto's MCP sends write token %q, want the gateway's", h)
 		}
 		return ahto, nil
 	}
@@ -184,6 +192,88 @@ func TestBenchOnARepository(t *testing.T) {
 	b, _ := os.ReadFile(doc)
 	if err := json.Unmarshal(b, &d); err != nil || d.Schema != docSchema {
 		t.Errorf("the document: %v %s", err, b)
+	}
+}
+
+// The write token comes from the options, then $AHTO_WRITE_TOKEN, then the file the gateway
+// keeps beside the lake; with none the ahto arms send no header.
+func TestWriteToken(t *testing.T) {
+	lake := filepath.Join(t.TempDir(), "lake")
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	if got := writeToken(RunOptions{Lake: lake}); got != "" {
+		t.Errorf("no token anywhere: %q", got)
+	}
+	if err := os.WriteFile(lakedir.WriteToken(lake), []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := writeToken(RunOptions{Lake: lake}); got != "from-file" {
+		t.Errorf("the gateway's file: %q", got)
+	}
+	t.Setenv("AHTO_WRITE_TOKEN", "from-env")
+	if got := writeToken(RunOptions{Lake: lake}); got != "from-env" {
+		t.Errorf("the environment: %q", got)
+	}
+	if got := writeToken(RunOptions{Lake: lake, WriteToken: "given"}); got != "given" {
+		t.Errorf("the options: %q", got)
+	}
+}
+
+// TestCap stops before a run that could take the runs file past MaxUSD: the first run is
+// priced at the arm's estimate, the later ones at its mean so far, and runs already on file
+// count toward the cap.
+func TestCap(t *testing.T) {
+	ctx := context.Background()
+	r, pin := historytest.Sample(t)
+	lake := t.TempDir()
+	id := "0a0b0c0d-0000-7000-8000-000000000003"
+	r.Mirror(lake, id)
+	ts, err := MakeTasks(ctx, lake, Pin{Repo: "local/sample", ID: id, Commit: pin, Share: 3, Security: 3, Lenient: true}, DefaultSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "runs.jsonl")
+	plain := &historytest.Agent{Answer: answers(ctx, t, lake, ts, nil), Cost: 0.04}
+	// A relative work folder is made absolute, or the cross_repo links would dangle.
+	t.Chdir(t.TempDir())
+	o := RunOptions{Lake: lake, Out: out, Arms: []string{FilesGit}, Seeds: 1, Parallel: 1, Model: "sonnet", Quiet: true,
+		Work: "work", MaxUSD: 0.1, NewAgent: func(map[string]agent.MCPServer) (agent.Agent, error) { return plain, nil }}
+	var stderr bytes.Buffer
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) {
+		t.Fatalf("run under a cap: %v\n%s", err, stderr.String())
+	}
+	// 0.023 estimated, then 0.04 + 0.04 = 0.08; a third at 0.12 would cross 0.10.
+	if len(plain.Tasks) != 2 || !strings.Contains(stderr.String(), "past the $0.10 cap") {
+		t.Fatalf("%d runs under the cap:\n%s", len(plain.Tasks), stderr.String())
+	}
+	// The runs on file count: a raised cap leaves room for one more run, not three.
+	o.MaxUSD, o.RunUSD = 0.15, 0.05
+	if err := Run(ctx, o, ts, &bytes.Buffer{}, &stderr); !errors.Is(err, ErrCap) || len(plain.Tasks) != 3 {
+		t.Fatalf("second run: %v, %d runs", err, len(plain.Tasks))
+	}
+	if d := plain.Tasks[0].Dir; !filepath.IsAbs(d) {
+		t.Errorf("a run's folder is relative: %s", d)
+	}
+	if b := plain.Tasks[2].BudgetUSD; b != 0.05 {
+		t.Errorf("a run's own budget: %v", b)
+	}
+	recs, _ := ReadRecords(out)
+	usd := 0.0
+	for _, rec := range recs {
+		usd += rec.Usage.CostUSD
+	}
+	if len(recs) != 3 || usd > 0.15 {
+		t.Errorf("runs file: %d runs, $%.2f", len(recs), usd)
+	}
+}
+
+func TestWithGroups(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://127.0.0.1:1/mcp":            "http://127.0.0.1:1/mcp?tools=source%2Cfunction",
+		"http://127.0.0.1:1/mcp?tools=full": "http://127.0.0.1:1/mcp?tools=full",
+	} {
+		if got, err := withGroups(in); err != nil || got != want {
+			t.Errorf("withGroups(%q) = %q, %v; want %q", in, got, err, want)
+		}
 	}
 }
 

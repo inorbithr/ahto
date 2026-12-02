@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -24,11 +25,16 @@ const (
 // service is IdentityService's full name, as a method's parent names it.
 const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 
-// agentService and p2pService are the services only an admin may call (adminOnly).
+// agentService, decideService and p2pService are the services only an admin may call (adminOnly).
 const (
-	agentService protoreflect.FullName = "ahto.agent.v1.AgentService"
-	p2pService   protoreflect.FullName = "ahto.p2p.v1.P2PService"
+	agentService  protoreflect.FullName = "ahto.agent.v1.AgentService"
+	decideService protoreflect.FullName = "ahto.decide.v1.DecideService"
+	p2pService    protoreflect.FullName = "ahto.p2p.v1.P2PService"
 )
+
+// nodeStats is the one debug method only an admin may call: it names the machine's size
+// and use, and the key of the node (atlas/rfc/0037).
+const nodeStats protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
 
 var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
@@ -92,10 +98,22 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {
-		if repo := field(req, "repo"); repo != "" {
-			for _, sc := range g.Scoped {
-				if (protocol.Policy{Allow: []string{sc.Glob}}).Allows(repo) {
-					roles |= sc.Roles
+		// A scoped role holds for the repository the call will reach, so the glob is matched on
+		// that repository's identity key, not on the text the caller wrote. A repo that does
+		// not resolve to exactly one repository gets no scoped role.
+		if repo := field(req, "repo"); repo != "" && s.Resolve != nil {
+			if id, key, ok := s.Resolve(repo); ok {
+				held := false
+				for _, sc := range g.Scoped {
+					if repoglob.Match(sc.Glob, key) {
+						roles |= sc.Roles
+						held = true
+					}
+				}
+				// The call is then served for the repository that was checked: its field
+				// becomes the repository's id, which no later lookup can read as another.
+				if held {
+					pin(req, "repo", id)
 				}
 			}
 		}
@@ -151,15 +169,18 @@ func adminRead(name protoreflect.Name) bool {
 
 // adminOnly is the fixed list of services only an admin may call, reads included. The
 // agent service runs models with the server's keys and keeps every prompt, tool call and
-// answer in its run table, so a member may neither start a run nor read one. The p2p
+// answer in its run table, so a member may neither start a run nor read one. The decide
+// service spends the same keys, may send a state to a hosted model and keeps a log of every
+// call, so it is admin only too. The p2p
 // service names this node's peer ID, addresses and peers in every network it is in, which
-// links it across organizations (RFC 0034), so a member may not read it either.
+// links it across organizations (RFC 0034), so a member may not read it either. So is
+// the debug service's GetNodeStats, the signed snapshot of what this node uses.
 func adminOnly(m protoreflect.MethodDescriptor) bool {
 	switch m.Parent().FullName() {
-	case agentService, p2pService:
+	case agentService, decideService, p2pService:
 		return true
 	}
-	return false
+	return m.FullName() == nodeStats
 }
 
 // open is the fixed list of identity methods a caller without a session may call.
@@ -210,6 +231,14 @@ func field(req proto.Message, name protoreflect.Name) string {
 		return ""
 	}
 	return m.Get(fd).String()
+}
+
+// pin sets the string field name of req to v.
+func pin(req proto.Message, name protoreflect.Name, v string) {
+	m := req.ProtoReflect()
+	if fd := m.Descriptor().Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		m.Set(fd, protoreflect.ValueOfString(v))
+	}
 }
 
 // refused journals a call this node refused by rights and answers err.

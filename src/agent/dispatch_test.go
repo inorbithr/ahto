@@ -30,6 +30,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -40,6 +41,8 @@ const (
 	testRepo   = "https://example.com/acme/app.git"
 	testCommit = "0123456789abcdef0123456789abcdef01234567"
 	testBase   = "89abcdef0123456789abcdef0123456789abcdef"
+	// testNetwork is the network the test peer's callers belong to.
+	testNetwork = "acme"
 )
 
 // fakeBox is a sandbox provider and its one sandbox. It answers the three commands a
@@ -159,7 +162,10 @@ func newPeer(t *testing.T, s Settings, box *fakeBox) (*Server, *runs.Store) {
 	srv := NewServer(NewRegistry(s, Options{Version: "test"}))
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "peer-b"})
-	srv.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: box}, Fetch: fakeFetch})
+	// The peer shares everything dispatch.repos allows with its network, so a test that
+	// is not about shares passes the share check.
+	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+	srv.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: box}, Fetch: fakeFetch, Network: testNetwork, Shares: shares})
 	return srv, st
 }
 
@@ -1005,5 +1011,91 @@ func TestPeerErr(t *testing.T) {
 	}
 	if err := peerErr("linux", "running", errors.New("dial\x1b[2J")); status.Code(err) != codes.Unavailable || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("plain error: %v", err)
+	}
+}
+
+// TestDispatchNeedsShare: a repository in agents.dispatch.repos is still refused unless a
+// share of the caller's network gives it run access (finding of 2026-12-02: the share list
+// was shown but nothing asked it). The refusal names the repository and the network, and
+// a refused run makes no row and no sandbox.
+func TestDispatchNeedsShare(t *testing.T) {
+	share := func(repo, access string) []p2p.Network {
+		return []p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: repo, Access: access}}}}
+	}
+	cases := []struct {
+		name     string
+		networks []p2p.Network
+		nilShare bool
+		want     codes.Code
+	}{
+		{name: "no share list", nilShare: true, want: codes.PermissionDenied},
+		{name: "network shares nothing", networks: []p2p.Network{{ID: testNetwork}}, want: codes.PermissionDenied},
+		{name: "read access only", networks: share("example.com/acme/*", "read"), want: codes.PermissionDenied},
+		{name: "glob misses the repo", networks: share("example.com/other/*", "run"), want: codes.PermissionDenied},
+		{name: "shared with another network", networks: []p2p.Network{{ID: "beta", Share: []p2p.Share{{Repo: "example.com/acme/*", Access: "run"}}}}, want: codes.PermissionDenied},
+		{name: "run access", networks: share("example.com/acme/*", "run"), want: codes.OK},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			box := &fakeBox{}
+			srv, st := newPeer(t, peerSettings(), box)
+			if c.nilShare {
+				srv.dispatch.Shares = nil
+			} else {
+				srv.dispatch.Shares = p2p.NewShares(c.networks)
+			}
+			ctx := context.Background()
+			stream, err := dial(t, srv).Dispatch(asPerson(ctx, "p-admin"), dispatchReq(nil))
+			if err == nil {
+				_, err = drain[*agentv1.DispatchResponse](stream)
+			}
+			if code(err) != c.want {
+				t.Fatalf("%v, want %v", err, c.want)
+			}
+			rs, _ := st.List(ctx, runs.Filter{})
+			if c.want == codes.OK {
+				if len(rs) != 1 {
+					t.Errorf("a shared run made %d rows", len(rs))
+				}
+				return
+			}
+			msg := status.Convert(err).Message()
+			if !strings.Contains(msg, "example.com/acme/app") || !strings.Contains(msg, `network "`+testNetwork+`"`) {
+				t.Errorf("the refusal %q does not name the repository and the network", msg)
+			}
+			if len(rs) != 0 {
+				t.Errorf("a refused run made rows %+v", rs)
+			}
+			if box.spec.Egress != nil {
+				t.Error("a refused run made a sandbox")
+			}
+		})
+	}
+}
+
+// TestDispatchFollowsReload: the share list is one instance that a reload (SIGHUP, cli/p2p.go)
+// changes with Shares.Set; the next dispatch follows the new rule, both ways.
+func TestDispatchFollowsReload(t *testing.T) {
+	srv, _ := newPeer(t, peerSettings(), &fakeBox{})
+	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork}})
+	srv.dispatch.Shares = shares
+	try := func() codes.Code {
+		stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(nil))
+		if err == nil {
+			_, err = drain[*agentv1.DispatchResponse](stream)
+		}
+		return code(err)
+	}
+	grant := []p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "example.com/acme/*", Access: "run"}}}}
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("before the reload: %v, want PermissionDenied", got)
+	}
+	shares.Set(grant)
+	if got := try(); got != codes.OK {
+		t.Fatalf("after a reload that grants run: %v, want OK", got)
+	}
+	shares.Set([]p2p.Network{{ID: testNetwork}})
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("after a reload that revokes: %v, want PermissionDenied", got)
 	}
 }

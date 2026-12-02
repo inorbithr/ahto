@@ -41,7 +41,8 @@ session while this session builds the backend.
   network to a node, and the identity invite stays as it is.
 - **Per-repository rules today:**
   - `GrantRole` scopes a role to repository globs (`Grant.scoped`, checked in
-    `identity.Service.Authorize` with `protocol.Policy`);
+    `identity.Service.Authorize`, matching the glob with `repoglob` on the identity key of the
+    repository the request resolves to);
   - `agents.dispatch.repos` globs (RFC 0030) say which repositories a peer may run agents on.
   Both are about people and runs on this node, not about what leaves it.
 - **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`).
@@ -279,3 +280,36 @@ ahto deploys it; this session never touches the demo. The runbook goes in `docs/
 - Links between organizations (RFC 0008 chunk 6).
 - Organization-wide policy that narrows what members accept.
 - Recalling shared copies.
+
+## Update 2026-12-02: dispatch asks the share list
+
+Found 2026-12-02: `Shares.Allows` had no production caller. A run dispatched here by a peer
+was gated only by `agents.dispatch.repos`, so a `share` list that was shown in the API and
+the UI was not enforced. The "no such path exists yet" note in `src/p2p/shares.go` was wrong
+once dispatch existed (RFC 0030).
+
+Decided: the accepting side enforces it. `agent.Server.Dispatch` refuses with
+`PERMISSION_DENIED` unless `Shares.Allows(network, repo, AccessRun)`, after the
+`agents.dispatch.repos` check and before any row, sandbox or fetch. The network is the one
+whose membership log signs callers in, the network with `authority.member` (at most one per
+node), so `DispatchOptions` carries that id and the one `Shares` instance that the P2PService
+reports and SIGHUP swaps. A nil `Shares` shares nothing. The sending side is not changed: a
+dispatch peer in `agents.dispatch.peers` is not tied to a network, so it cannot pick peers by
+share, and the peer's refusal is the check.
+
+Built: the check in `src/agent/dispatch.go`, `Server.Shares()` on the P2PService, the network id
+on the CLI's member, and tests in `src/agent/dispatch_test.go` (`TestDispatchNeedsShare`) and
+`src/p2p/shares_test.go`.
+
+Proven live (2026-12-02, a Linux test host): two `ahto serve` gateways on one host, each with its
+own port and data folder, one network (`proof`) with one genesis and CA, a root sandbox host
+(`ahto sandbox host`) for the accepting node. The sender is the network's founder, so its node
+key is the owner credential in the log both nodes hold; the accepting node holds the founding
+log as a one-node authority group. The accepting node's `share` list was changed and reloaded
+with SIGHUP between three dispatches of `ahto agent run claude --on box --provider firecracker`:
+no share and a `read` share were both refused with `repository example.test/acme/demo is not
+shared with network "proof" for run access (p2p.networks share)`, and a `run` share was
+accepted (the run got an id on the peer; it then failed at the git fetch, because the repo was a
+placeholder, which is after the gate). Limits of the run: both gateways on one host, so no
+network between hosts; the accepting node is its own one-node authority group, not a Raft voter
+of the sender's group; the model key was a placeholder and the run never reached the model.

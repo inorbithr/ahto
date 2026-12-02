@@ -106,7 +106,7 @@
     "name": "CreateProbe",
     "method": "POST",
     "path": "/v1/debug/probes",
-    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message. Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message\nor a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when\nthe build already has 2 probes pending or live."
+    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message; a record\nfollows the call that ran the line and keeps each probe site it runs until it returns\nas a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or\na snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes\npending or live."
   },
   {
     "tag": "debug",
@@ -117,6 +117,13 @@
   },
   {
     "tag": "debug",
+    "name": "GetAgentSession",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions/{id}",
+    "description": "One MCP session with the tool calls the log still keeps, oldest first. Arguments and\nresults are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys\nmasked; identity tools keep neither. NOT_FOUND for an unknown or dropped session."
+  },
+  {
+    "tag": "debug",
     "name": "GetCrash",
     "method": "GET",
     "path": "/v1/debug/crashes/{id}",
@@ -124,10 +131,24 @@
   },
   {
     "tag": "debug",
+    "name": "GetNodeStats",
+    "method": "GET",
+    "path": "/v1/debug/node/stats",
+    "description": "Answers a signed snapshot of what this node uses: build, CPU, memory and what its\nstores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls\nmade during one wait share it). The body is a JSON string, signed with the node key\n(atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a\nfigure the system cannot measure is left out. Unlike the other calls it follows the\np2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with\nsign-in off, loopback only; a public or remote gateway without sign-in does not serve\nit and names it in denied_rpcs. UNAVAILABLE when no node key is loaded."
+  },
+  {
+    "tag": "debug",
     "name": "GetTrace",
     "method": "GET",
     "path": "/v1/debug/traces/{trace_id}",
     "description": "Returns one trace: every span with its attributes, events and code, and the logs that\ncarry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);\nNOT_FOUND when the store no longer has it."
+  },
+  {
+    "tag": "debug",
+    "name": "ListAgentSessions",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions",
+    "description": "Lists the MCP sessions this gateway has served since it started, newest call first,\nwithout their calls. The log is kept in memory on a loopback gateway only: a public\ngateway or one that allows remote callers keeps none. MCP clients never see this rpc.\nSSE and stdio sessions are the MCP session; stateless HTTP calls from one client are\ngrouped into a session until 30 minutes pass with no call."
   },
   {
     "tag": "debug",
@@ -170,6 +191,20 @@
     "method": "POST",
     "path": "/v1/debug/crashes",
     "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
+  },
+  {
+    "tag": "decide",
+    "name": "Decide",
+    "method": "POST",
+    "path": "/v1/decide",
+    "description": "Answers every question in the request about the state, in one call. A choice picks\none of its options, a score picks a position among ordered levels, a bool says yes or\nno. Each answer carries the probabilities behind it and a confidence; an answer whose\nconfidence is under the threshold is marked abstained and carries no pick, so the\ncaller falls back to its own rule. Errors: INVALID_ARGUMENT for an empty state, no\nquestion, a bad question name, an unknown type, a choice with no option or more than\n255, a score with fewer than 2 or more than 10 levels, or a threshold outside 0 to 1;\nFAILED_PRECONDITION when the chosen provider is not set up (the hosted provider needs\nits key); DEADLINE_EXCEEDED when it did not answer within decide.timeout; UNAVAILABLE\nwhen it cannot be reached; ABORTED when it answered something that does not match the\nquestions; PERMISSION_DENIED on a public gateway."
+  },
+  {
+    "tag": "decide",
+    "name": "RecordOutcome",
+    "method": "POST",
+    "path": "/v1/decide/{decision_id}/outcome",
+    "description": "Records what really happened for a decision made earlier, beside the decision in the\ndecisions table, so a provider's probabilities can be checked against outcomes. The\nsame rule as Decide: an admin only, never a public gateway. Errors: INVALID_ARGUMENT for\nan empty decision_id, no outcome, a name the decision did not ask or a value that does\nnot fit the question (a choice's option as text, a score's position, true or false);\nNOT_FOUND when no such decision is logged or the log is not open; PERMISSION_DENIED on\na public gateway."
   },
   {
     "tag": "deps",
@@ -607,7 +642,7 @@
     "name": "GetSchema",
     "method": "GET",
     "path": "/v1/source/schema",
-    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
+    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and\nblobs are shared by every repository; repo_commits, refs and snapshots say which\nrepository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
   },
   {
     "tag": "source",
@@ -705,7 +740,7 @@
     "name": "RunQuery",
     "method": "POST",
     "path": "/v1/source/query",
-    "description": "Runs one read-only SELECT (or WITH) statement over the views of the lake, one per\ntable, as `ahto query sql` does, and returns its first rows as JSON values. Any other\nstatement, or more than one, is refused. The rows are also at /arrow/v1/\u003crepo\u003e/query\nas Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is\nINVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message\nis DuckDB's and the error carries a QueryError detail with where it points."
+    "description": "Runs one read-only SELECT (or WITH) statement over the views of the lake, one per\ntable, as `ahto query sql` does, and returns its first rows as JSON values; the\nstatement may not recurse (WITH RECURSIVE), name a schema or catalog (commits, not\nlake.commits), use SUMMARIZE or DESCRIBE, or run past its timeout (10 s unless set, at\nmost 60 s). Any other statement, or more than one, is refused. The rows are also at /arrow/v1/\u003crepo\u003e/query\nas Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is\nINVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message\nis DuckDB's and the error carries a QueryError detail with where it points."
   },
   {
     "tag": "source",

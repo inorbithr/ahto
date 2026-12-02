@@ -1093,6 +1093,76 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
   email.
 
+## Release v0.1.4 at 70b5fd5 (2026-12-01)
+
+- **Asked (owner, 2026-12-01):** build the next release as 0.1.4.
+- **Built.** `ahto-release.sh v0.1.4` waited for main's CI at 70b5fd5 (#260, the Go cache
+  fix), tagged v0.1.4 there and waited for `release.yml`. The release was published at
+  18:44:27 UTC: not a draft, not a prerelease, and the repository's latest release.
+- **Assets (6).** `ahto-darwin-amd64`, `ahto-darwin-arm64`, `ahto-linux-amd64`,
+  `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
+- **Not done here.** The demo server was not redeployed for the tag: it already serves
+  main's builds, and the site's hourly release job picks up the new tag on its own.
+- **Highlights (owner ask, 2026-12-01).** v0.1.4 holds 147 commits since v0.1.3 (tagged
+  2026-11-30 13:09 UTC). `release.yml` writes only GitHub's generated list of pull requests
+  (`gh release create --generate-notes`), so a reader cannot tell what is new. A "Highlights"
+  section now sits above that list on the release page. It names five changes and why they
+  matter: the agent sandbox (#140, #151, #246, #114, #112, #113), the run record (#137,
+  #165, #162, #244, #236), more agent providers (#183, #252), the History bench on your own
+  repository (#155, #217, #232) and networks with live sync (#144, #196, #203, #207).
+  - Decided: every release from now on gets three to five highlights, written from its pull
+    requests, before it is reported done.
+  - Found on ahto.dev: five labels still say "on main" for work that is now in v0.1.4
+    (DeepSeek and custom agents, agent microVMs, the Firecracker agent run twice, and the
+    Claude Code card). Sent to the site's owner on 2026-12-01; this session deploys the
+    fix from ahto-site `main`.
+  - Not built: `release.yml` taking a highlights file from the repository, so the notes
+    are written in the pull request that precedes the tag.
+
+## UI at 0eba4c0: the Debugger's "Changed since the last good build" (2026-12-01)
+
+- **0eba4c0, deployed at 20:56 UTC.** Same path as a6c3101: `UI=1 scripts/deploy.sh` with
+  the UI built from a clean `git archive` export of `main`, after main's CI passed. The
+  server reports `v0.1.4-6-g0eba4c0`.
+- **What it covers since the v0.1.4 tag.** #265 (the Debugger shows what changed since the
+  last good build, with read-only per-build counts in `debug.proto`), #266 (`ahto
+  write-token`, MCP clients registered with it), #264 (agent confidence from its
+  probabilities in decisions), #262 (`ahto node stats` and `verify`) and the release records
+  #261 and #263.
+- **Found.** #265 merged at 39390a8, but main's CI run there was cancelled when #266 merged
+  on top (one concurrency group per ref). The deploy waited for the green run at 0eba4c0.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-P6a34pgz.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites: no address, private marker, secret or unmasked
+  email.
+
+## UI at 1b9f243: watches on a debugger snapshot hit (2026-12-01)
+
+- **1b9f243, deployed at 21:03 UTC.** Same path as 0eba4c0. The server reports
+  `v0.1.4-7-g1b9f243`.
+- **What it covers since 0eba4c0.** #267 (watches on a debugger snapshot hit).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-Cp4s5CXL.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
+  private marker, secret or unmasked email.
+
+## UI at f99774c: each agent's MCP calls in the debugger (2026-12-02)
+
+- **f99774c, deployed at 11:56 UTC.** Same path as 1b9f243, after main's CI passed at
+  f99774c. The server reports `v0.1.4-10-gf99774c`.
+- **What it covers since 1b9f243.** #271 (the gateway logs each agent's MCP calls per
+  session and the Debugger shows them), #269 (the cross-repository bench's spend is capped
+  and its harness fixed) and #268 (the record of the two deploys above).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-BqmV1Mj_.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
+  private marker, secret or unmasked email.
+- **Not deployed.** #272 (42a6fb8, the pull request body sections) merged right after. It
+  changes only documents and the PR template, so the demo does not need it.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

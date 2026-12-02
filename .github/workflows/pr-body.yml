@@ -1,0 +1,30 @@
+# Checks that a pull request out of draft keeps the template's proof sections: "Proof",
+# "Not proven live" and "Follow-ups" (CONTRIBUTING.md). Dependabot's pull requests are
+# skipped. The body is read from the event through an environment variable, never
+# interpolated into the script.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+jobs:
+  sections:
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the proof sections
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          missing=0
+          for h in "## Proof" "## Not proven live" "## Follow-ups"; do
+            if ! printf '%s\n' "$BODY" | tr -d '\r' | sed 's/[[:space:]]*$//' | grep -qxF "$h"; then
+              echo "::error::The pull request body has no \"$h\" section (see .github/PULL_REQUEST_TEMPLATE.md)."
+              missing=1
+            fi
+          done
+          exit "$missing"

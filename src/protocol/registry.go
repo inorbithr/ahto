@@ -69,6 +69,9 @@ type Options struct {
 	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
 	// Nil serves the gateway alone.
 	UI fs.FS
+	// Calls, when set, keeps the MCP tool calls per session for the Debugger
+	// (calllog.go). Nil keeps none; a public or remote gateway passes nil.
+	Calls *CallLog
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -348,6 +351,11 @@ func (g *Gateway) load(ctx context.Context) {
 	g.buildGraphQL(t)
 	g.table.Store(t)
 }
+
+// WriteToken is the token this gateway requires in the Ahto-Write header on writes
+// when identity is off, or "" when it requires none: a client in the same process,
+// such as the bench, sends it.
+func (g *Gateway) WriteToken() string { return g.writeToken }
 
 // Denied returns the full proto names of the rpcs protocol.rpcs refuses, sorted.
 func (g *Gateway) Denied() []string {

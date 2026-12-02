@@ -25,6 +25,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/wire"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // These tests run the sandbox host on a fake backend, as an ordinary user: the socket,
@@ -209,17 +210,6 @@ func (th *testHost) stopped(t *testing.T, within time.Duration) error {
 	}
 }
 
-// eventually waits until ok holds.
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		if ok() {
-			return
-		}
-	}
-	t.Fatalf("still not: %s", what)
-}
-
 // A connection from any uid but the host's one user gets no answer, whatever it asks,
 // and is logged; a stop request from it does not stop the host.
 func TestHostRefusesAnotherUser(t *testing.T) {
@@ -277,7 +267,7 @@ func TestHostRefusesWhatIsNotItsUsersSandbox(t *testing.T) {
 	}
 	// Ending the lease connection destroys the sandbox: a gateway that dies leaves none.
 	_ = lease.Close()
-	eventually(t, "the sandbox destroyed after its lease ended", func() bool { _, live, _ := th.be.state(); return live == 0 })
+	testwait.Eventually(t, "the sandbox destroyed after its lease ended", func() bool { _, live, _ := th.be.state(); return live == 0 })
 }
 
 // A gateway runs a sandbox through the host: exec goes to the guest agent as a stream,
@@ -737,11 +727,11 @@ func TestHostKeepsRoomToStop(t *testing.T) {
 	th := startTestHost(t, os.Getuid(), 0)
 	th.hold(t)
 	th.hold(t)
-	eventually(t, "the slots are taken", func() bool { return len(th.h.slots) == 2 })
+	testwait.Eventually(t, "the slots are taken", func() bool { return len(th.h.slots) == 2 })
 	if _, rep, err := th.ask(t, `{"op":"agent","id":"a"}`); err != nil || !strings.Contains(rep.Error, "takes only a stop request") {
 		t.Fatalf("an agent call on the spare slot: %v %+v", err, rep)
 	}
-	eventually(t, "the spare slot is free", func() bool { return len(th.h.spare) == 0 })
+	testwait.Eventually(t, "the spare slot is free", func() bool { return len(th.h.spare) == 0 })
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := StopHost(ctx, th.sock); err != nil {
@@ -807,10 +797,10 @@ func TestHostBoundsWaitingEgress(t *testing.T) {
 	}
 	// Two leases and hostWaiters+2 waiters hold slots; the refused ones were let go.
 	held := 2 + hostWaiters + 2
-	eventually(t, "only leases and waiters hold slots", func() bool { return len(th.h.slots) == held })
+	testwait.Eventually(t, "only leases and waiters hold slots", func() bool { return len(th.h.slots) == held })
 	// The gateway closes one of a's waiters: the host drops it and frees its slot.
 	_ = first.Close()
-	eventually(t, "the closed waiter's slot is free", func() bool { return len(th.h.slots) == held-1 })
+	testwait.Eventually(t, "the closed waiter's slot is free", func() bool { return len(th.h.slots) == held-1 })
 	if _, err := th.wait(t, "b"); err != nil {
 		t.Fatalf("a closed waiter kept its place: %v", err)
 	}

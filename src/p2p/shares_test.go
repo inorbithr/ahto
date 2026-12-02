@@ -68,3 +68,10 @@ func BenchmarkSharesAllows(b *testing.B) {
 		}
 	}
 }
+
+func TestSharesNilAllowsNothing(t *testing.T) {
+	var s *Shares
+	if s.Allows("acme", "example.com/acme/app", AccessRead) {
+		t.Fatal("a nil Shares allowed a repository")
+	}
+}

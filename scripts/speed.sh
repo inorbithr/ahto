@@ -30,6 +30,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/host.sh source-path=SCRIPTDIR
+. "$root/scripts/lib/host.sh"
 : "${LAKE:?set LAKE to a scratch lake directory}"
 A=${AHTO:-$root/dist/ahto}
 SOURCE=${SOURCE:-$(cat "$LAKE/.speed-source" 2>/dev/null || echo https://github.com/golang/go)}
@@ -43,10 +45,6 @@ L=$LAKE
 say() { printf 'speed: %s\n' "$*" >&2; }
 js() { perl -e 'my $s = shift; $s =~ s/(["\\])/\\$1/g; $s =~ s/\n/\\n/g; $s =~ s/\t/\\t/g; print "\"$s\""' "$1"; }
 num() { if [[ -n ${1:-} ]]; then printf '%s' "$1"; else printf null; fi; }
-loadavg() {
-	if [[ $(uname) == Darwin ]]; then sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'
-	else awk '{print $1}' /proc/loadavg; fi
-}
 du_bytes() { { du -sk "$1" 2>/dev/null || true; } | awk '{ printf "%.0f", $1 * 1024 }'; }
 
 # procs prints "pid ppid cpu_s rss_kb" for every process. cpu_s is its CPU seconds so far; on

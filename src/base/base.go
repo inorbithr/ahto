@@ -101,16 +101,7 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 	if !s.Started.IsZero() {
 		out.StartedAt = s.Started.UTC().Format(time.RFC3339)
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, kv := range bi.Settings {
-			switch kv.Key {
-			case "vcs.revision":
-				out.Commit = kv.Value
-			case "vcs.time":
-				out.BuildTime = kv.Value
-			}
-		}
-	}
+	out.Commit, out.BuildTime = VCS()
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()
 	}
@@ -197,4 +188,20 @@ func (s *Service) WatchStatus(_ *basev1.WatchStatusRequest, stream grpc.ServerSt
 		case <-tick.C:
 		}
 	}
+}
+
+// VCS is the commit and the commit time the binary was built from, empty when the build
+// carries none.
+func VCS() (commit, builtAt string) {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			switch kv.Key {
+			case "vcs.revision":
+				commit = kv.Value
+			case "vcs.time":
+				builtAt = kv.Value
+			}
+		}
+	}
+	return commit, builtAt
 }

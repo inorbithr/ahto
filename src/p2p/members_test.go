@@ -24,6 +24,8 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // testCA is a CA key in its own directory and a log that holds only its genesis.
@@ -64,17 +66,6 @@ func randomID(t testing.TB) peer.ID {
 		t.Fatal(err)
 	}
 	return id
-}
-
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out: %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // The log takes only the next entry, signed by the CA, on the right chain: a forged
@@ -251,7 +242,7 @@ func TestMembers(t *testing.T) {
 	}
 	// B takes entries in memory as they arrive and saves the file after the sync ends,
 	// so the file is awaited too, not read the moment the count matches.
-	eventually(t, "b saves the log", func() bool {
+	testwait.Eventually(t, "b saves the log", func() bool {
 		on, err := ReadEntries(sb.LogPath(net))
 		return err == nil && uint64(len(on)) == l.Len()
 	})
@@ -290,7 +281,7 @@ func TestMembers(t *testing.T) {
 	if n, err := na.ReloadLog(); n != 1 || err != nil {
 		t.Fatalf("reload: %d %v", n, err)
 	}
-	eventually(t, "the entry reaches c", func() bool { return nc.Log().Len() == l.Len() })
+	testwait.Eventually(t, "the entry reaches c", func() bool { return nc.Log().Len() == l.Len() })
 
 	// Revoking B cuts it off A at once.
 	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
@@ -302,7 +293,7 @@ func TestMembers(t *testing.T) {
 	if _, err := na.ReloadLog(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
+	testwait.Eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
 
 	// The admin node, a member, publishes a new entry to A.
 	adminLog := NewLog("acme", nil)

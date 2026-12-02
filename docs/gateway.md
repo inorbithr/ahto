@@ -171,7 +171,7 @@ that is unknown or denied answers `Unimplemented`.
 ### MCP
 
 ```sh
-mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder
+mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder, with its write token
 mise run mcp:tools    # print the tool table as JSON, serve nothing
 ```
 
@@ -216,6 +216,19 @@ and then `rows` as lists of values, where REST and gRPC keep the column layout o
 an integer is a JSON number up to 2^53 and a string beyond, and a null is null. Their
 `run` keeps the id, and the status when it failed; `function_get_run` gives the whole run.
 A cut answer drops whole rows and says how many in `_truncated`.
+The cap finds the largest list at the top of an answer or one object down, so `task_export`
+(`export.ops`) is cut like the rest and `_truncated.field` says `export.ops`. Read on with `skip`
+set to `next_skip`, as for every tool. One item larger than the cap is still returned, alone, so
+`next_skip` always moves on; that answer is over the cap. When the other lists of an answer
+(the facets of `function_list`, or a list beside the cut one in the same object) would take more
+than half the cap, they are cut from their end too, largest first. `_truncated.also` names each
+with its total and how many came back, and `hint` says what that means. Those lists have no
+`skip`: they come with the first page only, and a page after it leaves a cut list out instead of
+repeating the same prefix. The rest of a cut list cannot be paged, and narrower filters show a
+different, smaller set (the facets are computed again), not the remainder. `_truncated.also` is
+the only sign that a side list was cut: a client that ignores `_truncated` sees an empty list
+(`[]`) on a later page. A list that stays whole is kept on every page, and the `columns` of a
+`rows` answer are never cut.
 
 The server's `instructions` say which tool to call when: `source_list_repositories` first, since
 the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
@@ -237,7 +250,16 @@ There is one MCP server with one tool table, reachable three ways:
 | stdio | `ahto serve --stdio` | clients that start the server themselves |
 
 The two HTTP transports pass the same local-only check as every other surface, and either
-can be turned off or moved under `protocol.surfaces`. A session that stays open (stdio or
+can be turned off or moved under `protocol.surfaces`.
+
+On 127.0.0.1 with no sign-in, a tool that writes (`function_call`, `task_add_task` and the
+like) also needs the gateway's write token in the `Ahto-Write` header, so a web page in your
+browser cannot write to ahto behind your back. Reads need nothing. `ahto write-token` prints
+the token: the gateway mints it on first use and keeps it beside the lake. Register a
+client with it, for example
+`claude mcp add --transport http --header "Ahto-Write: $(ahto write-token)" ahto http://127.0.0.1:8080/mcp`;
+`mise run mcp:add` and `scripts/get.sh --claude` do this for Claude Code. A write without the
+token is refused with a message that says the same. A session that stays open (stdio or
 SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
 and its tools appear.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/sdk/go"
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -41,6 +42,10 @@ type Server struct {
 	public, remote atomic.Bool
 	// signIn is RequireSignIn: approving a probe needs a signed-in person.
 	signIn atomic.Bool
+	// stats is SetNodeStats.
+	stats atomic.Pointer[nodestats.Collector]
+	// calls is SetCalls: the gateway's MCP call log.
+	calls atomic.Pointer[protocol.CallLog]
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off
@@ -219,7 +224,7 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 	if err != nil {
 		return nil, internal(err)
 	}
-	cs, err := st.counts(ctx)
+	cs, bc, err := st.counts(ctx)
 	if err != nil {
 		return nil, internal(err)
 	}
@@ -238,8 +243,12 @@ func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest)
 			resp.Targets = append(resp.Targets, t)
 		}
 		repo, commit := s.code.build(ctx, b)
-		t.Builds = append(t.Builds, &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
-			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)})
+		nb := &debugv1.Build{Version: b.Version, Commit: commit, Repository: repo, Modified: b.Modified,
+			FirstSeen: ts(b.FirstUS), LastSeen: ts(b.LastUS)}
+		if c := bc[buildKey{b.Service, b.Version}]; c != nil {
+			nb.Traces, nb.Errors, nb.Logs, nb.Crashes = c.Traces, c.Errors, c.Logs, c.Crashes
+		}
+		t.Builds = append(t.Builds, nb)
 	}
 	return resp, nil
 }

@@ -18,15 +18,18 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc"
 
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/debug"
+	"github.com/inorbithr/ahto/src/decide"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
@@ -67,6 +70,11 @@ type Settings struct {
 	// AHTO_AGENTS_DEEPSEEK_API_KEY, or AHTO_AGENTS_MY_LLM_API_KEY for agents.custom.my-llm.
 	Agents agent.Settings `yaml:"agents"`
 
+	// Decide is the typed decision service: a state and typed questions in, answers with
+	// probabilities out; see package decide and atlas/rfc/0039. The hosted provider's key
+	// comes from the environment as AHTO_DECIDE_JEV_API_KEY. A change needs a restart.
+	Decide decide.Settings `yaml:"decide"`
+
 	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
 	// `ahto serve` opens its file.
 	Tasks task.Settings `yaml:"tasks"`
@@ -90,6 +98,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Lake.SetDefaults()
 	s.P2P.SetDefaults()
 	s.Agents.SetDefaults()
+	s.Decide.SetDefaults()
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
 	s.Runs.SetDefaults()
@@ -99,7 +108,7 @@ func (s *Settings) SetDefaults(env config.Environment) {
 func (s Settings) Validate() error {
 	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
 	// the run table, which holds prompts and tool output, must live elsewhere.
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Decide.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -135,6 +144,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	ags := agent.NewServer(agents)
 	ags.SetPublic(cfg.Public)
 	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	dec := decide.NewServer(cfg.Decide, ags)
+	dec.SetPublic(cfg.Public)
+	dec.SetWarn(func(msg string) { log.Warn().Msg(msg) })
+	dec.AllowRemote(cfg.Protocol.AllowRemote)
 	set, err := settingsService(ctx, cmd, cfg, agents)
 	if err != nil {
 		closeBack()
@@ -142,7 +155,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
@@ -154,8 +167,20 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	// The debugger has no sign-in: a public gateway, or one remote clients reach, leaves
 	// its rpcs out of the catalog (base.Info lists them in denied_rpcs), and the service
 	// refuses them as well in case a policy lets them back in.
+	// GetNodeStats is the exception (atlas/rfc/0037): with sign-in on an admin may still
+	// read it, so there only the other rpcs are denied, by name; without sign-in it is
+	// denied with the rest.
 	if cfg.Public || cfg.Protocol.AllowRemote {
-		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
+		deny := []string{"debug.*"}
+		if m != nil {
+			deny = deny[:0]
+			for _, d := range debugv1.DebugService_ServiceDesc.Methods {
+				if d.MethodName != "GetNodeStats" {
+					deny = append(deny, "debug."+d.MethodName)
+				}
+			}
+		}
+		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), deny...)
 	}
 	// The P2PService names this node's peer IDs, addresses and members in each network:
 	// without identity to say who is an admin, only a loopback caller may read it.
@@ -167,7 +192,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	// A probe goes live only when a person approves it in the browser: an agent may ask
 	// for one, never approve it (atlas/studies/0030).
-	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe")
+	// The agent session log is what agents called: the Debugger reads it, an agent never
+	// reads another one's calls. Only a loopback gateway keeps it (atlas/prd/0005).
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe", "debug.ListAgentSessions", "debug.GetAgentSession")
+	var calls *protocol.CallLog
+	if !cfg.Public && !cfg.Protocol.AllowRemote {
+		calls = protocol.NewCallLog()
+	}
+	dbg.SetCalls(calls)
 	if m != nil {
 		dbg.SetAudit(func(action, person, target string, err error) { m.svc.Note(action, person, target, err) })
 		dbg.RequireSignIn(true)
@@ -176,10 +208,11 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 			log.Info().Str("action", action).Str("person", person).Str("probe", target).AnErr("error", err).Msg("debugger")
 		})
 	}
+	dbg.SetNodeStats(nodeStats(cmd, cfg, m, net))
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 10)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local, net.Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, dec.Local, ts.Local, dbg.Local, net.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -196,12 +229,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
 		UI:          webApp(cmd),
+		Calls:       calls,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
 		if !cfg.Protocol.AllowRemote {
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
+		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}
@@ -250,12 +285,10 @@ func persistedWriteToken() (string, bool) {
 	if lake == "" {
 		return mintToken(), true // no data dir: a fresh token each run
 	}
-	path := filepath.Join(filepath.Dir(lake), "write-token")
-	if b, err := os.ReadFile(path); err == nil {
-		if t := strings.TrimSpace(string(b)); t != "" {
-			return t, false
-		}
+	if t := lakedir.ReadWriteToken(lake); t != "" {
+		return t, false
 	}
+	path := lakedir.WriteToken(lake)
 	t := mintToken()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {
@@ -306,7 +339,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *tas
 // runs that ended more than runs.keep ago, at start and every hour. A table that does not open
 // (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
 // reason, rather than run agents nothing records.
-func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, src *source.Server, m *member, peer string) func() {
+func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, dec *decide.Server, src *source.Server, m *member, peer string) func() {
 	if cmd.Name != "serve" {
 		return func() {}
 	}
@@ -330,6 +363,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 			log.Info().Int64("runs", n).Dur("keep", cfg.Runs.Keep).Msg("pruned old runs")
 		})
 	})
+	dec.SetLog(st, func(err error) { log.Warn().Err(err).Msg("the run table missed a decision") })
 	ags.SetRuns(agent.Runs{
 		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
 		Log: func(id string, err error) {
@@ -347,7 +381,7 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		}
 		return nil
 	})
-	return func() { src.SetRuns(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
+	return func() { src.SetRuns(nil, nil); dec.SetLog(nil, nil); cancel(); wg.Wait(); _ = st.Close() }
 }
 
 // dispatch sets how the agent service of `ahto serve` sends runs to the peers in
@@ -356,22 +390,17 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+	return func() {}
+}
+
+// dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
 	if cmd.Name != "serve" {
-		return func() {}
+		return agent.DispatchOptions{}
 	}
-	var o agent.DispatchOptions
-	if m != nil {
-		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
-			fp, err := m.svc.Fingerprint()
-			if err != nil {
-				return "", err
-			}
-			return identity.SignIn(ctx, cc, m.key, fp, peerID)
-		}
-		// A run another peer dispatched here stops once its caller is no longer an admin.
-		o.Recheck = m.svc.Recheck
-	}
+	o := memberDispatch(m, net)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -388,8 +417,37 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		log.Warn().Msg("agents.dispatch.firecracker names the jailer's files; run `ahto sandbox host` with them " +
 			"and set host_socket instead; this peer takes no dispatched run")
 	}
-	ags.SetDispatch(o)
-	return func() {}
+	return o
+}
+
+// memberDispatch is the part of the dispatch options that comes from m, the identity of
+// this node: how it signs in at a peer, when a run it took stops, and the network and
+// share list that gate a run a peer sends it. Without identity (m nil) it is empty, and a
+// node with no identity takes no dispatched run at all.
+func memberDispatch(m *member, net *p2p.Server) agent.DispatchOptions {
+	var o agent.DispatchOptions
+	if m == nil {
+		return o
+	}
+	o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
+		fp, err := m.svc.Fingerprint()
+		if err != nil {
+			return "", err
+		}
+		return identity.SignIn(ctx, cc, m.key, fp, peerID)
+	}
+	// A run another peer dispatched here stops once its caller is no longer an admin.
+	o.Recheck = m.svc.Recheck
+	shareGate(&o, m, net)
+	return o
+}
+
+// shareGate has o ask the share list of m's network before it runs work for a caller:
+// a caller is a member of m's network, so that network's list gates its runs.
+func shareGate(o *agent.DispatchOptions, m *member, net *p2p.Server) {
+	if m != nil && net != nil {
+		o.Network, o.Shares = m.network, net.Shares()
+	}
 }
 
 // logLost logs the runs the run table marked lost.
@@ -691,5 +749,55 @@ func MCPToolsCommand() *ucli.Command {
 			_, err = cmd.Root().Writer.Write(append(out, '\n'))
 			return err
 		},
+	}
+}
+
+// WriteTokenCommand prints the write token a loopback gateway without identity requires in
+// the Ahto-Write header, minting and keeping it the first time, so an installer or a person
+// can register an MCP client that may write (atlas/studies/0009). It prints nothing when
+// the gateway does not use one.
+func WriteTokenCommand() *ucli.Command {
+	return &ucli.Command{
+		Name:     "write-token",
+		Usage:    "print the token a client sends in the Ahto-Write header to write to a loopback gateway",
+		Category: "Serve",
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[Settings](ctx)
+			t, _ := resolveWriteToken(cfg, false)
+			if t == "" {
+				return nil
+			}
+			_, err := cmd.Root().Writer.Write([]byte(t + "\n"))
+			return err
+		},
+	}
+}
+
+// nodeStats is the collector behind DebugService.GetNodeStats (atlas/rfc/0037), signing
+// with the node key of the default network. It is nil, and the call answers UNAVAILABLE,
+// where there is no such key.
+func nodeStats(cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) *nodestats.Collector {
+	// A gateway with no p2p server (serve --stdio, mcp-tools) has no fingerprint to sign
+	// with, so it answers UNAVAILABLE rather than calling a method on a nil server.
+	if m == nil && net == nil {
+		return nil
+	}
+	k, _, err := nodeKey(cfg)
+	if err != nil {
+		return nil
+	}
+	n, err := cfg.P2P.Network("")
+	if err != nil {
+		return nil
+	}
+	fp := func() (string, error) { return net.Fingerprint(n.ID) }
+	if m != nil {
+		fp = m.svc.Fingerprint
+	}
+	return &nodestats.Collector{
+		Version: cmd.Root().Version, Started: time.Now(),
+		Paths:         map[string]string{"lake": cfg.Lake.Dir, "tasks": cfg.Tasks.Path, "runs": cfg.Runs.Path, "debug": cfg.Debug.Path},
+		FilesystemDir: cfg.Lake.Dir,
+		Signer:        k, Fingerprint: fp,
 	}
 }

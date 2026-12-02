@@ -247,6 +247,37 @@ and the working tree scan (`gitleaks dir`) is unchanged.
 key, its own scan still finds both commits, so a finding still fails the branch it is in.
 Source: gitleaks 8.30.1 `git` command, whose default log options include `--all`.
 
+## The Go delta filled the cache storage (2026-12-01)
+
+**Asked:** the owner, 2026-12-01: the repository's Actions caches were at 10.13 GB of the
+10 GB limit, 147 entries, and needed fixing.
+
+**Found** (`gh cache list`, 2026-12-01 18:20Z): every CI run that needed Go saved a new
+`go-delta-<go.sum hash>-<commit>` entry of about 190 MB, pull requests included. 43
+entries (7.2 GB) were saved under `refs/pull/N/merge`, which only that pull request can
+read, so after its merge they were dead weight. 23 entries (3.6 GB) were main's. At the
+limit GitHub evicts the least recently used entries, which can be main's, and those are
+the ones every run restores from. The verdict caches (`ahto-check-<commit>`, 81 entries,
+31 MB) are small enough to leave.
+
+**Decided:**
+- Only a push to main stages and saves the Go delta. A pull request restores main's
+  newest entry by prefix (a pull request may read its base branch's caches) and saves
+  none. The cost: a pull request that rebuilds many packages rebuilds them again on its
+  next push instead of reusing its own delta; it still starts from main's.
+- A `prune-cache` job runs after the check on every push to main (also when the check
+  failed, since the save runs then too). It keeps main's three newest Go deltas and deletes
+  every other `go-delta-` entry. It is the only job with `actions: write`. Three, so a run
+  that started before the newest save still finds the entry it restored.
+- The existing pull request entries and the older main ones were deleted by hand on
+  2026-12-01, the same rule as the job.
+
+**Built:** `.github/workflows/ci.yml` (the two save steps and the job `prune-cache`).
+actionlint and zizmor 1.31.1 report nothing.
+
+**To check:** after a day of merges the total stays near 3 x 190 MB plus the verdicts,
+and a pull request run logs a cache restore from a `go-delta-` key saved on main.
+
 ## Not built yet
 
 - The pnpm store is not warmed in the image, so the `ui` check downloads the UI's packages

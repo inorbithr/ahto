@@ -123,20 +123,21 @@ func (r *Recorder) WriteReport(w io.Writer) error {
 	for _, s := range rs {
 		name := fmt.Sprintf("%*s%-*s", 2*s.Depth, "", width-2*s.Depth, s.Name)
 		_, _ = fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.0f%%\t%d\t%s\t\n", name, ms(s.Start), ms(s.Wall),
-			100*float64(s.Wall)/float64(max(total, 1)), s.Allocs, byteSize(s.Bytes))
+			100*float64(s.Wall)/float64(max(total, 1)), s.Allocs, ByteSize(s.Bytes))
 	}
-	_, _ = fmt.Fprintf(tw, "%-*s\t\t%.1f\t100%%\t%d\t%s\t\n", width, "total", ms(total), c.objects-r.base.objects, byteSize(c.bytes-r.base.bytes))
+	_, _ = fmt.Fprintf(tw, "%-*s\t\t%.1f\t100%%\t%d\t%s\t\n", width, "total", ms(total), c.objects-r.base.objects, ByteSize(c.bytes-r.base.bytes))
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(w, "gc: %d cycles, at least %.2f ms paused; heap now %s, Go memory %s\n",
-		c.cycles-r.base.cycles, c.pause.Seconds()*1000-r.base.pause.Seconds()*1000, byteSize(c.heap), byteSize(c.total))
+		c.cycles-r.base.cycles, c.pause.Seconds()*1000-r.base.pause.Seconds()*1000, ByteSize(c.heap), ByteSize(c.total))
 	return err
 }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-func byteSize(n uint64) string {
+// ByteSize is n in the largest binary unit that keeps it at one or more.
+func ByteSize(n uint64) string {
 	switch {
 	case n >= 1<<30:
 		return fmt.Sprintf("%.2f GiB", float64(n)/(1<<30))

@@ -40,10 +40,12 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off |
 | `mcp-tools` | print the MCP tools the gateway would offer |
+| `write-token` | print the token a client sends in the `Ahto-Write` header to write to a loopback gateway without sign-in ([MCP](gateway.md#mcp)) |
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
 | `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
+| `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
 
 ## Setup
 
@@ -61,6 +63,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
 | `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch ([agents](agents.md#use-it)) |
 | `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
+| `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
 | `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
 
 ## Global flags

@@ -244,6 +244,10 @@ func TestPublicCall(t *testing.T) {
 	if _, err := s.Call(ctx, &functionv1.CallRequest{Name: "todo_count", Input: input(t, "a"), Args: map[string]string{"x": "1"}}); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "takes no arg") {
 		t.Errorf("wasm with an unknown arg: %v, want InvalidArgument", err)
 	}
+	// A wrong arg is answered before a missing repository: it names the args it takes.
+	if _, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Args: map[string]string{"x": "1"}}); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "takes no arg") {
+		t.Errorf("a built-in with a wrong arg and no repository: %v, want the unknown-arg message", err)
+	}
 	got, err := s.Get(ctx, &functionv1.GetRequest{Name: "todo_count"})
 	if f := got.GetFunction(); err != nil || f.GetCategory() != CategoryQuality || !strings.Contains(f.GetTitle(), "example") || f.GetDescription() == "" || !slices.Contains(f.GetTags(), "wasm") {
 		t.Errorf("Get says what the manifest says: %v %v", f, err)

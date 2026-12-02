@@ -38,6 +38,8 @@ run flags:
   -timeout D      per run (default 10m)
   -work DIR       where the plain git clones go (default a temporary folder)
   -out FILE       the JSON lines (default history-runs.jsonl); runs already in it are skipped
+  -max-usd X      stop before the runs in -out could cost more than X dollars (default no cap)
+  -run-usd X      the most one run may spend, and the cap's reserve per run (default no limit)
 `
 
 // Main runs a subcommand and returns the exit status.

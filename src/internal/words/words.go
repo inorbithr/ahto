@@ -19,13 +19,21 @@ func Count(n int, noun string) string {
 // Clip shortens s to at most n bytes plus "...", cut at a rune boundary, so a long or
 // untrusted string fits in an error or a log line.
 func Clip(s string, n int) string {
+	if c := Cut(s, n); len(c) < len(s) {
+		return c + "..."
+	}
+	return s
+}
+
+// Cut is s cut to at most n bytes on a rune boundary, with no mark that it was cut.
+func Cut(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n] + "..."
+	return s[:n]
 }
 
 // Printable is s safe to write to a terminal: control characters other than newline and

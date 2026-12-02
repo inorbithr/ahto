@@ -123,7 +123,7 @@ func (st *Store) ExpireEvery(ctx context.Context, every time.Duration, lost func
 }
 
 // Prune deletes every finished, failed or lost run that ended before before, with its
-// events and its patch summary, in one transaction, and returns how many runs it
+// events and its patch summary, and every decision that was made before it, in one transaction, and returns how many runs it
 // deleted. A live or queued run is never pruned, however old.
 func (st *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	before = stamp(func() time.Time { return before })
@@ -144,6 +144,11 @@ func (st *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 			return err
 		}
 		n, err = res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		// A decision is as old as the runs it is pruned with (runs.keep).
+		_, err = tx.ExecContext(ctx, `DELETE FROM decisions WHERE decided_at < ?`, before)
 		return err
 	})
 	return n, err

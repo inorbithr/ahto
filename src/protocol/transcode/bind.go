@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -24,9 +25,29 @@ func FromJSON(md protoreflect.MessageDescriptor, raw []byte) (*dynamicpb.Message
 		return msg, nil
 	}
 	if err := unmarshal(raw, msg); err != nil {
-		return nil, fmt.Errorf("transcode: %s: %w", md.FullName(), err)
+		return nil, wrap(err, "transcode: %s", md.FullName())
 	}
 	return msg, nil
+}
+
+// wrap adds where a decoding error came from, except to a requestError, which is
+// already written for the caller and is passed on as it is.
+func wrap(err error, format string, args ...any) error {
+	var re *requestError
+	if errors.As(err, &re) {
+		return err
+	}
+	return fmt.Errorf(format+": %w", append(args, err)...)
+}
+
+// fieldErr says which field of a path or query could not be set. A requestError keeps its
+// words and gains the field name but no "transcode:" prefix; any other error is wrapped.
+func fieldErr(path string, err error) error {
+	var re *requestError
+	if errors.As(err, &re) {
+		return &requestError{"field " + path + ": " + re.msg}
+	}
+	return fmt.Errorf("transcode: field %q: %w", path, err)
 }
 
 // ToJSON writes a message as JSON with the field names of the .proto file. Fields at
@@ -54,7 +75,7 @@ func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, 
 	case b.Body == "*":
 		if hasBody {
 			if err := unmarshal(body, msg); err != nil {
-				return nil, fmt.Errorf("transcode: body: %w", err)
+				return nil, wrap(err, "transcode: body")
 			}
 		}
 	case b.Body != "" && hasBody:
@@ -63,7 +84,7 @@ func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, 
 			return nil, fmt.Errorf("transcode: body field %q of %s must be a message", b.Body, md.FullName())
 		}
 		if err := unmarshal(body, msg.Mutable(fd).Message().Interface()); err != nil {
-			return nil, fmt.Errorf("transcode: body: %w", err)
+			return nil, wrap(err, "transcode: body")
 		}
 	}
 	if b.Body != "*" {
@@ -96,7 +117,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			fd = fields.ByJSONName(name)
 		}
 		if fd == nil {
-			return fmt.Errorf("transcode: %s has no field %q", msg.Descriptor().FullName(), path)
+			return unknownField(msg.Descriptor(), clip(name))
 		}
 		if i < len(parts)-1 {
 			if fd.Message() == nil || fd.IsList() || fd.IsMap() {
@@ -109,7 +130,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			// A well-known type whose JSON is a string, as grpc-gateway reads it from a query:
 			// a time in RFC 3339 or a duration such as "1.5s".
 			if err := protojson.Unmarshal([]byte(strconv.Quote(values[len(values)-1])), msg.Mutable(fd).Message().Interface()); err != nil {
-				return fmt.Errorf("transcode: field %q: %w", path, err)
+				return fieldErr(path, err)
 			}
 			return nil
 		}
@@ -121,7 +142,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			for _, v := range values {
 				pv, err := parseScalar(fd, v)
 				if err != nil {
-					return fmt.Errorf("transcode: field %q: %w", path, err)
+					return fieldErr(path, err)
 				}
 				list.Append(pv)
 			}
@@ -132,7 +153,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 		}
 		pv, err := parseScalar(fd, values[len(values)-1])
 		if err != nil {
-			return fmt.Errorf("transcode: field %q: %w", path, err)
+			return fieldErr(path, err)
 		}
 		msg.Set(fd, pv)
 	}
@@ -176,7 +197,7 @@ func parseScalar(fd protoreflect.FieldDescriptor, s string) (protoreflect.Value,
 		}
 		n, err := strconv.ParseInt(s, 10, 32)
 		if err != nil {
-			return protoreflect.Value{}, fmt.Errorf("%q is not a value of %s: %s", s, fd.Enum().Name(), enumNames(fd.Enum()))
+			return protoreflect.Value{}, enumError(fd, s)
 		}
 		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(n)), nil
 	}

@@ -38,10 +38,11 @@ type mapper struct {
 
 	mu    sync.Mutex
 	files map[[3]string]string // repository, commit, file as sent: the path, or "" for none
+	names map[string]string    // repository id → its name's last element, lower case
 }
 
 func newMapper(src Source, st *Store) *mapper {
-	return &mapper{src: src, st: st, files: map[[3]string]string{}}
+	return &mapper{src: src, st: st, files: map[[3]string]string{}, names: map[string]string{}}
 }
 
 // revisions are what to try against the lake for a build, in order: vcs.revision (what
@@ -98,21 +99,7 @@ func (m *mapper) resolve(ctx context.Context, service string, revs []string) (st
 	if len(revs) == 0 {
 		return "", ""
 	}
-	var repos []*sourcev1.Repository
-	token := ""
-	for len(repos) < maxRepos {
-		resp, err := m.src.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{PageSize: maxRepos, PageToken: token})
-		if err != nil {
-			break
-		}
-		repos = append(repos, resp.GetRepositories()...)
-		if token = resp.GetNextPageToken(); token == "" {
-			break
-		}
-	}
-	if len(repos) > maxRepos {
-		repos = repos[:maxRepos]
-	}
+	repos := m.repositories(ctx)
 	name := strings.ToLower(path.Base(service))
 	slices.SortStableFunc(repos, func(a, b *sourcev1.Repository) int {
 		return rank(b, name) - rank(a, name)
@@ -129,6 +116,53 @@ func (m *mapper) resolve(ctx context.Context, service string, revs []string) (st
 		}
 	}
 	return "", ""
+}
+
+// repositories are the lake's repositories, at most maxRepos of them. Their names are
+// remembered for path.
+func (m *mapper) repositories(ctx context.Context) []*sourcev1.Repository {
+	var repos []*sourcev1.Repository
+	token := ""
+	for len(repos) < maxRepos {
+		resp, err := m.src.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{PageSize: maxRepos, PageToken: token})
+		if err != nil {
+			break
+		}
+		repos = append(repos, resp.GetRepositories()...)
+		if token = resp.GetNextPageToken(); token == "" {
+			break
+		}
+	}
+	if len(repos) > maxRepos {
+		repos = repos[:maxRepos]
+	}
+	m.mu.Lock()
+	if len(m.names) >= maxMemo {
+		clear(m.names)
+	}
+	for _, r := range repos {
+		m.names[r.GetId()] = strings.ToLower(path.Base(r.GetName()))
+	}
+	m.mu.Unlock()
+	return repos
+}
+
+// repoName is the last element of a repository's name, lower case, or "" when the lake
+// does not list it.
+func (m *mapper) repoName(ctx context.Context, repo string) string {
+	m.mu.Lock()
+	n, ok := m.names[repo]
+	m.mu.Unlock()
+	if !ok {
+		m.repositories(ctx)
+		m.mu.Lock()
+		n, ok = m.names[repo]
+		if !ok {
+			m.names[repo] = "" // not listed: not asked again until the names are cleared
+		}
+		m.mu.Unlock()
+	}
+	return n
 }
 
 // rank is how well a repository's name matches a service's: 2 the same last element, 1
@@ -167,7 +201,7 @@ func (m *mapper) path(ctx context.Context, repo, commit, file string) string {
 	if err != nil {
 		return "" // not remembered: the lake may answer next time
 	}
-	p = bestSuffix(file, resp.GetFiles())
+	p = bestSuffix(file, resp.GetFiles(), m.repoName(ctx, repo))
 	m.mu.Lock()
 	if len(m.files) >= maxMemo {
 		clear(m.files)
@@ -181,8 +215,14 @@ func (m *mapper) path(ctx context.Context, repo, commit, file string) string {
 // least two (a folder and the base name), or "" when none does or two share the most. A
 // file sent relative to its module may also be the candidate's whole path ("main.go").
 // The base name alone is never enough: net/http/server.go is not src/protocol/server.go.
-func bestSuffix(file string, files []*sourcev1.FileMatch) string {
+// It is for a file at the repository's root built in a folder named as the repository
+// (a clone or a CI checkout): /work/shop/main.go is main.go of the repository "shop".
+// A folder of someone else's code (vendor/, the module cache, a module@version folder)
+// is never such a checkout: /app/vendor/github.com/foo/client/util.go is not util.go of
+// the repository "client".
+func bestSuffix(file string, files []*sourcev1.FileMatch, repoName string) string {
 	want := strings.Split(strings.Trim(file, "/"), "/")
+	inRepoDir := repoName != "" && len(want) >= 2 && strings.ToLower(want[len(want)-2]) == repoName && !thirdParty(want)
 	best, bestN, tie := "", 0, false
 	for _, f := range files {
 		if k := f.GetKind(); k == "symlink" || k == "gitlink" {
@@ -193,7 +233,7 @@ func bestSuffix(file string, files []*sourcev1.FileMatch) string {
 		for n < len(want) && n < len(got) && want[len(want)-1-n] == got[len(got)-1-n] {
 			n++
 		}
-		whole := !strings.HasPrefix(file, "/") && n == len(want) && n == len(got)
+		whole := (!strings.HasPrefix(file, "/") && n == len(want) && n == len(got)) || (inRepoDir && n == 1 && len(got) == 1)
 		switch {
 		case (n < 2 && !whole) || n < bestN:
 		case n > bestN:
@@ -206,6 +246,24 @@ func bestSuffix(file string, files []*sourcev1.FileMatch) string {
 		return ""
 	}
 	return best
+}
+
+// thirdParty says whether a path is inside a folder that holds other modules' code.
+func thirdParty(elems []string) bool {
+	for i, e := range elems {
+		switch e {
+		case "vendor", "third_party", "node_modules":
+			return true
+		case "mod":
+			if i > 0 && elems[i-1] == "pkg" {
+				return true // the Go module cache, $GOPATH/pkg/mod
+			}
+		}
+		if strings.Contains(e, "@") {
+			return true // a module@version folder
+		}
+	}
+	return false
 }
 
 // ref is the CodeRef of a file, line and function a service sent, in the build b.

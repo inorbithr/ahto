@@ -70,6 +70,22 @@ func (s *Server) ListNetworks(context.Context, *p2pv1.ListNetworksRequest) (*p2p
 	return &p2pv1.ListNetworksResponse{Networks: out}, nil
 }
 
+// Shares is the share lists this server reports, the same instance a reload swaps.
+func (s *Server) Shares() *Shares { return s.shares }
+
+// Fingerprint is the public fingerprint, in hex, of network id's membership log.
+func (s *Server) Fingerprint(id string) (string, error) {
+	nd, err := s.node(id)
+	if err != nil {
+		return "", err
+	}
+	fp := nd.Self().Fingerprint
+	if fp == "" {
+		return "", status.Error(codes.FailedPrecondition, "the network has no membership log")
+	}
+	return fp, nil
+}
+
 // GetSelf is what this node knows about itself in one network.
 func (s *Server) GetSelf(_ context.Context, req *p2pv1.GetSelfRequest) (*p2pv1.GetSelfResponse, error) {
 	nd, err := s.node(req.GetNetwork())

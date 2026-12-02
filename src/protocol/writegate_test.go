@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -40,6 +41,9 @@ func TestWriteGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	if got := g.WriteToken(); got != token { // what an in-process client such as the bench sends
+		t.Errorf("WriteToken() = %q, want the settings' token", got)
+	}
 	write, ok := g.Lookup("echo_say") // POST, a write
 	if !ok {
 		t.Fatal("echo_say not found")
@@ -52,6 +56,8 @@ func TestWriteGate(t *testing.T) {
 	// A write with no token, or the wrong token, is refused before it reaches a backend.
 	if err := invoke(g, write, &Caller{Loopback: true}); !denied(err) {
 		t.Errorf("write without the token: got %v, want PermissionDenied", err)
+	} else if !strings.Contains(status.Convert(err).Message(), "ahto write-token") {
+		t.Errorf("the refusal does not name the fix: %v", err)
 	}
 	if err := invoke(g, write, &Caller{Loopback: true, WriteToken: "nope"}); !denied(err) {
 		t.Errorf("write with a wrong token: got %v, want PermissionDenied", err)

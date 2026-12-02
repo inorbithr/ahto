@@ -219,7 +219,7 @@ Chunk 1 is done when all of these hold:
   - **Decided:** probes are SDK sites first (see Decisions). The gateway keeps the limits from study 0028 and audits every step; a signed-in person approves each probe.
   - **Next:** the gateway side (probe table, the create, approve, list and remove calls, the poll the SDK reads, hits arriving as OTLP logs) goes to the ahto session. The UI side is picking a line in the code view, choosing snapshot, logpoint or record, the waiting-for-approval state, and the hits on the Debugger page.
 - 2026-11-30: chunk 3 built: probes, end to end, in one PR (gateway, Go SDK, UI).
-  - **Kinds:** snapshot (the values in scope) and logpoint (a message of up to 256 bytes). Record waits until snapshot and logpoint have been used; it needs a ring buffer on the service side that nothing has asked for yet.
+  - **Kinds:** snapshot (the values in scope) and logpoint (a message of up to 256 bytes). Record waits until snapshot and logpoint have been used; it needs a ring buffer on the service side that nothing has asked for yet. (Built 2026-12-02 without a ring buffer: the SDK follows the goroutine and sends each step as it runs; PRD 0002, chunk 91.)
   - **Limits** (`src/debug/probes.go`, the same numbers in `PROBE_LIMITS` in `ui/app/src/debug.ts`): 2 probes pending or live per build, 5 hits and the probe is done, 30 minutes to be approved and then 30 minutes live. A probe past its time is expired.
   - **Gateway:**
     - a `debug_probes` table (migration `00005_debug_probes.sql`), holding states pending, live, done, expired and removed; the store expires probes past their time before it reads or writes them;
@@ -312,7 +312,7 @@ Chunk 1 is done when all of these hold:
   - **Found (the running UI against the canvas Probe frame, 2026-12-01):**
     - The form was a strip above the code: a Build select, Snapshot or Logpoint, and one sentence on the limits. It opened only from the toolbar's Add probe button.
     - The canvas puts the form in the right inspector with sections (What it does, Where, Keep, Masked before it leaves the service, Ends after) and the buttons at the foot, and puts Add probe in the selection bar that opens on a line.
-    - The canvas also shows Recording probes, an "Only when" condition and a choice of instances. ahto's probes have none of these (`src/debug/probes.go` takes a service, version, file, line, kind and logpoint message), so the form leaves them out.
+    - The canvas also shows Recording probes, an "Only when" condition and a choice of instances. ahto's probes have none of these (`src/debug/probes.go` takes a service, version, file, line, kind and logpoint message), so the form leaves them out. (Recording probes built 2026-12-02, PRD 0002 chunk 91; the condition and the instances are still not built.)
     - The numbers the form shows come from the gateway and the Go probe SDK: `ProbeHits` 5, `ProbeTTL` 30 minutes (to wait for approval, then to stay live) and `ProbesPerBuild` 2 in `src/debug/probes.go`; `MaxDepth` 3, `MaxBytes` 16 KB, `MaxString` 256 and the 13 secret names in `sdk/go/probe/capture.go`.
     - On the local gateway, `main` resolved to a41a947 while local git's main was d56e0f5 at first; the "runs another commit" warning compares the build with the commit the page resolved, which is right.
   - **Decided:**
@@ -346,7 +346,7 @@ Chunk 1 is done when all of these hold:
 - 2026-12-01: two canvas frames are left unbuilt until the gateway has their data.
   - **Asked:** that the Debugger's pages look like the canvas, with real data only.
   - **Found (main at 6e8cbb6, 2026-12-01):**
-    - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes.
+    - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes. (Built 2026-12-02, PRD 0002 chunk 91.)
     - **Agent session** lists the MCP calls an agent made in one session. The gateway keeps no such list: its MCP middleware in `src/protocol/mcp.go` only calls `refreshSoon`, and nothing under `src/protocol` stores or audits a tool call.
   - **Decided:** neither page is built. A page with no data behind it would show made-up rows. Each page is built when its data exists: record probes for the first, a stored log of each session's MCP calls for the second. Both are gateway work.
 - 2026-12-01: the code browser's Explorer lists the open probes in the repository, as the canvas Probe frame does.
@@ -378,3 +378,42 @@ Chunk 1 is done when all of these hold:
     - `https://demo.ahto.dev/`, `/api/healthz` and `https://ahto.dev/` answer 200.
     - The page, its entry script `/assets/index-D9qjVFJx.js` and the 24 files they load hold no `0x19` or `pages.dev`, and no link to the repository. The only email is `git@github.com`, a docs example. The only local paths are the `/Users/you/…` and `/home/you/…` examples.
     - In headless Chrome, the golang/go code page opened by name (light and dark) and by id shows no probe list (the demo is public) and sends no `ListProbes` request; no console errors, no sideways scroll, no local paths.
+- 2026-12-01: "Changed since the last good build", the first of the four canvas parts still missing.
+  - **Built:** each build in `ListTargets` now carries its counts of traces, errors, logs and crashes (`Build`
+    fields 7 to 10). The store counts them in one query with `GROUPING SETS`.
+  - On a crash or a probe hit, the Debugger names the build of the same service and repository that last ran
+    clean, the commits since and the change near the line that broke. It shows the same on a phone.
+  - The builds table has the columns Last good build, Changed since and What changed.
+  - The details and the proof are in PRD 0002, chunk 88.
+  - **Still missing from the canvas:** watches (the Snapshot and Recording frames), a log of each agent
+    session's MCP calls, and recording probes with stepping through a recording.
+- 2026-12-01: watches on a snapshot hit, the second of the four canvas parts.
+  - **Built:** a snapshot hit has a Watches section: Go-like expressions worked out in the browser from the
+    values the hit kept. Nothing runs in the service and no call is made. An answer that reads a masked or cut
+    value, or a name that was not kept, says so. The first three watches are also columns of the Hits table.
+  - Watches are kept per probe in the browser, at most 12. The details and the proof are in PRD 0002, chunk 89.
+  - **Still missing from the canvas:** a log of each agent session's MCP calls, and recording probes with
+    stepping through a recording (whose frame carries the same watches).
+- 2026-12-02: a log of each agent session's MCP calls, the third of the four canvas parts.
+  - **Built:** the Agents tab lists the agent sessions on this gateway, newest first, and opens one as a
+    timeline of its MCP tool calls: the tool, the time, how long it took, what it was asked and what it
+    answered. Two rpcs serve it: `debug.ListAgentSessions` and `debug.GetAgentSession`.
+  - The log is in memory only (100 sessions, 1,000 calls), kept only on a loopback gateway, never offered as an
+    MCP tool. Secret-looking values are masked before they are kept, and sign-in tools keep no text. The details
+    and the proof are in PRD 0002, chunk 90.
+  - **Still missing from the canvas:** recording probes with stepping through a recording (whose frame carries
+    the same watches).
+- 2026-12-02: record probes and stepping through a recording, the last of the four canvas parts.
+  - **Built:** a probe can be a record probe. When its line runs, the Go probe SDK follows that goroutine and
+    sends every probe site it runs while the call is on its stack as one step, with the values in scope and how
+    deep below the recorded call it ran. The Debugger's recording page steps through a recording (Restart, Back,
+    Step into, Step over, Step out, Run to line), marks the values that changed since the step before in the
+    same call, shows the code at the build that ran with the step's values beside the line, and carries the
+    snapshot watches per step.
+  - **Limits:** 32 steps and 2 s a recording (`sdk/go/probe/record.go`), 64 steps over all of a probe's
+    recordings (`RecordHits` in `src/debug/probes.go`), one recording at a time per agent. Migration
+    `00010_record_probes.sql` widens the kind check on `debug_probes`.
+  - A file at a repository's root now maps when the build's folder is named like the repository, so steps of
+    such a service open in the code browser.
+  - The details and the proof are in PRD 0002, chunk 91. With it, the four canvas parts missing on 2026-12-01
+    are all built.

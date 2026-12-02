@@ -235,7 +235,7 @@ func TestProbeRefusals(t *testing.T) {
 		"no service":           {File: "a.go", Line: 1, Kind: "snapshot"},
 		"no file":              {Service: "shop", Line: 1, Kind: "snapshot"},
 		"line 0":               {Service: "shop", File: "a.go", Kind: "snapshot"},
-		"record":               {Service: "shop", File: "a.go", Line: 1, Kind: "record"},
+		"record, a message":    {Service: "shop", File: "a.go", Line: 1, Kind: "record", Message: "x"},
 		"unknown kind":         {Service: "shop", File: "a.go", Line: 1, Kind: "breakpoint"},
 		"logpoint, no message": {Service: "shop", File: "a.go", Line: 1, Kind: "logpoint", Message: "  "},
 		"snapshot, a message":  {Service: "shop", File: "a.go", Line: 1, Kind: "snapshot", Message: "x"},
@@ -293,5 +293,30 @@ func TestProbeHitsRace(t *testing.T) {
 	}
 	if _, err := st.removeProbe(ctx, "nope"); !errors.Is(err, errNotFound) {
 		t.Fatalf("remove missing: %v", err)
+	}
+}
+
+// TestNodeStatsRefusals: the handler refuses node stats on a public or remote gateway
+// without sign-in itself, not only through the gateway's deny list; with sign-in on, or on
+// loopback, the call reaches the collector (none here, so UNAVAILABLE).
+func TestNodeStatsRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		public, remote, signIn bool
+		want                   codes.Code
+	}{
+		{name: "loopback", want: codes.Unavailable},
+		{name: "public", public: true, want: codes.PermissionDenied},
+		{name: "remote", remote: true, want: codes.PermissionDenied},
+		{name: "public, sign-in", public: true, signIn: true, want: codes.Unavailable},
+		{name: "remote, sign-in", remote: true, signIn: true, want: codes.Unavailable},
+	} {
+		s := NewServer(openStore(t), nil, nil)
+		s.SetPublic(tc.public)
+		s.AllowRemote(tc.remote)
+		s.RequireSignIn(tc.signIn)
+		if _, err := s.GetNodeStats(t.Context(), &debugv1.GetNodeStatsRequest{WindowSeconds: 1}); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
 	}
 }

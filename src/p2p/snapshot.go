@@ -47,7 +47,8 @@ type Grant struct {
 	Live      bool    // admitted and not revoked, the person too
 }
 
-// Scope is the roles a grant gives for the resources Glob matches (path.Match syntax).
+// Scope is the roles a grant gives for the resources Glob matches (path.Match syntax). For a
+// repository the resource is its identity key, such as github.com/acme/app (repoglob).
 type Scope struct {
 	Glob  string
 	Roles RoleSet

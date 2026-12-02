@@ -295,7 +295,7 @@ const firstParagraph = (body: string) => {
 };
 
 /** Why these lines are as they are: the newest commit that wrote any of them, its message and its review. */
-function Why({ repo, commit, path, lines }: { repo: string; commit: string; path: string; lines: Lines }) {
+export function Why({ repo, commit, path, lines }: { repo: string; commit: string; path: string; lines: Lines }) {
   const r = useLoad(async () => {
     const who = blameRange(blameLines(await getBlame(repo, commit, path)), lines.from, lines.to);
     const newest = who.reduce<(typeof who)[number] | undefined>((a, x) => (!a || blameTime(x.c) > blameTime(a.c) ? x : a), undefined)?.c;
@@ -372,6 +372,22 @@ function History({ repo, commit, path, s }: { repo: string; commit: string; path
       )}
     </div>
   );
+}
+
+/** The name card of the definition that encloses `lines` of the file at blob `blob`: who calls it and its tests.
+ *  For a page outside the code view, such as the Debugger's crash, which has the lines but no selection bar. */
+export function LineCallers({ repo, at, commit, path, blob, lines }: { repo: string; at: string; commit: string; path: string; blob: string; lines: Lines }) {
+  const calls = useAllowed(RPC.callFunction);
+  const queries = useAllowed(RPC.runQuery);
+  const allowed = calls && queries;
+  const s = useLoad(() => (allowed && blob ? loadSpans(blob) : Promise.resolve(null)), `${blob}\u0000spans\u0000${allowed}`);
+  const span = useMemo(() => (s.data ? enclosing(s.data, lines) : null), [s.data, lines.from, lines.to]);
+  if (!allowed) return <p className={MUTED}>This gateway does not allow explain_symbol.</p>;
+  if (!blob) return <p className={MUTED}>The lake has no copy of this file at this commit.</p>;
+  if (s.error) return <p className={MUTED}>{`Reading the definitions failed: ${s.error}`}</p>;
+  if (!s.data) return <p className={MUTED}>Reading the definitions…</p>;
+  if (!span) return <p className={MUTED}>No function or type encloses these lines.</p>;
+  return <Callers w={{ repo, at, commit, path, blob, box: { current: null } }} s={span} />;
 }
 
 /** The enclosing definition's name card: who calls it and its tests (explain_symbol). */

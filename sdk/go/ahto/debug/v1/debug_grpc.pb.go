@@ -16,7 +16,8 @@
 // There is no sign-in yet, and traces and logs carry anything a service logged, so the
 // service follows the agent service: a public gateway (public: true) and one that takes
 // remote clients (protocol.allow_remote) refuse every call, do not list the tools, and
-// name the rpcs in GetInfo's denied_rpcs. Lists page as ADR 0004 says.
+// name the rpcs in GetInfo's denied_rpcs. GetNodeStats is the exception: it follows the p2p
+// service's rules (admin with sign-in, loopback without). Lists page as ADR 0004 says.
 
 package debugv1
 
@@ -33,17 +34,20 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DebugService_ListTargets_FullMethodName  = "/ahto.debug.v1.DebugService/ListTargets"
-	DebugService_FindTraces_FullMethodName   = "/ahto.debug.v1.DebugService/FindTraces"
-	DebugService_GetTrace_FullMethodName     = "/ahto.debug.v1.DebugService/GetTrace"
-	DebugService_ListLogs_FullMethodName     = "/ahto.debug.v1.DebugService/ListLogs"
-	DebugService_ReportCrash_FullMethodName  = "/ahto.debug.v1.DebugService/ReportCrash"
-	DebugService_ListCrashes_FullMethodName  = "/ahto.debug.v1.DebugService/ListCrashes"
-	DebugService_GetCrash_FullMethodName     = "/ahto.debug.v1.DebugService/GetCrash"
-	DebugService_CreateProbe_FullMethodName  = "/ahto.debug.v1.DebugService/CreateProbe"
-	DebugService_ApproveProbe_FullMethodName = "/ahto.debug.v1.DebugService/ApproveProbe"
-	DebugService_ListProbes_FullMethodName   = "/ahto.debug.v1.DebugService/ListProbes"
-	DebugService_RemoveProbe_FullMethodName  = "/ahto.debug.v1.DebugService/RemoveProbe"
+	DebugService_ListTargets_FullMethodName       = "/ahto.debug.v1.DebugService/ListTargets"
+	DebugService_GetNodeStats_FullMethodName      = "/ahto.debug.v1.DebugService/GetNodeStats"
+	DebugService_FindTraces_FullMethodName        = "/ahto.debug.v1.DebugService/FindTraces"
+	DebugService_GetTrace_FullMethodName          = "/ahto.debug.v1.DebugService/GetTrace"
+	DebugService_ListLogs_FullMethodName          = "/ahto.debug.v1.DebugService/ListLogs"
+	DebugService_ReportCrash_FullMethodName       = "/ahto.debug.v1.DebugService/ReportCrash"
+	DebugService_ListCrashes_FullMethodName       = "/ahto.debug.v1.DebugService/ListCrashes"
+	DebugService_GetCrash_FullMethodName          = "/ahto.debug.v1.DebugService/GetCrash"
+	DebugService_CreateProbe_FullMethodName       = "/ahto.debug.v1.DebugService/CreateProbe"
+	DebugService_ApproveProbe_FullMethodName      = "/ahto.debug.v1.DebugService/ApproveProbe"
+	DebugService_ListProbes_FullMethodName        = "/ahto.debug.v1.DebugService/ListProbes"
+	DebugService_RemoveProbe_FullMethodName       = "/ahto.debug.v1.DebugService/RemoveProbe"
+	DebugService_ListAgentSessions_FullMethodName = "/ahto.debug.v1.DebugService/ListAgentSessions"
+	DebugService_GetAgentSession_FullMethodName   = "/ahto.debug.v1.DebugService/GetAgentSession"
 )
 
 // DebugServiceClient is the client API for DebugService service.
@@ -57,6 +61,15 @@ type DebugServiceClient interface {
 	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
 	// how many days the store keeps what it got.
 	ListTargets(ctx context.Context, in *ListTargetsRequest, opts ...grpc.CallOption) (*ListTargetsResponse, error)
+	// Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+	// stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+	// made during one wait share it). The body is a JSON string, signed with the node key
+	// (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+	// figure the system cannot measure is left out. Unlike the other calls it follows the
+	// p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+	// sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+	// it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+	GetNodeStats(ctx context.Context, in *GetNodeStatsRequest, opts ...grpc.CallOption) (*GetNodeStatsResponse, error)
 	// Finds traces, newest first, each with its root span, duration, span count and first
 	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
 	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
@@ -84,11 +97,13 @@ type DebugServiceClient interface {
 	// Asks a build of a service to capture what it holds at one line, the first few times
 	// the line runs, without pausing it. The probe starts pending: it does nothing until a
 	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// one does. A snapshot captures the line's values; a logpoint writes message; a record
+	// follows the call that ran the line and keeps each probe site it runs until it returns
+	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
-	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-	// the build already has 2 probes pending or live.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+	// pending or live.
 	CreateProbe(ctx context.Context, in *CreateProbeRequest, opts ...grpc.CallOption) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
@@ -105,6 +120,16 @@ type DebugServiceClient interface {
 	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
 	// probe returns it unchanged.
 	RemoveProbe(ctx context.Context, in *RemoveProbeRequest, opts ...grpc.CallOption) (*RemoveProbeResponse, error)
+	// Lists the MCP sessions this gateway has served since it started, newest call first,
+	// without their calls. The log is kept in memory on a loopback gateway only: a public
+	// gateway or one that allows remote callers keeps none. MCP clients never see this rpc.
+	// SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
+	// grouped into a session until 30 minutes pass with no call.
+	ListAgentSessions(ctx context.Context, in *ListAgentSessionsRequest, opts ...grpc.CallOption) (*ListAgentSessionsResponse, error)
+	// One MCP session with the tool calls the log still keeps, oldest first. Arguments and
+	// results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
+	// masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
+	GetAgentSession(ctx context.Context, in *GetAgentSessionRequest, opts ...grpc.CallOption) (*GetAgentSessionResponse, error)
 }
 
 type debugServiceClient struct {
@@ -119,6 +144,16 @@ func (c *debugServiceClient) ListTargets(ctx context.Context, in *ListTargetsReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListTargetsResponse)
 	err := c.cc.Invoke(ctx, DebugService_ListTargets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) GetNodeStats(ctx context.Context, in *GetNodeStatsRequest, opts ...grpc.CallOption) (*GetNodeStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNodeStatsResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetNodeStats_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +260,26 @@ func (c *debugServiceClient) RemoveProbe(ctx context.Context, in *RemoveProbeReq
 	return out, nil
 }
 
+func (c *debugServiceClient) ListAgentSessions(ctx context.Context, in *ListAgentSessionsRequest, opts ...grpc.CallOption) (*ListAgentSessionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAgentSessionsResponse)
+	err := c.cc.Invoke(ctx, DebugService_ListAgentSessions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) GetAgentSession(ctx context.Context, in *GetAgentSessionRequest, opts ...grpc.CallOption) (*GetAgentSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAgentSessionResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetAgentSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DebugServiceServer is the server API for DebugService service.
 // All implementations must embed UnimplementedDebugServiceServer
 // for forward compatibility.
@@ -236,6 +291,15 @@ type DebugServiceServer interface {
 	// counts, and whether the OTLP listener is on and where. Takes no input; it also tells
 	// how many days the store keeps what it got.
 	ListTargets(context.Context, *ListTargetsRequest) (*ListTargetsResponse, error)
+	// Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+	// stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+	// made during one wait share it). The body is a JSON string, signed with the node key
+	// (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+	// figure the system cannot measure is left out. Unlike the other calls it follows the
+	// p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+	// sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+	// it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+	GetNodeStats(context.Context, *GetNodeStatsRequest) (*GetNodeStatsResponse, error)
 	// Finds traces, newest first, each with its root span, duration, span count and first
 	// error. All filters are optional and combine; page_size 0 is 50, at most 500, and
 	// next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
@@ -263,11 +327,13 @@ type DebugServiceServer interface {
 	// Asks a build of a service to capture what it holds at one line, the first few times
 	// the line runs, without pausing it. The probe starts pending: it does nothing until a
 	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// one does. A snapshot captures the line's values; a logpoint writes message; a record
+	// follows the call that ran the line and keeps each probe site it runs until it returns
+	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
-	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-	// the build already has 2 probes pending or live.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+	// pending or live.
 	CreateProbe(context.Context, *CreateProbeRequest) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
@@ -284,6 +350,16 @@ type DebugServiceServer interface {
 	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
 	// probe returns it unchanged.
 	RemoveProbe(context.Context, *RemoveProbeRequest) (*RemoveProbeResponse, error)
+	// Lists the MCP sessions this gateway has served since it started, newest call first,
+	// without their calls. The log is kept in memory on a loopback gateway only: a public
+	// gateway or one that allows remote callers keeps none. MCP clients never see this rpc.
+	// SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
+	// grouped into a session until 30 minutes pass with no call.
+	ListAgentSessions(context.Context, *ListAgentSessionsRequest) (*ListAgentSessionsResponse, error)
+	// One MCP session with the tool calls the log still keeps, oldest first. Arguments and
+	// results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
+	// masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
+	GetAgentSession(context.Context, *GetAgentSessionRequest) (*GetAgentSessionResponse, error)
 	mustEmbedUnimplementedDebugServiceServer()
 }
 
@@ -296,6 +372,9 @@ type UnimplementedDebugServiceServer struct{}
 
 func (UnimplementedDebugServiceServer) ListTargets(context.Context, *ListTargetsRequest) (*ListTargetsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTargets not implemented")
+}
+func (UnimplementedDebugServiceServer) GetNodeStats(context.Context, *GetNodeStatsRequest) (*GetNodeStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNodeStats not implemented")
 }
 func (UnimplementedDebugServiceServer) FindTraces(context.Context, *FindTracesRequest) (*FindTracesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindTraces not implemented")
@@ -326,6 +405,12 @@ func (UnimplementedDebugServiceServer) ListProbes(context.Context, *ListProbesRe
 }
 func (UnimplementedDebugServiceServer) RemoveProbe(context.Context, *RemoveProbeRequest) (*RemoveProbeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveProbe not implemented")
+}
+func (UnimplementedDebugServiceServer) ListAgentSessions(context.Context, *ListAgentSessionsRequest) (*ListAgentSessionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAgentSessions not implemented")
+}
+func (UnimplementedDebugServiceServer) GetAgentSession(context.Context, *GetAgentSessionRequest) (*GetAgentSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAgentSession not implemented")
 }
 func (UnimplementedDebugServiceServer) mustEmbedUnimplementedDebugServiceServer() {}
 func (UnimplementedDebugServiceServer) testEmbeddedByValue()                      {}
@@ -362,6 +447,24 @@ func _DebugService_ListTargets_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DebugServiceServer).ListTargets(ctx, req.(*ListTargetsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_GetNodeStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNodeStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetNodeStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetNodeStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetNodeStats(ctx, req.(*GetNodeStatsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -546,6 +649,42 @@ func _DebugService_RemoveProbe_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DebugService_ListAgentSessions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAgentSessionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).ListAgentSessions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_ListAgentSessions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).ListAgentSessions(ctx, req.(*ListAgentSessionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_GetAgentSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetAgentSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetAgentSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetAgentSession(ctx, req.(*GetAgentSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DebugService_ServiceDesc is the grpc.ServiceDesc for DebugService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -556,6 +695,10 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListTargets",
 			Handler:    _DebugService_ListTargets_Handler,
+		},
+		{
+			MethodName: "GetNodeStats",
+			Handler:    _DebugService_GetNodeStats_Handler,
 		},
 		{
 			MethodName: "FindTraces",
@@ -596,6 +739,14 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveProbe",
 			Handler:    _DebugService_RemoveProbe_Handler,
+		},
+		{
+			MethodName: "ListAgentSessions",
+			Handler:    _DebugService_ListAgentSessions_Handler,
+		},
+		{
+			MethodName: "GetAgentSession",
+			Handler:    _DebugService_GetAgentSession_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

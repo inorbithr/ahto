@@ -77,3 +77,26 @@ func TestFindByNameTail(t *testing.T) {
 		}
 	}
 }
+
+// A user is the part before "@" in the host of an address, never a slash-separated path
+// that ends in "@name": github.com/acme/x@secret does not name a repository ending in secret.
+func TestFindAtSignIsNotAUserInAPath(t *testing.T) {
+	c := NewCatalog(
+		lake.RepositoryRow{RepoID: "1", IdentityKey: "github.com/acme/x", DisplayName: "github.com/acme/x"},
+		lake.RepositoryRow{RepoID: "2", IdentityKey: "github.com/other/secret", DisplayName: "github.com/other/secret"},
+	)
+	for _, name := range []string{"github.com/acme/x@secret", "acme/x@secret", "https://github.com/acme/x@secret"} {
+		if r, err := c.Find(name); err == nil {
+			t.Errorf("Find(%q) = %s, want no repository", name, r.IdentityKey)
+		}
+	}
+	for name, want := range map[string]string{
+		"git@github.com:other/secret.git":      "2",
+		"https://user@github.com/other/secret": "2",
+		"user@github.com/other/secret":         "2",
+	} {
+		if r, err := c.Find(name); err != nil || r.RepoID != want {
+			t.Errorf("Find(%q) = %s, %v; want %s", name, r.RepoID, err, want)
+		}
+	}
+}

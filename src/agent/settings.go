@@ -84,7 +84,9 @@ type Dispatch struct {
 	// Accept takes runs that other peers dispatch here. Off by default.
 	Accept bool `yaml:"accept"`
 	// Repos are the repositories this peer may fetch for a dispatched run: globs (path.Match)
-	// over the normalized URL, host/path such as github.com/acme/*. Empty allows none.
+	// over the normalized URL, host/path such as github.com/acme/*. Empty allows none. A run
+	// also needs the repository shared with the caller's network at run access
+	// (p2p.networks share).
 	Repos []string `yaml:"repos"`
 	// EgressHosts are the hosts a dispatched run may ask to reach from its sandbox, besides
 	// the model API, which it always reaches. A run that names another host is refused

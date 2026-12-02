@@ -7,7 +7,7 @@ import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
-export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs";
+export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs" | "agents";
 export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
   const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
   return `#/debugger${p ? `?${p}` : ""}`;
@@ -18,6 +18,7 @@ export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string>
 export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
 export const runPageAt = (id: string) => `#/debugger/run/${encodeURIComponent(id)}`;
+export const agentSessionAt = (id: string, call?: number) => `#/debugger/agent/${encodeURIComponent(id)}${call ? `?call=${call}` : ""}`;
 
 /** Whether the Debugger is off on this gateway: on a public server, one open to other machines, or one that
  *  refuses its reads. Every page that offers a Debugger action asks this, so none offers what the gateway hides. */
@@ -26,7 +27,20 @@ export const debugOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rp
 
 /** Where a frame or a span is in the lake. An empty `repository`: the build is not in the lake. */
 export type CodeRef = { repository: string; commit: string; path: string; line: number; function: string; modified: boolean };
-export type Build = { version: string; commit: string; repository: string; modified: boolean; first_seen: string | null; last_seen: string | null };
+/** A build of a service. The counts (int64, so strings, left out when 0) are what it sent: one with no error
+ *  and no crash ran clean. */
+export type Build = {
+  version: string;
+  commit: string;
+  repository: string;
+  modified: boolean;
+  first_seen: string | null;
+  last_seen: string | null;
+  traces?: string;
+  errors?: string;
+  logs?: string;
+  crashes?: string;
+};
 export type Target = {
   service: string;
   builds: Build[];
@@ -59,11 +73,43 @@ export function buildsOf(targets: Target[]): BuildRow[] {
       if (last > usOf(r.build.last_seen) || Number.isNaN(usOf(r.build.last_seen))) r.build.last_seen = b.last_seen;
       r.build.modified ||= b.modified;
       r.build.repository ||= b.repository;
+      for (const k of ["traces", "errors", "logs", "crashes"] as const) r.build[k] = String(int(r.build[k]) + int(b[k]));
     }
     out.push(...[...rows.values()].sort((a, b) => (usOf(b.build.last_seen) || 0) - (usOf(a.build.last_seen) || 0)));
   }
   return out;
 }
+
+/** Whether a build ran clean: it sent something, and no error and no crash. */
+export const ranClean = (b: Build) => int(b.traces) + int(b.logs) > 0 && int(b.errors) === 0 && int(b.crashes) === 0;
+
+/** The last good build before the build that sent `version` of `target`: the newest build first seen before
+ *  it, with a commit in the same repository, that ran clean. Both as rows of buildsOf, so a commit seen under
+ *  two versions counts once; null when the failing build has no commit or no earlier build ran clean. */
+export function lastGoodBuild(target: Target, version: string): { bad: BuildRow; good: BuildRow } | null {
+  const b = target.builds.find((x) => x.version === version);
+  if (!b?.commit) return null;
+  const rows = buildsOf([target]);
+  const bad = rows.find((r) => r.build.commit === b.commit);
+  if (!bad) return null;
+  const since = usOf(bad.build.first_seen);
+  let good: BuildRow | null = null;
+  for (const r of rows) {
+    if (r === bad || !r.build.commit || r.build.repository !== bad.build.repository || !ranClean(r.build)) continue;
+    const at = usOf(r.build.first_seen);
+    if (!(at < since)) continue;
+    if (!good || at > usOf(good.build.first_seen)) good = r;
+  }
+  return good ? { bad, good } : null;
+}
+/** The commits after the last good build up to a failing one, newest first, from the repository's history read
+ *  back from the failing build: `found` is false when `good` is not in that history (it is older than the page,
+ *  or not an ancestor), and then every commit read is given. Ids match on a shared prefix, as a short stamp may. */
+export function commitsSince<C extends { commit: string }>(history: C[], good: string): { commits: C[]; found: boolean } {
+  const i = good ? history.findIndex((c) => !!c.commit && (c.commit.startsWith(good) || good.startsWith(c.commit))) : -1;
+  return i < 0 ? { commits: history, found: false } : { commits: history.slice(0, i), found: true };
+}
+
 export type Attribute = { key: string; value: string };
 export type SpanEvent = { name: string; time: string | null; attributes: Attribute[] };
 export type Span = {
@@ -198,7 +244,11 @@ export type Probe = {
   max_hits: number;
   code: CodeRef | null;
 };
-export type ProbeKind = "snapshot" | "logpoint";
+/** A snapshot copies the values on a line, a logpoint writes a line of text, and a record follows the call that ran the
+ *  line, one step per probe site it runs. */
+export type ProbeKind = "snapshot" | "logpoint" | "record";
+/** A probe's kind as the page names it; an unknown one reads as a snapshot, the kind every agent knows. */
+export const probeKind = (k: string): ProbeKind => (k === "logpoint" || k === "record" ? k : "snapshot");
 export type NewProbe = { service: string; version: string; file: string; line: number; kind: ProbeKind; message?: string };
 export type ProbeFilter = { service?: string; state?: string; page_size?: number; page_token?: string };
 
@@ -206,6 +256,9 @@ export type ProbeFilter = { service?: string; state?: string; page_size?: number
 export const PROBE_STATES = ["pending", "live", "done", "expired", "removed"] as const;
 /** The gateway's limits (src/debug/probes.go), shown before a person asks. */
 export const PROBE_LIMITS = { perBuild: 2, hits: 5, minutes: 30, message: 256 } as const;
+/** A record probe's limits: steps over all its recordings (src/debug/probes.go RecordHits), and the steps and
+ *  seconds of one recording (sdk/go/probe/record.go RecordSteps, RecordFor). */
+export const RECORD_LIMITS = { hits: 64, steps: 32, seconds: 2 } as const;
 /** What the Go probe SDK copies of one hit (sdk/go/probe/capture.go: MaxDepth, MaxBytes, MaxString). */
 export const PROBE_CAPTURE = { depth: 3, bytes: 16 << 10, string: 256 } as const;
 /** The parts of a name that make a value "[redacted]" in the Go probe SDK (capture.go `secrets`, matched
@@ -285,7 +338,7 @@ export const LIVE_EVERY = 5_000;
 export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${encodeURIComponent(id)}${hit ? `?hit=${hit}` : ""}`;
 
 /** One row of "Probes in this repository" under the code page's tree: where the probe is and what it has caught. */
-export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: string; meta: string; href: string; title: string };
+export type RepoProbe = { id: string; kind: ProbeKind; where: string; meta: string; href: string; title: string };
 
 /** The open probes (pending or live) whose line maps to the page's repository, in list order, as rows. `repo` is
  *  every key the page's repository goes by: a probe carries the lake's repository id, while the code browser's
@@ -294,7 +347,7 @@ export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: stri
 export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): RepoProbe[] {
   const keys = new Set(repo.filter((k): k is string => !!k));
   return probeOrder(ps.filter((p) => probeOpen(p) && !!p.code?.repository && keys.has(p.code.repository))).map((p) => {
-    const kind = p.kind === "logpoint" ? "logpoint" : "snapshot";
+    const kind = probeKind(p.kind);
     const path = p.code?.path || p.file;
     const line = p.code?.line || p.line;
     const n = p.hits || 0;
@@ -303,11 +356,121 @@ export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): 
         ? "waiting for approval"
         : kind === "logpoint"
           ? `${n} ${n === 1 ? "line" : "lines"}`
-          : p.max_hits > 0
+          : kind === "record"
+            ? `${n} of ${p.max_hits || RECORD_LIMITS.hits} steps`
+            : p.max_hits > 0
             ? `${n} of ${p.max_hits} hits`
             : `${n} ${n === 1 ? "hit" : "hits"}`;
     return { id: p.id, kind, where: `${path.split("/").at(-1)}:${line}`, meta: `${kind} · ${caught}`, href: probePageAt(p.id), title: `${path}:${line} in ${p.service}` };
   });
+}
+
+// Recordings (PRD 0005): a record probe's hits are steps. Each carries ahto.record.id (one recording), ahto.record.step
+// (from 1), ahto.record.depth (0 is the recorded function, 1 a function it called) and code.function.name; the
+// first step also names the callers in ahto.probe.frames (sdk/go/probe/record.go).
+
+/** One step of a recording. `path` and `line` are the repository's when the build is in the lake, else what the
+ *  agent sent. */
+export type RecordStep = { log: LogRecord; record: string; step: number; depth: number; fn: string; path: string; line: number };
+/** One recording, its steps in order. `frames` are the callers of the recorded function when it started,
+ *  innermost first, as "function file:line". */
+export type Recording = { id: string; steps: RecordStep[]; frames: { fn: string; place: string }[] };
+
+const logAttr = (r: Pick<LogRecord, "attributes">, ...keys: string[]) => {
+  for (const k of keys) {
+    const a = r.attributes.find((x) => x.key === k);
+    if (a && a.value !== "") return a.value;
+  }
+  return "";
+};
+
+/** A step's place in its recording, from the log record a record probe sent; null for a record of another kind. */
+export function recordStep(log: LogRecord): RecordStep | null {
+  const record = logAttr(log, "ahto.record.id");
+  const step = Number.parseInt(logAttr(log, "ahto.record.step"), 10);
+  if (!record || !(step >= 1)) return null;
+  const depth = Math.max(0, Number.parseInt(logAttr(log, "ahto.record.depth"), 10) || 0);
+  const c = log.code;
+  const path = c?.repository && c.path ? c.path : logAttr(log, "code.file.path", "code.filepath");
+  const line = c?.repository && c.line > 0 ? c.line : Number.parseInt(logAttr(log, "code.line.number", "code.lineno"), 10) || 0;
+  return { log, record, step, depth, fn: logAttr(log, "code.function.name") || c?.function || "", path, line };
+}
+
+/** "fn file:line" as the SDK names a caller, split at the last space. */
+export function frameOf(s: string): { fn: string; place: string } {
+  const i = s.lastIndexOf(" ");
+  return i < 0 ? { fn: s, place: "" } : { fn: s.slice(0, i), place: s.slice(i + 1) };
+}
+
+/** A probe's hits as recordings, newest first, each with its steps in step order. A step sent twice (a retried
+ *  export) is kept once. */
+export function recordings(logs: LogRecord[]): Recording[] {
+  const by = new Map<string, Map<number, RecordStep>>();
+  for (const l of logs) {
+    const s = recordStep(l);
+    if (!s) continue;
+    const m = by.get(s.record) ?? new Map<number, RecordStep>();
+    if (!m.has(s.step)) m.set(s.step, s);
+    by.set(s.record, m);
+  }
+  const out: Recording[] = [];
+  for (const [id, m] of by) {
+    const steps = [...m.values()].sort((a, b) => a.step - b.step);
+    const raw = logAttr(steps[0].log, "ahto.probe.frames");
+    let frames: { fn: string; place: string }[] = [];
+    try {
+      const x: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(x)) frames = x.filter((f): f is string => typeof f === "string").map(frameOf);
+    } catch {
+      frames = [];
+    }
+    out.push({ id, steps, frames });
+  }
+  const start = (r: Recording) => usOf(r.steps[0].log.time) || 0;
+  return out.sort((a, b) => start(b) - start(a));
+}
+
+/** Where each stepping control goes from step index `i` (0-based) of `steps`; null when it cannot move.
+ *  Over runs to the next step no deeper than this one (a call this step makes is run through), Out to the next
+ *  step above it (the caller, once this function returns), Into to the next step, whatever its depth. Run to line
+ *  goes to the next step on the same line. */
+export function stepMoves(steps: Pick<RecordStep, "depth" | "path" | "line">[], i: number) {
+  const cur = steps[i];
+  const next = (ok: (s: Pick<RecordStep, "depth" | "path" | "line">) => boolean) => {
+    for (let j = i + 1; j < steps.length; j++) if (ok(steps[j])) return j;
+    return null;
+  };
+  if (!cur) return { restart: null, back: null, into: null, over: null, out: null, again: null };
+  return {
+    restart: i > 0 ? 0 : null,
+    back: i > 0 ? i - 1 : null,
+    into: i + 1 < steps.length ? i + 1 : null,
+    over: next((s) => s.depth <= cur.depth),
+    out: cur.depth > 0 ? next((s) => s.depth < cur.depth) : null,
+    again: cur.line > 0 ? next((s) => s.path === cur.path && s.line === cur.line) : null,
+  };
+}
+
+/** The step before step index `i` in the same function at the same depth, the one its values are compared with;
+ *  null when the function was entered at `i` (a shallower step, or none at its depth, comes first). */
+export function stepBefore(steps: Pick<RecordStep, "depth" | "fn">[], i: number): number | null {
+  const cur = steps[i];
+  if (!cur) return null;
+  for (let j = i - 1; j >= 0; j--) {
+    if (steps[j].depth < cur.depth) return null;
+    if (steps[j].depth === cur.depth) return steps[j].fn === cur.fn ? j : null;
+  }
+  return null;
+}
+
+/** The names whose value is new or changed since the step before, in the step's order. The first step of a
+ *  recording, or a step in another function than the one before, marks nothing: its values are not changes. */
+export function varChanges(prev: { fn: string; vars: [string, string][] } | null, cur: { fn: string; vars: [string, string][] }): Set<string> {
+  const out = new Set<string>();
+  if (!prev || prev.fn !== cur.fn) return out;
+  const before = new Map(prev.vars);
+  for (const [k, v] of cur.vars) if (before.get(k) !== v) out.add(k);
+  return out;
 }
 
 /** What the Go probe SDK writes in place of a value (capture.go `redacted` and `cutMark`). */
@@ -351,6 +514,387 @@ export function valueShort(v: string, max = 48): string {
   return v.length > max ? `${v.slice(0, max - 1)}…` : v;
 }
 
+// Watches (the canvas's Snapshot frame): a Go-like expression worked out in the browser from the values one hit
+// kept. Nothing runs in the service and nothing is sent anywhere. The grammar is small and read by hand, never
+// by eval: names and paths (`total.Cents`, `c.Coupons[0]`, `m["key"]`), `len(x)`, the literals true, false, nil,
+// numbers and "strings", `!` and unary `-`, `+ - *`, the comparisons `== != < <= > >=`, and `&& ||`.
+
+/** What a watch comes to on one hit. `value` is the answer as the page writes it (a string quoted, a list or a map
+ *  by its size). `masked` and `cut` mean it reads a value the probe masked as a secret or cut for its budget;
+ *  `unset` that a name it reads was not kept; `error` that it cannot be read or worked out. `text` says which. */
+export type WatchResult = { kind: "value" | "masked" | "cut" | "unset" | "error"; text: string };
+
+/** The longest watch the page takes, in characters. */
+export const WATCH_MAX = 200;
+/** The most watches one probe keeps. */
+export const WATCHES_MAX = 12;
+
+type WTok = { k: "num" | "str" | "id" | "op"; v: string; at: number };
+type WNode =
+  | { t: "lit"; v: unknown }
+  | { t: "name"; name: string }
+  | { t: "field"; of: WNode; name: string }
+  | { t: "index"; of: WNode; at: WNode }
+  | { t: "len"; of: WNode }
+  | { t: "not" | "neg"; x: WNode }
+  | { t: "bin"; op: string; a: WNode; b: WNode };
+
+class WatchStop extends Error {
+  readonly kind: WatchResult["kind"];
+  constructor(kind: WatchResult["kind"], text: string) {
+    super(text);
+    this.kind = kind;
+  }
+}
+const watchError = (text: string) => new WatchStop("error", text);
+
+const WATCH_OPS = ["&&", "||", "==", "!=", "<=", ">=", "<", ">", "!", "-", "+", "*", "(", ")", "[", "]", "."];
+
+/** A number as written: an integer past 2^53 stays exact as a bigint. */
+const watchNumber = (s: string): number | bigint => (/^-?\d+$/.test(s) && !Number.isSafeInteger(Number(s)) ? BigInt(s) : Number(s));
+
+function watchTokens(s: string): WTok[] {
+  const out: WTok[] = [];
+  for (let i = 0; i < s.length; ) {
+    const rest = s.slice(i);
+    const ws = /^\s+/.exec(rest);
+    const num = /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest);
+    const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
+    const str = /^"(?:[^"\\\n]|\\.)*"/.exec(rest) ?? /^`[^`]*`/.exec(rest);
+    if (ws) i += ws[0].length;
+    else if (num) out.push({ k: "num", v: num[0], at: i }), (i += num[0].length);
+    else if (id) out.push({ k: "id", v: id[0], at: i }), (i += id[0].length);
+    else if (str) {
+      let v = str[0].slice(1, -1);
+      if (str[0][0] === '"') {
+        try {
+          v = JSON.parse(str[0]) as string;
+        } catch {
+          throw watchError(`The string at column ${i + 1} has an escape that cannot be read.`);
+        }
+      }
+      out.push({ k: "str", v, at: i });
+      i += str[0].length;
+    } else {
+      const op = WATCH_OPS.find((o) => s.startsWith(o, i));
+      if (!op) throw watchError(rest[0] === '"' || rest[0] === "`" ? `The string at column ${i + 1} has no closing quote.` : `"${rest[0]}" at column ${i + 1} is not part of a watch.`);
+      out.push({ k: "op", v: op, at: i });
+      i += op.length;
+    }
+  }
+  return out;
+}
+
+function watchParse(src: string): WNode {
+  const ts = watchTokens(src);
+  let i = 0;
+  const is = (v: string) => ts[i]?.k === "op" && ts[i].v === v;
+  const fail = (what: string) => watchError(ts[i] ? `${what} at "${ts[i].v}" (column ${ts[i].at + 1}).` : `${what} at the end.`);
+  const want = (v: string) => {
+    if (!is(v)) throw fail(`Expected ${v}`);
+    i++;
+  };
+  const bin = (next: () => WNode, ops: string[]) => (): WNode => {
+    let a = next();
+    while (ts[i]?.k === "op" && ops.includes(ts[i].v)) {
+      const op = ts[i++].v;
+      a = { t: "bin", op, a, b: next() };
+    }
+    return a;
+  };
+  const primary = (): WNode => {
+    const t = ts[i];
+    if (t?.k === "num") return i++, { t: "lit", v: watchNumber(t.v) };
+    if (t?.k === "str") return i++, { t: "lit", v: t.v };
+    if (t?.k === "id") {
+      i++;
+      if (t.v === "true" || t.v === "false") return { t: "lit", v: t.v === "true" };
+      if (t.v === "nil") return { t: "lit", v: null };
+      if (t.v === "len" && is("(")) {
+        i++;
+        const of = or();
+        want(")");
+        return { t: "len", of };
+      }
+      return { t: "name", name: t.v };
+    }
+    if (is("(")) {
+      i++;
+      const x = or();
+      want(")");
+      return x;
+    }
+    throw fail("Expected a value");
+  };
+  const postfix = (): WNode => {
+    let x = primary();
+    for (;;) {
+      if (is(".")) {
+        i++;
+        const t = ts[i];
+        if (t?.k !== "id") throw fail("Expected a field name");
+        i++;
+        x = { t: "field", of: x, name: t.v };
+      } else if (is("[")) {
+        i++;
+        const at = or();
+        want("]");
+        x = { t: "index", of: x, at };
+      } else return x;
+    }
+  };
+  const unary = (): WNode => {
+    if (is("!")) return i++, { t: "not", x: unary() };
+    if (is("-")) return i++, { t: "neg", x: unary() };
+    return postfix();
+  };
+  const mul = bin(unary, ["*"]);
+  const add = bin(mul, ["+", "-"]);
+  const cmp = bin(add, ["==", "!=", "<", "<=", ">", ">="]);
+  const and = bin(cmp, ["&&"]);
+  const or = bin(and, ["||"]);
+  if (!ts.length) throw watchError("Write an expression.");
+  const n = or();
+  if (i < ts.length) throw fail("Unexpected");
+  return n;
+}
+
+/** The expression a node was read from, for messages. */
+const watchSrc = (n: WNode): string =>
+  n.t === "name"
+    ? n.name
+    : n.t === "field"
+      ? `${watchSrc(n.of)}.${n.name}`
+      : n.t === "index"
+        ? `${watchSrc(n.of)}[${watchSrc(n.at)}]`
+        : n.t === "len"
+          ? `len(${watchSrc(n.of)})`
+          : n.t === "lit"
+            ? watchText(n.v)
+            : "the expression";
+
+/** A path of plain names (`a.b.c`) as its parts, or null. */
+const watchPath = (n: WNode): string[] | null => (n.t === "name" ? [n.name] : n.t === "field" ? ((p) => (p ? [...p, n.name] : null))(watchPath(n.of)) : null);
+
+/** A kept list's own length and the length it had: the SDK ends a list it cut with "[+n more]". */
+function keptLength(a: unknown[]): { kept: number; total: number } {
+  const m = typeof a.at(-1) === "string" ? /^\[\+(\d+) more\]$/.exec(a.at(-1) as string) : null;
+  const kept = m ? a.length - 1 : a.length;
+  return { kept, total: m ? kept + Number(m[1]) : kept };
+}
+
+/** A kept map's own fields and the number it had: the SDK keeps a map it cut under the key "…" as "[+n more]". */
+function keptFields(o: Record<string, unknown>): { keys: string[]; total: number } {
+  const keys = Object.keys(o).filter((k) => k !== "…");
+  const m = typeof o["…"] === "string" ? /^\[\+(\d+) more\]$/.exec(o["…"]) : null;
+  return { keys, total: keys.length + (m ? Number(m[1]) : 0) };
+}
+
+/** A value read from a hit, stopped when the probe masked or cut it. A nil the SDK wrote as text reads as nil. */
+function live(x: unknown, label: string): unknown {
+  if (x === PROBE_MASKED) throw new WatchStop("masked", `${label} was masked as a secret.`);
+  if (x === PROBE_CUT) throw new WatchStop("cut", `${label} was cut for the probe's byte budget.`);
+  return x === "nil" ? null : x;
+}
+
+/** A top-level value the gateway sent as text: a number, a bool or nil when it reads as one, else a string. */
+function keptScalar(v: string): unknown {
+  if (/^-?\d+$/.test(v)) return watchNumber(v);
+  if (/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(v)) return Number(v);
+  if (v === "true" || v === "false") return v === "true";
+  return v;
+}
+
+const watchKind = (x: unknown) =>
+  x === null ? "nil" : Array.isArray(x) ? "a list" : typeof x === "object" ? "a map" : typeof x === "bigint" || typeof x === "number" ? "a number" : typeof x === "string" ? "text" : "a bool";
+
+function watchStep(x0: unknown, key: unknown, label: string, at: string): unknown {
+  const x = live(x0, label);
+  if (Array.isArray(x)) {
+    if (typeof key !== "number" && typeof key !== "bigint") throw watchError(`${label} is a list: index it with a number.`);
+    const i = Number(key);
+    if (!Number.isInteger(i) || i < 0) throw watchError(`${String(key)} is not an index of ${label}.`);
+    const { kept, total } = keptLength(x);
+    if (i < kept) return x[i];
+    if (i < total) throw new WatchStop("cut", `${label} had ${total} items and the probe kept the first ${kept}.`);
+    throw watchError(`Index ${i} is out of range: ${label} has ${total} ${total === 1 ? "item" : "items"}.`);
+  }
+  if (x && typeof x === "object") {
+    const o = x as Record<string, unknown>;
+    const k = String(key);
+    if (Object.hasOwn(o, k) && k !== "…") return o[k];
+    if (keptFields(o).total > keptFields(o).keys.length) throw new WatchStop("cut", `${label} had more fields than the probe kept, and ${k} is not among them.`);
+    throw watchError(`${label} has no field ${k}.`);
+  }
+  if (x === null) throw watchError(`${label} is nil.`);
+  throw watchError(`${label} is ${watchKind(x)}, so it has no ${at}.`);
+}
+
+const isNum = (x: unknown): x is number | bigint => typeof x === "number" || typeof x === "bigint";
+
+/** Two numbers as the same kind: an integer number joins a bigint exactly; a fraction cannot. */
+function numPair(a: number | bigint, b: number | bigint, src: string): [number, number] | [bigint, bigint] {
+  if (typeof a === "number" && typeof b === "number") return [a, b];
+  if ((typeof a === "number" && !Number.isInteger(a)) || (typeof b === "number" && !Number.isInteger(b))) throw watchError(`${src} mixes a fraction with an integer too large to work out exactly.`);
+  return [BigInt(a), BigInt(b)];
+}
+
+function watchEval(n: WNode, vars: Map<string, unknown>): unknown {
+  switch (n.t) {
+    case "lit":
+      return n.v;
+    case "name":
+      if (!vars.has(n.name)) throw new WatchStop("unset", `${n.name} is not among the values this hit kept.`);
+      return vars.get(n.name);
+    case "field": {
+      // A kept name may itself hold dots (a probe can keep `req.URL`): the longest kept prefix of the path wins.
+      const p = watchPath(n);
+      for (let k = p ? p.length : 0; k > 1; k--) {
+        const key = p!.slice(0, k).join(".");
+        if (!vars.has(key)) continue;
+        let x = vars.get(key);
+        for (let j = k; j < p!.length; j++) x = watchStep(x, p![j], p!.slice(0, j).join("."), `field ${p![j]}`);
+        return x;
+      }
+      return watchStep(watchEval(n.of, vars), n.name, watchSrc(n.of), `field ${n.name}`);
+    }
+    case "index": {
+      const at = live(watchEval(n.at, vars), watchSrc(n.at));
+      return watchStep(watchEval(n.of, vars), at, watchSrc(n.of), "items");
+    }
+    case "len": {
+      const label = watchSrc(n.of);
+      const x = live(watchEval(n.of, vars), label);
+      if (x === null) return 0;
+      if (Array.isArray(x)) return keptLength(x).total;
+      if (typeof x === "object") return keptFields(x as Record<string, unknown>).total;
+      if (typeof x === "string") {
+        if (x.endsWith("…")) throw new WatchStop("cut", `${label} may have been cut to the probe's text limit, so its length is not known.`);
+        return new TextEncoder().encode(x).length;
+      }
+      throw watchError(`len needs a list, a map or text, and ${label} is ${watchKind(x)}.`);
+    }
+    case "not": {
+      const x = live(watchEval(n.x, vars), watchSrc(n.x));
+      if (typeof x !== "boolean") throw watchError(`! needs a bool, and ${watchSrc(n.x)} is ${watchKind(x)}.`);
+      return !x;
+    }
+    case "neg": {
+      const x = live(watchEval(n.x, vars), watchSrc(n.x));
+      if (!isNum(x)) throw watchError(`- needs a number, and ${watchSrc(n.x)} is ${watchKind(x)}.`);
+      return -x;
+    }
+    case "bin": {
+      const a = live(watchEval(n.a, vars), watchSrc(n.a));
+      if (n.op === "&&" || n.op === "||") {
+        if (typeof a !== "boolean") throw watchError(`${n.op} needs bools, and ${watchSrc(n.a)} is ${watchKind(a)}.`);
+        if (n.op === "&&" ? !a : a) return a;
+        const b = live(watchEval(n.b, vars), watchSrc(n.b));
+        if (typeof b !== "boolean") throw watchError(`${n.op} needs bools, and ${watchSrc(n.b)} is ${watchKind(b)}.`);
+        return b;
+      }
+      const b = live(watchEval(n.b, vars), watchSrc(n.b));
+      const both = `${watchSrc(n.a)} (${watchKind(a)}) and ${watchSrc(n.b)} (${watchKind(b)})`;
+      if (n.op === "==" || n.op === "!=") {
+        let eq: boolean;
+        if (a === null || b === null) eq = a === b;
+        else if (isNum(a) && isNum(b)) {
+          const [x, y] = numPair(a, b, both);
+          eq = x === y;
+        }
+        else if (typeof a === typeof b && (typeof a === "string" || typeof a === "boolean")) eq = a === b;
+        else if (typeof a === "object" || typeof b === "object") throw watchError(`A list or a map can only be compared with nil: ${both}.`);
+        else throw watchError(`${n.op} cannot compare ${both}.`);
+        return n.op === "==" ? eq : !eq;
+      }
+      if (n.op === "+" && typeof a === "string" && typeof b === "string") return a + b;
+      if (!(isNum(a) && isNum(b)) && !(typeof a === "string" && typeof b === "string" && n.op !== "-" && n.op !== "*"))
+        throw watchError(`${n.op} cannot work on ${both}.`);
+      const [x, y] = typeof a === "string" ? [a, b as string] : numPair(a as number | bigint, b as number | bigint, both);
+      switch (n.op) {
+        case "<":
+          return x < y;
+        case "<=":
+          return x <= y;
+        case ">":
+          return x > y;
+        case ">=":
+          return x >= y;
+        case "+":
+          return (x as number) + (y as number);
+        case "-":
+          return (x as number) - (y as number);
+        default:
+          return (x as number) * (y as number);
+      }
+    }
+  }
+}
+
+/** A watch's answer as the page writes it: text quoted, nil as nil, a list or a map by its size. */
+export function watchText(x: unknown): string {
+  if (x === null) return "nil";
+  if (typeof x === "string") return JSON.stringify(x);
+  if (Array.isArray(x)) {
+    const t = keptLength(x).total;
+    return `[${t} ${t === 1 ? "item" : "items"}]`;
+  }
+  if (x && typeof x === "object") {
+    const t = keptFields(x as Record<string, unknown>).total;
+    return `{${t} ${t === 1 ? "field" : "fields"}}`;
+  }
+  return String(x);
+}
+
+/** Why a watch cannot be read, or "" when it can: the page checks it before keeping it. */
+export function watchProblem(expr: string): string {
+  const src = expr.trim();
+  if (src.length > WATCH_MAX) return `A watch is at most ${WATCH_MAX} characters.`;
+  try {
+    watchParse(src);
+    return "";
+  } catch (e) {
+    if (e instanceof WatchStop) return e.message;
+    if (e instanceof RangeError) return "The expression is nested too deeply to read.";
+    throw e;
+  }
+}
+
+/** A watch worked out on the values one hit kept (`probeVars`): lists and maps as the gateway sent them (JSON), and
+ *  a top-level scalar from its text, so a kept string that reads as a number compares as one. */
+export function watchValue(expr: string, vars: [string, string][]): WatchResult {
+  const problem = watchProblem(expr);
+  if (problem) return { kind: "error", text: problem };
+  const kept = new Map<string, unknown>(
+    vars.map(([k, v]) => {
+      const t = valueTree(v);
+      return [k, t === v ? keptScalar(v) : t];
+    }),
+  );
+  try {
+    const x = live(watchEval(watchParse(expr.trim()), kept), expr.trim());
+    return { kind: "value", text: watchText(x) };
+  } catch (e) {
+    if (e instanceof WatchStop) return { kind: e.kind, text: e.message };
+    if (e instanceof RangeError) return { kind: "error", text: "The expression is nested too deeply to work out." };
+    throw e;
+  }
+}
+
+/** The watches kept for one probe in this browser (`readWatches`, `writeWatches`): a list of distinct expressions. */
+export const watchesKey = (probe: string) => `ahto.debug.watches.${probe}`;
+export function parseWatches(text: string | null): string[] {
+  try {
+    const v = JSON.parse(text ?? "[]") as unknown;
+    if (!Array.isArray(v)) return [];
+    const out: string[] = [];
+    for (const x of v) if (typeof x === "string" && x.trim() && x.length <= WATCH_MAX && !out.includes(x.trim())) out.push(x.trim());
+    return out.slice(0, WATCHES_MAX);
+  } catch {
+    return [];
+  }
+}
+
 /** Why a new probe cannot be asked for yet, or "" when it can: a logpoint needs a message, and a message has a
  *  byte limit. */
 export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | "version" | "line">): string {
@@ -358,6 +902,7 @@ export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | 
   if (!(p.line >= 1)) return "Pick a line.";
   const m = p.message ?? "";
   if (p.kind === "logpoint" && !m.trim()) return "A logpoint needs a message.";
+  if (p.kind !== "logpoint" && m) return `A ${p.kind} takes no message.`;
   if (new TextEncoder().encode(m).length > PROBE_LIMITS.message) return `The message is over ${PROBE_LIMITS.message} bytes.`;
   return "";
 }
@@ -423,6 +968,81 @@ export const listRuns = (f: RunFilter, signal?: AbortSignal) => call<{ runs: Age
 export const getRun = (id: string, signal?: AbortSignal) => call<{ run: AgentRun }>(runAt(id), opt(signal)).then((r) => r.run);
 export const listRunEvents = (id: string, after: number, signal?: AbortSignal, limit = RUN_EVENTS_MAX) =>
   call<{ events: RunEvent[] }>(`${runAt(id)}/events?after_seq=${after}&limit=${limit}`, opt(signal)).then((r) => r.events ?? []);
+
+/** One MCP session the gateway logged: a stdio or SSE session, or a stateless HTTP client's calls until it
+ *  rests for AGENT_LIMITS.restMinutes (src/protocol/calllog.go). */
+export type AgentSession = { id: string; transport: string; client: string; start_time: string | null; last_time: string | null; calls: number; errors: number };
+/** One tools/call of a session. `arguments` and `result` are kept cut, with secret-looking keys masked; an
+ *  identity tool keeps neither. `result_bytes` is the whole answer's size. */
+export type AgentCall = {
+  seq: number;
+  time: string | null;
+  tool: string;
+  duration_ms: string | number;
+  error: string;
+  arguments: string;
+  arguments_cut: boolean;
+  result: string;
+  result_cut: boolean;
+  result_bytes: string | number;
+};
+/** What the log keeps (src/protocol/calllog.go: maxLog*, httpSessionGap). */
+export const AGENT_LIMITS = { sessions: 100, calls: 1000, argumentBytes: 2048, resultBytes: 4096, restMinutes: 30 } as const;
+/** The text a masked value is kept as. */
+export const MASKED = "[masked]";
+
+export const listAgentSessions = (signal?: AbortSignal) =>
+  call<{ sessions: AgentSession[]; enabled: boolean }>("/v1/debug/agent/sessions", opt(signal)).then((r) => ({ sessions: r.sessions ?? [], enabled: !!r.enabled }));
+export const getAgentSession = (id: string, signal?: AbortSignal) =>
+  call<{ session: AgentSession; calls: AgentCall[] }>(`/v1/debug/agent/sessions/${encodeURIComponent(id)}`, opt(signal)).then((r) => ({ session: r.session, calls: r.calls ?? [] }));
+
+/** How many values the log masked in kept text. */
+export const maskedCount = (s: string) => s.split(`"${MASKED}"`).length - 1;
+
+/** Kept JSON laid out two spaces deep, every token as it was (no number is re-read, so none loses digits).
+ *  Text that is cut or is not one JSON value comes back as it was. */
+export function indentJSON(s: string, cut = false): string {
+  if (cut || !s) return s;
+  try {
+    JSON.parse(s);
+  } catch {
+    return s;
+  }
+  let out = "";
+  let depth = 0;
+  let str = false;
+  const nl = () => `\n${"  ".repeat(depth)}`;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (str) {
+      out += c;
+      if (c === "\\") out += s[++i];
+      else if (c === '"') str = false;
+      continue;
+    }
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") continue;
+    if (c === '"') {
+      str = true;
+      out += c;
+    } else if (c === "{" || c === "[") {
+      let j = i + 1;
+      while (" \n\t\r".includes(s[j] ?? "x")) j++;
+      if (s[j] === (c === "{" ? "}" : "]")) {
+        out += c + s[j];
+        i = j;
+      } else {
+        depth++;
+        out += c + nl();
+      }
+    } else if (c === "}" || c === "]") {
+      depth--;
+      out += nl() + c;
+    } else if (c === ",") out += c + nl();
+    else if (c === ":") out += ": ";
+    else out += c;
+  }
+  return out;
+}
 
 /** Whether a run can still change: queued, assigned or running. */
 export const runOpen = (r: Pick<AgentRun, "state">) => r.state === "queued" || r.state === "assigned" || r.state === "running";
@@ -788,6 +1408,19 @@ export function runFailure(error: string): { title: string; text: string; detail
   if (/no grant of yours allows this call/i.test(error))
     return { title: "Runs are for admins", text: "Only an admin of this gateway can read agent runs. Sign in as one.", detail };
   return { title: "Could not read the runs", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+}
+
+/** A failed read of the agent session log, in readFailure's shape. The cases follow src/debug/agent.go. */
+export function agentFailure(error: string): { title: string; text: string; detail: string } {
+  const detail = serverText(error);
+  if (unserved(error)) return { title: "This gateway keeps no agent log", text: "Start it from a build of ahto that logs agent calls.", detail };
+  if (/this gateway is public/i.test(error))
+    return { title: "The agent log is off on a public gateway", text: "It is kept only on a gateway that listens on this machine.", detail };
+  if (/accepts remote clients/i.test(error))
+    return { title: "The agent log is off while remote clients are allowed", text: "Turn off protocol.allow_remote to keep it.", detail };
+  if (/is not in the log|keeps no agent sessions/i.test(error))
+    return { title: "This session is no longer in the log", text: "The log is kept in memory: a restart, or newer sessions past the limit, drop it.", detail };
+  return { title: "Could not read the agent log", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
 
 /** The lines to show around a crashing line: `around` before and after, from line 1. */

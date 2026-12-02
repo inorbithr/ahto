@@ -79,6 +79,8 @@ a rough price first, and asks, unless --yes.`,
 			&ucli.IntFlag{Name: "max-turns", Value: 25, Usage: "tool rounds per run"},
 			&ucli.DurationFlag{Name: "timeout", Value: 10 * time.Minute, Usage: "per run"},
 			&ucli.IntFlag{Name: "parallel", Value: 4, Usage: "runs at once"},
+			&ucli.FloatFlag{Name: "max-usd", Usage: "stop before the runs in --out could cost more dollars than this (0: no cap)"},
+			&ucli.FloatFlag{Name: "run-usd", Usage: "the most dollars one run may spend, and the cap's reserve per run (0: no limit)"},
 			&ucli.StringFlag{Name: "out", Usage: "the runs, one JSON line each (default ahto-bench-<repository>.jsonl)"},
 			&ucli.StringFlag{Name: "json", Usage: "also write the ahto.bench.history/v1 document to this file"},
 			&ucli.StringFlag{Name: "mcp", Usage: "ahto's MCP over streamable HTTP (default one this command starts)"},
@@ -214,6 +216,7 @@ func benchRun(ctx context.Context, cmd *ucli.Command) error {
 	o := bench.RunOptions{
 		Lake: cfg.Lake.Dir, MCPURL: cmd.String("mcp"), Model: cmd.String("model"), Arms: f.arms, Seeds: f.seeds,
 		MaxTurns: cmd.Int("max-turns"), Parallel: cmd.Int("parallel"), Timeout: cmd.Duration("timeout"),
+		MaxUSD: cmd.Float("max-usd"), RunUSD: cmd.Float("run-usd"),
 		Out: cmd.String("out"), Claude: cfg.Agents.Claude, NewAgent: newBenchAgent,
 	}
 	if o.Out == "" {
@@ -245,12 +248,12 @@ func benchRun(ctx context.Context, cmd *ucli.Command) error {
 	}
 
 	if o.MCPURL == "" && (slices.Contains(f.arms, bench.AhtoOnly) || slices.Contains(f.arms, bench.FilesGitAhto)) {
-		url, stop, err := serveLocal(ctx, cmd)
+		url, token, stop, err := serveLocal(ctx, cmd)
 		if err != nil {
 			return fmt.Errorf("starting ahto's MCP: %w", err)
 		}
 		defer stop()
-		o.MCPURL = url
+		o.MCPURL, o.WriteToken = url, token
 	}
 	if o.Work, err = os.MkdirTemp("", "ahto-bench-*"); err != nil {
 		return err
@@ -372,22 +375,22 @@ func benchHead(ctx context.Context, s lake.Settings, row lake.RepositoryRow) (st
 }
 
 // serveLocal serves ahto's MCP, as ahto serve does, on a free loopback port of this
-// process, and returns its URL and how to stop it.
-func serveLocal(ctx context.Context, cmd *ucli.Command) (url string, stop func(), err error) {
+// process, and returns its URL, the write token its function_call needs and how to stop it.
+func serveLocal(ctx context.Context, cmd *ucli.Command) (url, token string, stop func(), err error) {
 	g, start, closeAll, err := gateway(ctx, cmd, nil, nil)
 	if err != nil {
-		return "", nil, err
+		return "", "", nil, err
 	}
 	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		closeAll()
-		return "", nil, err
+		return "", "", nil, err
 	}
 	start()
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- protocol.ServeListener(ctx, g, lis) }()
-	return "http://" + lis.Addr().String() + "/mcp", func() {
+	return "http://" + lis.Addr().String() + "/mcp", g.WriteToken(), func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 			log.Debug().Err(err).Msg("ahto's MCP for the bench")

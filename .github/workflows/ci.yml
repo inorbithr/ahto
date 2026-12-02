@@ -72,6 +72,9 @@ jobs:
       # only when a check that will run needs Go. Saved below even when a gate fails, so a
       # red main still warms it. A key is written once, so it ends in the commit; the next
       # run restores the newest entry by prefix. The delta script is the image's own.
+      # Only a push to main saves it: a pull request reads main's entries, and what it saved
+      # under refs/pull/N/merge only that pull request could read. Saved on every run, the
+      # 190 MB entries filled the repository's 10 GB on 2026-12-01 (RFC 0015).
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.plan.outputs.need_go == 'true'
         id: cache
@@ -87,12 +90,12 @@ jobs:
           /opt/ci/cache-delta.sh restore /opt/ci/stage/lint "$GOLANGCI_LINT_CACHE"
       # The gate and the release build of `mise run ci` (the build is the check "build").
       - run: .cache/bin/ahto-check run
-      - if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
+      - if: always() && github.event_name == 'push' && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           /opt/ci/cache-delta.sh save /opt/ci/stage/go "$GOCACHE" /opt/ci/gocache.list
           /opt/ci/cache-delta.sh save /opt/ci/stage/lint "$GOLANGCI_LINT_CACHE" /opt/ci/lintcache.list
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'push' && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: /opt/ci/stage
           key: go-delta-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
@@ -104,3 +107,22 @@ jobs:
       # What the run left free, to see how close the job comes to the disk's end.
       - if: always()
         run: df -h /__w | tail -1
+  # Keeps the three newest Go deltas of main and deletes every other one, so main's entries
+  # are never evicted for space. Only a push to main runs it, after the check, which may
+  # have saved a new one. The verdict caches (410 KB each) are left to GitHub's eviction.
+  prune-cache:
+    needs: check
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # delete caches
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          gh cache list --key go-delta- --sort created_at --order desc --limit 1000 --json id,ref \
+            --jq '(map(select(.ref == "refs/heads/main"))[3:] + map(select(.ref != "refs/heads/main")))[].id' \
+            | xargs -r -n1 gh cache delete
+          gh cache list --key go-delta- --json key,ref,sizeInBytes --jq '.[] | "\(.ref) \(.sizeInBytes) \(.key)"'

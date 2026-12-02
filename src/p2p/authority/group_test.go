@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/raft"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func openGroup(t *testing.T, dir string, log *p2p.LogV2) *Group {
@@ -27,11 +28,7 @@ func openGroup(t *testing.T, dir string, log *p2p.LogV2) *Group {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); g.State() != raft.Leader; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no leader")
-		}
-	}
+	testwait.Eventually(t, "a leader", func() bool { return g.State() == raft.Leader })
 	return g
 }
 

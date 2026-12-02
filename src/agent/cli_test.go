@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func parseLines(p parser, lines ...string) []Event {
@@ -144,14 +146,14 @@ func TestClaudeArgsAndEnv(t *testing.T) {
 	if slices.Contains(args, "--bare") {
 		t.Error("--bare with a subscription")
 	}
-	for _, f := range []string{"--max-turns", "--tools", "--allowedTools", "--disallowedTools", "--setting-sources"} {
+	for _, f := range []string{"--max-turns", "--max-budget-usd", "--tools", "--allowedTools", "--disallowedTools", "--setting-sources"} {
 		if slices.Contains(args, f) {
 			t.Errorf("%s without asking: %v", f, args)
 		}
 	}
-	shaped := a.args(Task{MaxTurns: 25, Tools: []string{}, Allow: []string{"Bash(git log:*)", "Read"},
+	shaped := a.args(Task{MaxTurns: 25, BudgetUSD: 0.35, Tools: []string{}, Allow: []string{"Bash(git log:*)", "Read"},
 		Deny: []string{"mcp__ahto__task_add_task"}, Isolated: true, Sandboxed: true}, false)
-	for _, want := range [][]string{{"--max-turns", "25"}, {"--tools", ""}, {"--allowedTools", "Bash(git log:*),Read"},
+	for _, want := range [][]string{{"--max-turns", "25"}, {"--max-budget-usd", "0.35"}, {"--tools", ""}, {"--allowedTools", "Bash(git log:*),Read"},
 		{"--disallowedTools", "mcp__ahto__task_add_task"}, {"--setting-sources", ""},
 		{"--permission-mode", "default"}, {"--settings", sandboxSettings}} {
 		if i := slices.Index(shaped, want[0]); i < 0 || shaped[i+1] != want[1] {
@@ -651,17 +653,13 @@ func TestProxyClosesWhenStartFails(t *testing.T) {
 // waitClosed fails the test unless the proxy at url stops answering soon.
 func waitClosed(t *testing.T, url string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	testwait.Eventually(t, "the proxy to stop answering after the run ended", func() bool {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/x", nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return
+			return true
 		}
 		_ = resp.Body.Close()
-		if time.Now().After(deadline) {
-			t.Fatal("the proxy still answers after the run ended")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 }

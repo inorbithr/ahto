@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // testNet is TEST-NET-3. The gate refuses it like every documentation range; the tests
@@ -378,13 +380,9 @@ func TestGateCapsTunnels(t *testing.T) {
 		t.Errorf("second: status %d", code)
 	}
 	_ = first.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for status(t, r.gate, "api.example.com:443") != http.StatusOK {
-		if time.Now().After(deadline) {
-			t.Fatal("the slot did not come back after the first tunnel closed")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testwait.Eventually(t, "the slot to come back after the first tunnel closed", func() bool {
+		return status(t, r.gate, "api.example.com:443") == http.StatusOK
+	})
 }
 
 func TestGateIdleTimeoutEndsTunnel(t *testing.T) {

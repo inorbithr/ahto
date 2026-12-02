@@ -295,6 +295,16 @@ Steps 1 to 5 and 7 to 9 are built; PRD 0005's status log has the details and the
 - **The rewriter (step 6) is not built.** Sites are placed by hand with `agent.Site(file, line)`. So the gateway cannot yet refuse a probe on a line that has no site; such a probe goes live and takes no hits until it expires.
 - **ApproveProbe is denied on MCP** by name in `cli/settings.go`, besides needing a browser Origin, so an agent can ask for a probe but never approve one.
 
+### Record probes (2026-12-02)
+
+Record probes were built without the ring buffer this study expected (PRD 0005; PRD 0002, chunk 91):
+
+- **The SDK follows one goroutine.** When a record probe's line runs, `sdk/go/probe/record.go` starts a recording on that goroutine. Every site it runs while the recorded call is on its stack is one step, sent at once as an OTLP log record with `ahto.record.id`, `ahto.record.step` and `ahto.record.depth`; the first step names up to 16 callers. Only sites are steps: the lines between them are not seen.
+- **Limits:** 32 steps (`RecordSteps`) and 2 s (`RecordFor`) a recording, 64 steps over all of a probe's recordings (`RecordHits`), one recording at a time per agent.
+- **Overhead while recording.** `Site.On` is true on every site while a recording runs, and each hit reads its goroutine's id from `runtime.Stack`, so every goroutine pays a few more value copies for at most 2 s. It is not measured on a real service.
+- **Known limit.** The recorded call is told apart by its callers and their lines. The same function called again from the same line, with no site run between the two calls, looks like the same call, so the recording goes on into the next call until a limit.
+- **Root files.** A build's path maps to a lake file by its longest suffix. A file at the repository root built in a folder named like the repository (`/work/shopsvc/cart.go`) now maps when the repository has one file of that name (`bestSuffix` in `src/debug/code.go`); the folder name compares without case.
+
 ## Open risks
 
 - **No site table yet.** Until the rewriter reports each build's sites, the code view offers Add probe on any line of a Go file, and a probe on a line with no site never fires.
@@ -316,3 +326,4 @@ Steps 1 to 5 and 7 to 9 are built; PRD 0005's status log has the details and the
   - No second tab row was added: the Probes tab is one more entry in the existing `TabNav` in `parts.tsx`, which now scrolls sideways with the same `[scrollbar-width:none]` the other sideways rows use, and `tabClass` gained an `inScroller` flag rather than a copy.
   - No second OTLP value converter was added: `jsonValue` in `src/debug/otlp.go` now keeps booleans and numbers typed at every depth, where before its leaves went through `text` and came out as strings.
   - The probe limits live in Go (`src/debug/probes.go`) and again in `PROBE_LIMITS` in `ui/app/src/debug.ts`. They are kept in step by hand; `ListProbes` could answer them when a third place needs them.
+  - The record limits are in Go (`src/debug/probes.go`, `sdk/go/probe/record.go`) and again in `RECORD_LIMITS` in `ui/app/src/debug.ts`. Unlike `PROBE_LIMITS`, a UI test reads the Go sources and fails when they differ.

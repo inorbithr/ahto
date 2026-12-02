@@ -56,6 +56,12 @@ type DispatchOptions struct {
 	// ctx names it, is still a signed-in admin of the network. The peer asks at every
 	// heartbeat and stops the run once it is not. Nil asks nothing.
 	Recheck func(ctx context.Context) error
+	// Network is the p2p network whose membership log signs in the callers of dispatched
+	// runs, and Shares is what this node shares with each network. A run is taken only
+	// when Shares gives Network run access to its repository, on top of agents.dispatch.repos.
+	// A nil Shares shares nothing, so the peer takes no run.
+	Network string
+	Shares  *p2p.Shares
 }
 
 // SetDispatch sets how runs go to other peers and come from them. Call it before serving.
@@ -359,6 +365,9 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	n, _ := git.NormalizeURL(run.GetRepoUrl())
 	if !repoglob.Any(d.Repos, n.IdentityKey) {
 		return status.Errorf(codes.PermissionDenied, "repository %s is not in agents.dispatch.repos", n.IdentityKey)
+	}
+	if !s.dispatch.Shares.Allows(s.dispatch.Network, n.IdentityKey, p2p.AccessRun) {
+		return status.Errorf(codes.PermissionDenied, "repository %s is not shared with network %q for run access (p2p.networks share)", n.IdentityKey, s.dispatch.Network)
 	}
 	for _, h := range run.GetEgressHosts() {
 		if !d.egressAllowed(h) {

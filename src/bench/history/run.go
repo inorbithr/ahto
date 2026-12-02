@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Arms of the bench.
@@ -40,8 +42,22 @@ var profile = []string{
 
 // filesTools are the plain git arms' tools. Bash runs in Claude Code's sandbox: it writes
 // only to the clone and the temp folder, reaches no network and cannot leave the sandbox,
-// so pipes, xargs and awk work as they do for any sandboxed user without an allow-list.
+// so pipes, xargs and awk work as they do for any sandboxed user. Bash is allowed outright
+// too: the sandbox alone still refuses a command with a shell variable, such as a loop
+// over the repositories ("a variable in this command can't be checked"), which a person
+// at a shell would run.
 var filesTools = []string{"Bash", "Read", "Grep", "Glob"}
+
+// ahtoGroups are the tool groups the ahto arms' MCP lists (?tools=, protocol/mcpviews.go):
+// every profile tool is in them, and the model reads no other group's tools.
+const ahtoGroups = "source,function"
+
+// ahtoSystem is what the ahto arms are told of the lake on top of the tools' own words, so
+// that a model reads one table's columns rather than the whole schema (36 KB, about
+// 10k tokens) before its first query.
+const ahtoSystem = "ahto's lake: commits holds one row per commit, shared by every repository; " +
+	"repo_commits says which repository has which commit. Read one table's columns with " +
+	"source_get_schema and table set; with no table it returns every table, about 36 KB."
 
 // filesDeny keeps the clone at its pin: no git command that fetches, moves HEAD or writes
 // refs. A wrapped spelling can slip past a prefix rule; checkClone after each run catches it.
@@ -109,7 +125,36 @@ type RunOptions struct {
 	NewAgent func(servers map[string]agent.MCPServer) (agent.Agent, error)
 	// Quiet leaves out the line per run.
 	Quiet bool
+	// WriteToken is the gateway's write token for the ahto arms; empty is $AHTO_WRITE_TOKEN,
+	// else the token the gateway keeps beside the lake (lakedir.WriteToken).
+	WriteToken string
+	// MaxUSD caps the dollars of the runs in Out, those already there and those this run
+	// adds: a run starts only while the spent dollars, a reserve for each run under way and
+	// one for it stay within the cap. Zero is no cap.
+	MaxUSD float64
+	// RunUSD is the most one run may spend: claude stops a run past it, and it is the
+	// reserve MaxUSD holds per run, so the cap holds. Zero is no limit, and the reserve is
+	// the arm's mean run so far (perRun before its first).
+	RunUSD float64
 }
+
+// writeToken is the write token the ahto arms send in the Ahto-Write header, or "" when
+// none is known: then a loopback gateway without identity refuses function_call.
+func writeToken(f RunOptions) string {
+	if f.WriteToken != "" {
+		return f.WriteToken
+	}
+	if t := strings.TrimSpace(os.Getenv("AHTO_WRITE_TOKEN")); t != "" {
+		return t
+	}
+	if f.Lake == "" {
+		return ""
+	}
+	return lakedir.ReadWriteToken(f.Lake)
+}
+
+// ErrCap stops a run before its next run could take the spent dollars past MaxUSD.
+var ErrCap = errors.New("the next run could cross the dollar cap")
 
 func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
@@ -127,6 +172,8 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	fs.StringVar(&o.Out, "out", "history-runs.jsonl", "the JSON lines")
 	fs.StringVar(&tasks, "tasks", "", "the tasks (default the embedded set)")
 	fs.IntVar(&o.Parallel, "parallel", 4, "runs at once")
+	fs.Float64Var(&o.MaxUSD, "max-usd", 0, "stop before the runs in -out could cost more dollars than this (0: no cap)")
+	fs.Float64Var(&o.RunUSD, "run-usd", 0, "the most dollars one run may spend, and the cap's reserve per run (0: no limit)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,9 +247,15 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	done, err := readDone(f.Out)
-	if err != nil {
+	old, err := ReadRecords(f.Out)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	done := map[string]bool{}
+	spent := spending{}
+	for _, r := range old {
+		done[r.key()] = true
+		spent.add(r.Arm, r.Usage.CostUSD)
 	}
 
 	lakeAbs, err := filepath.Abs(f.Lake)
@@ -214,8 +267,13 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		if f.Work, err = os.MkdirTemp("", "history-bench-*"); err != nil {
 			return err
 		}
-		b.f.Work = f.Work
 	}
+	// The cross_repo folders link to the clones; a relative work folder would make each
+	// link point inside its own folder.
+	if f.Work, err = filepath.Abs(f.Work); err != nil {
+		return err
+	}
+	b.f.Work = f.Work
 	if contains(f.Arms, FilesGit) || contains(f.Arms, FilesGitAhto) {
 		if b.clones, err = makeClones(ctx, f, ts, stderr); err != nil {
 			return err
@@ -234,12 +292,21 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 		}
 	}
 	if contains(f.Arms, FilesGitAhto) || contains(f.Arms, AhtoOnly) {
+		if f.MCPURL, err = withGroups(f.MCPURL); err != nil {
+			return err
+		}
 		if b.ahtoTools, b.readOnly, err = listTools(ctx, f.MCPURL); err != nil {
 			return fmt.Errorf("ahto's tools at %s: %w", f.MCPURL, err)
 		}
 	}
 	newAgent := f.NewAgent
 	if newAgent == nil {
+		// Claude Code's Bash loads the aliases of $SHELL's own start-up files: an ls aliased
+		// to a tool that prints nothing outside a terminal left the git arms' ls empty. bash
+		// with no start-up file of its own runs what a plain shell runs, on every machine.
+		if sh, err := exec.LookPath("bash"); err == nil {
+			_ = os.Setenv("SHELL", sh)
+		}
 		newAgent = func(servers map[string]agent.MCPServer) (agent.Agent, error) {
 			s := agent.Settings{Enabled: true, Default: agent.Claude, Claude: f.Claude, MCP: agent.MCP{Servers: servers}}
 			s.SetDefaults()
@@ -250,23 +317,30 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	if b.plain, err = newAgent(nil); err != nil {
 		return err
 	}
-	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": {URL: f.MCPURL}}); err != nil {
+	ahto := agent.MCPServer{URL: f.MCPURL}
+	if t := writeToken(f); t != "" {
+		// function_call is a write (it records a run), so a loopback gateway without
+		// identity refuses it unless the call carries the gateway's write token.
+		ahto.Headers = map[string]string{protocol.WriteHeader: t}
+	}
+	if b.withAhto, err = newAgent(map[string]agent.MCPServer{"ahto": ahto}); err != nil {
 		return err
 	}
 
 	// Seed by seed, and the arms of one task next to each other, so every arm meets the
 	// same hour of the day and the same state of the servers.
 	type job struct {
-		t    Task
-		arm  string
-		seed int
+		t       Task
+		arm     string
+		seed    int
+		reserve float64 // the dollars the cap holds for it while it runs
 	}
 	var jobs []job
 	for seed := 1; seed <= f.Seeds; seed++ {
 		for _, t := range ts {
 			for _, arm := range f.Arms {
 				if !done[Record{Task: t.ID, Arm: arm, Seed: seed}.key()] {
-					jobs = append(jobs, job{t, arm, seed})
+					jobs = append(jobs, job{t: t, arm: arm, seed: seed})
 				}
 			}
 		}
@@ -283,7 +357,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	defer stop(nil)
 	var (
 		mu        sync.Mutex
-		failures  int // infra failures in a row
+		ran       = sync.NewCond(&mu) // a run ended, so its reserve is free
+		held      float64             // the reserves of the runs under way
+		failures  int                 // infra failures in a row
 		wrote     int
 		wg        sync.WaitGroup
 		queue     = make(chan job)
@@ -294,6 +370,9 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 			for j := range queue {
 				rec, infra := b.run(ctx, j.t, j.arm, j.seed)
 				mu.Lock()
+				spent.add(j.arm, rec.Usage.CostUSD)
+				held -= j.reserve
+				ran.Broadcast()
 				if errors.Is(infra, errDirty) {
 					line, _ := json.Marshal(rec)
 					_, _ = out.Write(append(line, '\n'))
@@ -326,6 +405,26 @@ func Run(ctx context.Context, o RunOptions, ts []Task, stdout, stderr io.Writer)
 	}
 feed:
 	for _, j := range jobs {
+		if f.MaxUSD > 0 {
+			mu.Lock()
+			j.reserve = spent.reserve(j.arm, f.RunUSD)
+			// Wait for the runs under way while their reserves keep the next one out: they
+			// may cost less than held for them.
+			for spent.usd+held+j.reserve > f.MaxUSD && held > 0 && ctx.Err() == nil {
+				ran.Wait()
+			}
+			over := spent.usd+held+j.reserve > f.MaxUSD && ctx.Err() == nil
+			if over {
+				_, _ = fmt.Fprintf(stderr, "stopping: $%.2f spent in %s, and the next run could take it past the $%.2f cap\n", spent.usd, f.Out, f.MaxUSD)
+				stop(ErrCap)
+			} else {
+				held += j.reserve
+			}
+			mu.Unlock()
+			if over {
+				break feed
+			}
+		}
 		select {
 		case queue <- j:
 		case <-ctx.Done():
@@ -334,7 +433,7 @@ feed:
 	}
 	close(queue)
 	wg.Wait()
-	_, _ = fmt.Fprintf(stderr, "%d runs recorded\n", wrote)
+	_, _ = fmt.Fprintf(stderr, "%d runs recorded, $%.2f in %s\n", wrote, spent.usd, f.Out)
 	if err := context.Cause(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -365,19 +464,20 @@ func (b *bench) files(at *agent.Task, t Task) {
 	if d, ok := b.crossDirs[t.ID]; ok {
 		at.Dir = d
 	}
-	at.Allow = []string{"Read", "Grep", "Glob"}
+	at.Allow = append([]string{}, filesTools...)
 	at.Deny = append(append([]string{}, filesDeny...), "Read(/"+b.lakeAbs+"/**)")
 }
 
 // task is the agent task of one arm.
 func (b *bench) task(t Task, arm string) (agent.Task, agent.Agent) {
-	at := agent.Task{Prompt: t.Prompt(), Model: b.f.Model, MaxTurns: b.f.MaxTurns, Isolated: true}
+	at := agent.Task{Prompt: t.Prompt(), Model: b.f.Model, MaxTurns: b.f.MaxTurns, Isolated: true, BudgetUSD: b.f.RunUSD}
 	switch arm {
 	case FilesGit:
 		b.files(&at, t)
 		return at, b.plain
 	case FilesGitAhto:
 		b.files(&at, t)
+		at.System = ahtoSystem
 		for _, n := range profile {
 			at.Allow = append(at.Allow, "mcp__ahto__"+n)
 		}
@@ -388,7 +488,7 @@ func (b *bench) task(t Task, arm string) (agent.Task, agent.Agent) {
 		}
 		return at, b.withAhto
 	default: // AhtoOnly
-		at.Dir, at.Tools, at.Allow = b.ahtoDir, []string{}, []string{"mcp__ahto"}
+		at.Dir, at.Tools, at.Allow, at.System = b.ahtoDir, []string{}, []string{"mcp__ahto"}, ahtoSystem
 		for _, n := range b.ahtoTools {
 			// function_call runs ahto's built-in readers, such as explain_symbol.
 			if !b.readOnly[n] && n != "function_call" {
@@ -561,10 +661,60 @@ func gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// spending is the dollars runs cost, in all and per arm.
+type spending struct {
+	usd   float64
+	byArm map[string]struct {
+		usd  float64
+		runs int
+	}
+}
+
+func (s *spending) add(arm string, usd float64) {
+	s.usd += usd
+	if s.byArm == nil {
+		s.byArm = map[string]struct {
+			usd  float64
+			runs int
+		}{}
+	}
+	a := s.byArm[arm]
+	a.usd, a.runs = a.usd+usd, a.runs+1
+	s.byArm[arm] = a
+}
+
+// reserve is what the cap holds for one more run of arm: runUSD when a run may spend no
+// more, else the arm's mean run so far, else the bench's full-run price (perRun).
+func (s *spending) reserve(arm string, runUSD float64) float64 {
+	if runUSD > 0 {
+		return runUSD
+	}
+	if a := s.byArm[arm]; a.runs > 0 {
+		return a.usd / float64(a.runs)
+	}
+	return perRun[arm].usd
+}
+
+// withGroups is the MCP URL of the ahto arms: ahtoGroups' tools only, unless the URL
+// already names its own view with ?tools=.
+func withGroups(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("the MCP URL %q: %w", raw, err)
+	}
+	q := u.Query()
+	if q.Has("tools") {
+		return raw, nil
+	}
+	q.Set("tools", ahtoGroups)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
 // listTools reads ahto's tools and which of them only read, from their annotations.
-func listTools(ctx context.Context, url string) ([]string, map[string]bool, error) {
+func listTools(ctx context.Context, endpoint string) ([]string, map[string]bool, error) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "bench-history", Version: "1"}, nil)
-	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url}, nil)
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
 	if err != nil {
 		return nil, nil, err
 	}
