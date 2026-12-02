@@ -134,7 +134,8 @@ type workerFrame struct {
 
 // memoryHeadroom is the address space a worker needs beyond the memory DuckDB may take:
 // the Go runtime, thread stacks and the allocator's per-thread arenas, which are mapped
-// and not used.
+// and not used. The worker runs with MALLOC_ARENA_MAX=2, so those arenas do not grow with
+// the number of cores.
 const memoryHeadroom = 4 << 30
 
 // workerSlots is how many workers run at once: lake.limits.query_running, in every mode.
@@ -416,7 +417,7 @@ func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerPro
 	if err != nil {
 		return fail("the query could not start its process: %v", err)
 	}
-	cmd := workerCommand(ctx, exe, childenv.Build(os.Environ(), []string{"PATH", "TMPDIR", "LANG", "LC_*"}))
+	cmd := workerCommand(ctx, exe, childenv.Build(os.Environ(), []string{"PATH", "TMPDIR", "LANG", "LC_*"}, "MALLOC_ARENA_MAX=2"))
 	cmd.Stdin = &in
 	p := &workerProc{s: s, cmd: cmd, cancel: cancel, tail: &tailBuffer{}, caps: c, slot: slot}
 	cmd.Stderr = p.tail
