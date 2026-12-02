@@ -88,11 +88,7 @@ func TestMCPToolSchemas(t *testing.T) {
 
 	// Over the wire only the full list has an outputSchema.
 	for view, s := range map[string]*mcp.ClientSession{"full": connectTo(t, url+"/mcp?tools=full"), "brief": connect(t, url)} {
-		list, err := s.ListTools(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range list.Tools {
+		for _, tool := range listTools(t, s) {
 			if tool.Name == "task_get" && (tool.OutputSchema != nil) != (view == "full") {
 				t.Errorf("%s list: task_get outputSchema %v", view, tool.OutputSchema != nil)
 			}
