@@ -153,6 +153,28 @@ test("forgetRefs asks the ref again but keeps the immutable answers", async () =
   );
 });
 
+test("a ref read that fails after forgetRefs leaves the newer read kept", async () => {
+  const served = globalThis.fetch;
+  let fail!: (e: Error) => void;
+  let first = true;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (first && String(input).startsWith("/api/v1/source/resolve?")) {
+      first = false;
+      asked.push(String(input));
+      return new Promise<Response>((_, rej) => (fail = rej));
+    }
+    return served(input, init);
+  }) as typeof fetch;
+  const old = commitOf(REPO, "master");
+  forgetRefs(REPO);
+  assert.equal(await commitOf(REPO, "master"), C);
+  fail(new Error("late"));
+  await old.catch(() => {});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(await commitOf(REPO, "master"), C);
+  assert.equal(asked.filter((u) => u.startsWith("/api/v1/source/resolve?")).length, 2, asked.join("\n"));
+});
+
 test("a failed request is not kept, and the server's message is the error", async () => {
   await assert.rejects(getFile(REPO, C, "missing"), /no \/api\/v1\/source\/file/);
   await assert.rejects(getFile(REPO, C, "missing"));

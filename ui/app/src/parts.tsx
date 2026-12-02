@@ -53,10 +53,11 @@ export function useSize<T extends Element = HTMLDivElement>() {
 
 /** Keeps the element `selector` finds inside the scrolling `box` in view along `axis`: when `key` changes, and when the
  *  box or its content changes size. Across, the element is centred; down, it sits a third of the way down. Once the
- *  person scrolls the box (wheel, touch, a press or a key in it), it stays where they put it until `key` changes. */
-export function useKeepInView(box: { current: HTMLElement | null }, selector: string, axis: "x" | "y", key: string) {
+ *  person scrolls the box (wheel, touch, a press or a key in it), it stays where they put it until `key` changes.
+ *  Returns the box's ref: the box is often drawn only once its content arrives, so its arrival runs this again. */
+export function useKeepInView<T extends HTMLElement = HTMLDivElement>(selector: string, axis: "x" | "y", key: string) {
+  const [b, setBox] = useState<T | null>(null);
   useEffect(() => {
-    const b = box.current;
     if (!b) return;
     let held = false;
     const fit = () => {
@@ -84,7 +85,8 @@ export function useKeepInView(box: { current: HTMLElement | null }, selector: st
       ro?.disconnect();
       for (const w of ways) b.removeEventListener(w, hold);
     };
-  }, [box, selector, axis, key]);
+  }, [b, selector, axis, key]);
+  return setBox;
 }
 
 /** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */

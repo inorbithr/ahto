@@ -203,13 +203,9 @@ export const listRepositoriesPage = async (q: RepoQuery, signal?: AbortSignal): 
 /** A branch, tag, HEAD ("" is HEAD) or full commit id, and a path in its tree ("" is the root),
  *  resolved once per tab until `forgetRefs`. */
 export function resolve(repo: string, rev: string, path = ""): Promise<ResolveResponse> {
-  const key = `${repo}\u0000${rev}\u0000${path}`;
-  const had = refs.get(key);
-  if (had) return had;
-  const p = call<JsonValue>(address("resolve", { repo, rev, path })).then((j) => parse(ResolveResponseSchema, j));
-  refs.set(key, p);
-  p.catch(() => refs.delete(key));
-  return p;
+  return sharedRead(refs, `${repo}\u0000${rev}\u0000${path}`, () =>
+    call<JsonValue>(address("resolve", { repo, rev, path })).then((j) => parse(ResolveResponseSchema, j)),
+  );
 }
 
 /** The commit id a ref names. A full commit id is already one and costs no request. */
@@ -667,10 +663,7 @@ export const getReview = (repo: string, commit: string): Promise<Review | null> 
  *  ListHistory answers empty and ListAuthors and ListFileStats are not served (asked 2026-11-23). `cut`
  *  says older commits exist. */
 export function walkCommits(repo: string, commit: string, max = 400): Promise<{ commits: GetCommitResponse[]; cut: boolean }> {
-  const key = `${repo}\u0000${commit}\u0000${max}`;
-  const kept = walks.get(key);
-  if (kept) return kept;
-  const p = (async () => {
+  return sharedRead(walks, `${repo}\u0000${commit}\u0000${max}`, async () => {
     const commits: GetCommitResponse[] = [];
     let at = commit;
     while (at && commits.length < max) {
@@ -679,10 +672,7 @@ export function walkCommits(repo: string, commit: string, max = 400): Promise<{ 
       at = c.parents[0] ?? "";
     }
     return { commits, cut: !!at };
-  })();
-  walks.set(key, p);
-  p.catch(() => walks.delete(key));
-  return p;
+  });
 }
 const walks = new Map<string, Promise<{ commits: GetCommitResponse[]; cut: boolean }>>();
 

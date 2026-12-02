@@ -1922,8 +1922,7 @@ function StepStrip({ rec, i, go }: { rec: Recording; i: number; go: (j: number) 
       }),
     [rec],
   );
-  const box = useRef<HTMLDivElement>(null);
-  useKeepInView(box, '[aria-current="step"]', "x", `${rec.id}:${i}`);
+  const box = useKeepInView('[aria-current="step"]', "x", `${rec.id}:${i}`);
   return (
     <div ref={box} className="relative overflow-x-auto px-2 py-2">
       <ol className="flex min-w-max gap-0.5" aria-label="Steps">
@@ -4144,8 +4143,7 @@ function Excerpt({
     const f = funcStart(raw, start, code.line);
     return f.isFunc ? f.line : 0;
   }, [full, raw, start, code.line]);
-  const box = useRef<HTMLDivElement>(null);
-  useKeepInView(box, "[data-hit]", "y", full ? `${code.path}:${code.line}:${focus}` : "");
+  const box = useKeepInView("[data-hit]", "y", full ? `${code.path}:${code.line}:${focus}` : "");
   const parts = code.path.split("/");
   const href = codeHref(code);
   return (

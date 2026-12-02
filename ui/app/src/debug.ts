@@ -1441,12 +1441,33 @@ function goCode(line: string): string {
     .replace(/\/\/.*$/, "");
 }
 
+/** Where in `t`, which ends with the `{` that opens a block, the `func` whose body that `{` opens starts, or -1.
+ *  The `func` must reach the `{` with its parentheses closed and no other brace on the way, so a func-typed
+ *  parameter (`cb func(int) error`) and a func type in a literal (`[]func() error{a, b}`) are not it. */
+function bodyFunc(t: string): number {
+  const end = t.length - 1;
+  const starts = [...t.matchAll(/\bfunc\b/g)].map((m) => m.index ?? 0).reverse();
+  for (const at of starts) {
+    let depth = 0;
+    let c = at;
+    for (; c < end; c++) {
+      const ch = t[c];
+      if (ch === "(") depth++;
+      else if (ch === ")" && --depth < 0) break;
+      else if ((ch === "{" || ch === "}") && depth === 0) break;
+    }
+    if (c === end && depth === 0) return at;
+  }
+  return -1;
+}
+
 /** The line a hit's function starts on, looking back at most 200 lines from `hit`: the nearest line at or above it
- *  whose `{` opens a block still open at the hit and has `func` before it (a declaration or a function literal), with
- *  `isFunc` true and `sig` the signature from the `func` line to that `{`, joined when it runs over several lines. A
- *  function literal that closes before the hit is not it. A `}` at column 0 first ends the search (the end of the
- *  declaration before), and so does the first line given: then `line` is the line after it, or `first`, `isFunc` is
- *  false and `sig` is empty. */
+ *  whose `{` opens a block still open at the hit and is a function's body (a declaration or a function literal; see
+ *  bodyFunc), with `isFunc` true and `sig` the signature from the `func` line to that `{`, joined when it runs over
+ *  several lines. A function literal that closes before the hit is not it. A `}` at column 0 first ends the search
+ *  (the end of the declaration before), and so does the first line given: then `line` is the line after it, or
+ *  `first`, `isFunc` is false and `sig` is empty. This reads the text only; it is the excerpt's own guess, used
+ *  where the lake's symbol spans are not loaded. */
 export function funcStart(lines: string[], first: number, hit: number): { line: number; isFunc: boolean; sig: string } {
   const top = Math.max(first, hit - 200);
   const text = (n: number) => goCode(lines[n - first] ?? "");
@@ -1462,20 +1483,18 @@ export function funcStart(lines: string[], first: number, hit: number): { line: 
           continue;
         }
         const head = t.slice(0, c);
-        // funcParams picks the `func` whose body this `{` opens, not one named in a parameter's type.
-        if (/\bfunc\b/.test(head)) return { line: n, isFunc: true, sig: head + "{" };
-        // A signature over several lines: `) error {` closes a `(` opened on a `func` line above.
+        if (bodyFunc(head + "{") >= 0) return { line: n, isFunc: true, sig: head + "{" };
+        // A signature over several lines: the `)` before this `{` closes a `(` opened on a `func` line above.
         let depth = 0;
         for (const ch of head) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
-        if (depth > 0 && /^\s*\)/.test(head)) {
+        if (depth > 0) {
           const parts = [head];
           for (let m = n - 1; m >= Math.max(top, n - 30) && depth > 0; m--) {
             const u = text(m);
             parts.unshift(u);
             for (const ch of u) depth += ch === ")" ? 1 : ch === "(" ? -1 : 0;
-            if (depth <= 0 && /\bfunc\b/.test(u)) {
-              return { line: m, isFunc: true, sig: parts.join(" ") + "{" };
-            }
+            const sig = parts.join(" ") + "{";
+            if (depth <= 0 && bodyFunc(sig) >= 0) return { line: m, isFunc: true, sig };
           }
         }
       }
@@ -1484,57 +1503,80 @@ export function funcStart(lines: string[], first: number, hit: number): { line: 
   return { line: top, isFunc: false, sig: "" };
 }
 
-/** The names of a function line's parameters, receiver and named results: of the `func` whose body opens on the
- *  line (a func-typed parameter is skipped). The types are not names (`t time.Time` names `t`, not `time`). */
+/** The names of a function line's parameters, receiver and named results: of the `func` whose body opens at the
+ *  `{` that ends `line` (bodyFunc; a func-typed parameter is skipped). The types are not names (`t time.Time` names
+ *  `t`, not `time`). */
 export function funcParams(line: string): string[] {
-  const t = goCode(line);
-  const starts = [...t.matchAll(/\bfunc\b/g)].map((m) => m.index ?? 0).reverse();
-  for (const at of starts) {
-    const names: string[] = [];
-    let depth = 0;
-    let group = "";
-    let ok = false;
-    for (const ch of t.slice(at)) {
-      if (ch === "{" && depth === 0) {
-        ok = true;
-        break;
+  const t = goCode(line).replace(/\s+$/, "");
+  const at = bodyFunc(t);
+  if (at < 0) return [];
+  const names: string[] = [];
+  let depth = 0;
+  let group = "";
+  for (const ch of t.slice(at, -1)) {
+    if (ch === "(") {
+      if (depth++ === 0) group = "";
+      else group += "_";
+    } else if (ch === ")") {
+      if (--depth === 0) {
+        const items = group.split(",").map((x) => x.trim()).filter(Boolean);
+        if (items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
       }
-      if (ch === "(") {
-        if (depth++ === 0) group = "";
-        else group += "_";
-      } else if (ch === ")") {
-        if (--depth < 0) break;
-        if (depth === 0) {
-          const items = group.split(",").map((x) => x.trim()).filter(Boolean);
-          if (items.some((x) => /^[A-Za-z_]\w*\s+\S/.test(x))) for (const x of items) names.push(/^[A-Za-z_]\w*/.exec(x)?.[0] ?? "");
-        }
-      } else if (depth === 1) group += ch;
-    }
-    if (ok) return names.filter(Boolean);
+    } else if (depth === 1) group += ch;
   }
-  return [];
+  return names.filter(Boolean);
 }
 
-/** Where a hit's values go in the file around it, as the canvas shows them: each kept value beside the last line
- *  before the hit, in the function the hit ran in (funcStart) and in a block that is still open at the hit, that
- *  sets it (`name :=`, `name =`, `name +=`, `a, name :=`, `var name`, a `for ... range` name), or beside the
- *  function's first line when it is a parameter there (funcParams). A value stays on the hit line when it is set
- *  nowhere the page can see, on the hit line itself, or later in a loop that holds the hit, because then it may
- *  come from the pass before. Only the text is read: a line that sets a name through a pointer or in a call is not
- *  seen, so the values are the ones kept at the hit, placed where the code last names them. `lines[0]` is line
- *  `first`. Lines are numbered from 1. */
+/** The code name a probe call on `line` gives the value labelled `label`: "total" for `probe.Int("sum", total)`,
+ *  "req.ID" for `probe.Str("id", req.ID)`. "" when it gives an expression that is not a name (`len(xs)`), so
+ *  no line of the code sets it. The label itself when the line has no `"label",` (the call runs over several
+ *  lines, or the value is not from a call on this line). */
+export function labelName(line: string, label: string): string {
+  const at = line.indexOf(JSON.stringify(label));
+  if (at < 0) return label;
+  let i = at + JSON.stringify(label).length;
+  while (line[i] === " " || line[i] === "\t") i++;
+  if (line[i] !== ",") return label;
+  let depth = 0;
+  let expr = "";
+  for (i++; i < line.length; i++) {
+    const ch = line[i];
+    if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch) && depth-- === 0) break;
+    else if (ch === "," && depth === 0) break;
+    expr += ch;
+  }
+  expr = expr.trim();
+  return /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/.test(expr) ? expr : "";
+}
+
+/** Where a hit's values go in the file around it, as the canvas shows them. A value goes beside the last line before
+ *  the hit, in the function the hit ran in (funcStart), that sets its name (`name :=`, `name =`, `name +=`,
+ *  `name <<=`, `name++`, `a, name :=`, `var name`, a `for ... range` name), when that line is in a block still open
+ *  at the hit and so ran before it; or beside the function's first line when the name is a parameter there
+ *  (funcParams) and nothing sets it before the hit. It stays on the hit line whenever the page cannot tell which
+ *  line set it: the last line that sets it is in a block that closed before the hit (it may not have run), or in
+ *  another `case` of a switch or select that holds the hit; the hit line sets it; a line later in a loop that holds
+ *  the hit sets it (it may come from the pass before); or nothing the page can see sets it. A `:=` or `var` in a
+ *  block that closed, or in another case, makes a new variable, so it is passed over. Only the text is read: a name
+ *  set through a pointer or inside a call is not seen. A value is looked for under the name the hit line's probe call
+ *  gives its label (labelName); one given as an expression stays on the hit line. `lines[0]` is line `first`. Lines
+ *  are numbered from 1. */
 export function placeValues(lines: string[], first: number, hit: number, vars: [string, string][]): Map<number, [string, string][]> {
   const text = (n: number) => goCode(lines[n - first] ?? "");
   const last = first + lines.length - 1;
   const start = funcStart(lines, first, hit);
-  // Walk up from the hit: a line counts only when no block closes between it and the hit. Note how many blocks
-  // out each `for` whose body holds the hit is. The hit line's own `}` close blocks above it, and the blocks it
-  // opens are open below it.
-  const counted: number[] = [];
+  // Walk up from the hit: a line ran before the hit only when no block closes between it and the hit and it is not
+  // in another case of a switch that holds the hit. Note how many blocks out each `for` whose body holds the hit
+  // is. The hit line's own `}` close blocks above it, and the blocks it opens are open below it.
+  const open = new Set<number>();
   const loops: number[] = [];
   let closed = 0;
   let outward = 0;
   let opened = 0;
+  // Whether the case the hit is in has been passed at this many blocks out: the lines above it, up to the switch's
+  // `{`, are in other cases.
+  let inCase = false;
   const own = text(hit);
   for (let c = own.length - 1; c >= 0; c--) {
     if (own[c] === "}") closed++;
@@ -1547,6 +1589,7 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
     const t = text(n);
     let shut = false;
     let local = 0;
+    let out = false;
     for (let c = t.length - 1; c >= 0; c--) {
       if (t[c] === "}") {
         closed++;
@@ -1561,11 +1604,20 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
           shut = true;
         } else {
           outward++;
+          out = true;
           if (/^\s*for\b/.test(t)) loops.push(outward);
         }
       }
     }
-    if (closed === 0 && !shut) counted.push(n);
+    if (closed > 0 || shut) continue;
+    if (out) {
+      inCase = false;
+      open.add(n);
+    } else if (/^\s*(?:case\b|default\s*:)/.test(t)) {
+      // The first case met is the hit's own, and its line runs (`case v := <-ch:`); the ones above did not.
+      if (!inCase) open.add(n);
+      inCase = true;
+    } else if (!inCase) open.add(n);
   }
   // The lines after the hit that are still in the outermost loop holding it. A block the hit line opens is
   // inside that loop.
@@ -1591,15 +1643,31 @@ export function placeValues(lines: string[], first: number, hit: number, vars: [
   const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const out = new Map<number, [string, string][]>();
   const put = (n: number, kv: [string, string]) => out.set(n, [...(out.get(n) ?? []), kv]);
+  const hitLine = lines[hit - first] ?? "";
   for (const kv of vars) {
-    const k = esc(kv[0]);
-    const sets = new RegExp(`(?:^|[\\s,(])${k}(?:\\s*,\\s*[\\w.]+)*\\s*(?::=|[-+*/%&|^]?=(?!=))|\\bvar\\s+${k}\\b`);
+    const name = labelName(hitLine, kv[0]);
+    if (!name) {
+      put(hit, kv);
+      continue;
+    }
+    const k = esc(name);
+    const lead = `(?:^|[\\s,(;])${k}(?:\\s*,\\s*[\\w.]+)*\\s*`;
+    const declares = new RegExp(`${lead}:=|\\bvar\\s+${k}\\b`);
+    const sets = new RegExp(`${lead}(?::=|(?:<<|>>|&\\^|[-+*/%&|^])?=(?!=))|\\bvar\\s+${k}\\b|(?:^|[\\s;(])${k}\\s*(?:\\+\\+|--)`);
     if (sets.test(text(hit)) || after.some((n) => sets.test(text(n)))) {
       put(hit, kv);
       continue;
     }
-    const at = counted.find((n) => sets.test(text(n))) ?? (params.includes(kv[0]) ? start.line : 0);
-    put(at || hit, kv);
+    let at = 0;
+    for (let n = hit - 1; n > start.line; n--) {
+      const t = text(n);
+      if (!sets.test(t)) continue;
+      if (open.has(n)) at = n;
+      else if (declares.test(t)) continue;
+      else at = hit;
+      break;
+    }
+    put(at || (params.includes(name) ? start.line : hit), kv);
   }
   return out;
 }
