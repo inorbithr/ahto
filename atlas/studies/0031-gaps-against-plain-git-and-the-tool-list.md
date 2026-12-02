@@ -148,6 +148,8 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   lake column keeps its meaning, a symbol's span with its comment. `largest_functions` and
   `duplicate_functions` answer it too since 2026-12-02 (issue 294); their `lines` still count the span
   with the comment.
+  Every built-in column has a description (issue 304), also those of `shared_authors` and `relevant_tests`
+  added after it (2026-12-02); `TestBuiltinColumnsDescribed` keeps it so.
 - G17: `hot_files` takes `last`, the newest N non-merge commits by commit time, as `git log --no-merges -n N`.
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.
