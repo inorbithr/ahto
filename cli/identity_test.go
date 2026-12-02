@@ -351,3 +351,20 @@ func TestMemberDispatchSetsShareGate(t *testing.T) {
 		t.Errorf("without identity the options are not empty: %+v", o)
 	}
 }
+
+// TestDispatchOptionsCarryShareGate: what `ahto serve` builds for the agent service carries
+// the member's network and the live share list, and a command that is not serve carries
+// nothing (RFC 0034).
+func TestDispatchOptionsCarryShareGate(t *testing.T) {
+	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
+		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+		net := p2p.NewServer(nil, shares)
+		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
+		if o.Network != "acme" || o.Shares != shares {
+			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
+		}
+		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
+			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+	})
+}

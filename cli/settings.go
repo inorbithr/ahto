@@ -382,8 +382,14 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
 func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+	return func() {}
+}
+
+// dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
 	if cmd.Name != "serve" {
-		return func() {}
+		return agent.DispatchOptions{}
 	}
 	o := memberDispatch(m, net)
 	fc := cfg.Agents.Dispatch.Firecracker
@@ -402,8 +408,7 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		log.Warn().Msg("agents.dispatch.firecracker names the jailer's files; run `ahto sandbox host` with them " +
 			"and set host_socket instead; this peer takes no dispatched run")
 	}
-	ags.SetDispatch(o)
-	return func() {}
+	return o
 }
 
 // memberDispatch is the part of the dispatch options that comes from m, the identity of
