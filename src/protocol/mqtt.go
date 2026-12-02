@@ -156,15 +156,15 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 		return pk, nil
 	}
 	b := &h.g.broker
-	ctx := h.g.ctx
-	v := &visit{key: userProperty(pk, HeaderIdempotencyKey)}
+	var client string
 	if vc, ok := cl.Net.Conn.(visitConn); ok {
-		v.client = vc.client
+		client = vc.client
 	}
-	ctx = withVisit(ctx, v)
 	call := mqttCall{
 		g:           h.g,
-		ctx:         ctx,
+		ctx:         h.g.ctx,
+		client:      client,
+		key:         userProperty(pk, HeaderIdempotencyKey),
 		name:        strings.TrimPrefix(pk.TopicName, MQTTTopic),
 		body:        append([]byte(nil), pk.Payload...),
 		reply:       pk.Properties.ResponseTopic,
@@ -182,10 +182,11 @@ func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet
 	return pk, packets.CodeSuccessIgnore
 }
 
-// userProperty is the value of the first user property of the packet with this key.
+// userProperty is the value of the first user property of the packet with this key,
+// compared without case, as an HTTP header is.
 func userProperty(pk packets.Packet, key string) string {
 	for _, u := range pk.Properties.User {
-		if u.Key == key {
+		if strings.EqualFold(u.Key, key) {
 			return u.Val
 		}
 	}
@@ -195,7 +196,9 @@ func userProperty(pk packets.Packet, key string) string {
 // mqttCall is one request.
 type mqttCall struct {
 	g           *Gateway
-	ctx         context.Context // the gateway's, with the client's visit
+	ctx         context.Context // the gateway's; run adds the visit of the call
+	client      string          // the client key of the connection
+	key         string          // the Idempotency-Key user property, if any
 	name        string
 	body        []byte
 	reply       string
@@ -239,10 +242,12 @@ func (c mqttCall) run() {
 		c.fail(err)
 		return
 	}
-	if v := visitOf(c.ctx); v.key != "" && !validKey(v.key) {
-		c.fail(errBadKey(HeaderIdempotencyKey))
+	v, err := callVisit(c.client, c.key, HeaderIdempotencyKey)
+	if err != nil {
+		c.fail(err)
 		return
 	}
+	c.ctx = withVisit(c.ctx, v)
 	if !rpc.Streaming() {
 		out, err := g.Call(c.ctx, SurfaceMQTT, rpc, req)
 		if err != nil {

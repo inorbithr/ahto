@@ -630,8 +630,9 @@ curl 127.0.0.1:8080/v1/tasks -H 'Idempotency-Key: 7f6c2e' -d '{"title":"Ship it"
 
 On WebSocket the key is the `idempotency_key` field of the call frame, and on MQTT it is the
 `Idempotency-Key` user property of the request (MQTT 5 only, as MQTT 3 has no user
-properties). Each call of a connection has its own key;
-a key in the upgrade request names none. Both use the same store, key rules, limits and
+properties; the name is matched without case). Each call of a connection has its own key;
+a key in the upgrade request names none, and a key with a binary `format` is refused
+(`invalid_argument`). Both use the same store, key rules, limits and
 expiry as the header. The store is shared by HTTP, WebSocket and MQTT: the same client and
 person with an identical method and body replay the same answer on any surface.
 

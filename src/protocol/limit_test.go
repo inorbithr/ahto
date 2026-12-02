@@ -559,6 +559,14 @@ func TestIdempotencyWS(t *testing.T) {
 	if n := runs.Load(); n != 6 {
 		t.Errorf("effects after two calls without a key: %d, want 6", n)
 	}
+	// A key in the upgrade request covers no frame: two keyless calls on such a
+	// connection are two effects.
+	h := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.9", HeaderIdempotencyKey, "upgrade-key")
+	say(h, "1", "", "a")
+	say(h, "2", "", "a")
+	if n := runs.Load(); n != 8 {
+		t.Errorf("effects after two calls without a key on a keyed upgrade: %d, want 8", n)
+	}
 	for name, key := range map[string]string{"not ASCII": "kä", "control": "k\tk", "too long": strings.Repeat("k", MaxIdempotencyKey+1)} {
 		if f := say(a, "6", key, "a"); f.Error == nil || f.Error.Code != "invalid_argument" {
 			t.Errorf("%s key: %+v", name, f)
@@ -570,6 +578,7 @@ func TestIdempotencyWS(t *testing.T) {
 func TestIdempotencyMQTT(t *testing.T) {
 	var runs atomic.Int32
 	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	prop := HeaderIdempotencyKey
 	client := func(ip string) func(key, text string) packets.Packet {
 		write, read := mqttClient(t, url, "", proxied, ip)
 		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "replies/" + ip}}})
@@ -581,7 +590,7 @@ func TestIdempotencyMQTT(t *testing.T) {
 				Properties: packets.Properties{ResponseTopic: "replies/" + ip},
 			}
 			if key != "" {
-				pk.Properties.User = []packets.UserProperty{{Key: HeaderIdempotencyKey, Val: key}}
+				pk.Properties.User = []packets.UserProperty{{Key: prop, Val: key}}
 			}
 			write(pk)
 			return read(packets.Publish)
@@ -608,6 +617,12 @@ func TestIdempotencyMQTT(t *testing.T) {
 	if n := runs.Load(); n != 3 {
 		t.Errorf("effects of a call without a key: %d, want 3", n)
 	}
+	// The user property name is matched without case, as the header is.
+	prop = "idempotency-key"
+	if pk := a("k1", "a"); string(pk.Payload) != string(first.Payload) || runs.Load() != 3 {
+		t.Errorf("a lower-case property name: %s, effects %d, want the first answer and 3", pk.Payload, runs.Load())
+	}
+	prop = HeaderIdempotencyKey
 	if pk := a("kä", "a"); !strings.Contains(string(pk.Payload), "invalid_argument") {
 		t.Errorf("a bad key: %s", pk.Payload)
 	}

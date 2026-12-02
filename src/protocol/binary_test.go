@@ -73,6 +73,12 @@ func TestWebSocketBinary(t *testing.T) {
 		t.Fatalf("binary call:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
+	// A key does not apply to a binary format: the call is refused and does not run.
+	send(Frame{Type: FrameCall, ID: "1k", Rpc: "base.Ping", Format: "test", IdempotencyKey: "k1", Body: body})
+	if f := recv(); f != "error 1k invalid_argument" {
+		t.Fatalf("a binary format with a key: %s", f)
+	}
+
 	send(Frame{Type: FrameCall, ID: "2", Rpc: "base.Ping", Format: "arrow", Body: body})
 	if f := recv(); f != "error 2 invalid_argument" {
 		t.Fatalf("a format the rpc lacks: %s", f)

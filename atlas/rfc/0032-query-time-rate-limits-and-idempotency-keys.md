@@ -110,7 +110,9 @@ clients that have been idle long enough to refill, so nobody is cut short by the
 ### An idempotency key covers one write by one client and person
 
 A key is read from the `Idempotency-Key` header on REST, JSON-RPC, GraphQL, gRPC and MCP.
-It is 1 to 255 printable ASCII characters, the same range the IETF draft for the header
+On WebSocket it is the `idempotency_key` field of a call frame, and on MQTT the
+`Idempotency-Key` user property of the request (the name is matched without case, like the
+header). The header of a WebSocket upgrade or an MQTT connection names no key. It is 1 to 255 printable ASCII characters, the same range the IETF draft for the header
 allows (draft-ietf-httpapi-idempotency-key-header).
 
 The store keys an entry by client, signed-in person and key, so two clients never see
@@ -130,7 +132,10 @@ Some calls are never keyed:
 - Reads, since running one twice changes nothing.
 - Streams, since an answer to replay would be a whole stream.
 - The session service, since it signs people in.
-- WebSocket and MQTT calls, since one header covers a whole connection of calls.
+- A WebSocket call in a binary format (a frame with `format` and a key is refused with
+  `invalid_argument`), since there is no answer to replay.
+- A WebSocket or MQTT call without a key in its own frame or property. One header covers a
+  whole connection of calls, so the key of the upgrade request is not used.
 
 Entries live `ttl` (24h, as in the IETF draft's examples). Together they use at most
 `max_bytes` (64 MiB). An answer larger than a sixteenth of that is not kept, so one huge
@@ -168,7 +173,13 @@ flowchart LR
   lookup, and claims the key after authorization. A replay answers from the store. A
   unary call that ends well finishes the claim, and any other end drops it.
 - `src/protocol/mqtt.go`: an MQTT connection keeps the client key of the request that
-  opened it, so its publishes count against that client.
+  opened it, so its publishes count against that client. A publish carries its key in the
+  `Idempotency-Key` user property (matched without case).
+- `src/protocol/limit.go`, `callVisit`: the one place that builds the visit of a call on a
+  connection that carries many (client of the connection, key of the call, key checked
+  with the same rule as a header). WebSocket and MQTT both call it.
+- `src/protocol/ws.go`: a call frame has the field `idempotency_key`. A key with a
+  binary `format` is refused with `invalid_argument` and the call does not run.
 - `docs/configuration.md` and `docs/gateway.md`: the settings and how each surface
   refuses.
 
@@ -218,7 +229,9 @@ All five packages pass, `go vet ./src/...` is clean and `gofmt -l src/` lists no
   travels in the call frame (`idempotency_key`) or the MQTT user property `Idempotency-Key`,
   not the connection's header. It uses the same store, key check, size limits, expiry and
   scope (client, person, key) as HTTP; `TestIdempotencyWS` and `TestIdempotencyMQTT` send
-  the same keyed write twice and see one effect.
+  the same keyed write twice and see one effect. The WebSocket test also dials with a key in
+  the upgrade request and sees two keyless calls run twice; `TestWebSocketBinary` sees a
+  binary format with a key refused; the MQTT test sends the property in lower case.
 - The gRPC passthrough is not tested on its own for the calls bucket. It shares the
   `invoke` path that REST tests.
 - A client that can reach ahto's loopback port can claim any address through

@@ -313,14 +313,15 @@ func errBadKey(name string) error {
 	return status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", name, MaxIdempotencyKey)
 }
 
-// callVisit is the visit of one call on a connection that carries many: the client of
-// the connection's visit, and the key of this call's frame (the key of the upgrade
-// request names none). The key is checked here, so a frame and a header share one rule.
-func callVisit(ctx context.Context, key, name string) (*visit, error) {
+// callVisit is the visit of one call on a connection that carries many (WebSocket,
+// MQTT): the client of the connection, and the key of this call's frame or user
+// property. The key of the upgrade request names none. The key is checked here, so a
+// frame, a user property and a header share one rule.
+func callVisit(client, key, name string) (*visit, error) {
 	if key != "" && !validKey(key) {
 		return nil, errBadKey(name)
 	}
-	return &visit{client: clientKeyOf(ctx), key: key}, nil
+	return &visit{client: client, key: key}, nil
 }
 
 // keyed says whether an Idempotency-Key applies to a call: a unary write that is not a

@@ -134,7 +134,7 @@ func (g *Gateway) wsHandler() http.Handler {
 					send(Frame{Type: FrameError, ID: f.ID, Error: &p})
 					continue
 				}
-				kv, err := callVisit(ctx, f.IdempotencyKey, "idempotency_key")
+				kv, err := callVisit(clientKeyOf(ctx), f.IdempotencyKey, "idempotency_key")
 				if err == nil && f.IdempotencyKey != "" && bin.Serve != nil {
 					err = status.Error(codes.InvalidArgument, "idempotency_key does not apply to a binary format")
 				}
