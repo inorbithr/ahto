@@ -72,17 +72,16 @@ jobs:
         run: mise run sandbox:image
       - name: build the test binary
         run: mise exec -- go test -c -o dist/firecracker.test ./src/sandbox/firecracker/
-      # As root, through sudo as the runner user: TestLiveHost starts its gateway as
+      # As root, through sudo as the runner user (the env is passed by `env`, as sudo may reset it): TestLiveHost starts its gateway as
       # SUDO_UID. The binary was built as the user, so no Go cache is root's.
       - name: root tests
         working-directory: src/sandbox/firecracker
         env:
-          AHTO_FIRECRACKER_LIVE: "1"
           IMAGE_DIR: ${{ github.workspace }}/dist/sandbox
           TEST_BIN: ${{ github.workspace }}/dist/firecracker.test
         run: |
           set -o pipefail
-          sudo -E env "AHTO_FIRECRACKER_IMAGE=$IMAGE_DIR" "$TEST_BIN" -test.v -test.count=1 -test.timeout=20m |
+          sudo env AHTO_FIRECRACKER_LIVE=1 "AHTO_FIRECRACKER_IMAGE=$IMAGE_DIR" "$TEST_BIN" -test.v -test.count=1 -test.timeout=20m |
             tee "$RUNNER_TEMP/root.log"
           # A root test that skipped proved nothing. TestLiveHostGateway is the child that
           # TestLiveHost starts; run alone it skips by design.
