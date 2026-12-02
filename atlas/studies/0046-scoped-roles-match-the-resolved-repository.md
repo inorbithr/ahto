@@ -32,7 +32,9 @@ route, service or screen.
 2. Resolve once: when a scoped role holds, the request's `repo` field is set to the
    repository's id, so the handler serves the repository that was checked.
 3. Fail closed: a nil resolver, an unknown repository or an ambiguous name gets no scoped
-   role. A repository that was removed is refused even though the lookup still finds it by id.
+   role. A repository that was removed is refused even though the lookup still finds it by id;
+   `TestResolveRepoRefusesRemoved` (`src/source`) proves it on `source.Server.ResolveRepo`, the
+   resolver the gateway uses, where the refusal lives.
 4. The lookup's tail fallback reads a user part only before the first `/`.
 5. Only the field `repo` gets a scoped role. A call that names its repository in another field
    (`repository`, `repository_id`, `repos`, `repositories`, `repo_url`, `repo_name`) is denied
@@ -44,9 +46,20 @@ route, service or screen.
 - `src/identity/authorize.go`, `service.go`: the resolver, the key match and the pin.
 - `src/source/source.go`: `ResolveRepo`; `cli/settings.go` wires it in `gateway`.
 - `src/crawl/identity.go`: the tail rule and `NewCatalog` for tests.
-- Tests: `TestScopedRoleMatchesResolvedRepo` (in-scope calls allowed, out-of-scope refused,
-  the served repo is the checked one) and `TestFindAtSignIsNotAUserInAPath`.
+- Tests: `TestScopedRoleMatchesResolvedRepo` (`src/identity`: in-scope calls allowed,
+  out-of-scope, unknown, ambiguous and no-resolver refused, the served repo is the checked one),
+  `TestResolveRepoRefusesRemoved` (`src/source`: a removed repository, removed through
+  `RemoveRepository`, no longer resolves by name or id while a live one does; it failed with the
+  removed-run check dropped and passes with it) and `TestFindAtSignIsNotAUserInAPath`.
 - A gateway built from the branch, with a person holding only a scoped role: over REST, gRPC and MCP (all routed through Authorize) in-scope calls were served with the
   in-scope repository's id and out-of-scope calls were refused (403, permission denied), each
   refusal journaled as `call.denied` (2026-12-02).
 - `atlas/rfc/0034-organizations-on-a-node.md` names the matcher.
+
+## Follow-ups
+
+- Scoped roles for the other repo fields (`repository`, `repository_id`, `repos`, `repositories`, `repo_url`, `repo_name`).
+- Product gap, not changed here: accepting an invite creates a network-wide role equal to the
+  invite's role, and revoking a role (`ungrant`) only finds grant entries, so that join role
+  cannot be revoked. Roles are additive, so a scoped grant cannot narrow a member who joined by
+  invite. This already behaved this way before this change; it needs its own design.

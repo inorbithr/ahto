@@ -188,3 +188,46 @@ func TestRepoSummary(t *testing.T) {
 		}
 	}
 }
+
+// ResolveRepo is what the gateway's scoped-role check resolves a repository with: a live
+// repository resolves by name and by id, a removed one by neither.
+func TestResolveRepoRefusesRemoved(t *testing.T) {
+	root := t.TempDir()
+	repo := func(name string) string {
+		dir := filepath.Join(root, name)
+		gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+		gittest.Commit(t, dir, "a.txt", "x\n", "one")
+		gittest.Git(t, dir, "tag", "v1")
+		return dir
+	}
+	alpha, beta := repo("alpha-svc"), repo("beta-web")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, alpha, false)
+	crawlInto(t, s, beta, false)
+	f := serveSettings(t, alpha, s)
+	listed, err := f.srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(listed.GetRepositories()) != 2 {
+		t.Fatalf("ListRepositories: %v %v", listed, err)
+	}
+	alphaRow, betaRow := listed.GetRepositories()[0], listed.GetRepositories()[1]
+	for _, name := range []string{alphaRow.GetName(), alphaRow.GetId(), betaRow.GetName(), betaRow.GetId()} {
+		if _, _, ok := f.srv.ResolveRepo(name); !ok {
+			t.Fatalf("ResolveRepo(%q) = false before removal", name)
+		}
+	}
+	if _, err := f.srv.RemoveRepository(t.Context(), &sourcev1.RemoveRepositoryRequest{Repo: betaRow.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{betaRow.GetName(), betaRow.GetId()} {
+		if id, key, ok := f.srv.ResolveRepo(name); ok {
+			t.Errorf("ResolveRepo(%q) = %q, %q, true for a removed repository, want false", name, id, key)
+		}
+	}
+	for _, name := range []string{alphaRow.GetName(), alphaRow.GetId()} {
+		if _, _, ok := f.srv.ResolveRepo(name); !ok {
+			t.Errorf("ResolveRepo(%q) = false for a live repository", name)
+		}
+	}
+}
