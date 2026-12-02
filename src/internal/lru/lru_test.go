@@ -132,3 +132,88 @@ func TestOldest(t *testing.T) {
 		t.Errorf("stop after one: %q", order)
 	}
 }
+
+// TestBytes is RFC 0043 D2: a byte bound evicts the least recent entries until the bytes
+// fit, a value over an eighth of the bound is never kept, and every value the cache lets
+// go reaches Evicted exactly once.
+func TestBytes(t *testing.T) {
+	const w = Overhead + 1 + 100 // one-letter key, value size 100
+	gone := map[string]int{}
+	c := NewWith(Options[int]{
+		Bytes:   16 * w,
+		Size:    func(v int) int64 { return int64(v) },
+		Evicted: func(k string, _ int) { gone[k]++ },
+	})
+	all := "abcdefghijklmnop"
+	for _, k := range all {
+		c.Add(string(k), 100)
+	}
+	if s := c.Stats(); s.Entries != 16 || s.Bytes != 16*w {
+		t.Fatalf("full: %+v", s)
+	}
+	c.Get("a") // a is now the most recent; b is the oldest
+	c.Add("q", 100)
+	if _, ok := c.Peek("b"); ok || gone["b"] != 1 {
+		t.Fatalf("b not evicted: %v", gone)
+	}
+	// One entry twice the size (exactly an eighth of the bound) pushes out c and d.
+	c.Add("r", 2*w-Overhead-1)
+	if gone["c"] != 1 || gone["d"] != 1 || gone["e"] != 0 || c.Stats().Bytes > 16*w {
+		t.Fatalf("after r: %v %+v", gone, c.Stats())
+	}
+	// Too heavy: never kept, handed straight back, and the stale value under its key goes.
+	c.Add("e", 2*w)
+	if _, ok := c.Peek("e"); ok || gone["e"] != 2 {
+		t.Fatalf("heavy e: %v", gone)
+	}
+	// A replaced value is let go; the new one is weighed.
+	before := c.Stats().Bytes
+	c.Add("f", 50)
+	if gone["f"] != 1 || c.Stats().Bytes != before-50 {
+		t.Fatalf("replace f: %v %d", gone, c.Stats().Bytes)
+	}
+	before = c.Stats().Bytes
+	c.Del("g")
+	if gone["g"] != 1 || c.Stats().Bytes != before-w {
+		t.Fatalf("del g: %v %+v", gone, c.Stats())
+	}
+	c.Purge()
+	if s := c.Stats(); s.Entries != 0 || s.Bytes != 0 {
+		t.Fatalf("purge: %+v", s)
+	}
+	for k, n := range gone {
+		if n > 2 || (n == 2 && k != "e" && k != "f") {
+			t.Fatalf("%s evicted %d times", k, n)
+		}
+	}
+}
+
+// TestBothBounds: the count and the byte bound each hold, whichever is reached first.
+func TestBothBounds(t *testing.T) {
+	c := NewWith(Options[int]{Entries: 3, Bytes: 1 << 20, Size: func(v int) int64 { return int64(v) }})
+	for i := range 5 {
+		c.Add(fmt.Sprint(i), 1)
+	}
+	if keys(c) != "432" {
+		t.Fatalf("count bound: %q", keys(c))
+	}
+	c.Add("big", 1<<17-200) // the bytes, not the count, now force 2 and 3 out
+	c.Add("big2", 1<<17-200)
+	if s := c.Stats(); s.Bytes > 1<<20 || s.Entries > 3 {
+		t.Fatalf("bounds: %+v", s)
+	}
+}
+
+// TestStats counts hits and misses on every read.
+func TestStats(t *testing.T) {
+	c := New[int](4)
+	c.Add("a", 1)
+	c.Get("a")
+	c.Peek("a")
+	c.Get("x")
+	c.GetOrAdd("y", func() int { return 2 })
+	c.GetOrAdd("y", func() int { return 3 })
+	if s := c.Stats(); s.Hits != 3 || s.Misses != 2 || s.Entries != 2 {
+		t.Fatalf("stats %+v", s)
+	}
+}
