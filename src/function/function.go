@@ -168,6 +168,9 @@ func (r *Runtime) Load(ctx context.Context, dir string) (*Function, error) {
 	}
 	defer func() { _ = root.Close() }()
 	data, err := root.ReadFile(ManifestFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("function: no %s in %s", ManifestFile, dir)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("function: %w", err)
 	}
