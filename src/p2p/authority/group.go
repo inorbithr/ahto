@@ -209,9 +209,12 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	t := mark.trust()
 	g.log.TrustNext(t)
 	g.log.CheckpointNext(mark.checkpoint(t))
+	g.log.SignedNext(readSigned(g.root, slog.Default()))
+	g.log.OnSigned(func(c p2p.Checkpoint) { writeSigned(g.root, c) })
 	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark}, g.store, g.store, snaps, trans)
 	g.log.TrustNext(nil)
 	g.log.CheckpointNext(nil)
+	g.log.SignedNext(nil)
 	if err == nil {
 		mark.started(t, g.log.Trusted(), g.log.Started())
 	}
