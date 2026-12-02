@@ -62,7 +62,9 @@ func TestSecurityRoutes(t *testing.T) {
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w0, false)
+	var lakeSrc *Server
 	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		lakeSrc = src
 		local, err := src.Security().Local()
 		if err != nil {
 			t.Fatal(err)
@@ -92,6 +94,22 @@ func TestSecurityRoutes(t *testing.T) {
 		t.Fatalf("a sync in public mode: %d %s", code, body)
 	}
 
+	// explain_symbol reads the advisories (its security section), so its cached answers
+	// are keyed by the advisory files too: a sync must change that version.
+	explainVersion := func() string {
+		for _, b := range lakeSrc.Builtins() {
+			if b.Name == "explain_symbol" {
+				if b.Version == nil {
+					t.Fatal("explain_symbol has no Version: its cached answers outlive an advisory sync")
+				}
+				return b.Version()
+			}
+		}
+		t.Fatal("no explain_symbol built-in")
+		return ""
+	}
+	before := explainVersion()
+
 	code, body = f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`))
 	if code != http.StatusOK {
 		t.Fatalf("sync: %d %s", code, body)
@@ -110,6 +128,10 @@ func TestSecurityRoutes(t *testing.T) {
 	})
 	if report == nil || report.GetAdvisories() != 1 || len(report.GetSources()) != 2 || steps < 3 {
 		t.Fatalf("sync stream (%d messages) report = %v\n%s", steps, report, body)
+	}
+
+	if explainVersion() == before {
+		t.Fatalf("explain_symbol's version %q did not change with the sync", before)
 	}
 
 	// The sync is visible at once, with no restart.

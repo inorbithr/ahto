@@ -50,7 +50,8 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`A commit argument takes a commit id (full or short), a branch, a tag or HEAD, and `+
 	`empty for the default branch head: it is optional on purpose, so a call reads the head unless it names `+
 	`another commit. Resources: ahto://schema is the lake schema, and ahto://{repo}/{commit}/{+path} a file `+
-	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+
+	`(commit HEAD or - for the head). skill://ahto-mcp/SKILL.md is the skill for these tools (which one when, and what not to `+
+	`do); skills/list names the skills. Which tool, when: start with source_list_repositories, since the other `+
 	`tools take the repository id it answers. Most questions are one function_call to a built-in (args are `+
 	`strings; a built-in that ranks takes args.limit, the most rows it answers, so set it to the number the `+
 	`question asks for). Where a symbol is defined (line is its func line, after the doc comment), who calls `+

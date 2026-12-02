@@ -44,6 +44,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
 | `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
+| `p2p status` | each network's peer ID, shares and connected peers, from the running gateway ([organizations](p2p.md#status-on-the-command-line)) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
 | `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
 
