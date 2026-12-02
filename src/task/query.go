@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -366,9 +367,7 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		args = subtreeArgs(p, false, 0)
 	}
 	q := prefix + `SELECT ` + rowColumns + `, count(*) OVER () FROM ` + from
-	where := []string{`t.state = 'ready'`, `NOT t.deleted`, `NOT EXISTS (
-		SELECT 1 FROM task_links l JOIN tasks d ON d.id = l.to_id
-		WHERE l.from_id = t.id AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN ` + closed + `)`}
+	where := []string{`t.state = 'ready'`, `NOT t.deleted`}
 	for col, v := range map[string]string{"t.repository_id": req.GetRepositoryId(), "t.assignee": req.GetAssignee()} {
 		if v != "" {
 			where, args = append(where, col+" = ?"), append(args, v)
@@ -377,7 +376,11 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 	if l := req.GetLabel(); l != "" {
 		where, args = append(where, "list_contains(t.labels, ?)"), append(args, l)
 	}
-	q += ` WHERE ` + strings.Join(where, " AND ") + ` ORDER BY t.due_on NULLS LAST, t.rank, t.id LIMIT ? OFFSET ?`
+	// The hint below counts without this guard, as PlanTasks does: it plans a blocked task too.
+	ready := append(slices.Clone(where), `NOT EXISTS (
+		SELECT 1 FROM task_links l JOIN tasks d ON d.id = l.to_id
+		WHERE l.from_id = t.id AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN `+closed+`)`)
+	q += ` WHERE ` + strings.Join(ready, " AND ") + ` ORDER BY t.due_on NULLS LAST, t.rank, t.id LIMIT ? OFFSET ?`
 	rows, err := st.db.QueryContext(ctx, q, append(args, size, offset)...)
 	if err != nil {
 		return nil, err

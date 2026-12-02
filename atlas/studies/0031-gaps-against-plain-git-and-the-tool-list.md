@@ -117,9 +117,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   refused with the list of names, so the next call can be right.
 - G10: `max_bytes` and `skip` are read as a JSON number or as a string that holds a whole number (spaces
   around it allowed). The range checks stay: a string under 1024, a fraction or a word is refused as before.
-- G11: an MCP answer leaves out object fields that hold nothing (null, `[]`, `{}`), at any depth. Lists keep
-  every item, since a place in a list means something (a column's values and its nulls), and zeros, false and
-  empty strings stay, so a count of 0 still reads 0. REST answers keep every field, so their shape stays fixed.
+- G11: an MCP answer leaves out object fields that hold nothing (null, `""`, `[]`, `{}`), at any depth. Lists keep
+  every item, since a place in a list means something (a column's values and its nulls), so empty-string list
+  items stay, and so do zeros and false: a count of 0 still reads 0. Note 2026-12-02: `""` was added to the
+  dropped values (src/protocol/mcpsize.go); `function_*` rows answers lose empty-string fields too, for
+  example an error row reads `{"error":{"message":"boom"}}`. REST answers keep every field, so their shape stays fixed.
   The server instructions say that a built-in that ranks takes `args.limit`, to set to the number asked for.
 - G5: tools come in groups, a tool's group being its name up to the first `_` (`source`, `function`,
   `security`, `task`, `agent` and so on). `/mcp?tools=source,function` lists only those groups; `brief` and

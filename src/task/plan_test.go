@@ -310,6 +310,28 @@ func TestNextAgreesWithPlan(t *testing.T) {
 	}
 }
 
+// A backlog task that waits on an open one is planned, so the hint counts it too.
+func TestNextHintCountsBlocked(t *testing.T) {
+	st := openStore(t)
+	p := add(t, st, "", "project")
+	a := add(t, st, p.GetId(), "a")
+	b := add(t, st, p.GetId(), "b")
+	if err := link(t, st, b.GetId(), a.GetId()); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := st.PlanTasks(t.Context(), &taskv1.PlanTasksRequest{RootId: p.GetId(), StartOn: "2026-12-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := st.ListNext(t.Context(), &taskv1.ListNextRequest{ParentId: p.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.GetPlanned() != 2 || !strings.Contains(next.GetHint(), "2 open tasks are in backlog") {
+		t.Fatalf("planned = %d, hint %q: the blocked task must count in both", plan.GetPlanned(), next.GetHint())
+	}
+}
+
 // A miss names its task by id and title; the plan reads the rest.
 func TestMissNamesTask(t *testing.T) {
 	st := openStore(t)
