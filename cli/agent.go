@@ -363,26 +363,36 @@ func withGateway[C any](ctx context.Context, cmd *ucli.Command, newClient func(g
 	if addr == "" {
 		addr = gatewayAddr(cfg.Protocol.Listen)
 	}
+	err := callGateway(ctx, cfg, addr, true, newClient, fn)
+	if status.Code(err) == codes.Unavailable {
+		return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`: %w", addr, plain(err))
+	}
+	return plain(err)
+}
+
+// callGateway is the one gateway client: it dials addr, and when signIn is set sends the
+// loopback write token and signs in as signInLocal says, then calls fn with the client
+// newClient makes for the connection. The error is fn's or the sign-in's as it is, for the
+// caller to word.
+func callGateway[C any](ctx context.Context, cfg Settings, addr string, signIn bool, newClient func(grpc.ClientConnInterface) C, fn func(context.Context, C) error) error {
 	conn, err := gatewayConn(addr, cfg.Protocol.TLS.CertFile)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if protocol.LoopbackAddr(addr) {
-		// A loopback gateway with identity off asks a write for its write token; with
-		// identity on it is ignored and never forwarded.
-		if t, _ := resolveWriteToken(cfg, false); t != "" {
-			ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
+	if signIn {
+		if protocol.LoopbackAddr(addr) {
+			// A loopback gateway with identity off asks a write for its write token; with
+			// identity on it is ignored and never forwarded.
+			if t, _ := resolveWriteToken(cfg, false); t != "" {
+				ctx = metadata.AppendToOutgoingContext(ctx, protocol.WriteHeader, t)
+			}
+		}
+		if ctx, err = signInLocal(ctx, cfg, conn, addr); err != nil {
+			return err
 		}
 	}
-	ctx, err = signInLocal(ctx, cfg, conn, addr)
-	if err == nil {
-		err = fn(ctx, newClient(conn))
-	}
-	if status.Code(err) == codes.Unavailable {
-		return fmt.Errorf("the gateway at %s did not answer; start it with `ahto serve`: %w", addr, plain(err))
-	}
-	return plain(err)
+	return fn(ctx, newClient(conn))
 }
 
 // signInLocal signs in at the gateway behind cc with this node's key when addr is on

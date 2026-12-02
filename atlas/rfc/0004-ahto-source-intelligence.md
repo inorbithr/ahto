@@ -4316,6 +4316,14 @@ the gateway, in CSV and JSON.
 
 ### Not built
 
-Running `query explain`, `schema`, `export` and `tables` on a gateway. Folding `viaGateway`
-(`cli/task.go`) and `postProto` (`cli/ui.go`) into `withGateway`: the first is task
-specific with no sign-in, the second is plain REST with a different sign-in.
+Running `query explain`, `schema`, `export` and `tables` on a gateway: `--gateway` does not
+cover them today.
+
+### Gateway client fold (2026-12-02)
+
+`callGateway` in `cli/agent.go` is the one gRPC gateway client (dial, then optional write
+token and sign-in). `withGateway` and the task fallback `viaGateway` (`cli/task.go`) both call
+it; the task commands keep their no-sign-in behaviour and their own error wording. `postProto`
+and `callProto` (`cli/ui.go`) stay: they are REST with `http.DefaultClient`, a session cookie
+and the `gatewayError` status type, and their error text ("ui: is `ahto serve` running?")
+is user visible.
