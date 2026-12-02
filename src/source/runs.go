@@ -107,25 +107,35 @@ func (s *Server) runBuiltin(b function.Builtin, q runQuery) function.Builtin {
 		if err != nil {
 			return nil, err
 		}
-		ctx, done, err := s.admitQuery(ctx, 0)
-		if err != nil {
-			return nil, err
-		}
-		engine, release, err := s.queryEngine(ctx)
-		if err != nil {
-			done()
-			return nil, err
-		}
 		ctx = query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return src, nil })
-		rr, err := engine.QueryArrow(ctx, sql, args...)
-		if err != nil {
-			release()
-			done()
-			return nil, s.queryError(ctx, err)
-		}
-		return &heldReader{RecordReader: rr, done: func() { release(); done() }}, nil
+		return s.heldQuery(ctx, func(ctx context.Context) (*query.Engine, func(), string, []any, error) {
+			engine, release, err := s.queryEngine(ctx)
+			return engine, release, sql, args, err
+		})
 	}
 	return b
+}
+
+// heldQuery runs the SQL that open gives on the engine it gives, bounded like a workbench
+// query (admitQuery), and answers the rows as Arrow. Releasing the reader frees the query
+// and what open holds.
+func (s *Server) heldQuery(ctx context.Context, open func(context.Context) (*query.Engine, func(), string, []any, error)) (array.RecordReader, error) {
+	ctx, done, err := s.admitQuery(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	engine, release, sql, args, err := open(ctx)
+	if err != nil {
+		done()
+		return nil, err
+	}
+	rr, err := engine.QueryArrow(ctx, sql, args...)
+	if err != nil {
+		release()
+		done()
+		return nil, s.queryError(ctx, err)
+	}
+	return &heldReader{RecordReader: rr, done: func() { release(); done() }}, nil
 }
 
 // runStates are the states a run_summary call may ask for (src/runs/state.go).

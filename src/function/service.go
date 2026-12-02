@@ -33,6 +33,7 @@ import (
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -41,6 +42,10 @@ const Name = "function"
 
 // MaxRuns is how many runs the server keeps per function, newest first.
 const MaxRuns = 50
+
+// builtinCacheEntries is how many answers the built-in cache keeps; its byte bound
+// (ServerOptions.BuiltinCacheBytes) is what usually decides.
+const builtinCacheEntries = 4096
 
 // MaxModuleBytes is the largest module Add takes.
 const MaxModuleBytes = 64 << 20
@@ -68,6 +73,10 @@ type ServerOptions struct {
 	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
 	// a two-minute timeout.
 	HTTPClient *http.Client
+	// BuiltinCacheBytes and WasmCacheBytes bound the memory of the built-in answer cache and
+	// the wasm result cache. 0 takes that cache's share of lake's default answer_memory;
+	// the entry bound of the built-in cache applies too. A negative number is no byte bound.
+	BuiltinCacheBytes, WasmCacheBytes int64
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
@@ -129,12 +138,19 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if opts.Dir == "" {
 		return nil, errors.New("function: the server needs a folder")
 	}
-	cache := NewMemoryCache()
+	def := lake.Limits{AnswerMemory: lake.DefaultAnswerMemory}.Answers()
+	if opts.BuiltinCacheBytes <= 0 {
+		opts.BuiltinCacheBytes = def.Builtin
+	}
+	if opts.WasmCacheBytes <= 0 {
+		opts.WasmCacheBytes = def.Wasm
+	}
+	cache := NewMemoryCacheBytes(opts.WasmCacheBytes)
 	rt, err := New(Options{Blobs: opts.Blobs, SQL: opts.SQL, Cache: cache, CompileDir: opts.CompileDir})
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}}
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(builtinCacheEntries, opts.BuiltinCacheBytes), fns: map[string]*entry{}}
 	for i := range opts.Builtins {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {

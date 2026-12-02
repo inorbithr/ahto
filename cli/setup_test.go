@@ -58,8 +58,8 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 
 	want := []string{
 		"claude mcp get ahto",
-		"claude mcp add --scope user --transport http --header Ahto-Write: " + setupToken + " ahto http://127.0.0.1:8080/mcp",
-		"gemini mcp add --scope user --transport http --header Ahto-Write: " + setupToken + " ahto http://127.0.0.1:8080/mcp",
+		"claude mcp add --scope user --transport http ahto http://127.0.0.1:8080/mcp --header Ahto-Write: " + setupToken,
+		"gemini mcp add --scope user --transport http ahto http://127.0.0.1:8080/mcp --header Ahto-Write: " + setupToken,
 		`code --add-mcp {"headers":{"Ahto-Write":"` + setupToken + `"},"name":"ahto","type":"http","url":"http://127.0.0.1:8080/mcp"}`,
 	}
 	if strings.Join(*calls, "\n") != strings.Join(want, "\n") {

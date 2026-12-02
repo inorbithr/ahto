@@ -50,11 +50,18 @@ func fieldErr(path string, err error) error {
 	return fmt.Errorf("transcode: field %q: %w", path, err)
 }
 
+// MarshalOptions are the one set of JSON options of every answer: the field names of
+// the .proto file, and with sparse false, fields at their zero value written too, so the
+// shape of an answer does not depend on its values. An MCP answer is ToJSON, then pruned.
+func MarshalOptions(sparse bool) protojson.MarshalOptions {
+	return protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: !sparse}
+}
+
 // ToJSON writes a message as JSON with the field names of the .proto file. Fields at
 // their zero value are written too, so the shape of an answer does not depend on its
 // values.
 func ToJSON(m proto.Message) ([]byte, error) {
-	raw, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(m)
+	raw, err := MarshalOptions(false).Marshal(m)
 	if err != nil {
 		return nil, err
 	}

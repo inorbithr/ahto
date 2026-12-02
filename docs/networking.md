@@ -154,7 +154,8 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
 from a file takes in a change on `SIGHUP`. A revoked peer's connections close as the entry
-arrives; the log keeps the revoke, since it is never trimmed.
+arrives, and a connection that was still being set up when the revoke landed closes the
+moment it registers; the log keeps the revoke, since it is never trimmed.
 
 ### A list network, with no CA
 

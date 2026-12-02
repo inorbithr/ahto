@@ -151,7 +151,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries),
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept),
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}, nil
 }
 
@@ -275,7 +275,8 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		closeLakes()
 		return nil, nil
 	}
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(ms...)}
+	ans := s.settings.Limits.Answers()
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

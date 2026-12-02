@@ -8001,7 +8001,11 @@ type RunQueryResponse struct {
 	// bytes are base64, an integer beyond 2^53 is a decimal string.
 	Rows []*structpb.ListValue `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
 	// Whether the query has more rows than the limit.
-	Truncated     bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// The DuckDB type name of each column, in column order, as GetSchema names types (BIGINT,
+	// DOUBLE, VARCHAR). A client needs it to tell a whole DOUBLE from an integer, since both
+	// are JSON numbers.
+	Types         []string `protobuf:"bytes,4,rep,name=types,proto3" json:"types,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8055,6 +8059,13 @@ func (x *RunQueryResponse) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *RunQueryResponse) GetTypes() []string {
+	if x != nil {
+		return x.Types
+	}
+	return nil
 }
 
 // GetSchemaRequest is the input of GetSchema.
@@ -8353,7 +8364,9 @@ type StreamQueryResponse struct {
 	// On the last message: whether the query has more rows than the limit.
 	Truncated bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// Set on the last message.
-	Done          bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	Done bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	// The DuckDB type name of each column, on the first message only, as RunQuery sends it.
+	Types         []string `protobuf:"bytes,6,rep,name=types,proto3" json:"types,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8421,6 +8434,13 @@ func (x *StreamQueryResponse) GetDone() bool {
 		return x.Done
 	}
 	return false
+}
+
+func (x *StreamQueryResponse) GetTypes() []string {
+	if x != nil {
+		return x.Types
+	}
+	return nil
 }
 
 // QueryError is the error detail of a RunQuery or Arrow query that DuckDB refused, sent
@@ -9581,11 +9601,12 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x0fRunQueryRequest\x12\x15\n" +
 	"\x03sql\x18\x01 \x01(\tB\x03\xe0A\x02R\x03sql\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"z\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x90\x01\n" +
 	"\x10RunQueryResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12.\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1a.google.protobuf.ListValueR\x04rows\x12\x1c\n" +
-	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"(\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x14\n" +
+	"\x05types\x18\x04 \x03(\tR\x05types\"(\n" +
 	"\x10GetSchemaRequest\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\tR\x05table\"H\n" +
 	"\x11GetSchemaResponse\x123\n" +
@@ -9601,13 +9622,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x03sql\x18\x01 \x01(\tB\x03\xe0A\x02R\x03sql\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x123\n" +
 	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x14\n" +
-	"\x05chunk\x18\x04 \x01(\x05R\x05chunk\"\xa5\x01\n" +
+	"\x05chunk\x18\x04 \x01(\x05R\x05chunk\"\xbb\x01\n" +
 	"\x13StreamQueryResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12.\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1a.google.protobuf.ListValueR\x04rows\x12\x12\n" +
 	"\x04sent\x18\x03 \x01(\x03R\x04sent\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x12\n" +
-	"\x04done\x18\x05 \x01(\bR\x04done\"\x80\x01\n" +
+	"\x04done\x18\x05 \x01(\bR\x04done\x12\x14\n" +
+	"\x05types\x18\x06 \x03(\tR\x05types\"\x80\x01\n" +
 	"\n" +
 	"QueryError\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +

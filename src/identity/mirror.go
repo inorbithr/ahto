@@ -10,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/encoding/protojson"
-
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 const (
@@ -132,7 +131,7 @@ func (s *Service) copyEvents(m *mirror, cut int64) error {
 		buf = buf[:0]
 		return nil
 	}
-	opts := protojson.MarshalOptions{UseProtoNames: true}
+	opts := transcode.MarshalOptions(true)
 	for r := range walk(net, node, false) {
 		ev, err := rd.event(r)
 		if err != nil {
