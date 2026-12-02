@@ -24,6 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"
 )
@@ -38,7 +39,7 @@ func TaskCommand() *ucli.Command {
 		Description: "The store is opened here, or, while `ahto serve` holds it, reached through the gateway at protocol.listen.",
 		Category:    "Query",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of a running gateway to call instead of opening the store"},
+			gatewayFlag("host:port of a running gateway to call instead of opening the store"),
 		},
 		Commands: []*ucli.Command{
 			taskList(), taskTree(), taskGet(), taskAdd(), taskUpdate(), taskMove(), taskState(),
@@ -492,7 +493,7 @@ func taskPlan() *ucli.Command {
 					if e := m.GetEndsOn(); e != "" {
 						note += ", ends " + e
 					}
-					t.Add("-", hours(k.GetHours()), k.GetTitle(), records.Dash(k.GetDueOn()), note, k.GetId())
+					t.Add("-", "-", k.GetTitle(), records.Dash(m.GetDueOn()), note, k.GetId())
 				}
 				if textOutput(cmd) {
 					_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%d tasks planned (%d without an estimate), the last ends on %s; %d miss\n",
@@ -567,7 +568,7 @@ func taskLate() *ucli.Command {
 				t := newTable(len(all.GetTasks()), "REASON", "ENDS", "DUE", "TITLE", "ID")
 				for _, m := range all.GetTasks() {
 					k := m.GetTask()
-					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(k.GetDueOn()), k.GetTitle(), k.GetId())
+					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(m.GetDueOn()), k.GetTitle(), k.GetId())
 				}
 				return printProto(cmd, all.GetTasks(), all, t)
 			})
@@ -587,7 +588,9 @@ func taskExport() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				raw, err := protojson.MarshalOptions{UseProtoNames: true, Multiline: true}.Marshal(out.GetExport())
+				opts := transcode.MarshalOptions(true)
+				opts.Multiline = true
+				raw, err := opts.Marshal(out.GetExport())
 				if err != nil {
 					return err
 				}
@@ -675,37 +678,32 @@ func pages(page func(token string) (string, error)) error {
 func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServiceClient) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if addr := cmd.String("gateway"); addr != "" {
-		return plain(viaGateway(addr, cfg.Protocol.TLS.CertFile, fn))
+		return plain(viaGateway(ctx, cfg, addr, fn))
 	}
 	st, openErr := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
 	if openErr != nil {
 		addr := gatewayAddr(cfg.Protocol.Listen)
-		err := viaGateway(addr, cfg.Protocol.TLS.CertFile, fn)
+		err := viaGateway(ctx, cfg, addr, fn)
 		if status.Code(err) == codes.Unavailable {
 			return fmt.Errorf("%w; and the gateway at %s did not answer: %w", openErr, addr, plain(err))
 		}
 		return plain(err)
 	}
 	defer func() { _ = st.Close() }()
-	p, err := inproc.New(grpc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
+	p, err := inproc.New(inproc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	taskv1.RegisterTaskServiceServer(p.Server, task.NewServer(st, nil))
+	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil))
 	p.Serve()
-	return plain(fn(taskv1.NewTaskServiceClient(p.Conn)))
+	return plain(fn(taskv1.NewTaskServiceClient(p.Direct)))
 }
 
-// viaGateway calls fn with the task service of the gateway at addr: plaintext gRPC
-// (h2c), or TLS trusting certFile when the gateway serves one.
-func viaGateway(addr, certFile string, fn func(taskv1.TaskServiceClient) error) error {
-	conn, err := gatewayConn(addr, certFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	return fn(taskv1.NewTaskServiceClient(conn))
+// viaGateway calls fn with the task service of the gateway at addr through callGateway,
+// without a sign-in: the task commands never sent one.
+func viaGateway(ctx context.Context, cfg Settings, addr string, fn func(taskv1.TaskServiceClient) error) error {
+	return callGateway(ctx, cfg, addr, false, taskv1.NewTaskServiceClient, func(_ context.Context, c taskv1.TaskServiceClient) error { return fn(c) })
 }
 
 // gatewayConn is a client of the gateway at addr: plaintext gRPC (h2c), or TLS trusting
@@ -801,7 +799,7 @@ func printProto[M proto.Message](cmd *ucli.Command, recs []M, doc proto.Message,
 	if textOutput(cmd) {
 		return printRecords(cmd, nil, nil, t)
 	}
-	opts := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}
+	opts := transcode.MarshalOptions(false)
 	rows := make([]json.RawMessage, 0, len(recs))
 	for _, m := range recs {
 		raw, err := opts.Marshal(m)

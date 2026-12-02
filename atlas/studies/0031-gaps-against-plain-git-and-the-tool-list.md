@@ -117,9 +117,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   refused with the list of names, so the next call can be right.
 - G10: `max_bytes` and `skip` are read as a JSON number or as a string that holds a whole number (spaces
   around it allowed). The range checks stay: a string under 1024, a fraction or a word is refused as before.
-- G11: an MCP answer leaves out object fields that hold nothing (null, `[]`, `{}`), at any depth. Lists keep
-  every item, since a place in a list means something (a column's values and its nulls), and zeros, false and
-  empty strings stay, so a count of 0 still reads 0. REST answers keep every field, so their shape stays fixed.
+- G11: an MCP answer leaves out object fields that hold nothing (null, `""`, `[]`, `{}`), at any depth. Lists keep
+  every item, since a place in a list means something (a column's values and its nulls), so empty-string list
+  items stay, and so do zeros and false: a count of 0 still reads 0. Note 2026-12-02: `""` was added to the
+  dropped values (src/protocol/mcpsize.go); `function_*` rows answers lose empty-string fields too, for
+  example an error row reads `{"error":{"message":"boom"}}`. REST answers keep every field, so their shape stays fixed.
   The server instructions say that a built-in that ranks takes `args.limit`, to set to the number asked for.
 - G5: tools come in groups, a tool's group being its name up to the first `_` (`source`, `function`,
   `security`, `task`, `agent` and so on). `/mcp?tools=source,function` lists only those groups; `brief` and
@@ -277,3 +279,113 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   src/source/agenttools.go:308-339, the `impact` co-change SQL at :561, `co_changes` at src/source/builtins.go:170,
   `Snapshot` at src/sandbox/sandbox.go:75, history `since` at proto/ahto/source/v1/source.proto:1005 and :1032.
   Front page numbers read from ahto.dev on 2026-12-02.
+
+## G26: source_get_file took about a second (2026-12-02)
+
+What was asked: `source_get_file` (gRPC `GetFile`) took 760 to 1160 ms for one file on a running gateway, over three
+calls in its log, where `git show` is instant. A `start_line` past the end of the file took 265 to 300 ms only to be
+refused. A read should cost a few milliseconds plus the blob read.
+
+Method: `BenchmarkGetFile`, `BenchmarkGetFilePastEnd` and `TestGetFileBreakdown` in `src/source/getfile_bench_test.go`
+use the generated repository of `agenttools_bench_test.go` (1500 commits, 100 files, parsed lake with the read
+models), the hot file `p0/f0.go` read with content and a line range. Every iteration of the benchmarks asks for a
+different range, as an agent paging through a file does, so no two requests are equal. Run on one Mac (14 cores),
+`-benchtime 200x -count 3`, on main at 82ab8ac and on the change. The test times each part of one cold read.
+
+Where the time went (one cold `GetFile`, 20 runs each):
+
+| Part | Time |
+|---|---|
+| `query.Repo.File`, whole | 15.2 ms |
+| of it: `Lookup` of the directory | 1.7 ms |
+| of it: `entries` (tree entry, `stats` over `path_changes`) | 6.5 ms |
+| of it: `owners` | 1.7 ms |
+| of it: co-changes SQL | 4.5 ms |
+| `Repo.Logins` (read once per `Repo`) | under 0.1 us |
+| blob read through the held cat-file stream | 0.06 ms |
+| `fileText` | 0.001 ms |
+| `manifestCounts` for a non-manifest file | 0.0002 ms |
+| `manifestCounts` for a `go.mod` | 0.002 ms |
+
+So the cost is `query.Repo.File`, four SQL reads over the history. The blob, `fileText`, `Logins` and
+`manifestCounts` are not the cause; the first guess (Logins on every call) was wrong, it is cached.
+
+Cause: `Server.file` (src/source/service.go) cached the answer under the whole request, including `content`,
+`start_line` and `end_line`. Those only choose the text `GetFile` cuts from the blob after `file` returns, yet each
+new range of the same file missed the cache and ran the four SQL reads again. A refusal for a `start_line` past the
+end comes after `file` returns, so each retry with a new `start_line` paid the whole cost again.
+
+Decision: key `file` by repository, commit and path only. The answer carries the same fields and the same meaning;
+nothing in the response changes. Not done, and why: a cheaper owners and co-changes computation or a lazy one would
+change the first read of a file and needs the SQL rewritten; it is a larger change with its own risk, left open
+below. Validating `start_line` before the costly work is not possible without the blob's line count, and with the
+shared key the refusal now costs a blob read.
+
+What changed, measured on the same repository (mean of three runs of 200 calls):
+
+| Call | Before | After |
+|---|---|---|
+| `GetFile` with content and a new range each call | 15.2 ms | 0.069 ms |
+| `GetFile` with `start_line` past the end (refused) | 15.1 ms | 0.065 ms |
+
+The first read of a file is unchanged by this change (15 ms on the bench repository, `query.Repo.File`). The first
+read was then measured on real repositories, cold (a file never read since the gateway started), through the REST
+and MCP surfaces of a gateway built from this branch, on one Mac with no other load:
+
+| Repository (commits) | Cold `GetFile`, read models current | Cold, base tables (read models forced off) | Eight cold reads at once |
+|---|---|---|---|
+| bench (1500) | 15 ms | not measured | not measured |
+| a Go tools clone (11053) | 19 to 28 ms | not measured | not measured |
+| the Go compiler and library (69309 commits, 379272 trees, 253019 blobs) | 28 to 60 ms (12 files over REST, hot ones included) | 54 to 86 ms | 32 to 82 ms each |
+
+Second read of the same file: 3 ms over REST. A `start_line` past the end of a file never read before: 34 ms over MCP
+(the gateway log `duration` of that call is 32.8 ms), the same cost as a cold read, since the refusal comes after
+`File`. The cold cost grows slowly with history (15 to 60 ms from 1500 to 69309 commits) and does not reach 760 ms
+on any repository tried, with read models on or off, with eight reads at once, or through MCP.
+
+Finding: the 760 to 1160 ms and 265 to 300 ms of the gateway log are not reproduced. What differs on that gateway is
+not known: its lake size, disk, other work running at the same time (a sync, a derive, other tool calls) and whether
+the call came right after a snapshot change are all candidates. The cache-key fix removes the repeated cost for sure;
+the cold cost on that gateway needs its own timing (issue linked from the PR). Not changed: `File` stays four SQL
+reads, because no repository tried shows it to be the bottleneck, and a rewrite without a measured target would add
+risk to every answer field.
+
+Built: the key in `Server.file`; `TestGetFileRangesShareOneAnswer` (fails before with five cached answers for one file,
+passes with one); the benchmarks above. No duplicate implementation of this cache or of the owners and
+co-changes computation was found.
+
+## G26 follow-up: a log line for slow source calls (#348, 2026-12-02)
+
+What was asked: three first `source_get_file` reads on a live gateway took 760 to 1160 ms while the same read alone
+takes 15 to 86 ms (issue #348). The gateway's `call` line (src/protocol/invoke.go) has the tool, the code and the
+duration but not the repository or the phase, so the cause cannot be read from the log. The cause is not known;
+this change does not fix the slowness, it makes the next occurrence explain itself.
+
+What was found (main at 5592832): no slow-call log, timing helper or threshold for source calls existed. The nearest
+are the `took` on the warm-up lines (src/source/posture.go:179, src/source/repositories.go:231) and the `duration` on
+the call line and on the binary route (src/protocol/binary.go:136); each logs one duration only, so none was reused
+as is. `lake.limits` is the settings pattern for bounds (`query_time`, `query_wait`), so the threshold lives there.
+
+What was decided and built:
+
+- `lake.limits.slow_call`, default 250 ms (src/lake/settings.go, docs/configuration.md). Negative turns the line off,
+  0 logs every call (used by the test).
+- `cached()` (src/source/service.go) now records the acquire time, the repository id, the snapshot's manifest seq and
+  whether the cache answered. Every call that goes through it can log; `GetFile` adds the phases.
+- `query.Repo.FileTimed` takes an optional `*query.FileTimings` (lookup, entries/stats, owners, co-changes; the
+  history chain is counted with the owners). `File` calls it with nil and reads no clock, so no call that does not
+  ask pays for it. No global.
+- One Info line, `slow source call`, when the call took `slow_call` or longer. Fields: `method`, `repo` (the
+  RepoID, never a URL), `manifest_seq`, `cache_hit`, `total_ms`, `acquire_ms`, and for `GetFile` `lookup_ms`,
+  `entries_ms`, `owners_ms`, `cochanges_ms` (a cache miss only) and `blob_ms`.
+- The line never holds the path, the query text, a search pattern, a header, a token or file contents: a path or a
+  query can be a customer's data (the same rule as the call line, which logs "never the arguments or the
+  answers"). The repository id says which lake size to compare against, which is what #348 needs. The test checks
+  that the path is absent.
+
+Tests: `TestSlowSourceCallLog` (threshold 0: fields, miss then hit, no path) and `TestSlowSourceCallLogQuiet` (a
+fast call and a negative threshold log nothing), in src/source/slowcall_test.go; the default is checked in
+src/lake/lake_test.go.
+
+Not done: a live gateway has not yet produced a line; the hypotheses in #348 (cold page cache, a larger repository,
+the development build) stay open until one does. Methods other than `GetFile` log the shared fields only.

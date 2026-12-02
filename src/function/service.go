@@ -33,6 +33,7 @@ import (
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -41,6 +42,10 @@ const Name = "function"
 
 // MaxRuns is how many runs the server keeps per function, newest first.
 const MaxRuns = 50
+
+// builtinCacheEntries is how many answers the built-in cache keeps; its byte bound
+// (ServerOptions.BuiltinCacheBytes) is what usually decides.
+const builtinCacheEntries = 4096
 
 // MaxModuleBytes is the largest module Add takes.
 const MaxModuleBytes = 64 << 20
@@ -68,6 +73,10 @@ type ServerOptions struct {
 	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
 	// a two-minute timeout.
 	HTTPClient *http.Client
+	// BuiltinCacheBytes and WasmCacheBytes bound the memory of the built-in answer cache and
+	// the wasm result cache. 0 takes that cache's share of lake's default answer_memory;
+	// the entry bound of the built-in cache applies too. A negative number is no byte bound.
+	BuiltinCacheBytes, WasmCacheBytes int64
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
@@ -129,12 +138,19 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if opts.Dir == "" {
 		return nil, errors.New("function: the server needs a folder")
 	}
-	cache := NewMemoryCache()
+	def := lake.Limits{AnswerMemory: lake.DefaultAnswerMemory}.Answers()
+	if opts.BuiltinCacheBytes <= 0 {
+		opts.BuiltinCacheBytes = def.Builtin
+	}
+	if opts.WasmCacheBytes <= 0 {
+		opts.WasmCacheBytes = def.Wasm
+	}
+	cache := NewMemoryCacheBytes(opts.WasmCacheBytes)
 	rt, err := New(Options{Blobs: opts.Blobs, SQL: opts.SQL, Cache: cache, CompileDir: opts.CompileDir})
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}}
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(builtinCacheEntries, opts.BuiltinCacheBytes), fns: map[string]*entry{}}
 	for i := range opts.Builtins {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
@@ -218,6 +234,7 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	var errs []error
 	for _, e := range fns {
+		errs = append(errs, e.runs.close())
 		if e.fn == nil {
 			continue
 		}
@@ -236,6 +253,9 @@ func (s *Server) runLog(name string) *runLog {
 	l, err := openRunLog(s.opts.Dir, name)
 	if err != nil {
 		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the kept runs do not read")
+	}
+	l.report = func(err error) {
+		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the runs are not written")
 	}
 	return l
 }
@@ -551,6 +571,11 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	// A built-in reads no commit as HEAD, so it resolves HEAD here: the answer then has a
 	// full commit id and is cached like any other. Without it a call at HEAD ran every time,
 	// 0.7 to 1.5 s for explain_symbol against about 70 ms at an id (study 0031, G7).
+	if e.builtin != nil {
+		if err := e.builtin.refuseCommit(req.GetCommitOid()); err != nil {
+			return nil, err
+		}
+	}
 	rev := req.GetCommitOid()
 	if e.builtin != nil && rev == "" && req.GetRepository() != "" {
 		rev = "HEAD"
@@ -680,9 +705,7 @@ func (s *Server) exec(ctx context.Context, fn *Function, req *functionv1.CallReq
 // record gives a run of e its id, keeps it and wakes every WatchRuns. A run that cannot be
 // written is still kept in memory, and the next one writes the file again.
 func (s *Server) record(e *entry, run *functionv1.FunctionRun) {
-	if err := e.runs.add(run); err != nil {
-		s.opts.Logger.Warn().Err(err).Str("function", run.GetFunction()).Msg("function: the run is not written")
-	}
+	e.runs.add(run)
 	s.mu.Lock()
 	if !s.closed {
 		s.notify()

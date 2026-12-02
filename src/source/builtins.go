@@ -363,6 +363,7 @@ FROM f LEFT JOIN submodules m ON m.path = f.path
 WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
 		s.repoSummary(),
+		s.sharedAuthors(),
 	}, s.agentTools()...)
 }
 
@@ -504,34 +505,43 @@ func fixCommits(kevOnly bool) lakeQuery {
 		if kevOnly {
 			kev = "only"
 		}
-		return query.Named{SQL: `WITH x AS (
-  SELECT DISTINCT advisory_id, lower(commit) AS commit FROM advisory_refs WHERE commit IS NOT NULL AND length(commit) >= 7),
-rc AS (SELECT commit_oid FROM repo_commits WHERE repo_id = ?),
-a AS (` + advisoryRanked + `),
-m AS (
-  SELECT DISTINCT rc.commit_oid,
-    CASE WHEN upper(t.id) LIKE 'CVE-%' THEN upper(t.id) ELSE 'GHSA' || lower(substr(t.id, 5)) END AS id
-  FROM rc JOIN commits c ON c.commit_oid = rc.commit_oid,
-    unnest(regexp_extract_all(c.message, '` + fixIDs + `')) AS t(id)
-  WHERE regexp_matches(c.message, '(?i)CVE-|GHSA-')),
-f AS (
-  SELECT rc.commit_oid, x.advisory_id, NULL::VARCHAR AS id, 'advisory' AS found_by
-  FROM x JOIN rc ON left(rc.commit_oid, 7) = left(x.commit, 7) AND starts_with(rc.commit_oid, x.commit)
-  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM m JOIN a ON a.cve = m.id
-  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM m JOIN a ON a.advisory_id = m.id
-  UNION ALL SELECT m.commit_oid, m.id, m.id, 'message' FROM m
-  WHERE NOT EXISTS (SELECT 1 FROM a WHERE a.cve = m.id) AND NOT EXISTS (SELECT 1 FROM a WHERE a.advisory_id = m.id))
-SELECT f.commit_oid, f.advisory_id, coalesce(a.cve, CASE WHEN f.id LIKE 'CVE-%' THEN f.id END) AS cve,
-  a.severity, a.score, coalesce(a.kev, false) AS kev, a.epss, a.summary, c.author_ts AS author_time,
-  split_part(coalesce(c.message, ''), chr(10), 1) AS subject, f.found_by
-FROM f LEFT JOIN a ON a.advisory_id = f.advisory_id
-LEFT JOIN commits c ON c.commit_oid = f.commit_oid
-WHERE (a.advisory_id IS NOT NULL OR f.found_by = 'message') AND a.withdrawn_ts IS NULL
-  AND coalesce(a.rank, 0) >= ? AND (? <> 'only' OR coalesce(a.kev, false))
-QUALIFY row_number() OVER (PARTITION BY f.commit_oid, f.advisory_id ORDER BY f.found_by, c.author_ts) = 1
-ORDER BY coalesce(a.kev, false) DESC, a.score DESC NULLS LAST, a.epss DESC NULLS LAST, f.commit_oid LIMIT ` + limit(c),
+		return query.Named{SQL: `SELECT commit_oid, advisory_id, cve, severity, score, kev, epss, summary, author_time, subject, found_by
+FROM (` + fixesSQL("SELECT commit_oid FROM repo_commits WHERE repo_id = ?") + `)
+WHERE rank >= ? AND (? <> 'only' OR kev)
+ORDER BY kev DESC, score DESC NULLS LAST, epss DESC NULLS LAST, commit_oid LIMIT ` + limit(c),
 			Args: []any{r.Row.RepoID, severityRank(c.Args["severity"]), kev}, Release: func() {}}, nil
 	}
+}
+
+// fixesSQL is the SQL of the fix commits among commits (a query of commit_oid), one
+// row per commit and advisory, with the columns of security_fix_commits and rank (0 for
+// an id no advisory has), in no order. Its own names start with fx_ so it can sit in a
+// query whose names are short.
+func fixesSQL(commits string) string {
+	return `WITH fx_ref AS (
+  SELECT DISTINCT advisory_id, lower(commit) AS commit FROM advisory_refs WHERE commit IS NOT NULL AND length(commit) >= 7),
+fx_rc AS (` + commits + `),
+fx_a AS (` + advisoryRanked + `),
+fx_m AS (
+  SELECT DISTINCT rc.commit_oid,
+    CASE WHEN upper(t.id) LIKE 'CVE-%' THEN upper(t.id) ELSE 'GHSA' || lower(substr(t.id, 5)) END AS id
+  FROM fx_rc rc JOIN commits c ON c.commit_oid = rc.commit_oid,
+    unnest(regexp_extract_all(c.message, '` + fixIDs + `')) AS t(id)
+  WHERE regexp_matches(c.message, '(?i)CVE-|GHSA-')),
+fx_f AS (
+  SELECT rc.commit_oid, x.advisory_id, NULL::VARCHAR AS id, 'advisory' AS found_by
+  FROM fx_ref x JOIN fx_rc rc ON left(rc.commit_oid, 7) = left(x.commit, 7) AND starts_with(rc.commit_oid, x.commit)
+  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM fx_m m JOIN fx_a a ON a.cve = m.id
+  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM fx_m m JOIN fx_a a ON a.advisory_id = m.id
+  UNION ALL SELECT m.commit_oid, m.id, m.id, 'message' FROM fx_m m
+  WHERE NOT EXISTS (SELECT 1 FROM fx_a a WHERE a.cve = m.id) AND NOT EXISTS (SELECT 1 FROM fx_a a WHERE a.advisory_id = m.id))
+SELECT f.commit_oid, f.advisory_id, coalesce(a.cve, CASE WHEN f.id LIKE 'CVE-%' THEN f.id END) AS cve,
+  a.severity, a.score, coalesce(a.kev, false) AS kev, a.epss, a.summary, c.author_ts AS author_time,
+  split_part(coalesce(c.message, ''), chr(10), 1) AS subject, f.found_by, coalesce(a.rank, 0) AS rank
+FROM fx_f f LEFT JOIN fx_a a ON a.advisory_id = f.advisory_id
+LEFT JOIN commits c ON c.commit_oid = f.commit_oid
+WHERE (a.advisory_id IS NOT NULL OR f.found_by = 'message') AND a.withdrawn_ts IS NULL
+QUALIFY row_number() OVER (PARTITION BY f.commit_oid, f.advisory_id ORDER BY f.found_by, c.author_ts) = 1`
 }
 
 // advisoryRanked is the advisories with their KEV flag, EPSS and a rank of the severity.

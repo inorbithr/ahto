@@ -560,7 +560,8 @@ SIGHUP; `TestP2PKeyCommands` covers `init` and `id`; `TestKey` and `TestSettings
 and every validation error. The binary from `scripts/build.sh` ran `ahto p2p init` and `id`.
 
 Not built yet: the membership log and CA commands (chunk 2), the DHT, AutoNAT reporting,
-relay use, `ahto p2p status` and the gateway service (chunk 3), the user docs (chunk 4).
+relay use and the gateway service (chunk 3), the user docs (chunk 4). `ahto p2p status`
+was built on 2026-12-02, see "Built: `ahto p2p status`" below.
 
 Superseded for the DHT (2026-11-30): the private DHT is built, see
 "Built: chunk 3, the private DHT" below.
@@ -656,8 +657,8 @@ Proof: `go test -race ./src/p2p/ ./cli/` on 2026-11-24, and `go test -race -coun
   from a copy of the log, `psk` once and refused the second time.
 - `TestParseExpires` and `TestSettings` for the psk and CA validation.
 
-Not built yet: the DHT, AutoNAT reporting, relay use, `ahto p2p status` and the gateway
-service (chunk 3), the user docs (chunk 4).
+Not built yet: the DHT, AutoNAT reporting, relay use and the gateway
+service (chunk 3), the user docs (chunk 4). `ahto p2p status` was built on 2026-12-02, see below.
 
 Superseded for the DHT (2026-11-30): see "Built: chunk 3, the private DHT" below.
 
@@ -670,8 +671,7 @@ What was built, in `src/p2p/dht.go` and `node.go`:
 
 - `Settings.DHT` (`dht:`, default on, `*bool` like the NAT keys). Off starts no DHT: no
   DHT protocol is served and `FindPeer` returns an error. `Status.Routing` is the routing
-  table size; there is no `ahto p2p status` command yet, so the node-up log line carries
-  `dht` and nothing shows the table size on the CLI.
+  table size; `ahto p2p status` (2026-12-02) does not print it yet.
 - The DHT is private by construction: protocol prefix `/ahto/<network id>` (never `/ipfs`,
   so Amino is never contacted and its validators are never installed), no default
   bootstrap peers, and `BootstrapPeersFunc` reads the network's own Bootstrap list. Mode
@@ -1067,6 +1067,21 @@ Proof (darwin/arm64, `-race -run 'TestMembers$' -count=200 -cpu 1,4`, 400 runs e
 
 The flake is rare on a laptop (CI saw it once); the deterministic test is the proof that
 the misreport is gone.
+
+## Built: `ahto p2p status` (2026-12-02)
+
+Asked in issue 283: the command that chunk 3 listed and docs/p2p.md still named as not
+built. It is a client of the running gateway, with no new RPC: `ListNetworks` for the
+networks, their peer IDs, shares and counts, then `GetSelf` and `ListPeers` for each. It
+reuses `withGateway` (the same dial and local sign-in as `ahto agent` and `ahto decide`),
+`newTable` and `printRecords`. Text prints the networks table and the peers table; csv the
+networks table; json and jsonl each network with its `self` and `peers`. `--network` picks one
+network. `GetSelf` is read only for json and jsonl. A network whose calls fail is shown with
+its error (an ERROR column, or an `error` field), the others still print, and the command
+exits non-zero. With p2p off the list is empty and the command prints that p2p is off and exits 0.
+Nothing secret is in the three replies, so none prints. Test: `TestP2PStatus` in
+cli/p2p_test.go over two networks. Live check on 2026-12-02: two networks on one gateway and
+a second node dialing into acme, shown in the PR.
 
 ## Risks
 

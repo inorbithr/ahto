@@ -31,14 +31,21 @@ func (s *Server) agentTools() []function.Builtin {
 		{Name: "container", Type: function.ParamString, Description: "the receiver type or class of a method, or the type of a field; empty matches any"},
 		{Name: "path", Type: function.ParamPath, Description: "a directory or file the definition is at or under; empty is the whole tree"},
 	}
+	// changeParams are the params of a change (addChange): a diff or paths, else a name, else a path.
+	changeParams := append([]function.Param{
+		{Name: "diff", Type: function.ParamString, Description: "a unified diff, as git diff prints it"},
+		{Name: "paths", Type: function.ParamString, Description: "changed paths, separated by commas or spaces"},
+		{Name: "name", Type: function.ParamString, Description: "with no diff and no paths: the symbol to change, as explain_symbol takes it"},
+	}, nameParams[1], function.Param{Name: "path", Type: function.ParamPath,
+		Description: "with a name, the directory or file its definition is under; alone, the directory or file to change"})
 	return append([]function.Builtin{
 		s.lake(function.Builtin{
-			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true,
+			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
 			Description: "Everything about one symbol in one answer: its definitions (kind, container, signature), doc, callers, callees, references, the tests that reach it, " +
-				"the commits that changed it and its owners. The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
+				"the commits that changed it, its owners, the files most often changed in those same commits (co_change) and the CVE or GHSA fixes among them (security). The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
 				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
 				"A name the tree does not define answers one not_found row.",
-			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests"},
+			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
 		}, agentQuery(explainSymbol)),
@@ -72,16 +79,33 @@ func (s *Server) agentTools() []function.Builtin {
 		}, agentQuery(similarCode)),
 		s.lake(function.Builtin{
 			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
-			Description: "What a change reaches, from a unified diff (git diff) or a list of paths: the symbols it changes, their callers, the tests that reach them, " +
-				"and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
+			Description: "The blast radius of a change, from a unified diff (git diff), a list of paths, a symbol name or a directory: the symbols it changes, their callers, " +
+				"the tests that reach them (the ones that call or use a changed symbol first, then the other tests in a changed directory), and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
+				"name and path are read only when there is no diff and no paths: a name is the change of its definitions, a path alone every file at or under it. " +
 				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
-			Params: []function.Param{
-				{Name: "diff", Type: function.ParamString, Description: "a unified diff, as git diff prints it"},
-				{Name: "paths", Type: function.ParamString, Description: "changed paths, separated by commas or spaces"},
-				sectionLimit(50)},
+			Params: append(append(append([]function.Param{}, changeParams...), function.Param{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
+				Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"}), sectionLimit(50)),
 			Columns: sectionCols,
 		}, agentQuery(impact)),
+		s.lake(function.Builtin{
+			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
+			Description: "Call it before changing code. For a symbol name alone it is explain_symbol: the definition, callers, callees, tests, history, owners, co-changes and security fixes. " +
+				"For a diff, paths or a directory it is impact (changed symbols, callers, tests, co-changes) plus the commits that changed these files (history) and their authors (owner; " +
+				"detail says the only author when there is one). Each section has at most limit rows; a section cut short ends with a more row.",
+			Tags:    []string{"agent", "change", "symbol", "callers", "tests", "history", "owners", "co-change", "blast-radius"},
+			Params:  append(append([]function.Param{}, changeParams...), sectionLimit(20)),
+			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
+		}, agentQuery(explainChange)),
+		s.lake(function.Builtin{
+			Name: "relevant_tests", Title: "Relevant tests", Category: function.CategoryQuality, Pure: true,
+			Description: "The tests to run for a change (a diff, paths, a symbol name or a directory, read as impact reads them): the tests that call or use a changed symbol, nearest first, " +
+				"then the other test files in the changed directories. command is the go test or pytest line that runs it, empty for other languages.",
+			Tags:   []string{"agent", "tests", "change", "diff", "blast-radius", "review"},
+			Params: append(append([]function.Param{}, changeParams...), limitParam(200)),
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int}, {Name: "test", Type: function.Text},
+				{Name: "why", Type: function.Text}, {Name: "command", Type: function.Text}},
+		}, agentQuery(relevantTests)),
 	}, s.runTools()...)
 }
 
@@ -180,10 +204,21 @@ func isTest(col string) string {
 	return `regexp_matches(` + col + `, '(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[cm]?[jt]sx?|Tests?\.(java|kt|cs)|_test\.(rs|c|cc|cpp))$')`
 }
 
-// symbolCols are the columns of a definition table d: start_line counts from the doc
-// comment, line is the line of the declaration itself (a function's func line).
+// symbolCols are the columns of a definition table, read from symbols s in the tree f;
+// addSymbols adds line, the line of the declaration itself (a function's func line),
+// since start_line counts from the doc comment.
 var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
-  s.start_line::BIGINT AS start_line, ` + query.DeclLineSQL("s") + ` AS line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+  s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
+
+// addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
+// clause over f and symbols s) with line: the line after the last line of the
+// definition's doc comment, else start_line. The line comes from query.DeclLineSQL, the
+// same expression every other declaration view uses.
+func addSymbols(p *parts, name, from string, args ...any) {
+	p.sql(name+"_s", `SELECT `+symbolCols+` `+from, args...)
+	p.sql(name, `SELECT ds.path, ds.dir, ds.blob_oid, ds.idx, ds.kind, ds.name, ds.container, ds.start_line,
+  `+query.DeclLineSQL("ds")+` AS line, ds.end_line, ds.signature, ds.body_hash, ds.doc FROM `+name+`_s ds`)
+}
 
 // symbolName is the name and container params as the symbols table has them: a leading
 // star of the container is ignored, and a name written Type.Method (or Type::Method), as
@@ -246,6 +281,16 @@ func noMatchHint(call function.BuiltinCall) string {
 	return fmt.Sprintf("no type or directory %q holds %q; call again with name %q to search everywhere", container, name, name)
 }
 
+// noSymbolHint is the detail of the not_found row of explain_symbol: the commit it read,
+// that a branch other than the one that commit is on was not read, and how to ask for
+// one. The lake crawls only the branches it was told to (the default branch, unless the
+// repository was added with branches or all_branches), and a call reads one commit.
+func noSymbolHint(c git.OID) string {
+	return fmt.Sprintf("no symbol of this name at commit %s; only that commit was read, not other branches, so code only on an unmerged branch or in a worktree is not found. "+
+		"To read a branch: crawl it (source_add_repository with branches or all_branches), then call again with commit_oid set to its name or commit id. source_search finds the name as text",
+		c.String()[:min(12, len(c))])
+}
+
 // matchedCol is the column that says which rule matched the name, in the three tools that take one.
 var matchedCol = function.Col{Name: "matched", Type: function.Text, Description: "how the name matched: name, container, or directory (pkg.Func, the function in a directory named pkg); none when pkg is neither"}
 
@@ -272,7 +317,7 @@ func nameMatch(call function.BuiltinCall) (string, []any) {
 // tree f: at most max, code before tests and declarations before fields.
 func addDefinitions(p *parts, call function.BuiltinCall, max int) {
 	cond, args := nameMatch(call)
-	p.sql("d", `SELECT `+symbolCols+` FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
+	addSymbols(p, "d", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE `+cond+`
 QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.path, s.start_line) <= `+strconv.Itoa(max), args...)
 }
 
@@ -298,7 +343,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
-    WHEN d.dir <> '' AND EXISTS (SELECT 1 FROM imports i WHERE i.blob_oid = c.blob_oid AND ` + underDir("i.path", "d.dir") + `) THEN 2
+    WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0,
   CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
     ltrim(regexp_extract_all(cs.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(cs.signature, '` + goParam + `', 1), c.qualifier)], '*')
@@ -306,6 +351,8 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
   ptype = ltrim(d.container, '*') OR ends_with(ptype, '.' || ltrim(d.container, '*')) AS fit
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
+LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
+  JOIN imports i ON ` + underDir("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + underDir("c.import_path", "d.dir") + `)
@@ -394,10 +441,22 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	addHistory(p, call, true)
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
+	// sc is the commits that changed the symbol; its co-changes are counted over the
+	// whole history, not only the path the definition was looked for under.
+	p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+	all := "h"
+	if call.Args["path"] != "" {
+		ha, err := r.ChangesQuery(ctx, c, "")
+		if err != nil {
+			return "", nil, err
+		}
+		p.add("ha", ha)
+		all = "ha"
+	}
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	p.sql("u", `
   SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
-    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE 'no symbol of this name at the commit; source_search finds it as text' END AS detail, 1 AS rn
+    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
   WHERE NOT EXISTS (SELECT 1 FROM d)
   UNION ALL
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
@@ -429,7 +488,16 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   UNION ALL
   SELECT 8, 'owner', NULL, NULL, `+query.HideEmailsSQL("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
-  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`, call.Args["name"], noMatchHint(call))
+  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name
+  UNION ALL
+  SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
+    row_number() OVER (ORDER BY n DESC, path)
+  FROM (`+query.CoChangeSQL(all, "sc", "SELECT path FROM d")+`)
+  UNION ALL
+  SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
+    coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
+    row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
+  FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call), noSymbolHint(c))
 	return cut(call, ", (SELECT rule FROM rule) AS matched"), nil, nil
 }
 
@@ -455,7 +523,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 	addRule(p, call)
 	cond, args := nameMatch(call)
 	// t is the one function or method compared, as explain_symbol orders definitions.
-	p.sql("t", `SELECT `+symbolCols+` FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
+	addSymbols(p, "t", `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method') AND `+cond+`
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
@@ -603,56 +671,193 @@ func diffPath(s, prefix string) string {
 	return strings.TrimPrefix(s, prefix)
 }
 
-// impact is impact.
-func impact(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
+// The targets of a change (addChange).
+const (
+	targetRanges = iota // the changed lines of a diff, or whole files from paths
+	targetPath          // every file at or under the path param
+	targetSymbol        // the definitions of the name param
+)
+
+// addChange adds what a change reaches, for impact, explain_change and relevant_tests:
+// chg (path, lo, hi), the changed lines; d, the symbols they change; callers and refs of
+// d; touched, the first-parent commits that changed a path of chg; and f and h (files).
+// The target is the diff and the paths when given, else the definitions of the name param
+// (the symbol's own lines are the change), else every file at or under the path param.
+func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (int, error) {
 	ranges, err := changedRanges(call.Args["diff"])
 	if err != nil {
-		return "", nil, err
+		return 0, err
 	}
 	for _, path := range strings.FieldsFunc(call.Args["paths"], func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
 		if path = strings.Trim(path, "/"); path != "" {
 			ranges = append(ranges, lineRange{path, 0, maxLine})
 		}
 	}
-	if len(ranges) == 0 {
-		return "", nil, status.Error(codes.InvalidArgument, "impact needs a diff or paths")
+	target := targetRanges
+	switch {
+	case len(ranges) > 0:
+	case call.Args["name"] != "":
+		target = targetSymbol
+	case strings.Trim(call.Args["path"], "/") != "":
+		target = targetPath
+	default:
+		return 0, status.Error(codes.InvalidArgument, "give a diff, paths, a name or a path")
 	}
 	if len(ranges) > maxImpactRanges {
-		return "", nil, status.Errorf(codes.InvalidArgument, "more than %d changed ranges; give fewer paths", maxImpactRanges)
+		return 0, status.Errorf(codes.InvalidArgument, "more than %d changed ranges; give fewer paths", maxImpactRanges)
 	}
 	if err := files(ctx, r, c, p, true, ""); err != nil {
-		return "", nil, err
+		return 0, err
 	}
-	values := make([]string, len(ranges))
-	var args []any
-	for i, g := range ranges {
-		values[i] = "(?::VARCHAR, ?::BIGINT, ?::BIGINT)"
-		args = append(args, g.path, g.lo, g.hi)
-	}
-	p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
-	// d is the changed symbols: each declaration a range overlaps, fields left to their type.
-	p.sql("d", `SELECT `+symbolCols+` FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
+	switch target {
+	case targetSymbol:
+		addRule(p, call)
+		addDefinitions(p, call, 10)
+		p.sql("chg", `SELECT DISTINCT path, start_line AS lo, end_line AS hi FROM d`)
+	default:
+		if target == targetPath {
+			path := strings.Trim(call.Args["path"], "/")
+			p.sql("chg", `SELECT path, 0::BIGINT AS lo, ?::BIGINT AS hi FROM f WHERE path = ? OR starts_with(path, ? || '/')`, int64(maxLine), path, path)
+		} else {
+			values := make([]string, len(ranges))
+			var args []any
+			for i, g := range ranges {
+				values[i] = "(?::VARCHAR, ?::BIGINT, ?::BIGINT)"
+				args = append(args, g.path, g.lo, g.hi)
+			}
+			p.sql("chg", `SELECT * FROM (VALUES `+strings.Join(values, ", ")+`) v(path, lo, hi)`, args...)
+		}
+		// d is the changed symbols: each declaration a range overlaps, fields left to their type.
+		addSymbols(p, "d", `FROM chg JOIN f ON f.path = chg.path JOIN symbols s ON s.blob_oid = f.oid
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
+	}
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
-	p.sql("u", `
-  SELECT 1 AS o, 'symbol' AS section, path, line, coalesce(container || '.', '') || name AS name,
-    kind || coalesce(' ' || signature, '') AS detail, row_number() OVER (ORDER BY path, start_line) AS rn FROM d
+	return target, nil
+}
+
+// notFound is the not_found section (o 0) of a change target, and its args: the name
+// matches no definition, the path no file, or a path of the diff or paths is not in the
+// tree.
+func notFound(c git.OID, call function.BuiltinCall, target int) (string, []any) {
+	switch target {
+	case targetSymbol:
+		return `SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ?::VARCHAR AS name,
+    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
+  WHERE NOT EXISTS (SELECT 1 FROM d)`, []any{call.Args["name"], noMatchHint(call), noSymbolHint(c)}
+	case targetPath:
+		return `SELECT 0 AS o, 'not_found' AS section, ?::VARCHAR AS path, NULL::BIGINT AS line, NULL::VARCHAR AS name,
+    'no file at or under this path at the commit' AS detail, 1 AS rn WHERE NOT EXISTS (SELECT 1 FROM chg)`, []any{strings.Trim(call.Args["path"], "/")}
+	}
+	return `SELECT 0 AS o, 'not_found' AS section, path, NULL::BIGINT AS line, NULL::VARCHAR AS name, 'no such file at the commit' AS detail,
+    row_number() OVER (ORDER BY path) AS rn FROM (SELECT DISTINCT path FROM chg WHERE path NOT IN (SELECT path FROM f))`, nil
+}
+
+// changeSections adds u, the sectioned answer of a change (addChange): not_found, the
+// changed symbols, their callers (outside the changed files, unless the target is a
+// symbol), the tests that reach them, the co-changed files and, when explain, the
+// commits that changed these files (history) and their authors (owner).
+func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, explain bool) {
+	nf, args := notFound(c, call, target)
+	// The tests of a changed directory that reach no changed symbol come after the ones that
+	// do (a directory can hold 19 test files of which 2 reach the change), or not at all.
+	sameDir := ""
+	if call.Args["tests"] != "direct" {
+		sameDir = `
+    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
+	}
+	callers := "callers WHERE path NOT IN (SELECT path FROM chg)"
+	if target == targetSymbol {
+		callers = "callers"
+	}
+	sql := nf + `
+  UNION ALL
+  SELECT 1, 'symbol', path, line, coalesce(container || '.', '') || name,
+    kind || coalesce(' ' || signature, ''), row_number() OVER (ORDER BY path, start_line) FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY near, `+isTest("path")+`, path, line)
-  FROM callers WHERE path NOT IN (SELECT path FROM chg)
+    row_number() OVER (ORDER BY near, ` + isTest("path") + `, path, line)
+  FROM ` + callers + `
   UNION ALL
-  SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why), row_number() OVER (ORDER BY path)
-  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg))
-  WHERE `+isTest("path")+` GROUP BY path
+  SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
+    row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
+  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs` + sameDir + `)
+  WHERE ` + isTest("path") + ` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
     row_number() OVER (ORDER BY n DESC, path)
-  FROM (SELECT h.path, count(DISTINCT h.commit_oid) AS n FROM h JOIN touched t ON t.commit_oid = h.commit_oid
-    WHERE h.path NOT IN (SELECT path FROM chg) GROUP BY h.path)`)
+  FROM (` + query.CoChangeSQL("h", "touched", "SELECT path FROM chg") + `)`
+	if explain {
+		sql += `
+  UNION ALL
+  SELECT 5, 'history', min(path), NULL, ` + query.HideEmailsSQL("author_name") + `,
+    left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
+    row_number() OVER (ORDER BY pos) FROM h WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject
+  UNION ALL
+  SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
+    count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||
+    CASE WHEN count(*) OVER () = 1 THEN ', the only author' ELSE '' END,
+    row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
+  FROM h WHERE path IN (SELECT path FROM chg) GROUP BY author_name`
+	}
+	p.sql("u", sql, args...)
+}
+
+// impact is impact.
+func impact(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
+	target, err := addChange(ctx, r, c, call, p)
+	if err != nil {
+		return "", nil, err
+	}
+	changeSections(c, call, p, target, false)
 	return cut(call, ""), nil, nil
+}
+
+// explainChange is explain_change: explain_symbol for a name alone, else the impact of
+// the change with the history and the owners of the files it changes.
+func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
+	if call.Args["name"] != "" && call.Args["diff"] == "" && call.Args["paths"] == "" {
+		return explainSymbol(ctx, r, c, call, p)
+	}
+	target, err := addChange(ctx, r, c, call, p)
+	if err != nil {
+		return "", nil, err
+	}
+	changeSections(c, call, p, target, true)
+	return cut(call, ", NULL::VARCHAR AS matched"), nil, nil
+}
+
+// testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
+// in the test file path: go test for Go, pytest for Python, NULL for the rest.
+func testCommand(path, test string) string {
+	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + dirOf(path) + ` ||
+    CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
+  WHEN ends_with(` + path + `, '.py') THEN 'pytest ' || ` + path + ` || CASE WHEN coalesce(` + test + `, '') <> '' THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
+  END`
+}
+
+// relevantTests is relevant_tests: the tests that call or use what a change reaches,
+// nearest first, then the other test files in the changed directories.
+func relevantTests(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
+	target, err := addChange(ctx, r, c, call, p)
+	if err != nil {
+		return "", nil, err
+	}
+	nf, args := notFound(c, call, target)
+	p.sql("nf", nf, args...)
+	p.sql("linked", `SELECT path, min(line)::BIGINT AS line, nullif(test, '') AS test, string_agg(DISTINCT why, ', ' ORDER BY why) AS why, min(near) AS near
+FROM (SELECT path, line, caller AS test, 'calls ' || d_name AS why, near FROM callers
+  UNION ALL SELECT path, line, "user", 'uses ' || d_name, 0 FROM refs)
+WHERE `+isTest("path")+` GROUP BY path, test`)
+	return `SELECT path, line, test, why, command FROM (
+  SELECT 0 AS o, 0 AS near, path, NULL::BIGINT AS line, name AS test, 'not_found: ' || detail AS why, NULL::VARCHAR AS command FROM nf
+  UNION ALL
+  SELECT 1, near, path, line, test, why, ` + testCommand("path", "test") + ` FROM linked
+  UNION ALL
+  SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', ` + testCommand("f.path", "NULL::VARCHAR") + `
+  FROM f WHERE ` + isTest("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+    AND f.path NOT IN (SELECT path FROM linked)
+) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call), nil, nil
 }

@@ -1,0 +1,263 @@
+---
+kind: rfc
+number: 43
+title: "Fast answers on a laptop: one memory budget, warm answers, a shorter path"
+status: proposed
+date: 2026-12-02
+public: false
+summary: "Every MCP call should answer in microseconds when ahto has seen the question before, and in a few milliseconds when it has not, on an ordinary laptop. Today ahto has seven separate in-memory caches, each bounded by a count of entries rather than bytes, one of them never evicts, and DuckDB may take half the machine's memory. The warm number we publish (about 3 µs) is measured inside the function service, not across the MCP call. This RFC proposes one configurable memory budget shared by every answer cache, a byte-weighted lru, an end-to-end MCP benchmark, a direct in-process call path, pre-warming that replays the questions agents actually asked, answers kept on disk across restarts, and precomputed read models for the cold path."
+---
+
+# Fast answers on a laptop: one memory budget, warm answers, a shorter path
+
+## Asked (owner, 2026-12-02)
+
+Make ahto through MCP very fast, everywhere, and design how. It has to run on an
+ordinary MacBook, so it must not take a lot of memory, and the memory it takes must be
+configurable. Extend what exists rather than build a second system.
+
+## Targets
+
+| Path | Target | Today (2026-12-02) |
+|---|---|---|
+| Warm: the same question at the same commit, across the whole MCP call | under 100 µs p50, under 1 ms p99 | about 3 µs inside the function service; the whole MCP call is not measured |
+| Cold: a common agent tool on a crawled repository | under 10 ms p50 | `explain_symbol` about 42 ms, `impact` about 25 ms (RFC 0042) |
+| Memory for answers | a fixed budget, 256 MiB by default | not bounded in bytes |
+| Memory for DuckDB | a share the owner sets | 50% of RAM by default |
+
+## Found (code at 1577f954, read 2026-12-02)
+
+### The path of one MCP call
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant G as Gateway (MCP surface)
+  participant P as In-process gRPC (bufconn)
+  participant F as Function service
+  participant C as builtinCache
+  participant D as DuckDB
+  A->>G: tools/call (JSON)
+  G->>G: admit, authorize, claim, JSON to proto
+  G->>P: NewStream, SendMsg (HTTP/2 frames, proto encode)
+  P->>F: Call (proto decode)
+  F->>F: resolve HEAD to a full commit id
+  F->>C: get(name, repo, commit, args, version)
+  alt hit
+    C-->>F: answer (about 3 µs so far)
+  else miss
+    F->>D: SQL (tens of ms)
+  end
+  F-->>P: proto encode
+  P-->>G: proto decode
+  G-->>A: proto to JSON
+```
+
+- `src/protocol/invoke.go` (`Gateway.Invoke`) runs every surface through one in-process
+  gRPC connection made by `src/inproc` on `bufconn`. A warm answer still pays HTTP/2
+  framing and two proto round trips on top of the JSON work. How much is not measured.
+- `src/function/service.go` resolves an empty commit to `HEAD` before the cache, so a call
+  at HEAD is cached like a call at a full id (study 0031, G7).
+- The run log and the MCP call log are written behind the answer (RFC 0042, chunk 1;
+  `src/protocol/calllog.go` keeps the last 1,000 calls in memory).
+
+### The caches
+
+| Cache | Where | Bound | Value size |
+|---|---|---|---|
+| `lru.Cache` (the one cache type) | `src/internal/lru/lru.go` | entries | any |
+| Pure built-in answers | `src/function/builtin.go` (`batchCache`, 256) | 256 entries | up to 10,000 rows each |
+| Wasm function results | `src/function/cache.go` (`MemoryCache`) | **none**: released only on `Close` | Arrow batches |
+| Source answers per manifest | `src/source/cache.go` (`cacheEntries`, 1,024) | 1,024 entries | whole trees and files |
+| Analyses kept across manifests | `src/source/cache.go` (`keptEntries`, 256) | 256 entries | code scans, security analyses |
+| Lapses, Arrow streams | `src/source/streams.go`, `src/source/arrow.go` | 16 each | streams |
+| Browse memos | `src/query/browse.go` (`lookEntries`, 4,096) | entries | trees |
+| Blob store | `src/cas/cas.go` | **bytes** (`MaxBytes`, 20 GiB default, on disk) | blobs |
+| DuckDB | `lake.limits.query_memory` (`src/lake/settings.go`) | 50% of RAM | |
+
+### What is missing
+
+- **G1. Counts, not bytes.** Every answer cache is bounded by a count. 1,024 cached files
+  of 1 MiB each is 1 GiB. Nobody can say how much memory ahto takes for answers.
+- **G2. One cache never evicts.** The wasm `MemoryCache` grows for as long as
+  `ahto serve` runs.
+- **G3. No single knob.** There is no setting for answer memory at all, and the DuckDB
+  default (50%) is 4 GiB on an 8 GiB MacBook.
+- **G4. Warm-up covers the boards only.** `Server.warm` (`src/source/posture.go`) reads
+  repository stats, security analyses and code scans on each new manifest. The agent
+  tools (`explain_symbol`, `impact`, `relevant_tests`, `explain_change`) start cold after
+  every sync, which is when an agent is most likely to ask.
+- **G5. Answers die with the process.** A restart starts every answer cold, though a pure
+  answer at a full commit id never changes.
+- **G6. The warm number is not end to end.** The 3 µs figure stops at the function
+  service. The gateway, the gRPC hop and JSON are outside it.
+- **G7. Cold answers join at call time.** `explain_symbol` and `impact` build co-change
+  pairs from commit rows on every miss (`CoChangeSQL`, RFC 0042 D9).
+
+## Proposal
+
+### D1. One memory budget, set next to the DuckDB limit
+
+```yaml
+lake:
+  limits:
+    query_memory: 25%      # DuckDB, as today; see the open question on the default
+    answer_memory: 256MiB  # every in-memory answer cache together; a size or a share of RAM
+    answer_disk: 2GiB      # answers kept on disk across restarts (D5); 0 is off
+```
+
+- `answer_memory` uses the parser `query_memory` already has (`memorySize`), so the same
+  "4GB" or "5%" forms work.
+- The budget is split in fixed shares, so one busy cache cannot starve the others and the
+  split is easy to reason about: pure built-in answers 40%, source answers 35%, browse
+  memos 15%, wasm results 10%.
+- The gateway's status answer (`src/base`) reports each cache's bytes, entries, hits and
+  misses, so the owner can see whether the budget fits.
+
+### D2. A byte-weighted lru, the one cache type
+
+- `src/internal/lru` gains a byte weight: `lru.NewSized[V](maxBytes int64, size func(V) int64)`.
+  `Add` evicts the least recently used entries until both the count and the bytes fit.
+  `New(n)` keeps working, so callers move one at a time.
+- Each answer type gets a cheap size: an Arrow batch's buffer lengths, a proto's
+  `proto.Size`, a file's length.
+- The wasm `MemoryCache` is folded onto `lru`, which closes G2 and removes the second
+  cache implementation.
+- An entry larger than an eighth of its share is not cached: one huge answer must not
+  flush every small one.
+
+### D3. Measure the whole call first
+
+- A benchmark drives `tools/call` through the real gateway and MCP server on an in-memory
+  transport, for a warm and a cold `explain_symbol`, `impact` and `get_file`, and reports
+  ns/op, p50, p99 and allocations. The RFC records the numbers by date.
+- Profiles come from `src/perf` (CPU and allocation), which already exists for this.
+- Every later chunk states its before and after on this benchmark.
+
+### D4. A shorter in-process path
+
+- Replace the `bufconn` hop for local services with a direct channel that implements
+  `grpc.ClientConnInterface` and calls the registered handler in the same goroutine: no
+  HTTP/2 frames, no encode and decode between the gateway and the service. Interceptors
+  and metadata keep working, because the gateway already builds the outgoing context.
+- Streams keep `bufconn` until the direct channel supports them; unary calls are the hot
+  path for agents.
+- Aliasing (decided 2026-12-02, built in chunk 2): the direct channel still encodes and
+  decodes each message once, with grpc's own proto codec. It does not hand the gateway's
+  request to the handler, or the handler's reply to the gateway. Three reasons. Shared
+  memory would let a handler keep or change a message the caller still holds. The gateway
+  speaks `dynamicpb` and the handlers speak generated types, so `proto.Merge` cannot copy
+  between them. And going through the codec keeps UTF-8 checks, size limits and every error
+  text the same as on `bufconn`. `BenchmarkDirect` in `src/inproc` measured the cost on an
+  Apple M4 Pro: about 0.5 µs and 9 allocations for a 64-byte request and reply, and about
+  2 µs for 9 KB. The whole direct call takes about 2 µs, against about 22 µs on `bufconn`.
+- What the direct channel keeps (tested over both paths in `src/inproc/direct_test.go`):
+  - unary interceptors, in order;
+  - incoming metadata built from the outgoing metadata, with reserved headers dropped, and
+    nothing else from the caller's context;
+  - `SetHeader`, `SendHeader`, `SetTrailer` and the `Header` and `Trailer` call options;
+  - deadlines and cancellation;
+  - the same status codes and messages, size limits included.
+- What it does not keep: the call returns when the handler does. A handler that ignores
+  its context holds the caller past the deadline. On `bufconn` the caller returns at the
+  deadline and the handler runs on.
+- `NewStream` always goes to `bufconn`. So do methods that were not registered through
+  `Pipe.RegisterService`, and every call after `Close`.
+- Only if D3 shows the warm call still above 100 µs after this: a gateway answer cache that
+  keeps the encoded JSON of a read-only, pure call at a full commit id, keyed by method,
+  request bytes, the caller's visibility (public or local, and the person when `Authorize`
+  names one) and the backend's version. It shares the D1 budget.
+
+### D5. Pre-warm what agents actually ask
+
+- `Server.warm` already runs after each new manifest. After the boards, it replays the
+  agent-tool calls from the call log (the last 1,000 calls, in memory) at the new head:
+  the same tool, repository and arguments, one at a time, newest first, until a time cap
+  (30 s by default) or the D1 share runs out. No guessing which symbols are hot: the hot
+  ones are those asked for.
+- A replay runs through the same `callBuiltin`, so it fills the same cache and records a
+  run marked as a warm-up, not as a caller's call.
+- It stops when a newer manifest arrives, as `warm` does now.
+
+### D6. Keep answers on disk across restarts
+
+- A pure answer at a full commit id, under a given `Version`, never changes. On a miss in
+  memory, the function service looks in a disk store before running the SQL, and writes
+  the answer there after running it.
+- The store is a second `cas.Store` (byte-bounded, least recently used, already on disk)
+  under the data directory, bounded by `answer_disk`. Answers are Arrow IPC bytes, keyed
+  by the hash of the existing cache key.
+- A disk hit should cost well under a millisecond. That is measured in the chunk, not
+  assumed.
+
+### D7. Cold answers from precomputed tables
+
+- The crawl or the derive step writes the co-change pairs per snapshot into the lake, so
+  `explain_symbol` and `impact` read pairs instead of building them.
+- Other read models follow only where D3's cold numbers show a join is the cost.
+- Target: the common agent tools under 10 ms cold on the benchmark repository.
+
+## Memory on an ordinary laptop
+
+| Machine | DuckDB (`query_memory`) | Answers (`answer_memory`) | Answers on disk |
+|---|---|---|---|
+| 8 GiB MacBook | 25% (2 GiB) | 256 MiB | 2 GiB |
+| 16 GiB MacBook | 25% (4 GiB) | 256 MiB | 2 GiB |
+| Server | as set | 1 to 4 GiB | as set |
+
+Warm answers are small: an `explain_symbol` answer is a few kilobytes, so 256 MiB holds
+tens of thousands of them.
+
+## Chunks
+
+1. **Measure and bound.** D3 benchmark; D2 byte-weighted `lru`; D1 `answer_memory` with
+   its shares; the wasm cache folded onto `lru`. Proof: the benchmark's numbers, a test
+   that the caches never pass the budget, a test that the wasm cache evicts.
+2. **Shorter path.** D4 direct channel for unary calls. Proof: warm MCP call before and
+   after on the D3 benchmark.
+3. **Pre-warm.** D5 replay. Proof: after a new manifest, the first agent call is a hit.
+4. **Disk answers.** D6. Proof: after a restart, the first call is a disk hit, and the
+   store stays under `answer_disk`.
+5. **Cold read models.** D7, guided by chunk 1's numbers.
+
+## Alternatives considered
+
+- **An external cache (Redis, memcached).** Rejected: ahto is one binary on a laptop.
+- **A cache library (ristretto and similar).** Rejected for now: `lru` with a byte weight
+  is a small change, and one more module is one more thing to keep current. Revisit if
+  lock contention shows in the D3 profile.
+- **Caching only at the MCP surface.** Rejected: REST, gRPC and the UI ask the same
+  questions; the function-service cache serves all of them.
+- **Raising the entry counts.** Rejected: it makes G1 worse, not better.
+
+## Open questions
+
+- `query_memory` default: lower it from 50% to 25%? A large derive may then spill to disk
+  sooner (study 0007). Proposed: 25% on machines under 32 GiB, as today above that.
+- Pre-warm on battery: replay only on mains power on a laptop? Proposed: a follow-up.
+
+## Status log
+
+- 2026-12-02: proposed.
+- 2026-12-02: chunk 2 (D4) built.
+  - What changed: `inproc.Direct` is a `grpc.ClientConnInterface` on the existing `Pipe`.
+    It calls a local service's unary handler in the caller's goroutine. `Gateway.Invoke`
+    sends a local service's unary calls through it, and streams stay on `bufconn`. The
+    task CLI uses it too.
+  - The hop alone (`BenchmarkDirect`, Apple M4 Pro): about 22 µs and 177 allocations on
+    `bufconn`, against about 2 µs and 55 allocations direct, for a 64-byte call. With a
+    9 KB reply, about 28 µs against about 4 µs.
+  - The whole MCP call (D3 benchmark, warm, best p50 of six interleaved runs):
+
+    | Tool | p50 before | p50 after | allocs/op before | allocs/op after |
+    |---|---|---|---|---|
+    | `explain_symbol` | 797 µs | 808 µs | 6,651 | 6,524 |
+    | `impact` | 799 µs | 732 µs | 6,752 | 6,622 |
+    | `get_file` | 484 µs | 440 µs | 2,515 | 2,391 |
+
+  - Every warm call saves about 125 allocations and 6 to 9 KB. The time saved is about
+    20 µs, which is smaller than the noise on a shared, loaded machine, so this run does
+    not show it.
+  - Warm is not under 100 µs p50, so the target is not met. The direct hop was about 3% of
+    a warm call. The rest is the MCP and HTTP layers and the JSON work, so they are the next
+    thing to profile. The D4 gateway answer cache is the fallback.

@@ -71,7 +71,7 @@ func TestLakeSettings(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
 	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || s.SyncInterval != 5*time.Minute || s.Limits.QueryMemory != "50%" ||
-		s.Limits.QueryTime != 10*time.Second || s.Limits.QueryRunning != 4 || s.Limits.QueryWait != 2*time.Second || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
+		s.Limits.QueryTime != 10*time.Second || s.Limits.QueryRunning != 4 || s.Limits.QueryWait != 2*time.Second || s.Limits.SlowCall != 250*time.Millisecond || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
 		t.Errorf("defaults = %+v", s)
 	}
 	t.Setenv("XDG_DATA_HOME", "/data")
@@ -89,11 +89,69 @@ func TestLakeSettings(t *testing.T) {
 			t.Errorf("Validate lacks %q: %v", want, err)
 		}
 	}
+	bad.Limits.AnswerMemory = "lots"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "lake.limits.answer_memory") {
+		t.Errorf("Validate lacks answer_memory: %v", err)
+	}
+	for _, ok := range []string{"", "0MiB", "5%", "256MiB", "1GB"} {
+		s.Limits.AnswerMemory = ok
+		if err := s.Validate(); err != nil && strings.Contains(err.Error(), "answer_memory") {
+			t.Errorf("answer_memory %q: %v", ok, err)
+		}
+	}
 	for _, ok := range []string{"", "50%", "4GB", "512MiB", "1.5 gb"} {
 		s.Limits.QueryMemory = ok
 		if err := s.Validate(); err != nil && strings.Contains(err.Error(), "query_memory") {
 			t.Errorf("query_memory %q: %v", ok, err)
 		}
+	}
+}
+
+func TestMemoryBytes(t *testing.T) {
+	const gib = 1 << 30
+	for _, c := range []struct {
+		in    string
+		total uint64
+		want  int64
+	}{
+		{"256MiB", 0, 256 << 20}, {"1GB", 0, 1_000_000_000}, {"1gib", 0, gib}, {"64 KB", 0, 64_000}, {"2kib", 0, 2048},
+		{"1TB", 0, 1_000_000_000_000}, {"1.5 GiB", 0, gib * 3 / 2}, {"0MiB", 0, 0},
+		{"5%", 16 * gib, 16 * gib / 20}, {"5%", 0, 256 << 20}, {"100%", gib, gib},
+	} {
+		got, err := MemoryBytes(c.in, c.total)
+		if err != nil || got != c.want {
+			t.Errorf("MemoryBytes(%q, %d) = %d, %v; want %d", c.in, c.total, got, err, c.want)
+		}
+	}
+	for _, in := range []string{"", "lots", "12", "5 %%x", "-1MB"} {
+		if _, err := MemoryBytes(in, gib); err == nil {
+			t.Errorf("MemoryBytes(%q) = no error", in)
+		}
+	}
+}
+
+func TestAnswerBudget(t *testing.T) {
+	sum := func(b AnswerBudget) int64 { return b.Builtin + b.Wasm + b.State + b.Kept + b.Lapses + b.Arrows }
+	for _, in := range []string{"256MiB", "1GB", "1000003KB"} {
+		n, _ := MemoryBytes(in, 0)
+		b := Limits{AnswerMemory: in}.Answers()
+		if sum(b) != n {
+			t.Errorf("%s: shares sum to %d, want %d", in, sum(b), n)
+		}
+		if b.Builtin != n*45/100 || b.Wasm != n*15/100 || b.State != n*30/100 {
+			t.Errorf("%s: shares = %+v", in, b)
+		}
+	}
+	if b := (Limits{}).Answers(); sum(b) != 256<<20 {
+		t.Errorf("empty answer_memory = %+v, want the default", b)
+	}
+	if b := (Limits{AnswerMemory: "0MiB"}).Answers(); b != (AnswerBudget{}) {
+		t.Errorf("0MiB = %+v, want no byte bound", b)
+	}
+	var s Settings
+	s.SetDefaults()
+	if s.Limits.AnswerMemory != "256MiB" {
+		t.Errorf("default answer_memory = %q", s.Limits.AnswerMemory)
 	}
 }
 

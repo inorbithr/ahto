@@ -35,10 +35,7 @@ nothing here depends on them:
 - fetching a build-cache blob from a peer: the store exists on one machine only
   ([RFC 0013](../atlas/rfc/0013-one-content-addressed-store-and-peer-fetch.md);
   see [checks](checks.md#a-go-build-cache));
-- links between two organizations' networks;
-- `ahto p2p status` on the command line. The gateway's read-only P2PService lists the
-  networks, this node's state in each and the peers connected right now
-  ([organizations](p2p.md#the-p2pservice-api)).
+- links between two organizations' networks.
 
 ## Set up a network
 
@@ -157,7 +154,8 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
 from a file takes in a change on `SIGHUP`. A revoked peer's connections close as the entry
-arrives; the log keeps the revoke, since it is never trimmed.
+arrives, and a connection that was still being set up when the revoke landed closes the
+moment it registers; the log keeps the revoke, since it is never trimmed.
 
 ### A list network, with no CA
 

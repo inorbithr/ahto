@@ -13,6 +13,7 @@ import type { JsonValue } from "@bufbuild/protobuf";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { ApiError, call, parse } from "./api.ts";
 import { connectWatch, type Connect } from "./watch.ts";
+import { escapeRe } from "./format.ts";
 import {
   ColumnType,
   ColumnTypeSchema,
@@ -338,7 +339,6 @@ export function pathMatches(pattern: string, path: string): boolean {
     return false;
   }
 }
-const escapeRe = (c: string) => c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /** The files a blob function would take, from a tree walk: its languages (any case), paths and size. */
 export function matchFiles(f: Pick<FunctionInfo, "matchLanguages" | "matchPaths" | "matchMaxBytes">, files: Candidate[]): Candidate[] {

@@ -1,0 +1,284 @@
+---
+kind: rfc
+number: 42
+title: "Agent tools, round 2: one call before a change, faster than git"
+status: accepted
+date: 2026-12-02
+public: false
+summary: "Coding agents ask the same few questions before every change: what is this symbol, what changes with it, which security fixes touched it, which tests to run, what happened since a commit. Study 0031 lists them as G19 to G25 and the duplicated co-change as D9. Chunk 1 answers G19 for a symbol: explain_symbol gains co_change and security sections, impact and explain_symbol share one co-change query, and both answer from a cache after the first call. Warm calls take about 3 µs; cold calls beat git log on the same mirror by about 2x for explain_symbol and 1.3x for impact. The later chunks take paths, tests to run, history since a commit, commit bodies, own runs and edit scope."
+---
+
+# Agent tools, round 2: one call before a change, faster than git
+
+## Problem
+
+A coding agent that is about to change a symbol asks a short list of questions every time.
+What is it, who calls it, which tests reach it, which files usually change with it, did a
+security fix ever touch it, which tests should it run, what changed since its last look,
+and why does this line exist. Study 0031 measured ahto against plain git and recorded the
+questions it cannot yet answer in one call (read on main at 5b28328, 2026-12-02):
+
+| Id | Gap |
+|---|---|
+| G19 | `explain_symbol` has no co-change or security section, and takes a symbol, not a path |
+| G20 | the tools list test files, not which tests to run; `ahto check plan` takes no changed paths |
+| G21 | `since` on the history routes is a time only, not a commit or tag |
+| G22 | the history section has commit subjects, not bodies |
+| G23 | an agent cannot read its own earlier runs |
+| G24 | a run cannot be held to the paths it said it would change |
+| G25 | no sandbox provider sets `Capabilities.Snapshot` |
+| D9 | co-change is computed twice: `co_changes` over all non-merge commits, `impact` inline over the first-parent history |
+
+Each answer must also be cheaper than asking git. An agent that gets a slower answer from
+ahto than from `git log` stops calling ahto.
+
+## Proposal
+
+Build in chunks, one PR each, in the study's benefit-for-cost order. Every chunk adds its
+tests, a mutation table, and a benchmark against the git command it replaces.
+
+1. **G19 for a symbol, D9, and the speed floor** (this record's first build, below).
+2. **G19 for a path:** `explain_path`, the same sections for a file.
+3. **G21 and G22:** `changes_since` takes a commit or tag; the history section carries the body.
+4. **G20:** `relevant_tests` names packages and tests, and `ahto check --affected` runs them.
+5. **G23:** a caller reads its own runs; admins still read everyone's.
+6. **G24:** a run declares its edit paths, and a patch outside them is refused.
+7. **G25** waits for a sandbox provider that can snapshot (RFC 0028).
+
+Cross-repository answers come after all of these.
+
+## Chunk 1: what was built
+
+### explain_symbol gains two sections
+
+- **`co_change`** lists the files most often changed in the commits that changed the
+  symbol's file, apart from that file itself. The co-changes are counted over the whole
+  first-parent history, not only the commits under the path where the definition was found.
+- **`security`** lists the CVE or GHSA fix commits among the commits that changed the
+  symbol's file. It reuses the query behind `security_fix_commits`, now `fixesSQL(commits)`
+  in `src/source/builtins.go`, which takes the commits to look in. Its names start with
+  `fx_`, so it sits inside the agent query without name clashes.
+
+A symbol call that the tree does not define still answers one `not_found` row.
+
+### D9: one co-change query for the agent tools
+
+`query.CoChangeSQL(changes, touched, exclude)` in `src/query/browse.go` is the single
+first-parent co-change query. The File view, `impact` and `explain_symbol` all call it, so
+they cannot disagree. `query.CoChangesQuery`, behind the `co_changes` built-in, stays
+separate on purpose. It answers what `git log --no-merges --full-diff` answers, and the
+History bench checks it against git, so it is a different question, not a duplicate.
+
+### Speed: the cold path
+
+Profiles (pprof, CPU and allocations, `GOMAXPROCS=1`) showed that a cold call is
+DuckDB-bound and Go is about 5% of the CPU. The Go-side wins were the round trips that
+ran before every query:
+
+- **Per-Repo memos** (`src/query/browse.go`, `src/query/find.go`) keep the head by
+  kind, the tree of a commit, and whether `tree_files` has a root tree. Each was a DuckDB
+  round trip of 1 to 3 ms before every agent tool's query. They are LRUs (head 2, the
+  commit trees and the root-tree checks 4096 each, `lookEntries`) and never keep an error. A snapshot does not change under a Repo, so the memos
+  need no invalidation.
+- **Declaration lines** come from `query.DeclLineSQL`, the one expression every
+  declaration view uses. A grouped join over the definitions' blobs was tried first; an
+  interleaved A/B under load showed no difference (explain cold 43 to 60 ms either way,
+  impact 25 to 34 ms), so the duplicate was folded instead of kept.
+
+These levers were measured and gave nothing, so they were dropped: prepared statements
+with `EXECUTE`, splitting the `UNION ALL`, `MATERIALIZED` CTEs, and compacting the lake
+first.
+
+### Speed: the warm path
+
+- **The pure built-in cache.** `explain_symbol` and `impact` are `Pure`. A call at a full
+  commit id is keyed by name, repository, commit and sorted args, and is answered from an
+  LRU of 256 entries.
+- **The run log is written behind the answer.** Before this change, a warm call spent
+  7.5 to 12.7 ms writing its run record. The record is now queued and flushed every
+  100 ms, and `Close` flushes what is left, so `ahto serve` loses nothing when it stops.
+  `Close` does not wait for built-in calls still running, so it also puts the log in a
+  closed mode: a run added after that is written before `add` returns. A call that ends
+  during shutdown keeps its run (review finding, fixed before merge).
+- **Advisories invalidate the right answers.** `explain_symbol` reads advisories in its
+  `security` section, so a commit-only key would serve a stale answer after an advisory
+  sync. `function.Builtin` gains `Version func() string`. When it is set, its value joins
+  the cache key. explain_symbol's Version is the hash of the advisory, KEV and EPSS file
+  paths in force (`feedsOf`, the same value that keys the security analysis cache), so
+  each sync starts a new key. The key is computed before the call takes its lake state.
+  States only move forward, so the data under a key is never older than the key's version.
+  `impact` reads no advisories and keeps a commit-only key.
+
+### Benchmarks
+
+`mise run bench:agent` runs `src/source/agenttools_bench_test.go` with `-benchmem`,
+`-count 5` and `GOMAXPROCS=1`. Each benchmark is measured three ways: a cold call (cache
+off), a warm call, and the git command that answers the same question on the same
+repository. Each cell gives the range over a `-count 3` run on main after PR 312, which adds a
+no-match hint to every explain_symbol query (2026-12-02, Apple silicon, one core). The
+first cold run of each set also pays DuckDB's warm-up and is listed apart:
+
+| Benchmark | Cold | Warm | git |
+|---|---|---|---|
+| explain_symbol, time | 41.0 to 43.4 ms (first run 50.7 ms) | 2.6 to 3.3 µs | 79.0 to 82.6 ms |
+| explain_symbol, allocs | 398 to 431 (first run 589) | 37 | about 1015 |
+| explain_symbol, bytes | 89 to 100 KB (first run 817 KB) | 2961 B | about 235 KB |
+| impact, time | 24.7 to 26.0 ms (first run 33.7 ms) | 2.4 to 2.6 µs | 36.1 to 36.8 ms |
+| impact, allocs | 333 to 349 (first run 411) | 36 | about 507 |
+
+Before the rebase onto PR 312, a cold explain_symbol took 36.7 to 39.9 ms; the no-match
+hint costs about 4 ms on a cold call and nothing on a warm one.
+
+For explain_symbol, git runs `log` for the history and the co-changes plus `grep` for the
+callers. A cold explain_symbol call answers more than that and still takes about half
+the time.
+
+### Proof
+
+Each change was broken on purpose and a test caught it:
+
+| Mutation | Caught by |
+|---|---|
+| `Close` does not flush | `TestRunsOutlastRestart` |
+| `add` ignores a closed log | `TestRunsKeptDuringClose` |
+| `Close` flushes without closing the log | `TestRunsKeptDuringClose` |
+| `Remove` keeps the pending write | `TestRunLogWritesBehind` |
+| The head memo keeps errors | `TestRepoKeepsLookups` |
+| No commit-tree memo | `TestRepoKeepsLookups` |
+| `sc` counts commits that only touched the file | `TestAgentTools` |
+| Co-change counted over the path, not the whole history | `TestAgentTools` |
+| Co-change keeps the definition's own file | `TestAgentTools` |
+| No security section | `TestAgentTools` |
+| A call via an import ranked as by-name | `TestAgentTools` |
+| `line` ignores the doc comment | `TestAgentTools` |
+| `impact` keeps callers in changed files | `TestAgentTools` |
+| `cacheKey` ignores Version | `TestBuiltinCacheVersion` |
+| explain_symbol has no Version | `TestSecurityRoutes` |
+
+`TestAgentTools` runs on a crawled and parsed repository (`crawlParsed` in
+`src/source/source_test.go`), the same way `ahto crawl` builds one, so the symbol tools
+have real definitions to answer.
+
+## Chunk 2 and the tool side of chunk 4: what was built
+
+### Asked (owner, 2026-12-02)
+
+Four answers an agent should get in one call instead of a chain of git commands: why code
+is as it is (`explain_change`), what a change reaches and which tests prove it (`impact`
+plus `relevant_tests`), who works across several repositories (`shared_authors`), and who
+alone owns a file. The `ahto-mcp` skill and the `AGENTS.md` summary say to use these
+before `git log`, `git blame`, `grep -r` or `find`.
+
+### Found
+
+- `impact` took only a diff or `paths` from a commit. An agent that has a symbol's name
+  or a folder had to make a diff first.
+- Ownership by file already exists: `lone_maintainer` takes `path`. Nothing new was
+  needed there; the skill now points at it.
+- No built-in looked across repositories. `repo_commits` maps each listed repository to
+  its commits and `commits` holds the authors once for the whole lake, so one query
+  answers it.
+- `runBuiltin` and the new cross-repository query both admit a query, open an engine and
+  hold it until the reader is released. That was one function's body, so it became
+  `heldQuery` in `src/source/runs.go` and both use it.
+- `authorKey` in `src/query` (email, else name) was private; `shared_authors` needs the
+  same key, so it is exported as `query.AuthorKeySQL` instead of copied.
+
+### Decided and built
+
+- **One change builder** in `src/source/agenttools.go` turns a diff, `paths`, a `name` or
+  a `path` into the changed symbols and files. `impact`, `relevant_tests` and
+  `explain_change` all start from it. An unknown name or path answers one `not_found`
+  row, so an agent never reads an empty answer as "nothing depends on this".
+- **`relevant_tests`** gives each test file and test with its `go test` command:
+  `-run '^TestX$'` for a test function, the package alone for a test file with no single
+  test. `ahto check --affected` (running them) stays in chunk 4 on the peer's side.
+- **`explain_change`** gives a symbol's definition, and for a symbol or a path the
+  commits that changed it and its owners; for a diff, the same per touched symbol and
+  file. Emails are hidden.
+- **`shared_authors`** (`src/source/repositories.go`) counts, per author key, the listed
+  repositories and distinct commits; `repository` keeps the people who touched that one.
+  A fork shares its parent's commits, so a fork counts as a second repository; the
+  description says so.
+- The skill gains a substitution table (git command to ahto tool) and the rule that the
+  shell is for build, test, format and edits.
+
+### Proof
+
+| Mutation | Caught by |
+|---|---|
+| `shared_authors` keeps authors of one repository | `TestSharedAuthors` |
+| `shared_authors` shows a name that is an email address | `TestSharedAuthors` |
+| `shared_authors` ignores `repository` | `TestSharedAuthors` |
+| `relevant_tests` drops `-run` from the command | `TestAgentTools` |
+
+The email mutation first survived: the test's names held no address. One author's git
+name is now an address, which happens when `user.name` is unset.
+
+Speed on the generated benchmark repository (`BenchmarkAgentChange`, Apple M-series,
+2026-12-02): `explain_change` for one function takes 50 ms cold and 3 µs from the cache;
+`git log -L` plus `git blame -L` for the same answer take 43 ms. The cold call is slower
+than git by 7 ms but answers owners and history in one call with emails hidden. The
+three benchmarks now share one helper (`benchArms`) instead of three copies of the same
+arms.
+
+## Alternatives considered
+
+- **Give `CoChangesQuery` a form over a set of paths** (the study's first suggestion).
+  This was rejected because the two queries answer different questions (first-parent
+  history against git's `--no-merges --full-diff`). Merging them would break either the
+  git parity bench or what `impact` already answers.
+- **Mark explain_symbol impure.** This is correct but slow: every call would be cold,
+  about 42 ms instead of 3 µs. A Version keeps the cache and stays correct.
+- **Clear the cache on every sync.** This needs a hook from the security syncer into the
+  function server. It would also drop `impact` answers that no sync can change.
+
+## Trade-offs
+
+- The memos and the cache hold memory: at most 256 answers per built-in server, and per
+  repository 2 heads and 4096 entries in each of the two lookup memos.
+- A run record can arrive up to 100 ms after its answer. A reader that lists runs right
+  after a call may miss the newest one for that long.
+
+## Follow-ups
+
+- `security_fix_commits` and `known_exploited_fixes` can become `Pure` with the same
+  Version.
+- Chunks 2 to 6 as listed under Proposal. ahto builds chunk 2 and the tool side of
+  chunk 4 (with impact by symbol, a cross-repository shared-authors answer and a
+  lone-maintainer path filter); chunks 3, 5 and 6 follow on this side.
+
+## Status log
+
+- 2026-12-02: proposed. ahto agreed to chunk 1 and to number 42, folding into what
+  exists. Chunk 1 built.
+- 2026-12-02: review held chunk 1 on runs lost during `Close`; fixed with the closed
+  mode and a test. `addSymbols` folded onto `query.DeclLineSQL`. In study 0031, D9 is
+  fixed by the one co-change query and G19 is partly done. Chunk split agreed: 2 and 4 with ahto, 3, 5 and 6 here.
+- 2026-12-02: chunk 2 and the tool side of chunk 4 built: `impact` by name or path,
+  `relevant_tests`, `explain_change`, `shared_authors`; the skill says ahto first.
+- 2026-12-02: issue #336 (three gaps found while using the tools on this repository),
+  fixed in one change.
+  - Per-call time. The gateway's `call` log line already carried the time as
+    `duration`, and that field is unchanged. Every run record already stored
+    `duration_ms`; the shortened MCP answer of `function_call`
+    dropped it, so it now returns `run.duration_ms` next to the run id (a run without
+    an id still returns no `run`). Arguments and headers are still never logged.
+    Test: `TestMCPRowsRun`.
+  - Code on other branches. The lake crawls only the default branch unless the
+    repository was added with `branches` or `all_branches`; `commit_oid` reads only
+    crawled refs or commits and answers `not_found` for the rest (checked live: a
+    local branch name was refused with "was not crawled"). Nothing was wrong in the
+    read, so only the wording changed: the `not_found` row of `explain_symbol` now
+    names the 12-character commit it read, says other branches were not read and
+    says how to read one (crawl it, then pass `commit_oid`). Test: `TestAgentTools`.
+    Not built: indexing local branches and worktrees by default. It would need a
+    crawl of all local refs, worktree discovery, a decision on uncommitted files
+    (they are not in the lake), a refresh when a branch moves, and a `commit_oid`
+    default that follows the checked-out ref.
+  - `impact` test list. Tests now come ordered with the ones that reach a changed
+    symbol first (detail such as "calls fit, uses Truncated" kept) and the
+    same-directory-only ones after them; `args.tests=direct` drops those. Live, on
+    `src/protocol/mcpsize.go` the 19 listed tests start with `mcprows_test.go`,
+    `mcpsize_test.go` and `protocol_test.go`; with `tests=direct` only those three
+    remain. Test: `TestAgentTools`.

@@ -90,7 +90,7 @@ func TestTaskCommand(t *testing.T) {
 		"2026-12-01,2,build,-,-," + build + "\n" +
 		"2026-12-02,4,build,-,ends," + build + "\n" +
 		"2026-12-03,4,write the docs,2026-12-02,ends," + docs + "\n" +
-		"-,4,write the docs,2026-12-02,\"after_due, ends 2026-12-03\"," + docs
+		"-,-,write the docs,2026-12-02,\"after_due, ends 2026-12-03\"," + docs
 	if strings.TrimSpace(plan) != want {
 		t.Errorf("plan\n got %s\nwant %s", plan, want)
 	}

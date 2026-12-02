@@ -3,6 +3,9 @@
 # binary, on the GitHub release of that tag. The installer's default source is the newest
 # release (releases/latest/download), so publishing one is all the install needs.
 #
+# The release notes start with docs/releases/<tag>.md when it exists (docs/development.md),
+# followed by the notes GitHub generates.
+#
 # The web app (ui/app) is built once, in the job web-app, and every binary embeds it
 # (scripts/build.sh copies ui/app/dist into src/webui/dist), so `ahto serve` answers it at /
 # with the API also below /api (atlas/rfc/0002).
@@ -132,4 +135,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "ahto $TAG"
+        run: |
+          # docs/releases/<tag>.md, when it exists, is the highlights: gh puts its text first
+          # and the generated notes after it. No file means generated notes only.
+          notes=()
+          if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            "${notes[@]}" --generate-notes --title "ahto $TAG"

@@ -34,6 +34,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -94,7 +95,7 @@ func fixture(t *testing.T) string {
 
 // crawlInto crawls src into the lake of s and, as ahto crawl does, derives the read
 // models when derive is set.
-func crawlInto(t *testing.T, s lake.Settings, src string, derive bool) {
+func crawlInto(t testing.TB, s lake.Settings, src string, derive bool) {
 	t.Helper()
 	l, err := lake.Open(t.Context(), s, lake.Write)
 	if err != nil {
@@ -112,6 +113,24 @@ func crawlInto(t *testing.T, s lake.Settings, src string, derive bool) {
 		if _, err := query.Derive(t.Context(), l); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// crawlParsed crawls and derives src as crawlInto does, then parses it for symbols as
+// ahto crawl does, so the symbol tools have definitions to answer.
+func crawlParsed(t testing.TB, s lake.Settings, src string) {
+	t.Helper()
+	crawlInto(t, s, src, true)
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
+		_ = l.Close()
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -763,7 +782,7 @@ func TestContentTypeETagLRU(t *testing.T) {
 			t.Errorf("matchETag(%q) != %v", header, want)
 		}
 	}
-	c := newLRU(2)
+	c := newLRU(2, 0)
 	c.add("a", 1)
 	c.add("b", 2)
 	c.get("a")

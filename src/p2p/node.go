@@ -261,6 +261,11 @@ func (nd *Node) watch() {
 			nd.mu.Unlock()
 			nd.lg.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
 		case event.EvtPeerConnectednessChanged:
+			// A connection the gater let in before a revoke can register after enforce
+			// took its snapshot; close it here, with the check enforce uses.
+			if e.Connectedness == network.Connected && nd.cutIfDenied(nd.g.policy.Load(), e.Peer) {
+				continue
+			}
 			// The side that dialed asks for the log, so each new connection syncs once.
 			if nd.log != nil && e.Connectedness == network.Connected && nd.dialed(e.Peer) {
 				nd.goSync(e.Peer)
@@ -474,13 +479,22 @@ func (nd *Node) enforce() []peer.ID {
 	var cut []peer.ID
 	nd.pruneRouting()
 	for _, id := range nd.h.Network().Peers() {
-		if !p.Allowed(id) {
-			_ = nd.h.Network().ClosePeer(id)
+		if nd.cutIfDenied(p, id) {
 			cut = append(cut, id)
-			nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 		}
 	}
 	return cut
+}
+
+// cutIfDenied closes the connections of id when p does not allow it, and reports whether
+// it did. enforce and the connect event share it, so there is one allow check.
+func (nd *Node) cutIfDenied(p *Policy, id peer.ID) bool {
+	if p.Allowed(id) {
+		return false
+	}
+	_ = nd.h.Network().ClosePeer(id)
+	nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
+	return true
 }
 
 // Publish dials each target and trades membership entries with it; the admin tools use

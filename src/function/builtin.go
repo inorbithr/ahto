@@ -108,16 +108,34 @@ type Builtin struct {
 	Params      []Param
 	Columns     []Col
 	// Pure says the answer depends only on the repository, the commit and the args, so a
-	// call at a full commit id is cached. An answer that reads advisories is not pure.
+	// call at a full commit id is cached. An answer that reads advisories is pure only
+	// with a Version that changes with them.
 	Pure bool
+	// Version, when set, names the lake data beyond the commit that a pure answer reads,
+	// such as the advisory files. It joins the cache key, so a new version is a miss.
+	Version func() string
 	// NoRepository says the built-in reads no repository, such as the agent run table, so
 	// a call names none.
 	NoRepository bool
+	// OptionalRepository says the built-in reads every repository, such as repo_summary,
+	// unless a call names one (or repositories). It always reads the head, so a call that
+	// names a commit is refused (refuseCommit).
+	OptionalRepository bool
 	// Run answers the rows. The caller releases the reader.
 	Run func(ctx context.Context, call BuiltinCall) (array.RecordReader, error)
 }
 
 var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// refuseCommit refuses the commit a caller sent to a built-in that reads no repository or
+// every one: it answers the head. It reads the caller's commit, before resolve fills in
+// the head's id, so a call that names only a repository is not refused for it.
+func (b *Builtin) refuseCommit(commit string) error {
+	if commit != "" && (b.NoRepository || b.OptionalRepository) {
+		return status.Errorf(codes.InvalidArgument, "%s reads each repository's head and takes no commit", b.Name)
+	}
+	return nil
+}
 
 // check fills the defaults of call's args and checks them against b's params.
 func (b *Builtin) check(repository, commit string, args map[string]string) (BuiltinCall, error) {
@@ -128,7 +146,7 @@ func (b *Builtin) check(repository, commit string, args map[string]string) (Buil
 	if call.Args, err = checkArgs(b.Name, b.Params, args); err != nil {
 		return call, err
 	}
-	if repository == "" && !b.NoRepository {
+	if repository == "" && !b.NoRepository && !b.OptionalRepository {
 		return call, status.Errorf(codes.InvalidArgument, "%s needs a repository", b.Name)
 	}
 	return call, nil
@@ -256,6 +274,9 @@ func (b *Builtin) cacheKey(call BuiltinCall) string {
 	for _, k := range slices.Sorted(maps.Keys(call.Args)) {
 		fmt.Fprintf(&sb, "\x00%s=%s", k, call.Args[k])
 	}
+	if b.Version != nil {
+		sb.WriteString("\x00v=" + b.Version())
+	}
 	return sb.String()
 }
 
@@ -268,6 +289,9 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	}
 	if e.builtin == nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%s is a wasm function; call it with Call", name)
+	}
+	if err = e.builtin.refuseCommit(commit); err != nil {
+		return nil, err
 	}
 	if repository, commit, err = s.resolve(ctx, repository, commit); err != nil {
 		return nil, err
@@ -580,10 +604,16 @@ func (r *countingReader) Release() {
 }
 
 // batchCache keeps the answers of pure built-ins, the oldest out first: it reads with
-// Peek and adds with AddIfAbsent, so the order is the order of insertion.
+// Peek and adds with AddIfAbsent, so the order is the order of insertion. It is bound by
+// entries and by the bytes of the batches (proto.Size).
 type batchCache struct{ c *lru.Cache[*functionv1.Batch] }
 
-func newBatchCache(max int) *batchCache { return &batchCache{c: lru.New[*functionv1.Batch](max)} }
+func newBatchCache(entries int, bytes int64) *batchCache {
+	return &batchCache{c: lru.NewWith(lru.Options[*functionv1.Batch]{
+		Entries: entries, Bytes: bytes,
+		Size: func(b *functionv1.Batch) int64 { return int64(proto.Size(b)) },
+	})}
+}
 
 func (c *batchCache) get(key string) (*functionv1.Batch, bool) {
 	if key == "" {

@@ -68,6 +68,8 @@ lake:
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
+    answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
+    slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
     row_group_rows: 122880       # the most rows in one row group
@@ -86,6 +88,11 @@ lake:
 
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
+
+`answer_memory` bounds the caches that keep answers in memory (built-in function answers,
+wasm function results, the source state cache, kept scans, lapses and Arrow answers),
+together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
+entry counts still apply; `0MiB` turns the byte bound off (RFC 0043).
 
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
