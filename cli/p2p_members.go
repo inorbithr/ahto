@@ -411,22 +411,7 @@ func p2pPSK(ctx context.Context, cmd *ucli.Command) error {
 	}
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // crypto/rand.Read never fails
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("p2p: %s already exists; every node must hold the same key, so it is not replaced", path)
-	}
-	if err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(f, "/key/swarm/psk/1.0.0/\n/base16/\n%s\n", hex.EncodeToString(b)); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Close(); err != nil {
+	if err := writePSKFile(path, b); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `psk: %s
@@ -487,4 +472,25 @@ func expiresText(t time.Time) string {
 		return "never"
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// writePSKFile writes a libp2p pre-shared key file, 0600 in a 0700 directory, and never
+// replaces one: every node must hold the same key.
+func writePSKFile(path string, key []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("p2p: %s already exists; every node must hold the same key, so it is not replaced", path)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "/key/swarm/psk/1.0.0/\n/base16/\n%s\n", hex.EncodeToString(key)); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	return f.Close()
 }
