@@ -9010,26 +9010,26 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"repository\x18\x03 \x01(\bR\n" +
 	"repository\"B\n" +
 	"\x15AddRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"N\n" +
-	"\x15SyncRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12!\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"S\n" +
+	"\x15SyncRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12!\n" +
 	"\fwait_seconds\x18\x02 \x01(\rR\vwaitSeconds\"C\n" +
 	"\x16SyncRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"-\n" +
-	"\x17RemoveRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\">\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"2\n" +
+	"\x17RemoveRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\">\n" +
 	"\x18RemoveRepositoryResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"W\n" +
-	"\x16SetSyncScheduleRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12)\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\\\n" +
+	"\x16SetSyncScheduleRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12)\n" +
 	"\x10interval_seconds\x18\x02 \x01(\x03R\x0fintervalSeconds\"U\n" +
 	"\x17SetSyncScheduleResponse\x12:\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x1a.ahto.source.v1.RepositoryR\n" +
-	"repository\"#\n" +
-	"\x11GetSyncJobRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"?\n" +
+	"repository\"(\n" +
+	"\x11GetSyncJobRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"?\n" +
 	"\x12GetSyncJobResponse\x12)\n" +
 	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"D\n" +
 	"\x13ListSyncJobsRequest\x12\x12\n" +
