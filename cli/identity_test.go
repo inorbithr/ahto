@@ -25,7 +25,6 @@ import (
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
-	"github.com/inorbithr/ahto/src/agent"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -309,39 +308,27 @@ func TestUICode(t *testing.T) {
 	})
 }
 
-// TestShareGateNetwork: the network that gates a dispatched run is the authority member's
-// network id and is never empty with identity on, and the share list is the one instance
-// a reload changes (RFC 0034, finding of 2026-12-02).
-func TestShareGateNetwork(t *testing.T) {
-	serveIdentity(t, false, false, func(_ context.Context, m *member, _ http.Handler) {
+// TestDispatchShareGate: what `ahto serve` hands the agent service carries the authority
+// member's network (never empty with identity on) and the one share list a reload changes,
+// so a dispatched run is gated (RFC 0034, finding of 2026-12-02). A command that is not serve,
+// a node with no p2p server and a node with no identity carry neither: Network "" and nil
+// Shares, which the agent service refuses for every dispatched run.
+func TestDispatchShareGate(t *testing.T) {
+	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
 		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
-		var o agent.DispatchOptions
-		shareGate(&o, m, p2p.NewServer(nil, shares))
-		if o.Network == "" || o.Network != "acme" {
-			t.Errorf("Network = %q, want the authority member's network %q", o.Network, "acme")
-		}
-		if o.Shares != shares {
-			t.Error("Shares is not the instance a reload updates")
+		net := p2p.NewServer(nil, shares)
+		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
+		if o.Network != "acme" || o.Shares != shares {
+			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
 		}
 		if !o.Shares.Allows(o.Network, "example.com/a/b", p2p.AccessRun) {
 			t.Error("the member's network does not reach its share")
 		}
-	})
-}
-
-// TestMemberDispatchSetsShareGate: the options `ahto serve` hands the agent service carry the
-// member's network and the live share list, so a dispatched run is gated (RFC 0034). A node
-// with no identity, or no p2p server, carries neither: Network "" and nil Shares, which the
-// agent service refuses for every dispatched run.
-func TestMemberDispatchSetsShareGate(t *testing.T) {
-	serveIdentity(t, false, false, func(_ context.Context, m *member, _ http.Handler) {
-		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
-		o := memberDispatch(m, p2p.NewServer(nil, shares))
-		if o.Network != "acme" || o.Shares != shares {
-			t.Errorf("Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
-		}
 		if o.SignIn == nil || o.Recheck == nil {
 			t.Error("the member's sign-in and recheck are not set")
+		}
+		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
+			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
 		}
 		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {
 			t.Errorf("without a p2p server: Network %q, Shares %v; want empty", o.Network, o.Shares)
@@ -350,21 +337,4 @@ func TestMemberDispatchSetsShareGate(t *testing.T) {
 	if o := memberDispatch(nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
 		t.Errorf("without identity the options are not empty: %+v", o)
 	}
-}
-
-// TestDispatchOptionsCarryShareGate: what `ahto serve` builds for the agent service carries
-// the member's network and the live share list, and a command that is not serve carries
-// nothing (RFC 0034).
-func TestDispatchOptionsCarryShareGate(t *testing.T) {
-	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
-		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
-		net := p2p.NewServer(nil, shares)
-		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
-		if o.Network != "acme" || o.Shares != shares {
-			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
-		}
-		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
-			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
-		}
-	})
 }
