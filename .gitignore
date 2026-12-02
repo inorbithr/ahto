@@ -19,7 +19,7 @@ coverage.out
 !.claude/settings.json
 !.claude/skills/
 .claude/skills/*
-!.claude/skills/ahto-mcp/
+!.claude/skills/ahto-mcp
 # Build output of the SDKs.
 /sdk/rust/target/
 /sdk/rust/Cargo.lock
