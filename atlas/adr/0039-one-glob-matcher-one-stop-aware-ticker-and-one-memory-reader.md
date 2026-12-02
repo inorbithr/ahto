@@ -39,7 +39,7 @@ with a changed channel, base WatchStatus, the firecracker host idle timer, cgrou
 WaitEmpty, firecracker client and p2p dht polls) wait on more than a stop channel or a
 context, so they stay.
 
-Three more loops have the same ticker shape and stay, each for its own reason:
+Four more loops have the same ticker shape and stay, each for its own reason:
 
 - `cli/progress.go` `crawlView.tick` waits on a stop channel only. `cli` cannot import
   `src/internal/tick`, because Go's internal rule limits it to packages under `src/`. Moving
@@ -49,3 +49,4 @@ Three more loops have the same ticker shape and stay, each for its own reason:
   on the ticker, so the first call is not one interval after the start.
 - `sdk/go/probe/probe.go` `Agent.poll` calls `Refresh` before the first tick, and it lives in
   the sdk tree, which does not import `src/internal`.
+- `sdk/go/probe/probe.go` `Agent.export` batches log records from a queue, and also waits on a flush channel and the queue, so it waits on more than a stop channel. It lives in the sdk tree too.
