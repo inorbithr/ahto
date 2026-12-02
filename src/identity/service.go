@@ -69,6 +69,11 @@ type Service struct {
 	// Self is this node's peer id, the audience of its challenges: a device key signs it,
 	// so a signature made for one node never signs in at another (RFC 0030).
 	Self string
+	// Resolve names the repository a request's repo field will reach, by its id and its
+	// identity key, the way the source service resolves it (source.Server.ResolveRepo).
+	// Authorize matches a scoped role's glob on the key and then sets the field to the id. Nil, or a repo it cannot resolve to exactly one
+	// repository, leaves every scoped role out: it fails closed.
+	Resolve func(repo string) (id, key string, ok bool)
 	// Origins are the web origins passkeys are used from besides loopback ones
 	// (protocol.origins); a loopback gateway refuses every other origin itself.
 	Origins []string

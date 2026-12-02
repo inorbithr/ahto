@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -97,10 +98,22 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {
-		if repo := field(req, "repo"); repo != "" {
-			for _, sc := range g.Scoped {
-				if (protocol.Policy{Allow: []string{sc.Glob}}).Allows(repo) {
-					roles |= sc.Roles
+		// A scoped role holds for the repository the call will reach, so the glob is matched on
+		// that repository's identity key, not on the text the caller wrote. A repo that does
+		// not resolve to exactly one repository gets no scoped role.
+		if repo := field(req, "repo"); repo != "" && s.Resolve != nil {
+			if id, key, ok := s.Resolve(repo); ok {
+				held := false
+				for _, sc := range g.Scoped {
+					if repoglob.Match(sc.Glob, key) {
+						roles |= sc.Roles
+						held = true
+					}
+				}
+				// The call is then served for the repository that was checked: its field
+				// becomes the repository's id, which no later lookup can read as another.
+				if held {
+					pin(req, "repo", id)
 				}
 			}
 		}
@@ -218,6 +231,14 @@ func field(req proto.Message, name protoreflect.Name) string {
 		return ""
 	}
 	return m.Get(fd).String()
+}
+
+// pin sets the string field name of req to v.
+func pin(req proto.Message, name protoreflect.Name, v string) {
+	m := req.ProtoReflect()
+	if fd := m.Descriptor().Fields().ByName(name); fd != nil && fd.Kind() == protoreflect.StringKind && !fd.IsList() {
+		m.Set(fd, protoreflect.ValueOfString(v))
+	}
 }
 
 // refused journals a call this node refused by rights and answers err.
