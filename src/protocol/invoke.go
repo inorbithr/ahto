@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -27,6 +28,8 @@ type Stream struct {
 	ctx     context.Context // the surface's, where a session answer is set
 	person  string          // whom Options.Authorize let the call run as
 	call    grpc.ClientStream
+	answer  proto.Message // a direct unary call's answer, for Recv
+	header  metadata.MD   // a direct unary call's header metadata
 	cancel  context.CancelFunc
 	start   time.Time
 	items   int
@@ -97,6 +100,15 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 			return s, nil
 		}
 	}
+	if err == nil && b.unary != nil && !rpc.Streaming() {
+		// A local service answers in this goroutine (atlas/rfc/0043, D4). Its error is
+		// the call's status, which Recv returns, as it does over a stream.
+		out := dynamicpb.NewMessage(rpc.Method.Output())
+		if s.err = b.unary.Invoke(ctx, rpc.FullMethod(), req, out, grpc.Header(&s.header)); s.err == nil {
+			s.answer = out
+		}
+		return s, nil
+	}
 	var call grpc.ClientStream
 	if err == nil {
 		call, err = b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
@@ -132,6 +144,16 @@ func (s *Stream) Recv() (proto.Message, error) {
 		s.done, s.items = true, 1
 		return s.replay, nil
 	}
+	if s.call == nil { // a direct call: it has answered already
+		s.done = true
+		if s.err != nil {
+			return nil, s.err
+		}
+		s.items = 1
+		s.session(s.header)
+		s.claim.finish(s.answer)
+		return s.answer, nil
+	}
 	out := dynamicpb.NewMessage(s.rpc.Method.Output())
 	err := s.call.RecvMsg(out)
 	if err == nil {
@@ -146,7 +168,11 @@ func (s *Stream) Recv() (proto.Message, error) {
 		}
 		if errors.Is(err, io.EOF) {
 			s.done = true
-			s.session()
+			md, herr := s.call.Header()
+			if herr != nil {
+				md = nil
+			}
+			s.session(md)
 			s.claim.finish(out)
 			return out, nil
 		}
@@ -163,12 +189,11 @@ func (s *Stream) Recv() (proto.Message, error) {
 
 // session hands the caller the session a sign-in or sign-out of the identity service
 // answered with (MDSetSession); no other backend can set one.
-func (s *Stream) session() {
+func (s *Stream) session(header metadata.MD) {
 	if s.caller == nil || s.rpc.Method.Parent().FullName() != sessionService {
 		return
 	}
-	md, err := s.call.Header()
-	if v := md.Get(MDSetSession); err == nil && len(v) > 0 {
+	if v := header.Get(MDSetSession); len(v) > 0 {
 		s.caller.setSession(s.ctx, v[0])
 	}
 }
