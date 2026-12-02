@@ -167,7 +167,7 @@ below `decide.threshold` abstains instead of guessing.
 
 ```yaml
 decide:
-  provider: agent                  # agent (default), local, jev or human
+  provider: agent                  # agent (default), local, jev or human, or an order: agent,human
   base_url: http://127.0.0.1:8786  # the local sidecar, used when provider is local; it must be on this machine
   threshold: 0.6                   # abstain under this confidence, 0 to 1, for every provider unless the request sets one
   timeout: 10s
