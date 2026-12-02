@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -180,7 +181,15 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 		more, moreSurfaces := with(srv)
 		locals, surfaces = append(locals, more...), append(surfaces, moreSurfaces...)
 	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(),
+	hs := gatewayURL(t, "test", locals, surfaces)
+	return &fixtureServer{w: w, s: s, srv: srv, url: hs}
+}
+
+// gatewayURL serves a gateway over the local services and surfaces and answers its URL.
+// It is the one place the source tests, and the MCP benchmark, build a gateway.
+func gatewayURL(t testing.TB, version string, locals []protocol.Local, surfaces []protocol.Surface) string {
+	t.Helper()
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: version, Logger: zerolog.Nop(),
 		Local: locals, Surfaces: surfaces})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +197,22 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 	t.Cleanup(g.Close)
 	hs := httptest.NewServer(g.Router())
 	t.Cleanup(hs.Close)
-	return &fixtureServer{w: w, s: s, srv: srv, url: hs.URL}
+	return hs.URL
+}
+
+// mcpSession opens an MCP session on a gateway's /mcp endpoint (query included, such as
+// "?tools=full"). A nil client is the default one. The gateway does not expose its
+// *mcp.Server, so the transport is streamable HTTP against the httptest server.
+func mcpSession(t testing.TB, base, query string, hc *http.Client) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: base + "/mcp" + query, DisableStandaloneSSE: true, HTTPClient: hc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
 }
 
 // answer is the status and headers of an answer whose body was read and closed.

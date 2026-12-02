@@ -22,25 +22,18 @@ import (
 func TestMCPBrief(t *testing.T) {
 	_, url := serve(t, Settings{})
 	full, brief := connectTo(t, url+"/mcp?tools=full"), connectTo(t, url+"/mcp")
-	fullList, err := full.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	briefList, err := brief.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	fullList, briefList := listTools(t, full), listTools(t, brief)
 	if init := brief.InitializeResult(); !strings.Contains(init.Instructions, "max_bytes") || !strings.Contains(init.Instructions, DescribeTools) {
 		t.Errorf("instructions: %q", init.Instructions)
 	}
 	names := toolNames(t, brief)
-	if len(names) != len(fullList.Tools)+1 || !strings.Contains(strings.Join(names, ","), DescribeTools) {
+	if len(names) != len(fullList)+1 || !strings.Contains(strings.Join(names, ","), DescribeTools) {
 		t.Fatalf("brief tools: %v", names)
 	}
 	fullJSON, _ := json.Marshal(fullList)
 	briefJSON, _ := json.Marshal(briefList)
 	t.Logf("tools/list: full %d bytes, brief %d bytes", len(fullJSON), len(briefJSON))
-	for _, tool := range briefList.Tools {
+	for _, tool := range briefList {
 		if tool.Name != "base_watch" {
 			continue
 		}

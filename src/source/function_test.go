@@ -488,12 +488,7 @@ func TestBuiltinArgTypes(t *testing.T) {
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	session := mcpSession(t, f.url, "", nil)
 
 	// rest and viaMCP answer the status (200, or 400 for an error) and the answer's text.
 	rest := func(args string) (int, string) {

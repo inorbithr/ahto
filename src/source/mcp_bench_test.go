@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/rs/zerolog"
 
 	"github.com/inorbithr/ahto/src/protocol"
 )
@@ -71,25 +69,9 @@ func benchMCP(b testing.TB, srv *Server) *mcpClient {
 	if err != nil {
 		b.Fatal(err)
 	}
-	g, err := protocol.New(b.Context(), protocol.Settings{}, protocol.Options{Version: "bench", Logger: zerolog.Nop(),
-		Local:    []protocol.Local{srvLocal, fnLocal},
-		Surfaces: slices.Concat(srv.Surfaces(), fns.Surfaces())})
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(g.Close)
-	hs := httptest.NewServer(g.Router())
-	b.Cleanup(hs.Close)
+	url := gatewayURL(b, "bench", []protocol.Local{srvLocal, fnLocal}, slices.Concat(srv.Surfaces(), fns.Surfaces()))
 	c := &mcpClient{}
-	client := mcp.NewClient(&mcp.Implementation{Name: "bench", Version: "1"}, nil)
-	c.ClientSession, err = client.Connect(b.Context(), &mcp.StreamableClientTransport{
-		Endpoint: hs.URL + "/mcp", DisableStandaloneSSE: true,
-		HTTPClient: &http.Client{Transport: wireCounter{c}},
-	}, nil)
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = c.Close() })
+	c.ClientSession = mcpSession(b, url, "", &http.Client{Transport: wireCounter{c}})
 	return c
 }
 
