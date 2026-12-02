@@ -429,6 +429,26 @@ numbers are inflated; the ratio holds):
 | fresh process, queries 1-3 | 4416, 916, 676 | 335, 326, 357 |
 | quiet machine, single query | 646 | 260-300 |
 
+Commit and code phases measured (2026-12-03, #403; golang/go at the pinned commit, 68,999 commits, one repository,
+a laptop at load average 12, slow_call 0, 7 different queries, limit 3, kinds all, then one kind alone):
+
+- All kinds together: `total_ms` 190-440. `commit_ms` 170-440, `symbol_ms` 190-390, `code_ms` 152-176 (`partial`
+  true in 6 of 7 queries), `file_ms` 60-100, `person_ms` 45-155.
+- One kind alone: commit 92-127 ms, code 50-82 ms when git grep finishes and the 153 ms budget when it does not,
+  symbol 137-264 ms. So most of the commit time in the full search is the parts sharing the CPU.
+- Commit cause: the match reads every commit message (40.6 MB in 68,999 rows, one DuckDB row group, so one thread).
+  Timed with `ahto query sql` (process start, about 50 ms, included): `contains(lower(message), ...)` 150-170 ms,
+  `ilike` 140 ms, `contains` without `lower` 110 ms, bare `count(*)` 50 ms. A MATERIALIZED match CTE with the join
+  after it was 140-170 ms: no gain. The total in the answer needs every match counted, so the scan cannot stop early.
+- Code cause: `git grep` reads a tree on one thread: 170-200 ms for all of golang/go (177 MB, 78% under src/),
+  so a rare word cannot finish in the 150 ms budget. Cutting the tree into pathspecs and running 4 greps side by side
+  was tried and then dropped: the code phase moves to an in-memory index of the head tree (another session), so
+  it was not kept.
+
+Decided: no code change for the commit phase from this study. A query rewrite gains under 15%; a real cut needs
+the lowercased messages kept in memory or indexed per snapshot (about 40 MB for golang/go), which is the same shape as
+the code index and should be decided with it. #403 stays open.
+
 Bench rows for tools (2026-12-02): `scripts/speed.sh` now times the tool calls on every bench, so a slow tool
 shows up in the numbers and not only in a log line (rows: atlas/rfc/0010, "Built (2026-12-02)"). `commit_ms`
 (110-290 ms) is the next slowest search part and was not touched.
