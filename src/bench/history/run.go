@@ -38,8 +38,8 @@ var Arms = []string{FilesGit, FilesGitAhto, AhtoOnly}
 // can be answered with. The arms get every read-only tool beside them (ahtoDenied refuses only the writers): an
 // arm that lacks source_search or source_list_authors falls back to many git calls.
 var profile = []string{
-	"source_list_repositories", "source_get_schema", "source_run_query", "source_get_blame",
-	"source_list_history", "source_get_commit", "source_get_file", "function_call",
+	"source_list_repositories", "source_run_query", "source_get_blame",
+	"source_list_history", "source_get_file", "function_call",
 }
 
 // filesTools are the plain git arms' tools. Bash runs in Claude Code's sandbox: it writes

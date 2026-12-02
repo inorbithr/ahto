@@ -91,24 +91,23 @@ var coreInstructions = `ahto answers questions about git repositories from a lak
 	`with skip (or start_line) set to it. A commit argument is optional and reads the default branch head.`
 
 // coreNotes are added to the descriptions of a core view's tools: which tool answers
-// what, and the tables a query reads without source_get_schema first.
+// what, and the tables a query reads, since the core view has no source_get_schema.
 var coreNotes = map[string]string{
 	"source_list_repositories": `Call it first: the other tools take the repository ids it answers.`,
-	"source_run_query": `Counts, rankings, anything across many commits or files: one query. Tables, ` +
-		`no source_get_schema needed: commits(commit_oid, parent_count, author_name, author_email, author_ts, ` +
-		`committer_ts, message); repositories(repo_id, display_name host/path); repo_commits(repo_id, ` +
-		`commit_oid); changes(commit_oid, status A/D/M/T, path, old_oid, new_oid) against the first parent; ` +
-		`path_changes, the same rows with path, commit_oid, status, author_name, author_email, author_ts, ` +
-		`subject, line_count, language, is_test; commit_parents(commit_oid, idx, parent_oid). ` +
-		`head_commits(repo id or name) is the default branch's commits, what git log lists, with repo_id: ` +
-		`count and rank from it, not from repo_commits (every branch). head_commits(NULL) is every ` +
-		`repository's: compare repositories in one query by grouping on repo_id or with INTERSECT. Times are Unix seconds; author_email is a hash: group on it, show author_name. Match a file ` +
-		`with path = 'dir/file'. Hot files: function_call hot_files; files or lines under a directory: ` +
-		`language_breakdown.`,
-	"function_call": `Call explain_symbol with args.name; hot_files with the commit and args last, or ` +
-		`since and until, along the commit's ancestors. A type's exported methods and fields: exported_api ` +
-		`with args.container and args.path. Files and lines under a directory, at any depth: ` +
-		`language_breakdown with args.path.`,
+	"source_run_query": `Counts, rankings, anything across many commits or files: one query. Tables: ` +
+		`commits(commit_oid, parent_count, author_name, author_email, author_ts, committer_ts, message); ` +
+		`repositories(repo_id, display_name host/path); changes(commit_oid, status A/D/M/T, path, old_oid, ` +
+		`new_oid) against the first parent; path_changes, the same rows with path, commit_oid, status, ` +
+		`author_name, author_email, author_ts, subject, line_count, language, is_test; ` +
+		`commit_parents(commit_oid, idx, parent_oid). head_commits(repo id or name) is what git log lists, ` +
+		`with repo_id: count from it; head_commits(NULL) is every repository's, so across repositories ` +
+		`group on repo_id or INTERSECT. A path is the whole path from the repository root: match a file ` +
+		`with path = '...'. Times are Unix seconds: ` +
+		`git log --since and --until compare committer_ts, and --no-merges is parent_count < 2. ` +
+		`author_email is a hash: group on it, show author_name.`,
+	"function_call": `explain_symbol with args.name; hot_files with args last, or since and until; ` +
+		`exported_api with args.container and args.path (a type's methods and fields); language_breakdown ` +
+		`with args.path (files and lines under a directory).`,
 	"source_list_authors": `Who owns a file or directory: this, with path.`,
 	"source_get_blame":    `Who last changed a file's lines: set authors_only.`,
 	"source_get_file":     `Read part of a file with start_line and end_line.`,
@@ -463,8 +462,9 @@ func objectMembers(raw []byte) ([]member, bool) {
 // {}, at any depth, and so an object left with no fields. A list keeps every item, since
 // a place in a list means something (a column's values, its nulls). ToJSON writes every
 // field so a REST answer keeps one shape; a model reads every byte of an MCP answer, and
-// in a short rows answer the empty lists were about a quarter of it. Zeros, false and
-// empty strings stay, so a count of 0 still reads as 0.
+// in a short rows answer the empty lists were about a quarter of it. A field that is
+// false goes too, as protobuf's JSON leaves it out (a flag like truncated is news only
+// when set). Zeros and empty strings stay, so a count of 0 still reads as 0.
 func prune(raw []byte) []byte {
 	out, _ := pruneValue(raw)
 	return out
@@ -474,7 +474,7 @@ func prune(raw []byte) []byte {
 func pruneValue(raw []byte) ([]byte, bool) {
 	raw = bytes.TrimSpace(raw)
 	switch {
-	case string(raw) == "null":
+	case string(raw) == "null", string(raw) == "false":
 		return raw, true
 	case len(raw) > 0 && raw[0] == '{':
 		members, ok := objectMembers(raw)

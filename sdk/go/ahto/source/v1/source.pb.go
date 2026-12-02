@@ -8516,7 +8516,10 @@ type GetBlameRequest struct {
 	EndLine int32 `protobuf:"varint,5,opt,name=end_line,json=endLine,proto3" json:"end_line,omitempty"`
 	// Answer only authors: the lines of the range each author last changed, most first,
 	// without hunks or commits.
-	AuthorsOnly   bool `protobuf:"varint,6,opt,name=authors_only,json=authorsOnly,proto3" json:"authors_only,omitempty"`
+	AuthorsOnly bool `protobuf:"varint,6,opt,name=authors_only,json=authorsOnly,proto3" json:"authors_only,omitempty"`
+	// With authors_only: the most authors to answer, those with the most lines; 0 means 10.
+	// authors_total says how many there are.
+	Limit         int32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8593,6 +8596,13 @@ func (x *GetBlameRequest) GetAuthorsOnly() bool {
 	return false
 }
 
+func (x *GetBlameRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
 // GetBlameResponse is the output of GetBlame.
 type GetBlameResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -8606,8 +8616,10 @@ type GetBlameResponse struct {
 	Truncated bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// With truncated: the start_line that reads on from where the hunks stopped.
 	NextStartLine int32 `protobuf:"varint,5,opt,name=next_start_line,json=nextStartLine,proto3" json:"next_start_line,omitempty"`
-	// With authors_only: each author of the range once, by most lines first.
-	Authors       []*BlameAuthor `protobuf:"bytes,6,rep,name=authors,proto3" json:"authors,omitempty"`
+	// With authors_only: each author of the range once, by most lines first, up to limit.
+	Authors []*BlameAuthor `protobuf:"bytes,6,rep,name=authors,proto3" json:"authors,omitempty"`
+	// With authors_only: how many authors the range has, answered or not.
+	AuthorsTotal  int32 `protobuf:"varint,7,opt,name=authors_total,json=authorsTotal,proto3" json:"authors_total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8682,6 +8694,13 @@ func (x *GetBlameResponse) GetAuthors() []*BlameAuthor {
 		return x.Authors
 	}
 	return nil
+}
+
+func (x *GetBlameResponse) GetAuthorsTotal() int32 {
+	if x != nil {
+		return x.AuthorsTotal
+	}
+	return 0
 }
 
 // BlameAuthor is how many lines of a blame one author last changed.
@@ -9616,7 +9635,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1f\n" +
 	"\bposition\x18\x03 \x01(\x05H\x00R\bposition\x88\x01\x01\x12\x16\n" +
 	"\x06length\x18\x04 \x01(\x05R\x06lengthB\v\n" +
-	"\t_position\"\xb3\x01\n" +
+	"\t_position\"\xc9\x01\n" +
 	"\x0fGetBlameRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x17\n" +
@@ -9624,7 +9643,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\n" +
 	"start_line\x18\x04 \x01(\x05R\tstartLine\x12\x19\n" +
 	"\bend_line\x18\x05 \x01(\x05R\aendLine\x12!\n" +
-	"\fauthors_only\x18\x06 \x01(\bR\vauthorsOnly\"\x98\x02\n" +
+	"\fauthors_only\x18\x06 \x01(\bR\vauthorsOnly\x12\x14\n" +
+	"\x05limit\x18\a \x01(\x05R\x05limit\"\xbd\x02\n" +
 	"\x10GetBlameResponse\x12/\n" +
 	"\x05hunks\x18\x01 \x03(\v2\x19.ahto.source.v1.BlameHunkR\x05hunks\x125\n" +
 	"\acommits\x18\x02 \x03(\v2\x1b.ahto.source.v1.BlameCommitR\acommits\x12\x1f\n" +
@@ -9632,7 +9652,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"totalLines\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12&\n" +
 	"\x0fnext_start_line\x18\x05 \x01(\x05R\rnextStartLine\x125\n" +
-	"\aauthors\x18\x06 \x03(\v2\x1b.ahto.source.v1.BlameAuthorR\aauthors\"k\n" +
+	"\aauthors\x18\x06 \x03(\v2\x1b.ahto.source.v1.BlameAuthorR\aauthors\x12#\n" +
+	"\rauthors_total\x18\a \x01(\x05R\fauthorsTotal\"k\n" +
 	"\vBlameAuthor\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\tR\x06author\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x14\n" +

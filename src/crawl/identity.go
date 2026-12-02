@@ -167,9 +167,23 @@ func (c *Catalog) Select(name, what string) (lake.RepositoryRow, error) {
 		}
 	}
 	if len(live) != 1 {
-		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s", len(live), what)
+		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s%s", len(live), what, repoNames(live))
 	}
 	return live[0], nil
+}
+
+// repoNames lists up to 20 repositories by the name they are shown by, so a caller that
+// named none can name one in its next call without listing them first.
+func repoNames(rows []lake.RepositoryRow) string {
+	if len(rows) == 0 || len(rows) > 20 {
+		return ""
+	}
+	names := make([]string, len(rows))
+	for i, r := range rows {
+		names[i] = lake.DisplayName(r.DisplayName, r.IdentityKey)
+	}
+	sort.Strings(names)
+	return ": " + strings.Join(names, ", ")
 }
 
 // byIdentity returns the repository that is not removed with the identity key.

@@ -27,11 +27,13 @@ type view struct {
 // coreTools are the tools an agent answering questions about code and history calls:
 // /mcp?tools=core lists only them, so its model reads a list a fraction of the whole.
 // Measured on the history benchmark, agents call these and almost never the rest.
+// source_get_schema, source_get_commit and function_list are left out: the notes name the
+// tables and the built-ins, and no agent on the benchmark called them.
 var coreTools = []string{
-	"source_list_repositories", "source_get_schema", "source_run_query",
-	"source_list_history", "source_list_authors", "source_get_blame", "source_get_commit",
+	"source_list_repositories", "source_run_query",
+	"source_list_history", "source_list_authors", "source_get_blame",
 	"source_get_file", "source_find_files", "source_search",
-	"function_call", "function_list",
+	"function_call",
 }
 
 // maxViews bounds the views the gateway keeps. Past it, a view is built for its

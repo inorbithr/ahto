@@ -87,8 +87,14 @@ func TestBlameMatchGit(t *testing.T) {
 					t.Errorf("blame %s at %s: author %v", p, c, a)
 				}
 			}
-			if !maps.Equal(gotBy, wantBy) || total != len(want) || len(sum.GetHunks()) > 0 || len(sum.GetCommits()) > 0 {
-				t.Errorf("blame %s at %s authors_only: %v (%d hunks), want %v", p, c, gotBy, len(sum.GetHunks()), wantBy)
+			if !maps.Equal(gotBy, wantBy) || total != len(want) || len(sum.GetHunks()) > 0 || len(sum.GetCommits()) > 0 || int(sum.GetAuthorsTotal()) != len(wantBy) {
+				t.Errorf("blame %s at %s authors_only: %v (%d hunks, %d in all), want %v", p, c, gotBy, len(sum.GetHunks()), sum.GetAuthorsTotal(), wantBy)
+			}
+			// A limit keeps the authors with the most lines and still counts them all.
+			var top sourcev1.GetBlameResponse
+			f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {c}, "path": {p}, "authors_only": {"true"}, "limit": {"1"}}, &top)
+			if len(top.GetAuthors()) != 1 || top.GetAuthors()[0].GetLines() != sum.GetAuthors()[0].GetLines() || int(top.GetAuthorsTotal()) != len(wantBy) {
+				t.Errorf("blame %s at %s authors_only limit 1: %v (%d in all), want the first of %v", p, c, top.GetAuthors(), top.GetAuthorsTotal(), sum.GetAuthors())
 			}
 			// A range is the same lines, cut at both ends, with only the commits it names.
 			if len(want) >= 3 {

@@ -45,7 +45,7 @@ func TestMCPRowsNumbers(t *testing.T) {
 		{Name: "u", Type: functionv1.ColumnType_COLUMN_TYPE_UINT64, Uints: []uint64{1 << 53, 1<<53 + 1, 1 << 63, 1<<64 - 1, 0}},
 	}}})
 	want := `{"columns":["n","f","u"],"rows":[[9007199254740992,0.5,9007199254740992],["9007199254740993",1e+300,"9007199254740993"],` +
-		`[-9007199254740992,-2,"9223372036854775808"],["-9007199254740993",0,"18446744073709551615"],[42,3,0]],"cached":false}`
+		`[-9007199254740992,-2,"9223372036854775808"],["-9007199254740993",0,"18446744073709551615"],[42,3,0]]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -62,7 +62,7 @@ func TestMCPRowsNulls(t *testing.T) {
 		}},
 		Logs: []string{"one line"},
 	})
-	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>",null,null]],"logs":["one line"],"cached":false}`
+	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>",null,null]],"logs":["one line"]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -73,17 +73,17 @@ func TestMCPRowsNulls(t *testing.T) {
 func TestMCPRowsRun(t *testing.T) {
 	run := &functionv1.FunctionRun{Id: "7", Function: "hot_files", Version: "builtin", Status: "ok", RowsIn: 0, RowsOut: 3, DurationMs: 12}
 	ok := &functionv1.CallResponse{Rows: &functionv1.Batch{}, Run: run}
-	if got := mcpAnswer(t, ok); got != `{"cached":false,"run":{"id":"7"}}` {
+	if got := mcpAnswer(t, ok); got != `{"run":{"id":"7"}}` {
 		t.Errorf("ok: %s", got)
 	}
 	failed := proto.Clone(ok).(*functionv1.CallResponse)
 	failed.Run.Status, failed.Run.Error = "failed", &functionv1.Error{Message: "boom"}
 	failed.Error = &functionv1.Error{Message: "boom"}
-	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"cached":false,"run":{"id":"7","status":"failed"}}` {
+	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"run":{"id":"7","status":"failed"}}` {
 		t.Errorf("failed: %s", got)
 	}
 	// A test run has no id: an ok one leaves the run out.
-	if got := mcpAnswer(t, &functionv1.TestResponse{Run: &functionv1.FunctionRun{Status: "ok", RowsOut: 1}}); got != `{"cached":false}` {
+	if got := mcpAnswer(t, &functionv1.TestResponse{Run: &functionv1.FunctionRun{Status: "ok", RowsOut: 1}}); got != `{}` {
 		t.Errorf("test: %s", got)
 	}
 	for name, m := range map[string]proto.Message{"rest": ok, "get_run": &functionv1.GetRunResponse{Run: run}} {

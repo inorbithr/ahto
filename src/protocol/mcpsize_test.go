@@ -145,11 +145,12 @@ func TestSizeOptions(t *testing.T) {
 	}
 }
 
-// TestPrune leaves out fields that hold nothing, at any depth, and keeps list places,
-// zeros, false, empty strings and the text of what stays.
+// TestPrune leaves out fields that hold nothing or false, at any depth, and keeps list
+// places (a false among them), zeros, empty strings and the text of what stays.
 func TestPrune(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
-		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":""}`, `{"d":0,"e":false,"f":""}`},
+		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":"","g":true}`, `{"d":0,"f":"","g":true}`},
+		{`{"truncated":false}`, `{}`},
 		{`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""],"ints":[],"nulls":[]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]},"logs":[],"error":null}`,
 			`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]}}`},
 		{`{"a":{"b":{"c":[]}},"k":1}`, `{"k":1}`},
@@ -477,5 +478,29 @@ func TestCoreNotes(t *testing.T) {
 	}
 	if other := (&mcp.Tool{Name: "source_get_tree"}); coreTool(other) != other {
 		t.Error("coreTool changed a tool with no note")
+	}
+}
+
+// A core view has no describe_tools, and what it adds to its tools stays small: a client
+// sends the whole tool list with every turn of a conversation.
+func TestMCPCoreList(t *testing.T) {
+	_, url := serve(t, Settings{})
+	if names := toolNames(t, connectTo(t, url+"/mcp?tools=core")); slices.Contains(names, DescribeTools) {
+		t.Errorf("core view lists %s: %v", DescribeTools, names)
+	}
+	if names := toolNames(t, connectTo(t, url+"/mcp")); !slices.Contains(names, DescribeTools) {
+		t.Errorf("brief view lacks %s: %v", DescribeTools, names)
+	}
+	for _, name := range []string{"source_get_schema", "source_get_commit", "function_list"} {
+		if (view{core: true}).has(name) {
+			t.Errorf("core view has %s", name)
+		}
+	}
+	n := len(coreInstructions)
+	for _, note := range coreNotes {
+		n += len(note)
+	}
+	if budget := 1700; n > budget {
+		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
 	}
 }

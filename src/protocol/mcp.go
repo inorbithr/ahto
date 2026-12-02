@@ -39,7 +39,8 @@ func (g *Gateway) buildMCP(t *table) {
 }
 
 // newMCP is one MCP server of the gateway, with its instructions (the short ones for a
-// core view); a brief one also has describe_tools.
+// core view); a brief one also has describe_tools, except a core one, whose notes say
+// what its tools need and whose every listed tool costs each turn of a conversation.
 func (g *Gateway) newMCP(v view) *mcp.Server {
 	text := instructions
 	if v.core {
@@ -59,7 +60,7 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
-	if v.brief {
+	if v.brief && !v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
 	return s

@@ -161,15 +161,20 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		out = blameLines(out, max(start, 1), end)
 	}
 	if req.GetAuthorsOnly() {
-		return blameAuthors(out), nil
+		return blameAuthors(out, int(req.GetLimit())), nil
 	}
 	return out, nil
 }
 
+// blameAuthorsLimit is how many authors an authors_only blame answers when the request
+// names no limit: who owns a file is its first few authors, and a file of a long-lived
+// project can have dozens.
+const blameAuthorsLimit = 10
+
 // blameAuthors sums a blame up by author: the lines each one last changed and the
-// commits they come from, most lines first, then by name. An author is their email, or
-// their name where the email is hidden.
-func blameAuthors(b *sourcev1.GetBlameResponse) *sourcev1.GetBlameResponse {
+// commits they come from, most lines first, then by name, the first limit of them (0 is
+// blameAuthorsLimit). An author is their email, or their name where the email is hidden.
+func blameAuthors(b *sourcev1.GetBlameResponse, limit int) *sourcev1.GetBlameResponse {
 	by := map[string]*sourcev1.BlameCommit{}
 	for _, c := range b.GetCommits() {
 		by[c.GetCommit()] = c
@@ -204,6 +209,11 @@ func blameAuthors(b *sourcev1.GetBlameResponse) *sourcev1.GetBlameResponse {
 		}
 		return cmp.Compare(x.GetAuthor(), y.GetAuthor())
 	})
+	if limit <= 0 {
+		limit = blameAuthorsLimit
+	}
+	out.AuthorsTotal = int32(len(out.Authors))
+	out.Authors = out.Authors[:min(limit, len(out.Authors))]
 	return out
 }
 
