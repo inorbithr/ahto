@@ -226,7 +226,7 @@ func BenchmarkGetFileCold(b *testing.B) {
 // TestGetFileSurvivesANewManifest: a manifest that leaves the repository's snapshot as it was
 // (a crawl or a sync of another repository) starts a new state with a cold cache, and the
 // file answer is still the one computed before. A crawl that makes a new snapshot reads it
-// again (issue 348, ADR 0040).
+// again (issue 348, ADR 0041).
 func TestGetFileSurvivesANewManifest(t *testing.T) {
 	f := serve(t, fixture(t))
 	ctx := t.Context()

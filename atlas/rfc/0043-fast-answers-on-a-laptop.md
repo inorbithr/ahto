@@ -142,6 +142,27 @@ lake:
   and metadata keep working, because the gateway already builds the outgoing context.
 - Streams keep `bufconn` until the direct channel supports them; unary calls are the hot
   path for agents.
+- Aliasing (decided 2026-12-02, built in chunk 2): the direct channel still encodes and
+  decodes each message once, with grpc's own proto codec. It does not hand the gateway's
+  request to the handler, or the handler's reply to the gateway. Three reasons. Shared
+  memory would let a handler keep or change a message the caller still holds. The gateway
+  speaks `dynamicpb` and the handlers speak generated types, so `proto.Merge` cannot copy
+  between them. And going through the codec keeps UTF-8 checks, size limits and every error
+  text the same as on `bufconn`. `BenchmarkDirect` in `src/inproc` measured the cost on an
+  Apple M4 Pro: about 0.5 µs and 9 allocations for a 64-byte request and reply, and about
+  2 µs for 9 KB. The whole direct call takes about 2 µs, against about 22 µs on `bufconn`.
+- What the direct channel keeps (tested over both paths in `src/inproc/direct_test.go`):
+  - unary interceptors, in order;
+  - incoming metadata built from the outgoing metadata, with reserved headers dropped, and
+    nothing else from the caller's context;
+  - `SetHeader`, `SendHeader`, `SetTrailer` and the `Header` and `Trailer` call options;
+  - deadlines and cancellation;
+  - the same status codes and messages, size limits included.
+- What it does not keep: the call returns when the handler does. A handler that ignores
+  its context holds the caller past the deadline. On `bufconn` the caller returns at the
+  deadline and the handler runs on.
+- `NewStream` always goes to `bufconn`. So do methods that were not registered through
+  `Pipe.RegisterService`, and every call after `Close`.
 - Only if D3 shows the warm call still above 100 µs after this: a gateway answer cache that
   keeps the encoded JSON of a read-only, pure call at a full commit id, keyed by method,
   request bytes, the caller's visibility (public or local, and the person when `Authorize`
@@ -218,3 +239,25 @@ tens of thousands of them.
 ## Status log
 
 - 2026-12-02: proposed.
+- 2026-12-02: chunk 2 (D4) built.
+  - What changed: `inproc.Direct` is a `grpc.ClientConnInterface` on the existing `Pipe`.
+    It calls a local service's unary handler in the caller's goroutine. `Gateway.Invoke`
+    sends a local service's unary calls through it, and streams stay on `bufconn`. The
+    task CLI uses it too.
+  - The hop alone (`BenchmarkDirect`, Apple M4 Pro): about 22 µs and 177 allocations on
+    `bufconn`, against about 2 µs and 55 allocations direct, for a 64-byte call. With a
+    9 KB reply, about 28 µs against about 4 µs.
+  - The whole MCP call (D3 benchmark, warm, best p50 of six interleaved runs):
+
+    | Tool | p50 before | p50 after | allocs/op before | allocs/op after |
+    |---|---|---|---|---|
+    | `explain_symbol` | 797 µs | 808 µs | 6,651 | 6,524 |
+    | `impact` | 799 µs | 732 µs | 6,752 | 6,622 |
+    | `get_file` | 484 µs | 440 µs | 2,515 | 2,391 |
+
+  - Every warm call saves about 125 allocations and 6 to 9 KB. The time saved is about
+    20 µs, which is smaller than the noise on a shared, loaded machine, so this run does
+    not show it.
+  - Warm is not under 100 µs p50, so the target is not met. The direct hop was about 3% of
+    a warm call. The rest is the MCP and HTTP layers and the JSON work, so they are the next
+    thing to profile. The D4 gateway answer cache is the fallback.

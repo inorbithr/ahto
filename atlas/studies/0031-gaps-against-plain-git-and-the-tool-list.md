@@ -421,7 +421,7 @@ What was decided and built:
   manifest of the same snapshot (`BenchmarkGetFileNewManifest`) took about 10 ms under heavy machine load, against
   100 ms for the cold whole file measured in the same run; the quiet cold figure is 44 ms.
 - Tests: `TestGetFileSurvivesANewManifest`, `TestGetFilePastEndSkipsOwners`, `TestLoginsOf` in
-  src/source/getfile_bench_test.go. See ADR 0040.
+  src/source/getfile_bench_test.go. See ADR 0041.
 
 Not done: the per-state entries phase (stats and chain build) is unchanged; the benchmarks were noisy because the
 machine was loaded by other sessions at times, so the quiet-run numbers above are the ones to trust.

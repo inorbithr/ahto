@@ -1,6 +1,6 @@
 ---
 kind: adr
-number: 40
+number: 41
 title: A file answer is kept across manifests by snapshot and logins
 status: accepted
 date: 2026-12-02

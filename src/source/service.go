@@ -199,7 +199,7 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *cal
 		// yet the answer is the same when this repository's snapshot, the author logins files and
 		// the lake are: owners and co-changes follow the first-parent history up to the commit
 		// and the .mailmap at the snapshot's head, and the profiles come from author_logins.
-		// So the answer is kept across states under all of them (issue 348, ADR 0040).
+		// So the answer is kept across states under all of them (issue 348, ADR 0041).
 		hide := s.public.Load()
 		ck := strings.Join([]string{"GetFile", st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, strconv.FormatBool(hide), string(commit), req.GetPath()}, "\x00")
 		if v, ok := s.kept.get(ck); ok {
