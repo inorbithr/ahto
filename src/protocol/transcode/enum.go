@@ -63,14 +63,49 @@ func sharedPrefix(values protoreflect.EnumValueDescriptors) string {
 	return ""
 }
 
-// enumNames lists the names an enum takes, for an error.
-func enumNames(ed protoreflect.EnumDescriptor) string {
-	values := ed.Values()
+// requestError is a refusal written for the caller: it names the field and what the
+// request may hold, so the surfaces answer with it as it is, with no "transcode:" or
+// "proto:" in front. enumError, unknownField and oneofConflict are the only builders.
+type requestError struct{ msg string }
+
+func (e *requestError) Error() string { return e.msg }
+
+// enumError refuses a name no value of the enum fits and lists the names it takes.
+func enumError(fd protoreflect.FieldDescriptor, s string) error {
+	values := fd.Enum().Values()
 	names := make([]string, 0, values.Len())
 	for i := range values.Len() {
 		names = append(names, string(values.Get(i).Name()))
 	}
+	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", s, fd.Enum().Name(), strings.Join(names, ", "))}
+}
+
+// fieldNames lists the fields of a message by the names its schema uses.
+func fieldNames(md protoreflect.MessageDescriptor) string {
+	fields := md.Fields()
+	names := make([]string, 0, fields.Len())
+	for i := range fields.Len() {
+		names = append(names, string(fields.Get(i).Name()))
+	}
 	return strings.Join(names, ", ")
+}
+
+// unknownField refuses a field the message does not have and lists the ones it has. A
+// message with none (a tool that takes no arguments) says so.
+func unknownField(md protoreflect.MessageDescriptor, name string) error {
+	if md.Fields().Len() == 0 {
+		return &requestError{fmt.Sprintf("unknown field %q: this takes no arguments", name)}
+	}
+	return &requestError{fmt.Sprintf("unknown field %q: the fields are %s", name, fieldNames(md))}
+}
+
+// oneofConflict refuses two fields of one oneof, which exclude each other.
+func oneofConflict(od protoreflect.OneofDescriptor, set []string) error {
+	names := make([]string, 0, od.Fields().Len())
+	for i := range od.Fields().Len() {
+		names = append(names, string(od.Fields().Get(i).Name()))
+	}
+	return &requestError{fmt.Sprintf("fields %s exclude each other: set only one of %s", strings.Join(set, " and "), strings.Join(names, ", "))}
 }
 
 // unmarshal reads JSON into a message as protojson does, after fixFields rewrites what
@@ -102,8 +137,12 @@ func unmarshal(raw []byte, m proto.Message) error {
 // leaves alone what it does not know, so protojson says what is wrong with it.
 func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	obj, ok := v.(map[string]any)
-	if !ok {
+	// A well-known type (Struct, Timestamp, Any) reads JSON of its own shape.
+	if !ok || md.FullName().Parent() == "google.protobuf" {
 		return false, nil
+	}
+	if err := checkOneofs(md, obj); err != nil {
+		return false, err
 	}
 	changed := false
 	for k, fv := range obj {
@@ -112,7 +151,7 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 			fd = md.Fields().ByName(protoreflect.Name(k))
 		}
 		if fd == nil {
-			continue
+			return false, unknownField(md, k)
 		}
 		if fd.IsMap() {
 			c, err := mapStrings(fd, fv)
@@ -136,7 +175,7 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 				}
 				ev := enumValue(fd.Enum(), s)
 				if ev == nil {
-					return false, fmt.Errorf("field %s: %q is not a value of %s: %s", fd.Name(), s, fd.Enum().Name(), enumNames(fd.Enum()))
+					return false, fmt.Errorf("field %s: %w", fd.Name(), enumError(fd, s))
 				}
 				if string(ev.Name()) != s {
 					items[i] = string(ev.Name())
@@ -155,6 +194,30 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// checkOneofs refuses an object that sets two fields of one oneof. A null sets none.
+func checkOneofs(md protoreflect.MessageDescriptor, obj map[string]any) error {
+	for i := range md.Oneofs().Len() {
+		od := md.Oneofs().Get(i)
+		if od.IsSynthetic() {
+			continue
+		}
+		var set []string
+		for j := range od.Fields().Len() {
+			fd := od.Fields().Get(j)
+			for _, k := range []string{fd.JSONName(), string(fd.Name())} {
+				if v, ok := obj[k]; ok && v != nil {
+					set = append(set, string(fd.Name()))
+					break
+				}
+			}
+		}
+		if len(set) > 1 {
+			return oneofConflict(od, set)
+		}
+	}
+	return nil
 }
 
 // mapStrings writes a number or a boolean given as a value of a map<string, string>

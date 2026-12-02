@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/inorbithr/ahto/sdk/go"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 )
@@ -323,4 +324,54 @@ func TestSchemaMapScalars(t *testing.T) {
 	if !reflect.DeepEqual(counts["additionalProperties"], map[string]any{"type": "integer"}) {
 		t.Errorf("map<string, int32> schema: %v", counts)
 	}
+}
+
+// refusal checks an answer written for the caller: it names the field and the accepted
+// fields and has no decoder prefix.
+func refusal(t *testing.T, name string, err error, want ...string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s: want an error", name)
+		return
+	}
+	got := err.Error()
+	if strings.Contains(got, "proto:") || strings.Contains(got, "transcode:") {
+		t.Errorf("%s: %q has a decoder prefix", name, got)
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("%s: %q does not say %q", name, got, w)
+		}
+	}
+}
+
+// TestUnknownField checks that a field the request does not have is refused with its
+// name and the fields it has, through the MCP path (FromJSON) and the REST path (Bind).
+func TestUnknownField(t *testing.T) {
+	md := (&sourcev1.SearchRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"text":"x","state":"open"}`))
+	refusal(t, "FromJSON", err, `"state"`, "text", "kinds")
+	_, err = Bind(md, Binding{Verb: "POST", Body: "*"}, nil, nil, []byte(`{"text":"x","state":"open"}`))
+	refusal(t, "Bind", err, `"state"`, "text", "kinds")
+}
+
+// TestOneofConflict checks that two fields of one oneof are refused, each named, with
+// the fields of the oneof.
+func TestOneofConflict(t *testing.T) {
+	md := (&functionv1.AddRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"folder":"/x","fetch":{}}`))
+	refusal(t, "FromJSON", err, "folder", "fetch", "exclude each other", "upload")
+	if _, err := FromJSON(md, []byte(`{"folder":"/x"}`)); err != nil {
+		t.Errorf("one field of the oneof: %v", err)
+	}
+	if _, err := FromJSON(md, []byte(`{"folder":"/x","fetch":null}`)); err != nil {
+		t.Errorf("null is not set: %v", err)
+	}
+}
+
+// TestNoArguments checks that an argument to a request with no fields says it takes none.
+func TestNoArguments(t *testing.T) {
+	md := (&basev1.GetInfoRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"limit":5}`))
+	refusal(t, "FromJSON", err, `"limit"`, "takes no arguments")
 }
