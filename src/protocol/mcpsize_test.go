@@ -200,7 +200,7 @@ func TestMCPTaskExportFit(t *testing.T) {
 			t.Fatalf("skip %d: _truncated %+v", skip, c)
 		}
 		for _, o := range got.Export.Ops {
-			if o.Seq != "0" && o.Seq != fmt.Sprint(seen) && seen != 0 {
+			if o.Seq != fmt.Sprint(seen) {
 				t.Fatalf("op %s is not op %d", o.Seq, seen)
 			}
 			seen++
@@ -212,6 +212,103 @@ func TestMCPTaskExportFit(t *testing.T) {
 	}
 	if seen != n {
 		t.Errorf("read %d ops of %d", seen, n)
+	}
+	// A skip past the total answers no op, says so, and ends the walk.
+	part := fit(raw, 2048, n+5)
+	var past struct {
+		Export struct {
+			Ops []json.RawMessage `json:"ops"`
+		} `json:"export"`
+		Cut *Truncated `json:"_truncated"`
+	}
+	if err := json.Unmarshal(part, &past); err != nil {
+		t.Fatalf("skip past the end: %v %s", err, part)
+	}
+	if c := past.Cut; len(part) > 2048 || len(past.Export.Ops) != 0 || c == nil || c.Total != n || c.Skipped != n || c.Returned != 0 || c.NextSkip != 0 {
+		t.Errorf("skip past the end: %d bytes, _truncated %+v", len(part), past.Cut)
+	}
+}
+
+// An item larger than the cap still comes back, alone, so that next_skip moves on and
+// the walk ends; the answer is then over the cap.
+func TestMCPFitItemOverCap(t *testing.T) {
+	const n = 5
+	ex := &taskv1.TaskExport{Format: "ahto.task.v1", PeerId: "peer"}
+	for i := range n {
+		ex.Ops = append(ex.Ops, &taskv1.Op{OpId: fmt.Sprintf("op-%d", i), Seq: int64(i), Body: strings.Repeat("b", 1500)})
+	}
+	raw, err := mcpJSON(dynamic(t, &taskv1.ExportResponse{Export: ex}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = prune(raw)
+	seen := 0
+	for skip := 0; seen <= n; {
+		part := fit(raw, 1024, skip)
+		var got struct {
+			Export struct {
+				Ops []struct {
+					Seq string `json:"seq"`
+				} `json:"ops"`
+			} `json:"export"`
+			Cut *Truncated `json:"_truncated"`
+		}
+		if err := json.Unmarshal(part, &got); err != nil {
+			t.Fatalf("skip %d: %v", skip, err)
+		}
+		if c := got.Cut; c == nil || len(got.Export.Ops) != 1 || c.Returned != 1 || c.Skipped != skip || got.Export.Ops[0].Seq != fmt.Sprint(seen) {
+			t.Fatalf("skip %d: %d ops, _truncated %+v", skip, len(got.Export.Ops), got.Cut)
+		}
+		seen++
+		if got.Cut.NextSkip == 0 {
+			break
+		}
+		if got.Cut.NextSkip != skip+1 {
+			t.Fatalf("skip %d: next_skip %d does not move on by one", skip, got.Cut.NextSkip)
+		}
+		skip = got.Cut.NextSkip
+	}
+	if seen != n {
+		t.Errorf("read %d ops of %d", seen, n)
+	}
+}
+
+// A list beside the cut one in the same object is cut too, and left out of a page after
+// the first, with "also" saying so.
+func TestMCPFitInnerSideList(t *testing.T) {
+	var ops, tags []string
+	for i := range 40 {
+		ops = append(ops, fmt.Sprintf(`{"n":%d,"p":"%s"}`, i, strings.Repeat("o", 100)))
+	}
+	for i := range 100 {
+		tags = append(tags, fmt.Sprintf(`"tag-%03d-%s"`, i, strings.Repeat("t", 20)))
+	}
+	raw := []byte(`{"export":{"ops":[` + strings.Join(ops, ",") + `],"tags":[` + strings.Join(tags, ",") + `]}}`)
+	for _, skip := range []int{0, 5} {
+		part := fit(raw, 2048, skip)
+		var got struct {
+			Export struct {
+				Ops  []json.RawMessage `json:"ops"`
+				Tags []string          `json:"tags"`
+			} `json:"export"`
+			Cut *Truncated `json:"_truncated"`
+		}
+		if err := json.Unmarshal(part, &got); err != nil {
+			t.Fatalf("skip %d: %v %s", skip, err, part)
+		}
+		c := got.Cut
+		if len(part) > 2048 || c == nil || c.Field != "export.ops" || len(got.Export.Ops) == 0 {
+			t.Fatalf("skip %d: %d bytes, _truncated %+v", skip, len(part), c)
+		}
+		if len(c.Also) != 1 || c.Also[0].Field != "export.tags" || c.Also[0].Total != 100 || c.Hint == "" {
+			t.Fatalf("skip %d: also %+v hint %q", skip, c.Also, c.Hint)
+		}
+		if skip == 0 && (len(got.Export.Tags) == 0 || len(got.Export.Tags) >= 100 || c.Also[0].Returned != len(got.Export.Tags)) {
+			t.Errorf("first page: %d tags, also %+v", len(got.Export.Tags), c.Also)
+		}
+		if skip > 0 && (len(got.Export.Tags) != 0 || c.Also[0].Returned != 0) {
+			t.Errorf("page after the first repeats %d tags", len(got.Export.Tags))
+		}
 	}
 }
 
@@ -239,7 +336,8 @@ func TestMCPFunctionListFit(t *testing.T) {
 			Functions []struct {
 				Name string `json:"name"`
 			} `json:"functions"`
-			Cut *Truncated `json:"_truncated"`
+			Facets []json.RawMessage `json:"facets"`
+			Cut    *Truncated        `json:"_truncated"`
 		}
 		if err := json.Unmarshal(part, &got); err != nil {
 			t.Fatalf("skip %d: %v %s", skip, err, part)
@@ -248,8 +346,11 @@ func TestMCPFunctionListFit(t *testing.T) {
 		if len(part) > 2000 || c == nil || c.Field != "functions" || c.Total != n || c.Skipped != skip || c.Returned != len(got.Functions) || len(got.Functions) == 0 {
 			t.Fatalf("skip %d: %d bytes, _truncated %+v", skip, len(part), c)
 		}
-		if len(c.Also) != 1 || c.Also[0].Field != "facets" || c.Also[0].Total != 150 || c.Also[0].Returned >= 150 {
-			t.Fatalf("skip %d: also %+v", skip, c.Also)
+		if len(c.Also) != 1 || c.Also[0].Field != "facets" || c.Also[0].Total != 150 || c.Also[0].Returned >= 150 || c.Hint == "" {
+			t.Fatalf("skip %d: also %+v hint %q", skip, c.Also, c.Hint)
+		}
+		if len(got.Facets) != c.Also[0].Returned || (skip > 0 && len(got.Facets) != 0) {
+			t.Fatalf("skip %d: %d facets, also %+v", skip, len(got.Facets), c.Also)
 		}
 		for _, f := range got.Functions {
 			if f.Name != fmt.Sprintf("fn%02d", seen) {

@@ -4203,3 +4203,35 @@ Checks:
   `_truncated.also` naming `facets` (94 total, 10 and 21 returned). The cap is a target for
   the cut list; the fixed overhead of the other fields and the note can exceed a very small
   cap, as before.
+
+#### Revision (2026-12-02): review of #301
+
+- **Side lists are sent on the first page only.** A list beside the cut one (`also`, for
+  example the facets of `function_list`) has no `skip`, so repeating its trimmed prefix on
+  every page lost data silently and wasted bytes. `fit` now sends a side list that had to be
+  cut on the first page only (later pages carry it empty), and `_truncated.hint` says so and
+  says how to read the rest: call again with narrower filters. A side list that fits whole is
+  kept on every page, since rows need it (the `columns` of `function_call` rows).
+- **Lists beside the cut list one object down.** `trimOthers` now also takes the lists inside
+  the same inner object as the cut list (named like `export.tags` in `also`), not only
+  top-level members.
+- **One item larger than the cap is still returned whole.** A cut never splits an item, so
+  `next_skip` still advances by one and the walk ends. Pinned by `TestMCPFitItemOverCap`;
+  stated in `docs/gateway.md`.
+- **Affected tools.** Survey of every tool answer shape for a nested list larger than the top
+  level ones: `task_export` (`export.ops`) is the only one whose largest field is nested.
+  `function_list` was affected through its side list `facets`. `function_call` and
+  `function_test` rows are reshaped into top-level `columns` and `rows` by `mcpJSON`, so they
+  were never affected. The behaviour changes only for an answer over the cap; the name of the
+  issue is #301 in the PR and here.
+- **Proof.** On the code of origin/main the new tests fail (`TestMCPTaskExportFit`,
+  `TestMCPFitItemOverCap`, `TestMCPFitInnerSideList`, `TestMCPFunctionListFit`) and pass with
+  the change. Live run on an own loopback port and data dir (64 tasks, 30 functions):
+  `task_export` full 48626 bytes (43 of 64 ops, `next_skip` 43, at the default cap), 1369
+  bytes at 1024 and at 2000 (1 op, one op is larger than 1 KB); `function_list` 2319 bytes at
+  1024 and 2789 at 2000 with `also` naming `facets` (94 total, 10 and 21 returned) and the
+  hint. Paging `task_export` to the end returned all 64 ops once, in the order of the full
+  export, at cap 2000 (64 pages) and 4000 (22 pages), no page over the cap; `function_list`
+  paged to 30 unique names with no facets after the first page.
+- **Follow-up.** The three paging mechanisms (gateway `skip`, rpc `page_token`, `pageLines`)
+  stay separate layers for now; unifying them is its own issue.

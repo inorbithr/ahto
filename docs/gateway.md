@@ -217,9 +217,15 @@ an integer is a JSON number up to 2^53 and a string beyond, and a null is null. 
 `run` keeps the id, and the status when it failed; `function_get_run` gives the whole run.
 A cut answer drops whole rows and says how many in `_truncated`.
 The cap finds the largest list at the top of an answer or one object down, so `task_export`
-(`export.ops`) is cut like the rest and `_truncated.field` says `export.ops`. When the other
-lists of an answer (the facets of `function_list`) would take more than half the cap, they are
-cut from their end too, and `_truncated.also` names each with its total and how many came back.
+(`export.ops`) is cut like the rest and `_truncated.field` says `export.ops`. Read on with `skip`
+set to `next_skip`, as for every tool. One item larger than the cap is still returned, alone, so
+`next_skip` always moves on; that answer is over the cap. When the other lists of an answer
+(the facets of `function_list`, or a list beside the cut one in the same object) would take more
+than half the cap, they are cut from their end too, largest first. `_truncated.also` names each
+with its total and how many came back, and `hint` says what to do. Those lists have no `skip`:
+they come with the first page only, and a page after it leaves a cut list out instead of
+repeating the same prefix. To read the rest of one, call again with narrower filters. A list
+that stays whole is kept on every page.
 
 The server's `instructions` say which tool to call when: `source_list_repositories` first, since
 the other tools take its repository id; `source_run_query` after `source_get_schema` for counts

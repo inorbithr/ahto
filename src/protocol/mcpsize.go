@@ -88,11 +88,15 @@ type Truncated struct {
 	NextSkip int `json:"next_skip"`
 	// MaxBytes is the cap that applied.
 	MaxBytes int `json:"max_bytes"`
-	// Also lists the other top-level lists that were cut to leave room, from their ends.
-	Also []Cut `json:"also,omitempty"`
+	// Also lists the other lists that were cut to leave room, from their ends, or left out
+	// of a page after the first; Hint says how to read the rest of them.
+	Also []Cut  `json:"also,omitempty"`
+	Hint string `json:"hint,omitempty"`
 }
 
-// Cut is a list that was cut beside the one the _truncated field is about.
+// Cut is a list that was cut beside the one the _truncated field is about. Total is the
+// items it has and Returned the ones this answer holds: none on a page after the first,
+// which leaves it out and still names it.
 type Cut struct {
 	Field    string `json:"field"`
 	Total    int    `json:"total"`
@@ -164,10 +168,15 @@ type member struct {
 // {"export":{"ops":[...]}}): a tool whose answer wraps its list in one message is cut
 // like the others. An answer that fits, and one that is not an object, comes back as it
 // is, with skip applied. Only one field is cut, and at least one item (or line) of it
-// comes back, so next_skip always moves on. The other top-level lists are kept whole,
-// unless together they would take more than half the cap: they are then cut from the
-// end to leave room, and "also" in _truncated says which, so a list of facets beside a
-// long list cannot hold the answer far over the cap.
+// comes back, so next_skip always moves on: a single item larger than the cap is still
+// returned whole, and the answer is then over the cap.
+//
+// The other lists, at the top and in the objects at the top, are kept whole, unless
+// together they would take more than half the cap: they are then cut from the end to
+// leave room, largest first. A list cut so is sent on the first page only (on a page
+// after it, skip above 0, it is left out, so no page repeats the same prefix). "also" in
+// _truncated says which were cut, and its hint says how to read the rest: those lists
+// have no skip, so the call has to ask for less (narrower filters).
 func fit(raw []byte, maxBytes, skip int) []byte {
 	if len(raw) <= maxBytes && skip == 0 {
 		return raw
@@ -176,9 +185,11 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 	if !ok {
 		return raw
 	}
+	// subs holds the fields of every top-level object, so a list one object down is
+	// reached and written back through its object.
+	subs := map[int][]member{}
 	// The largest list or string, at the top or one object down.
 	big, inner, size := -1, -1, 0
-	var innerMembers []member
 	for i, m := range members {
 		switch c := m.raw[0]; c {
 		case '[', '"':
@@ -190,9 +201,10 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 			if !ok {
 				continue
 			}
+			subs[i] = sub
 			for j, sm := range sub {
 				if c := sm.raw[0]; (c == '[' || c == '"') && len(sm.raw) > size {
-					big, inner, size, innerMembers = i, j, len(sm.raw), sub
+					big, inner, size = i, j, len(sm.raw)
 				}
 			}
 		}
@@ -203,7 +215,7 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 	target := &members[big]
 	field := target.key
 	if inner >= 0 {
-		target = &innerMembers[inner]
+		target = &subs[big][inner]
 		field += "." + target.key
 	}
 	var parts []json.RawMessage
@@ -232,7 +244,7 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 	set := func(v json.RawMessage) {
 		target.raw = v
 		if inner >= 0 {
-			members[big].raw = writeMembers(innerMembers)
+			members[big].raw = writeMembers(subs[big])
 		}
 	}
 	empty := json.RawMessage("[]")
@@ -240,7 +252,10 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 		empty = json.RawMessage(`""`)
 	}
 	set(empty)
-	t.Also = trimOthers(members, big, maxBytes/2)
+	t.Also = trimOthers(members, subs, target, skip > 0, maxBytes/2)
+	if len(t.Also) > 0 {
+		t.Hint = alsoHint
+	}
 
 	// What the answer costs with the cut field empty, and with a _truncated of the widest
 	// numbers it can hold.
@@ -289,28 +304,48 @@ func fit(raw []byte, maxBytes, skip int) []byte {
 	return writeMembers(append(members, member{"_truncated", note}))
 }
 
-// trimOthers cuts the top-level lists of members other than the one at skip from their
-// ends, the largest first, until the answer with that one empty is within budget or they
-// are all empty. It says which it cut.
-func trimOthers(members []member, skip, budget int) []Cut {
+// alsoHint is what _truncated says when "also" is set.
+const alsoHint = "The lists in also have no skip: they are sent with the first page only, cut from their " +
+	"ends. To read the rest, call again with narrower filters."
+
+// trimOthers cuts the lists of the answer other than target (the field fit cuts): those
+// at the top, and those in a top-level object. They are cut from their ends, the largest
+// first, until the answer with target empty is within budget or they are all empty. A
+// list that stays whole is kept on every page (the columns of a rows answer are read with
+// each). One that was cut is, with drop set (a page after the first), left out, so no
+// page repeats the same cut prefix. It says which it cut: the target is empty on every
+// page, so every page decides the same.
+func trimOthers(members []member, subs map[int][]member, target *member, drop bool, budget int) []Cut {
 	over := len(writeMembers(members)) - budget
 	if over <= 0 {
 		return nil
 	}
-	var order []int
-	for i, m := range members {
-		if i != skip && m.raw[0] == '[' && len(m.raw) > 2 {
-			order = append(order, i)
+	type slot struct {
+		name   string
+		m      *member
+		parent int // index of the object that holds it, -1 at the top
+	}
+	var order []slot
+	for i := range members {
+		m := &members[i]
+		if m != target && m.raw[0] == '[' && len(m.raw) > 2 {
+			order = append(order, slot{m.key, m, -1})
+		}
+		for j := range subs[i] {
+			sm := &subs[i][j]
+			if sm != target && sm.raw[0] == '[' && len(sm.raw) > 2 {
+				order = append(order, slot{m.key + "." + sm.key, sm, i})
+			}
 		}
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return len(members[b].raw) - len(members[a].raw) })
+	slices.SortStableFunc(order, func(a, b slot) int { return len(b.m.raw) - len(a.m.raw) })
 	var out []Cut
-	for _, i := range order {
+	for _, s := range order {
 		if over <= 0 {
 			break
 		}
 		var items []json.RawMessage
-		if json.Unmarshal(members[i].raw, &items) != nil {
+		if json.Unmarshal(s.m.raw, &items) != nil {
 			continue
 		}
 		keep := len(items)
@@ -318,8 +353,15 @@ func trimOthers(members []member, skip, budget int) []Cut {
 			keep--
 			over -= len(items[keep]) + 1
 		}
-		members[i].raw, _ = json.Marshal(items[:keep])
-		out = append(out, Cut{Field: members[i].key, Total: len(items), Returned: keep})
+		cut := keep
+		if drop {
+			cut = 0 // the first page had its first items; this one leaves the list out
+		}
+		s.m.raw, _ = json.Marshal(items[:cut])
+		if s.parent >= 0 {
+			members[s.parent].raw = writeMembers(subs[s.parent])
+		}
+		out = append(out, Cut{Field: s.name, Total: len(items), Returned: cut})
 	}
 	return out
 }
