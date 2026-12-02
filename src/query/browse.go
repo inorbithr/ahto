@@ -74,6 +74,11 @@ type Repo struct {
 	ownMu sync.Mutex
 	own   map[string]string
 
+	// branch is the snapshot's default branch once read: a snapshot never changes, and every
+	// repository listing asks for it per repository.
+	branchMu sync.Mutex
+	branch   *string
+
 	// mm is the .mailmap at the snapshot's HEAD, read once when mmRead (people.go).
 	mmMu   sync.Mutex
 	mm     *git.Mailmap
@@ -335,11 +340,21 @@ func (r *Repo) head(ctx context.Context, to string) (git.OID, error) {
 // DefaultBranch is the ref the remote's HEAD pointed at in the last snapshot, such as
 // "refs/heads/main"; empty when the remote had no HEAD.
 func (r *Repo) DefaultBranch(ctx context.Context) (string, error) {
+	r.branchMu.Lock()
+	defer r.branchMu.Unlock()
+	if r.branch != nil {
+		return *r.branch, nil
+	}
 	res, err := r.e.SQL(ctx, "SELECT head_target FROM snapshots WHERE snapshot_id = ?", r.Snapshot)
-	if err != nil || len(res.Rows) == 0 || res.Rows[0][0] == nil {
+	if err != nil {
 		return "", err
 	}
-	return res.Rows[0][0].(string), nil
+	var b string
+	if len(res.Rows) > 0 && res.Rows[0][0] != nil {
+		b = res.Rows[0][0].(string)
+	}
+	r.branch = &b
+	return b, nil
 }
 
 // CrawledTips are the tips the lake has for the repository: the refs the last snapshot

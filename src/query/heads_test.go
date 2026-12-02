@@ -50,6 +50,15 @@ func TestHeadCommits(t *testing.T) {
 			if err := e.LockDown(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			// A warm-up fills head_reach for every repository before the first query.
+			if err := e.WarmHeads(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for id := range e.m.Repos {
+				if !e.headFilled[id] {
+					t.Errorf("WarmHeads left %s unfilled", id)
+				}
+			}
 		}
 		count := func(sql string) any {
 			res, _, err := e.Select(t.Context(), sql, 1)

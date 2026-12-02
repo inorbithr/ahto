@@ -132,9 +132,15 @@ WHERE e.kind <> 'tree')`,
 	`CREATE MACRO commits_of(repo) AS TABLE
 SELECT c.* FROM commits c JOIN repo_commits rc ON rc.commit_oid = c.commit_oid
 WHERE rc.repo_id = repo`,
+	// Two branches, not one OR: with an argument DuckDB cannot fold at bind time (a scalar
+	// subquery, a column) the OR kept it from a hash join, and a query over head_commits of
+	// a subquery took 1.6 s where the same query over the literal took 40 ms.
 	`CREATE MACRO head_commits(repo) AS TABLE
 SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
-WHERE h.arg = repo OR (repo IS NULL AND h.arg = h.repo_id)`,
+WHERE h.arg = repo
+UNION ALL
+SELECT h.repo_id, c.* FROM commits c JOIN head_reach h ON h.commit_oid = c.commit_oid
+WHERE repo IS NULL AND h.arg = h.repo_id`,
 	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
@@ -164,6 +170,14 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
 		return nil
 	}
+	if err := e.makeMacros(ctx); err != nil || !strings.Contains(lower, "head_commits") {
+		return err
+	}
+	return e.headReach(ctx, headCommitsArgs(q))
+}
+
+// makeMacros creates head_reach and the macros, once per engine.
+func (e *Engine) makeMacros(ctx context.Context) error {
 	e.macroOnce.Do(func() {
 		ctx := context.WithoutCancel(ctx)
 		// head_commits binds head_reach, so the table is there before the macros.
@@ -184,10 +198,7 @@ func (e *Engine) withMacros(ctx context.Context, q string) error {
 			}
 		}
 	})
-	if e.macroErr != nil || !strings.Contains(lower, "head_commits") {
-		return e.macroErr
-	}
-	return e.headReach(ctx, headCommitsArgs(q))
+	return e.macroErr
 }
 
 // Open reads the lake's current manifest and opens an engine over it. A table with no

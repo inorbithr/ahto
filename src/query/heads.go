@@ -120,3 +120,29 @@ func (e *Engine) headRows(ctx context.Context, arg string) ([][]any, error) {
 	}
 	return rows, nil
 }
+
+// WarmHeads fills head_reach for every repository, one at a time, so the first
+// head_commits query on a new lake version does not pay for the walk. A query that names
+// one repository waits for at most one other repository's fill. It stops when ctx ends.
+func (e *Engine) WarmHeads(ctx context.Context) error {
+	if e.dir == "" {
+		return nil
+	}
+	if err := e.makeMacros(ctx); err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(e.m.Repos))
+	for id := range e.m.Repos {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := e.headReach(ctx, []string{id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
