@@ -397,9 +397,13 @@ The developer workbench boards of the web app read five more rpcs:
   size, lines, language, and the first-parent commits that change it (`commits`, distinct
   `authors`, `last_commit` and `last_time`), the first `limit` of them and `total`. It is
   the data of the code city.
-- `ListAuthors` lists the authors of the first-parent commits from `commit` that change
-  `path`, by email: name, email, commits, and the author time of their first and last
-  change, the most commits first.
+- `ListAuthors` lists the authors of the commits in the full history reachable from
+  `commit` (not only the first-parent chain, merges left out) that change `path`, by
+  email: name, email, commits, and the author time of their first and last change, the
+  most commits first. `name_source` says where the name came from: `COMMIT` (as
+  committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
+  `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
+  `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
   change, the whole calendar months since then (`months_idle`), the authors whose last
   change is in the twelve months before `as_of`, and how many authors changed it in all.

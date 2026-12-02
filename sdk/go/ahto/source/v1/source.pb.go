@@ -44,7 +44,7 @@ const (
 type NameSource int32
 
 const (
-	// The name the commits carry.
+	// Not set.
 	NameSource_NAME_SOURCE_UNSPECIFIED NameSource = 0
 	// The proper name the repository's .mailmap at HEAD gives the commit's name or email.
 	NameSource_NAME_SOURCE_MAILMAP NameSource = 1
@@ -57,6 +57,8 @@ const (
 	NameSource_NAME_SOURCE_COMMITTER NameSource = 4
 	// The commits carry no author or committer name: "unknown author".
 	NameSource_NAME_SOURCE_UNKNOWN NameSource = 5
+	// The name the commits carry, as committed.
+	NameSource_NAME_SOURCE_COMMIT NameSource = 6
 )
 
 // Enum value maps for NameSource.
@@ -68,6 +70,7 @@ var (
 		3: "NAME_SOURCE_EMAIL",
 		4: "NAME_SOURCE_COMMITTER",
 		5: "NAME_SOURCE_UNKNOWN",
+		6: "NAME_SOURCE_COMMIT",
 	}
 	NameSource_value = map[string]int32{
 		"NAME_SOURCE_UNSPECIFIED":   0,
@@ -76,6 +79,7 @@ var (
 		"NAME_SOURCE_EMAIL":         3,
 		"NAME_SOURCE_COMMITTER":     4,
 		"NAME_SOURCE_UNKNOWN":       5,
+		"NAME_SOURCE_COMMIT":        6,
 	}
 )
 
@@ -3360,8 +3364,8 @@ type Owner struct {
 	LastTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
 	// The author's account on the forge, when known.
 	Profile *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Where name came from when it is not the name the commits carry. A client shows a
-	// name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+	// Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
+	// UNKNOWN as derived, not as the author's own.
 	NameSource    NameSource `protobuf:"varint,7,opt,name=name_source,json=nameSource,proto3,enum=ahto.source.v1.NameSource" json:"name_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9652,7 +9656,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\bboundary\x18\x06 \x01(\bR\bboundary\x12\x1a\n" +
 	"\bprevious\x18\a \x01(\tR\bprevious\x12#\n" +
 	"\rprevious_path\x18\b \x01(\tR\fpreviousPath\x121\n" +
-	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xac\x01\n" +
+	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xc4\x01\n" +
 	"\n" +
 	"NameSource\x12\x1b\n" +
 	"\x17NAME_SOURCE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -9660,7 +9664,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x19NAME_SOURCE_SIGNED_OFF_BY\x10\x02\x12\x15\n" +
 	"\x11NAME_SOURCE_EMAIL\x10\x03\x12\x19\n" +
 	"\x15NAME_SOURCE_COMMITTER\x10\x04\x12\x17\n" +
-	"\x13NAME_SOURCE_UNKNOWN\x10\x05*\x9d\x01\n" +
+	"\x13NAME_SOURCE_UNKNOWN\x10\x05\x12\x16\n" +
+	"\x12NAME_SOURCE_COMMIT\x10\x06*\x9d\x01\n" +
 	"\n" +
 	"SearchKind\x12\x1b\n" +
 	"\x17SEARCH_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +

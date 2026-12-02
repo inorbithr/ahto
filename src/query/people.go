@@ -10,8 +10,10 @@ import (
 )
 
 // Where an Owner's name came from when it is not the name the commits carry
-// (Owner.NameFrom). Empty is the committed name.
+// (Owner.NameFrom). Empty is the committed name, which NameCommitted names.
 const (
+	// NameCommitted is the name the commits carry, as committed.
+	NameCommitted = ""
 	// NameMailmap is the proper name the repository's .mailmap gives the commit's name or
 	// email.
 	NameMailmap = "mailmap"
@@ -147,11 +149,64 @@ func (o *Owner) add(b Owner) {
 
 // authorKey is the SQL that tells one author from another in a row of commits or
 // path_changes aliased alias, as the counts of authors do: the email, or the name when the
-// email is NULL.
-func authorKey(alias string) string {
+// email is NULL, after the repository's .mailmap has mapped the commit's name and email,
+// so two addresses the map joins count as one person (as Authors counts them).
+func (r *Repo) authorKey(ctx context.Context, alias string) (string, error) {
 	p := ""
 	if alias != "" {
 		p = alias + "."
 	}
-	return "coalesce(" + p + "author_email, " + p + "author_name)"
+	raw := "coalesce(" + p + "author_email, " + p + "author_name)"
+	m, err := r.mappedKeys(ctx)
+	if err != nil || m == "" {
+		return raw, err
+	}
+	// The map is a constant, so DuckDB builds it once for the statement.
+	return "coalesce(element_at(" + m + ", coalesce(" + p + "author_name, '') || chr(1) || coalesce(" + p +
+		"author_email, ''))[1], " + raw + ")", nil
+}
+
+// mappedKeys is a SQL MAP from "name chr(1) email" of each author the .mailmap changes to
+// the key of the mapped person (the mapped email, else the mapped name), empty when the
+// map changes no author. It is read once per Repo.
+func (r *Repo) mappedKeys(ctx context.Context) (string, error) {
+	mm, err := r.mailmap(ctx)
+	if err != nil || mm.Len() == 0 {
+		return "", err
+	}
+	r.mmMu.Lock()
+	defer r.mmMu.Unlock()
+	if r.akRead {
+		return r.ak, nil
+	}
+	res, err := r.e.SQL(ctx, "SELECT DISTINCT author_name, author_email FROM commits")
+	if err != nil {
+		return "", err
+	}
+	lit := func(s string) string {
+		return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), "'", "''") + "'"
+	}
+	var keys, vals []string
+	for _, row := range res.Rows {
+		name, _ := row[0].(string)
+		email, _ := row[1].(string)
+		n, e, ok := mm.Map(name, email)
+		if !ok {
+			continue
+		}
+		key := n
+		if strings.TrimSpace(e) != "" {
+			key = e
+		}
+		if key == "" || (row[1] == nil && key == name) || (row[1] != nil && key == email) {
+			continue // the same key as the commit's own
+		}
+		keys = append(keys, lit(name+"\x01"+email))
+		vals = append(vals, lit(key))
+	}
+	if len(keys) > 0 {
+		r.ak = "map([" + strings.Join(keys, ", ") + "], [" + strings.Join(vals, ", ") + "])"
+	}
+	r.akRead = true
+	return r.ak, nil
 }

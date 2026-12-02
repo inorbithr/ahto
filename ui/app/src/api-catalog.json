@@ -677,7 +677,7 @@
     "name": "ListAuthors",
     "method": "GET",
     "path": "/v1/source/authors",
-    "description": "Lists every author of the commits that change a file or a directory along the\nfirst-parent history of a commit, the most commits first, with the author times of\ntheir first and last such commit."
+    "description": "Lists every author of the commits that change a file or a directory in the full\nhistory reachable from a commit (not only its first-parent chain), merges left out,\nthe most commits first, with the author times of their first and last such commit."
   },
   {
     "tag": "source",

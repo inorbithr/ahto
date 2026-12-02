@@ -132,9 +132,9 @@ type SourceServiceClient interface {
 	// how many files, bytes, lines and folders there are, and the files changed by the
 	// most commits. For a page that shows totals, without sending every file.
 	GetFileSummary(ctx context.Context, in *GetFileSummaryRequest, opts ...grpc.CallOption) (*GetFileSummaryResponse, error)
-	// Lists every author of the commits that change a file or a directory along the
-	// first-parent history of a commit, the most commits first, with the author times of
-	// their first and last such commit.
+	// Lists every author of the commits that change a file or a directory in the full
+	// history reachable from a commit (not only its first-parent chain), merges left out,
+	// the most commits first, with the author times of their first and last such commit.
 	ListAuthors(ctx context.Context, in *ListAuthorsRequest, opts ...grpc.CallOption) (*ListAuthorsResponse, error)
 	// Says whether a file or a directory is still kept up: its last change, the whole
 	// months since, and the authors who changed it in the twelve months before a moment
@@ -722,9 +722,9 @@ type SourceServiceServer interface {
 	// how many files, bytes, lines and folders there are, and the files changed by the
 	// most commits. For a page that shows totals, without sending every file.
 	GetFileSummary(context.Context, *GetFileSummaryRequest) (*GetFileSummaryResponse, error)
-	// Lists every author of the commits that change a file or a directory along the
-	// first-parent history of a commit, the most commits first, with the author times of
-	// their first and last such commit.
+	// Lists every author of the commits that change a file or a directory in the full
+	// history reachable from a commit (not only its first-parent chain), merges left out,
+	// the most commits first, with the author times of their first and last such commit.
 	ListAuthors(context.Context, *ListAuthorsRequest) (*ListAuthorsResponse, error)
 	// Says whether a file or a directory is still kept up: its last change, the whole
 	// months since, and the authors who changed it in the twelve months before a moment
