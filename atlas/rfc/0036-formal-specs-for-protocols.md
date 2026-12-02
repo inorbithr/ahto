@@ -193,6 +193,24 @@ the property).
    quorum: opening, cancelling and closing a quorum, and the epoch certificates it signs
    (`openQuorum`, `cancelQuorum` and `live` in `src/p2p/quorum.go`; `VerifyCert`, `Next`
    and `Renewal` in `src/p2p/epoch.go`).
+   - **Built (2026-12-02):** `atlas/specs/GuardianQuorum.tla` with two kept cfgs and three
+     windows. The main cfg (three keys, a set of two with k = 2, one request open) checks
+     12 invariants and `ChangesOnlyByQuorum` over 544,227 distinct states in about 1m40s;
+     `twoopen` (two requests open) checks the invariants in about 1m30s. Each kept
+     invariant fails when the rule behind it is broken (`docs/specs.md`).
+   - **Found:** three windows, each a cfg that expects its invariant violated.
+     - `renewlock`: `Renewal` is the same body only while it is asked before not_after plus
+       a day. A guardian that signed a renewal that was not installed refuses the later one,
+       so with more than n − k guardians locked, the epoch is renewed only by a set change.
+       A liveness limit, not a safety one. `TestGuardianRefusesLaterRenewal` pins it in the
+       code, and RFC 0014 now states it beside "a retry gets the same bytes".
+     - `stalecert`: after a set change, the cert in force is signed by the set it replaced
+       until the next epoch. The code marks it stale; the spec keeps that (`StaleIffChanged`).
+     - `twobodies`: the old set signs one renewal and the new set a later one, so one epoch
+       has two bodies with k signatures each, from different sets. Within one set, two
+       bodies are never both signed by k (`OneBodyPerEpochPerSet`).
+   - **Not changed:** the code. Whether guardians should accept a later renewal step for
+     the same epoch is a proposal for RFC 0014, not part of this chunk.
 6. **The spec check in CI (proposed; waits on the owner's go, not built).**
    - Design: a workflow of its own, `.github/workflows/tla.yml`, apart from `ci.yml`. It
      runs on pull requests and on main, only when a path under `atlas/specs/` or `src/p2p/`

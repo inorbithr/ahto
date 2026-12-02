@@ -137,7 +137,7 @@ func due(c p2p.Cert, stale bool, now time.Time) bool {
 	return stale || now.Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() >= c.NotAfter
 }
 
-// renew commits c's renewal, Cert.Renewal at now, once due says so: it collects the genesis's k guardian
+// renew commits c's renewal, Cert.Renewal at now, once due says so: it collects k guardian
 // signatures of the set in force now, guardian i at the peer of its key, and adds the epoch entry signed by r's node
 // key. Before then, or before the first certificate, it does nothing. Any failure is
 // retried on the next tick with the same body, which a guardian that locked it signs again.

@@ -1344,6 +1344,14 @@ Four commits:
   - Fix: `Cert.Renewal` now gives the next whole lifetime past the old end that is still
     ahead of now. A retry gets the same bytes, and the leader and the guardian both check
     it.
+  - Limit (found 2026-12-02 by `GuardianQuorum.tla`, RFC 0036 chunk 5): the same bytes hold
+    only while the retry falls in the same lifetime step past the old end. Once now reaches
+    not_after + 24 h, `Renewal(now)` is a new body, and a guardian that signed the earlier
+    one refuses it (`ErrConflict`). When more than n − k guardians are locked that way, the
+    epoch cannot be renewed by retrying; a guardian set change, which needs no renewal,
+    recovers it. `TestGuardianRefusesLaterRenewal` pins the limit. This is a liveness limit,
+    not a safety one: no two bodies of one epoch are ever both signed by k guardians of one
+    set.
   - Tests, each failing before:
     - `TestCAInitFounds` (no founding: "the v1 member as a workload");
     - `TestFoundLapsedRenews` (`not_after outside the signing window`);

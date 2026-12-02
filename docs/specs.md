@@ -44,6 +44,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | Spec | Runs | What it models |
 | --- | --- | --- |
 | `MembershipLog` | 2 kept, 4 windows, under a minute | The v1 membership log, its sync and log file, and the gater (RFC 0036). |
+| `GuardianQuorum` | 2 kept (12 invariants, 1 property), 3 windows, about three minutes | Guardian quorums and the epoch certificates they sign (RFC 0036, RFC 0014). |
 
 ## Reading a trace
 
@@ -101,6 +102,23 @@ Each kept property of `MembershipLog` was shown to fail when the rule behind it 
 | An entry is valid without an admin's signature | `SignedByAdmin` (exit 12) |
 | A sync reports a fork as nothing new | `NoSilentSync` (exit 12) |
 | No fairness on `Enforce` (the tick never comes) | `RevokeTakesEffect` (exit 13) |
+
+Each kept invariant of `GuardianQuorum` was shown to fail the same way. The first row needs
+the `twoopen` cfg: with one request open at a time, no other request is left to clear.
+
+| Change to the spec | Caught by |
+| --- | --- |
+| A completed change keeps the other open requests | `NoQuorumOutlivesSet` (exit 12, `twoopen`) |
+| A request can be signed at its expiry | `NoSignAtOrAfterExpiry` (exit 12) |
+| Opening a request allows one past the cap | `AtMostMaxOpen` (exit 12) |
+| A change completes without a newcomer's signature | `ChangeHadQuorum` (exit 12) |
+| A guardian signs a second body for an epoch | `LockOneBodyPerEpoch` (exit 12) |
+| A completed change leaves the cert fresh | `StaleIffChanged` (exit 12) |
+| A change completes on the proposed k, not the k in force | `ChangeHadQuorum` (exit 12) |
+| A cert is installed with k − 1 signatures | `InstalledByQuorum` (exit 12) |
+
+In the code, `TestGuardianRefusesLaterRenewal` fails when `Renewal` never moves its end past
+`now`, the step the `renewlock` window turns on.
 
 ## What TLC does not tell you
 
