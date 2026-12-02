@@ -25,8 +25,8 @@ import (
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
-// testCA is a CA key in its own directory and a log that holds only its genesis.
-func testCA(t *testing.T) (crypto.PrivKey, string, *Log) {
+// testMeshCA is a CA key in its own directory and a log that holds only its genesis.
+func testMeshCA(t *testing.T) (crypto.PrivKey, string, *Log) {
 	t.Helper()
 	key, _, err := LoadKey(filepath.Join(t.TempDir(), "acme.ca.key"), true)
 	if err != nil {
@@ -69,7 +69,7 @@ func randomID(t testing.TB) peer.ID {
 // signature, a wrong prev, a gap, a stranger's key and a second history are each
 // refused, and a log survives a save and a load.
 func TestLog(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	b, c := randomID(t), randomID(t)
 	e1 := admit(t, l, key, b, "laptop-1")
 
@@ -157,7 +157,7 @@ func TestLog(t *testing.T) {
 // genesis the same CA key signed, whether it is merged or loaded from a file. This is the
 // FingerprintPinned invariant of atlas/specs/InviteJoin.tla (issue #363).
 func TestLogPinsTheGenesis(t *testing.T) {
-	key, ca, real := testCA(t)
+	key, ca, real := testMeshCA(t)
 	pub, err := ParseCA(ca)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +200,7 @@ func TestLogPinsTheGenesis(t *testing.T) {
 // itself; a node that replays the chain agrees at every step. This is the SignedByAdmin
 // invariant of atlas/specs/MembershipLog.tla (RFC 0036).
 func TestDelegatedKeySigns(t *testing.T) {
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	admin, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestDelegatedKeySigns(t *testing.T) {
 // the bootstrap node spreads A to B to C; a revoked member is cut off; an admin node
 // publishes entries to the bootstrap node.
 func TestMembers(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeClient)
 	sd, se, sx := testSettings(t, ModeClient), testSettings(t, ModeClient), testSettings(t, ModeClient)
 	a, b, c, d, e, x := keyFor(t, sa), keyFor(t, sb), keyFor(t, sc), keyFor(t, sd), keyFor(t, se), keyFor(t, sx)
@@ -373,7 +373,7 @@ func (s *resetStream) Reset() error { s.reset = true; return nil }
 func TestNoSyncAfterClose(t *testing.T) {
 	s := testSettings(t, ModeClient)
 	keyFor(t, s)
-	_, ca, _ := testCA(t)
+	_, ca, _ := testMeshCA(t)
 	nd := start(t, s, Network{ID: "acme", CA: ca})
 	if err := nd.Close(); err != nil {
 		t.Fatal(err)
@@ -439,7 +439,7 @@ func TestCAStringRoundTrip(t *testing.T) {
 // With a membership log the log alone decides: a peers entry says where to dial, it does
 // not let anyone in. Without a log the peers list is the allow list.
 func TestPolicyLogDecides(t *testing.T) {
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	live, revoked, unlisted := keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient))
 	admit(t, l, key, live, "live")
 	admit(t, l, key, revoked, "revoked")
@@ -528,7 +528,7 @@ func BenchmarkHandshake(b *testing.B) {
 // A connection the gater let in before a revoke can register after the revoke's enforce
 // took its peer snapshot. The node closes it when it connects, not at the next tick.
 func TestMembersRevokedLateConnection(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
 	a, b := keyFor(t, sa), keyFor(t, sb)
 	admit(t, l, key, a, "bootstrap-1")
@@ -610,7 +610,7 @@ func TestMembersRevokeTakenInBySave(t *testing.T) {
 // TestMemberAt: a peer revoked at T2 was live at T1 and is revoked at T3, and one admitted
 // after T1 was not named then (RFC 0037, issue 287; the v1 log's answer).
 func TestMemberAt(t *testing.T) {
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	base := time.Now().Truncate(time.Second).Add(time.Hour)
 	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
 	a, b := randomID(t), randomID(t)

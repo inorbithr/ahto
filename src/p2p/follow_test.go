@@ -10,7 +10,7 @@ import (
 // back to the older rules.
 func TestPolicyFollowsV2(t *testing.T) {
 	f, id, adm := admitted(t)
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	admit(t, l, key, id, "laptop")
 	other := randomID(t)
 	admit(t, l, key, other, "desk")

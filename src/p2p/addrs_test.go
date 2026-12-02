@@ -31,7 +31,7 @@ func savedAddrs(t *testing.T, s Settings, n Network) map[string][]string {
 // with A gone it dials B from that file. kad-dht keeps no routing table across restarts,
 // so without the file C would have nobody to ask.
 func TestSavedAddrsReachMember(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeClient)
 	a, b, c := keyFor(t, sa), keyFor(t, sb), keyFor(t, sc)
 	admit(t, l, key, a, "bootstrap")
@@ -83,7 +83,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 // node itself, a bad peer id and a bad address are skipped, a member revoked later
 // leaves the file, and an unreadable file is ignored and then replaced.
 func TestSavedAddrsLiveOnly(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	s := testSettings(t, ModeClient)
 	self, live, revoked, stranger := keyFor(t, s), randomID(t), randomID(t), randomID(t)
 	admit(t, l, key, self, "self")
