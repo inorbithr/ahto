@@ -13,12 +13,38 @@ on:
     branches: [main]
     paths:
       - "src/sandbox/**"
+      - "src/egress/**"
+      - "src/vsock/**"
+      - "src/internal/atomicfile/**"
+      - "src/internal/childenv/**"
+      - "src/internal/loopback/**"
+      - "src/internal/procgroup/**"
+      - "src/internal/words/**"
+      - "entrypoint/guest/**"
       - "scripts/sandbox-image.sh"
+      - "scripts/sandbox-npm/**"
+      - "go.mod"
+      - "go.sum"
+      - "mise.toml"
+      - "mise.lock"
       - ".github/workflows/sandbox.yml"
   pull_request:
     paths:
       - "src/sandbox/**"
+      - "src/egress/**"
+      - "src/vsock/**"
+      - "src/internal/atomicfile/**"
+      - "src/internal/childenv/**"
+      - "src/internal/loopback/**"
+      - "src/internal/procgroup/**"
+      - "src/internal/words/**"
+      - "entrypoint/guest/**"
       - "scripts/sandbox-image.sh"
+      - "scripts/sandbox-npm/**"
+      - "go.mod"
+      - "go.sum"
+      - "mise.toml"
+      - "mise.lock"
       - ".github/workflows/sandbox.yml"
   schedule:
     - cron: "41 5 * * 1"
@@ -29,13 +55,13 @@ permissions:
 
 concurrency:
   group: sandbox-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   root-tests:
     name: firecracker root tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,16 +90,27 @@ jobs:
           sudo apt-get install -y -q fakeroot squashfs-tools e2fsprogs xz-utils dpkg
       # The downloads only: each is checked against its pinned SHA-256 by the script, so a
       # restored entry cannot change what the image holds.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Saved by pushes to main only; a pull request reads main's entry.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
         with:
           path: dist/sandbox/cache
           key: sandbox-image-${{ hashFiles('scripts/sandbox-image.sh') }}
+      # With the repository's locked npm set (Claude Code, every package checked against its
+      # lock), so the TestLive subtest for an image with npm packages runs too.
       - name: build the image
+        env:
+          AHTO_SANDBOX_NPM: scripts/sandbox-npm
         run: mise run sandbox:image
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: dist/sandbox/cache
+          key: sandbox-image-${{ hashFiles('scripts/sandbox-image.sh') }}
       - name: build the test binary
         run: mise exec -- go test -c -o dist/firecracker.test ./src/sandbox/firecracker/
-      # As root, through sudo as the runner user (the env is passed by `env`, as sudo may reset it): TestLiveHost starts its gateway as
-      # SUDO_UID. The binary was built as the user, so no Go cache is root's.
+      # As root, through sudo as the runner user (the env is passed by `env`, as sudo may
+      # reset it): TestLiveHost starts its gateway as SUDO_UID. The binary was built as the user, so no Go cache is root's.
       - name: root tests
         working-directory: src/sandbox/firecracker
         env:
@@ -101,5 +138,7 @@ jobs:
         run: |
           set -o pipefail
           "$TEST_BIN" -test.v -test.count=1 -test.timeout=10m | tee "$RUNNER_TEMP/user.log"
-          grep -q -- '^--- PASS: TestGatewayRefusesASquatter ' "$RUNNER_TEMP/user.log" ||
-            { echo "::error::TestGatewayRefusesASquatter did not pass as a user"; exit 1; }
+          # These two skip as root, so only this run can prove them.
+          for t in TestGatewayRefusesASquatter TestListenOpensTheFolderLast; do
+            grep -q -- "^--- PASS: $t " "$RUNNER_TEMP/user.log" || { echo "::error::$t did not pass as a user"; exit 1; }
+          done
