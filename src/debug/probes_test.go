@@ -235,7 +235,7 @@ func TestProbeRefusals(t *testing.T) {
 		"no service":           {File: "a.go", Line: 1, Kind: "snapshot"},
 		"no file":              {Service: "shop", Line: 1, Kind: "snapshot"},
 		"line 0":               {Service: "shop", File: "a.go", Kind: "snapshot"},
-		"record":               {Service: "shop", File: "a.go", Line: 1, Kind: "record"},
+		"record, a message":    {Service: "shop", File: "a.go", Line: 1, Kind: "record", Message: "x"},
 		"unknown kind":         {Service: "shop", File: "a.go", Line: 1, Kind: "breakpoint"},
 		"logpoint, no message": {Service: "shop", File: "a.go", Line: 1, Kind: "logpoint", Message: "  "},
 		"snapshot, a message":  {Service: "shop", File: "a.go", Line: 1, Kind: "snapshot", Message: "x"},

@@ -244,7 +244,11 @@ export type Probe = {
   max_hits: number;
   code: CodeRef | null;
 };
-export type ProbeKind = "snapshot" | "logpoint";
+/** A snapshot copies the values on a line, a logpoint writes a line of text, and a record follows the call that ran the
+ *  line, one step per probe site it runs. */
+export type ProbeKind = "snapshot" | "logpoint" | "record";
+/** A probe's kind as the page names it; an unknown one reads as a snapshot, the kind every agent knows. */
+export const probeKind = (k: string): ProbeKind => (k === "logpoint" || k === "record" ? k : "snapshot");
 export type NewProbe = { service: string; version: string; file: string; line: number; kind: ProbeKind; message?: string };
 export type ProbeFilter = { service?: string; state?: string; page_size?: number; page_token?: string };
 
@@ -252,6 +256,9 @@ export type ProbeFilter = { service?: string; state?: string; page_size?: number
 export const PROBE_STATES = ["pending", "live", "done", "expired", "removed"] as const;
 /** The gateway's limits (src/debug/probes.go), shown before a person asks. */
 export const PROBE_LIMITS = { perBuild: 2, hits: 5, minutes: 30, message: 256 } as const;
+/** A record probe's limits: steps over all its recordings (src/debug/probes.go RecordHits), and the steps and
+ *  seconds of one recording (sdk/go/probe/record.go RecordSteps, RecordFor). */
+export const RECORD_LIMITS = { hits: 64, steps: 32, seconds: 2 } as const;
 /** What the Go probe SDK copies of one hit (sdk/go/probe/capture.go: MaxDepth, MaxBytes, MaxString). */
 export const PROBE_CAPTURE = { depth: 3, bytes: 16 << 10, string: 256 } as const;
 /** The parts of a name that make a value "[redacted]" in the Go probe SDK (capture.go `secrets`, matched
@@ -331,7 +338,7 @@ export const LIVE_EVERY = 5_000;
 export const probePageAt = (id: string, hit?: number) => `#/debugger/probe/${encodeURIComponent(id)}${hit ? `?hit=${hit}` : ""}`;
 
 /** One row of "Probes in this repository" under the code page's tree: where the probe is and what it has caught. */
-export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: string; meta: string; href: string; title: string };
+export type RepoProbe = { id: string; kind: ProbeKind; where: string; meta: string; href: string; title: string };
 
 /** The open probes (pending or live) whose line maps to the page's repository, in list order, as rows. `repo` is
  *  every key the page's repository goes by: a probe carries the lake's repository id, while the code browser's
@@ -340,7 +347,7 @@ export type RepoProbe = { id: string; kind: "snapshot" | "logpoint"; where: stri
 export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): RepoProbe[] {
   const keys = new Set(repo.filter((k): k is string => !!k));
   return probeOrder(ps.filter((p) => probeOpen(p) && !!p.code?.repository && keys.has(p.code.repository))).map((p) => {
-    const kind = p.kind === "logpoint" ? "logpoint" : "snapshot";
+    const kind = probeKind(p.kind);
     const path = p.code?.path || p.file;
     const line = p.code?.line || p.line;
     const n = p.hits || 0;
@@ -349,11 +356,121 @@ export function repoProbes(ps: Probe[], repo: readonly (string | undefined)[]): 
         ? "waiting for approval"
         : kind === "logpoint"
           ? `${n} ${n === 1 ? "line" : "lines"}`
-          : p.max_hits > 0
+          : kind === "record"
+            ? `${n} of ${p.max_hits || RECORD_LIMITS.hits} steps`
+            : p.max_hits > 0
             ? `${n} of ${p.max_hits} hits`
             : `${n} ${n === 1 ? "hit" : "hits"}`;
     return { id: p.id, kind, where: `${path.split("/").at(-1)}:${line}`, meta: `${kind} · ${caught}`, href: probePageAt(p.id), title: `${path}:${line} in ${p.service}` };
   });
+}
+
+// Recordings (PRD 0005): a record probe's hits are steps. Each carries ahto.record.id (one recording), ahto.record.step
+// (from 1), ahto.record.depth (0 is the recorded function, 1 a function it called) and code.function.name; the
+// first step also names the callers in ahto.record.frames (sdk/go/probe/record.go).
+
+/** One step of a recording. `path` and `line` are the repository's when the build is in the lake, else what the
+ *  agent sent. */
+export type RecordStep = { log: LogRecord; record: string; step: number; depth: number; fn: string; path: string; line: number };
+/** One recording, its steps in order. `frames` are the callers of the recorded function when it started,
+ *  innermost first, as "function file:line". */
+export type Recording = { id: string; steps: RecordStep[]; frames: { fn: string; place: string }[] };
+
+const logAttr = (r: Pick<LogRecord, "attributes">, ...keys: string[]) => {
+  for (const k of keys) {
+    const a = r.attributes.find((x) => x.key === k);
+    if (a && a.value !== "") return a.value;
+  }
+  return "";
+};
+
+/** A step's place in its recording, from the log record a record probe sent; null for a record of another kind. */
+export function recordStep(log: LogRecord): RecordStep | null {
+  const record = logAttr(log, "ahto.record.id");
+  const step = Number.parseInt(logAttr(log, "ahto.record.step"), 10);
+  if (!record || !(step >= 1)) return null;
+  const depth = Math.max(0, Number.parseInt(logAttr(log, "ahto.record.depth"), 10) || 0);
+  const c = log.code;
+  const path = c?.repository && c.path ? c.path : logAttr(log, "code.file.path", "code.filepath");
+  const line = c?.repository && c.line > 0 ? c.line : Number.parseInt(logAttr(log, "code.line.number", "code.lineno"), 10) || 0;
+  return { log, record, step, depth, fn: logAttr(log, "code.function.name") || c?.function || "", path, line };
+}
+
+/** "fn file:line" as the SDK names a caller, split at the last space. */
+export function frameOf(s: string): { fn: string; place: string } {
+  const i = s.lastIndexOf(" ");
+  return i < 0 ? { fn: s, place: "" } : { fn: s.slice(0, i), place: s.slice(i + 1) };
+}
+
+/** A probe's hits as recordings, newest first, each with its steps in step order. A step sent twice (a retried
+ *  export) is kept once. */
+export function recordings(logs: LogRecord[]): Recording[] {
+  const by = new Map<string, Map<number, RecordStep>>();
+  for (const l of logs) {
+    const s = recordStep(l);
+    if (!s) continue;
+    const m = by.get(s.record) ?? new Map<number, RecordStep>();
+    if (!m.has(s.step)) m.set(s.step, s);
+    by.set(s.record, m);
+  }
+  const out: Recording[] = [];
+  for (const [id, m] of by) {
+    const steps = [...m.values()].sort((a, b) => a.step - b.step);
+    const raw = logAttr(steps[0].log, "ahto.record.frames");
+    let frames: { fn: string; place: string }[] = [];
+    try {
+      const x: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(x)) frames = x.filter((f): f is string => typeof f === "string").map(frameOf);
+    } catch {
+      frames = [];
+    }
+    out.push({ id, steps, frames });
+  }
+  const start = (r: Recording) => usOf(r.steps[0].log.time) || 0;
+  return out.sort((a, b) => start(b) - start(a));
+}
+
+/** Where each stepping control goes from step index `i` (0-based) of `steps`; null when it cannot move.
+ *  Over runs to the next step no deeper than this one (a call this step makes is run through), Out to the next
+ *  step above it (the caller, once this function returns), Into to the next step, whatever its depth. Run to line
+ *  goes to the next step on the same line. */
+export function stepMoves(steps: Pick<RecordStep, "depth" | "path" | "line">[], i: number) {
+  const cur = steps[i];
+  const next = (ok: (s: Pick<RecordStep, "depth" | "path" | "line">) => boolean) => {
+    for (let j = i + 1; j < steps.length; j++) if (ok(steps[j])) return j;
+    return null;
+  };
+  if (!cur) return { restart: null, back: null, into: null, over: null, out: null, again: null };
+  return {
+    restart: i > 0 ? 0 : null,
+    back: i > 0 ? i - 1 : null,
+    into: i + 1 < steps.length ? i + 1 : null,
+    over: next((s) => s.depth <= cur.depth),
+    out: cur.depth > 0 ? next((s) => s.depth < cur.depth) : null,
+    again: cur.line > 0 ? next((s) => s.path === cur.path && s.line === cur.line) : null,
+  };
+}
+
+/** The step before step index `i` in the same function at the same depth, the one its values are compared with;
+ *  null when the function was entered at `i` (a shallower step, or none at its depth, comes first). */
+export function stepBefore(steps: Pick<RecordStep, "depth" | "fn">[], i: number): number | null {
+  const cur = steps[i];
+  if (!cur) return null;
+  for (let j = i - 1; j >= 0; j--) {
+    if (steps[j].depth < cur.depth) return null;
+    if (steps[j].depth === cur.depth) return steps[j].fn === cur.fn ? j : null;
+  }
+  return null;
+}
+
+/** The names whose value is new or changed since the step before, in the step's order. The first step of a
+ *  recording, or a step in another function than the one before, marks nothing: its values are not changes. */
+export function varChanges(prev: { fn: string; vars: [string, string][] } | null, cur: { fn: string; vars: [string, string][] }): Set<string> {
+  const out = new Set<string>();
+  if (!prev || prev.fn !== cur.fn) return out;
+  const before = new Map(prev.vars);
+  for (const [k, v] of cur.vars) if (before.get(k) !== v) out.add(k);
+  return out;
 }
 
 /** What the Go probe SDK writes in place of a value (capture.go `redacted` and `cutMark`). */
@@ -785,6 +902,7 @@ export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | 
   if (!(p.line >= 1)) return "Pick a line.";
   const m = p.message ?? "";
   if (p.kind === "logpoint" && !m.trim()) return "A logpoint needs a message.";
+  if (p.kind !== "logpoint" && m) return `A ${p.kind} takes no message.`;
   if (new TextEncoder().encode(m).length > PROBE_LIMITS.message) return `The message is over ${PROBE_LIMITS.message} bytes.`;
   return "";
 }

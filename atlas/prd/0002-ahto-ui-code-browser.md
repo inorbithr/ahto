@@ -4172,6 +4172,82 @@ answered, with one call open in the side panel.
 | `go test ./src/protocol ./src/debug ./sdk/go/... ./cli` | pass; `mise run lint` 0 issues |
 | `tsc --noEmit`, `node --test` (469 pass, 0 fail, 1 skipped) | clean |
 
+### Chunk 91: record probes, and stepping through a recording with watches (2026-12-02)
+
+**Asked:** the last of the four missing canvas parts. The canvas Recording frame steps through a recorded call
+line by line (Restart, Back, Step into, Step over, Step out, Run to line), with the values at each step, what
+changed since the step before, the call stack, the code at the build that ran, and the same watches as the
+Snapshot frame.
+
+**Found** (6b355a9, 2026-12-02):
+- The gateway refused a record probe: `src/debug/service_probes.go` answered "kind record needs the build
+  rewriter, which is not built yet", and `debug_probes` had `CHECK (kind IN ('snapshot', 'logpoint'))`.
+  DuckDB changes no CHECK on a table already there.
+- The Go probe SDK (`sdk/go/probe`) already sends each hit as an OTLP log record with the values in scope,
+  masks secret-looking names and keeps the caps of study 0028. A site is one atomic load when no probe is set.
+- The code mapper (`src/debug/code.go`, `bestSuffix`) maps a build's absolute path to a repository file by its
+  longest matching suffix. A file at the repository root, built in a folder named like the repository
+  (`/work/shopsvc/cart.go`), matched one path element only and was refused, so no step of such a service
+  opened in the code browser.
+- The probe page had no Approve or Remove button: they were only in the probes list.
+
+**Decided:**
+- A record probe follows the goroutine that ran its line. Every probe site that goroutine runs while the call
+  is still on its stack is one step, a log record with `ahto.record.id`, `ahto.record.step` and
+  `ahto.record.depth` (how deep below the recorded call). The first step also carries its callers
+  (`ahto.record.frames`, at most 16). Only sites are steps: the lines between them are not seen, and the
+  page says the values are the ones the sites kept.
+- Limits: a recording keeps at most 32 steps (`probe.RecordSteps`) and runs at most 2 s (`probe.RecordFor`);
+  a record probe takes 64 steps over all its recordings (`RecordHits`), then it is done. One recording runs at
+  a time per agent. While one runs, every site is on and each hit reads its goroutine's id; only the followed
+  goroutine's hits become steps, so the extra cost (a few more value copies) lasts at most 2 s.
+- The migration makes `debug_probes` again with the wider check and copies the rows (`00010_record_probes.sql`);
+  its Down keeps every probe but the record ones.
+- Stepping is worked out in the browser from the kept steps (`stepMoves`): Step over goes to the next step at
+  the same depth or above, Step into to the next step, Step out to the first step above, Run to line to the
+  next step on the same line. CHANGED compares a value only with the step before in the same call of the
+  same function (`stepBefore`, `varChanges`), so a new call never shows every value as changed.
+- Watches on a recording are the snapshot watches (`watchValue`, kept per probe), worked out per step; the
+  first three are also columns of the Steps table.
+- A root file maps when the build's folder is named like the repository (compared without case) and the
+  repository has exactly one file of that name; a file deeper in the repository still needs the longer
+  suffix. Without a repository name the old rule holds.
+- The probe page shows Approve (while pending) and Remove (while open), the same `ProbeActions` as the list.
+
+**Built:**
+- `sdk/go/probe/record.go` and `record_test.go`: the recording, its follow rule, its limits and the steps.
+  `sdk/go/probe/probe.go`: `Site.On` is also true while a recording runs; a record probe's hit begins one.
+- `src/debug/probes.go` (`RecordHits`), `service_probes.go` (record accepted; a snapshot or record takes no
+  message), `migrations/duckdb/00010_record_probes.sql`, `probes_test.go`, `sdk_test.go` (a record probe end
+  to end through the gateway), `cli/cli_test.go` (the migration up and down). `code.go`: `mapper.repositories`
+  and `repoName` (cached), and `bestSuffix` takes the repository's name; `debug_test.go` has the new cases.
+- `proto/ahto/debug/v1/debug.proto` (comments on kind and message), the regenerated SDK and catalog.
+- `ui/app/src/debug.ts`: `recordStep`, `recordings`, `frameOf`, `stepMoves`, `stepBefore`, `varChanges`,
+  `RECORD_LIMITS`, `probeKind`. `ui/app/src/views/debugger.tsx`: `RecordBody` (the stepping controls, the code
+  at the build that ran with the step's values beside the line, `StepTable`, `StepDetail` with Variables,
+  Watches, Request and Changed since the last good build), and `ProbeActions` on both probe pages.
+  `code-file.tsx`: Record in the probe form with its limits; `workbench.tsx`: the record mark in the tree.
+  `ui/app/test/debug.test.ts`: five tests, one of which reads the limits from the Go sources.
+
+**Proven** (2026-12-02). A scratch gateway built from this branch on 8295 with OTLP on 8296, a lake holding a
+scratch repository `shopsvc` (commit 6afb46b, `cart.go` and `main.go` at the root), the shop service built
+from it with probe sites on each line and running against the gateway, and a scratch dev server on 8298,
+opened in headless Chrome.
+
+| Check | Result |
+|---|---|
+| Two record probes on `cart.go:25`, each approved with the probe page's Approve button | each went live and ended Done at 64 of 64 steps: 7 recordings, six of 10 steps and the last cut to 4 by the probe's limit (read back from `GET /v1/debug/logs?probe_id=`) |
+| Step mapping | all 128 steps map to `shopsvc`, commit 6afb46b, `cart.go`; a recording's lines are 25, 40, 30, 40, 43, 30, 40, 30, 51, 33: the order the code runs them |
+| Step 5 of a recording (light, dark, phone) | `main.price` at `cart.go:43`, one below the recorded call; `cents = 3240` CHANGED from 3600 at step 4; the code at 6afb46b with the line marked; the call stack of step 1; no local paths, no sideways scroll, no console errors |
+| Step out from step 5 | step 6, `main.checkout` at `cart.go:30`, `i` and `sum` CHANGED |
+| Watches `cents > 3000` and `len(sku)` | per step: step 2 false and 3 (`cents` 450), steps 4 and 5 true and 3, "not kept" on steps that keep neither |
+| Masking | the customer's `PaymentToken` shows "masked" |
+| The migration | up on a store with snapshot and logpoint rows keeps them; down drops only record probes |
+| `go test ./src/debug ./sdk/go/probe ./cli` | pass; `golangci-lint run ./src/debug/...` 0 issues |
+| `tsc --noEmit`, `node --test` (474 pass, 0 fail, 1 skipped) | clean |
+
+With this chunk, the four canvas parts that were missing on 2026-12-01 are built.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

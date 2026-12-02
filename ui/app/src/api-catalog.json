@@ -106,7 +106,7 @@
     "name": "CreateProbe",
     "method": "POST",
     "path": "/v1/debug/probes",
-    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message. Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message\nor a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when\nthe build already has 2 probes pending or live."
+    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message; a record\nfollows the call that ran the line and keeps each probe site it runs until it returns\nas a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or\na snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes\npending or live."
   },
   {
     "tag": "debug",

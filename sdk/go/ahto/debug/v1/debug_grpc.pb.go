@@ -97,11 +97,13 @@ type DebugServiceClient interface {
 	// Asks a build of a service to capture what it holds at one line, the first few times
 	// the line runs, without pausing it. The probe starts pending: it does nothing until a
 	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// one does. A snapshot captures the line's values; a logpoint writes message; a record
+	// follows the call that ran the line and keeps each probe site it runs until it returns
+	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
-	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-	// the build already has 2 probes pending or live.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+	// pending or live.
 	CreateProbe(ctx context.Context, in *CreateProbeRequest, opts ...grpc.CallOption) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
@@ -325,11 +327,13 @@ type DebugServiceServer interface {
 	// Asks a build of a service to capture what it holds at one line, the first few times
 	// the line runs, without pausing it. The probe starts pending: it does nothing until a
 	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// one does. A snapshot captures the line's values; a logpoint writes message; a record
+	// follows the call that ran the line and keeps each probe site it runs until it returns
+	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
-	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-	// the build already has 2 probes pending or live.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+	// pending or live.
 	CreateProbe(context.Context, *CreateProbeRequest) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and

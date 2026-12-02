@@ -129,30 +129,44 @@ func TestRevisionsAndPaths(t *testing.T) {
 		{Path: "vendor/other/cart/total.go", Kind: "file"},
 		{Path: "link/total.go", Kind: "symlink"},
 	}
-	if got := bestSuffix("/build/shop/internal/cart/total.go", files); got != "internal/cart/total.go" {
+	if got := bestSuffix("/build/shop/internal/cart/total.go", files, ""); got != "internal/cart/total.go" {
 		t.Fatalf("best %q", got)
 	}
-	if got := bestSuffix("total.go", files); got != "" {
+	if got := bestSuffix("total.go", files, ""); got != "" {
 		t.Fatalf("a tie maps to %q", got)
 	}
-	if got := bestSuffix("/build/x/main.go", files); got != "" {
+	if got := bestSuffix("/build/x/main.go", files, ""); got != "" {
 		t.Fatalf("no match maps to %q", got)
 	}
 
 	// A Go frame never maps by its base name alone: net/http's server.go is not the
 	// module's, while the module's own file still maps.
 	srv := []*sourcev1.FileMatch{{Path: "src/protocol/server.go", Kind: "file"}, {Path: "main.go", Kind: "file"}}
-	if got := bestSuffix("/usr/local/go/src/net/http/server.go", srv); got != "" {
+	if got := bestSuffix("/usr/local/go/src/net/http/server.go", srv, "ahto"); got != "" {
 		t.Errorf("a GOROOT file maps to %q", got)
 	}
-	if got := bestSuffix("/build/ahto/src/protocol/server.go", srv); got != "src/protocol/server.go" {
+	if got := bestSuffix("/build/ahto/src/protocol/server.go", srv, "ahto"); got != "src/protocol/server.go" {
 		t.Errorf("a module file maps to %q", got)
 	}
-	if got := bestSuffix("main.go", srv); got != "main.go" {
+	if got := bestSuffix("main.go", srv, ""); got != "main.go" {
 		t.Errorf("a relative root file maps to %q", got)
 	}
-	if got := bestSuffix("/build/ahto/main.go", srv); got != "" {
+	if got := bestSuffix("/build/ahto/main.go", srv, ""); got != "" {
 		t.Errorf("an absolute base name alone maps to %q", got)
+	}
+	// A root file built in a folder named as the repository is that repository's file;
+	// in any other folder, or deeper than the root, the base name is still not enough.
+	if got := bestSuffix("/build/ahto/main.go", srv, "ahto"); got != "main.go" {
+		t.Errorf("a root file in the repository's folder maps to %q", got)
+	}
+	if got := bestSuffix("/build/Ahto/main.go", srv, "ahto"); got != "main.go" {
+		t.Errorf("the folder's name compares without case, got %q", got)
+	}
+	if got := bestSuffix("/build/other/main.go", srv, "ahto"); got != "" {
+		t.Errorf("a root file in another folder maps to %q", got)
+	}
+	if got := bestSuffix("/build/ahto/server.go", srv, "ahto"); got != "" {
+		t.Errorf("a base name matching a deeper file maps to %q", got)
 	}
 	for _, tc := range []struct {
 		file, function string

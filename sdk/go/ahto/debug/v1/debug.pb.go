@@ -2123,9 +2123,9 @@ type Probe struct {
 	File string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
 	// The line, 1-based.
 	Line int32 `protobuf:"varint,5,opt,name=line,proto3" json:"line,omitempty"`
-	// snapshot or logpoint.
+	// snapshot, logpoint or record.
 	Kind string `protobuf:"bytes,6,opt,name=kind,proto3" json:"kind,omitempty"`
-	// A logpoint's text; empty for a snapshot.
+	// A logpoint's text; empty for a snapshot or a record.
 	Message string `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
 	// pending, live, done (reached max_hits), expired or removed.
 	State string `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
@@ -2311,9 +2311,9 @@ type CreateProbeRequest struct {
 	File string `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`
 	// The line, 1-based.
 	Line int32 `protobuf:"varint,4,opt,name=line,proto3" json:"line,omitempty"`
-	// snapshot or logpoint.
+	// snapshot, logpoint or record.
 	Kind string `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
-	// A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+	// A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
 	Message       string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

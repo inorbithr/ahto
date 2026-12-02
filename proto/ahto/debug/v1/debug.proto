@@ -92,11 +92,13 @@ service DebugService {
   // Asks a build of a service to capture what it holds at one line, the first few times
   // the line runs, without pausing it. The probe starts pending: it does nothing until a
   // person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-  // one does. A snapshot captures the line's values; a logpoint writes message. Pass
+  // one does. A snapshot captures the line's values; a logpoint writes message; a record
+  // follows the call that ran the line and keeps each probe site it runs until it returns
+  // as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
   // service, version, file (as the build reports code.file.path), line and kind.
-  // INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-  // or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-  // the build already has 2 probes pending or live.
+  // INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+  // a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
+  // pending or live.
   rpc CreateProbe(CreateProbeRequest) returns (CreateProbeResponse) {
     option (google.api.http) = {
       post: "/v1/debug/probes"
@@ -515,9 +517,9 @@ message Probe {
   string file = 4;
   // The line, 1-based.
   int32 line = 5;
-  // snapshot or logpoint.
+  // snapshot, logpoint or record.
   string kind = 6;
-  // A logpoint's text; empty for a snapshot.
+  // A logpoint's text; empty for a snapshot or a record.
   string message = 7;
   // pending, live, done (reached max_hits), expired or removed.
   string state = 8;
@@ -551,9 +553,9 @@ message CreateProbeRequest {
   string file = 3;
   // The line, 1-based.
   int32 line = 4;
-  // snapshot or logpoint.
+  // snapshot, logpoint or record.
   string kind = 5;
-  // A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+  // A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
   string message = 6;
 }
 
