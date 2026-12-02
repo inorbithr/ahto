@@ -68,18 +68,18 @@ func TestMCPRowsNulls(t *testing.T) {
 	}
 }
 
-// On MCP the run keeps its id, and its status only when it failed; REST keeps the whole
+// On MCP the run keeps its id and duration_ms, and its status only when it failed; REST keeps the whole
 // run, as do function_get_run and function_list_runs on MCP.
 func TestMCPRowsRun(t *testing.T) {
 	run := &functionv1.FunctionRun{Id: "7", Function: "hot_files", Version: "builtin", Status: "ok", RowsIn: 0, RowsOut: 3, DurationMs: 12}
 	ok := &functionv1.CallResponse{Rows: &functionv1.Batch{}, Run: run}
-	if got := mcpAnswer(t, ok); got != `{"cached":false,"run":{"id":"7"}}` {
+	if got := mcpAnswer(t, ok); got != `{"cached":false,"run":{"id":"7","duration_ms":12}}` {
 		t.Errorf("ok: %s", got)
 	}
 	failed := proto.Clone(ok).(*functionv1.CallResponse)
 	failed.Run.Status, failed.Run.Error = "failed", &functionv1.Error{Message: "boom"}
 	failed.Error = &functionv1.Error{Message: "boom"}
-	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"cached":false,"run":{"id":"7","status":"failed"}}` {
+	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"cached":false,"run":{"id":"7","duration_ms":12,"status":"failed"}}` {
 		t.Errorf("failed: %s", got)
 	}
 	// A test run has no id: an ok one leaves the run out.
