@@ -1148,6 +1148,21 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
   private marker, secret or unmasked email.
 
+## UI at f99774c: each agent's MCP calls in the debugger (2026-12-02)
+
+- **f99774c, deployed at 11:56 UTC.** Same path as 1b9f243, after main's CI passed at
+  f99774c. The server reports `v0.1.4-10-gf99774c`.
+- **What it covers since 1b9f243.** #271 (the gateway logs each agent's MCP calls per
+  session and the Debugger shows them), #269 (the cross-repository bench's spend is capped
+  and its harness fixed) and #268 (the record of the two deploys above).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-BqmV1Mj_.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
+  private marker, secret or unmasked email.
+- **Not deployed.** #272 (42a6fb8, the pull request body sections) merged right after. It
+  changes only documents and the PR template, so the demo does not need it.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
