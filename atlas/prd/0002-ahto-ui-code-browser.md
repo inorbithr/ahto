@@ -4579,6 +4579,53 @@ result, a struct-typed parameter) and `ui/app/test/format.test.ts` (`escapeRe`).
 | The new tests fail on the old code | on the fifth commit's `debug.ts`, `funcParams("func f(x Pair[int, string], n int) {")` gave `x`, `string`, `n`; on its `format.ts` the `escapeRe` test fails, since there is no such export. Each file was restored and compared byte for byte |
 | Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
 
+### Chunk 94: the Agent session page reads like the debugger's design, with nothing of the machine in it (2026-12-02)
+
+**Asked:** the debugger's Overview matched the design, but the other debugger pages did not. The Agent session
+page (Chunk 90) had to look like the design too, and show nothing private.
+
+**Found:**
+- The calls table showed each call's raw arguments and answer as kept JSON on one line. You could not tell a
+  failed call from a good one except by the tool name's color. A long answer was a run of braces.
+- The table and the inspector showed the kept text exactly as it was. When an agent passed a path under a home
+  folder (`/Users/<name>/work/app/main.go`) or a `file:` URL, the page showed the person's user name. The
+  gateway masks secrets and sign-in tools before it keeps a call, but it does not mask paths.
+- `debug.ts` already cut the build machine's folders out of span attributes (`DISK_PATH`, `lastSegs`), and
+  `commit-message.ts` already hid emails (`hideEmails`). The calls page used neither.
+- Duplicates reported, not unified in this chunk: `query-data.ts` has its own email pattern and `maskRows`
+  beside `commit-message.ts`'s address pattern. They mask different shapes (table cells, commit text), and
+  unifying them changes the query page, so it is a follow-up.
+
+**Decided:**
+- Mask once, in one place: `hideLocal` in `debug.ts`. It drops a `file:` scheme, cuts a folder on a disk the
+  way span attributes are cut (`lastSegs`), and hides emails with `hideEmails`. A home folder becomes `~`
+  (`/Users/<name>`, `/home/<name>`, `/root`, and `C:\Users\<name>` with either slash), so a short path under
+  a home never shows the name. The table, the inspector, the error line and the Copy buttons all use it.
+- Arguments read as `key=value` (`argsLine`). The answer is a few words (`answerSummary`): the failure; `N rows`
+  for a query; `N hits` for a search; a file's path and line count; the first list's total or length
+  (`repositories: 2`); otherwise the kept text on one line.
+- A Result column says `ok` or `failed`. The Size column is hidden at phone width, and the header line gives
+  the bytes returned by the kept calls.
+- `argsLine` parses the kept JSON. An integer above 2^53 in an argument loses its last digits on the page,
+  the way `JSON.parse` reads it. MCP arguments are ids and strings, so this is a known limit, not a fix.
+
+**Built:** `ui/app/src/debug.ts` (`hideLocal`, `HOME`, `lastSegs` writing `~`, `FILE_URL`, `oneLine`,
+`argsLine`, `answerSummary`), `ui/app/src/views/debugger.tsx` (the calls table's Answer and Result columns, the
+bytes returned, the masked inspector and Copy), and tests in `ui/app/test/debug.test.ts`.
+
+**Proven** (2026-12-02: a production build in `vite preview` against a scratch gateway, with 4 agent sessions
+recorded from MCP calls to its endpoint; headless Chrome at 1440x1000, dark, and 390 px):
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, `npm test` | clean; 502 tests, 501 pass, 0 fail, 1 skipped |
+| The page | a 19-call session: 7 failed calls show `failed` in red, answers read `repositories: 2`, `22 hits`, `1 row`, `files: 37`, and the header says 60 KB returned. Call 18's path argument, sent as a path under a home folder, shows as `~/work/app/main.go` in the inspector. No horizontal scroll, no console errors, in light, dark and at 390 px |
+| Copy | a stubbed clipboard took all 5 Copy buttons on the page: 5 copies, none holding a home folder, a `file:` URL or an email |
+| The tests catch the bugs | 5 mutations of `debug.ts` each fail `debug.test.ts`: no `file:` drop, no `~` for a home, no email hiding, `argsLine` unmasked, and a forward-slash drive (`C:/Users/...`) not read as a path. That last one first slipped through and has its own test now. The file was restored after each run |
+
+**Not proven live:** the demo has no agent sessions of its own until an agent calls it, and this chunk is not
+deployed yet.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

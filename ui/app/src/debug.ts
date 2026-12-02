@@ -5,6 +5,7 @@
 // test/debug.test.ts checks them on their own.
 import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
+import { hideEmails } from "./commit-message.ts";
 import { escapeRe } from "./format.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
@@ -1338,16 +1339,80 @@ const FILE_KEYS = new Set(["code.file.path", "code.filepath"]);
 /** A folder on a build or run machine inside a value: under a home, build or system root, or a Windows
  *  drive, up to the next space, quote or ":line". A URL path ("/v1/source/file") is not one. */
 const DISK_PATH =
-  /(?<![\w.~/-])(?:\/(?:home|Users|root|tmp|private|var|opt|srv|mnt|usr|go|build|builds|workspace|workspaces|runner|github)\/|[A-Za-z]:\\)[^\s"'():]+/g;
+  /(?<![\w.~/-])(?:\/(?:home|Users|root|tmp|private|var|opt|srv|mnt|usr|go|build|builds|workspace|workspaces|runner|github)\/|[A-Za-z]:[\\/])[^\s"'():]+/g;
 
 /** Attributes that hold an address or a route rather than a file. */
 const NOT_A_FILE = /^(http|url|server|client|network|rpc|messaging)\./;
 
-/** A path cut to its last three segments after "…/" when it has more. */
+/** A home folder at the start of a path: "/Users/<name>", "/home/<name>", "/root" or "C:\\Users\\<name>"
+ *  (also with the doubled backslashes of JSON text). */
+const HOME = /^(?:\/(?:Users|home)\/[^/\\]+|\/root|[A-Za-z]:[\\/]+Users[\\/]+[^\\/]+)(?=[\\/]|$)/i;
+
+/** A path without the machine's folders: cut to its last three segments after "…/" when it has more, and
+ *  a home folder written "~", so a short path under a home never shows the person's name. */
 const lastSegs = (p: string) => {
-  const segs = p.split(/[\/\\]/).filter(Boolean);
-  return segs.length > 3 ? `…/${segs.slice(-3).join("/")}` : p;
+  const home = HOME.exec(p)?.[0] ?? "";
+  const segs = p.slice(home.length).split(/[\/\\]/).filter(Boolean);
+  if (segs.length > 3) return `…/${segs.slice(-3).join("/")}`;
+  return home ? ["~", ...segs].join("/") : p;
 };
+
+/** A file: URL's scheme, so the path in it is read as a path on a disk. */
+const FILE_URL = /\bfile:\/\/(?:localhost)?(?=\/)/gi;
+
+/** Text with nothing of this machine in it: a file: URL loses its scheme, a folder on a disk is cut as
+ *  `lastSegs` cuts it, and an email address is hidden (`hideEmails`). Text that was JSON stays JSON. */
+export const hideLocal = (s: string) => hideEmails(s.replace(FILE_URL, "").replace(DISK_PATH, lastSegs));
+
+/** A kept text on one line, for a table cell. */
+export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** A call's arguments on one line as `key=value`: a string as it is (quoted when it holds a space), any
+ *  other value as its JSON. Text that is not one JSON object (an argument list cut short) is kept on one
+ *  line as it was. Masked first, so no path or address of this machine shows. */
+export function argsLine(s: string): string {
+  const text = hideLocal(s);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return oneLine(text);
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return oneLine(text);
+  return Object.entries(v)
+    .map(([k, x]) => `${k}=${typeof x === "string" && !/\s/.test(x) && x !== "" ? x : JSON.stringify(x)}`)
+    .join(" ");
+}
+
+/** What a call answered, in a few words: the failure; "N rows" for a query; the total or the length of the
+ *  answer's first list ("files: 2"); the path of a file it read; else the kept text on one line. Masked as
+ *  `hideLocal` masks. An answer too big to keep says so. */
+export function answerSummary(c: Pick<AgentCall, "error" | "result" | "result_cut">): string {
+  if (c.error) return oneLine(hideLocal(c.error));
+  if (!c.result) return c.result_cut ? "too big to keep" : "";
+  const text = hideLocal(c.result);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return oneLine(text);
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return oneLine(text);
+  const o = v as Record<string, unknown>;
+  if (Array.isArray(o.rows)) return `${o.rows.length} ${o.rows.length === 1 ? "row" : "rows"}${o.truncated === true ? ", cut" : ""}`;
+  if (Array.isArray(o.groups)) {
+    const n = o.groups.reduce((sum: number, g) => sum + (Number((g as { total?: unknown })?.total) || 0), 0);
+    return `${n} ${n === 1 ? "hit" : "hits"}`;
+  }
+  const entry = o.entry as { path?: unknown; lines?: unknown } | undefined;
+  if (entry && typeof entry.path === "string") return entry.lines ? `${entry.path}, ${entry.lines} lines` : entry.path;
+  const list = Object.entries(o).find(([, x]) => Array.isArray(x));
+  if (list) {
+    const total = Number(o.total);
+    return `${list[0]}: ${Number.isFinite(total) && o.total !== undefined && o.total !== "" ? total : (list[1] as unknown[]).length}`;
+  }
+  return oneLine(text);
+}
 
 /** A span's attributes as the inspector shows them, without the build machine's folders. The source file
  *  is the repository's own path when the span's code resolved ("src/source/service.go"), and the folder
