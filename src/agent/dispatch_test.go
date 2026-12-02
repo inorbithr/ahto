@@ -1007,3 +1007,27 @@ func TestPeerErr(t *testing.T) {
 		t.Errorf("plain error: %v", err)
 	}
 }
+
+// TestDispatchNeedsShare: a repository in agents.dispatch.repos is still refused when no
+// share of the caller's network covers it (finding of 2026-12-02: the share list was
+// shown but nothing asked it). The peer here has no share list at all.
+func TestDispatchNeedsShare(t *testing.T) {
+	box := &fakeBox{}
+	srv, st := newPeer(t, peerSettings(), box)
+	stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(nil))
+	if err == nil {
+		_, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PermissionDenied", err)
+	}
+	if msg := status.Convert(err).Message(); !strings.Contains(msg, "example.com/acme/app") || !strings.Contains(msg, "share") {
+		t.Errorf("the refusal %q does not name the repository and the share list", msg)
+	}
+	if rs, _ := st.List(context.Background(), runs.Filter{}); len(rs) != 0 {
+		t.Errorf("a refused run made rows %+v", rs)
+	}
+	if box.spec.Egress != nil {
+		t.Error("a refused run made a sandbox")
+	}
+}
