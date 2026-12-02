@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -120,7 +121,7 @@ func unmarshal(raw []byte, m proto.Message) error {
 	if err := d.Decode(&v); err != nil {
 		return protojson.Unmarshal(raw, m)
 	}
-	changed, err := fixFields(m.ProtoReflect().Descriptor(), v)
+	changed, err := fixFields(m.ProtoReflect().Descriptor(), v, "")
 	if err != nil {
 		return err
 	}
@@ -134,27 +135,38 @@ func unmarshal(raw []byte, m proto.Message) error {
 
 // fixFields rewrites, in place, the enum names in a decoded JSON object of message md,
 // and the numbers and booleans given as values of a map of strings (mapStrings). It
-// leaves alone what it does not know, so protojson says what is wrong with it.
-func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
+// walks every nested message, list item and map value, and an error names the field by
+// its path from the request (task.titel, items[2].kind, questions["a"].bogus), the keys
+// as the caller wrote them. Keys are read in sorted order, so one request always gets
+// the same answer. It leaves alone what it does not know, so protojson says what is
+// wrong with it.
+func fixFields(md protoreflect.MessageDescriptor, v any, path string) (bool, error) {
 	obj, ok := v.(map[string]any)
 	// A well-known type (Struct, Timestamp, Any) reads JSON of its own shape.
 	if !ok || md.FullName().Parent() == "google.protobuf" {
 		return false, nil
 	}
-	if err := checkOneofs(md, obj); err != nil {
+	if err := checkOneofs(md, obj, path); err != nil {
 		return false, err
 	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	changed := false
-	for k, fv := range obj {
+	for _, k := range keys {
+		fv := obj[k]
+		at := joinPath(path, shorten(k))
 		fd := md.Fields().ByJSONName(k)
 		if fd == nil {
 			fd = md.Fields().ByName(protoreflect.Name(k))
 		}
 		if fd == nil {
-			return false, unknownField(md, k)
+			return false, unknownField(md, at)
 		}
 		if fd.IsMap() {
-			c, err := mapStrings(fd, fv)
+			c, err := fixMap(fd, fv, at)
 			if err != nil {
 				return false, err
 			}
@@ -167,6 +179,10 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 			items = list
 		}
 		for i, item := range items {
+			ia := at
+			if isList {
+				ia = fmt.Sprintf("%s[%d]", at, i)
+			}
 			switch {
 			case fd.Kind() == protoreflect.EnumKind:
 				s, ok := item.(string)
@@ -175,14 +191,14 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 				}
 				ev := enumValue(fd.Enum(), s)
 				if ev == nil {
-					return false, fmt.Errorf("field %s: %w", fd.Name(), enumError(fd, s))
+					return false, fmt.Errorf("field %s: %w", ia, enumError(fd, s))
 				}
 				if string(ev.Name()) != s {
 					items[i] = string(ev.Name())
 					changed = true
 				}
 			case fd.Kind() == protoreflect.MessageKind:
-				c, err := fixFields(fd.Message(), item)
+				c, err := fixFields(fd.Message(), item, ia)
 				if err != nil {
 					return false, err
 				}
@@ -196,8 +212,54 @@ func fixFields(md protoreflect.MessageDescriptor, v any) (bool, error) {
 	return changed, nil
 }
 
+// fixMap reads the values of a map field: a map of strings through mapStrings, a map of
+// messages through fixFields, each under the path name["key"], in sorted key order.
+func fixMap(fd protoreflect.FieldDescriptor, v any, path string) (bool, error) {
+	if fd.MapValue().Kind() == protoreflect.MessageKind {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return false, nil
+		}
+		keys := make([]string, 0, len(obj))
+		for k := range obj {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		changed := false
+		for _, k := range keys {
+			c, err := fixFields(fd.MapValue().Message(), obj[k], path+"["+strconv.Quote(shorten(k))+"]")
+			if err != nil {
+				return false, err
+			}
+			changed = changed || c
+		}
+		return changed, nil
+	}
+	return mapStrings(fd, v, path)
+}
+
+// joinPath adds a field name to the path of the message that holds it.
+func joinPath(path, name string) string {
+	if path == "" {
+		return name
+	}
+	return path + "." + name
+}
+
+// maxKey is the longest key an error echoes.
+const maxKey = 64
+
+// shorten cuts a key a caller sent to maxKey characters with an ellipsis, so a long or
+// hostile key does not fill the answer.
+func shorten(s string) string {
+	if r := []rune(s); len(r) > maxKey {
+		return string(r[:maxKey]) + "\u2026"
+	}
+	return s
+}
+
 // checkOneofs refuses an object that sets two fields of one oneof. A null sets none.
-func checkOneofs(md protoreflect.MessageDescriptor, obj map[string]any) error {
+func checkOneofs(md protoreflect.MessageDescriptor, obj map[string]any, path string) error {
 	for i := range md.Oneofs().Len() {
 		od := md.Oneofs().Get(i)
 		if od.IsSynthetic() {
@@ -208,7 +270,7 @@ func checkOneofs(md protoreflect.MessageDescriptor, obj map[string]any) error {
 			fd := od.Fields().Get(j)
 			for _, k := range []string{fd.JSONName(), string(fd.Name())} {
 				if v, ok := obj[k]; ok && v != nil {
-					set = append(set, string(fd.Name()))
+					set = append(set, joinPath(path, string(fd.Name())))
 					break
 				}
 			}
@@ -225,7 +287,7 @@ func checkOneofs(md protoreflect.MessageDescriptor, obj map[string]any) error {
 // built-in's args as JSON values, and the text of each is what the map holds. An
 // object, a list or null is an error that names the field and the key, where protojson
 // would name neither.
-func mapStrings(fd protoreflect.FieldDescriptor, v any) (bool, error) {
+func mapStrings(fd protoreflect.FieldDescriptor, v any, path string) (bool, error) {
 	obj, ok := v.(map[string]any)
 	if !ok || fd.MapValue().Kind() != protoreflect.StringKind {
 		return false, nil
@@ -241,7 +303,7 @@ func mapStrings(fd protoreflect.FieldDescriptor, v any) (bool, error) {
 			changed = true
 		case string:
 		default:
-			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", fd.Name(), k, jsonKind(item))
+			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", path, shorten(k), jsonKind(item))
 		}
 	}
 	return changed, nil

@@ -13,8 +13,10 @@ import (
 
 	"github.com/inorbithr/ahto/sdk/go"
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 func TestTemplate(t *testing.T) {
@@ -374,4 +376,49 @@ func TestNoArguments(t *testing.T) {
 	md := (&basev1.GetInfoRequest{}).ProtoReflect().Descriptor()
 	_, err := FromJSON(md, []byte(`{"limit":5}`))
 	refusal(t, "FromJSON", err, `"limit"`, "takes no arguments")
+}
+
+// TestFieldPaths checks that an error names the field by its path from the request,
+// through a nested message, a list item, a map value and a oneof in a list, with the
+// keys as the caller wrote them (camelCase too), and the same path for an enum.
+func TestFieldPaths(t *testing.T) {
+	task := (&taskv1.UpdateTaskRequest{}).ProtoReflect().Descriptor()
+	search := (&sourcev1.SearchResponse{}).ProtoReflect().Descriptor()
+	decide := (&decidev1.DecideRequest{}).ProtoReflect().Descriptor()
+	for _, c := range []struct {
+		name string
+		md   protoreflect.MessageDescriptor
+		body string
+		want string
+	}{
+		{"nested message", task, `{"id":"x","task":{"titel":"a"}}`, `unknown field "task.titel"`},
+		{"camelCase", task, `{"expectedVersion":"1","task":{"parentId":"p","bogusField":1}}`, `unknown field "task.bogusField"`},
+		{"repeated message", search, `{"groups":[{"total":1,"hits":[{"repo":"r"},{"bogus":1}]}]}`, `unknown field "groups[0].hits[1].bogus"`},
+		{"map value", decide, `{"questions":{"a":{"bogus":1}}}`, `unknown field "questions[\"a\"].bogus"`},
+		{"oneof in a list", search, `{"groups":[{"hits":[{"repo":"r"},{"file":{},"symbol":{}}]}]}`, `fields groups[0].hits[1].file and groups[0].hits[1].symbol exclude each other`},
+		{"enum in a nested message", task, `{"task":{"state":"nowhere"}}`, `field task.state: "nowhere" is not a value of State`},
+		{"enum in a list item", task, `{"task":{"labels":["a"],"state":["ready","nowhere"]}}`, `field task.state[1]`},
+	} {
+		_, err := FromJSON(c.md, []byte(c.body))
+		refusal(t, c.name, err, c.want)
+	}
+}
+
+// TestKeyOrderAndLength checks that with several bad keys the first in sorted order is
+// named, and that an echoed key is cut to 64 characters with an ellipsis.
+func TestKeyOrderAndLength(t *testing.T) {
+	md := (&sourcev1.SearchRequest{}).ProtoReflect().Descriptor()
+	for range 20 {
+		_, err := FromJSON(md, []byte(`{"zeta":1,"mid":2,"alpha":3}`))
+		refusal(t, "sorted", err, `unknown field "alpha"`)
+		if err != nil && strings.Contains(err.Error(), "zeta") && !strings.Contains(err.Error(), "the fields are") {
+			t.Errorf("named a later key: %v", err)
+		}
+	}
+	long := strings.Repeat("k", 100)
+	_, err := FromJSON(md, []byte(`{"`+long+`":1}`))
+	refusal(t, "long key", err, strings.Repeat("k", 64)+"\u2026")
+	if err != nil && strings.Contains(err.Error(), strings.Repeat("k", 65)) {
+		t.Errorf("key not cut: %v", err)
+	}
 }

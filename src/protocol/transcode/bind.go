@@ -107,7 +107,7 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			fd = fields.ByJSONName(name)
 		}
 		if fd == nil {
-			return unknownField(msg.Descriptor(), name)
+			return unknownField(msg.Descriptor(), shorten(name))
 		}
 		if i < len(parts)-1 {
 			if fd.Message() == nil || fd.IsList() || fd.IsMap() {

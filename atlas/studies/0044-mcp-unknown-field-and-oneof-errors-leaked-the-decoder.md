@@ -37,3 +37,19 @@ their JSON has a shape of its own.
 Tests in `src/protocol/transcode/transcode_test.go`: `TestUnknownField`, `TestOneofConflict`,
 `TestNoArguments`. Each failed before the change and asserts the field is named, the accepted
 fields are listed, and there is no `proto:` or `transcode:` in the answer.
+
+## Review follow-up (2026-12-02)
+
+An independent review found that `fixFields` did not look inside a message-valued map, so
+`{"questions":{"a":{"bogus":1}}}` on `ahto.decide.v1.DecideRequest` still answered with
+protojson's text, and that an error named only the leaf field. Now `fixFields` carries the path
+from the request and recurses into nested messages, list items and map values, and an error
+names the field by it: `task.titel`, `groups[0].hits[1].bogus`, `questions["a"].bogus`. Enum
+errors and oneof conflicts use the same path; keys are shown as the caller wrote them (camelCase
+too). Keys are read in sorted order, so the first bad key in sorted order is the one named, and
+a key echoed in an answer is cut to 64 characters with an ellipsis.
+
+Tests: `TestFieldPaths` (nested message, camelCase, repeated message, map value, oneof in a
+list, enum in a nested message and in a list item, each with its exact path) and
+`TestKeyOrderAndLength`. With `enum.go` and `bind.go` put back to origin/main, these and the
+three first tests all failed, with the decoder text in the answer; restored, they pass.
