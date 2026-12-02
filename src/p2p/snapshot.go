@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"iter"
+	"log/slog"
 	"maps"
 	"math"
 	"os"
@@ -964,7 +965,7 @@ type LogV2 struct {
 	network string
 	ca      []byte // the CA key the log was opened with, nil to take the genesis's
 	dom     *domainV2
-	raws    [][]byte
+	ents    entries
 	head    [32]byte
 	st      state
 	snap    atomic.Pointer[Snapshot]
@@ -1038,6 +1039,24 @@ func (l *LogV2) publish(s *Snapshot) {
 // Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
 func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
 
+// Spill moves the log's raw entries into a file at path, so the heap keeps only where each
+// entry starts, and every entry from then on is written there too (RFC 0014, "Raw entries
+// on disk"). The file is this node's own cache: a start empties it, and a restore or a
+// replay fills it again. Call it before Raft replays into the log. Close releases it.
+func (l *LogV2) Spill(path string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ents.spill(path)
+}
+
+// Close reads the entries back into memory and closes the file Spill opened, so the log
+// stays usable. It does nothing for a log that holds its entries in memory.
+func (l *LogV2) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ents.unspill()
+}
+
 // Network is the name of the network the log belongs to.
 func (l *LogV2) Network() string { return l.network }
 
@@ -1045,7 +1064,7 @@ func (l *LogV2) Network() string { return l.network }
 func (l *LogV2) Len() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return uint64(len(l.raws))
+	return uint64(l.ents.len())
 }
 
 // Trusted is how many entries the last Restore took on this node's own earlier check,
@@ -1068,12 +1087,16 @@ func (l *LogV2) HeadAt(n uint64) (h [32]byte, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
-	case n > uint64(len(l.raws)):
+	case n > uint64(l.ents.len()):
 		return h, false
-	case n == uint64(len(l.raws)):
+	case n == uint64(l.ents.len()):
 		return l.head, true
 	case n > 0:
-		return sha256.Sum256(l.raws[n-1]), true
+		raw, err := l.ents.at(int(n - 1))
+		if err != nil {
+			return h, false
+		}
+		return sha256.Sum256(raw), true
 	}
 	return h, true
 }
@@ -1088,15 +1111,16 @@ func (l *LogV2) Fingerprint() string {
 	return hex.EncodeToString(h[:])
 }
 
-// Since is the entries from index n on, nil when there are none. The entries are the
-// log's; the caller must not change them.
+// Since is the entries from index n on, nil when there are none, or when a spilled log's
+// file cannot be read. The caller must not change them.
 func (l *LogV2) Since(n uint64) [][]byte {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if n >= uint64(len(l.raws)) {
-		return nil
+	raws, err := l.ents.from(int(min(n, uint64(l.ents.len()))))
+	if err != nil {
+		slog.Error("p2p: reading the log's entries", "network", l.network, "err", err)
 	}
-	return slices.Clone(l.raws[n:])
+	return raws
 }
 
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
@@ -1114,10 +1138,14 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
 	}
-	n := uint64(len(l.raws))
+	n := uint64(l.ents.len())
 	switch {
 	case e.Index < n:
-		if sha256.Sum256(raw) == sha256.Sum256(l.raws[e.Index]) {
+		held, err := l.ents.at(int(e.Index))
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(raw, held) {
 			return false, nil
 		}
 		if l.dom.verify(e) != nil || !l.st.adminAt(e.Signer, e.Index) {
@@ -1142,11 +1170,14 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	if !bytes.Equal(e.Prev, l.head[:]) {
 		return fmt.Errorf("%w %d: prev does not match", ErrBadEntry, e.Index)
 	}
+	if err := l.ents.add(e.Raw); err != nil {
+		return fmt.Errorf("p2p: keeping entry %d: %w", e.Index, err)
+	}
 	if err := l.st.apply(e, h); err != nil {
+		l.ents.pop()
 		return fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
 	l.st.time = e.Time
-	l.raws = append(l.raws, e.Raw)
 	l.head = h
 	return nil
 }
@@ -1157,8 +1188,11 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 // replay stops at the first later entry. Nil when no entry is that old.
 func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 	l.mu.Lock()
-	raws := slices.Clone(l.raws)
+	raws, err := l.ents.from(0)
 	l.mu.Unlock()
+	if err != nil {
+		return nil
+	}
 	past := NewLogV2(l.network, l.ca, l.methods)
 	for _, raw := range raws {
 		e, err := ParseV2(raw)
@@ -1169,7 +1203,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 			return nil
 		}
 	}
-	if len(past.raws) == 0 {
+	if past.ents.len() == 0 {
 		return nil
 	}
 	return past.st.snapshot(past.methods)
@@ -1203,7 +1237,7 @@ func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
 	if d.Time == 0 {
 		d.Time = max(uint64(time.Now().Unix()), l.st.time)
 	}
-	return l.dom.seal(key, uint64(len(l.raws)), l.head, d)
+	return l.dom.seal(key, uint64(l.ents.len()), l.head, d)
 }
 
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
@@ -1256,7 +1290,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	}
 	// The log keeps this array: take appends each entry's Raw, which is raws[i] itself, at i.
 	// A worker reads only its own block, and i is written only after its block is received.
-	l.raws = raws[:0]
+	l.ents.mem = raws[:0]
 	skip := 0
 	if t != nil && t.N > 0 && t.N <= uint64(len(raws)) && sha256.Sum256(raws[t.N-1]) == t.Head {
 		skip = int(t.N)
@@ -1269,7 +1303,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 		if c, body, err := ParseCheckpoint(cp.Raw); err == nil && c.N == cp.N && c.Head == cp.Head {
 			if st, err := decodeState(body, l.network, l.ca); err == nil {
 				l.st, l.head, from = *st, cp.Head, int(cp.N)
-				l.raws = raws[:from]
+				l.ents.mem = raws[:from]
 				l.started = from
 			}
 		}
@@ -1327,8 +1361,8 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	for k := range blocks {
 		c := <-out[k]
 		for j, e := range c.ents[:c.n] {
-			if e.Index != uint64(len(l.raws)) {
-				return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, len(l.raws))
+			if e.Index != uint64(l.ents.len()) {
+				return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, l.ents.len())
 			}
 			if err := l.take(e, c.hashes[j]); err != nil {
 				return err
@@ -1346,41 +1380,40 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 }
 
 // Save writes the log to path, one u32-length-framed entry after another.
-func (l *LogV2) Save(path string) error { return writeFile(path, l.Encode()) }
+func (l *LogV2) Save(path string) error {
+	b, _, _, err := l.encode(false)
+	if err != nil {
+		return err
+	}
+	return writeFile(path, b)
+}
 
-// Encode is the log in its file form, one u32-length-framed entry after another.
+// Encode is the log in its file form, one u32-length-framed entry after another; nil when
+// a spilled log's file cannot be read.
 func (l *LogV2) Encode() []byte {
-	b, _ := l.EncodeTrust()
+	b, _, _, _ := l.encode(false)
 	return b
 }
 
-// EncodeTrust is Encode with what it covers, taken under one lock. Every entry the log
-// holds was verified by this node when it was appended or loaded.
-func (l *LogV2) EncodeTrust() ([]byte, Trust) {
-	b, t, _ := l.encode(false)
-	return b, t
-}
+// EncodeAll is the log in its file form with what it covers and the state checkpoint of
+// the same entries, which costs one encode of the state, taken under one lock. Every entry
+// the log holds was verified by this node when it was appended or loaded. The error is a
+// spilled log's file that cannot be read.
+func (l *LogV2) EncodeAll() ([]byte, Trust, Checkpoint, error) { return l.encode(true) }
 
-// EncodeAll is EncodeTrust with the state checkpoint of the same entries, which costs one
-// encode of the state, taken under the same lock.
-func (l *LogV2) EncodeAll() ([]byte, Trust, Checkpoint) { return l.encode(true) }
-
-func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint) {
+func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	size := 0
-	for _, r := range l.raws {
-		size += 4 + len(r)
+	buf, err := l.ents.framed()
+	if err != nil {
+		return nil, Trust{}, Checkpoint{}, err
 	}
-	buf := make([]byte, 0, size)
-	for _, r := range l.raws {
-		buf = AppendFrame(buf, r)
-	}
+	n := uint64(l.ents.len())
 	var cp Checkpoint
-	if state && len(l.raws) > 0 {
-		cp = sealCheckpoint(uint64(len(l.raws)), l.head, l.st.encode())
+	if state && n > 0 {
+		cp = sealCheckpoint(n, l.head, l.st.encode())
 	}
-	return buf, Trust{N: uint64(len(l.raws)), Head: l.head}, cp
+	return buf, Trust{N: n, Head: l.head}, cp, nil
 }
 
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
@@ -1397,7 +1430,10 @@ func (l *LogV2) Restore(b []byte) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.raws, l.head, l.st, l.skipped, l.started = n.raws, n.head, n.st, n.skipped, n.started
+	if err := l.ents.replace(n.ents.mem, b); err != nil {
+		return err
+	}
+	l.head, l.st, l.skipped, l.started = n.head, n.st, n.skipped, n.started
 	l.publish(n.snap.Load())
 	return nil
 }

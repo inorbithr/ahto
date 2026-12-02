@@ -51,6 +51,10 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 		return nil, err
 	}
 	g := &Group{log: log}
+	// The log keeps its raw entries beside the group's files, not in the heap.
+	if err := log.Spill(filepath.Join(dir, "entries")); err != nil {
+		return nil, err
+	}
 	var err error
 	if g.root, err = os.OpenRoot(dir); err == nil {
 		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
@@ -224,6 +228,7 @@ func (g *Group) Close() (err error) {
 			close(g.stop)
 			<-g.done
 		}
+		err = errors.Join(err, g.log.Close())
 		if g.store != nil {
 			err = errors.Join(err, g.store.Close())
 		}

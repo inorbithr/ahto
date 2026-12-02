@@ -53,13 +53,13 @@ func TestCheckpointSkipsApplying(t *testing.T) {
 	var tr Trust
 	randomRun(t, f, 3, 1500, func(i int) {
 		if i >= 1000 && cp.N == 0 {
-			_, tr, cp = f.log.EncodeAll()
+			_, tr, cp, _ = f.log.EncodeAll()
 		}
 	})
 	if cp.N == 0 {
 		t.Fatal("no checkpoint was taken")
 	}
-	raws := f.log.raws
+	raws := f.log.raws()
 	full, err := restoreFrom(t, raws, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -113,10 +113,10 @@ func TestCheckpointFallsBack(t *testing.T) {
 	var tr Trust
 	randomRun(t, f, 5, 800, func(i int) {
 		if i >= 600 && cp.N == 0 {
-			_, tr, cp = f.log.EncodeAll()
+			_, tr, cp, _ = f.log.EncodeAll()
 		}
 	})
-	raws := f.log.raws
+	raws := f.log.raws()
 	full, err := restoreFrom(t, raws, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestCheckpointFallsBack(t *testing.T) {
 	t.Run("another log", func(t *testing.T) { // entries that differ before N: the head does not match
 		other := newV2(t)
 		randomRun(t, other, 6, 800, func(int) {})
-		got, err := restoreFrom(t, other.log.raws, &tr, &cp)
+		got, err := restoreFrom(t, other.log.raws(), &tr, &cp)
 		if err != nil || got.Started() != 0 {
 			t.Fatalf("another log's: started %d, %v", got.Started(), err)
 		}
