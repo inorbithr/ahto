@@ -4178,3 +4178,28 @@ Checks:
   MCP answers `[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`,
   and REST and gRPC answer the same digits as strings in `uints`. `TestMCPRowsNumbers` covers
   the MCP cell at 2^53, 2^53+1, 2^63 and 2^64-1.
+
+### Note (2026-12-02): max_bytes reaches a list one object down, and the lists beside it
+
+- **Bug (issue 301).** `task_export` answered about 46 KB at any `max_bytes` and set no
+  `_truncated`: its ops sit under `export.ops`, and `fit` (`src/protocol/mcpsize.go`) looked
+  only at top-level lists. `function_list` kept its `functions` cut, but its `facets` list
+  (about 4.7 KB) stayed whole, so `max_bytes:1024` still answered 5.8 KB. `task_export` lists
+  no parameters of its own because `ExportRequest` has no fields; `max_bytes` and `skip` are in
+  its full schema like every tool's and are left out of the brief list by design.
+- **Decision.** Teach the one cap (`fit`) a list one object down, rather than add a pager to
+  the task store: `skip` and `next_skip` then work the same on every tool, and no proto
+  changes. The other top-level lists are cut from the end only when together they exceed half
+  the cap, and `_truncated.also` says which. The rpc-level `page_size` and `page_token` of
+  other task tools were not reused, since the export is one op log for Import to read back.
+- **Built.** `fit` finds the largest list or string at the top or inside a top-level object,
+  `_truncated.field` is `export.ops` there, and `trimOthers` shrinks the beside-lists.
+  `TestMCPTaskExportFit` and `TestMCPFunctionListFit` (`src/protocol/mcpsize_test.go`) failed
+  before and walk every op and function by `next_skip` after.
+- **Live proof (2026-12-02, 64 tasks, own gateway on a free loopback port, fresh data dir).**
+  `task_export` before: 38215 bytes at `{}`, 1024 and 2000, no `_truncated`. After: 837 bytes
+  at 1024 (1 of 64 ops, `next_skip` 1) and 1429 bytes at 2000 (2 of 64). `function_list`
+  before: 5795 bytes at both caps. After: 2165 bytes at 1024 and 2635 at 2000, with
+  `_truncated.also` naming `facets` (94 total, 10 and 21 returned). The cap is a target for
+  the cut list; the fixed overhead of the other fields and the note can exceed a very small
+  cap, as before.

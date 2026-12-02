@@ -216,6 +216,10 @@ and then `rows` as lists of values, where REST and gRPC keep the column layout o
 an integer is a JSON number up to 2^53 and a string beyond, and a null is null. Their
 `run` keeps the id, and the status when it failed; `function_get_run` gives the whole run.
 A cut answer drops whole rows and says how many in `_truncated`.
+The cap finds the largest list at the top of an answer or one object down, so `task_export`
+(`export.ops`) is cut like the rest and `_truncated.field` says `export.ops`. When the other
+lists of an answer (the facets of `function_list`) would take more than half the cap, they are
+cut from their end too, and `_truncated.also` names each with its total and how many came back.
 
 The server's `instructions` say which tool to call when: `source_list_repositories` first, since
 the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
