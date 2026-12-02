@@ -125,7 +125,7 @@ machine, so it does not see them unless you send the statement to the gateway wi
 
 | View | One row per |
 |---|---|
-| `runs` | run: agent, model, provider, repository, peer, state, times, exit code, error, and its `input_tokens`, `output_tokens`, `cached_tokens`, `cost_usd` and `turns` |
+| `runs` | run: agent, model, provider, repository, peer, state, times, exit code, error, and its `input_tokens`, `output_tokens`, `cached_tokens`, `cost_usd`, `turns`, `tool_calls` and `failed_tool_calls` |
 | `run_events` | event of a run: a state change, a line of the agent's output, a tool call |
 | `decisions` | call of the decide service: caller, provider, model, a hash of the question names, a keyed hash of the state (never the state), the answers as JSON, `calibrated`, the `outcomes` later recorded and `outcome_at`, `latency_ms` and whether any answer abstained ([configuration](configuration.md#decisions)) |
 | `run_changes` | run, with what it changed: the files, the commands it ran, the hosts its sandbox reached or was refused, the base commit and the SHA-256 of its diff |
