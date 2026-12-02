@@ -27,6 +27,12 @@ func Until(ctx context.Context, every time.Duration, stop <-chan struct{}, fn fu
 		case <-stop:
 			return
 		case <-t.C:
+			// A tick queued while stop closed must not run fn once more.
+			select {
+			case <-stop:
+				return
+			default:
+			}
 			if ctx.Err() != nil {
 				return
 			}

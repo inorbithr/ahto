@@ -127,3 +127,25 @@ func TestUntil(t *testing.T) {
 		}
 	})
 }
+
+// TestUntilNoCallAfterStop proves a tick that was already queued when stop closed does not
+// run fn again. The select picks between the ready stop and the ready tick at random, so
+// the case repeats until a miss would show.
+func TestUntilNoCallAfterStop(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		stop := make(chan struct{})
+		calls := 0
+		Until(t.Context(), time.Millisecond, stop, func(context.Context) bool {
+			calls++
+			if calls > 1 {
+				return false
+			}
+			close(stop)
+			time.Sleep(5 * time.Millisecond) // a tick is queued by the time fn returns
+			return true
+		})
+		if calls != 1 {
+			t.Fatalf("run %d: %d calls after stop closed, want 1", i, calls)
+		}
+	}
+}

@@ -11,8 +11,8 @@ summary: "repoglob is the only caller of path.Match, tick.Until is the one ticke
 ## Context
 
 Issues 279 and 297 (found 2026-12-02) listed loops that earlier work had left in place.
-Eight places called path.Match on their own: crawl ref globs, function manifest paths, rpc
-policy globs and p2p grant scopes, besides repoglob. Six places hand-rolled "tick until
+Seven calls in four files used path.Match on their own, besides repoglob: crawl ref globs
+(2), function manifest paths (2), rpc policy globs in protocol (2) and p2p grant scopes (1). Six places hand-rolled "tick until
 a stop channel closes": the identity mirror, the agent run lease renewal, the two dispatch
 watchers, the sandbox disk cap and the authority group. nodestats and perf both read
 runtime/metrics.
@@ -28,7 +28,7 @@ runtime/metrics.
   empty, and protocol policy already refused an empty name.
 - `tick.Until(ctx, every, stop, fn)` is `tick.Every` plus a stop channel and an early end
   when fn returns false. `Every` calls it. The first call is one interval after the start,
-  as in each old loop.
+  as in each old loop. A tick that was queued when stop closed does not call fn.
 - `perf.GoMemory` reads the total and live heap bytes through the same sampler as the spans.
   `nodestats.memory` calls it. It reads six samples instead of two; none stops the world.
 
@@ -38,3 +38,14 @@ Other tickers with their own select (p2p expire with a kick channel, syncer watc
 with a changed channel, base WatchStatus, the firecracker host idle timer, cgroup2
 WaitEmpty, firecracker client and p2p dht polls) wait on more than a stop channel or a
 context, so they stay.
+
+Three more loops have the same ticker shape and stay, each for its own reason:
+
+- `cli/progress.go` `crawlView.tick` waits on a stop channel only. `cli` cannot import
+  `src/internal/tick`, because Go's internal rule limits it to packages under `src/`. Moving
+  the package out of `internal` would make a loop helper public API for one caller, so the
+  small loop stays where it is.
+- `cli/p2p_guardian.go` `waitRecovery` opens the gateway session and polls it before it waits
+  on the ticker, so the first call is not one interval after the start.
+- `sdk/go/probe/probe.go` `Agent.poll` calls `Refresh` before the first tick, and it lives in
+  the sdk tree, which does not import `src/internal`.
