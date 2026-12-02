@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -160,7 +162,7 @@ func (st *Store) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*task
 		resp.Path = append(resp.Path, p.proto())
 	}
 	var children, open int
-	if err := st.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE state NOT IN ('done', 'dropped'))
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE state NOT IN `+closed+`)
 		FROM tasks WHERE parent_id = ? AND NOT deleted`, r.ID).Scan(&children, &open); err != nil {
 		return nil, err
 	}
@@ -356,17 +358,16 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		return nil, err
 	}
 	var args []any
-	q := `SELECT ` + rowColumns + `, count(*) OVER () FROM tasks t`
+	prefix, from := "", `tasks t`
 	if p := req.GetParentId(); p != "" {
 		if ok, err := st.exists(ctx, p); err != nil || !ok {
 			return nil, errors.Join(err, notFoundIf(!ok && err == nil, p))
 		}
-		q = subtree + ` SELECT ` + rowColumns + `, count(*) OVER () FROM sub JOIN tasks t ON t.id = sub.id`
+		prefix, from = subtree+" ", `sub JOIN tasks t ON t.id = sub.id`
 		args = subtreeArgs(p, false, 0)
 	}
-	where := []string{`t.state = 'ready'`, `NOT t.deleted`, `NOT EXISTS (
-		SELECT 1 FROM task_links l JOIN tasks d ON d.id = l.to_id
-		WHERE l.from_id = t.id AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN ('done', 'dropped'))`}
+	q := prefix + `SELECT ` + rowColumns + `, count(*) OVER () FROM ` + from
+	where := []string{`t.state = 'ready'`, `NOT t.deleted`}
 	for col, v := range map[string]string{"t.repository_id": req.GetRepositoryId(), "t.assignee": req.GetAssignee()} {
 		if v != "" {
 			where, args = append(where, col+" = ?"), append(args, v)
@@ -375,7 +376,11 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 	if l := req.GetLabel(); l != "" {
 		where, args = append(where, "list_contains(t.labels, ?)"), append(args, l)
 	}
-	q += ` WHERE ` + strings.Join(where, " AND ") + ` ORDER BY t.due_on NULLS LAST, t.rank, t.id LIMIT ? OFFSET ?`
+	// The hint below counts without this guard, as PlanTasks does: it plans a blocked task too.
+	ready := append(slices.Clone(where), `NOT EXISTS (
+		SELECT 1 FROM task_links l JOIN tasks d ON d.id = l.to_id
+		WHERE l.from_id = t.id AND l.kind = 'depends_on' AND NOT d.deleted AND d.state NOT IN `+closed+`)`)
+	q += ` WHERE ` + strings.Join(ready, " AND ") + ` ORDER BY t.due_on NULLS LAST, t.rank, t.id LIMIT ? OFFSET ?`
 	rows, err := st.db.QueryContext(ctx, q, append(args, size, offset)...)
 	if err != nil {
 		return nil, err
@@ -394,6 +399,21 @@ func (st *Store) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*ta
 		return nil, err
 	}
 	resp.NextPageToken = paging.Next(offset, size, total)
+	if total == 0 && offset == 0 {
+		// Nothing is ready: say what is open instead, so an agent knows to set a task ready.
+		hold := append([]string{`t.state = 'backlog'`}, where[1:]...)
+		var n int
+		if err := st.db.QueryRowContext(ctx, prefix+`SELECT count(*) FROM `+from+` WHERE `+strings.Join(hold, " AND "), args...).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			noun := "open tasks are"
+			if n == 1 {
+				noun = "open task is"
+			}
+			resp.Hint = fmt.Sprintf("No task is ready. %d %s in backlog (PlanTasks counts them): set one ready with SetState to list it here.", n, noun)
+		}
+	}
 	return resp, nil
 }
 

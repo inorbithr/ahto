@@ -187,6 +187,10 @@ Each rpc is one tool. Its description is the comment of the rpc in the proto fil
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
 
+An MCP answer leaves out every field that holds nothing (`null`, an empty string, an empty
+list or an empty object), for every service. A `0` and a `false` stay, so a count of 0 still
+reads 0. A missing string or list is empty. REST, gRPC and the CLI keep every field.
+
 A tool's hints (read only, destructive, idempotent) follow from the rpc: one served by
 `GET` or marked `NO_SIDE_EFFECTS` reads, one marked `IDEMPOTENT` is idempotent, and a write
 destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself with the
@@ -540,7 +544,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
 | `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
-| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank |
+| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank; with none ready but tasks in backlog it answers a `hint` saying how many, since `PlanTasks` counts backlog tasks as open |
 | `PlanTasks` | `GET /v1/tasks/plan` | the open tasks under a root fitted into days, and what does not fit, paged by day |
 | `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
@@ -556,7 +560,10 @@ naming the guard: `dependencies_done` (doing while a dependency is open), `open_
 `reason` (dropped, or leaving done, without one). These four are skipped by a
 `force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
 `dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
-a refusal is HTTP 400.
+a refusal is HTTP 400, and its `details` name their fields in snake_case (`task_ids`) like the body
+of every answer. Until 2026-12-02 the REST details used camelCase (`taskIds`); a client that read those keys must read
+the snake_case ones. This holds for the `Conflict` detail too: its `current` task has `due_on`,
+`created_at` and the other fields in snake_case (they were `dueOn`, `createdAt`).
 
 **Versions.** Every task has a `version`. Pass it as `expected_version` on a write: when the
 task changed since, the write answers `ABORTED` with a `Conflict` detail that holds the task
@@ -571,7 +578,8 @@ urgent as the task. A task's hours may split across days; a task without hours t
 and a parent without hours of its own takes no day and ends with its last child. Every day is a
 working day. What does not fit is a `Miss` with a reason: `overdue` (due before the plan
 starts), `after_due` (the plan ends it after its due day), `dependency_cycle` or
-`beyond_horizon` (it would end more than 3,660 days out). The misses come on the first page.
+`beyond_horizon` (it would end more than 3,660 days out). The misses come on the first page. A miss names its task by `id` and `title` only, with its `due_on` beside it; `GetTask` reads the rest.
+`ahto task plan` prints a miss as one row with `-` for its hours, since a miss carries no hours.
 `GetChain` answers the chain with the most hours (fewer tasks between equals) and the ids of any
 dependency loop; `ListLate` answers the `overdue` and `after_due` misses.
 

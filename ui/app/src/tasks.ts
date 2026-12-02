@@ -1,6 +1,6 @@
 // The task tree's client for the Tasks page: the REST calls of ahto.task.v1 (proto/ahto/task/v1), the live
 // watch, and the pure helpers the board draws with (columns, rollups, the guards a move meets, history lines).
-// JSON is the gateway's protobuf JSON: snake case in bodies, camel case inside a google.rpc.Status `details`.
+// JSON is the gateway's protobuf JSON: snake case in bodies and in a google.rpc.Status `details`.
 
 import { ApiError, call, stream } from "./api.ts";
 import type { Connect } from "./watch.ts";

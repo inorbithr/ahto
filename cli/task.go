@@ -24,6 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/task"
 )
@@ -492,7 +493,7 @@ func taskPlan() *ucli.Command {
 					if e := m.GetEndsOn(); e != "" {
 						note += ", ends " + e
 					}
-					t.Add("-", hours(k.GetHours()), k.GetTitle(), records.Dash(k.GetDueOn()), note, k.GetId())
+					t.Add("-", "-", k.GetTitle(), records.Dash(m.GetDueOn()), note, k.GetId())
 				}
 				if textOutput(cmd) {
 					_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%d tasks planned (%d without an estimate), the last ends on %s; %d miss\n",
@@ -567,7 +568,7 @@ func taskLate() *ucli.Command {
 				t := newTable(len(all.GetTasks()), "REASON", "ENDS", "DUE", "TITLE", "ID")
 				for _, m := range all.GetTasks() {
 					k := m.GetTask()
-					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(k.GetDueOn()), k.GetTitle(), k.GetId())
+					t.Add(m.GetReason(), records.Dash(m.GetEndsOn()), records.Dash(m.GetDueOn()), k.GetTitle(), k.GetId())
 				}
 				return printProto(cmd, all.GetTasks(), all, t)
 			})
@@ -587,7 +588,9 @@ func taskExport() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				raw, err := protojson.MarshalOptions{UseProtoNames: true, Multiline: true}.Marshal(out.GetExport())
+				opts := transcode.MarshalOptions(true)
+				opts.Multiline = true
+				raw, err := opts.Marshal(out.GetExport())
 				if err != nil {
 					return err
 				}
@@ -796,7 +799,7 @@ func printProto[M proto.Message](cmd *ucli.Command, recs []M, doc proto.Message,
 	if textOutput(cmd) {
 		return printRecords(cmd, nil, nil, t)
 	}
-	opts := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}
+	opts := transcode.MarshalOptions(false)
 	rows := make([]json.RawMessage, 0, len(recs))
 	for _, m := range recs {
 		raw, err := opts.Marshal(m)

@@ -140,16 +140,17 @@ func TestSizeOptions(t *testing.T) {
 	}
 }
 
-// TestPrune leaves out fields that hold nothing, at any depth, and keeps list places,
-// zeros, false, empty strings and the text of what stays.
+// TestPrune leaves out fields that hold nothing (null, "", [] and {}), at any depth, and
+// keeps list places, zeros, false and the text of what stays.
 func TestPrune(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
-		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":""}`, `{"d":0,"e":false,"f":""}`},
+		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":""}`, `{"d":0,"e":false}`},
 		{`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""],"ints":[],"nulls":[]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]},"logs":[],"error":null}`,
 			`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]}}`},
 		{`{"a":{"b":{"c":[]}},"k":1}`, `{"k":1}`},
 		{`{"list":[null,{},{"x":[]},[]]}`, `{"list":[null,{},{},[]]}`},
 		{`{"t":"a<b & \"c\"\n","n":1.50e3}`, `{"t":"a<b & \"c\"\n","n":1.50e3}`},
+		{`{"seq":0,"truncated":false,"next_start_line":0,"text":""}`, `{"seq":0,"truncated":false,"next_start_line":0}`},
 		{`{}`, `{}`},
 		{`{"a":null}`, `{}`},
 		{`[1,{"a":[]}]`, `[1,{}]`},
