@@ -3368,12 +3368,38 @@ between it and a repository of `lake.dir` was impossible.
   the second; removed in both, it is hidden.
 - `TestOpenAllSkipsMissingAndRepeats`, `TestOwnersOf`, `TestNamesLocations`.
 
+### Measured (2026-12-01)
+
+What reading two lakes as one costs, on a 48-core Linux server with prometheus and etcd
+(44,855 commits, 3,010,373 tree entries, 121,162 blobs). Three setups: `both`, one lake
+holding the two; `shared`, prometheus in the first lake and etcd plus a second full copy
+of prometheus in the second (every prometheus row is shadowed by the anti-join); and
+`disjoint`, prometheus in the first lake and etcd in the second. Each figure is the median
+of three runs of `ahto query sql`, about 150 ms of it process start.
+
+| Query | both | shared | disjoint |
+|---|---|---|---|
+| count repositories | 155 ms | 161 ms | 160 ms |
+| count commits | 157 ms | 171 ms | 176 ms |
+| count tree_entries | 155 ms | 253 ms | 203 ms |
+| count blobs | 159 ms | 196 ms | 194 ms |
+| repositories with a go.mod (join of repo_commits, commits, tree_entries) | 203 ms | 293 ms | 232 ms |
+| distinct authors | 149 ms | 177 ms | 173 ms |
+| commits per repository | 180 ms | 195 ms | 180 ms |
+
+Every setup gave the same answers: 2 repositories, 44,855 commits, 3,010,373 tree entries,
+121,162 blobs, 2 repositories with a go.mod, 2,755 distinct authors, etcd 25,473 and
+prometheus 19,382 commits. The extra time over one lake is at most 0.10 s with a full
+shadowed copy and at most 0.05 s with disjoint lakes. The anti-join stays as built: it is
+cheap, and it is needed, since different repositories share blobs and forks share commits.
+
 ### Limits
 
 - Derived `fn_` tables are the rows of every lake. A repository crawled into two lakes may
   have its derived rows twice until one lake drops it.
 - The `NOT EXISTS` filters read the earlier lakes' key columns for each later lake: the
   cost grows with the number of lakes, and is zero with one (one lake is `Open`, unchanged).
+  Measured above: at most 0.10 s for two lakes over 3 million tree entries.
 - The front binary ignores a `lake.dir` set in `settings.yaml` when it decides whether its
   cache applies (it was so before this change).
 
