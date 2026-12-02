@@ -78,7 +78,7 @@ func enumError(fd protoreflect.FieldDescriptor, s string) error {
 	for i := range values.Len() {
 		names = append(names, string(values.Get(i).Name()))
 	}
-	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", s, fd.Enum().Name(), strings.Join(names, ", "))}
+	return &requestError{fmt.Sprintf("%q is not a value of %s: %s", shorten(s), fd.Enum().Name(), strings.Join(names, ", "))}
 }
 
 // fieldNames lists the fields of a message by the names its schema uses.
@@ -303,7 +303,7 @@ func mapStrings(fd protoreflect.FieldDescriptor, v any, path string) (bool, erro
 			changed = true
 		case string:
 		default:
-			return false, fmt.Errorf("field %s: key %q: want a string, number or boolean, not %s", path, shorten(k), jsonKind(item))
+			return false, &requestError{fmt.Sprintf("field %s: key %q: want a string, number or boolean, not %s", path, shorten(k), jsonKind(item))}
 		}
 	}
 	return changed, nil

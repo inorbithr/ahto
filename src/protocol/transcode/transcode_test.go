@@ -6,10 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/api/annotations"
+	"google.golang.org/genproto/googleapis/api/httpbody"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/inorbithr/ahto/sdk/go"
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
@@ -330,6 +335,59 @@ func TestSchemaMapScalars(t *testing.T) {
 
 // refusal checks an answer written for the caller: it names the field and the accepted
 // fields and has no decoder prefix.
+// TestOpenShapes: what the schema does not list is not ours to refuse. A Struct and an Any
+// take any keys, and a map of strings fails or passes exactly as protojson says.
+func TestOpenShapes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		md   protoreflect.MessageDescriptor
+		body string
+	}{
+		{"struct", (&structpb.Struct{}).ProtoReflect().Descriptor(), `{"any":{"key":[1,{"deep":true}]},"other":null}`},
+		{"any holding a struct", (&httpbody.HttpBody{}).ProtoReflect().Descriptor(), `{"contentType":"a","extensions":[{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"x":1}}]}`},
+		{"map of strings, string value", (&functionv1.CallRequest{}).ProtoReflect().Descriptor(), `{"name":"f","args":{"a":"1"}}`},
+	} {
+		_, err := FromJSON(c.md, []byte(c.body))
+		want := protojson.Unmarshal([]byte(c.body), dynamicpb.NewMessage(c.md))
+		if (err == nil) != (want == nil) {
+			t.Errorf("%s: FromJSON says %v, protojson says %v", c.name, err, want)
+		}
+	}
+}
+
+func TestMapOfStrings(t *testing.T) {
+	call := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
+	m, err := FromJSON(call, []byte(`{"name":"f","args":{"a":1,"b":true}}`))
+	if err != nil {
+		t.Fatalf("number and boolean values: %v", err)
+	}
+	args := m.Get(call.Fields().ByName("args")).Map()
+	a := args.Get(protoreflect.ValueOfString("a").MapKey()).String()
+	b := args.Get(protoreflect.ValueOfString("b").MapKey()).String()
+	if a != "1" || b != "true" {
+		t.Errorf("number and boolean values: %q %q", a, b)
+	}
+	_, err = FromJSON(call, []byte(`{"name":"f","args":{"a":{"x":1}}}`))
+	refusal(t, "object value", err, "args", `"a"`)
+}
+
+// TestLongEnumValue: an echoed enum value is cut like an echoed key, on the JSON and the
+// query path.
+func TestLongEnumValue(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	task := (&taskv1.UpdateTaskRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(task, []byte(`{"task":{"state":"`+long+`"}}`))
+	refusal(t, "json", err, "is not a value of State")
+	if err != nil && len(err.Error()) > 600 {
+		t.Errorf("json: %d characters", len(err.Error()))
+	}
+	st := task.Fields().ByName("task").Message().Fields().ByName("state")
+	err = enumError(st, long)
+	if err == nil || len(err.Error()) > 600 {
+		t.Errorf("enumError: %v", err)
+	}
+}
+
 func refusal(t *testing.T, name string, err error, want ...string) {
 	t.Helper()
 	if err == nil {
@@ -385,6 +443,7 @@ func TestFieldPaths(t *testing.T) {
 	task := (&taskv1.UpdateTaskRequest{}).ProtoReflect().Descriptor()
 	search := (&sourcev1.SearchResponse{}).ProtoReflect().Descriptor()
 	decide := (&decidev1.DecideRequest{}).ProtoReflect().Descriptor()
+	rule := (&annotations.HttpRule{}).ProtoReflect().Descriptor()
 	for _, c := range []struct {
 		name string
 		md   protoreflect.MessageDescriptor
@@ -397,6 +456,7 @@ func TestFieldPaths(t *testing.T) {
 		{"map value", decide, `{"questions":{"a":{"bogus":1}}}`, `unknown field "questions[\"a\"].bogus"`},
 		{"oneof in a list", search, `{"groups":[{"hits":[{"repo":"r"},{"file":{},"symbol":{}}]}]}`, `fields groups[0].hits[1].file and groups[0].hits[1].symbol exclude each other`},
 		{"enum in a nested message", task, `{"task":{"state":"nowhere"}}`, `field task.state: "nowhere" is not a value of State`},
+		{"recursive type", rule, `{"get":"/a","additionalBindings":[{"additionalBindings":[{"bogus":1}]}]}`, `unknown field "additionalBindings[0].additionalBindings[0].bogus"`},
 		{"enum in a list item", task, `{"task":{"labels":["a"],"state":["ready","nowhere"]}}`, `field task.state[1]`},
 	} {
 		_, err := FromJSON(c.md, []byte(c.body))
