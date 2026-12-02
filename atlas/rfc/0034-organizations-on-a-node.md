@@ -41,7 +41,8 @@ session while this session builds the backend.
   network to a node, and the identity invite stays as it is.
 - **Per-repository rules today:**
   - `GrantRole` scopes a role to repository globs (`Grant.scoped`, checked in
-    `identity.Service.Authorize` with `protocol.Policy`);
+    `identity.Service.Authorize`, matching the glob with `repoglob` on the identity key of the
+    repository the request resolves to);
   - `agents.dispatch.repos` globs (RFC 0030) say which repositories a peer may run agents on.
   Both are about people and runs on this node, not about what leaves it.
 - **Repositories carry no owner, visibility or network** (`source.proto`, `Repository`).

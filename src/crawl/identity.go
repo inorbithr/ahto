@@ -24,6 +24,15 @@ type Catalog struct {
 	from map[string]int
 }
 
+// NewCatalog is a catalog of the given repositories, as LoadCatalog would hold them.
+func NewCatalog(rows ...lake.RepositoryRow) *Catalog {
+	c := &Catalog{repos: make(map[string]lake.RepositoryRow, len(rows)), from: map[string]int{}}
+	for _, r := range rows {
+		c.repos[r.RepoID] = r
+	}
+	return c
+}
+
 // AsNew is the --as value that forces a new repository.
 const AsNew = "new"
 
@@ -281,14 +290,16 @@ func Remove(ctx context.Context, l *lake.Lake, name string) (lake.RepositoryRow,
 	return repo, nil
 }
 
-// nameTail is name as the end of a display name: lower case, without a scheme, a user,
-// a trailing slash or .git.
+// nameTail is name as the end of a display name: lower case, without a scheme, a user
+// (only before the first "/"), a trailing slash or .git.
 func nameTail(name string) string {
 	n := strings.ToLower(strings.TrimSpace(name))
 	if _, rest, ok := strings.Cut(n, "://"); ok {
 		n = rest
 	}
-	if _, rest, ok := strings.Cut(n, "@"); ok {
+	// A user is part of the address's host, before its first "/": [user@]host:path or
+	// [user@]host/path. An "@" after a "/" is part of the path, not a user.
+	if user, rest, ok := strings.Cut(n, "@"); ok && !strings.Contains(user, "/") {
 		n = strings.Replace(rest, ":", "/", 1)
 	}
 	return strings.TrimSuffix(strings.Trim(n, "/"), ".git")

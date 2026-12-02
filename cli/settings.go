@@ -236,6 +236,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		if !cfg.Protocol.AllowRemote {
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
+		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/internal/repoglob"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -97,10 +98,15 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {
-		if repo := field(req, "repo"); repo != "" {
-			for _, sc := range g.Scoped {
-				if (protocol.Policy{Allow: []string{sc.Glob}}).Allows(repo) {
-					roles |= sc.Roles
+		// A scoped role holds for the repository the call will reach, so the glob is matched on
+		// that repository's identity key, not on the text the caller wrote. A repo that does
+		// not resolve to exactly one repository gets no scoped role.
+		if repo := field(req, "repo"); repo != "" && s.Resolve != nil {
+			if key, ok := s.Resolve(repo); ok {
+				for _, sc := range g.Scoped {
+					if repoglob.Match(sc.Glob, key) {
+						roles |= sc.Roles
+					}
 				}
 			}
 		}
