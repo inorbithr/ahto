@@ -690,14 +690,14 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 		return plain(err)
 	}
 	defer func() { _ = st.Close() }()
-	p, err := inproc.New(grpc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
+	p, err := inproc.New(inproc.MaxRecvMsgSize(protocol.MaxLocalMsgBytes))
 	if err != nil {
 		return err
 	}
 	defer p.Close()
-	taskv1.RegisterTaskServiceServer(p.Server, task.NewServer(st, nil))
+	taskv1.RegisterTaskServiceServer(p, task.NewServer(st, nil))
 	p.Serve()
-	return plain(fn(taskv1.NewTaskServiceClient(p.Conn)))
+	return plain(fn(taskv1.NewTaskServiceClient(p.Direct)))
 }
 
 // viaGateway calls fn with the task service of the gateway at addr through callGateway,

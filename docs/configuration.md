@@ -69,6 +69,7 @@ lake:
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
     answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
+    slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
     row_group_rows: 122880       # the most rows in one row group
