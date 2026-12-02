@@ -40,7 +40,7 @@ unless a line says otherwise.
 | G16 | A symbol's line | History bench, lookup family, definition kind, 2026-12-01: ahto alone was wrong 6 of 6 times, each by the length of the doc comment | `symbols.start_line` counts from the doc comment; `source_search`, `explain_symbol` and `exported_api` each answered it as the symbol's line |
 | G17 | The last N commits | lookup family, recent hot kind: ahto alone read the history in one large answer, $0.050 a run against git's $0.021 | `hot_files` took a time window but not a count of commits, so `git log -n N` had no built-in |
 | G18 | One type's methods | lookup family, methods kind: ahto alone took 6.3 turns and $0.049 a run against git's 2.7 and $0.028 | `exported_api` listed a whole path; nothing kept one type's members, so agents read files and wrote SQL |
-| G19 | Before changing a symbol or file | read on main at 5b28328, 2026-12-02 | `explain_symbol` answers definition, callers, callees, references, tests, history and owners, but has no co-change or security section, and takes a symbol name, not a path |
+| G19 | Before changing a symbol or file | read on main at 5b28328, 2026-12-02 | `explain_symbol` answers definition, doc, callers, callees, references, tests, history and owners, but has no co-change or security section, and takes a symbol name, not a path |
 | G20 | Which tests to run | read on main at 5b28328, 2026-12-02 | `impact` and `explain_symbol` list test files reached by calls or references, not what to run (package and test names); `ahto check plan` takes no set of changed paths |
 | G21 | History since a commit or tag | read on main at 5b28328, 2026-12-02 | `since` on `source_list_history` and `source_stream_history` is a time only (proto/ahto/source/v1/source.proto:1005, :1032) |
 | G22 | Why a line exists | read on main at 5b28328, 2026-12-02 | the `history` section of `explain_symbol` has commit subjects, not bodies |
@@ -90,7 +90,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 | D6 | Two MCP code paths | src/protocol/mcp.go and src/agent/mcp.go |
 | D7 | `repo` and `repository` for the same field | the proto |
 | D8 | Three readers of a symbol's line, each from `start_line` | `SearchSymbols` (src/query/search.go), `explain_symbol` and `exported_api` (src/source/agenttools.go, builtins.go); folded into `query.DeclLineSQL` with G16 |
-| D9 | Co-change computed twice | `query.CoChangesQuery` behind `co_changes` (src/source/builtins.go:170), and inline SQL in `impact` (src/source/agenttools.go:561); they can disagree on renames, merges and side branches |
+| D9 | Co-change computed twice | `query.CoChangesQuery` behind `co_changes` (src/source/builtins.go:170), every reachable non-merge commit; inline SQL in `impact` (src/source/agenttools.go:561) over first-parent history; they can disagree on merges, side branches and renames |
 
 ## What was decided
 
@@ -149,7 +149,7 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
 - G18: `exported_api` takes `container`, the members of one type, a leading `*` ignored. With no container it
   leaves fields out, as before.
 - G16 to G18: the server instructions name one tool per question kind of the lookup family.
-- D9 then G19: `impact` uses `CoChangesQuery`. `explain_symbol` gains a `co_change` section from the same query and
+- D9 then G19: `CoChangesQuery` gains a form over a set of paths (it takes one path; `impact` has many), and `impact` uses it. `explain_symbol` gains a `co_change` section from the same query and
   a `security` section from the findings for the definition's path; a path target routes to `impact` with `paths`.
 - G20: each test row of `impact` also says what to run (for Go, the package and a `-run` pattern of the tests
   reached), and `ahto check plan` takes `--paths` or a diff and names the checks those paths feed.
