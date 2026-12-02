@@ -487,6 +487,8 @@ The developer workbench boards of the web app read five more rpcs:
   email: name, email, commits, and the author time of their first and last change, the
   most commits first. `name_source` says where the name came from: `COMMIT` (as
   committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
+  MCP answers leave out `COMMIT` to stay small; an absent `name_source` there means
+  `COMMIT`.
   `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
   `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last

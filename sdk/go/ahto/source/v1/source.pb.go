@@ -3365,7 +3365,8 @@ type Owner struct {
 	// The author's account on the forge, when known.
 	Profile *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
-	// UNKNOWN as derived, not as the author's own.
+	// UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+	// to stay small; an absent value there means COMMIT.
 	NameSource    NameSource `protobuf:"varint,7,opt,name=name_source,json=nameSource,proto3,enum=ahto.source.v1.NameSource" json:"name_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

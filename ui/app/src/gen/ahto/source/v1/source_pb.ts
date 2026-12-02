@@ -1999,7 +1999,8 @@ export type Owner = Message<"ahto.source.v1.Owner"> & {
 
   /**
    * Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
-   * UNKNOWN as derived, not as the author's own.
+   * UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+   * to stay small; an absent value there means COMMIT.
    *
    * @generated from field: ahto.source.v1.NameSource name_source = 7;
    */
