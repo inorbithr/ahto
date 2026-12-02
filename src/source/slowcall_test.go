@@ -1,11 +1,9 @@
 package source
 
 import (
-	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -13,37 +11,20 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
-// logBuf is a log sink the server's goroutines and the test share: the warm-up and a call
-// both log, and a bytes.Buffer is not safe for that (race in CI, run 46959715914).
-type logBuf struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *logBuf) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *logBuf) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
-
 // slowServer serves the fixture with a logger that writes to the returned buffer and
-// slow_call set to limit.
-func slowServer(t *testing.T, limit time.Duration) (*Server, *logBuf) {
+// slow_call set to limit. The warm-up and a call both log from their own goroutines, so
+// the buffer is a locked one (race in CI, run 46959715914).
+func slowServer(t *testing.T, limit time.Duration) (*Server, *testwait.Buffer) {
 	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	s.Limits.SlowCall = limit
 	crawlInto(t, s, fixture(t), true)
-	buf := &logBuf{}
+	buf := &testwait.Buffer{}
 	srv, err := New(s, "test", zerolog.New(buf))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +35,7 @@ func slowServer(t *testing.T, limit time.Duration) (*Server, *logBuf) {
 }
 
 // slowLines is the "slow source call" lines of buf, decoded.
-func slowLines(t *testing.T, buf *logBuf) []map[string]any {
+func slowLines(t *testing.T, buf *testwait.Buffer) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, l := range strings.Split(buf.String(), "\n") {
