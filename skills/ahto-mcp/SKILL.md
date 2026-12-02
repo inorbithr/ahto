@@ -1,6 +1,6 @@
 ---
 name: ahto-mcp
-description: Answer questions about git repositories, and check a change before making it, with the ahto MCP server (tools named source_*, function_*, security_*). Use it before you read, explain or change code in a repository ahto knows, when asked who owns or calls something, what a change breaks or which tests to run, and instead of git log, git blame or a broad grep.
+description: Answer questions about git repositories, and check a change before making it, with the ahto MCP server (tools named source_*, function_*, security_*). Use it before you read, explain or change code in a repository ahto knows, when asked who owns or calls something, what a change breaks or which tests to run, and instead of git log, git blame, grep -r or find.
 ---
 
 # ahto: code and history over MCP
@@ -14,25 +14,65 @@ ask the person to.
 
 `source_list_repositories` gives the repository ids. Every other tool takes `repo`.
 
+## ahto first, the shell last
+
+When a repository is in ahto, ask ahto. Do not fall back to `git log`, `git blame`,
+`git show --name-only`, `grep -r` or `find` when an ahto tool answers the question: those
+read one checkout one file at a time, and ahto has already read every repository in the
+lake. Keep the shell for building, testing, formatting and editing files.
+
+| Instead of | Call |
+|---|---|
+| `git log -- path`, `git show --name-only` | `source_list_history` with `path`, then `source_get_commit` |
+| `git blame` | `source_get_blame`, or `explain_change` with `args.path` for who changed it and when |
+| `grep -r`, `rg` | `source_search` for text, `explain_symbol` for a name |
+| `find`, `ls -R` | `source_find_files` |
+| reading callers by hand | `explain_symbol` or `impact` with `args.name` |
+| guessing which tests to run | `relevant_tests` |
+
 ## Before you change code
 
 1. `function_call` `explain_symbol` with `args.name` (`Type.Method`, `pkg.Func` or a name;
    `args.path` narrows it). One call answers the definition, doc, callers, callees, tests,
    commits and owners, one `section` column per kind.
-2. `function_call` `impact` with `args.diff` (the `git diff` text) or `args.paths`: the
-   symbols the change touches, their callers, the tests that reach them, and the files that
-   usually change with them. Run those tests.
-3. `function_call` `co_changes` with `args.path` when one file is the change.
+2. `function_call` `impact` (the blast radius) with one target: `args.diff` (the
+   `git diff` text), `args.paths` (files), `args.name` (a symbol) or `args.path` (a file or
+   a folder). It answers the symbols the change touches, their callers, the tests that reach
+   them and the files that usually change with them. `not_found` rows name a target the
+   commit does not have.
+3. `function_call` `relevant_tests` with the same target: one row per test, nearest first,
+   with the `command` that runs it (`go test ./pkg -run '^TestX$'`, `pytest path::test`). Run
+   those.
+4. `function_call` `explain_change` with the same target, to say why the code is as it is:
+   `impact` plus the commits that changed these files (`history`) and who wrote them
+   (`owner`). A name alone answers as `explain_symbol`.
 
-Prefer these over `git log`, `git blame` and `grep`: one call replaces a dozen reads, and
-it sees every repository in the lake, not only the checkout.
+For example, before editing `Server.Close`:
+
+```json
+{"name": "relevant_tests", "repository": "<id>", "args": {"name": "Server.Close"}}
+```
+
+and after editing, with the diff:
+
+```json
+{"name": "impact", "repository": "<id>", "args": {"diff": "<git diff output>"}}
+```
+
+## Who owns it
+
+- `lone_maintainer`: files only one person ever changed, biggest first.
+- `explain_change` with `args.path`: the `owner` rows of a file or folder.
+- `shared_authors`: the people who committed to two or more repositories in the lake; with
+  `repo`, only those who also committed to that one.
 
 ## Which tool, when
 
 | Question | Tool |
 |---|---|
 | A count, a ranking, anything across many commits or files | `source_get_schema` once, then `source_run_query` (DuckDB SQL, read only) |
-| A ready-made answer | `function_list` names them: `symbol_history`, `similar_code`, `hot_files`, `stale_files`, `lone_maintainer`, `introduced_by`, `exported_api`, `repo_summary`, `commit_heatmap` and more; then `function_call` |
+| What a change reaches, which tests to run, why code is as it is | `function_call` `impact`, `relevant_tests`, `explain_change` |
+| A ready-made answer | `function_list` names them: `symbol_history`, `similar_code`, `hot_files`, `stale_files`, `lone_maintainer`, `shared_authors`, `introduced_by`, `exported_api`, `repo_summary`, `commit_heatmap` and more; then `function_call` |
 | Find files or text | `source_find_files`, `source_search` |
 | Read code | `source_get_file_summary` for the outline, then `source_get_file` with `start_line` and `end_line` |
 | History of a path | `source_list_history`, `source_get_commit`, `source_get_blame` |

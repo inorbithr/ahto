@@ -448,3 +448,60 @@ func (s *Server) repoSummary() function.Builtin {
 		},
 	}
 }
+
+// sharedAuthors is the shared_authors built-in: the people who committed to two or more
+// of the repositories ListRepositories lists, one row each, told apart as the author
+// counts are (query.AuthorKeySQL). A call that names a repository keeps the people of that
+// one only.
+func (s *Server) sharedAuthors() function.Builtin {
+	return function.Builtin{
+		Name: "shared_authors", Title: "Authors across repositories", Category: function.CategoryHistory, NoRepository: true,
+		Description: "The people who committed to two or more of the listed repositories, most repositories first: the repositories, " +
+			"their commits there and the author time (unix seconds) of the last one. With a repository, only the people who also committed to it. " +
+			"A fork shares its parent's commits, so the parent's authors show in both.",
+		Tags:   []string{"authors", "people", "repositories", "ownership", "multi-repo"},
+		Params: []function.Param{limitParam(100)},
+		Columns: []function.Col{{Name: "author", Type: function.Text}, {Name: "repo_count", Type: function.Int},
+			{Name: "repos", Type: function.Text, Description: "the repositories, comma separated"},
+			{Name: "commits", Type: function.Int, Description: "distinct commits across them"},
+			{Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"}},
+		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
+			if call.Commit != "" {
+				return nil, status.Error(codes.InvalidArgument, "shared_authors reads every repository and takes no commit")
+			}
+			return s.heldQuery(ctx, func(ctx context.Context) (*query.Engine, func(), string, []any, error) {
+				st, release, err := s.acquire(ctx)
+				if err != nil {
+					return nil, nil, "", nil, err
+				}
+				var focus any
+				if call.Repository != "" {
+					r, err := st.repo(call.Repository)
+					if err != nil {
+						release()
+						return nil, nil, "", nil, err
+					}
+					focus = r.Row.RepoID
+				}
+				values := make([]string, 0, len(st.live))
+				var args []any
+				for _, row := range st.live {
+					values = append(values, "(?::VARCHAR, ?::VARCHAR)")
+					args = append(args, row.RepoID, row.DisplayName)
+				}
+				if len(values) == 0 {
+					values = append(values, "(NULL::VARCHAR, NULL::VARCHAR)")
+				}
+				args = append(args, focus, focus)
+				return st.engine, release, `WITH live(repo_id, repo) AS (VALUES ` + strings.Join(values, ", ") + `),
+a AS (SELECT ` + query.AuthorKeySQL("c") + ` AS k, c.author_name, c.author_ts, c.commit_oid, l.repo, l.repo_id
+  FROM ` + lake.TableRepoCommits + ` rc JOIN live l ON l.repo_id = rc.repo_id JOIN commits c ON c.commit_oid = rc.commit_oid)
+SELECT ` + query.HideEmailsSQL("arg_max(author_name, author_ts)") + ` AS author, count(DISTINCT repo) AS repo_count,
+  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) AS last_time
+FROM a WHERE k IS NOT NULL GROUP BY k
+HAVING count(DISTINCT repo) >= 2 AND (?::VARCHAR IS NULL OR bool_or(repo_id = ?))
+ORDER BY repo_count DESC, commits DESC, author LIMIT ` + limit(call), args, nil
+			})
+		},
+	}
+}

@@ -363,6 +363,7 @@ FROM f LEFT JOIN submodules m ON m.path = f.path
 WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
 		s.repoSummary(),
+		s.sharedAuthors(),
 	}, s.agentTools()...)
 }
 

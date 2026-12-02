@@ -145,10 +145,10 @@ func (o *Owner) add(b Owner) {
 	}
 }
 
-// authorKey is the SQL that tells one author from another in a row of commits or
+// AuthorKeySQL is the SQL that tells one author from another in a row of commits or
 // path_changes aliased alias, as the counts of authors do: the email, or the name when the
 // email is NULL.
-func authorKey(alias string) string {
+func AuthorKeySQL(alias string) string {
 	p := ""
 	if alias != "" {
 		p = alias + "."
