@@ -604,7 +604,8 @@ peer's row records the resolved model. See RFC 0016, "Pinned models per job kind
 - A real claude run needed a model credential on the peer; done below with a subscription
   token.
 - The peer URL was loopback over an SSH forward, so the TLS path for a remote caller was
-  not exercised from the second machine.
+  not exercised from the second machine. Part done on 2026-12-02: see "The TLS path of a
+  dispatch" below. The sign-in and run over that path are still open.
 
 ### The real claude run (2026-12-01, later)
 
@@ -663,3 +664,39 @@ The credential stayed out of the microVM, checked three ways:
 Cleanup: no `ahto`, `firecracker` or `jailer` process and no `ahto*` cgroup on
 the Linux test host. The empty `ahto-sandbox` parent cgroup appeared again and was removed by
 hand, as before. The temporary folders on both machines are removed; the token file stays.
+
+### The TLS path of a dispatch (2026-12-02)
+
+Asked: dispatch from gateway A to gateway B by https URL with `ca_file`, show the same with a
+rogue CA refused, and test that `dialPeer` refuses a certificate from another CA.
+
+Found: `dialPeer` (src/agent/dispatch.go) already builds one `tls.Config` with the peer's
+host as `ServerName` and `ca_file` as `RootCAs`. It had no test, because the dispatch tests
+use a `Dial` stub that skips it. No bug found in it.
+
+Built: `TestDialPeerTLS` (src/agent/dispatch_tls_test.go) serves TLS on 127.0.0.1 with a
+certificate from one CA. The right `ca_file` passes the handshake, a `ca_file` of another CA
+and no `ca_file` are refused. With verification turned off in `dialPeer` (`InsecureSkipVerify`,
+temporary) the test fails:
+
+```
+dispatch_tls_test.go:109: a certificate from another CA: rpc error: code = Unimplemented desc = unknown service ahto.test.v1.Probe, want Unavailable with a certificate verification error
+```
+
+Live, on a Mac with throwaway CAs and keys that stay out of the repository: gateway B
+(127.0.0.1:18328, `protocol.tls`) and gateway A (127.0.0.1:18326, peer `box` with
+`url: https://127.0.0.1:18328`, `ca_file` the right CA, then the rogue CA).
+
+```sh
+ahto --config a.yaml agent run --on box --commit <sha> claude https://github.com/octocat/Hello-World.git "..."
+# right CA: TLS passed, B logged the call and refused it for lack of a session
+ahto: peer box: dispatching: sign in first
+# B: WRN call code=unauthenticated rpc=/ahto.agent.v1.AgentService/Dispatch
+# rogue CA (A restarted with ca_file of the other CA): nothing reached B
+ahto: ... peer box: dispatching: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+Not proven live: the sign-in and the run itself. A had identity off (no `authority.member`
+for its node), so it sent no session and B refused the call, which shows the TLS path but
+not the sign-in over it. The only sandbox provider is Firecracker (Linux), so no run starts
+on macOS either. Both stay open; the Linux test host is the place for them.
