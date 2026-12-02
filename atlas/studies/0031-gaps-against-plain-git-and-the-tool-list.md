@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Fourteen gaps (G1 to G14) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit) and G14 (blame by author) are fixed; the rest are planned here."
+summary: "Fifteen gaps (G1 to G15) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window), G9 (enum names as callers say them), G10 (size arguments given as strings), G11 (MCP answers without empty fields) G5 (tool groups with /mcp?tools=; measured, they do not cut cost), G12 (numbers in built-in arguments), G13 (a commit hit names one commit), G14 (blame by author) and G15 (a built-in's rows as rows) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -36,6 +36,7 @@ unless a line says otherwise.
 | G12 | Built-in arguments as numbers | History bench (hot spot, seed 1, 2026-12-01): ahto alone sent `args` `{"limit": 5}`; the call was refused and retried, about one retry a run | `args` is a `map<string,string>`, so a number or a bool in it was refused, while agents write a count as a number |
 | G13 | Commit hits name two commits | security fix runs called `source_get_commit` after `source_search` with kind commits, to tell the hit's commit from the `commit` field beside it | a hit's `commit` was the head the search read, also for a commit hit, whose own id sits in `commit_hit.oid` |
 | G14 | Who owns a file's lines | History bench (ownership, lines kind, seed 1, 2026-12-01): ahto alone cost $0.026 to $0.050 a run against git's $0.023, with 4.8k to 10.4k input tokens | `source_get_blame` answers every hunk and commit; the agent needs only lines per author, which `git blame` piped to a count gives in a few lines |
+| G15 | A built-in's rows read column by column | History bench (hot spot, seed 1, 2026-12-01): ahto alone cost $0.023 a run against git's $0.019; `hot_files` with `limit` 5 answered 1,176 bytes through MCP, and one run in 12 read the schema and wrote SQL after the built-in to check its window | a built-in answers a `Batch`, one list per column with its type and nulls, where `source_run_query` answers `{"columns","rows"}`; the agent reads two shapes, and `fit` could cut only the whole `rows` object, not page its rows. The instructions did not say how `hot_files` counts (merges, the window's ends), while `git log --no-merges --since --until` says it in the command |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -111,6 +112,11 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   lines each author last changed and in how many commits, most lines first, with no hunks. Authors are told
   apart by email, or by name when the email is empty; in public mode the email is not sent. The server
   instructions name it for who changed most lines of a file.
+- G15: an MCP answer writes a built-in's `Batch` as `{"columns":[names],"rows":[[values]]}`, the shape
+  `source_run_query` answers, with int64 values as numbers and null where the column's nulls say so. When the
+  answer's only table is that one, it is lifted to the top, so `fit` pages its rows with `skip`. A batch with a
+  field it does not know stays as it was. REST answers keep the `Batch`. The server instructions say that
+  `hot_files` counts as `git log --no-merges --since --until` does, and that a built-in answers columns and rows.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -142,6 +148,10 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   src/source/workbench.go, over the cached whole-file blame; the sentence in src/protocol/mcpsize.go.
   `TestBlameMatchGit` checks each author's line count against `git blame`, the order, and that no hunks come
   back.
+- G15: `compactBatch` and `hoistRows` in src/protocol/mcpsize.go, called from `prune`; the instructions in the
+  same file. `TestPrune` covers strings, ints with nulls, floats, bools, an all-null column, a batch with no rows,
+  and batches left as they were. `TestPruneFitRows` pages 120 rows through `fit` at 1,024 bytes and reads every
+  row once, in order.
 
 ## Proof
 

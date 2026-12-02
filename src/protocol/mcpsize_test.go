@@ -142,8 +142,17 @@ func TestSizeOptions(t *testing.T) {
 func TestPrune(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":""}`, `{"d":0,"e":false,"f":""}`},
-		{`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""],"ints":[],"nulls":[]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]},"logs":[],"error":null}`,
-			`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]}}`},
+		// A function's rows, column by column, come back row by row, lifted to the top.
+		{`{"rows":{"rows":"2","columns":[{"name":"p","type":"COLUMN_TYPE_VARCHAR","strings":["x",""],"ints":[],"nulls":[]},{"name":"n","type":"COLUMN_TYPE_INT64","ints":["0","4"],"nulls":[true,false]}]},"logs":[],"error":null,"cached":false}`,
+			`{"columns":["p","n"],"rows":[["x",null],["",4]],"cached":false}`},
+		// Floats, bools and an all-null column; a nested Batch is compacted in place.
+		{`{"run":{"rows":{"rows":"2","columns":[{"name":"f","floats":[1.5,"NaN"]},{"name":"b","bools":[true,false]},{"name":"z","nulls":[true,true]}]}}}`,
+			`{"run":{"rows":{"columns":["f","b","z"],"rows":[[1.5,true,null],["NaN",false,null]]}}}`},
+		{`{"rows":{"rows":"0","columns":[{"name":"p","strings":[]}]}}`, `{"columns":["p"],"rows":[]}`},
+		// Not a Batch: another field, or a column without a name, prunes as it was.
+		{`{"rows":{"rows":"1","columns":[{"name":"p","strings":["x"]}],"more":1}}`, `{"rows":{"rows":"1","columns":[{"name":"p","strings":["x"]}],"more":1}}`},
+		{`{"rows":{"rows":"1","columns":[{"strings":["x"]}]}}`, `{"rows":{"rows":"1","columns":[{"strings":["x"]}]}}`},
+		{`{"columns":["a"],"rows":[[1]]}`, `{"columns":["a"],"rows":[[1]]}`},
 		{`{"a":{"b":{"c":[]}},"k":1}`, `{"k":1}`},
 		{`{"list":[null,{},{"x":[]},[]]}`, `{"list":[null,{},{},[]]}`},
 		{`{"t":"a<b & \"c\"\n","n":1.50e3}`, `{"t":"a<b & \"c\"\n","n":1.50e3}`},
@@ -155,5 +164,60 @@ func TestPrune(t *testing.T) {
 		if got := string(prune([]byte(c.in))); got != c.want {
 			t.Errorf("prune(%s) = %s, want %s", c.in, got, c.want)
 		}
+	}
+}
+
+// A function's rows, once pruned, page like any top-level list: fit cuts "rows" and
+// next_skip reads the rest, each row whole.
+func TestPruneFitRows(t *testing.T) {
+	const n = 120
+	paths := make([]string, n)
+	counts := make([]string, n)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("%q", fmt.Sprintf("src/dir/file-%03d.go", i))
+		counts[i] = fmt.Sprintf("%q", fmt.Sprint(n-i))
+	}
+	raw := []byte(`{"rows":{"rows":"` + fmt.Sprint(n) + `","columns":[` +
+		`{"name":"path","type":"COLUMN_TYPE_VARCHAR","strings":[` + strings.Join(paths, ",") + `]},` +
+		`{"name":"commits","type":"COLUMN_TYPE_INT64","ints":[` + strings.Join(counts, ",") + `]}]},` +
+		`"logs":[],"error":null}`)
+	pruned := prune(raw)
+	var seen []string
+	skip := 0
+	for {
+		out := fit(pruned, 1024, skip)
+		if len(out) > 1024 {
+			t.Fatalf("part of %d bytes over the cap", len(out))
+		}
+		var got struct {
+			Columns []string   `json:"columns"`
+			Rows    [][]any    `json:"rows"`
+			Cut     *Truncated `json:"_truncated"`
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if len(got.Columns) != 2 || got.Columns[0] != "path" {
+			t.Fatalf("columns: %s", out)
+		}
+		for _, r := range got.Rows {
+			if len(r) != 2 || r[1] != float64(n-len(seen)) {
+				t.Fatalf("row %d: %v", len(seen), r)
+			}
+			seen = append(seen, r[0].(string))
+		}
+		if got.Cut == nil {
+			break
+		}
+		if got.Cut.Field != "rows" || got.Cut.Total != n || got.Cut.NextSkip == 0 && len(seen) != n {
+			t.Fatalf("cut: %+v", got.Cut)
+		}
+		if got.Cut.NextSkip == 0 {
+			break
+		}
+		skip = got.Cut.NextSkip
+	}
+	if len(seen) != n || seen[n-1] != "src/dir/file-119.go" {
+		t.Fatalf("read %d rows", len(seen))
 	}
 }

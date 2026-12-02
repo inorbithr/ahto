@@ -52,7 +52,9 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+
 	`tools take the repository id it answers. The most changed files (in a window: since, until), the files `+
 	`that change with a path, and the commits that added or removed a text are the built-ins hot_files, `+
-	`co_changes and introduced_by, through function_call; a built-in that ranks takes args.limit, the most `+
+	`co_changes and introduced_by, through function_call; hot_files counts commits as git log --no-merges `+
+	`--since --until does: merge commits left out, a window by commit time in [since, until). A built-in `+
+	`answers {"columns":[...],"rows":[[...]]}, like source_run_query. A built-in that ranks takes args.limit, the most `+
 	`rows it answers, so set it to the number the question asks for. Any other count, ranking or question across many `+
 	`commits or files is source_run_query (DuckDB SQL, read only) after source_get_schema with table set to `+
 	`each table it needs. Who last changed most lines of a file is source_get_blame with authors_only. `+
@@ -273,13 +275,45 @@ func objectMembers(raw []byte) ([]member, bool) {
 
 // prune leaves out of an MCP answer the object fields that hold nothing: null, [] and
 // {}, at any depth, and so an object left with no fields. A list keeps every item, since
-// a place in a list means something (a column's values, its nulls). ToJSON writes every
+// a place in a list means something (a column's values, its nulls). A function's rows
+// (a Batch, column by column) are written row by row, as source_run_query answers them,
+// and lifted to the top (compactBatch, hoistRows). ToJSON writes every
 // field so a REST answer keeps one shape; a model reads every byte of an MCP answer, and
 // in a short rows answer the empty lists were about a quarter of it. Zeros, false and
 // empty strings stay, so a count of 0 still reads as 0.
 func prune(raw []byte) []byte {
 	out, _ := pruneValue(raw)
-	return out
+	return hoistRows(out)
+}
+
+// hoistRows lifts a compacted Batch in an answer's top-level rows field up a level:
+// {"rows":{"columns":[...],"rows":[[...]]},...} becomes {"columns":[...],"rows":[[...]],...}.
+// Then rows is a top-level list, which fit pages a row at a time with skip.
+func hoistRows(raw []byte) []byte {
+	members, ok := objectMembers(raw)
+	if !ok {
+		return raw
+	}
+	at := -1
+	for i, m := range members {
+		switch m.key {
+		case "columns":
+			return raw
+		case "rows":
+			at = i
+		}
+	}
+	if at < 0 {
+		return raw
+	}
+	inner, ok := objectMembers(members[at].raw)
+	if !ok || len(inner) != 2 || inner[0].key != "columns" || inner[1].key != "rows" {
+		return raw
+	}
+	out := append([]member{}, members[:at]...)
+	out = append(out, inner...)
+	out = append(out, members[at+1:]...)
+	return writeMembers(out)
 }
 
 // pruneValue is raw pruned, and whether it holds nothing.
@@ -292,6 +326,9 @@ func pruneValue(raw []byte) ([]byte, bool) {
 		members, ok := objectMembers(raw)
 		if !ok {
 			return raw, false
+		}
+		if rows, ok := compactBatch(members); ok {
+			return rows, false
 		}
 		var b bytes.Buffer
 		b.WriteByte('{')
@@ -330,4 +367,125 @@ func pruneValue(raw []byte) ([]byte, bool) {
 		return b.Bytes(), len(items) == 0
 	}
 	return raw, false
+}
+
+// batchColumnKeys are the fields of a Batch column (ahto.function.v1.Column).
+var batchColumnKeys = map[string]bool{
+	"name": true, "type": true, "strings": true, "ints": true, "floats": true,
+	"bools": true, "blobs": true, "nulls": true,
+}
+
+// compactBatch writes a Batch, {"rows":N,"columns":[{"name","type","strings"|"ints"|...,
+// "nulls"}]}, as {"columns":[names],"rows":[[values]]}: the shape source_run_query
+// answers, with a null where the column's nulls says so and an int as a number. Column
+// by column, each value's place was its row, so a cut list (fit) lost rows' alignment
+// and a model had to zip the lists itself; the names and types were also repeated per
+// column. It reports false for anything else, which then prunes as it was.
+func compactBatch(members []member) ([]byte, bool) {
+	var count int64
+	var cols []json.RawMessage
+	for _, m := range members {
+		switch m.key {
+		case "rows":
+			s := strings.Trim(string(bytes.TrimSpace(m.raw)), `"`)
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil || n < 0 {
+				return nil, false
+			}
+			count = n
+		case "columns":
+			if json.Unmarshal(m.raw, &cols) != nil {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	if cols == nil {
+		return nil, false
+	}
+	names := make([]string, len(cols))
+	values := make([][]json.RawMessage, len(cols))
+	nulls := make([][]bool, len(cols))
+	for i, c := range cols {
+		fields, ok := objectMembers(c)
+		if !ok {
+			return nil, false
+		}
+		named := false
+		for _, f := range fields {
+			if !batchColumnKeys[f.key] {
+				return nil, false
+			}
+			switch f.key {
+			case "name":
+				if json.Unmarshal(f.raw, &names[i]) != nil {
+					return nil, false
+				}
+				named = true
+			case "type":
+			case "nulls":
+				if json.Unmarshal(f.raw, &nulls[i]) != nil {
+					return nil, false
+				}
+			default:
+				var vs []json.RawMessage
+				if json.Unmarshal(f.raw, &vs) != nil {
+					return nil, false
+				}
+				if len(vs) == 0 {
+					continue
+				}
+				if values[i] != nil {
+					return nil, false
+				}
+				if f.key == "ints" {
+					for j, v := range vs {
+						vs[j] = unquoteInt(v)
+					}
+				}
+				values[i] = vs
+			}
+		}
+		if !named {
+			return nil, false
+		}
+	}
+	var b bytes.Buffer
+	head, _ := json.Marshal(names)
+	b.WriteString(`{"columns":`)
+	b.Write(head)
+	b.WriteString(`,"rows":[`)
+	for r := int64(0); r < count; r++ {
+		if r > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('[')
+		for i := range cols {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			switch {
+			case r < int64(len(nulls[i])) && nulls[i][r], r >= int64(len(values[i])):
+				b.WriteString("null")
+			default:
+				b.Write(bytes.TrimSpace(values[i][r]))
+			}
+		}
+		b.WriteByte(']')
+	}
+	b.WriteString("]}")
+	return b.Bytes(), true
+}
+
+// unquoteInt is an int64 that protojson wrote as a string ("40") written as a number.
+func unquoteInt(v json.RawMessage) json.RawMessage {
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return v
+	}
+	if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+		return v
+	}
+	return json.RawMessage(s)
 }
