@@ -29,7 +29,7 @@ func (s *Server) Builtins() []function.Builtin {
 			Params: []function.Param{pathParam, sinceParam, untilParam,
 				{Name: "last", Type: function.ParamInt, Default: "0", Min: 0, Max: 1000000, Description: "count only the newest last non-merge commits; 0 is all"},
 				limitParam(50)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}, {Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"},
+			Columns: []function.Col{pathCol, languageCol, roleCol,
 				{Name: "commits", Type: function.Int, Description: "commits that changed the file"},
 				{Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
 				{Name: "lines", Type: function.Int, Description: "lines in the file at the commit; empty for a file deleted since"}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
@@ -60,7 +60,7 @@ FROM (`+h.SQL+`) h LEFT JOIN s USING (path) ORDER BY h.commits DESC, h.path LIMI
 			Description: "Source files nobody has changed for the longest time, generated and vendored files left out. Old code no one remembers is where upgrades break.",
 			Tags:        []string{"age", "maintenance", "abandoned"},
 			Params:      []function.Param{pathParam, limitParam(50)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}, {Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"},
+			Columns: []function.Col{pathCol, languageCol, roleCol,
 				{Name: "lines", Type: function.Int, Description: "lines in the file"}, {Name: "commits", Type: function.Int, Description: "commits that changed the file"},
 				{Name: "last_commit", Type: function.Text, Description: "the id of the last commit that changed the file"}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
 		}, overStats(func(c function.BuiltinCall) (string, []any) {
@@ -74,7 +74,7 @@ ORDER BY last_time, path LIMIT ` + limit(c), nil
 			Tags:        []string{"bus-factor", "ownership", "knowledge", "risk"},
 			Params: []function.Param{pathParam, {Name: "min_commits", Type: function.ParamInt, Default: "3", Min: 1, Max: 100000,
 				Description: "the fewest commits a file needs to count"}, limitParam(50)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}, {Name: "lines", Type: function.Int, Description: "lines in the file"},
+			Columns: []function.Col{pathCol, languageCol, {Name: "lines", Type: function.Int, Description: "lines in the file"},
 				{Name: "commits", Type: function.Int, Description: "commits that changed the file, all by one author"}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
 		}, overStats(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT path, language, lines, commits, last_time FROM s
@@ -86,7 +86,7 @@ ORDER BY lines DESC NULLS LAST, path LIMIT ` + limit(c), nil
 			Description: "The biggest files of the tree by bytes, with their lines and role.",
 			Tags:        []string{"size", "bloat"},
 			Params:      []function.Param{pathParam, limitParam(50)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}, {Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"},
+			Columns: []function.Col{pathCol, languageCol, roleCol,
 				{Name: "size", Type: function.Int, Description: "bytes"}, {Name: "lines", Type: function.Int, Description: "lines in the file"}},
 		}, overStats(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT path, language, role, size, lines FROM s WHERE size IS NOT NULL ORDER BY size DESC, path LIMIT ` + limit(c), nil
@@ -189,7 +189,7 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 			Columns: []function.Col{{Name: "commit", Type: function.Text, Description: "the commit's full id"}, {Name: "path", Type: function.Text, Description: "the first file whose count changed"},
 				{Name: "before", Type: function.Int, Description: "times the text occurs in that file before the commit"},
 				{Name: "after", Type: function.Int, Description: "times it occurs after"},
-				{Name: "author", Type: function.Text, Description: "the commit's author"}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
+				authorCol, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
 				{Name: "commit_time", Type: function.Int, Description: "commit time, Unix seconds"},
 				{Name: "subject", Type: function.Text, Description: "the first line of the message"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
@@ -233,7 +233,7 @@ ORDER BY string_split(substr(f.name, 11 + length(?)), '.')::BIGINT[] DESC, f.nam
 			Description: "Files whose content holds a NUL byte, biggest first. Binaries in a source tree cannot be reviewed and have hidden backdoors before.",
 			Tags:        []string{"binary", "supply-chain", "review"},
 			Params:      []function.Param{pathParam, limitParam(100)},
-			Columns:     []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "size", Type: function.Int, Description: "bytes"}},
+			Columns:     []function.Col{pathCol, {Name: "size", Type: function.Int, Description: "bytes"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT DISTINCT ON (f.path) f.path, b.size FROM f JOIN blobs b ON b.blob_oid = f.oid
 WHERE f.kind IN ('file', 'exec') AND b.is_binary ORDER BY b.size DESC, f.path LIMIT ` + limit(c), nil
@@ -246,7 +246,7 @@ WHERE f.kind IN ('file', 'exec') AND b.is_binary ORDER BY b.size DESC, f.path LI
 			Tags:        []string{"todo", "fixme", "debt", "comments"},
 			Params: []function.Param{pathParam, {Name: "tag", Type: function.ParamChoice, Default: "any",
 				Choices: []string{"any", "TODO", "FIXME", "HACK", "XXX"}, Description: "only this marker"}, limitParam(200)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "line", Type: function.Int, Description: "the line the comment starts on"},
+			Columns: []function.Col{pathCol, {Name: "line", Type: function.Int, Description: "the line the comment starts on"},
 				{Name: "tag", Type: function.Text, Description: "the marker: TODO, FIXME, HACK or XXX"}, {Name: "text", Type: function.Text, Description: "the comment, at most 300 characters"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT path, line, tag, text FROM (
@@ -261,7 +261,7 @@ WHERE ? = 'any' OR tag = ? ORDER BY path, line LIMIT ` + limit(c), []any{c.Args[
 			Description: "Source files the parser reported syntax errors for, most errors first, with the first error.",
 			Tags:        []string{"syntax", "broken", "parse"},
 			Params:      []function.Param{pathParam, limitParam(100)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"},
+			Columns: []function.Col{pathCol, languageCol,
 				{Name: "errors", Type: function.Int, Description: "syntax errors in the file"}, {Name: "error", Type: function.Text, Description: "the first error, with its position"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			// parse_status is by blob: every empty file shares one blob, so the row only
@@ -283,7 +283,7 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 				{Name: "documented", Type: function.ParamChoice, Default: "any", Choices: []string{"any", "yes", "no"}, Description: "only documented or undocumented ones"},
 				{Name: "container", Type: function.ParamString, Description: "only the members of this type (a method's receiver, a field's struct); a leading * is ignored"},
 				limitParam(500)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
+			Columns: []function.Col{pathCol, {Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
 				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
@@ -299,7 +299,7 @@ ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.
 			Description: "Functions and methods by their length in lines, longest first. Long functions are hard to review and test.",
 			Tags:        []string{"complexity", "size", "refactor"},
 			Params:      []function.Param{pathParam, limitParam(100)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "name", Type: function.Text, Description: "the symbol's name"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method; empty for a function"},
+			Columns: []function.Col{pathCol, {Name: "name", Type: function.Text, Description: "the symbol's name"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method; empty for a function"},
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "lines", Type: function.Int, Description: "lines of the function, its doc comment included"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT f.path, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, (s.end_line - s.start_line + 1)::BIGINT AS lines
@@ -343,7 +343,7 @@ WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` +
 			Tags:        []string{"imports", "usage", "blast-radius", "security"},
 			Params: []function.Param{{Name: "import", Type: function.ParamString, Required: true, Description: "the import path"},
 				pathParam, limitParam(500)},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "import", Type: function.Text, Description: "the import path as written"},
+			Columns: []function.Col{pathCol, {Name: "import", Type: function.Text, Description: "the import path as written"},
 				{Name: "alias", Type: function.Text, Description: "the name the file imports it under; empty when none"}, {Name: "line", Type: function.Int, Description: "the line of the import"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT f.path, i.path AS import, i.alias, i.start_line::BIGINT AS line FROM f JOIN imports i ON i.blob_oid = f.oid
@@ -354,7 +354,7 @@ WHERE i.path = ? OR starts_with(i.path, ? || '/') ORDER BY f.path, line LIMIT ` 
 			Description: "The git submodules of the tree: the path, the commit it pins and the URL .gitmodules gives, with any user and password taken out.",
 			Tags:        []string{"gitlink", "vendored", "supply-chain"},
 			Params:      []function.Param{pathParam},
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "commit_oid", Type: function.Text, Description: "the commit the submodule pins"},
+			Columns: []function.Col{pathCol, {Name: "commit_oid", Type: function.Text, Description: "the commit the submodule pins"},
 				{Name: "url", Type: function.Text, Description: "the URL .gitmodules gives, with any user and password taken out"}, {Name: "branch", Type: function.Text, Description: "the branch .gitmodules names; empty when none"}},
 		}, overFiles(func(function.BuiltinCall) (string, []any) {
 			return `SELECT DISTINCT ON (f.path) f.path, f.oid AS commit_oid, regexp_replace(m.url, '://[^/@]*@', '://') AS url, m.branch

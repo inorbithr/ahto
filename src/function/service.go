@@ -208,6 +208,28 @@ func (s *Server) Start(ctx context.Context) {
 	}
 }
 
+// ColumnDocs are the column descriptions the loaded functions give, by output table then
+// column, for the query schema. A column with no description is left out.
+func (s *Server) ColumnDocs() map[string]map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]map[string]string{}
+	for _, e := range s.fns {
+		if e.fn == nil {
+			continue
+		}
+		m := e.fn.Manifest
+		docs := map[string]string{}
+		for _, c := range m.Output.Columns {
+			if c.Description != "" {
+				docs[c.Name] = c.Description
+			}
+		}
+		out[m.Output.Table] = docs
+	}
+	return out
+}
+
 // Close frees every function and the runtime.
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
@@ -772,7 +794,7 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 func columnInfo(cs Columns) []*functionv1.OutputColumn {
 	out := make([]*functionv1.OutputColumn, len(cs))
 	for i, c := range cs {
-		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
+		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type), Description: c.Description}
 	}
 	return out
 }

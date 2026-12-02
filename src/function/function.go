@@ -169,7 +169,7 @@ func (r *Runtime) Load(ctx context.Context, dir string) (*Function, error) {
 	defer func() { _ = root.Close() }()
 	data, err := root.ReadFile(ManifestFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("function: no %s in %s", ManifestFile, filepath.Base(dir))
+		return nil, fmt.Errorf("function: no %s in %s", ManifestFile, dir)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("function: %w", err)
@@ -209,31 +209,6 @@ func (r *Runtime) LoadDir(ctx context.Context, dir string, each func(name string
 		each(d.Name(), fn, err)
 	}
 	return nil
-}
-
-// ColumnDocs are the column descriptions the manifests in dir (the functions folder)
-// give, by output table then column. A folder that does not parse has none; Load says why.
-func ColumnDocs(dir string) map[string]map[string]string {
-	out := map[string]map[string]string{}
-	dirs, _ := os.ReadDir(dir)
-	for _, d := range dirs {
-		data, err := os.ReadFile(filepath.Join(dir, d.Name(), ManifestFile))
-		if err != nil {
-			continue
-		}
-		m, err := ParseManifest(data)
-		if err != nil {
-			continue
-		}
-		docs := map[string]string{}
-		for _, c := range m.Output.Columns {
-			if c.Description != "" {
-				docs[c.Name] = c.Description
-			}
-		}
-		out[m.Output.Table] = docs
-	}
-	return out
 }
 
 // DirName is the functions folder inside the lake directory: one folder per function,

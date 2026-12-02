@@ -592,3 +592,15 @@ func TestReadFolderMissingManifest(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadMissingManifest: Load names the folder it was given, not only its last element.
+func TestLoadMissingManifest(t *testing.T) {
+	rt, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := rt.Load(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "no function.yaml in "+dir) {
+		t.Errorf("Load of an empty folder = %v, want it to name %s", err, dir)
+	}
+}

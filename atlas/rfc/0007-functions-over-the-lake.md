@@ -1169,12 +1169,19 @@ and `TestFunctionCommand`.
 A manifest column is the type alone (`todos: int32`) or a mapping with a description
 (`todos: { type: int32, description: TODO comments in the blob }`), for `input.columns` and
 `output.columns` alike (`Columns.read`, `src/function/manifest.go`). `GetSchema` reads the
-manifests of the lake's functions folder (`function.ColumnDocs`) and gives each `fn_` column its
-description, else the fixed text "written by a function of the lake". Adding or testing a folder
+manifests of the loaded functions (`function.Server.ColumnDocs`, wired with
+`source.Server.SetColumnDocs`, so no manifest is read again per call) and gives each `fn_` column
+its description, else the fixed text "written by a function of the lake". The function listing
+(`columnInfo`) carries the same descriptions (`TestWasmColumnDescriptions`). A load error names
+the folder path, not only its base name. Adding or testing a folder
 with no `function.yaml` answers "no function.yaml in <folder>", the folder as the caller wrote it,
 and a missing folder "no folder <folder>"; neither names a resolved path. Tests:
 `TestManifestColumnDescription`, `TestReadFolderMissingManifest`, `TestGetSchemaFunctionTables`.
 Every built-in output column now has a description (129 of 181 had none on 2026-12-02), written
 from the code that fills it; `TestBuiltinColumnsDescribed` fails when a built-in column has none.
 similar_code now answers the declaration line like largest_functions and duplicate_functions
-(`query.DeclLineSQL`), with line assertions for all three in `TestAgentTools`.
+(`query.DeclLineSQL`), with line assertions for all three in `TestAgentTools`; its declaration-line subquery runs
+only for the rows that pass the score filter. Built-in columns that many tools share (path,
+language, role, author) are one value each (`pathCol` and the others in `src/source/agenttools.go`).
+Open: this document's schema test fails on a tree with PR 332, whose shared_authors and
+relevant_tests columns have no description yet.

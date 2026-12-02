@@ -65,6 +65,10 @@ type Server struct {
 
 	blobs blobs
 
+	// columnDocs gives the column descriptions of the functions that write tables, by
+	// table then column (SetColumnDocs); nil before the function service is wired.
+	columnDocs func() map[string]map[string]string
+
 	// sync runs the add, sync and remove jobs and the sync schedule (src/syncer).
 	sync *syncer.Syncer
 	// hookSecret is lake.webhook's secret; nil leaves the webhook route out (hook.go).
@@ -125,6 +129,10 @@ type state struct {
 	// arrows keeps the Arrow IPC bytes of the named routes of the Arrow surface (arrow.go).
 	arrows *lru
 }
+
+// SetColumnDocs lets GetSchema describe the columns of the fn_ tables from the loaded
+// functions' manifests (function.Server.ColumnDocs). Call it before serving.
+func (s *Server) SetColumnDocs(f func() map[string]map[string]string) { s.columnDocs = f }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
 // call; version goes into the ETags of the REST answers.

@@ -1,6 +1,7 @@
 package source
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,14 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 	_ = l.Close()
 
 	f := serveSettings(t, w, s)
+	// The descriptions come from the loaded functions, as `ahto serve` wires them.
+	fns, err := function.NewServer(function.ServerOptions{Dir: function.Dir(s.Dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(context.WithoutCancel(t.Context())) })
+	fns.Start(t.Context())
+	f.srv.SetColumnDocs(fns.ColumnDocs)
 	all, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{})
 	if err != nil || len(all.GetTables()) != len(lake.Tables)+1 || all.GetTables()[len(lake.Tables)].GetName() != "fn_todo_count" {
 		t.Fatalf("GetSchema: %d tables, %v", len(all.GetTables()), err)

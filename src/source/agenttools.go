@@ -51,7 +51,7 @@ func (s *Server) agentTools() []function.Builtin {
 				function.Param{Name: "changes", Type: function.ParamChoice, Default: "changed", Choices: []string{"changed", "all"}, Description: "only the commits that changed the symbol, or every commit of its file"},
 				limitParam(100)),
 			Columns: []function.Col{{Name: "commit_oid", Type: function.Text, Description: "the commit's full id"}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
-				{Name: "author", Type: function.Text, Description: "the commit's author"}, {Name: "subject", Type: function.Text, Description: "the commit's subject line"}, {Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
+				authorCol, {Name: "subject", Type: function.Text, Description: "the commit's subject line"}, {Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
 				{Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method"},
 				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched; not_found when a pkg prefix matches nothing (the hint is in subject)"},
 				{Name: "signature", Type: function.Text, Description: "the symbol's signature at the commit"}, {Name: "line", Type: function.Int, Description: "the line the name was declared on at the commit"}, {Name: "lines", Type: function.Int, Description: "lines of the symbol at the commit"}, matchedCol},
@@ -66,7 +66,7 @@ func (s *Server) agentTools() []function.Builtin {
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "min_score", Type: function.ParamInt, Default: "50", Min: 1, Max: 100, Description: "the least overlap of called names, in percent"},
 				limitParam(50)),
-			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}, {Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
+			Columns: []function.Col{pathCol, {Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
 				{Name: "container", Type: function.Text, Description: "the receiver type or class of a method; empty for a function"}, {Name: "lines", Type: function.Int, Description: "lines of the function, its doc comment included"}, {Name: "match", Type: function.Text, Description: "exact (same body), calls (calls the same names), none or not_found"},
 				{Name: "score", Type: function.Float, Description: "1 for an exact copy, else the overlap of the called names, 0 to 1"}, {Name: "same_signature", Type: function.Bool, Description: "whether it has the same signature as the definition compared"}, {Name: "shared_calls", Type: function.Int, Description: "how many of the called names it calls too"}, matchedCol},
 		}, agentQuery(similarCode)),
@@ -256,6 +256,14 @@ func noMatchHint(call function.BuiltinCall) string {
 	name, container, _, _ := symbolName(call)
 	return fmt.Sprintf("no type or directory %q holds %q; call again with name %q to search everywhere", container, name, name)
 }
+
+// The columns many built-ins share, so each says the same thing everywhere.
+var (
+	pathCol     = function.Col{Name: "path", Type: function.Text, Description: "the file's path from the repository root"}
+	languageCol = function.Col{Name: "language", Type: function.Text, Description: "the file's language; empty when unknown"}
+	roleCol     = function.Col{Name: "role", Type: function.Text, Description: "what the file is for: vendor, generated, ci, test, build, deploy, docs, config, asset, data or code"}
+	authorCol   = function.Col{Name: "author", Type: function.Text, Description: "the commit's author"}
+)
 
 // matchedCol is the column that says which rule matched the name, in the three tools that take one.
 var matchedCol = function.Col{Name: "matched", Type: function.Text, Description: "how the name matched: name, container, or directory (pkg.Func, the function in a directory named pkg); none when pkg is neither"}
@@ -493,7 +501,7 @@ func similarCode(ctx context.Context, r *query.Repo, c git.OID, call function.Bu
 QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) = 1`, args...)
 	// tc is the names it calls; o the other functions and methods of its language.
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
-	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, `+query.DeclLineSQL("s")+` AS line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
+	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
 FROM f JOIN symbols s ON s.blob_oid = f.oid, t
 WHERE s.kind IN ('function', 'method') AND `+extOf("f.path")+` = `+extOf("t.path")+` AND NOT (s.blob_oid = t.blob_oid AND s.idx = t.idx)`)
 	// shared is the candidates that call at least one of the names, with their own count.
@@ -504,7 +512,7 @@ GROUP BY o.blob_oid, o.idx`)
 FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' GROUP BY 1, 2`)
 	min := strconv.Itoa(call.Int("min_score"))
 	p.sql("res", `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
-  SELECT o.path, o.line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
+  SELECT o.path, `+query.DeclLineSQL("o")+` AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
     CASE WHEN o.body_hash = t.body_hash THEN 'exact' ELSE 'calls' END AS match,
     CASE WHEN o.body_hash = t.body_hash THEN 1.0
       ELSE coalesce(sh.shared, 0) / (tn.n + coalesce(own.n, 0) - coalesce(sh.shared, 0))::DOUBLE END AS score,
