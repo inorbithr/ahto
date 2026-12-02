@@ -198,7 +198,7 @@ func (s *Stream) Close() {
 			Str("code", transcode.Snake(code.String())).
 			Int("items", s.items).
 			Bool("replayed", s.replay != nil).
-			Dur("duration", time.Since(s.start)).
+			Dur("took", time.Since(s.start)).
 			Msg("call")
 	})
 }

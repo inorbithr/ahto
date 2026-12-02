@@ -73,12 +73,14 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
 			Description: "What a change reaches, from a unified diff (git diff) or a list of paths: the symbols it changes, their callers, the tests that reach them, " +
-				"and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
+				"and the files usually changed with these. The tests that call or use a changed symbol come first, then the other tests in a changed directory. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
 				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: []function.Param{
 				{Name: "diff", Type: function.ParamString, Description: "a unified diff, as git diff prints it"},
 				{Name: "paths", Type: function.ParamString, Description: "changed paths, separated by commas or spaces"},
+				{Name: "tests", Type: function.ParamChoice, Choices: []string{"all", "direct"}, Default: "all",
+					Description: "all lists the tests that call or use a changed symbol first, then the other tests in a changed directory; direct lists only the first"},
 				sectionLimit(50)},
 			Columns: sectionCols,
 		}, agentQuery(impact)),
@@ -257,6 +259,16 @@ func noMatchHint(call function.BuiltinCall) string {
 	return fmt.Sprintf("no type or directory %q holds %q; call again with name %q to search everywhere", container, name, name)
 }
 
+// noSymbolHint is the detail of the not_found row of explain_symbol: the commit it read,
+// that a branch other than the one that commit is on was not read, and how to ask for
+// one. The lake crawls only the branches it was told to (the default branch, unless the
+// repository was added with branches or all_branches), and a call reads one commit.
+func noSymbolHint(c git.OID) string {
+	return fmt.Sprintf("no symbol of this name at commit %s; only that commit was read, not other branches, so code only on an unmerged branch or in a worktree is not found. "+
+		"To read a branch: crawl it (source_add_repository with branches or all_branches), then call again with commit_oid set to its name or commit id. source_search finds the name as text",
+		c.String()[:min(12, len(c))])
+}
+
 // matchedCol is the column that says which rule matched the name, in the three tools that take one.
 var matchedCol = function.Col{Name: "matched", Type: function.Text, Description: "how the name matched: name, container, or directory (pkg.Func, the function in a directory named pkg); none when pkg is neither"}
 
@@ -422,7 +434,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
 	p.sql("u", `
   SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
-    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE 'no symbol of this name at the commit; source_search finds it as text' END AS detail, 1 AS rn
+    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
   WHERE NOT EXISTS (SELECT 1 FROM d)
   UNION ALL
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
@@ -463,7 +475,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
     coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
     row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
-  FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call))
+  FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call), noSymbolHint(c))
 	return cut(call, ", (SELECT rule FROM rule) AS matched"), nil, nil
 }
 
@@ -671,6 +683,13 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
+	// The tests of a changed directory that reach no changed symbol come after the ones that
+	// do (a directory can hold 19 test files of which 2 reach the change), or not at all.
+	sameDir := ""
+	if call.Args["tests"] != "direct" {
+		sameDir = `
+    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
+	}
 	p.sql("u", `
   SELECT 1 AS o, 'symbol' AS section, path, line, coalesce(container || '.', '') || name AS name,
     kind || coalesce(' ' || signature, '') AS detail, row_number() OVER (ORDER BY path, start_line) AS rn FROM d
@@ -679,9 +698,9 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
     row_number() OVER (ORDER BY near, `+isTest("path")+`, path, line)
   FROM callers WHERE path NOT IN (SELECT path FROM chg)
   UNION ALL
-  SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why), row_number() OVER (ORDER BY path)
-  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg))
+  SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why),
+    row_number() OVER (ORDER BY bool_or(why <> 'in a changed directory') DESC, path)
+  FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs`+sameDir+`)
   WHERE `+isTest("path")+` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',

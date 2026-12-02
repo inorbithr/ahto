@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -110,6 +111,8 @@ func Near(name string) {
 	gittest.Commit(t, w, "pkg/srv/srv.go", "package srv\n\nimport \"example.com/m/pkg/a\"\n\ntype S struct{ t *a.T }\n\nfunc (s *S) Go() { s.t.Run() }\n", "add srv")
 	gittest.Commit(t, w, "cmd/other/other.go", "package main\n\ntype R struct{}\n\nfunc (R) Run() {}\n\nfunc main() { var r R; r.Run() }\n", "add other")
 	gittest.Commit(t, w, "pkg/use/use.go", "package use\n\nimport (\n\t\"example.com/m/cmd/other\"\n\t\"example.com/m/pkg/a\"\n)\n\nfunc Do(x *a.T, o *other.R) { x.Run(); o.Run() }\n", "add use")
+	// A test in the directory that reaches nothing and sorts before the one that does.
+	gittest.Commit(t, w, "pkg/a/a0_test.go", "package a\n", "add a0 test")
 	gittest.Git(t, w, "tag", "v1") // crawlInto asks for every tag
 	return w
 }
@@ -251,6 +254,11 @@ func TestAgentTools(t *testing.T) {
 	}
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); strings.Contains(rows[0]["detail"], "search_code") || !strings.Contains(rows[0]["detail"], "source_search") {
 		t.Errorf("not_found names %q, want the source_search tool", rows[0]["detail"])
+	}
+	// The not_found row names the commit it read, says other branches were not read and how
+	// to ask for one (issue 336).
+	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope"})); !regexp.MustCompile(`at commit [0-9a-f]{12}; only that commit was read, not other branches`).MatchString(rows[0]["detail"]) || !strings.Contains(rows[0]["detail"], "all_branches") || !strings.Contains(rows[0]["detail"], "commit_oid") {
+		t.Errorf("not_found detail = %q, want the commit read, that other branches were not, and how to read one", rows[0]["detail"])
 	}
 	// Type.Method, as the answers print a method, finds the same as container and name.
 	dotted := must(runTool(t, f, "explain_symbol", map[string]string{"name": "T.Run"}))
@@ -452,6 +460,21 @@ func TestAgentTools(t *testing.T) {
 	// caller row.
 	if has(rows, map[string]string{"section": "caller", "path": "pkg/a/a.go"}) {
 		t.Errorf("impact lists a caller in a changed file: %v", rows)
+	}
+	// The tests that call a changed symbol come first; the ones that are only in a changed
+	// directory follow, or are left out with tests=direct. a0_test.go sorts before a_test.go.
+	var tests []string
+	for _, r := range rows {
+		if r["section"] == "test" {
+			tests = append(tests, r["path"]+" ["+r["detail"]+"]")
+		}
+	}
+	if len(tests) < 2 || !strings.HasPrefix(tests[0], "pkg/a/a_test.go [calls Open") || !strings.Contains(tests[len(tests)-1], "in a changed directory") {
+		t.Errorf("impact tests = %v, want the direct test first and the same-directory ones after", tests)
+	}
+	direct := must(runTool(t, f, "impact", map[string]string{"diff": diff, "tests": "direct"}))
+	if !has(direct, map[string]string{"section": "test", "path": "pkg/a/a_test.go"}) || has(direct, map[string]string{"section": "test", "path": "pkg/a/a0_test.go"}) {
+		t.Errorf("impact tests=direct = %v", direct)
 	}
 	rows = must(runTool(t, f, "impact", map[string]string{"paths": "pkg/a/b.go"}))
 	if !has(rows, map[string]string{"section": "symbol", "name": "Copy"}) || !has(rows, map[string]string{"section": "co_change"}) {

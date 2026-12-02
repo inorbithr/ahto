@@ -192,3 +192,28 @@ have real definitions to answer.
 - 2026-12-02: review held chunk 1 on runs lost during `Close`; fixed with the closed
   mode and a test. `addSymbols` folded onto `query.DeclLineSQL`. In study 0031, D9 is
   fixed by the one co-change query and G19 is partly done. Chunk split agreed: 2 and 4 with ahto, 3, 5 and 6 here.
+- 2026-12-02: issue #336 (three gaps found while using the tools on this repository),
+  fixed in one change.
+  - Per-call time. The gateway's `call` log line already carried the time as
+    `duration`; it is now `took`, the name the crawl lines use. Every run record
+    already stored `duration_ms`; the shortened MCP answer of `function_call`
+    dropped it, so it now returns `run.duration_ms` next to the run id (a run without
+    an id still returns no `run`). Arguments and headers are still never logged.
+    Test: `TestMCPRowsRun`.
+  - Code on other branches. The lake crawls only the default branch unless the
+    repository was added with `branches` or `all_branches`; `commit_oid` reads only
+    crawled refs or commits and answers `not_found` for the rest (checked live: a
+    local branch name was refused with "was not crawled"). Nothing was wrong in the
+    read, so only the wording changed: the `not_found` row of `explain_symbol` now
+    names the 12-character commit it read, says other branches were not read and
+    says how to read one (crawl it, then pass `commit_oid`). Test: `TestAgentTools`.
+    Not built: indexing local branches and worktrees by default. It would need a
+    crawl of all local refs, worktree discovery, a decision on uncommitted files
+    (they are not in the lake), a refresh when a branch moves, and a `commit_oid`
+    default that follows the checked-out ref.
+  - `impact` test list. Tests now come ordered with the ones that reach a changed
+    symbol first (detail such as "calls fit, uses Truncated" kept) and the
+    same-directory-only ones after them; `args.tests=direct` drops those. Live, on
+    `src/protocol/mcpsize.go` the 19 listed tests start with `mcprows_test.go`,
+    `mcpsize_test.go` and `protocol_test.go`; with `tests=direct` only those three
+    remain. Test: `TestAgentTools`.

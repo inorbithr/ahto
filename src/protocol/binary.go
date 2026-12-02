@@ -133,7 +133,7 @@ func (g *Gateway) serveBinary(ctx context.Context, b Binary, rpc *transcode.Rpc,
 		Str("format", b.Format).
 		Str("code", transcode.Snake(code.String())).
 		Int("items", out.items).
-		Dur("duration", time.Since(start)).
+		Dur("took", time.Since(start)).
 		Msg("call")
 	return err
 }
