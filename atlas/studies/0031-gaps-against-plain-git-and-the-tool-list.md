@@ -403,7 +403,7 @@ laptop, slow_call 0, `ListenAndServeTLS`, limit 3, kinds all):
 
 - Search now logs the same `slow source call` line with `repos`, `partial`, `head_ms` and one `<kind>_ms` per kind
   (the slowest part of that kind). `callTrace` and `SlowCall` are the #350 timer; there is no second one. No query
-  text is logged (ADR 0039); the test checks that.
+  text is logged (ADR 0043); the test checks that.
 - One line, before: `total_ms` 648, `symbol_ms` 646, `commit_ms` 110, `code_ms` 153 (the 150 ms git grep budget,
   `partial: true`), `file_ms` 58, `person_ms` 43. The parts run in parallel, so the total is the slowest: symbol.
 - Cause, measured by timing variants of the query inside SearchSymbols (temporary, removed): the symbol join over
