@@ -12,6 +12,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // The leader of a 5-voter group renews its certificate with the signatures of 3 of the 4
@@ -117,11 +118,7 @@ func TestLeaderRenews(t *testing.T) {
 	propose(t, l, nodeKey(t, l), certBy(t, signers, 1, notAfter, voters...))
 	installed(t, 1, 5*time.Second, voters...)
 
-	for end := time.Now().Add(5 * time.Second); !locked(2); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the leader did not try to renew")
-		}
-	}
+	testwait.Eventually(t, "the leader trying to renew", func() bool { return locked(2) })
 	time.Sleep(time.Second)
 	for _, m := range voters {
 		if e := m.log.Snapshot().Cert().Epoch; e != 1 {

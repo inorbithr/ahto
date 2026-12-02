@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func certBody(t testing.TB, network string, epoch uint64, notAfter int64, keys ...ed25519.PrivateKey) []byte {
@@ -118,11 +119,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	apply(t, l, fr...)
 	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
 	for _, m := range ms {
-		for end := time.Now().Add(5 * time.Second); !m.le.Leased() || grantEpoch(m) != 1; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("no lease under epoch 1")
-			}
-		}
+		testwait.Eventually(t, "a lease under epoch 1", func() bool { return m.le.Leased() && grantEpoch(m) == 1 })
 	}
 
 	now := time.Now()

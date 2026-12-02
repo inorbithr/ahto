@@ -29,6 +29,7 @@ import (
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // remoteOrigin is the site a remote browser calls the gateway from.
@@ -84,9 +85,9 @@ p2p:
 				return err
 			}
 			defer closeAll()
-			eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
+			testwait.Eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
 			if found {
-				eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
+				testwait.Eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
 					return m.log.Snapshot().Cert().Epoch == 1 &&
 						m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
 				})

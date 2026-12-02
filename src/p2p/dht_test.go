@@ -13,6 +13,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/routing"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func inTable(nd *Node, id peer.ID) bool {
@@ -46,7 +48,7 @@ func TestDHTFindsMembers(t *testing.T) {
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "a holds b in its routing table", func() bool { return inTable(na, b) })
+	testwait.Eventually(t, "a holds b in its routing table", func() bool { return inTable(na, b) })
 	if !na.awaitRouting(done) {
 		t.Fatal("a waits although b is in its routing table")
 	}
@@ -63,11 +65,11 @@ func TestDHTFindsMembers(t *testing.T) {
 	}
 	// C joined with no log, so it learns B only from the fetched log, then finds and dials
 	// B through the DHT on its own.
-	eventually(t, "c connects to b directly", func() bool { return connected(nc, b) })
+	testwait.Eventually(t, "c connects to b directly", func() bool { return connected(nc, b) })
 
 	ctx := t.Context()
 	var ai peer.AddrInfo
-	eventually(t, "c finds b through the dht", func() bool {
+	testwait.Eventually(t, "c finds b through the dht", func() bool {
 		var err error
 		ai, err = nc.FindPeer(ctx, b)
 		return err == nil && len(ai.Addrs) > 0
@@ -84,7 +86,7 @@ func TestDHTFindsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	nc.h.Peerstore().ClearAddrs(b)
-	eventually(t, "c drops b", func() bool { return !connected(nc, b) })
+	testwait.Eventually(t, "c drops b", func() bool { return !connected(nc, b) })
 	admit(t, l, key, randomID(t), "laptop-d")
 	if err := l.Save(sa.LogPath(net)); err != nil {
 		t.Fatal(err)
@@ -92,8 +94,8 @@ func TestDHTFindsMembers(t *testing.T) {
 	if _, err := na.ReloadLog(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "c fetches the new entry", func() bool { return nc.Log().Len() == l.Len() })
-	eventually(t, "c dials b again", func() bool { return connected(nc, b) })
+	testwait.Eventually(t, "c fetches the new entry", func() bool { return nc.Log().Len() == l.Len() })
+	testwait.Eventually(t, "c dials b again", func() bool { return connected(nc, b) })
 
 	// A member that moved before its peerstore address expired, and is still in C's
 	// routing table: the dial to the stale address fails, the DHT lookup dials B there
@@ -102,7 +104,7 @@ func TestDHTFindsMembers(t *testing.T) {
 	// attempt with B apart must reach it. B forgets C's address
 	// so it does not redial; if anything reconnects the two first, the case starts over.
 	stale := ma.StringCast("/ip4/127.0.0.1/tcp/1")
-	eventually(t, "c reaches b through the dht after a stale address", func() bool {
+	testwait.Eventually(t, "c reaches b through the dht after a stale address", func() bool {
 		_ = nc.h.Network().ClosePeer(b)
 		nb.h.Peerstore().ClearAddrs(nc.h.ID())
 		nc.h.Peerstore().ClearAddrs(b)
@@ -148,7 +150,7 @@ func TestDHTAdmission(t *testing.T) {
 	if err := nb.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "a holds b", func() bool { return inTable(na, b) })
+	testwait.Eventually(t, "a holds b", func() bool { return inTable(na, b) })
 
 	// X holds valid keys but is no member: A refuses it and the table stays without it.
 	if err := start(t, sx, onA).Start(t.Context()); err == nil {
@@ -187,7 +189,7 @@ func TestDHTAdmission(t *testing.T) {
 	if _, err := na.ReloadLog(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "b leaves a's routing table", func() bool { return !inTable(na, b) })
+	testwait.Eventually(t, "b leaves a's routing table", func() bool { return !inTable(na, b) })
 	time.Sleep(200 * time.Millisecond)
 	if inTable(na, b) {
 		t.Error("b came back into the routing table")
@@ -310,5 +312,5 @@ func TestDialBudgetSkipsUnroutable(t *testing.T) {
 	}
 	nc.h.Peerstore().AddAddrs(b, ai.Addrs, peerstore.TempAddrTTL)
 	nc.goDialMembers()
-	eventually(t, "c reaches b behind members it has nobody to ask about", func() bool { return connected(nc, b) })
+	testwait.Eventually(t, "c reaches b behind members it has nobody to ask about", func() bool { return connected(nc, b) })
 }

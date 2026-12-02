@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // instant is a Wait that returns at once.
@@ -173,11 +175,7 @@ func TestConcurrentCallsShareOneWait(t *testing.T) {
 			docs[i] = d
 		}()
 	}
-	for deadline := time.Now().Add(5 * time.Second); waits.Load() == 0; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no call reached the wait")
-		}
-	}
+	testwait.Eventually(t, "a call reaching the wait", func() bool { return waits.Load() != 0 })
 	time.Sleep(100 * time.Millisecond) // let the others join the flight
 	close(release)
 	wg.Wait()

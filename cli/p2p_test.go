@@ -22,6 +22,7 @@ import (
 
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func p2pEnv(t *testing.T) {
@@ -278,7 +279,7 @@ func TestP2PServeReloadsPeers(t *testing.T) {
 			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
 				return err
 			}
-			eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
+			testwait.Eventually(t, "c still connected after the reload", func() bool { return !connected(c, betaID) })
 			again, err := dial(ctx, cs, "beta", betaPort, betaID)
 			if again != nil {
 				_ = again.Close()
