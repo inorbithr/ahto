@@ -457,8 +457,62 @@ func TestAgentTools(t *testing.T) {
 	if !has(rows, map[string]string{"section": "symbol", "name": "Copy"}) || !has(rows, map[string]string{"section": "co_change"}) {
 		t.Errorf("impact paths = %v", rows)
 	}
-	if _, err := runTool(t, f, "impact", nil); err == nil {
-		t.Error("impact with no diff and no paths answered")
+	if _, err := runTool(t, f, "impact", nil); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("impact with no target: %v, want InvalidArgument", err)
+	}
+
+	// impact by name: the symbol's own lines are the change, so its callers in its own file
+	// count; by path: every file under it; an unknown name or path says not_found.
+	rows = must(runTool(t, f, "impact", map[string]string{"name": "Open"}))
+	for _, want := range []map[string]string{
+		{"section": "symbol", "name": "Open"},
+		{"section": "caller", "path": "pkg/a/a.go"},
+		{"section": "test", "path": "pkg/a/a_test.go"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("impact name has no row %v in\n%v", want, rows)
+		}
+	}
+	rows = must(runTool(t, f, "impact", map[string]string{"path": "pkg/srv"}))
+	if !has(rows, map[string]string{"section": "symbol", "name": "S.Go"}) {
+		t.Errorf("impact path = %v", rows)
+	}
+	for _, args := range []map[string]string{{"name": "NoSuchThing"}, {"path": "no/such/dir"}, {"paths": "no/such.go"}} {
+		if rows = must(runTool(t, f, "impact", args)); !has(rows, map[string]string{"section": "not_found"}) {
+			t.Errorf("impact %v = %v, want not_found", args, rows)
+		}
+	}
+
+	// explain_change: a name alone is explain_symbol; a change adds who changed its files
+	// and when.
+	if rows = must(runTool(t, f, "explain_change", map[string]string{"name": "Open"})); !has(rows, map[string]string{"section": "definition"}) {
+		t.Errorf("explain_change of a name = %v, want explain_symbol's sections", rows)
+	}
+	rows = must(runTool(t, f, "explain_change", map[string]string{"diff": diff}))
+	for _, want := range []map[string]string{
+		{"section": "symbol", "name": "Open"},
+		{"section": "history", "path": "pkg/a/a.go"},
+		{"section": "owner"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("explain_change has no row %v in\n%v", want, rows)
+		}
+	}
+	for _, r := range rows {
+		if strings.Contains(r["detail"], "@example.com") || strings.Contains(r["name"], "@example.com") {
+			t.Errorf("explain_change shows an email: %v", r)
+		}
+	}
+
+	// relevant_tests: the test that calls Open with the command that runs it, and the other
+	// test files beside the change.
+	rows = must(runTool(t, f, "relevant_tests", map[string]string{"name": "Open"}))
+	if !has(rows, map[string]string{"path": "pkg/a/a_test.go", "test": "TestOpen", "command": "go test ./pkg/a -run '^TestOpen$'"}) ||
+		!has(rows, map[string]string{"path": "pkg/a/b_test.go", "command": "go test ./pkg/a"}) {
+		t.Errorf("relevant_tests = %v", rows)
+	}
+	if rows = must(runTool(t, f, "relevant_tests", map[string]string{"name": "NoSuchThing"})); len(rows) != 1 || !strings.HasPrefix(rows[0]["why"], "not_found") {
+		t.Errorf("relevant_tests of an unknown name = %v", rows)
 	}
 }
 

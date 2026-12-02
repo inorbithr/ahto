@@ -66,13 +66,22 @@ output.
 `lone_maintainer`, `largest_functions`, `todo_comments`, `top_imports`, `releases`,
 `commit_heatmap` (commits by weekday and hour, on the author's clock or UTC),
 `repo_summary` (one row per listed repository: commits, authors, first and last time,
-head and its subject) and `security_fix_commits`, and the WebAssembly functions in the
+head and its subject), `shared_authors` (people who committed to two or more listed
+repositories, with the repositories and their commits; `repository` keeps those who
+touched that one; a fork shares its parent's commits, so it counts as a second
+repository) and `security_fix_commits`, and the WebAssembly functions in the
 lake's `functions` folder.
 The agent built-ins answer one question in one call: `explain_symbol` gives a symbol's
 definition and doc, callers, callees, references, tests, history, owners, the files that
 change with its file (`co_change`) and the CVE or GHSA fix commits among the commits that
-changed its file (`security`); `impact` gives what a commit's change reaches. Both are
-cached per full commit id, so a second call for the same commit is answered from memory;
+changed its file (`security`); `impact` gives what a change reaches: a diff or `paths`
+from the commit, a symbol (`name`, such as `Server.Close`) or a file or folder (`path`).
+`relevant_tests` takes the same inputs and gives the tests to run, each with its
+`go test` command. `explain_change` says why code is as it is: a symbol's definition, and
+for a symbol or a path the commits that changed it and who owns it; for a diff, the same
+for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty
+answer. These are cached per full commit id, so a second call for the same commit is
+answered from memory;
 `explain_symbol` is also cached per advisory sync, so a sync never leaves its `security`
 section stale. A call's run record is written behind the
 answer, at most 100 ms later, and `ahto serve` writes what is left when it stops.

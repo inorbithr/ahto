@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
@@ -186,6 +187,75 @@ func TestRepoSummary(t *testing.T) {
 		if _, err := summary(name); status.Code(err) != codes.NotFound {
 			t.Errorf("repo_summary of %s: %v, want NotFound", name, err)
 		}
+	}
+}
+
+// shared_authors answers the people who committed to two or more listed repositories,
+// once each however many emails case or name they used, masked, and only the people of
+// the repository a call names.
+func TestSharedAuthors(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("needs -tags=duckdb_arrow")
+	}
+	root := t.TempDir()
+	repo := func(name string) string {
+		dir := filepath.Join(root, name)
+		gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+		return dir
+	}
+	alpha, beta, gamma := repo("alpha-svc"), repo("beta-web"), repo("gamma-lib")
+	commit := func(dir, author, date string) {
+		gittest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", "c "+date, "--author="+author, "--date="+date)
+	}
+	commit(alpha, "Ann Lee <ann@example.com>", "2025-01-15T10:00:00Z")
+	// Bo's git name is an email address, so the author column must hide it.
+	commit(alpha, "bo@example.org <bo@example.org>", "2025-01-16T10:00:00Z")
+	commit(beta, "Ann L <ann@example.com>", "2025-02-01T10:00:00Z")
+	commit(gamma, "Ann Lee <ann@example.com>", "2025-03-01T10:00:00Z")
+	commit(gamma, "bo@example.org <bo@example.org>", "2025-03-02T10:00:00Z")
+	commit(gamma, "Cy <cy@example.net>", "2025-03-03T10:00:00Z")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	for i, dir := range []string{alpha, beta, gamma} {
+		gittest.Git(t, dir, "tag", "v1")
+		crawlInto(t, s, dir, i == 2)
+	}
+	f := serveSettings(t, alpha, s)
+	listed, err := f.srv.ListRepositories(t.Context(), &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(listed.GetRepositories()) != 3 {
+		t.Fatalf("ListRepositories: %v %v", listed, err)
+	}
+	name := map[string]string{}
+	for _, r := range listed.GetRepositories() {
+		name[filepath.Base(r.GetName())] = r.GetName()
+	}
+	shared := func(repository string, args map[string]string) []map[string]string {
+		t.Helper()
+		rows, err := callBuiltin(t, f.srv.Builtins(), repository, "shared_authors", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	rows := shared("", nil)
+	ann := map[string]string{"author": "Ann Lee", "repo_count": "3", "commits": "3", "last_time": "1740823200"}
+	if len(rows) != 2 || !has(rows[:1], ann) || rows[1]["author"] != query.HiddenEmail || rows[1]["repo_count"] != "2" {
+		t.Fatalf("shared_authors = %v, want Ann in 3 then Bo in 2, no Cy", rows)
+	}
+	if rows := shared("", map[string]string{"limit": "1"}); len(rows) != 1 {
+		t.Errorf("shared_authors limit 1 = %v", rows)
+	}
+	for _, r := range shared("", nil) {
+		if strings.Contains(r["repos"], "@") || strings.Contains(r["author"], "@") {
+			t.Errorf("shared_authors shows an email: %v", r)
+		}
+	}
+	if rows := shared(name["beta-web"], nil); len(rows) != 1 || rows[0]["author"] != "Ann Lee" {
+		t.Errorf("shared_authors of beta = %v, want Ann only", rows)
+	}
+	if _, err := callBuiltin(t, f.srv.Builtins(), "nothing", "shared_authors", nil); status.Code(err) != codes.NotFound {
+		t.Errorf("shared_authors of an unknown repository: %v, want NotFound", err)
 	}
 }
 
