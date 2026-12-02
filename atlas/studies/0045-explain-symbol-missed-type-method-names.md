@@ -1,6 +1,6 @@
 ---
 kind: study
-number: 44
+number: 45
 title: explain_symbol missed Type.Method names, named a tool that does not exist, and listed tests as callers
 status: done
 date: 2026-12-02
