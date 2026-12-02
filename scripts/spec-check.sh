@@ -9,7 +9,9 @@
 #
 # TLC comes from one pinned tla2tools.jar, checked against its SHA-256 and cached in the
 # user's cache directory; it is never committed. It needs Java 11 or newer. Opt-in: no
-# default gate runs it (docs/specs.md).
+# default gate runs it (docs/specs.md); .github/workflows/tla.yml runs it on a change to a
+# spec or to src/p2p. SPEC_CHECK_TIMEOUT=<seconds> fails a cfg that runs longer (needs
+# `timeout`, which the CI runner has).
 set -euo pipefail
 
 version=v1.7.4
@@ -23,6 +25,9 @@ want=${1:-}
 root=$(cd "$(dirname "$0")/.." && pwd)
 specs=$root/atlas/specs
 
+if [[ -n ${SPEC_CHECK_TIMEOUT:-} ]]; then
+  command -v timeout >/dev/null || { echo "SPEC_CHECK_TIMEOUT needs the timeout command on the PATH" >&2; exit 1; }
+fi
 command -v java >/dev/null || { echo "spec:check needs Java 11 or newer on the PATH (TLC runs on it)" >&2; exit 1; }
 
 if [[ $(uname) == Darwin ]]; then cache=$HOME/Library/Caches/ahto/tla
@@ -61,7 +66,7 @@ for cfg in "$specs"/*.cfg; do
   out=$work/$base.out
   start=$SECONDS
   code=0
-  (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir "$work/meta-$base" \
+  (cd "$work" && ${SPEC_CHECK_TIMEOUT:+timeout "$SPEC_CHECK_TIMEOUT"} java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir "$work/meta-$base" \
     -config "$cfg" "$spec.tla") >"$out" 2>&1 || code=$?
   secs=$((SECONDS - start))
   states=$(grep -E '^[0-9]+ states generated' "$out" | tail -1 | sed -E 's/^([0-9]+) states generated, ([0-9]+) distinct states found.*/\1 states, \2 distinct/')
