@@ -30,7 +30,8 @@ change between releases.
 
 One line installs the newest release on Linux and macOS (amd64 and arm64). It checks the
 binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo.
-Add `-s -- --claude` after `sh` to register ahto in Claude Code as well:
+Add `-s -- --setup` after `sh` to register ahto with the coding agents on the machine
+(Claude Code, Codex, Gemini CLI, Cursor, VS Code) and install its skill as well:
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh
