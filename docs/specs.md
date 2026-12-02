@@ -13,7 +13,8 @@ scripts/spec-check.sh -v MembershipLog  # with TLC's full output
 
 The check is opt-in: `check`, `ci` and `test` do not run it. The workflow `.github/workflows/tla.yml`
 runs it on a pull request or a push to main that changes `atlas/specs/`, `src/p2p/` or the script,
-with 120 s for each cfg (`SPEC_CHECK_TIMEOUT=120`); it is not a required check. It needs Java 11
+with 120 s for each cfg (`SPEC_CHECK_TIMEOUT=120`); it is not a required check.
+CI runs the same `scripts/spec-check.sh` that `mise run spec:check` wraps. It needs Java 11
 or newer. The first run fetches TLC's `tla2tools.jar` (v1.7.4), checks its SHA-256 and keeps
 it in your cache directory (`~/Library/Caches/ahto/tla` on macOS,
 `$XDG_CACHE_HOME/ahto/tla` elsewhere); nothing is written into the repository.

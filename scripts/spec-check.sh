@@ -69,8 +69,8 @@ for cfg in "$specs"/*.cfg; do
   (cd "$work" && ${SPEC_CHECK_TIMEOUT:+timeout "$SPEC_CHECK_TIMEOUT"} java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir "$work/meta-$base" \
     -config "$cfg" "$spec.tla") >"$out" 2>&1 || code=$?
   secs=$((SECONDS - start))
-  states=$(grep -E '^[0-9]+ states generated' "$out" | tail -1 | sed -E 's/^([0-9]+) states generated, ([0-9]+) distinct states found.*/\1 states, \2 distinct/')
-  violated=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$out" | head -1)
+  states=$(grep -E '^[0-9]+ states generated' "$out" | tail -1 | sed -E 's/^([0-9]+) states generated, ([0-9]+) distinct states found.*/\1 states, \2 distinct/' || true)
+  violated=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$out" | head -1 || true)
   if grep -q '^Error: Temporal properties were violated' "$out"; then violated=${violated:-a temporal property}; fi
 
   if [[ -z $expect && $code -eq 0 ]] && grep -q '^Model checking completed. No error has been found.' "$out"; then
@@ -80,7 +80,9 @@ for cfg in "$specs"/*.cfg; do
     printf '%-28s window    %s violated as expected, %s, %ss\n' "$base" "$expect" "${states:-n/a}" "$secs"
     ((verbose)) && cat "$out"
   else
-    if [[ -n $expect ]]; then
+    if [[ $code -eq 124 && -n ${SPEC_CHECK_TIMEOUT:-} ]]; then
+      printf '%-28s FAILED    timed out after %ss\n' "$base" "$SPEC_CHECK_TIMEOUT"
+    elif [[ -n $expect ]]; then
       printf '%-28s FAILED    want %s violated, got %s (exit %s)\n' "$base" "$expect" "${violated:-no violation}" "$code"
     else
       printf '%-28s FAILED    %s (exit %s)\n' "$base" "${violated:+$violated violated}" "$code"
