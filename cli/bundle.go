@@ -80,7 +80,7 @@ func BundleCommand() *ucli.Command {
 					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
 					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
 					"It aborts its open uploads; temporary credentials cannot delete, so it names the keys it leaves " +
-					"(about 10 MiB; a lifecycle rule or the owner removes them).\n\n" +
+					"(about 10 MiB, completed objects; the incomplete-upload lifecycle rule does not remove them, the owner does).\n\n" +
 					"Settings: " + envPublishEndpoint + ", " + envPublishBucket + ", " + envPublishAPIToken + ", " +
 					envPublishAccountID + ", " + envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
 				Action: bundleProbe,
