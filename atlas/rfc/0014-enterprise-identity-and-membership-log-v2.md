@@ -2984,6 +2984,35 @@ state's maps instead of layering copies of them) with person-indexed views, whic
 consensus code and `snapshot.go` construction. Decided: ship the measured gain and open
 that as its own follow-up.
 
+**Third pass (2026-12-03, issue 458).** Asked: reach 10 MB with a persistent state.
+
+Found (heap profile of the restored log, `store=file`, 100,000 entries, 24,000 persons):
+
+- Per person the state holds about 500 B at the floor: its `who`, `peers` and `creds` map
+  slots (about 40 B each), one `principal` (128 B), two `binding` (64 B each), the packed
+  key strings (about 70 B) and the entries offset index. That is about 12 MB with no
+  snapshot copy at all.
+- The snapshot copy (`layered` bases of `held`, plus one `view` per person) is 3.5 to
+  4.5 MB of the 17 MB. A persistent state that shares the maps removes it, and no more.
+- The rest cannot go without changing a format. `binding.adm` and `principal.adm` are the
+  32 B hash of the admitting entry, and a revoke names it; `roleGrant.h` is the same for a
+  grant. The checkpoint stores them in full, so a shorter in-memory form cannot write the
+  checkpoint back. `principal` is 128 B, one size class above 112 only if three more fields
+  move out, and `binding` is 64 B with a 32 B hash in it.
+- So sharing maps alone reaches about 12.5 MB; 10 MB also needs a slab of fixed-size person
+  and binding records (no per-row object, one key table), which is a new state, not a cut.
+
+Decided and built (safe cut only): the entry-file offsets are 4 bytes an entry, not 8
+(`offsets` in `src/p2p/logv2_store.go`: one int64 per 1024 frames and a uint32 distance
+from it; a block is at most 1024 x (4 + maxEntry), far under 4 GiB). Nothing else was
+changed; wire and disk formats are unchanged.
+
+Results (`BenchmarkRestoreV2_100k`, store=file, `-count=5`, 2026-12-03): 17.00 MB to
+16.60 MB in every mode. ns/op is unchanged within noise (full 375 to 435 ms before, 337 to
+399 ms after; marked 36 to 42 ms before, 34 to 51 ms after).
+
+Not met: 10 MB. The remaining 6.6 MB is the follow-up issue (a slab state with shared maps).
+
 ## Signed checkpoint entry (2026-12-03, issue 405)
 
 Asked: a node with no marker of its own (a new member, a wiped disk) still replays and

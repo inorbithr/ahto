@@ -347,8 +347,9 @@ Three planning reads in the TaskService, and the `ahto task` command.
   not split the plan into tracks.
 - A dependency on a task outside the root does not hold back the plan of that root.
 - Over TLS the CLI trusts only `protocol.tls.cert_file`, not the system roots.
-- The UI (chunk 3): the board is built ("Chunk 3, the board in `ui/app`" below); the tree and
-  the plan views are not.
+- The UI (chunk 3): the board, the plan view and the order inside a column are built ("Chunk 3,
+  the board in `ui/app`" and "Chunk 3, the plan view and column order" below). Adding or
+  editing a task from the board is not.
 
 ## Chunk 3, first pass: a board prototype (2026-11-30)
 
@@ -433,7 +434,9 @@ not built.
 ### Not done in this pass
 
 - Order inside a column (`MoveTask` with a rank) and adding or editing a task from the board.
-- The tree and the plan views.
+  Order is built later, see "Chunk 3, the plan view and column order".
+- The tree and the plan views. The plan view is built later; the "Whole subtree" mode is the
+  tree view.
 
 ## Chunk 3, the board in `ui/app` (built 2026-11-30)
 
@@ -453,13 +456,49 @@ not built.
   against a gateway with a seeded tree of five tasks, at 1440, 1280 and 390 px wide, light and
   dark; a refused Ready to Doing move with an open dependency and an allowed Backlog to Ready
   move; two `ahto task state` moves from the CLI seen on the open page.
-- Not built: order inside a column, adding or editing a task from the board, and the tree and
-  plan views.
+- Not built in this pass: order inside a column, adding or editing a task from the board, and
+  the plan view. Order and the plan view are built in the next section.
+
+## Chunk 3, the plan view and column order (built 2026-12-03)
+
+### Asked (issue 296)
+
+Build the plan view and the order inside a column in `ui/app/src/views/tasks.tsx`, reusing the
+board and the "Whole subtree" mode. No parallel tree component. Keep API parity.
+
+### Found
+
+- The backend is complete: `PlanTasks` (`GET /v1/tasks/plan`) pages by day and puts the misses
+  on the first page, and `MoveTask` takes `parent_id` with `before_id` or `after_id` and an
+  optional `expected_version`. No proto, store or Go change was needed.
+- The "Whole subtree" mode is already the flat tree view, so no separate tree component was
+  built. A rank orders siblings only, so a card moves next to a sibling of the same parent.
+- No duplicates were found. The new client code sits beside the existing calls in
+  `ui/app/src/tasks.ts`.
+
+### Decided
+
+- One `#layout` switch (Board or Plan) on the same page. The plan reads every page of days and
+  keeps the first page's misses and the last page's totals.
+- Order is set by a drop on a card or by Alt+Up and Alt+Down on a focused card. Both call
+  `MoveTask`, show the new order at once, and fall back to the server's order on a refusal or
+  a conflict. The page follows `WatchTasks`, so the order shows in other tabs.
+
+### Built
+
+- `planTasks`, `missText`, `reorderArgs`, `siblingBeside`, `reordered` and `moveTask` in
+  `ui/app/src/tasks.ts`; a `PlanView` and the drop and nudge handling in
+  `ui/app/src/views/tasks.tsx`.
+- Two tests in `ui/app/test/tasks.test.ts`: the plan paging and miss words, and the move
+  arguments for a drop and a nudge. Both failed before the change.
+- Live check on a local gateway with a four-task tree: the board order Design, Build, Test,
+  Ship became Design, Test, Build, Ship after Alt+Up, then Test, Build, Ship, Design after a
+  drop, unchanged after a reload, and the plan view followed it.
 
 ## Next chunks
 
-3. **The UI**: the tree and the plan views in the workbench, over the same service, and order
-   inside a column. The board is built ("Chunk 3, the board in `ui/app`").
+3. **The UI**: the board, the plan view and the order inside a column are built. Left: adding
+   and editing a task from the board.
 4. **P2P**: exchange ops between the peers of a network, check their signatures, and apply the
    merge rule of ADR 0014.
 5. **Connect**: the same service over Connect, when the gateway gets it.

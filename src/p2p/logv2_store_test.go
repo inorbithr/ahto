@@ -178,3 +178,38 @@ func timeOf(raw []byte) time.Time {
 	e, _ := ParseV2(raw)
 	return time.Unix(int64(e.Time), 0)
 }
+
+// TestOffsets keeps every start across block edges, a pop on one and a push after it.
+func TestOffsets(t *testing.T) {
+	var o offsets
+	var want []int64
+	var at int64
+	for i := 0; i < 3*offsetBlock+5; i++ {
+		o.push(at)
+		want = append(want, at)
+		at += int64(4 + i%7*1000)
+	}
+	check := func() {
+		t.Helper()
+		if o.len() != len(want) {
+			t.Fatalf("len %d, want %d", o.len(), len(want))
+		}
+		for i, w := range want {
+			if g := o.at(i); g != w {
+				t.Fatalf("at %d is %d, want %d", i, g, w)
+			}
+		}
+	}
+	check()
+	for o.len() > 2*offsetBlock-1 { // down across the block edge, then up again
+		o.pop()
+		want = want[:len(want)-1]
+	}
+	check()
+	for i := 0; i < offsetBlock+3; i++ {
+		o.push(at)
+		want = append(want, at)
+		at += 9
+	}
+	check()
+}
