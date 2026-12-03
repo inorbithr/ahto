@@ -3089,7 +3089,10 @@ snapshot copies the small `top` (12.4 KB to 34.6 KB an append). A full replay al
 more in passing (25.3 MB to 44.6 MB), from the folds; none of it is retained.
 
 Proof: the state encoding and every `Lookup` and `Credential` of four random 2,500-entry logs
-hash the same on main and on this branch. `TestSnapshotIncremental` keeps every snapshot
+hash the same on main and on this branch. `TestCheckpointBytesPinned` (new) keeps that
+in the suite: it pins the SHA-256 of the checkpoint of a fixed log
+(`src/p2p/testdata/checkpoint-pinned.v2`, every kind that changes the state), and the
+same test passes on main's code unchanged. `TestSnapshotIncremental` keeps every snapshot
 and checks at the end that none changed after later writes. `FuzzDecodeState` (new) checks
 that a decoded checkpoint encodes back to the same bytes.
 

@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -422,4 +424,30 @@ func FuzzDecodeState(f *testing.F) {
 			t.Fatal("the canonical form changes on a second round")
 		}
 	})
+}
+
+// pinnedState is the SHA-256 of the state checkpoint of testdata/checkpoint-pinned.v2, a
+// fixed log of every entry kind that changes the state, refused ones and re-admitted
+// workloads included. It was taken before #488 changed how the state is held: a change
+// that moves it changes the checkpoint bytes, which the disk format does not allow.
+const pinnedState = "8d0a93da2f794317c1d8128008a85a3ff3ccf0c7590a51557eb7f1dce5f9b55f"
+
+// TestCheckpointBytesPinned: the checkpoint bytes of a fixed log do not move, both from a
+// full apply and from a decode of those bytes (#488).
+func TestCheckpointBytesPinned(t *testing.T) {
+	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil, testMethods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := l.st.encode()
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != pinnedState {
+		t.Fatalf("the checkpoint bytes moved: sha256 %s, pinned %s", got, pinnedState)
+	}
+	s, err := decodeState(b, "acme", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(s.encode(), b) {
+		t.Fatal("a decoded checkpoint encodes to other bytes")
+	}
 }
