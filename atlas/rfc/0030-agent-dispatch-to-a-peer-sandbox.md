@@ -788,8 +788,80 @@ the same, but the network hop differs.
 
 Found: no code bug. A peer with `accept: true` and no provider answers PERMISSION_DENIED
 "takes no dispatched runs (agents.dispatch.accept)", which reads as if `accept` were off; a
-clearer text is in the follow-up.
+clearer text is in the follow-up. (Fixed on 2026-12-03, see the next section.)
 
 Cleanup: the gateways and the ssh session were stopped, the scratch folder on the second
 machine (including its Go module cache, read-only until `chmod`) and the Mac's scratch
 files were deleted, and no `ahto` process remained on either machine.
+
+### Dispatch to a sandbox on a second machine over https (2026-12-03)
+
+Asked (issues 413, 372 and 288): run the whole path once for real. A Mac dispatches over
+https to a gateway on a Linux machine, the peer runs the agent in a Firecracker VM, and a
+rogue CA is refused on the same path. Also split the refusal text for "accept on, no
+sandbox provider" from "accept off".
+
+Code: in `Server.Dispatch` the two cases had one message. Now `accept` off answers
+PERMISSION_DENIED "this peer takes no dispatched runs (agents.dispatch.accept)", and accept on
+with no provider answers FAILED_PRECONDITION "no sandbox provider is configured on this peer
+(agents.dispatch.accept is on)". `TestDispatchRefusals/no_provider` failed before
+("code = PermissionDenied ... want FailedPrecondition") and passes after.
+
+Found, stale pin: `scripts/sandbox-image.sh` pinned a git deb that the Ubuntu archive no
+longer serves (curl answered 404). The pins for `git` and `git-man` moved to the 7.5 build,
+SHA-256 checked. The image then built in a scratch folder on the peer.
+
+Found, voters: the peer must be listed in `authority.voters` when the founding node runs
+`p2p ca init`. The group keys of the epoch certificate are fixed from that list. A peer
+outside it never gets a lease, and sign-in at it answers "the network authority is not
+reachable; remote calls wait for its lease". The run below founded the network with both
+machines as voters. The earlier section's single-voter setup worked only because its caller
+was the voter; the peer there held no lease of its own.
+
+Setup: as in the previous section (throwaway CA, rogue CA, leaf for `localhost`, network `pt`,
+`allow_remote`, `protocol.tls`, `agents.dispatch.accept`), plus on the peer a root sandbox
+host (`sudo ahto sandbox host --user <me>`, only the jailer side runs as root) and
+`firecracker.host_socket` in the gateway config. Every file lived in one scratch folder per
+machine, with `XDG_*` and `HOME` inside it. `lsof -p <pid> | grep -c .local/share/ahto` gave
+0 for both gateways.
+
+```sh
+ahto --config a.yaml agent run --on box --provider firecracker \
+  --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d \
+  claude https://github.com/octocat/Hello-World.git "Run the shell command ls and say what you see."
+run 01M8WZQ2NSNKZPV51EMEF0WWVR on box
+Invalid API key
+error: claude: Invalid API key
+# patch: files none, commands none, hosts api.anthropic.com, base 7fd1a60b...
+ahto agent runs --peer box
+claude  box  failed  1 turn  0 tools  claude: Invalid API key
+# sandbox host log on the peer:
+vsock: connection closed ... decision=forwarded port=1027 target=relay
+# gateway log on the peer:
+identity CreateSignInChallenge ok / VerifySignIn ok
+AgentService/Dispatch code=ok person=owner
+# same command, ca_file of the rogue CA:
+ahto: ... peer box: signing in: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+The test machine holds no Anthropic key by design, so the agent stopped at its first model
+call. That still shows the path: the VM booted from the image, the guest agent ran the CLI,
+the sandbox relay saw the request to `api.anthropic.com` (the only allowed host), and the
+run record came back to the caller as a failed run with its patch.
+
+Proven: https with the caller's `ca_file`; sign-in with the caller's node key (the write
+token was accepted, `code=ok`); a Firecracker VM started by the peer's jailer; the guest's
+network call passing the relay; the rogue CA refused before any call (the peer's Dispatch
+count stayed at one).
+
+Not proven: a direct network path. The test machine answers only on ssh through a
+router-forwarded port, TCP to it timed out, and the mesh VPN showed the peer as idle, so one
+ssh session carried the gateway and p2p ports (the gateway forward ended at the peer's own
+non-loopback address, so the peer saw a non-loopback caller). A model answer from a real key
+was not run. The new FAILED_PRECONDITION text was proven by the unit test only; no live peer
+without a provider was started.
+
+Cleanup: both gateways, the sandbox host (`ahto sandbox stop`, then `/run/ahto-sandbox` was
+gone) and the ssh session were stopped by their own pids; the scratch folders on both
+machines were removed (the Go module cache needed `chmod` first); no `ahto` or `firecracker`
+process remained.
