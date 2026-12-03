@@ -74,6 +74,18 @@ func BundleCommand() *ucli.Command {
 				Action: bundlePublish,
 			},
 			{
+				Name:  "probe",
+				Usage: "check a real bucket against the multipart assumptions of publish (issue #551)",
+				Description: "Uploads two small multipart objects under objects/probe-<random>/ and prints one line per question: " +
+					"does ListParts return ChecksumSHA256, does CompleteMultipartUpload honour If-None-Match, " +
+					"and what a failed Complete answers. Exit status is non-zero when an answer is not yes. " +
+					"It aborts its open uploads; temporary credentials cannot delete, so it names the keys it leaves " +
+					"(about 10 MiB; a lifecycle rule or the owner removes them).\n\n" +
+					"Settings: " + envPublishEndpoint + ", " + envPublishBucket + ", " + envPublishAPIToken + ", " +
+					envPublishAccountID + ", " + envPublishParentKey + " (and " + envPublishRegion + "). The key file is not needed.",
+				Action: bundleProbe,
+			},
+			{
 				Name:        "key",
 				Usage:       "make the publisher key if missing and print its public half",
 				Description: "The file is read from " + envPublishKeyFile + ". Readers trust the printed public key.",
@@ -96,15 +108,17 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	return err
 }
 
-// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
-var publishAPIBase string
-
 // publishSettings checks the environment of a real publish: the one place that reads the
 // publish settings. The error names the missing variables and never a value.
 func publishSettings(getenv func(string) string) error {
+	return needSettings(getenv, envPublishEndpoint, envPublishBucket, envPublishKeyFile,
+		envPublishAPIToken, envPublishAccountID, envPublishParentKey)
+}
+
+// needSettings is the error for the names among these that are empty.
+func needSettings(getenv func(string) string, names ...string) error {
 	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile,
-		envPublishAPIToken, envPublishAccountID, envPublishParentKey} {
+	for _, n := range names {
 		if getenv(n) == "" {
 			missing = append(missing, n)
 		}
@@ -113,6 +127,30 @@ func publishSettings(getenv func(string) string) error {
 		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
 	}
 	return nil
+}
+
+// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
+var publishAPIBase string
+
+// publishClient is the bucket client of a publish: it fetches R2 temporary credentials
+// limited to these key prefixes now, so a refused exchange stops before any request, and
+// renews them during a long run. Wrap the final error with the source's Wrap.
+func publishClient(ctx context.Context, prefixes ...string) (*objstore.Client, *objstore.TempSource, error) {
+	region := os.Getenv(envPublishRegion)
+	if region == "" {
+		region = "auto"
+	}
+	client := &objstore.Client{Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region}
+	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
+		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
+		Prefixes: prefixes, TTL: publishTempTTL,
+	}}
+	if err := src.Start(); err != nil {
+		return nil, nil, err
+	}
+	client.Source = src.Get
+	return client, src, nil
 }
 
 // bundlePublish builds the manifest, then uploads it with R2 temporary credentials.
@@ -167,23 +205,10 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	region := os.Getenv(envPublishRegion)
-	if region == "" {
-		region = "auto"
-	}
-	client := &objstore.Client{
-		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-	}
-	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
-		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
-		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
-		Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
-	}}
-	// Fetch once now so a refused exchange stops the publish before any upload.
-	if err := src.Start(); err != nil {
+	client, src, err := publishClient(ctx, "objects/", prefix+"/")
+	if err != nil {
 		return err
 	}
-	client.Source = src.Get
 	p := &bundle.Publisher{
 		Client: client,
 		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,

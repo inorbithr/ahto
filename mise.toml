@@ -66,6 +66,10 @@ run = "go run ./entrypoint --env development --log-level debug serve"
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
 run = "go run ./entrypoint serve"
 
+[tasks."r2:probe"]
+description = "Live check of the multipart upload against the real R2 bucket (issue 551): needs the AHTO_PUBLISH_S3_ENDPOINT, _S3_BUCKET and three AHTO_PUBLISH_R2_* settings in the environment; prints one line per answer"
+run = "go run ./entrypoint bundle probe"
+
 [tasks."mcp:tools"]
 description = "Print the MCP tools the gateway would list, as JSON"
 run = "go run ./entrypoint --log-level error mcp-tools"

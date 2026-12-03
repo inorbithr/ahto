@@ -692,3 +692,34 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
 
 2026-12-03, R2 settings only (#562): the release job's `bundle` steps pass `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and `AHTO_PUBLISH_R2_PARENT_KEY_ID` (to the publish step and the presence gate only; the crawl step has none) instead of the key pair, and the gate names them when unset. The key pair is removed from the code too: `publishSettings` in `cli/bundle.go` is the one reader (six names, one error that names the missing ones and no value), and `bundlePublish` always takes temporary credentials through the existing `objstore.TempSource` and `objstore.TempRequest` (r2temp.go, #545), so nothing was added to `src/objstore` and there is no second reader. Decided: a no-API storage path (MinIO, S3) is not a use case for the release or the demo timer, and two credential paths doubled the settings to test; a later need can come back as its own issue. The schedule test now runs through the `objstoretest` fake plus a small Cloudflare API fake and proves the session token signs every request. `docs/development.md`, `docs/commands.md`, `scripts/bundle-publish.sh` and the demo study name the new settings. The three R2 secrets already exist in the repository (checked by name, 2026-12-03). The same check found the endpoint and bucket are repository variables, not secrets, so the job now reads them as `vars.` (it read `secrets.` and would have skipped); `AHTO_PUBLISH_KEY` is not set yet. Not proven live: a tagged release.
+
+2026-12-03, live check of the multipart upload (#551, Refs, not Closes). The three open
+questions of #551 now have a check the owner or the release job runs once the bucket and the
+tokens exist: `ahto bundle probe` (`mise run r2:probe`). It needs the same settings as publish
+except the signing key file (`AHTO_PUBLISH_S3_ENDPOINT`, `_S3_BUCKET`, `AHTO_PUBLISH_R2_API_TOKEN`,
+`_R2_ACCOUNT_ID`, `_R2_PARENT_KEY_ID`; names only, no value is read into this repository), and it
+takes its short-lived credentials from `objstore.TempSource` limited to `objects/`. The
+code is `objstore.Probe` (`src/objstore/probe.go`); the command reuses `publishClient` and
+`needSettings`, which publish now shares. Under `objects/probe-<random>/` it
+sends about 15 MiB in 5 MiB parts and prints one line per question:
+
+| Question | How it is asked | A "no" means |
+| --- | --- | --- |
+| ListParts returns ChecksumSHA256 | open an upload, send one part with `x-amz-checksum-sha256`, ListParts | resume resends every part (safe, slower) |
+| Complete honours If-None-Match: * | store an object by multipart with IfAbsent, then store another to the same key with IfAbsent; expect 412 (ErrExists) and the first object kept | an IfAbsent publish of a large object can overwrite |
+| a failed Complete answers with a refusal the client maps | Complete with a wrong ETag; report status and code | the client would not abort, or would store a bad object |
+
+An error inside a 200 answer to Complete cannot be provoked on demand, so that third question
+forces the nearest failure and reports the status and code R2 returns (expected: 400
+InvalidPart). The mapping of an in-200 `<Error>` to InternalError, ServiceUnavailable and
+SlowDown (kept for resume) and any other code (aborted) is proven against the fake
+(`Fake.FailComplete`, existing tests); it stays unobserved live until R2 sends one, and the
+probe will not claim it. Temporary credentials have no delete right, so the probe aborts its
+open uploads, tries to delete the completed objects, and when refused names the keys it
+left (cleanup line, not a failure); a bucket lifecycle rule (#552) or the owner removes
+`objects/probe-*`. Exit status is non-zero when an answer is not yes. Proven in a normal test run
+against the fake: `src/objstore/probe_test.go` (all yes; no checksums gives "no"; ignored
+If-None-Match gives "no"; undeletable keys are named) and `cli/bundle_probe_test.go` (the command
+with the Cloudflare API faked and a session token required). **Pending: the live answers.**
+Nothing has run against R2; the three answers go in this section, with the date, after the
+owner's first run, and the decision on resume and IfAbsent follows from them.
