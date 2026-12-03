@@ -141,3 +141,21 @@ the gateway must run at the address the agents' own server names.
 Built: `register` says whether it added the server; `setup` counts them. The second run in
 `TestSetupRegistersEachAgentAndInstallsTheSkill` (every agent already has `ahto`) checks that
 the output no longer names the default URL.
+
+
+## Tools before the shell (2026-12-03)
+
+Found: agents given the skill still reached for `git log`, `git blame` or `grep -r` when an
+ahto tool answered the question. The skill already had a table of shell commands and their
+tool replacements, but no single rule up front, and the one `function_call` example sat after
+the list, detached from the step it belonged to (`skills/ahto-mcp/SKILL.md`, main cbfb8c66).
+
+Decided: name the fallback. Use the shell only after an ahto tool failed or cannot answer,
+and say so in the answer when it was used. A shell call then points at a missing tool or a
+skipped skill instead of passing unseen.
+
+Built: a `## Hard rule` section before `## First call`, and one JSON example per step in
+`## Before you change code` (`explain_symbol`, `impact` after editing with the diff,
+`relevant_tests`), inside the numbered list so it still renders as one list. The skill is
+embedded from `skills/ahto-mcp` only; no other copy of its text exists, and no RFC or ADR
+states these rules, so none changed.

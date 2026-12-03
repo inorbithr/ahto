@@ -1,5 +1,0 @@
-# The InOrbit space this folder records to on production (RFC 0103).
-# Committed, so everyone working here records to the same space. No secrets.
-id = "lab_01M81T4CM3K8AHT84V4SBG1NXR"
-name = "ahto"
-account = "a91f4d76-ded9-4508-b053-fda28c18d91e"

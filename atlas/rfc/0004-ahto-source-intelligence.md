@@ -2419,7 +2419,9 @@ Decided:
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
     `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
-    `predeclared` (calls only) or `none`. Local variables, fields, predeclared names and
+    `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
+    name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
+    ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and
     names that a call already holds are not in `symbol_refs`.
   - `imports` gains `name` (the name the file uses: the alias, else the last path element
     without a `/vN` suffix, a `.vN` suffix, a `go-` prefix or a `-go` suffix), `end_byte` and
@@ -3802,6 +3804,12 @@ when the crawl found nothing new.
   job is done within the wait, the server refreshes before it answers.
 - Composite agent tools, as built-ins (`src/source/agenttools.go`):
   - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+    - The optional `section` param (comma-separated; definition, doc, caller, callee,
+      reference, test, history, owner, co_change, security) answers only those sections.
+      An unknown name is refused with the valid names; empty answers all. A section left
+      out is not built: no history table for the four history sections, no callers or
+      references table when no section reads them (ADR 0050). A test row says its calls
+      apart from references, so `section=caller,test` counts call sites.
   - `impact`;
   - `similar_code`, matched by body hash;
   - `symbol_history`.

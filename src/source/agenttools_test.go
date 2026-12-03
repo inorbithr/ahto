@@ -302,6 +302,32 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
+	// section answers only the sections named, with the rows the full answer has; empty answers all of them.
+	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": ""})); !reflect.DeepEqual(got, all) {
+		t.Errorf("explain_symbol section= changed the answer: %v, want %v", got, all)
+	}
+	for _, sections := range []string{"caller,test", "definition", "history, owner", "co_change,security"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": sections}))
+		var want []map[string]string
+		for _, r := range all {
+			if slices.Contains(listItems(sections), r["section"]) {
+				want = append(want, r)
+			}
+		}
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("explain_symbol section=%s = %v, want %v", sections, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,test"})); !has(got, map[string]string{"section": "test", "name": "TestOpen", "detail": "1 use(s)"}) {
+		t.Errorf("explain_symbol section=caller,test = %v, want TestOpen with its uses", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope", "section": "test"})); len(got) != 1 || got[0]["section"] != "not_found" {
+		t.Errorf("explain_symbol Nope section=test = %v, want the not_found row", got)
+	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
+		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
+	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
 	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
@@ -612,4 +638,39 @@ func plain(rows []map[string]string) []map[string]string {
 		}
 	}
 	return out
+}
+
+// TestImportCallersUnderASourceRoot: in a tree laid out as GOROOT, import "net/url" is
+// the directory src/net/url, and its callers are listed. A directory that only ends in
+// the import path (src/cmd/internal/net/url) is not the package imported.
+func TestImportCallersUnderASourceRoot(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/go.mod", "module std\n\ngo 1.24\n", "module")
+	gittest.Commit(t, w, "src/net/url/url.go", "package url\n\n// Parse parses.\nfunc Parse() {}\n", "url")
+	gittest.Commit(t, w, "src/cmd/internal/net/url/url.go", "package url\n\nfunc Parse() {}\n", "a look-alike")
+	gittest.Commit(t, w, "src/net/http/h.go", "package http\n\nimport \"net/url\"\n\nfunc Get() { url.Parse() }\n", "http")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	for _, c := range []struct {
+		name, path string
+		want       bool
+	}{
+		{"Parse", "src/net/url", true},
+		{"Parse", "src/cmd/internal/net/url", false},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "path": c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := has(rows, map[string]string{"section": "caller", "path": "src/net/http/h.go", "name": "Get"}); got != c.want {
+			t.Errorf("explain_symbol %s under %s: caller Get in src/net/http = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
 }
