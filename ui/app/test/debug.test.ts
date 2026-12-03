@@ -104,6 +104,7 @@ import {
   runTitle,
   toolTally,
   RUN_TITLE,
+  keepsNoText,
 } from "../src/debug.ts";
 
 // Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
@@ -1418,4 +1419,9 @@ test("toolTally counts calls and failures and names the last failure", () => {
     { kind: "tool_result", text: "run failed: exit 1", seq: "7" },
   ]);
   assert.deepEqual(t, { calls: 3, failed: 2, lastFailed: "7" });
+});
+
+test("keepsNoText follows the proto secret hint, p2p invites and sign-ins included", () => {
+  for (const t of ["p2p_create_invite", "p2p_join_network", "identity_create_sign_in_challenge"]) assert.equal(keepsNoText(t), true, t);
+  for (const t of ["p2p_list_networks", "source_run_query", ""]) assert.equal(keepsNoText(t), false, t);
 });

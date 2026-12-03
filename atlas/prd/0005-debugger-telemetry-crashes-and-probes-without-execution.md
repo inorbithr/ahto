@@ -448,6 +448,13 @@ Chunk 1 is done when all of these hold:
   - **Not built:** the UI column (follow-up issue, area/ui). Rows made before the migration read 0.
   - **Verified (2026-12-02, macOS arm64):** a scratch gateway (own data dir, free port) with the `ollama` agent pointed at a fake OpenAI-style model that answers a tool call and then "Done.". `ahto agent run` showed `> ls {"dir":"."}`, the tool error and the answer. `GET /v1/agents/runs` listed the run as `finished`, agent `ollama`, model `m1`, 2 turns, 8 in and 3 out tokens. `?peer=<this peer>` returned 1 run, `?peer=elsewhere` returned 0. The events were 1 to 8: queued, assigned, running, prompt, tool_call, tool_result, answer, finished.
   - **Not verified:** a run on a real sandbox VM. Firecracker needs Linux with KVM; this Mac has neither. `TestSandboxedRun` and `TestDispatchTwoPeers` cover the host side with a fake sandbox. The Runs tab does not yet filter by peer, and the run row has no tool-call count (follow-up issues).
+- 2026-12-03: a real sandbox VM run, checked live (issues #400 and #277).
+  - **Asked:** list the runs a sandbox VM sends with `ahto agent runs --peer`, and check a run that calls tools, on a Linux KVM host.
+  - **Found:** `TestDispatchLive` (the existing live test) was stale and failed on main: the dispatch share rule (RFC 0030) refused its repository with "is not shared with network". It also hid the stream error. The privilege split of RFC 0028 has merged (`ahto sandbox host`), The first live test ran both sides in one root process; a two-gateway run through the CLI followed (see the CLI bullet below).
+  - **Built:** the live test gets its share and reports a stream error. It now also reads the run as the CLI and the Debugger do: `ListRuns` with `peer` set returns the run, `finished`, with 1 tool call, 0 failed, 1 input and 1 output token; `peer=elsewhere` returns none; `ListRunEvents` returns state, prompt, tool_call, tool_result, answer, patch; the peer's own table holds the same run with a `dispatched` event. No product code changed.
+  - **Verified (2026-12-03, a Linux test host, x86_64, KVM):** `TestLive`, `TestLiveHost` and `TestDispatchLive` pass as root. The sandboxed stub agent's run: first event after about 0.8 s, done after 0.9 s; caller row `finished on linux, 1 tool calls, 1 in, 1 out`; caller events `state,state,state,prompt,tool_call,tool_result,tool_result,answer,patch,state`; peer events `state,state,dispatched,state,prompt,tool_call,tool_result,tool_result,answer,patch,state`. The real `claude` run, with a made-up key, reached the model API through the route and ended failed ("Invalid API key"), with a row on the peer.
+  - **Verified through the CLI (2026-12-03, same host):** a user-level peer gateway backed by a root `ahto sandbox host`, plus a caller gateway; `ahto agent run --on box --provider firecracker ...` finished (`2 turns`, one Bash call, a README patch) and `ahto agent runs --peer box` listed `claude box finished` with 2 turns, 1 tool call, 0 failed. The caller's Debugger, Runs tab, shows the row with the peer `box`, state, model and tokens; the run page shows Turns 2, the tool_call and tool_result events and the peer. The model API there was a local fake with a made-up key, so no key or token was used. A browser screenshot was taken and kept out of the repository. The setup notes are in RFC 0030, "Live check on a Linux KVM host".
+  - **Not verified:** a real `claude` run with a real model that calls a tool (it needs a key or token). The Runs table itself has no turns or tool-calls columns (the CLI table has); the run page shows turns and the tool events.
 - 2026-12-02: the build rewriter, first chunk (issue 275, still open).
   - **Built:** `src/debug/rewrite` puts a guarded probe site before every statement of a Go file, on the same line, so
     no line moves, and returns the file's site table. `probe.SiteAt` in the SDK makes a site before the service starts
@@ -536,6 +543,23 @@ Chunk 1 is done when all of these hold:
   - **Decided (432):** a struct is copied only when it is plain, because a copy of one that holds a pointer would move
     the pointee to the heap in every run. Pointers to structs, other interfaces and funcs stay out; they need a
     different mechanism (see the follow-up).
+  - **Asked (468, 2026-12-03):** capture pointers, interfaces and funcs in probe sites, with no heap escape when the
+    site is off.
+  - **Found:** the guard already builds the values only inside `if site.On()`, but escape analysis ignores branches:
+    a pointer that flows into `Hit`'s `...Var` (an `any` that is queued) escapes in every run. The fix is the
+    callee, not the guard: a function whose parameter does not leak (checked by the compiler) lets the pointer stay
+    on the stack.
+  - **Built (468):** four slots in `sdk/go/probe/capture.go`, picked by `src/debug/rewrite/capture.go`. `probe.Ptr`
+    (generic, `*T`) copies the pointee into an `Any` when it is plain and at most 1 KB, so `*T` itself does not
+    escape; nil shows `nil`. `probe.Ref` shows any other pointer by type only (`*pkg.T` or `nil`). `probe.Type` shows
+    an interface other than `error` by dynamic type or `nil`; `probe.Func` shows a func by type or `nil`.
+    `TestSitesDoNotEscape` now has pointer, interface and func parameters and finds no new "moved to heap";
+    `BenchmarkSiteOffPointers` shows 0 allocs/op with the site off.
+  - **Decided (468):** a struct that holds a pointer, slice, map, interface or func is still left out, and so are
+    the pointees of such pointers and the values inside an interface: copying them into an `any` leaks what they
+    point to. They would need field-by-field slots from the rewriter (follow-up). A named pointer type is left out
+    because `Ptr`'s `*T` cannot be inferred for it. `Ptr` reads shared memory when the site is on, so a concurrent
+    writer shows up as a data race under `-race`; the same holds for any read of a shared value.
 - 2026-12-03: cost of an off site (issue 435, follow-up of 397).
   - **Asked:** a site at every statement cost 30 to 65 percent on tiny hot functions (Authorize, SessionGet, SeenHas
     above). Consider a site filter (skip small leaf functions, or a package allowlist).

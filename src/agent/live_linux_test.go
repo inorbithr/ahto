@@ -5,6 +5,8 @@ package agent
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
 	"github.com/inorbithr/ahto/src/sandbox/firecracker"
@@ -108,7 +111,7 @@ func TestDispatchLive(t *testing.T) {
 		key, realKey = "sk-ant-api03-ahto-live-"+strconv.FormatInt(time.Now().UnixNano(), 36), false
 	}
 
-	run := func(t *testing.T, prov sandbox.Provider, prompt string) ([]*agentv1.RunResponse, *agentv1.Patch, runs.Run) {
+	run := func(t *testing.T, prov sandbox.Provider, prompt string) ([]*agentv1.RunResponse, *agentv1.Patch, runs.Run, liveTables) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -116,8 +119,10 @@ func TestDispatchLive(t *testing.T) {
 		s.Claude.APIKey = key
 		s.Dispatch.Repos = []string{"github.com/octocat/*"}
 		peer := NewServer(NewRegistry(s, Options{Version: "test"}))
-		peer.SetRuns(Runs{Store: openRuns(t), Peer: "peer-b"})
-		peer.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: prov}})
+		peerSt := openRuns(t)
+		peer.SetRuns(Runs{Store: peerSt, Peer: "peer-b"})
+		shares := p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "github.com/octocat/*", Access: "run"}}}})
+		peer.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: prov}, Network: testNetwork, Shares: shares})
 		caller, callerSt := newCaller(t, peer, 0)
 		c := dial(t, caller)
 
@@ -134,6 +139,9 @@ func TestDispatchLive(t *testing.T) {
 		for {
 			m, err := stream.Recv()
 			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					t.Errorf("the run stream ended with %v", err)
+				}
 				break
 			}
 			if first == 0 {
@@ -161,11 +169,11 @@ func TestDispatchLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return msgs, patch, r
+		return msgs, patch, r, liveTables{c: c, peer: peerSt}
 	}
 
 	t.Run("stub", func(t *testing.T) {
-		msgs, patch, r := run(t, stubProvider{p}, "change README")
+		msgs, patch, r, tabs := run(t, stubProvider{p}, "change README")
 		if r.State != runs.Finished || r.Peer != "linux" || r.BaseCommit != liveCommit {
 			t.Errorf("caller row %+v", r)
 		}
@@ -195,11 +203,12 @@ func TestDispatchLive(t *testing.T) {
 			t.Errorf("the sandbox env (%d bytes) lacks the route or holds the credential", len(env))
 		}
 		t.Logf("sandbox env: %d bytes, no credential", len(env))
+		tabs.check(t, r.ID)
 	})
 
 	t.Run("claude", func(t *testing.T) {
 		var routes []*egress.Handler
-		msgs, patch, r := run(t, routeProvider{p, &routes}, "Reply with the single word ok. Do not use any tool.")
+		msgs, patch, r, _ := run(t, routeProvider{p, &routes}, "Reply with the single word ok. Do not use any tool.")
 		last := msgs[len(msgs)-1].GetEvent()
 		t.Logf("real key %v, state %s (%s), last %s: %.200s", realKey, r.State, r.Error, last.GetKind(), last.GetText())
 		if len(routes) != 1 || routes[0].Sent() == 0 {
@@ -222,4 +231,73 @@ func TestDispatchLive(t *testing.T) {
 			t.Errorf("with a made-up key the run is %s", r.State)
 		}
 	})
+}
+
+// liveTables are the two run tables a dispatched run leaves: the caller's, which ahto
+// agent runs reads through the caller's ListRuns, and the peer's own.
+type liveTables struct {
+	c    agentv1.AgentServiceClient
+	peer *runs.Store
+}
+
+// check reads the run the way ahto agent runs --peer linux and the Debugger do: the
+// caller lists the peer's runs and the run is there, finished, with the tool call and the
+// usage of the sandboxed agent, and its events in order; the peer's table holds the same
+// run with the dispatched event.
+func (l liveTables) check(t *testing.T, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	list, err := l.c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "linux"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *agentv1.Run
+	for _, r := range list.GetRuns() {
+		if r.GetId() == id {
+			row = r
+		}
+	}
+	if row == nil {
+		t.Fatalf("ListRuns --peer linux has %d runs, none is %s", len(list.GetRuns()), id)
+	}
+	if row.GetState() != string(runs.Finished) || row.GetPeer() != "linux" || row.GetToolCalls() != 1 ||
+		row.GetFailedToolCalls() != 0 || row.GetInputTokens() != 1 || row.GetOutputTokens() != 1 {
+		t.Errorf("the listed row: %v", row)
+	}
+	other, err := l.c.ListRuns(ctx, &agentv1.ListRunsRequest{Peer: "elsewhere"})
+	if err != nil || len(other.GetRuns()) != 0 {
+		t.Errorf("ListRuns --peer elsewhere: %v, %v", other.GetRuns(), err)
+	}
+	evs, err := l.c.ListRunEvents(ctx, &agentv1.ListRunEventsRequest{Id: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, e := range evs.GetEvents() {
+		kinds = append(kinds, e.GetKind())
+	}
+	t.Logf("caller row: %s on %s, %d tool calls, %d in, %d out; events %s", row.GetState(), row.GetPeer(),
+		row.GetToolCalls(), row.GetInputTokens(), row.GetOutputTokens(), strings.Join(kinds, ","))
+	for _, want := range []string{"tool_call", "tool_result", "answer", "patch"} {
+		if !slices.Contains(kinds, want) {
+			t.Errorf("the caller's run has no %s event: %v", want, kinds)
+		}
+	}
+	pr, err := l.peer.List(ctx, runs.Filter{})
+	if err != nil || len(pr) != 1 {
+		t.Fatalf("the peer's table: %v, %v", pr, err)
+	}
+	pev, err := l.peer.Events(ctx, pr[0].ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkinds []string
+	for _, e := range pev {
+		pkinds = append(pkinds, e.Kind)
+	}
+	t.Logf("peer row: %s, events %s", pr[0].State, strings.Join(pkinds, ","))
+	if pr[0].State != runs.Finished || !slices.Contains(pkinds, "dispatched") {
+		t.Errorf("the peer's row %+v, events %v", pr[0], pkinds)
+	}
 }

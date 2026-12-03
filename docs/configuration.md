@@ -72,7 +72,7 @@ lake:
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
     answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
-    search_memory: 512MiB        # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
+    search_memory: 1GiB          # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
     slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
@@ -132,6 +132,17 @@ holds it, and calls the gateway at `protocol.listen` when one does.
 ```yaml
 tasks:
   path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
+```
+
+## Self-review
+
+`ahto self-review --nightly` is the run a timer or cron line calls. It does nothing until the
+owner turns it on, after the spot check of the top five agrees (RFC 0040). Then it files the top
+tasks like `--write-tasks`.
+
+```yaml
+self_review:
+  nightly: false   # true, or AHTO_SELF_REVIEW_NIGHTLY=true, turns the nightly run on
 ```
 
 ## Runs

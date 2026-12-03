@@ -167,3 +167,28 @@ func TestCallLogGateway(t *testing.T) {
 		t.Fatalf("calls: %+v", calls)
 	}
 }
+
+// The p2p tools that carry an invite, a fingerprint or a one-time code keep neither their
+// arguments nor their result in the call log (issue #281).
+func TestCallLogKeepsNoInvite(t *testing.T) {
+	l := NewCallLog()
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	ctx := t.Context()
+	l.record(ctx, request("p2p_create_invite", `{"network":"acme"}`, "agent/1"), now, time.Millisecond, textResult(`{"invite":"abc","code":"xyz"}`, false), nil)
+	l.record(ctx, request("p2p_join_network", `{"invite":"abc","code":"xyz"}`, "agent/1"), now, time.Millisecond, textResult(`{"peer_id":"p"}`, false), nil)
+	l.record(ctx, request("p2p_admit_member", `{"network":"acme","peer_id":"p","grant_key":"k"}`, "agent/1"), now, time.Millisecond, textResult(`{"grant":"g"}`, false), nil)
+	l.record(ctx, request("p2p_finish_join", `{"grant":"g"}`, "agent/1"), now, time.Millisecond, textResult(`{"network":"acme"}`, false), nil)
+	l.record(ctx, request("p2p_list_networks", `{}`, "agent/1"), now, time.Millisecond, textResult(`{"networks":[]}`, false), nil)
+	_, calls, _ := l.Session(l.Sessions()[0].ID)
+	if len(calls) != 5 {
+		t.Fatalf("calls: %+v", calls)
+	}
+	for _, c := range calls[:4] {
+		if c.Arguments != "" || c.Result != "" {
+			t.Errorf("%s kept its text: %+v", c.Tool, c)
+		}
+	}
+	if calls[4].Result == "" {
+		t.Errorf("a read lost its result: %+v", calls[2])
+	}
+}

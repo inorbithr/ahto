@@ -100,11 +100,17 @@ func (r *cpr) n() int {
 	return int(v)
 }
 
-func (r *cpr) bs() []byte {
+// raw is the next bytes, not copied: for keys the state copies into its own.
+func (r *cpr) raw() []byte {
 	n := r.n()
 	v := r.b[:n:n]
 	r.b = r.b[n:]
-	if n == 0 {
+	return v
+}
+
+func (r *cpr) bs() []byte {
+	v := r.raw()
+	if len(v) == 0 {
 		return nil
 	}
 	return slices.Clone(v)
@@ -138,8 +144,8 @@ func (r *cpr) t() bool {
 func sortedKeys[K ~string, V any](m map[K]V) []K { return slices.Sorted(maps.Keys(m)) }
 
 // encode is the state in its canonical form: maps in key order, principals numbered by
-// first use. Anything derived from the entries alone and rebuilt by the first snapshot (the
-// snapshot itself, the dirty marks and the back references of a principal) is left out.
+// first use. Anything rebuilt on decode (the snapshot, a principal's gen, the shared
+// layers) is left out.
 func (s *state) encode() []byte {
 	w := &cpw{b: make([]byte, 0, 1<<16)}
 	w.s(s.network)
@@ -162,38 +168,36 @@ func (s *state) encode() []byte {
 	}
 	// Principals are numbered as they are first met, walking who, peers and creds in key
 	// order. A principal a revoke replaced is reached only through its old bindings.
-	ids := map[*principal]int{}
-	var order []*principal
-	id := func(p *principal) int {
-		n, ok := ids[p]
-		if !ok {
-			n = len(order)
-			ids[p] = n
+	ids := map[uint32]int{}
+	var order []principal
+	id := func(p principal, _ bool) {
+		if _, ok := ids[p.gen]; !ok {
+			ids[p.gen] = len(order)
 			order = append(order, p)
 		}
-		return n
 	}
-	whoKeys := sortedKeys(s.who)
-	for _, k := range whoKeys {
-		id(s.who[k])
+	for _, g := range inOrder(s.who) {
+		id(s.gens.get(g))
 	}
-	peerKeys := sortedKeys(s.peers)
-	for _, k := range peerKeys {
-		id(s.peers[k].p)
+	for _, b := range inOrder(s.peers) {
+		id(s.gens.get(b.gen))
 	}
-	credKeys := sortedKeys(s.creds)
-	for _, k := range credKeys {
-		id(s.creds[k].p)
+	for _, b := range inOrder(s.creds) {
+		id(s.gens.get(b.gen))
 	}
 	w.u(uint64(len(order)))
 	for _, p := range order {
 		w.h(p.adm)
 		w.t(p.live)
 		w.u(uint64(p.roles))
-		w.u(uint64(len(p.scopes())))
-		for _, g := range sortedKeys(p.scopes()) {
-			w.s(g)
-			w.u(uint64(p.scopes()[g]))
+		var scoped []Scope
+		if p.scoped != nil {
+			scoped = *p.scoped
+		}
+		w.u(uint64(len(scoped)))
+		for _, g := range scoped {
+			w.s(g.Glob)
+			w.u(uint64(g.Roles))
 		}
 		w.u(uint64(len(p.grants)))
 		for _, g := range p.grants {
@@ -203,14 +207,14 @@ func (s *state) encode() []byte {
 		}
 		w.u(p.exp)
 	}
-	w.u(uint64(len(whoKeys)))
-	for _, k := range whoKeys {
+	w.u(uint64(s.who.len()))
+	for k, g := range inOrder(s.who) {
 		w.s(k)
-		w.u(uint64(ids[s.who[k]]))
+		w.u(uint64(ids[g]))
 	}
-	bind := func(b *binding) {
-		w.s(b.p.id)
-		w.u(uint64(ids[b.p]))
+	bind := func(b binding) {
+		w.s(s.of(b).who)
+		w.u(uint64(ids[b.gen]))
 		w.h(b.adm)
 		w.t(b.live)
 		w.u(b.exp)
@@ -223,15 +227,15 @@ func (s *state) encode() []byte {
 			w.u(b.pass.Root)
 		}
 	}
-	w.u(uint64(len(peerKeys)))
-	for _, k := range peerKeys {
+	w.u(uint64(s.peers.len()))
+	for k, b := range inOrder(s.peers) {
 		w.s(string(k))
-		bind(s.peers[k])
+		bind(b)
 	}
-	w.u(uint64(len(credKeys)))
-	for _, k := range credKeys {
+	w.u(uint64(s.creds.len()))
+	for k, b := range inOrder(s.creds) {
 		w.s(k)
-		bind(s.creds[k])
+		bind(b)
 	}
 	w.u(uint64(len(s.idle)))
 	for _, k := range sortedKeys(s.idle) {
@@ -242,8 +246,9 @@ func (s *state) encode() []byte {
 	w.u(uint64(s.outage))
 	w.u(s.minReader)
 	w.u(s.time)
-	w.u(uint64(len(s.invites)))
-	for _, v := range s.invites {
+	w.u(uint64(s.nInv))
+	for i := range s.nInv {
+		v, _ := s.invites.get(i)
 		w.h(v.Hash)
 		w.u(uint64(v.Roles))
 		w.s(v.By)
@@ -252,14 +257,19 @@ func (s *state) encode() []byte {
 		w.s(v.UsedBy)
 		w.t(v.Revoked)
 	}
-	w.u(uint64(len(s.inv)))
-	for _, k := range slices.SortedFunc(maps.Keys(s.inv), func(a, b [32]byte) int { return slices.Compare(a[:], b[:]) }) {
-		w.h(k)
-		w.u(uint64(s.inv[k]))
+	var inv [][32]byte
+	for k := range s.inv.all() {
+		inv = append(inv, k)
 	}
-	w.u(uint64(len(s.pass)))
-	for _, k := range sortedKeys(s.pass) {
-		v := s.pass[k]
+	slices.SortFunc(inv, func(a, b [32]byte) int { return slices.Compare(a[:], b[:]) })
+	w.u(uint64(len(inv)))
+	for _, k := range inv {
+		v, _ := s.inv.get(k)
+		w.h(k)
+		w.u(uint64(v))
+	}
+	w.u(uint64(s.pass.len()))
+	for k, v := range inOrder(s.pass) {
 		w.s(k)
 		w.s(v.Key)
 		w.b = append(w.b, v.AAGUID[:]...)
@@ -310,8 +320,8 @@ func (s *state) encode() []byte {
 // rebuilds the rest. The network and the CA must be the ones the log was opened with.
 func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	r := &cpr{b: b}
-	s := &state{admins: map[string]flips{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
-		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{}, pass: map[string]Passkey{}}
+	st := newState()
+	s := &st
 	s.network, s.ca = r.s(), r.bs()
 	if r.err == nil && (s.network != network || ca != nil && string(s.ca) != string(ca)) {
 		return nil, fmt.Errorf("%w: another network or CA", ErrCheckpoint)
@@ -328,18 +338,21 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		}
 		s.admins[k] = vs
 	}
-	ps := make([]*principal, r.n())
+	ps, grants := make([]principal, r.n()), &grantArena{}
 	for i := range ps {
-		p := &principal{adm: r.h(), live: r.t(), roles: RoleSet(r.u())}
+		p := principal{adm: r.h(), live: r.t(), roles: RoleSet(r.u()), gen: uint32(i + 1)} //nolint:gosec // fewer than the bytes read
 		if n := r.n(); n > 0 {
-			p.more = &extra{scoped: make(map[string]RoleSet, n)}
-			for range n {
-				g := r.s()
-				p.more.scoped[g] = RoleSet(r.u())
+			l := make([]Scope, n)
+			for j := range l {
+				l[j] = Scope{Glob: r.s(), Roles: RoleSet(r.u())}
+				if j > 0 && l[j-1].Glob >= l[j].Glob {
+					r.fail(errOrder)
+				}
 			}
+			p.scoped = &l
 		}
 		if n := r.n(); n > 0 {
-			p.grants = make([]roleGrant, n)
+			p.grants = grants.take(n)
 			for j := range p.grants {
 				p.grants[j] = roleGrant{h: r.h(), glob: r.s(), roles: RoleSet(r.u())}
 			}
@@ -347,41 +360,68 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		p.exp = r.u()
 		ps[i] = p
 	}
-	pick := func() *principal {
+	s.gen = uint32(len(ps)) //nolint:gosec // as above
+	pick := func() int {
 		i := r.u()
 		if i >= uint64(len(ps)) {
 			r.fail(errors.New("a binding names no principal"))
-			return nil
+			return -1
 		}
-		return ps[i]
+		return int(i)
 	}
-	for range r.n() {
-		k := s.keys.of(r.bs())
-		if p := pick(); p != nil {
-			p.id = k
-			s.who[k] = p
+	// The key each principal is under in who. A principal under none is one a revoke
+	// replaced: its key is the one its bindings name.
+	who := strs[string, uint32](r.n(), 0)
+	for range cap(who.vals) {
+		k := s.keys.of(r.raw())
+		if i := pick(); i >= 0 {
+			if ps[i].who != "" {
+				r.fail(errors.New("a principal is under two keys"))
+			}
+			ps[i].who = k
+			appendSorted(r, who, k, ps[i].gen)
 		}
 	}
-	bind := func() *binding {
-		who := r.s()
-		b := &binding{p: pick(), adm: r.h(), live: r.t(), exp: r.u(), transport: RoleSet(r.u())}
-		if b.p != nil && b.p.id == "" {
-			b.p.id = who // a principal replaced since is held by its bindings only
+	s.who.base = who.seal()
+	// bind reads a binding and the bytes of the key it is under. Its own key is the one its
+	// principal is under, as a workload's peer id is.
+	bind := func() (key []byte, b binding) {
+		key = r.raw()
+		wb, i := r.raw(), pick()
+		if i >= 0 {
+			b.gen = ps[i].gen
+			switch {
+			case ps[i].who == "":
+				ps[i].who = s.keys.of(wb)
+			case ps[i].who != string(wb):
+				r.fail(errors.New("a binding names another key than its principal"))
+			}
 		}
+		var tr uint64
+		b.adm, b.live, b.exp, tr = r.h(), r.t(), r.u(), r.u()
+		if tr>>len(Roles) != 0 {
+			r.fail(errors.New("a binding's transport roles are not among the roles"))
+		}
+		b.transport = uint8(tr) //nolint:gosec // checked above
 		if r.t() {
 			b.pass = &Passkey{}
 			readPasskey(r, b.pass)
 		}
-		return b
+		return key, b
 	}
-	for range r.n() {
-		k := s.keys.of(r.bs())
-		s.peers[peer.ID(k)] = bind()
+	peers := strs[peer.ID, binding](r.n(), 0)
+	for range cap(peers.vals) {
+		k, b := bind()
+		appendSorted(r, peers, peer.ID(k), b)
 	}
-	for range r.n() {
-		k := s.keys.of(r.bs())
-		s.creds[k] = bind()
+	s.peers.base = peers.seal()
+	creds := strs[string, binding](r.n(), 0)
+	for range cap(creds.vals) {
+		k, b := bind()
+		appendSorted(r, creds, string(k), b)
 	}
+	s.creds.base = creds.seal()
+	s.gens.base = slabOf(ps)
 	for range r.n() {
 		k := r.s()
 		s.idle[k] = r.u()
@@ -390,20 +430,27 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	s.outage = byte(r.u())
 	s.minReader = r.u()
 	s.time = r.u()
-	s.invites = make([]Invite, r.n())
-	for i := range s.invites {
-		s.invites[i] = Invite{Hash: r.h(), Roles: RoleSet(r.u()), By: r.s(), Created: r.i(), Expires: r.i(), UsedBy: r.s(), Revoked: r.t()}
+	s.nInv = r.n()
+	invites := make(mapStore[int, Invite], s.nInv)
+	for i := range s.nInv {
+		invites[i] = Invite{Hash: r.h(), Roles: RoleSet(r.u()), By: r.s(), Created: r.i(), Expires: r.i(), UsedBy: r.s(), Revoked: r.t()}
 	}
-	for range r.n() {
+	s.invites.base = invites
+	n := r.n()
+	inv := make(mapStore[[32]byte, int], n)
+	for range n {
 		h := r.h()
-		s.inv[h] = int(r.u())
+		inv[h] = int(r.u())
 	}
-	for range r.n() {
+	s.inv.base = inv
+	pass := strs[string, Passkey](r.n(), 0)
+	for range cap(pass.vals) {
 		k := r.s()
 		var v Passkey
 		readPasskey(r, &v)
-		s.pass[k] = v
+		appendSorted(r, pass, k, v)
 	}
+	s.pass.base = pass.seal()
 	s.auth.AAGUIDs = r.bs()
 	s.auth.RefuseSynced = r.t()
 	if n := r.n(); n > 0 {
@@ -463,6 +510,17 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		return nil, fmt.Errorf("%w: %w", ErrCheckpoint, r.err)
 	}
 	return s, nil
+}
+
+var errOrder = errors.New("keys out of order")
+
+// appendSorted puts k and v after the rest of l; k must come after every key already in l.
+func appendSorted[K ~string, V any](r *cpr, l *strStore[K, V], k K, v V) {
+	if n := len(l.vals); n > 0 && l.key(n-1) >= k {
+		r.fail(errOrder)
+		return
+	}
+	l.add(k, v)
 }
 
 func readPasskey(r *cpr, p *Passkey) {

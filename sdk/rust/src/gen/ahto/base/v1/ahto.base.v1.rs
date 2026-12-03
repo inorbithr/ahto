@@ -237,6 +237,11 @@ pub struct ToolHints {
     /// Calling the rpc twice with the same arguments does what calling it once does.
     #[prost(bool, optional, tag="3")]
     pub idempotent: ::core::option::Option<bool>,
+    /// The request or the answer holds a secret (an invite, a one-time code): no replay
+    /// store keeps the answer and the call log keeps no arguments or result. Every
+    /// identity_ tool is secret without it.
+    #[prost(bool, optional, tag="4")]
+    pub secret: ::core::option::Option<bool>,
 }
 include!("ahto.base.v1.tonic.rs");
 // @@protoc_insertion_point(module)

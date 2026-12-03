@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct)."
 ---
 
 ## The question
@@ -373,8 +373,66 @@ Where ahto alone spent its turns, by kind:
 - Rerun of the question with the fix, 5 runs: 5 of 5, each one `source_get_file` call in two
   turns, 5.3 to 6.4 s. Cost was about 0.039 USD a run because the five ran in parallel from
   a cold prompt cache; the fix adds a few dozen bytes to the answer and does not change cost.
-- The full 48-run table above is from before the fix. A full rerun goes with the next
-  scheduled bench.
+- The full 48-run table above is from before the fix. The full rerun is below (2026-12-03).
+
+### Rerun on main (2026-12-03, 16 questions x 3 seeds, sonnet)
+
+The full rerun the go.mod fix asked for, on a gateway built from main (b313cabb), same 16
+lookup questions, three seeds, `ahto bench history` with the write token. Wall time 9 min
+16 s, model spend 2.00 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Denied |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 45/48 | 5.43 (1.14) | 5.28 | 2.06 | 0.0238 | 0 |
+| ahto alone | 48 | 45/48 | 5.97 (1.50) | 5.59 | 2.10 | 0.0180 | 4 |
+
+| Kind | ahto alone (s, turns) | files and git (s, turns) |
+|---|---|---|
+| call sites | 8.1, 2.3 | 5.0, 2.0 |
+| definition | 5.5, 2.0 | 4.4, 2.0 |
+| dir author | 5.7, 2.0 | 5.1, 2.0 |
+| first added | 5.4, 2.0 | 5.7, 2.3 |
+| methods | 5.6, 2.0 | 5.6, 2.0 |
+| package size | 6.6, 2.5 | 6.2, 2.0 |
+| recent hot | 5.7, 2.0 | 5.3, 2.0 |
+| requires | 5.0, 2.0 | 6.0, 2.2 |
+
+- Both arms answer 45 of 48. ahto alone is 24% cheaper a run and 0.54 s slower in the mean.
+  Calls a run: 1.10 for ahto alone, 1.06 for files and git.
+- Files and git ran 1.9 s faster than on 2026-12-01 (5.43 against 7.32 s) on the same
+  questions, so part of the change between the two days is the model service, not ahto.
+  The two arms of this rerun ran in the same window and compare fairly with each other.
+- `requires` is now ahto's fastest kind (5.0 s, two turns): the `manifest` field above holds.
+  `call sites` is its slowest (8.1 s); one seed in three took a third turn.
+- The misses:
+  - ahto alone, lookup-peerd-08, 3 of 3: answered 47 direct requires for peerd's `go.mod`;
+    the grader counts 49. Cause below.
+  - files and git, lookup-peerd-07, twice: answered 8 callers (the 2026-12-01 miss again);
+    lookup-peerd-03 once, a wrong name.
+- The 4 refused calls, each in a run that still answered right:
+  - lookup-example-03, all three seeds: `function_call` `language_breakdown` got a
+    `commit_oid` without a `repository` and was refused ("needs the repository it is a
+    commit of"). Resolving the repository from a commit id is a follow-up.
+  - lookup-solgo-04, one seed: `source_search` with `kinds: ["line"]`, which is not a
+    search kind. The model searched again without it.
+
+### Requires replaced by a local folder (2026-12-03)
+
+- Cause of the peerd-08 miss: peerd's `go.mod` replaces three of its requires with local
+  folders (`replace x => ../path`, no version): go-verkle, hypersync-client-go and solgo.
+  `deps` dropped a require once a replace pointed it at a folder, because a folder has no
+  version to match advisories against. So `manifest` said 47 direct, and the model reported
+  it faithfully. The grader's own reader, and a count of the `require` lines, say 49 direct
+  and 176 indirect.
+- Fix: `deps.Dependency` gains `Local`. A require replaced by a folder is kept, marked
+  `Local`, and counted. It is never matched against advisories (`query` skips it) and never
+  watched for updates (`depwatch` skips it), as before. `deps` prints it with `~` for its
+  version.
+- peerd's `go.mod`, before and after: direct 47 → 49, indirect 175 → 176, total 222 → 225.
+  Tests: `src/deps`, `src/depwatch` (`TestTargetOf`: a local folder is not a target),
+  `src/query` and `src/source` (`TestSecurityRoutes`: a replaced folder counts but adds no
+  finding).
+- Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
 
 ### The write gate and real users
 
@@ -410,6 +468,26 @@ The token sits in Claude Code's user config (`~/.claude.json`), which only that 
 It also appears in `claude mcp add`'s arguments for the moment that command runs. Both are
 on the user's own machine, and the token only guards the loopback gateway against web pages,
 so this is the trade (b) accepted.
+
+Follow-up 2026-12-03 (issue 343): the API reference's MCP sample (`ui/app/src/openapi.ts`) was the
+registration line without the header, and its other samples had none either. The MCP sample now prints
+`claude mcp add --transport http ahto <url> --header "Ahto-Write: $AHTO_WRITE_TOKEN"`, with
+`--header` after the name and URL because it is variadic, and the sample's `curl` sends the same
+header. The REST curl, fetch, Go, JSON-RPC and GraphQL samples send it too, for every call that is not a GET
+(the OpenAPI document does not mark read-only rpcs, and a POST can be one), through one `writeHeader` source. The value is the placeholder `$AHTO_WRITE_TOKEN`, never a real token; a reader exports it
+from `ahto write-token`. Other copies were already right: `cli/setup.go`, `scripts/get.sh`,
+`docs/gateway.md` and the refusal in `src/protocol/invoke.go`. Checked on a private gateway with
+identity off: a write through the sample's registration succeeded, and the same call without the
+header was refused with `permission_denied`.
+
+The same review found that an MQTT publish ran under the gateway's own context, with no caller, so
+the write header was not checked there. MQTT calls now carry the caller of the WebSocket upgrade
+request (`visitConn` in `src/protocol/mqtt.go`), so the header is checked the same way as on REST and
+WebSocket; `allowWrite` is unchanged. `TestMQTTWriteGate` covers a write without the header, with a
+wrong one and with the right one, and a read. The WebSocket and MQTT samples for a write are now Node
+clients (`ws`, and mqtt.js with `wsOptions.headers`) that send the header, since a browser cannot set it.
+Checked live: MQTT without the header gave `permission_denied`, with it the call reached the handler,
+and a WebSocket call from Node with the header did too.
 
 ## Not done
 

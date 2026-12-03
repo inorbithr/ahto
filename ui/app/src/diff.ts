@@ -15,7 +15,11 @@ export type Diff = { rows: Row[]; added: number; removed: number; rough: boolean
 /** Past this many changed lines the middle is not aligned line by line. */
 export const MAX_EDITS = 2000;
 
-export function diffLines(a: string[], b: string[], maxEdits = MAX_EDITS): Diff {
+/** Work counter a test can pass to diffLines: `steps` is every line comparison and every diagonal visited, so a
+ *  test checks the cost of a diff by counting, not by the clock. */
+export type Work = { steps: number };
+
+export function diffLines(a: string[], b: string[], maxEdits = MAX_EDITS, work?: Work): Diff {
   // Intern the lines: equal lines get equal numbers, so the inner loop compares integers.
   const ids = new Map<string, number>();
   const intern = (l: string[]) => Int32Array.from(l, (s) => ids.get(s) ?? (ids.set(s, ids.size), ids.size - 1));
@@ -25,12 +29,13 @@ export function diffLines(a: string[], b: string[], maxEdits = MAX_EDITS): Diff 
   while (head < A.length && head < B.length && A[head] === B[head]) head++;
   let tail = 0;
   while (tail < A.length - head && tail < B.length - head && A[A.length - 1 - tail] === B[B.length - 1 - tail]) tail++;
+  if (work) work.steps += head + tail + A.length + B.length; // interning and trimming: linear by construction
   const n = A.length - head - tail;
   const m = B.length - head - tail;
 
   const rows: Row[] = [];
   for (let i = 0; i < head; i++) rows.push({ kind: "same", a: i + 1, b: i + 1 });
-  const mid = middle(A, B, head, n, m, maxEdits);
+  const mid = middle(A, B, head, n, m, maxEdits, work);
   for (const [k, i, j] of mid.ops) rows.push(k === 0 ? { kind: "same", a: head + i + 1, b: head + j + 1 } : k < 0 ? { kind: "del", a: head + i + 1, b: null } : { kind: "add", a: null, b: head + j + 1 });
   for (let t = 0; t < tail; t++) rows.push({ kind: "same", a: A.length - tail + t + 1, b: B.length - tail + t + 1 });
   let added = 0;
@@ -44,7 +49,7 @@ export function diffLines(a: string[], b: string[], maxEdits = MAX_EDITS): Diff 
 
 /** The edit script of A[off, off+n) against B[off, off+m): [0 same | -1 del | 1 add, i, j] with i and j counted
  *  from `off`, removals before additions in each change. */
-function middle(A: Int32Array, B: Int32Array, off: number, n: number, m: number, maxEdits: number): { ops: [number, number, number][]; rough: boolean } {
+function middle(A: Int32Array, B: Int32Array, off: number, n: number, m: number, maxEdits: number, work?: Work): { ops: [number, number, number][]; rough: boolean } {
   const ops: [number, number, number][] = [];
   const blunt = () => {
     for (let i = 0; i < n; i++) ops.push([-1, i, 0]);
@@ -66,9 +71,11 @@ function middle(A: Int32Array, B: Int32Array, off: number, n: number, m: number,
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[z + k - 1] < v[z + k + 1]) ? v[z + k + 1] : v[z + k - 1] + 1;
       let y = x - k;
+      if (work) work.steps++;
       while (x < n && y < m && A[off + x] === B[off + y]) {
         x++;
         y++;
+        if (work) work.steps++;
       }
       v[z + k] = x;
       if (x >= n && y >= m) {

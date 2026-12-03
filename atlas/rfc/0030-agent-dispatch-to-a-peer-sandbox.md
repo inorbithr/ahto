@@ -788,8 +788,130 @@ the same, but the network hop differs.
 
 Found: no code bug. A peer with `accept: true` and no provider answers PERMISSION_DENIED
 "takes no dispatched runs (agents.dispatch.accept)", which reads as if `accept` were off; a
-clearer text is in the follow-up.
+clearer text is in the follow-up. (Fixed on 2026-12-03, see the next section.)
 
 Cleanup: the gateways and the ssh session were stopped, the scratch folder on the second
 machine (including its Go module cache, read-only until `chmod`) and the Mac's scratch
 files were deleted, and no `ahto` process remained on either machine.
+
+### Dispatch to a sandbox on a second machine over https (2026-12-03)
+
+Asked (issues 413, 372 and 288): run the whole path once for real. A Mac dispatches over
+https to a gateway on a Linux machine, the peer runs the agent in a Firecracker VM, and a
+rogue CA is refused on the same path. Also split the refusal text for "accept on, no
+sandbox provider" from "accept off".
+
+Code: in `Server.Dispatch` the two cases had one message. Now `accept` off answers
+PERMISSION_DENIED "this peer takes no dispatched runs (agents.dispatch.accept)", and accept on
+with no provider answers FAILED_PRECONDITION "no sandbox provider is configured on this peer
+(agents.dispatch.accept is on)". `TestDispatchRefusals/no_provider` failed before
+("code = PermissionDenied ... want FailedPrecondition") and passes after.
+
+Found, stale pin: `scripts/sandbox-image.sh` pinned a git deb that the Ubuntu archive no
+longer serves (curl answered 404). The pins for `git` and `git-man` moved to the 7.5 build,
+SHA-256 checked. The image then built in a scratch folder on the peer.
+
+Found, voters: a node that must hold a lease has to be in `authority.voters` when the
+founding node runs `p2p ca init`. The group keys of the epoch certificate are fixed from that
+list, and lease renewals are signed and answered by voters only (`src/p2p/authority/lease.go`,
+`renew` and `handle`). In this run the first founding listed only the caller; the peer then
+answered sign-in with "the network authority is not reachable; remote calls wait for its
+lease" (`src/identity/authorize.go`, `errLease`). The network was founded again with both
+machines as voters and the same sign-in passed. The two earlier sections say both nodes were
+"authority voters" without recording the `voters` list given at `ca init`, so this run
+does not say whether their peer held a lease through that list. The error text then did not
+say that the peer was not a voter; that was issue 495, fixed by pull request 498 (the error now
+names `authority.voters`, and `docs/identity.md` says only a voter holds a lease).
+
+Setup: as in the previous section (throwaway CA, rogue CA, leaf for `localhost`, network `pt`,
+`allow_remote`, `protocol.tls`, `agents.dispatch.accept`), plus on the peer a root sandbox
+host (`sudo ahto sandbox host --user <me>`, only the jailer side runs as root) and
+`firecracker.host_socket` in the gateway config. Every file lived in one scratch folder per
+machine, with `XDG_*` and `HOME` inside it. `lsof -p <pid> | grep -c .local/share/ahto` gave
+0 for both gateways.
+
+```sh
+ahto --config a.yaml agent run --on box --provider firecracker \
+  --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d \
+  claude https://github.com/octocat/Hello-World.git "Run the shell command ls and say what you see."
+run 01M8WZQ2NSNKZPV51EMEF0WWVR on box
+Invalid API key
+error: claude: Invalid API key
+# patch: files none, commands none, hosts api.anthropic.com, base 7fd1a60b...
+ahto agent runs --peer box
+claude  box  failed  1 turn  0 tools  claude: Invalid API key
+# sandbox host log on the peer:
+vsock: connection closed ... decision=forwarded port=1027 target=relay
+# gateway log on the peer:
+identity CreateSignInChallenge ok / VerifySignIn ok
+AgentService/Dispatch code=ok person=owner
+# same command, ca_file of the rogue CA:
+ahto: ... peer box: signing in: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+The Linux test host holds no Anthropic key by design, so the agent stopped at its first model
+call. That still shows the path: the VM booted from the image, the guest agent ran the CLI,
+the sandbox relay saw the request to `api.anthropic.com` (the only allowed host), and the
+run record came back to the caller as a failed run with its patch.
+
+Proven: https with the caller's `ca_file`; sign-in with the caller's node key (the write
+token was accepted, `code=ok`); a Firecracker VM started by the peer's jailer; the guest's
+network call passing the relay; the rogue CA refused before any call (the peer's Dispatch
+count stayed at one).
+
+Not proven: a direct network route. There was none: the peer URL was `https://localhost:<port>`
+through an ssh forward. The Linux test host answers only on ssh through a router-forwarded
+port, TCP to it timed out, and the mesh VPN showed the peer as idle, so one ssh session
+carried the gateway and p2p ports. The gateway forward ended at the peer's own non-loopback
+address, so the peer saw a non-loopback caller, but the caller dialled loopback. Issues 372
+and 288 ask for a run that is not over a loopback forward, so they stay open. A model answer
+from a real key was not run. The new FAILED_PRECONDITION text was proven by the unit test
+only; no live peer without a provider was started.
+
+Cleanup: both gateways, the sandbox host (`ahto sandbox stop`, then `/run/ahto-sandbox` was
+gone) and the ssh session were stopped by their own pids; the scratch folders on both
+machines were removed (the Go module cache needed `chmod` first); no `ahto` or `firecracker`
+process remained.
+
+## Live check on a Linux KVM host (2026-12-03)
+
+Issues 400 and 277. A Linux test host with KVM (x86_64, kernel 6.14), the sandbox image built earlier
+by `mise run sandbox:image`, one root test binary built as an ordinary user and run with `sudo -n -E`.
+
+- `TestLive` and `TestLiveHost` passed: the provider boots five microVMs (boot p50 about 208 ms), and
+  the root sandbox host serves a gateway that runs as an ordinary user. This is the privilege split of
+  the section "The sandbox host runs alone as root".
+- `TestDispatchLive` (src/agent/live_linux_test.go) sends runs from a caller to a peer that runs them in
+  real microVMs. It was stale: it failed at once with `PermissionDenied ... is not shared with network
+  "" for run access (p2p.networks share)`, because dispatch now needs a share (RFC 0030). It now sets
+  a share for the public test repository, and it reports a stream error instead of ending with no
+  events. After that it passed: the stub run changed README, was refused `example.org`, and showed no
+  credential in the sandbox environment; the real `claude` run reached the model API through the
+  host's route (one request forwarded) and, with a made-up key, ended failed with "Invalid API key".
+- Two separate gateways through the CLI (same host, same day, after the first check). The sandbox image
+  is the prebuilt one from the repo's image task, read-only. Three processes ran, all as an ordinary
+  user except the first: a root `ahto sandbox host` (RFC 0028 split) on a socket; the peer, a user-level
+  `ahto serve` with `agents.dispatch.accept`, `repos`, a `run` share and `firecracker.host_socket`; and
+  the caller, a second `ahto serve` with `agents.dispatch.peers.box`. Each had its own XDG folders and a
+  port on 127.0.0.1. Then `ahto agent run --on box --provider firecracker --commit <sha> claude
+  <repo> "<task>"` printed the run id, the Bash tool call, the answer, `usage: 240 in, 42 out, 2 turns`
+  and the patch (`files: README`, `hosts: api.anthropic.com`). `ahto agent runs --peer box` listed the
+  row `claude box finished 2 turns 1 tool 0 failed`, and the run's events were `state` x3, `prompt`,
+  `tool_call`, `tool_result`, `answer`, `patch`, `state`. The peer's host log showed the vsock
+  connection to the model route closing after the run. The guest ran the real `claude` binary of the
+  image; its model API was a local fake over TLS (a made-up key, the peer trusting the fake's
+  certificate), which answered a Bash tool call and then a final text. No real key or token was used.
+- What the two-gateway setup needs: both nodes are authority members, the CA node runs
+  `ahto p2p ca init` after `authority.member` is set so the founding log (the "genesis" file) exists,
+  and the first run needs the group to elect a leader. With both nodes as voters from the start, no
+  leader appeared in two minutes and sign-in failed with "the network has no genesis yet". It worked
+  with `authority.voters` naming the founding node alone on both nodes (the second node bootstraps as
+  a non-voter and the group adds it from the certificate). This was not traced. An independent
+  loopback test with two voters (the authority test helper `clusterOf(2,2,real)`) elected a leader in
+  about 2 s, so the likely cause is mismatched `network.peers` or bootstrap pins, or differing voters
+  lists, between the two nodes (`src/p2p/gater.go:109-127`, `src/p2p/authority/transport.go:49-61`).
+  A retry with two voters is a follow-up.
+  The sandbox host also refuses a `--dir` whose parent is writable by others or not root's, so a
+  folder under `/var/tmp` does not do; one under `/var/lib` did.
+- Still open: a real `claude` run with a real model that calls a tool. It needs an API key or a token,
+  and none was used on the shared test host.

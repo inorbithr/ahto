@@ -34,7 +34,7 @@ the commit and code phases of `source_search`. This study covers the code phase.
 
 ADR 0045:
 - Keep an in-memory index of each head's text files, with a trigram Bloom filter per file.
-- Bound it with `lake.limits.search_memory` (default 512MiB) and build it in warm.
+- Bound it with `lake.limits.search_memory` (default 1GiB since 2026-12-03, issue 482) and build it in warm.
 - Fall back to git grep when the index is missing, too big, or the words are outside ASCII.
 - Replace the per-search regexps with a hand-written case-folding matcher.
 
@@ -124,3 +124,71 @@ come with the crawl, so the snapshot covers them. A store also drops the entry i
 repository's write dropped the index) and passes after, and holds one search index per
 repository after two rebuilds. `TestSearchIndexStampMovesWhenSymbolsLand` holds the other
 direction. The budget sizing of issue 482 is not part of this change.
+
+## Update 2026-12-03: one budget for both kinds (issue 482)
+
+Asked: on a lake of nine repositories the code indexes (about 416 MiB) and the search
+indexes (about 162 MiB) are 578 MiB together, over the 512MiB default, so one all-repositories
+`source_search` evicted an index it needed on every call and answered `partial`. The issue
+offered two options: a separate budget for search indexes, or one default sized for both.
+
+Decided: keep the one cache (`Server.codeIndexes`) and raise `lake.limits.search_memory` to
+1GiB. A second cache would split a bound the owner sets once and would need its own eviction
+rule, while the issue's own measurement shows 1GiB holds every index of the nine-repository
+lake with no rebuild (34 ms warm, 0.15 ms cached, against 155 to 1,278 ms and `partial`).
+Memory is only taken as indexes are built, so a lake of small repositories does not use it.
+The setting stays a size or a share of RAM, and the ADR 0045 and RFC 0043 text now says 1GiB.
+
+Built: `Server.index` notes the key each slot held. When the cache has dropped that very
+key and a search needs it again, it logs one warning, "source: the code and search indexes
+do not fit in search_memory ...", with the index, the bytes held and the bound. A new
+commit replaces the slot's key and logs nothing. `TestIndexesThatDoNotFitLogOneLine` covers
+both cases. The other two parts of the issue (the per-repository key and dropping the
+replaced entry) were done in the earlier change of this study.
+
+Not measured here: a nine-repository gateway with the new default (the numbers above are
+from the issue's run).
+
+## Update 2026-12-03: measured on main with both changes
+
+A gateway on a laptop, main b313cabb (the per-repository key and the 1GiB default, no
+`search_memory` override), over the same nine-repository lake. This measures the gap noted
+in the previous update.
+
+`source_search` over every kind, `limit: 3`, all repositories, four runs per text:
+
+| Text | First run | Runs 2 to 4 | `partial` |
+|---|---|---|---|
+| `Server.Close` | 26.3 ms | 0.6 to 0.8 ms | none |
+| `search index built` | 43.2 ms | 0.6 to 1.1 ms | none |
+| `newproc1` | 22.9 ms | 0.6 to 0.8 ms | none |
+| `func main` | 180.5 ms | 0.6 to 0.9 ms | none |
+
+The log since the restart, during about three minutes of scheduled syncs:
+
+| | Count |
+|---|---|
+| "source: code index built" | 9 (startup) |
+| "source: search index built" | 11: 9 at startup, then 1 per published commit of the local repository (2) |
+| syncs that finished `unchanged` | 9, none followed by a build |
+| "do not fit in search_memory" warnings | 0 |
+
+Before, the same lake rebuilt all nine search indexes after every sync (23 builds in four
+minutes, see the issue 482 update), and the default bound answered `partial` on every
+all-repositories search.
+
+`scripts/speed.sh`, tool rows (`ROWS=tools`, `RUNS=5`, golang/go at pin 4f55df07), medians.
+Main 62f7b380 is before both changes and #490, #489 and #506; the machine was busy in both
+runs (load 18.2 and 21.8), so read the small rows as equal:
+
+| Row | 62f7b380 | b313cabb |
+|---|---|---|
+| `get_file_cold` | 314 ms | 72 ms |
+| `get_file_warm` | 21.3 ms | 19.6 ms |
+| `get_file_past_end` | 34.3 ms | 30.7 ms |
+| `search_symbol` | 740 ms | 267 ms (runs 170 to 525 ms) |
+| `search_phrase` | 17.4 ms | 14.9 ms |
+| `search_author` | 16.0 ms | 16.2 ms |
+
+`search_symbol` is still the slowest row by an order of magnitude. That is the next thing to
+look at.

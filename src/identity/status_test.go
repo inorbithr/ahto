@@ -40,6 +40,14 @@ func TestAuthorityStatus(t *testing.T) {
 		t.Errorf("leased, fail closed: %v", got)
 	}
 
+	// A node outside authority.voters never holds a lease: NOT_VOTER, not RECONNECTING.
+	f.svc.lease.(*testLease).nonVoter = true
+	f.svc.lease.(*testLease).status = authority.Status{State: authority.StateReconnecting}
+	if got := f.svc.AuthorityStatus().GetLeaseState(); got != identityv1.GetAuthorityStatusResponse_LEASE_STATE_NOT_VOTER {
+		t.Errorf("non-voter: %v", got)
+	}
+	f.svc.lease.(*testLease).nonVoter = false
+
 	off, err := New("", nil, nil)
 	if err != nil {
 		t.Fatal(err)

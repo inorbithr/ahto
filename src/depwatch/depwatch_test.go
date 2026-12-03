@@ -444,12 +444,14 @@ func TestSync(t *testing.T) {
 }
 
 // TestTargetOf takes the direct Go and npm dependencies with their fixes from the
-// analysis, the actions and tools from the pin files, and the policy beside them.
+// analysis (not one replaced by a local folder), the actions and tools from the pin files,
+// and the policy beside them.
 func TestTargetOf(t *testing.T) {
 	a := &query.Analysis{
 		Packages: []*query.Package{
 			{Ecosystem: deps.Go, Name: "example.com/a", Version: "1.2.0", Direct: true, Paths: []string{"go.mod"}},
 			{Ecosystem: deps.Go, Name: "example.com/indirect", Version: "1.0.0", Paths: []string{"go.mod"}},
+			{Ecosystem: deps.Go, Name: "example.com/folder", Version: "0.0.0", Direct: true, Local: true, Paths: []string{"go.mod"}},
 			{Ecosystem: deps.Go, Name: "stdlib", Version: "1.27.0", Direct: true},
 			{Ecosystem: deps.NPM, Name: "left", Version: "1.0.0", Direct: true, Paths: []string{"ui/package.json"}},
 			{Ecosystem: "PyPI", Name: "requests", Version: "2.0.0", Direct: true},

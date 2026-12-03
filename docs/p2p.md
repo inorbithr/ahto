@@ -80,7 +80,7 @@ Removing an entry stops later sharing. It cannot take back what a peer already f
 
 ## The P2PService API
 
-`ahto.p2p.v1.P2PService` is read only and served on the gateway over REST, gRPC and MCP. Field
+`ahto.p2p.v1.P2PService` is served on the gateway over REST, gRPC and MCP. Its reads change nothing; its two writes, `CreateInvite` and `JoinNetwork`, run the same code as `ahto p2p invite` and `ahto p2p join`. It is admin only, so with identity off it answers on the loopback address alone. Field
 names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 
 | REST | What it returns |
@@ -91,6 +91,15 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
 | `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
 | `GET /v1/p2p/networks/{network}/members/{peer_id}/at?at=<time>` | whether the peer was a live member of the network at that time, as the membership log stood then: found, live, revoked, name and expiry. A later revoke does not show. It is how `ahto node stats verify` checks a stats document's key |
+| `POST /v1/p2p/networks` | `CreateNetwork`: body `{network, listen}`. Makes a Personal network (admitted by a list of peers, no CA) the way `ahto p2p init --save` does: writes this node's key for it and adds it to the saved settings. A name already in use is refused. Returns `network`, `peer_id`, `settings` (the file written) and `restart_required: true`. The MCP tool is `p2p_create_network` |
+| `POST /v1/p2p/networks/{network}/invites` | `CreateInvite`: body `{ttl_seconds, bootstrap}` (`ttl_seconds` 0 takes the default, 24 hours, 1 hour for a network with a psk, at most 168 hours). Returns `network`, `invite`, `fingerprint`, `expires` and `needs_psk`, true for a psk network (the joiner then sends back a grant key). The CA key is read from the node's own key file; REST takes no `--ca-key`. Send the fingerprint to the invitee apart from the invite |
+| `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
+
+| `POST /v1/p2p/networks/{network}/members` | `AdmitMember` (admin): body `{peer_id, name, invite_id, grant_key, grant_ttl_seconds}`. Signs the peer into the log with the CA key on this node, the same as `ahto p2p admit`. With a `grant_key` it also returns `grant`, the psk sealed to that node and bound to the admit entry (`grant_ttl_seconds` 0 takes 24 hours). The MCP tool is `p2p_admit_member` |
+| `POST /v1/p2p/networks/{network}/log:publish` | `PublishLog` (admin): body `{to}`, a list of multiaddresses; empty means the peers this node is connected to now. Returns `targets` (`peer_id`, `ok`, `error`), `log_entries`, `head` and `fingerprint`. The MCP tool is `p2p_publish_log` |
+| `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
+
+The invite and the grant key are secrets. The gateway's call log keeps neither the arguments nor the answer of `p2p_create_invite`, `p2p_join_network`, `p2p_admit_member` and `p2p_finish_join`, and the UI's Networks page (`#/networks`, `#/networks/<id>`) shows them once, with a copy button, and keeps them nowhere.
 
 `members` counts live members (admitted, not revoked, not expired), not log entries.
 `reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty
@@ -159,34 +168,36 @@ does not match the log.
 
 Send the invite one way, and the fingerprint another: a chat message and a phone call, say.
 
-**A network with a pre-shared key.** The same command works. The invite then also holds the
-psk, sealed (AES-256-GCM) under a one-time code the command prints as `code:`. The code is 128
-random bits made for this invite; it is never inside the invite. A psk invite is valid for 1h
-unless you give `--ttl`, and its bootstrap addresses must be tcp. Send three things over
-separate channels: the invite, the fingerprint and the code. On the new node:
+**A network with a pre-shared key.** The same command works, but the invite holds no key and
+no code: a node needs the psk before it can connect at all, so the key travels by hand, after
+the admin admits the node, sealed to that node alone. Its bootstrap addresses must be tcp.
 
-```sh
-ahto p2p join <invite> --fingerprint <fingerprint> --code-file <file>
-```
+1. On the new node, `ahto p2p join <invite> --fingerprint <fingerprint>` prints the peer ID, the
+   invite id and a `grant key:` line. It makes the node key and, beside it, an X25519 key that
+   never leaves the node (`<p2p.dir>/<id>.key.x25519`, mode 0600); the grant key is its public
+   half.
+2. On the admin, `ahto p2p admit <peer id> --network acme --invite <invite id> --grant <grant key>`
+   admits the node and prints `grant: <text>`. The grant is the psk sealed to the grant key
+   (X25519, HKDF-SHA256, AES-256-GCM) and signed by the CA. It names the network and the peer,
+   the index and hash of the admit entry it follows, and a deadline, and all of them are inside
+   the seal. The deadline is 24 hours by default; `--grant-ttl` sets it, at most 168 hours. A bad
+   grant key or a missing psk file stops the admit before it signs anything.
+3. On the new node, `ahto p2p join --grant <text>` checks the CA's signature against the CA this
+   node joined with, that the grant names this node and has not expired, and opens it with this
+   node's X25519 key. If the node's membership log has reached the admit entry, that entry must be
+   the one the grant names and the peer must not have been revoked since, or the grant is refused.
+   A node whose log has not reached it yet (it holds only the genesis) cannot check; that gives it
+   nothing a revoke does not already block, because the psk is not what keeps a revoked node out:
+   every other node refuses a revoked peer at the connection, psk or not (see below). It writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
+   `psk_file` in the settings already. Restart `ahto serve`.
 
-Give the code from a file, from stdin (`--code-file -`) or from the `AHTO_JOIN_CODE`
-environment variable. `--code <code>` also works, but it shows in `ps` and in shell history,
-so use it only on a machine you alone use.
-
-`join` opens the key with the code, writes it to `<p2p.dir>/<id>.psk` (mode 0600, never
-replacing a file) and saves `psk_file` in the settings. A missing or wrong code, a changed
-invite and a second join on the same node are refused with an error that names neither the
-key nor the code. Whoever holds the invite and the code can read the key, so do not send them
-together; an invite is not single use (it is signed and offline), so its short life is what
-limits a leaked pair.
-
-The code is not bound to the joiner. The joiner has no key when the invite is made, and it
-needs the psk before it can connect at all. So anyone who holds the invite and its code
-before it expires gets the psk. With the psk a node reaches the pnet layer even before the
-admin admits it, and the psk cannot be revoked for one node. If an invite and its code leak,
-rotate the psk. A design that wraps the psk to the joiner's own node key after the admin
-admits it is a follow-up.
-The key shows in no list, status or get response and in no log.
+A grant opens on the node it was sealed to and on no other: another node's key, another peer ID,
+another network, an expired grant and a changed byte are each refused, with an error that does not show the key.
+The grant itself is safe to send over any channel, so the admin can paste it in a chat. Wrapping
+fixes who can obtain the psk; it does not make the psk per node. One psk serves the whole
+network, so a node that holds it can copy it, and removing one node means rotating the psk for
+all. An invite from before grants, which carried the psk sealed under a code, is refused with an
+error that names this flow. The key shows in no list, status or get response and in no log.
 
 **2. On the new node:**
 

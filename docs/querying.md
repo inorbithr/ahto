@@ -83,6 +83,15 @@ for a symbol or a path the commits that changed it and who owns it; for a diff, 
 for every symbol and file the diff touches. An unknown name or path gives one `not_found` row, not an empty
 answer. These are cached per full commit id, so a second call for the same commit is
 answered from memory;
+`changes_since` takes `rev` (a branch, tag, commit id or a short id) and gives the
+commits after it that are reachable from the head, newest first, merges left out: commit,
+time, author (no email), subject, body, the files and the paths. `path` keeps the commits
+that touched a path, `limit` caps the rows (default 50). An unknown `rev` is an error that
+names it. `hot_files` takes a rev as `since` too; a number or an RFC 3339 time is still a
+time, so a digit-only value is read as Unix seconds, not as a short id. The history
+section of `explain_symbol` and `explain_change` and the `body` column of `symbol_history`
+carry the commit message after its first line, emails hidden, cut at 2 KiB (300
+characters in the sections) and ending in `…` when cut;
 `explain_symbol` is also cached per advisory sync, so a sync never leaves its `security`
 section stale. A call's run record is written behind the
 answer, at most 100 ms later, and `ahto serve` writes what is left when it stops.

@@ -153,7 +153,7 @@ func (l *CallLog) record(ctx context.Context, req *mcp.CallToolRequest, start ti
 		}
 	}
 	c.ResultBytes = len(text)
-	if !strings.HasPrefix(c.Tool, "identity_") {
+	if !keepsNothing(c.Tool) {
 		c.Arguments, c.ArgumentsCut = keep(req.Params.Arguments, maxLogArguments)
 		if err == nil {
 			c.Result, c.ResultCut = keep([]byte(text), maxLogResult)
@@ -423,3 +423,18 @@ func newLogID() string {
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
+
+// secretTools are the tools whose rpc is Secret, from the catalog.
+var secretTools = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, rpc := range catalogRpcs() {
+		if Secret(rpc) {
+			out[rpc.Tool] = true
+		}
+	}
+	return out
+})
+
+// keepsNothing reports whether a tool's arguments and result are kept in no form: a tool
+// whose rpc is Secret (the identity tools, an invite, a one-time code).
+func keepsNothing(tool string) bool { return secretTools()[tool] }
