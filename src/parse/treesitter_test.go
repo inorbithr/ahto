@@ -67,6 +67,16 @@ fn helper(v: i32) -> i32 {
 #[track_caller]
 #[inline]
 pub fn twice(v: i32) -> i32 { helper(v) }
+
+cfg_rt! {
+    mod coop;
+    pub use coop::{yield_now, budget::consume as spend};
+}
+
+async fn waits() {
+    tokio::join!(db::open(1), tokio::task::coop::consume_budget(), x.run(2, 3));
+    rt_test! { fn nested() { Box::<u8>::new(1); } }
+}
 `},
 	{"C", `#include <stdio.h>
 #include "util/list.h"
