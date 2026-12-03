@@ -205,6 +205,11 @@ func TestCheckDispatch(t *testing.T) {
 	if err := checkDispatch(ok()); err != nil {
 		t.Fatalf("a good run: %v", err)
 	}
+	scoped := ok()
+	scoped.EditPaths = []string{"pkg/a", "main.go", "docs/"}
+	if err := checkDispatch(scoped); err != nil {
+		t.Errorf("good edit paths: %v", err)
+	}
 	ssh := ok()
 	ssh.RepoUrl = "git@example.com:acme/app.git"
 	if err := checkDispatch(ssh); err != nil {
@@ -229,6 +234,11 @@ func TestCheckDispatch(t *testing.T) {
 		"too many hosts":  func(r *agentv1.RunRequest) { r.EgressHosts = slices.Repeat([]string{"example.com"}, MaxEgressHosts+1) },
 		"negative turns":  func(r *agentv1.RunRequest) { r.MaxTurns = -1 },
 		"empty host name": func(r *agentv1.RunRequest) { r.EgressHosts = []string{""} },
+		"edit path up":    func(r *agentv1.RunRequest) { r.EditPaths = []string{"pkg", "../x"} },
+		"edit path in":    func(r *agentv1.RunRequest) { r.EditPaths = []string{"pkg/../x"} },
+		"edit path abs":   func(r *agentv1.RunRequest) { r.EditPaths = []string{"/etc/passwd"} },
+		"edit path empty": func(r *agentv1.RunRequest) { r.EditPaths = []string{""} },
+		"too many paths":  func(r *agentv1.RunRequest) { r.EditPaths = slices.Repeat([]string{"pkg"}, MaxEditPaths+1) },
 	} {
 		r := ok()
 		mut(r)
@@ -285,6 +295,8 @@ func TestDispatchRefusals(t *testing.T) {
 		{name: "no prompt", req: dispatchReq(func(r *agentv1.RunRequest) { r.Prompt = "" }), want: codes.InvalidArgument},
 		{name: "caller path", req: dispatchReq(func(r *agentv1.RunRequest) { r.Dir = "/home/someone/app" }), want: codes.InvalidArgument},
 		{name: "wildcard egress", req: dispatchReq(func(r *agentv1.RunRequest) { r.EgressHosts = []string{"*.golang.org"} }), want: codes.InvalidArgument},
+		{name: "edit path escapes", req: dispatchReq(func(r *agentv1.RunRequest) { r.EditPaths = []string{"../x"} }), want: codes.InvalidArgument},
+		{name: "edit path absolute", req: dispatchReq(func(r *agentv1.RunRequest) { r.EditPaths = []string{"/x"} }), want: codes.InvalidArgument},
 		{name: "egress host not allowed", req: dispatchReq(func(r *agentv1.RunRequest) { r.EgressHosts = []string{"proxy.golang.org", "evil.example"} }), want: codes.PermissionDenied},
 		{name: "no egress hosts", settings: func(s *Settings) { s.Dispatch.EgressHosts = nil }, want: codes.PermissionDenied},
 		{name: "caller run id with a newline", req: func() *agentv1.DispatchRequest { r := dispatchReq(nil); r.CallerRunId = "r-1\nforged"; return r }(), want: codes.InvalidArgument},

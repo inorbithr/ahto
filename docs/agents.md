@@ -261,6 +261,13 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
   no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).
   Do not rely on it.
+- A run on a peer may declare its edit paths (`--edit-path`, repeatable; `edit_paths` in the
+  API): path prefixes or files relative to the repo root. `pkg/a` admits `pkg/a/x.go` and
+  not `pkg/ab/x.go`; a rename counts both its old and new path. A declared path that is
+  absolute or has `..`, or more than 64 of them, is refused at start. When the patch arrives, the paths outside the
+  declaration are recorded in the run's events (`refused_paths`), and `--apply` refuses
+  such a patch before it writes anything. No declared paths means no limit. A run without
+  `--on` has no patch, so `--edit-path` is refused there.
 
 The design is [RFC 0016](../atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
 
