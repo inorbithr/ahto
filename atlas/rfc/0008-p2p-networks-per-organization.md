@@ -1301,7 +1301,10 @@ violated, so a change that drops the binding check fails the spec. Hold 2 adds t
 (every grant opened was unexpired and the node's own log showed no revoke) and the window
 `InviteJoin.nocheck.cfg` (`Checks = FALSE`), which expects it violated. It replaces the old
 `InviteJoin.psk.cfg` window and the stale `NoInviteForPsk`. `mise run spec:check InviteJoin`
-passes.
+passes. Bounds (2026-12-03): two nodes, `MaxTTL = 1`, `MaxTime = 1`, `MaxLen = 3`, in all three
+configs. The main run is 214,703 distinct states in 14 s; `nocheck` 4,340 distinct (violated) and
+`unbound` 1,884 distinct (violated), each about 1 s. With the bounds at 2 the main run was
+5.1M distinct states and 362 s, over the CI limit of 120 s.
 
 Live check (2026-12-03, loopback, three data dirs, ports 18323 to 18325): `p2p invite`,
 `join` on B and C (each printed a peer id and a grant key), `admit --grant` for each, then
