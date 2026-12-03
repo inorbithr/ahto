@@ -4,6 +4,7 @@
 package lake
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -168,6 +169,25 @@ type Limits struct {
 	// such as "5%". "0MiB" (zero bytes) sets no byte bound, so only the entry counts bound
 	// the caches. Default 256MiB (atlas/rfc/0043).
 	AnswerMemory string `yaml:"answer_memory"`
+	// SearchMemory is the most memory the code indexes of Search take together: the text
+	// of each repository's head, read once so a code search is answered from memory
+	// instead of a git grep per call (ADR 0045). A size or a share of the machine's memory
+	// as for AnswerMemory; "0MiB" turns the indexes off. Default 512MiB.
+	SearchMemory string `yaml:"search_memory"`
+}
+
+// DefaultSearchMemory is the search_memory a lake starts with.
+const DefaultSearchMemory = "512MiB"
+
+// SearchBytes is SearchMemory in bytes: 0 when the code indexes are off. An empty or
+// invalid setting is the default.
+func (l Limits) SearchBytes() int64 {
+	s := cmp.Or(l.SearchMemory, DefaultSearchMemory)
+	n, err := MemoryBytes(s, sysmem.Total())
+	if err != nil {
+		n, _ = MemoryBytes(DefaultSearchMemory, 0)
+	}
+	return max(n, 0)
 }
 
 // DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage
@@ -248,7 +268,7 @@ func DefaultDir() string { return lakedir.Default() }
 func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
-	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%", AnswerMemory: DefaultAnswerMemory,
+	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%", AnswerMemory: DefaultAnswerMemory, SearchMemory: DefaultSearchMemory,
 		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait, SlowCall: DefaultSlowCall}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
@@ -289,6 +309,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.AnswerMemory != "" && !memorySize.MatchString(s.Limits.AnswerMemory) {
 		errs = append(errs, fmt.Errorf("lake.limits.answer_memory: %q is not a size such as 256MiB or a share such as 5%%", s.Limits.AnswerMemory))
+	}
+	if s.Limits.SearchMemory != "" && !memorySize.MatchString(s.Limits.SearchMemory) {
+		errs = append(errs, fmt.Errorf("lake.limits.search_memory: %q is not a size such as 512MiB or a share such as 5%%", s.Limits.SearchMemory))
 	}
 	if s.Limits.QueryWait < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_wait: %s is negative", s.Limits.QueryWait))

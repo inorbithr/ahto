@@ -1,0 +1,346 @@
+package source
+
+// The code index answers the code kind of Search from memory: the text files of a
+// repository's head, read once, and a small trigram filter per file. It gives the lines
+// git grep gives (`git grep -I -n -i -F --and`, Runner.Grep), in the same order, in
+// microseconds instead of a git process per call; a call that finds no index ready still
+// runs git grep (ADR 0045).
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"math/bits"
+	"time"
+
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/query"
+)
+
+// codeIndexEntries is how many code indexes the server keeps: one per repository head,
+// within lake.limits.search_memory.
+const codeIndexEntries = 256
+
+// binarySniff is how many leading bytes decide that a blob is binary, as git does
+// (buffer_is_binary): a NUL among them.
+const binarySniff = 8000
+
+// errIndexTooBig stops a build whose text outgrows the search memory.
+var errIndexTooBig = errors.New("code index: the head's text is larger than search_memory")
+
+// codeIndex is the text of the files of one commit. text holds each distinct blob once;
+// files are in git's path order, the order git grep reports them.
+type codeIndex struct {
+	text  []byte
+	files []indexedFile
+	// tooBig marks a commit whose text does not fit: Search keeps running git grep for it,
+	// and the mark keeps a later call from reading the whole head again.
+	tooBig bool
+}
+
+// indexedFile is one path: its blob's bytes in text, and a Bloom filter of the blob's
+// ASCII-lowercased trigrams.
+type indexedFile struct {
+	path      string
+	off, size int
+	bloom     []uint64 // a power of two of bits; nil for a blob under 3 bytes
+}
+
+// cacheSize is the memory the index takes, for the byte bound of Server.codeIndexes.
+func (x *codeIndex) cacheSize() int64 {
+	n := int64(cap(x.text)) + 64
+	for _, f := range x.files {
+		n += int64(len(f.path)) + 48 + int64(len(f.bloom))*8
+	}
+	return n
+}
+
+// lowerASCII maps a byte to its ASCII lower case, the folding git grep -i does on fixed
+// strings in the C locale.
+var lowerASCII = func() (t [256]byte) {
+	for i := range t {
+		t[i] = byte(i)
+		if 'A' <= i && i <= 'Z' {
+			t[i] = byte(i + 'a' - 'A')
+		}
+	}
+	return t
+}()
+
+// trigramBits says which bits of a filter of mask+1 bits a trigram sets: two, from one
+// multiplicative hash.
+func trigramBits(t uint32, mask uint32) (uint32, uint32) {
+	h := t * 0x9E3779B1
+	return (h >> 7) & mask, (h>>19 | h<<13) & mask
+}
+
+// indexBuilder holds the scratch of one build: a set of the 2^24 trigrams and the ones it
+// touched for the current blob, so each blob's filter is sized to its distinct trigrams.
+type indexBuilder struct {
+	seen    []uint64
+	touched []uint32
+	limit   int64
+}
+
+func newIndexBuilder(limit int64) *indexBuilder {
+	return &indexBuilder{seen: make([]uint64, 1<<24/64), limit: limit}
+}
+
+// bloom is the filter of b's lowercased trigrams: 4 bits per distinct trigram, at least 64.
+func (ib *indexBuilder) bloom(b []byte) []uint64 {
+	if len(b) < 3 {
+		return nil
+	}
+	ib.touched = ib.touched[:0]
+	t := uint32(lowerASCII[b[0]])<<8 | uint32(lowerASCII[b[1]])
+	for _, c := range b[2:] {
+		t = (t<<8 | uint32(lowerASCII[c])) & 0xFFFFFF
+		if w, m := t/64, uint64(1)<<(t%64); ib.seen[w]&m == 0 {
+			ib.seen[w] |= m
+			ib.touched = append(ib.touched, t)
+		}
+	}
+	n := max(64, 1<<bits.Len(uint(4*len(ib.touched)-1)))
+	f := make([]uint64, n/64)
+	mask := uint32(n - 1)
+	for _, t := range ib.touched {
+		a, b := trigramBits(t, mask)
+		f[a/64] |= 1 << (a % 64)
+		f[b/64] |= 1 << (b % 64)
+		ib.seen[t/64] &^= 1 << (t % 64)
+	}
+	return f
+}
+
+// buildCodeIndex reads the text files of commit in the mirror at dir. It skips what git
+// grep -I skips: symlinks, submodules, and blobs with a NUL in their first 8,000 bytes. A head whose
+// text passes limit bytes is a tooBig index.
+func buildCodeIndex(ctx context.Context, runner *git.Runner, dir string, commit git.OID, limit int64) (*codeIndex, error) {
+	type entry struct {
+		path string
+		oid  git.OID
+	}
+	var entries []entry
+	err := runner.EachListed(ctx, dir, commit, func(e git.Listed) error {
+		switch string(e.Mode) {
+		case "100644", "100755":
+		default:
+			return nil // git grep reads neither a symlink's target nor a submodule
+		}
+		if bytes.IndexByte(e.Path, '\n') >= 0 {
+			return nil // git grep's line of it cannot be read back (Runner.Grep)
+		}
+		entries = append(entries, entry{string(e.Path), git.OID(e.OID)})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	stream, err := runner.OpenStream(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+	type blob struct {
+		off, size int
+		bloom     []uint64
+		binary    bool
+	}
+	blobs := make(map[git.OID]*blob, len(entries))
+	ids := func(yield func(git.OID) bool) {
+		for _, e := range entries {
+			if _, ok := blobs[e.oid]; ok {
+				continue
+			}
+			blobs[e.oid] = nil
+			if !yield(e.oid) {
+				return
+			}
+		}
+	}
+	x := &codeIndex{}
+	ib := newIndexBuilder(limit)
+	err = stream.Each(ctx, iter.Seq[git.OID](ids), func(info git.ObjectInfo) bool { return info.Type == "blob" },
+		func(info git.ObjectInfo, b []byte) error {
+			if b == nil {
+				return nil
+			}
+			if bytes.IndexByte(b[:min(len(b), binarySniff)], 0) >= 0 {
+				blobs[info.OID] = &blob{binary: true}
+				return nil
+			}
+			if ib.limit > 0 && int64(len(x.text)+len(b)) > ib.limit {
+				return errIndexTooBig
+			}
+			blobs[info.OID] = &blob{off: len(x.text), size: len(b), bloom: ib.bloom(b)}
+			x.text = append(x.text, b...)
+			return nil
+		})
+	if errors.Is(err, errIndexTooBig) {
+		return &codeIndex{tooBig: true}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	x.text = x.text[:len(x.text):len(x.text)]
+	x.files = make([]indexedFile, 0, len(entries))
+	for _, e := range entries {
+		if b := blobs[e.oid]; b != nil && !b.binary {
+			x.files = append(x.files, indexedFile{path: e.path, off: b.off, size: b.size, bloom: b.bloom})
+		}
+	}
+	return x, nil
+}
+
+// grep finds the lines that hold every word, ignoring ASCII case, in path and line order:
+// the first max of them, and whether there are more. ok is false when the index cannot
+// answer the same as git grep (a word with a byte outside ASCII or a line feed); the
+// caller runs git grep then.
+func (x *codeIndex) grep(ctx context.Context, words []string, max int) (lines []git.GrepLine, more, ok bool) {
+	if x == nil || x.tooBig {
+		return nil, false, false
+	}
+	if len(words) == 0 || max <= 0 {
+		return nil, false, true
+	}
+	lw := make([][]byte, len(words))
+	longest := 0
+	var tris []uint32
+	for i, w := range words {
+		b := []byte(w)
+		for j, c := range b {
+			if c >= 0x80 || c == '\n' {
+				return nil, false, false
+			}
+			b[j] = lowerASCII[c]
+		}
+		if len(b) == 0 {
+			return nil, false, false // git grep -e '' matches every line; not worth a copy
+		}
+		lw[i] = b
+		if len(b) > len(lw[longest]) {
+			longest = i
+		}
+		for j := 0; j+3 <= len(b); j++ {
+			tris = append(tris, uint32(b[j])<<16|uint32(b[j+1])<<8|uint32(b[j+2]))
+		}
+	}
+	key := lw[longest]
+	var low []byte
+	for fi := range x.files {
+		f := &x.files[fi]
+		if !f.mayHold(tris) {
+			continue
+		}
+		if fi%256 == 0 && ctx.Err() != nil {
+			return lines, true, true
+		}
+		orig := x.text[f.off : f.off+f.size]
+		low = append(low[:0], orig...)
+		for i, c := range low {
+			low[i] = lowerASCII[c]
+		}
+		line, from := 1, 0 // line is the number of the line that starts at byte from
+		for at := 0; at < len(low); {
+			i := bytes.Index(low[at:], key)
+			if i < 0 {
+				break
+			}
+			i += at
+			start := bytes.LastIndexByte(low[:i], '\n') + 1
+			end := bytes.IndexByte(low[i:], '\n')
+			if end < 0 {
+				end = len(low)
+			} else {
+				end += i
+			}
+			if holdsAll(low[start:end], lw, longest) {
+				line += bytes.Count(low[from:start], []byte{'\n'})
+				from = start
+				if len(lines) == max {
+					return lines, true, true
+				}
+				lines = append(lines, git.GrepLine{Path: f.path, Line: line, Text: string(bytes.TrimSuffix(orig[start:end], []byte{'\r'}))})
+			}
+			at = end + 1
+		}
+	}
+	return lines, false, true
+}
+
+// holdsAll says whether line holds every word but skip, which the caller found there.
+func holdsAll(line []byte, words [][]byte, skip int) bool {
+	for i, w := range words {
+		if i != skip && !bytes.Contains(line, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// mayHold says whether the file can hold every trigram: false only when it cannot.
+func (f *indexedFile) mayHold(tris []uint32) bool {
+	if len(tris) == 0 {
+		return true
+	}
+	if f.bloom == nil {
+		return false // under 3 bytes: no word of 3 bytes or more fits
+	}
+	mask := uint32(len(f.bloom)*64 - 1)
+	for _, t := range tris {
+		a, b := trigramBits(t, mask)
+		if f.bloom[a/64]&(1<<(a%64)) == 0 || f.bloom[b/64]&(1<<(b%64)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// codeIndexKey names the index of repo at commit in Server.codeIndexes.
+func codeIndexKey(repo string, commit git.OID) string {
+	return "codeindex\x00" + repo + "\x00" + string(commit)
+}
+
+// codeIndex is the code index of r at commit when it is built; else it starts the build
+// (once, shared like a code scan, holding st) and returns nil, and the caller runs git
+// grep. wait makes it wait for the build instead, as Server.warm does.
+func (s *Server) codeIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*codeIndex, error) {
+	if s.codeIndexes == nil {
+		return nil, nil
+	}
+	key := codeIndexKey(r.Row.RepoID, commit)
+	if v, ok := s.codeIndexes.get(key); ok {
+		return v.(*codeIndex), nil
+	}
+	dir, err := st.engine.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	st.users.Add(1)
+	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
+		defer st.users.Done()
+		start := time.Now()
+		x, err := buildCodeIndex(ctx, s.runner, dir, commit, s.codeIndexLimit)
+		if err != nil {
+			// The git error names the mirror's directory: the log has it, the client not.
+			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: code index build failed")
+			return nil, fmt.Errorf("code index of %s failed", r.Row.DisplayName)
+		}
+		s.logger.Info().Str("repo", r.Row.DisplayName).Int("files", len(x.files)).Int("bytes", len(x.text)).
+			Bool("too_big", x.tooBig).Dur("took", time.Since(start)).Msg("source: code index built")
+		return x, nil
+	}, func(v any) { s.codeIndexes.add(key, v) })
+	if !started {
+		st.users.Done()
+	}
+	if !wait {
+		return nil, nil
+	}
+	v, err := f.wait(ctx, "the code index of "+r.Row.DisplayName, nil)
+	if err != nil {
+		return nil, err
+	}
+	return v.(*codeIndex), nil
+}
