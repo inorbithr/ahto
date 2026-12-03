@@ -20,6 +20,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // serve starts a gateway with the settings and returns the URL of its router.
@@ -69,13 +70,7 @@ func connect(t *testing.T, url string) *mcp.ClientSession {
 // connectTo opens an MCP session on an endpoint, query included.
 func connectTo(t *testing.T, endpoint string) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return testmcp.Session(t, endpoint, nil)
 }
 
 // listTools is the tools/list answer of a session: the one place the tests list the

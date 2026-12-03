@@ -2884,3 +2884,77 @@ fixed-up sum and a changed field, each falls back to a full replay with the same
 **Not met.** The 10 MB heap target. The raws are half the heap and need to live on disk,
 read when a peer asks for an entry: that is the next chunk. A signed `KindCheckpoint`
 (option 1) is the second follow-up, for nodes with no marker.
+
+## Raw entries on disk (2026-12-03, issue 404)
+
+**Asked.** Keep the log's raw entries out of the heap. They were half of the 44 MB kept
+heap at 100,000 entries (20 MB of bytes, 2.4 MB of slice headers).
+
+**Found.** Every reader of the raws goes through a few methods: `Since`, `HeadAt`,
+`SnapshotAt`, `Encode`, `append` (duplicate check) and `take`. So the store can change
+behind them. A Raft snapshot file cannot be the store: Raft keeps only the newest
+snapshot and prunes the rest, so an offset into it can go stale.
+
+**Decided.** The log owns a small spill file, `entries`, in the group dir.
+- One type, `entries` (`logv2_store.go`), with two modes: memory (as before, and for a
+  log that was never spilled) and file (framed entries as in the snapshot, plus an
+  in-memory list of frame offsets, about 8 bytes per entry).
+- The file is a cache, not a record. `Restore` rewrites it, and Raft replay refills it
+  at start. It carries no trust: entries read back are the ones this node already held.
+- `Group.Open` spills, `Group.Close` brings the entries back into memory (`LogV2.Close`),
+  so a log reused after a close still works.
+- A read error is never a short log: `EncodeAll` returns it, so `Persist` cannot write a
+  snapshot with entries missing. Plain readers (`Since`, `Encode`) answer empty and log.
+- `take` adds the entry, applies it, and pops it again if the apply fails.
+- `Encode`, `EncodeTrust` and `Save` are now one `encode`.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, `BenchmarkRestoreV2_100k`, new
+`store=mem|file` dimension):
+
+| mode | store | time | kept heap |
+|---|---|---|---|
+| marker | mem | 39 ms | 44.1 MB |
+| marker | file | 46 ms | 42.5 MB |
+| checkpoint | mem | 26 ms | 45.0 MB |
+| checkpoint | file | 40 ms | 23.4 MB |
+
+With a checkpoint the kept heap falls by 21.6 MB, about half. A restart is 14 ms slower,
+the cost of writing the file. With a marker only, the heap barely falls: the applied
+state keeps slices into the entry bytes, so the snapshot stays alive. That is the
+"smaller state" follow-up, and also what keeps the 10 MB target out of reach: the
+state is the other half.
+
+**Tests.** `TestSpillMatchesMemory` (every reader, duplicate, fork, refused entry,
+restore, checkpoint restore, close, against a memory log), `TestSpillUnreadable` (a cut
+file is an error, not a short log).
+
+## Signed checkpoint entry (2026-12-03, issue 405)
+
+Asked: a node with no marker of its own (a new member, a wiped disk) still replays and
+verifies the whole log. Let the log carry a signed commitment to the state, so such a node
+can start from the state and verify only the tail.
+
+Found: the checkpoint file (issue 274) is bound by a node-local MAC, so it helps only the
+node that wrote it. A log entry is signed and chained, so every node can check it. A
+delegated admin's rights depend on state, so only the CA key can be proven without state.
+
+Decided:
+- New entry kind `KindCheckpoint` (11). F0 is the SHA-256 of the checkpoint body. Its prev
+  is the head of the N entries before it, so N is the entry's own index.
+- It is trusted only when `l.ca` signed it. A delegate's checkpoint is applied as a plain
+  entry and never used to start.
+- The entries before it must form a hash chain (each Prev equals the hash of the one
+  before). The signature then covers the whole prefix by hash.
+- The node keeps the signed body in `signed-checkpoint`, with no MAC: the entry signature
+  binds it. A missing, cut, changed or mismatched file means a full apply.
+- One type: the same `Checkpoint` and `decodeState` as issue 274. `SignedNext`, `OnSigned`
+  and `CheckpointDraft` are the only new surface.
+
+Built: `startSigned` in `src/p2p/snapshot.go`, `signedFile` read and write in
+`src/p2p/authority/marker.go`, wired in `group.go`. Tests: `TestSignedCheckpoint*` and
+`TestOnSigned` in `src/p2p`, `TestSignedCheckpointRestart` in `authority` (restart with no
+marker starts from N; a changed or cut file falls back to a full apply).
+
+Not covered (issue 274 stays open for it): who issues the CA-signed checkpoint on a
+schedule (the CA key is usually offline; the node's write key is a delegate), and carrying
+the signed body inside a leader-installed snapshot.

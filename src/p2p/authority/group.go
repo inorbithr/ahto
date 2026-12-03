@@ -51,6 +51,10 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 		return nil, err
 	}
 	g := &Group{log: log}
+	// The log keeps its raw entries beside the group's files, not in the heap.
+	if err := log.Spill(filepath.Join(dir, "entries")); err != nil {
+		return nil, err
+	}
 	var err error
 	if g.root, err = os.OpenRoot(dir); err == nil {
 		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
@@ -205,9 +209,12 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	t := mark.trust()
 	g.log.TrustNext(t)
 	g.log.CheckpointNext(mark.checkpoint(t))
+	g.log.SignedNext(readSigned(g.root, slog.Default()))
+	g.log.OnSigned(func(c p2p.Checkpoint) { writeSigned(g.root, c) })
 	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark}, g.store, g.store, snaps, trans)
 	g.log.TrustNext(nil)
 	g.log.CheckpointNext(nil)
+	g.log.SignedNext(nil)
 	if err == nil {
 		mark.started(t, g.log.Trusted(), g.log.Started())
 	}
@@ -224,6 +231,7 @@ func (g *Group) Close() (err error) {
 			close(g.stop)
 			<-g.done
 		}
+		err = errors.Join(err, g.log.Close())
 		if g.store != nil {
 			err = errors.Join(err, g.store.Close())
 		}
