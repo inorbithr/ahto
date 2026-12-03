@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/childenv"
 )
 
 // Result is what happened to one check in a run.
@@ -85,7 +87,7 @@ func (r *Repo) runOne(ctx context.Context, st State, w *prefixed) Result {
 	cmd.Dir = r.Dir
 	cmd.Env = r.Env
 	if cmd.Env == nil {
-		cmd.Env = os.Environ()
+		cmd.Env = childenv.Tools(os.Environ())
 	}
 	pw := w.writer(name)
 	cmd.Stdout, cmd.Stderr = pw, pw

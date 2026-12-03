@@ -30,3 +30,13 @@ func TestBuildFoldsCaseOnWindows(t *testing.T) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
+
+func TestTools(t *testing.T) {
+	got := Tools([]string{"PATH=/bin", "HOME=/h", "GITHUB_TOKEN=x", "MISE_GITHUB_TOKEN=x", "GOAUTH=x",
+		"GOFLAGS=-mod=readonly", "MISE_DATA_DIR=/m", "AWS_SECRET_ACCESS_KEY=x", "LC_ALL=C", "NPM_CONFIG__AUTH=x",
+		"HTTPS_PROXY=http://p", "SSH_AUTH_SOCK=/s", "noequals"})
+	want := []string{"PATH=/bin", "HOME=/h", "GOFLAGS=-mod=readonly", "MISE_DATA_DIR=/m", "LC_ALL=C", "HTTPS_PROXY=http://p"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}

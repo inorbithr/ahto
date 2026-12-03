@@ -26,6 +26,24 @@ var Base = slices.Concat([]string{
 	"SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
 }, Proxy)
 
+// Toolchain are the extra variables a build or a package tool needs on top of Base: the
+// C compilers, Go, cgo and mise settings.
+var Toolchain = []string{"CC", "CXX", "GO*", "CGO_*", "MISE_*"}
+
+// secretNames are parts of a variable name that read as a secret.
+var secretNames = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE", "SESSION", "_KEY", "PRIVATE"}
+
+// Tools returns of parent what a build or a package tool needs: Base without the ssh
+// agent, and Toolchain, minus any name that reads as a secret (MISE_GITHUB_TOKEN,
+// GOAUTH). Use it for programs that run a repository's own commands.
+func Tools(parent []string) []string {
+	keep := slices.DeleteFunc(slices.Concat(Base, Toolchain), func(n string) bool { return n == "SSH_AUTH_SOCK" })
+	return slices.DeleteFunc(Build(parent, keep), func(kv string) bool {
+		up := strings.ToUpper(name(kv))
+		return slices.ContainsFunc(secretNames, func(s string) bool { return strings.Contains(up, s) })
+	})
+}
+
 // Build returns the variables of parent whose name is in keep, followed by set, a list
 // of NAME=value pairs. A name in keep that ends in "*" keeps every variable with that
 // prefix (LC_*). A variable in set replaces one of the same name from parent.

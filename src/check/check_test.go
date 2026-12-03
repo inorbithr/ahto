@@ -241,3 +241,26 @@ func TestMainHelpAndErrors(t *testing.T) {
 		t.Fatal("an unknown subcommand passed")
 	}
 }
+
+// TestRunOneHidesSecrets runs a check with no Env set: the command must not see a secret
+// of the process's environment, and must still see PATH.
+func TestRunOneHidesSecrets(t *testing.T) {
+	t.Setenv("AHTO_TEST_API_TOKEN", "s3cret")
+	r, _ := fixture(t, basic)
+	out := filepath.Join(t.TempDir(), "env")
+	var buf bytes.Buffer
+	res := r.runOne(context.Background(), State{Check: Check{Name: "env", Run: "env > " + out}, Clean: true}, &prefixed{out: &buf})
+	if res.Outcome != "pass" {
+		t.Fatalf("%+v: %s", res, buf.String())
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "AHTO_TEST_API_TOKEN") || strings.Contains(string(b), "s3cret") {
+		t.Errorf("the check saw the secret:\n%s", b)
+	}
+	if !strings.Contains(string(b), "PATH=") {
+		t.Errorf("the check lost PATH:\n%s", b)
+	}
+}

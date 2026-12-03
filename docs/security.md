@@ -134,7 +134,8 @@ same answers to the web app and to agents. The design is in
 The export borrows the mirror's objects through Git alternates. It takes none of the mirror's
 config and copies no objects. The tools and the checks run with `CI=true`, so the repository's
 install hooks stay off, and with an environment from which every variable that looks like a
-token, secret, password or key is removed. Git runs there without the global or system
+token, secret, password or key is removed. `ahto check` runs its checks with that same
+environment when the caller sets none. Git runs there without the global or system
 config, so no credential helper is asked. Files under your home folder stay readable to the
 tools, as they are to any build you run.
 
