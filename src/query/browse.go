@@ -897,6 +897,23 @@ func (r *Repo) chain(ctx context.Context, head git.OID) (*chain, int, func(), er
 	return c, 0, r.releaser(c), nil
 }
 
+// WarmChain builds the commit graph and the first-parent chain of the default branch head
+// and keeps them, so the first read of a file's last change on a new state does not pay
+// for them: 41 to 77 ms of a 300 ms first read with a path and no repository on a local
+// lake (#644, 2026-12-03). A repository with no head is left alone.
+func (r *Repo) WarmChain(ctx context.Context) error {
+	head, err := r.Head(ctx, "commit")
+	if err != nil {
+		return nil //nolint:nilerr // no head: nothing to warm, and a read says why
+	}
+	_, _, release, err := r.chain(ctx, head)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
 func (r *Repo) releaser(c *chain) func() {
 	var once sync.Once
 	return func() {
@@ -1222,7 +1239,9 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 			q += " AND name = $2"
 			args = append(args, only)
 		}
+		endTree := perf.Span(ctx, "entries.tree")
 		res, err := r.e.SQL(ctx, q, args...)
+		endTree()
 		if err != nil {
 			return nil, err
 		}
@@ -1250,7 +1269,10 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 	if len(out) == 0 {
 		return out, nil
 	}
-	if err := r.stats(ctx, commit, prefix, only, out); err != nil || !r.e.derived {
+	endStats := perf.Span(ctx, "entries.stats")
+	err := r.stats(ctx, commit, prefix, only, out)
+	endStats()
+	if err != nil || !r.e.derived {
 		return out, err
 	}
 	// The blob entries path_changes has no facts for: their last change is out of the lake.
@@ -1265,7 +1287,9 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 	if len(rest) == 0 {
 		return out, nil
 	}
+	endFacts := perf.Span(ctx, "entries.facts")
 	fs, err := r.facts(ctx, o.OID, prefix, only, rest)
+	endFacts()
 	for _, f := range fs {
 		if i, ok := byName[f.Name]; ok {
 			f.Commits, f.Authors, f.Last = out[i].Commits, out[i].Authors, out[i].Last
@@ -1335,7 +1359,9 @@ WHERE e.tree_oid = $1 AND e.name IS NOT NULL`
 // along the first-parent chain up to commit. From path_changes it fills the facts of a
 // blob entry too, from the entry's last change when that change wrote the entry's blob.
 func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, out []Entry) error {
+	endChain := perf.Span(ctx, "stats.chain")
 	ch, start, release, err := r.chain(ctx, commit)
+	endChain()
 	if err != nil {
 		return err
 	}
@@ -1374,7 +1400,9 @@ SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` +
     is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f
 FROM x GROUP BY 1`
 	}
+	endSQL := perf.Span(ctx, "stats.sql")
 	res, err := r.e.SQL(ctx, q, args...)
+	endSQL()
 	if err != nil {
 		return err
 	}

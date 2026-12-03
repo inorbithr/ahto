@@ -1142,14 +1142,57 @@ passes.
 Left: the file's own first read is now the larger part (245 to 373 ms with the repository
 named on a new process), then the walk (one query per part of the path, 41 to 129 ms).
 
+### Schema-grouped reads and a warmed chain (#644, 2026-12-03)
+
+Asked: the first read with a path and no repository was still about 300 ms; bring it well
+under that.
+
+Found: with perf spans on `Repo.stats` (`stats.chain`, `stats.sql`), one first read of
+tokio `notify.rs` on a fresh state of the same local lake split into heads 40 to 50 ms, walk
+70 to 100 ms, `entries.tree` about 20 ms and `entries.stats` 86 to 127 ms. Of the last,
+41 to 77 ms built the commit graph and the default branch's first-parent chain
+(`Repo.chain`) and 15 to 31 ms was the `path_changes` query. Every table view also read
+its files with `read_parquet(..., union_by_name = true)`, which reads every file's schema
+on every bind.
+
+Decided and built:
+
+- `readParquetOf` reads each file's schema once from its parquet footer, kept for the
+  process, and groups the files by schema: one schema is one plain `read_parquet`; several
+  are one `read_parquet` per schema joined by `UNION ALL BY NAME`. A footer that cannot be
+  read falls back to `union_by_name` over every file. The table views are made on first use.
+- The gateway's background warm-up after a new state now resolves the heads
+  (`ResolveHeads`) and builds every repository's commit graph and default branch chain
+  (`Repo.WarmChain`) before it fills `head_reach`. It stops when the state is replaced.
+  The chains took 0.2 to 0.6 s for the ten repositories, `head_reach` 0.9 to 1.5 s.
+
+Proof: `TestFirstReadLake` with `AHTO_FIRSTREAD_WARM=1` waits for the warm-up, as a gateway
+up for a few seconds has; three runs on the same lake and machine, same day. Before is
+origin/main at 16aac06 on the same lake.
+
+| Read, fresh state | Before | Grouped reads | Grouped reads, warmed | Heads, warmed | Walk, warmed |
+|---|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs` | 389 ms | 302 to 333 ms | 200 to 276 ms | 0.01 ms | 73 to 98 ms (4 parts) |
+| golang/go `src/strings/builder.go` | 388 ms | 307 to 324 ms | 148 to 166 ms | 0.01 ms | 57 to 63 ms (3 parts) |
+| `README.md`, in 10 repositories | 113 ms | 106 ms | 42 to 49 ms | 0.01 ms | 42 to 49 ms (1 part) |
+| a missing path | 96 ms | 75 ms | 15 to 27 ms | 0.01 ms | 15 to 25 ms (1 part) |
+
+`stats.chain` is 0 ms after the warm-up; `stats.sql` stays 15 to 27 ms.
+`TestReadParquetOfGroupsBySchema` checks one schema, mixed schemas (rows, NULL columns),
+`filename` and `file_row_number`, and the fallback. `go test ./src/query/... ./src/lake/...
+./src/adapters/parquet/... ./src/source/...` passes.
+
+Left: the walk is now the largest part, one `tree_entries` query per part of the path at
+15 to 25 ms each, then `entries.tree` (about 18 ms) and `path_changes` (15 to 27 ms).
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
   above.
 - `commits_of` with a commit id, and `exported_api` and `source_find_files` with no
   repository.
-- The first read of a file on a new process, repository named or not: 245 to 373 ms, most
-  of it the file's own cold read (#644).
+- The first read with a path and no repository after the warm-up: 148 to 276 ms, most of
+  it the walk, one `tree_entries` query per part of the path (#644).
 
 ## Not done
 

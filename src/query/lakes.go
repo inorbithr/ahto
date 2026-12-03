@@ -109,7 +109,7 @@ func states(parts []part, owner map[string]int) map[string]lake.RepoState {
 }
 
 // partViews are the views of an engine over parts, as OpenLakes says.
-func partViews(parts []part, owner map[string]int) (map[string]string, error) {
+func partViews(parts []part, owner map[string]int) (map[string]*lazyView, error) {
 	// hidden[i] are the repositories lake i holds rows of that another lake owns, or that
 	// no lake does.
 	hidden := make([][]string, len(parts))
@@ -121,55 +121,18 @@ func partViews(parts []part, owner map[string]int) (map[string]string, error) {
 		}
 		slices.Sort(hidden[i])
 	}
-	views := make(map[string]string, len(lake.Tables)+1)
+	// Each select is made on the view's first use, as lakeViews has it.
+	views := make(map[string]*lazyView, len(lake.Tables)+1)
 	for _, t := range lake.Tables {
-		if slices.Contains(lake.AdvisoryTables, t) || slices.Contains(lake.DepsTables, t) {
-			p := parts[0]
-			for _, q := range parts {
-				if len(q.m.Files(t)) > 0 {
-					p = q
-					break
-				}
-			}
-			sel, err := view(t, p.dir, p.m.Files(t), nil, false)
-			if err != nil {
-				return nil, err
-			}
-			views[t] = sel
-			continue
-		}
-		if !slices.ContainsFunc(parts, func(p part) bool { return len(p.m.Files(t)) > 0 }) {
-			sel, err := view(t, parts[0].dir, nil, nil, false)
-			if err != nil {
-				return nil, err
-			}
-			views[t] = sel
-			continue
-		}
-		lt, isLatest := latest[t]
-		sel, place := "*", false
-		if isLatest && lt.order == "" {
-			sel, place, lt.order = "* EXCLUDE (filename, file_row_number)", true, "filename DESC, file_row_number DESC"
-		}
-		src, err := unionOf(t, parts, hidden, place)
-		if err != nil {
-			return nil, err
-		}
-		stmt := fmt.Sprintf("SELECT %s FROM %s", sel, src)
-		if isLatest {
-			stmt += fmt.Sprintf(" QUALIFY row_number() OVER (PARTITION BY %s ORDER BY %s) = 1", lt.key, lt.order)
-		}
-		views[t] = stmt
+		views[t] = lazy(func() (string, error) { return partView(t, parts, hidden) })
 	}
-	if slices.ContainsFunc(parts, func(p part) bool { return len(p.m.Files(lake.TableSyntaxNodes)) > 0 }) {
-		src, err := unionOf(lake.TableSyntaxNodes, parts, hidden, true)
-		if err != nil {
-			return nil, err
+	views["syntax_tree"] = lazy(func() (string, error) {
+		if slices.ContainsFunc(parts, func(p part) bool { return len(p.m.Files(lake.TableSyntaxNodes)) > 0 }) {
+			src, err := unionOf(lake.TableSyntaxNodes, parts, hidden, true)
+			return parseSelect(src), err
 		}
-		views["syntax_tree"] = parseSelect(src)
-	} else {
-		views["syntax_tree"] = parseView(parts[0].dir, parts[0].m)
-	}
+		return parseView(parts[0].dir, parts[0].m), nil
+	})
 	derived := map[string][]string{}
 	for _, p := range parts {
 		for _, t := range p.m.Derived() {
@@ -177,9 +140,40 @@ func partViews(parts []part, owner map[string]int) (map[string]string, error) {
 		}
 	}
 	for t, paths := range derived {
-		views[t] = "SELECT * FROM " + readParquetOf(paths, false)
+		views[t] = lazy(func() (string, error) { return "SELECT * FROM " + readParquetOf(paths, false), nil })
 	}
 	return views, nil
+}
+
+// partView is the select of the view of table t over parts, as partViews has it.
+func partView(t string, parts []part, hidden [][]string) (string, error) {
+	if slices.Contains(lake.AdvisoryTables, t) || slices.Contains(lake.DepsTables, t) {
+		p := parts[0]
+		for _, q := range parts {
+			if len(q.m.Files(t)) > 0 {
+				p = q
+				break
+			}
+		}
+		return view(t, p.dir, p.m.Files(t), nil, false)
+	}
+	if !slices.ContainsFunc(parts, func(p part) bool { return len(p.m.Files(t)) > 0 }) {
+		return view(t, parts[0].dir, nil, nil, false)
+	}
+	lt, isLatest := latest[t]
+	sel, place := "*", false
+	if isLatest && lt.order == "" {
+		sel, place, lt.order = "* EXCLUDE (filename, file_row_number)", true, "filename DESC, file_row_number DESC"
+	}
+	src, err := unionOf(t, parts, hidden, place)
+	if err != nil {
+		return "", err
+	}
+	stmt := fmt.Sprintf("SELECT %s FROM %s", sel, src)
+	if isLatest {
+		stmt += fmt.Sprintf(" QUALIFY row_number() OVER (PARTITION BY %s ORDER BY %s) = 1", lt.key, lt.order)
+	}
+	return stmt, nil
 }
 
 // unionOf is the rows of table t in every lake of parts, as a parenthesised select: in

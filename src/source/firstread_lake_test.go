@@ -18,17 +18,23 @@ import (
 // real lake, opened for reading (#644): the first call, the lookup of the repositories that
 // hold the path split into heads and walk, a warm call, and a read that names the
 // repository on its own fresh state. It runs only with AHTO_FIRSTREAD_LAKE set to a lake
-// directory and AHTO_FIRSTREAD_PATHS to the paths, comma separated. It never syncs.
+// directory and AHTO_FIRSTREAD_PATHS to the paths, comma separated. With
+// AHTO_FIRSTREAD_WARM=1 each fresh state first waits for its background warm-up, as a
+// server up for a few seconds has. It never syncs.
 func TestFirstReadLake(t *testing.T) {
 	dir, paths := os.Getenv("AHTO_FIRSTREAD_LAKE"), os.Getenv("AHTO_FIRSTREAD_PATHS")
 	if dir == "" || paths == "" {
 		t.Skip("set AHTO_FIRSTREAD_LAKE and AHTO_FIRSTREAD_PATHS")
 	}
-	fresh := func() *Server {
+	fresh := func(log ...zerolog.Logger) *Server {
 		var s lake.Settings
 		s.SetDefaults()
 		s.Dir = dir
-		srv, err := New(s, "bench", zerolog.Nop())
+		lg := zerolog.Nop()
+		if len(log) > 0 {
+			lg, s.Limits.SlowCall = log[0], time.Nanosecond
+		}
+		srv, err := New(s, "bench", lg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,12 +42,35 @@ func TestFirstReadLake(t *testing.T) {
 		if err := srv.refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		if os.Getenv("AHTO_FIRSTREAD_WARM") == "1" {
+			// The same warm-up again, in step: it returns once the one swap started is done
+			// with every chain, as both take the repository's lock.
+			st := srv.peek()
+			st.users.Add(1)
+			t0 := time.Now()
+			srv.warmHeads(st)
+			t.Logf("  warm-up waited %v", time.Since(t0).Round(time.Millisecond))
+		}
 		return srv
 	}
 	read := func(ctx context.Context, srv *Server, repo, p string) (time.Duration, error) {
 		t0 := time.Now()
 		_, err := srv.GetFile(ctx, &sourcev1.GetFileRequest{Repo: repo, Path: p, StartLine: 1, EndLine: 20})
 		return time.Since(t0), err
+	}
+	// One process, each path read once in turn: a path's first read once the engine is warm.
+	one := fresh()
+	for p := range strings.SplitSeq(paths, ",") {
+		rec := perf.NewRecorder()
+		d, err := read(perf.WithRecorder(t.Context(), rec), one, "", p)
+		by := map[string]time.Duration{}
+		for _, r := range rec.Records() {
+			by[r.Name] += r.Wall
+		}
+		t.Logf("  stats: chain %v, sql %v", by["stats.chain"].Round(10*time.Microsecond), by["stats.sql"].Round(10*time.Microsecond))
+		t.Logf("same process, first read of %-40s %v [heads %v, walk %v, entries.tree %v, entries.stats %v] err=%v", p, d.Round(10*time.Microsecond),
+			by["holders.heads"].Round(10*time.Microsecond), by["holders.part"].Round(10*time.Microsecond),
+			by["entries.tree"].Round(10*time.Microsecond), by["entries.stats"].Round(10*time.Microsecond), err != nil)
 	}
 	for p := range strings.SplitSeq(paths, ",") {
 		srv := fresh()
@@ -78,7 +107,18 @@ func TestFirstReadLake(t *testing.T) {
 		release()
 		named := "-"
 		if len(ids) > 0 {
-			d, nerr := read(t.Context(), fresh(), ids[0], p)
+			nrec := perf.NewRecorder()
+			var calls strings.Builder
+			d, nerr := read(perf.WithRecorder(t.Context(), nrec), fresh(zerolog.New(&calls)), ids[0], p)
+			t.Logf("  named phases: %s", strings.TrimSpace(calls.String()))
+			nby, ncnt := map[string]time.Duration{}, map[string]int{}
+			for _, r := range nrec.Records() {
+				nby[r.Name] += r.Wall
+				ncnt[r.Name]++
+			}
+			for k, v := range nby {
+				t.Logf("  named %s: %d, %v", k, ncnt[k], v.Round(10*time.Microsecond))
+			}
 			named = d.Round(10 * time.Microsecond).String()
 			if nerr != nil {
 				named += " (" + nerr.Error() + ")"
