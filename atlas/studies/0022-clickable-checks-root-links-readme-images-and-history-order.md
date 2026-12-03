@@ -97,7 +97,7 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   - It found each stop by reading the whole history of the path. On linux root that is 77,748 commits: a bar click took 198 s. On linux `MAINTAINERS` it took 4.46 s.
   - The activity bars took 0.22–0.43 s on linux (root, `MAINTAINERS`, `drivers`; month and year scale; the stream too), and they already say which buckets hold commits.
   - One `history/stream` window on linux root took 0.83 s for a month (2018-06, 280 commits), 3.18 s for 2018 (2,439 commits) and 3.98 s for 2025 (2,833 commits). The engine streams about 400–700 commits a second.
-- **Built (2026-11-27, ADR 0013).** Each stop is read from its own bucket window, cached by URL. The stops' starts come from the activity bars. A file's diff base is the previous bucket's stop. Play prefetches the next stop.
+- **Built (2026-11-27, ADR 0044).** Each stop is read from its own bucket window, cached by URL. The stops' starts come from the activity bars. A file's diff base is the previous bucket's stop. Play prefetches the next stop.
 - **Preview proof (2026-11-27).**
   - On :8095 (the demo API): a linux root bar click lands in 1.11 s, golang/go in 0.84 s, linux at 390 px in 0.84 s, and linux `MAINTAINERS` in 0.42–0.82 s.
   - Play on linux `MAINTAINERS`: every request took 0.41 s or less. A step takes 2.45–4.77 s, which is the 1.5 s pacing plus about 0.58 s of long tasks and reading both sides of an 800 KB file. That is by design.
@@ -129,7 +129,7 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   - Arrow answers are kept in the gateway (16 entries, 32 MiB).
 - **Built in the UI.**
   - `bucketStop(start, bucket)` in `workbench-data.ts` makes a stop from the bucket's own commit, time and first commit.
-  - `stopIn` in `views/workbench.tsx` uses that stop first, so a bar click, a Play step and a City rebuild read no history. On a gateway without bucket commits it falls back to the window read of ADR 0013.
+  - `stopIn` in `views/workbench.tsx` uses that stop first, so a bar click, a Play step and a City rebuild read no history. On a gateway without bucket commits it falls back to the window read of ADR 0044.
   - The City's authors come from the Arrow stats' owners, not from ListAuthors. `usePeople` keeps the full ListAuthors read with no `limit`: it merges identities into people, and `total` counts the raw identities, so a limit would cut people the lists show.
 - **Proof (2026-11-27, Vite :8097 on a local gateway built from PR #39 with `-tags=duckdb_arrow`, on a copy of the lake, golang/go).**
   - City year-bar clicks land in 0.03–0.08 s with 0 history reads. The commit each click lands on is the bucket's `commit`.
