@@ -144,7 +144,7 @@ func (s *TempSource) Wrap(err error) error {
 		return nil
 	}
 	if re := s.Err(); re != nil {
-		return fmt.Errorf("%w (credential renewal failed: %v)", err, re)
+		return fmt.Errorf("%w (credential renewal failed: %w)", err, re)
 	}
 	return err
 }
