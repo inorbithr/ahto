@@ -262,7 +262,92 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   still two implementations; folding them
   means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
   done here.
-- **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
+- **Windows (issue #585, 2026-12-03).** Built natively on a `windows-2025` runner, not
+  cross-compiled: duckdb-go ships `libduckdb/windows-amd64` for MinGW-w64, the runner has MinGW
+  gcc, and `scripts/build.sh windows/amd64` runs under Git Bash, so no zig or mingw cross
+  toolchain is needed. Result `ahto-windows-amd64.zip` (`ahto.exe` inside) in `SHA256SUMS`, and
+  `scripts/get.ps1` (Windows PowerShell 5.1 and later) verifies the sum before `Expand-Archive`,
+  installs into `%LOCALAPPDATA%\ahto\bin` and adds it to the user PATH. The job is
+  `.github/workflows/windows.yml`, one definition that runs on pull requests and is called
+  from `release.yml` (`build-windows`), so the release job and the proof are the same steps. It
+  found three Windows faults the Unix builds could not: `mise exec` cannot run a script (use
+  `bash scripts/build.sh`), a folder cannot be fsynced (`atomicfile.SyncDir` does nothing on
+  Windows), and the lake needed a Windows file lock (`src/lake/lock_windows.go`, `LockFileEx`
+  on one byte far past the pid line, sharing the retry loop in `lock.go` with Unix).
+  Proof: the job's steps `version`, `doctor`, a crawl of the checkout and a `query sql`, the
+  lake and upgrade Go tests, `get.ps1` install and bad-sum refusal, `ahto upgrade`.
+- **Follow-ups.** Homebrew tap and APT (next section, #584 and #586), a Windows MSI/winget.
+
+## Follow-up: Homebrew tap and APT repository (2026-12-03, issues #584 and #586)
+
+- **Asked.** Install without Go on Linux and macOS through `brew` and `apt`, built on the
+  archives and `SHA256SUMS` above, shipped the way the iohr CLI is (SDK ADR 0010, read
+  2026-12-03).
+- **Found.** The SDK does both: a formula written by `cli/release/formula.sh` and proposed to
+  `inorbithr/homebrew-tap` as a pull request through the GitHub API (`tap.sh`, a GitHub App
+  token for the tap only), and a static APT repository built by reprepro, signed by a
+  subkey, uploaded to Cloudflare R2 with the package files first and `InRelease` last
+  (`apt.sh`, `apt-sign.sh`). The tap repository already exists and holds `Formula/iohr.rb`.
+  Its Rust `.deb` is built by cargo-deb, which ahto has no counterpart for.
+- **Decided.**
+  1. **Homebrew: the same tap, one more file.** `scripts/ahto.rb.in` is the template and
+     `scripts/formula.sh <tag> SHA256SUMS` renders it; the four sums come from the release's
+     `SHA256SUMS`, and a missing one stops it. The formula installs the archive's `ahto`, so
+     the macOS and Linux (static musl) builds are the ones `get.sh` installs. The release job
+     `tap` runs `scripts/tap.sh`, which opens a pull request on `inorbithr/homebrew-tap`
+     (a person or the tap's CI merges it), as iohr does. It is skipped, with a warning that
+     names the secret, until `AHTO_TAP_TOKEN` exists.
+  2. **APT: dpkg-deb and apt-ftparchive, not nfpm, not reprepro.** The package is one file,
+     `/usr/bin/ahto`, so `scripts/deb.sh` writes the control file and calls `dpkg-deb`; there is
+     nothing for nfpm or cargo-deb to do. The static musl binary needs no dependencies, so the
+     same `.deb` installs on any Debian or Ubuntu. `scripts/apt.sh` builds `dists/stable` with
+     `apt-ftparchive` (apt-utils is on the runner) and signs `InRelease` and `Release.gpg` with a
+     key from `AHTO_APT_KEY`, exports the public key as `ahto.gpg`, and needs no database.
+     Each release indexes only its own debs (apt installs the newest anyway); older files stay
+     in the bucket's `pool/`.
+  3. **Hosting: R2, in the lake bucket, under `apt/`.** Public at `https://lake.ahto.dev/apt`
+     (RFC 0044, Part B: one bucket, a public custom domain, no egress charge). The `apt` job
+     runs `ahto bundle upload-apt`, which mints the same short-lived R2 credentials as
+     `ahto bundle publish` (RFC 0044; one code path, scoped to `apt/`; no long-lived S3 key pair),
+     under `environment: release` with the bundle job's variables and secrets, so the owner
+     creates one new secret, the signing key. `AHTO_APT_KEY` is passed to the `apt.sh` step only. GitHub Pages was rejected: a `.deb` is 55 MB and a Pages site is
+     limited to 1 GB with a soft 100 GB per month, and each release would have to commit or
+     rebuild the whole pool. A separate `packages.ahto.dev` domain stays possible later because
+     the apt line is the only place the host appears.
+  4. **No second set of names.** The release assets are named once, by `scripts/build.sh`
+     (`ahto-<os>-<arch>.tar.gz`); the formula template, `deb.sh` and the workflow take the
+     archive from there. #583 is moving the list into one shared file; `formula.sh` and `deb.sh`
+     should read it when it lands (follow-up).
+  5. **git is a dependency.** `crawl` runs git, so the formula has `depends_on "git"` and the
+     `.deb` has `Recommends: git` (not `Depends`, so a machine that only queries a lake it
+     already has still installs it; apt installs recommends by default).
+  6. **Immutable pool, reproducible `.deb`.** Pool files are cached for a year. `deb.sh` clamps
+     file times to `SOURCE_DATE_EPOCH` (the tag commit's time) so one tag builds one byte
+     sequence, and the upload keeps a pool file that already exists rather than replacing it.
+     The apt job checks the Linux archives against the release's `SHA256SUMS` before `deb.sh`.
+  7. **Monitoring is deferred.** A skipped job is green, so a stale or failed `InRelease` would
+     go unseen; a probe of the published `InRelease` is a follow-up (the endpoint does not exist
+     yet).
+- **Proof.** A local render for darwin/arm64 pointing at a locally built archive: `brew
+  install` from a scratch tap, `brew test` and `brew audit --formula` passed, then removed (a
+  path to a loose `.rb` file is refused by current Homebrew, so the scratch tap is how a local
+  formula is installed). A `.deb` built from the static linux/amd64 archive (built on an x86_64
+  server in the pinned Alpine image): `dpkg -i`, `ahto version`, `dpkg -r` in
+  `debian:bookworm-slim`, `ubuntu:22.04` and `ubuntu:24.04`; and `apt-get install ahto` from
+  a signed `file://` repository in `ubuntu:24.04`, checked against the exported key.
+- **Not proven.** A tag release run; a real pull request on the tap; the upload to R2 and the
+  public domain; arm64 (`deb.sh` takes the arm64 archive the same way, but none was built).
+- **Owner creates (names only).** Secret `AHTO_TAP_TOKEN` in the `release` environment (write on contents and pull
+  requests of `inorbithr/homebrew-tap`); secret `AHTO_APT_KEY` in the `release` environment (an armored
+  signing-only key, no passphrase); the bucket, `lake.ahto.dev`, the variables
+  `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and the secrets
+  `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` of RFC 0044.
+- **Duplicates.** `scripts/tap.sh` repeats the SDK's `tap.sh` and `apt.sh` its `apt.sh`, in
+  another language of the same shape; the SDK repo is not ours to change. The apt upload was
+  a second S3 path (AWS CLI, long-lived key pair); it is now `ahto bundle upload-apt`, sharing
+  the credential minting of `ahto bundle publish` (2026-12-03, workflow audit). Tag validation
+  is one script, `scripts/checktag.sh`, used by `tap.sh`, `formula.sh` and `deb.sh`. `ahto upgrade` replaces
+  a binary a package manager owns (follow-up).
 
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
 
@@ -296,3 +381,12 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   temp-dir symlink test for the usrmerge layout. The test is renamed `TestUpgradePackageManaged`
   so `-run Upgrade` covers it.
 - **Not proven.** A real brew or apt install.
+
+## Note 2026-12-03: self-repository syntax for the Windows reusable workflow
+
+`release.yml` calls `windows.yml` with `uses: $/.github/workflows/windows.yml` instead of
+`./.github/workflows/windows.yml`. Reason: zizmor's `self-repository` audit (code-scanning alert
+17) flags the workspace-relative form. GitHub added the `$/` form on 2026-07-30 (changelog
+"Reference same-repository actions with self-repository syntax"; runner 2.336.0 or newer; works
+for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint 1.7.12 (latest,
+2026-03-30) rejects `$/` in `jobs.<id>.uses`; CI does not run actionlint, so nothing fails.

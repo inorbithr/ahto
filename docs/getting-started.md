@@ -23,6 +23,34 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
+On Windows, run PowerShell and use the installer from the release, which checks the zip
+against `SHA256SUMS` before it unpacks (Windows PowerShell 5.1 or PowerShell 7):
+
+<!-- private:start -->
+```powershell
+irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
+```
+<!-- private:end -->
+
+Download `get.ps1` from the newest release and run it with `.\get.ps1`.
+
+It installs `ahto.exe` into `%LOCALAPPDATA%\ahto\bin` and adds that folder to your user PATH;
+`scripts/get.ps1 -DryRun` shows the steps first.
+
+Or install it with a package manager (needs no Go). These are available from the first
+release that publishes them; until then use the one-line install above.
+
+```sh
+brew install inorbithr/tap/ahto          # macOS and Linux, amd64 and arm64
+# Debian and Ubuntu, amd64 and arm64
+sudo curl -fsSL https://lake.ahto.dev/apt/ahto.gpg -o /usr/share/keyrings/ahto.gpg
+echo "deb [signed-by=/usr/share/keyrings/ahto.gpg] https://lake.ahto.dev/apt stable main" | sudo tee /etc/apt/sources.list.d/ahto.list
+sudo apt update && sudo apt install ahto
+```
+
+Both install the same release archive's binary, and the package manager upgrades it
+(`brew upgrade ahto`, `apt upgrade`); use `ahto upgrade` only for the one-line install.
+
 `ahto upgrade` later replaces the binary with the newest release. To register ahto with your
 coding agents in the same step, add `-s -- --setup` after `sh` (see
 [connect a coding agent](#connect-a-coding-agent)).

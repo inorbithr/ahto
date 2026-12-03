@@ -94,11 +94,11 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 // core view's tools need to say is in coreDescriptions, beside the tool it is about.
 var coreInstructions = `ahto answers questions about git repositories. A cut answer has "_truncated" ` +
 	`with next_skip (or next_start_line for file lines): call again with skip (or start_line) set to it. ` +
-	`A commit argument is optional and defaults to the head.`
+	`A commit argument is optional and defaults to the head. describe_tools names the other tools.`
 
 // coreDescriptions replace the descriptions of a core view's tools: short, with which tool
-// answers what and the tables a query reads, since the core view has no source_get_schema
-// or describe_tools. A listed tool with no entry keeps its own description.
+// answers what and the tables a query reads, so a question needs no source_get_schema or
+// describe_tools call first. A listed tool with no entry keeps its own description.
 var coreDescriptions = map[string]string{
 	"source_list_repositories": `Lists repositories. Call it first: other tools take its repository ids.`,
 	"source_run_query": `Read-only DuckDB SELECT or WITH, no recursion or schema names: counts, rankings, ` +

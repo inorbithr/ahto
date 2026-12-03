@@ -10,6 +10,7 @@ import (
 // the only repository of the lake and prints its rows as csv and json; an unknown
 // function and an argument that is not key=value give a short error.
 func TestFunctionCommand(t *testing.T) {
+	needArrow(t)
 	ahto, lakeDir, _ := lakeCLI(t)
 
 	sec := ahto("function", "list", "--category", "security", "-o", "json")

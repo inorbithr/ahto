@@ -11,7 +11,7 @@ import (
 // the orientation and carries its arguments, and the instructions say which tool when.
 func TestMCPPrompts(t *testing.T) {
 	_, url := serve(t, Settings{})
-	c := connectTo(t, url+"/mcp")
+	c := connectTo(t, url+"/mcp?tools=all")
 	if in := c.InitializeResult().Instructions; !strings.Contains(in, "source_list_repositories") || !strings.Contains(in, PromptExplain) ||
 		!strings.Contains(in, "hot_files") || !strings.Contains(in, "co_changes") || !strings.Contains(in, "introduced_by") ||
 		!strings.Contains(in, "run_summary") || !strings.Contains(in, "run_changes") ||

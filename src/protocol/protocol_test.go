@@ -61,10 +61,11 @@ func do(t *testing.T, method, url, body string, header ...string) (int, string) 
 	return res.StatusCode, string(out)
 }
 
-// connect opens an MCP session with the go-sdk client. No credentials are sent.
+// connect opens an MCP session with the go-sdk client on the view that lists every
+// tool (the bare /mcp lists the core tools). No credentials are sent.
 func connect(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
-	return connectTo(t, url+"/mcp")
+	return connectTo(t, url+"/mcp?tools=all")
 }
 
 // connectTo opens an MCP session on an endpoint, query included.
@@ -114,6 +115,7 @@ func TestSettings(t *testing.T) {
 		"bad glob":         func(s *Settings) { s.MCP.Deny = []string{"[a"} },
 		"bad origin":       func(s *Settings) { s.Origins = []string{"https://a.example/path"} },
 		"origin no scheme": func(s *Settings) { s.Origins = []string{"a.example"} },
+		"default tools":    func(s *Settings) { s.MCP.DefaultTools = "most" },
 	} {
 		s := Settings{}
 		s.SetDefaults()
@@ -329,7 +331,7 @@ func stdio(t *testing.T, g *Gateway) (io.WriteCloser, io.ReadCloser, <-chan erro
 }
 
 func TestMCPStdio(t *testing.T) {
-	g, _ := serve(t, Settings{MCP: MCP{Brief: briefOff(), Deny: []string{"base_get_*"}}})
+	g, _ := serve(t, Settings{MCP: MCP{Brief: briefOff(), DefaultTools: DefaultToolsAll, Deny: []string{"base_get_*"}}})
 
 	// On the wire: one JSON-RPC message per line, in and out.
 	in, out, done := stdio(t, g)
@@ -383,7 +385,7 @@ func TestMCPStdio(t *testing.T) {
 func TestMCPSSE(t *testing.T) {
 	// The 2024-11-05 transport: a GET opens the event stream, calls are POSTed to the
 	// endpoint it names. Config can move it or turn it off like any surface.
-	_, url := serve(t, Settings{Surfaces: map[string]SurfaceSettings{SurfaceMCPSSE: {Path: "/legacy/sse"}}})
+	_, url := serve(t, Settings{Surfaces: map[string]SurfaceSettings{SurfaceMCPSSE: {Path: "/legacy/sse"}}, MCP: MCP{DefaultTools: DefaultToolsAll}})
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	session, err := client.Connect(t.Context(), &mcp.SSEClientTransport{Endpoint: url + "/legacy/sse"}, nil)
 	if err != nil {
@@ -414,7 +416,7 @@ func TestMCPToolsChange(t *testing.T) {
 	}
 	addr := reserved.Addr().String()
 	_ = reserved.Close()
-	g, url := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}})
+	g, url := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}, MCP: MCP{DefaultTools: DefaultToolsAll}})
 	// A session on a view that keeps only the late group, open before it loads.
 	view := connectTo(t, url+"/mcp?tools=late,full")
 	if names := toolNames(t, view); len(names) != 0 {

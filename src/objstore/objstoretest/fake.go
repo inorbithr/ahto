@@ -294,6 +294,13 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	case r.Method == http.MethodGet:
+		b, ok := f.objects[key]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(b)
 	case r.Method == http.MethodDelete:
 		if f.denyDelete {
 			w.WriteHeader(http.StatusForbidden)

@@ -10,3 +10,6 @@
 asset_prefix=ahto
 archive_ext=.tar.gz
 archive_entry=ahto
+# Windows ships a .zip holding ahto.exe, and no raw binary (no old client ran there).
+windows_archive_ext=.zip
+windows_archive_entry=ahto.exe
