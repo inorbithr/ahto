@@ -749,3 +749,15 @@ the manifest; a wrong key leaves no lake and the rest of setup still happens; dr
 nothing. Each of those tests was checked to fail with the matching behaviour broken. Not
 built: the free-disk check (#558). Duplicate left: `bundletest` and the internal `lakeRig`
 publish the same fixture (an internal test cannot import `bundletest` without a cycle).
+
+2026-12-03, review round on the setup offer (#598): only "no trusted key" skips the offer; a
+key that does not parse (flag or `AHTO_BUNDLE_TRUSTED_KEYS`) is reported and setup exits
+non-zero after the agent setup (`errNoBundleKey`). `Fetcher.Pin` carries the previewed
+manifest hash into `Fetch`, which reads through the same `resolve` and refuses, with nothing
+downloaded, if latest.json moved since the preview, so the manifest the user agreed to is the
+one installed. The manifest name is stripped of control characters before it is printed (no
+shared sanitizer existed). The url and key flags of `setup` and `bundle fetch` come from one
+helper each. `lakeRig` was not folded onto `bundletest`: its 20 tests reach into the rig's
+fake bucket and request hooks, so moving them to an external test package is not small; it
+stays a follow-up.
+
