@@ -28,7 +28,10 @@ const (
 // UploadAPT puts the repository in dir under apt/, in the order a client can follow: pool
 // files (kept when already there), the other indexes, the key, InRelease last.
 func UploadAPT(ctx context.Context, c *objstore.Client, dir string, out io.Writer) error {
-	type file struct{ rel, cache string }
+	type file struct {
+		rel, cache string
+		rank       int
+	}
 	var pool, dists []file
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -39,12 +42,28 @@ func UploadAPT(ctx context.Context, c *objstore.Client, dir string, out io.Write
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("upload-apt: %s is a symbolic link", rel)
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("upload-apt: %s is not a regular file", rel)
+		}
+		for _, seg := range strings.Split(rel, "/") {
+			if seg == ".." || seg == "" {
+				return fmt.Errorf("upload-apt: %s is not a path inside the repository", rel)
+			}
+		}
 		switch {
 		case strings.HasPrefix(rel, "pool/"):
-			pool = append(pool, file{rel, aptCacheImmutable})
+			pool = append(pool, file{rel: rel, cache: aptCacheImmutable})
 		case rel == "dists/stable/InRelease", rel == "ahto.gpg":
 		case strings.HasPrefix(rel, "dists/"):
-			dists = append(dists, file{rel, aptCacheIndex})
+			// The signed Release names the Packages files, so it goes after them.
+			rank := 0
+			if rel == "dists/stable/Release" || rel == "dists/stable/Release.gpg" {
+				rank = 1
+			}
+			dists = append(dists, file{rel: rel, cache: aptCacheIndex, rank: rank})
 		default:
 			return fmt.Errorf("upload-apt: %s is not part of an APT repository", rel)
 		}
@@ -57,9 +76,14 @@ func UploadAPT(ctx context.Context, c *objstore.Client, dir string, out io.Write
 		return errors.New("upload-apt: no package under pool/ in " + dir)
 	}
 	sort.Slice(pool, func(i, j int) bool { return pool[i].rel < pool[j].rel })
-	sort.Slice(dists, func(i, j int) bool { return dists[i].rel < dists[j].rel })
+	sort.Slice(dists, func(i, j int) bool {
+		if dists[i].rank != dists[j].rank {
+			return dists[i].rank < dists[j].rank
+		}
+		return dists[i].rel < dists[j].rel
+	})
 	order := append(pool, dists...)
-	order = append(order, file{"ahto.gpg", aptCacheKey}, file{"dists/stable/InRelease", aptCacheIndex})
+	order = append(order, file{rel: "ahto.gpg", cache: aptCacheKey}, file{rel: "dists/stable/InRelease", cache: aptCacheIndex})
 	for _, f := range order {
 		full := filepath.Join(dir, filepath.FromSlash(f.rel))
 		sum, size, err := hashFile(full)
@@ -71,6 +95,14 @@ func UploadAPT(ctx context.Context, c *objstore.Client, dir string, out io.Write
 			objstore.PutOptions{CacheControl: f.cache, IfAbsent: strings.HasPrefix(f.rel, "pool/")})
 		switch {
 		case errors.Is(err, objstore.ErrExists):
+			// Immutable: what is stored must be what is local, or the tag was rebuilt differently.
+			stored, _, found, serr := c.Sum(ctx, key)
+			if serr != nil {
+				return serr
+			}
+			if !found || stored != sum {
+				return fmt.Errorf("upload-apt: %s is already stored with different content (local sha256 %s); pool files are never replaced", key, sum)
+			}
 			_, _ = fmt.Fprintf(out, "kept %s (already there)\n", key)
 		case err != nil:
 			return err
