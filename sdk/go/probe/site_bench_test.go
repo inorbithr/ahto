@@ -17,7 +17,7 @@ var benchSites = [...]*probe.Site{
 
 type benchSess struct {
 	id   int
-	user string
+	user byte
 	live bool
 }
 
@@ -56,7 +56,7 @@ func guardedGet(ctx context.Context, m []benchSess, i int) int {
 func BenchmarkSitePlain(b *testing.B) {
 	m := make([]benchSess, 8)
 	for i := range m {
-		m[i] = benchSess{id: i, live: i%2 == 0}
+		m[i] = benchSess{id: i, live: i%2 == 0, user: 1}
 	}
 	n := 0
 	for i := 0; i < b.N; i++ {
@@ -68,7 +68,7 @@ func BenchmarkSitePlain(b *testing.B) {
 func BenchmarkSiteOff(b *testing.B) {
 	m := make([]benchSess, 8)
 	for i := range m {
-		m[i] = benchSess{id: i, live: i%2 == 0}
+		m[i] = benchSess{id: i, live: i%2 == 0, user: 1}
 	}
 	ctx := context.Background()
 	n := 0
