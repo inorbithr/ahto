@@ -115,6 +115,7 @@ func TestSettings(t *testing.T) {
 		"bad glob":         func(s *Settings) { s.MCP.Deny = []string{"[a"} },
 		"bad origin":       func(s *Settings) { s.Origins = []string{"https://a.example/path"} },
 		"origin no scheme": func(s *Settings) { s.Origins = []string{"a.example"} },
+		"default tools":    func(s *Settings) { s.MCP.DefaultTools = "most" },
 	} {
 		s := Settings{}
 		s.SetDefaults()
