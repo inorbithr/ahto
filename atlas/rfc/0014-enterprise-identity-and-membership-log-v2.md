@@ -3671,6 +3671,28 @@ Second half (RPC, CLI, session void), same issue:
   directory: 0.
 
 - Flake check (2026-12-03): `go test -race -count=100 -run TestLeaseFailover ./src/p2p/authority/` failed 0 of 100 on main and 0 of 100 on this branch; an earlier 1 of 30 on this branch did not repeat.
+- Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and
+  the log, which takes no entry dated before the last, would then see a guardian's open rekey
+  as expired and, since each guardian opens once per rotation, stall recovery. The wall
+  clock bound (a time past now and `p2p.WallSkew` is refused) used to sit only in
+  `Group.Add`; it now sits in `Group.commit`, which `Add`, `CommitSigned` and the founding
+  log all pass, so no commit path skips it. `Unsigned` stamps the time itself, so only a
+  hand-sealed entry (the CA key holder) could carry a future time. Expiry of a guardian's
+  rekey still reads the entry time, which is now at most `WallSkew` ahead of the wall clock
+  at commit, so a CA entry can cut a request short by five minutes at most. `opened` is not
+  reset when a rekey expires: the one-open-per-rotation rule is what stops one guardian
+  from replacing the others' progress again and again, and any other guardian can open a
+  new request. Test: `TestFutureEntryCannotExpireGuardianRekey` (fails when the check is
+  removed from `commit`: the offline entry two days ahead is committed).
+- `TestRekeyPayloadReplay`: a guardian's signature fails for another new key, another
+  network, another request id (in the payload and in the entry) and after the expiry.
+- `TestCheckpointV1FallsBackToReplay` with `testdata/checkpoint-pinned.v1`, the format 1
+  bytes of the same pinned log (taken from main before the rekey fields; the body hashes to
+  the old pin): a format 1 checkpoint is refused by `ParseCheckpoint`, and a restore with it
+  applies every entry, loses none and ends in the full-apply state.
+- Key files: `p2p.LoadKey` writes through `atomicfile.WriteOnce`; the file mode is 0600
+  (`TestLoadKeyCreatesOwnerOnly`, `TestWriteOnce`), and a key readable by others is refused.
+- `adminRead` also lists `RekeyCA` and `CheckpointLog`, which write; its comment says so.
 - The checkpoint state bytes changed with the rekey fields (`checkpointVersion` 2), so the pin in `TestCheckpointBytesPinned` was retaken after merging the layered-state work.
 
 Follow-ups:

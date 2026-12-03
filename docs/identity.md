@@ -186,7 +186,9 @@ ahto p2p ca rekey --new-key new-ca.key --prove                       # the new k
 The gateway checks the guardians' own signatures, not a sign-in, so a leaked CA key or an admin
 cannot stop it, and an admin cannot cancel a rekey a guardian opened. The log must already
 hold minimum reader 4, which an admin's first open writes, so open once as an admin at upgrade
-time.
+time. A request lasts until its expiry; each guardian may open one per rotation, so if one runs
+out unsigned another guardian opens the next. The log takes no entry dated more than five
+minutes past the gateway's clock, so the CA key cannot date an entry ahead to run a request out.
 
 The signing of the proof and of each delegation happens in the command, from the key file,
 with no gateway holding the key. The rekey ends every admin key the old CA delegated, and every
