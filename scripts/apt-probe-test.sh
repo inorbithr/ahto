@@ -32,7 +32,8 @@ mk old "$good" "$(fmt '-40 days')" ""
 mk future "$good" "$(fmt '+3 days')" ""
 mk badsig "$other" "$(fmt 'now')" ""
 mk tampered "$good" "$(fmt 'now')" ""
-sed -i.bak 's/Origin: ahto/Origin: evil/' "$w/tampered/dists/stable/InRelease"
+f=$w/tampered/dists/stable/InRelease
+sed 's/Origin: ahto/Origin: evil/' "$f" >"$w/tampered.tmp" && mv "$w/tampered.tmp" "$f"
 
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 python3 -m http.server "$port" --bind 127.0.0.1 --directory "$w" >/dev/null 2>&1 & srv=$!

@@ -35,6 +35,8 @@ type Publisher struct {
 	Jobs int
 	// Out gets one plain line per object and per document; nil is silent.
 	Out io.Writer
+	// Now stamps latest.json; nil is time.Now. Tests set it for a fixed PublishedAt (the same
+	// injection the Now field of source, depwatch and task uses).
 	Now func() time.Time
 
 	mu sync.Mutex
