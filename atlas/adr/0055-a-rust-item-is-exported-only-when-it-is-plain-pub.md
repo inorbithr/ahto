@@ -148,13 +148,15 @@ and a use whose last segment matches an unrelated item). They fail before the ch
   through a hidden file.
 - `src/query` search ranking still reads the parser's `exported` alone.
 
-## Follow-up: module forms and private types (2026-12-03, issues #619, #620, #621)
+## Follow-up: module forms and private types (2026-12-03, issues #619, #620, #621, #630, #631)
 
 ### Asked
 
 The three gaps #614 left in "Still not covered": an impl of a crate-private type in another
 file (#619), `#[path]` mods and `mod x;` inside an inline module (#620), and a `pub use` of an
-inline module of another file and chains of `pub use` through hidden files (#621).
+inline module of another file and chains of `pub use` through hidden files (#621). Two
+leftovers of those, #630 (`pub use ... as Alias`, types matched by name) and #631 (the
+children of a `#[path]` file), were taken in the same branch.
 
 ### Found
 
@@ -178,21 +180,27 @@ inline module of another file and chains of `pub use` through hidden files (#621
 - #619: `rty` lists the crate's types with whether each is exported by the same rule, and
   `memberExportedSQL` exports a member of a Rust type only when its type is, or no type of
   that name is found in the crate (an outside type, as `impl Debug for Vec<T>`).
+- #631: a file mounted by `#[path]` has its `mod x;` children read from its own directory,
+  as Rust reads them (`pathkeys`, `pathBase`). The `#[path]` value is folded by `pathFile`
+  (`./` and up to 8 levels of `../`), shared by `modTarget` and `pathkeys`.
+- #630: `pub use a::Orig as Renamed` already re-exports `Orig`, because the item is the last
+  segment of the path and not the alias; a test pins it. Matching types by path stays open.
 - `TreeSitterVersion` goes to 8 (ADR 0047).
 
 ### Built
 
 `rustModDecl`, `rustPathAttr`, `rustModItem`, `modTarget`, `rty`, `memberExportedSQL`.
 Tests: the parser (inline `mod x;`, `#[path]`, `mod_item` rows) and
-`TestExportedAPIRustModuleForms`; they fail before the change.
+`TestExportedAPIRustModuleForms` (also: `../` one and two levels, `./a/./b`, `pub mod` with
+`#[path]`, a cycle of glob `pub use`, a Go file left alone); they fail before the change.
 
 ### Still not covered
 
 - A `pub use ... as Alias` renames the item and is not followed.
 - Types are matched by name within a crate; two types of one name in a crate are exported
-  when either is. A `#[path]` file's own `mod x;` children are read from its key, not from
-  the attribute's directory.
+  when either is (#630). That errs toward exported; a path-based match needs the impl
+  file's `use` resolved.
+- A `#[path]` on a `mod x;` inside an inline module is resolved from the file's directory;
+  Rust uses the inline module's directory. Known gap.
 - `src/query` search ranking still reads the parser's `exported` alone.
 
-
-Follow-up (2026-12-03, issues #630, #631): the children (`mod x;`) of a file mounted by `#[path]` are read from the directory of that file, as Rust reads them (`pathkeys`, `pathBase`). `pub use a::Orig as Renamed` already re-exports `Orig` (the item is the last segment of the path, not the alias); a test pins it. Still open: crate types are matched by name, so two same-named types in a crate answer as exported when either is. That errs toward exported, and a path-based match needs the impl file's `use` resolved.

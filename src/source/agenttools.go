@@ -288,9 +288,16 @@ func modTarget(i, col string) string {
 }
 
 // pathFile is the SQL of the file that a #[path] value (i.path) names, from the directory of
-// the declaring file at path col.
+// the declaring file at path col, with ./ and up to 8 levels of ../ folded.
 func pathFile(i, col string) string {
-	return `regexp_replace(regexp_replace(` + dirOf(col) + ` || '/' || ` + i + `.path, '(^|/)\./', '/'), '[^/]+/\.\./', '')`
+	x := dirOf(col) + ` || '/' || ` + i + `.path`
+	for n := 0; n < 4; n++ {
+		x = `regexp_replace(` + x + `, '(^|/)\./', '\1', 'g')`
+	}
+	for n := 0; n < 8; n++ {
+		x = `regexp_replace(` + x + `, '[^/.][^/]*/\.\./', '', 'g')`
+	}
+	return x
 }
 
 // pathBase is the SQL of the key that the children (mod x;) of the file at path col are
@@ -581,7 +588,7 @@ WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
   OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
   OR ` + rustOf("x", "rf.path") + `
-  OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
+  OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + dirOf("rf.path") + ` = d.dir
     AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
