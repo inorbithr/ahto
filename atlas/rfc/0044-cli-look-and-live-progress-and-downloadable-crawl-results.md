@@ -701,7 +701,7 @@ except the signing key file (`AHTO_PUBLISH_S3_ENDPOINT`, `_S3_BUCKET`, `AHTO_PUB
 takes its short-lived credentials from `objstore.TempSource` limited to `objects/`. The
 code is `objstore.Probe` (`src/objstore/probe.go`); the command reuses `publishClient` and
 `needSettings`, which publish now shares. Under `objects/probe-<random>/` it
-sends about 15 MiB in 5 MiB parts and prints one line per question:
+sends about 20 MiB in 5 MiB parts (5 for the list test, 5 for the failed Complete, two objects of 5 MiB + 1 KiB; about 10 MiB stay behind per run) and prints one line per question:
 
 | Question | How it is asked | A "no" means |
 | --- | --- | --- |

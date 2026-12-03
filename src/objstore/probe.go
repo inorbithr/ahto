@@ -38,7 +38,7 @@ const (
 )
 
 // probeSize is the part size and the size of the first part: the 5 MiB minimum, so the
-// probe sends about 15 MiB in all.
+// probe sends about 20 MiB in all (5 MiB for the list test, 5 MiB for the failed Complete, two objects of 5 MiB + 1 KiB).
 const probeSize = MinPartSize
 
 // Probe asks a real bucket the three open questions of the multipart upload (issue #551),
