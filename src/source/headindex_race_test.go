@@ -71,3 +71,31 @@ func TestRetireDuringHeadIndex(t *testing.T) {
 		t.Fatal("indexed is still open after the state was replaced and retired")
 	}
 }
+
+// A read that comes before the background step builds the head index itself and shares the
+// build (Server.buildHeadIndex): it runs no tree walk, and the step after it finds the work done.
+func TestReadBuildsHeadIndex(t *testing.T) {
+	f := serve(t, fixture(t))
+	srv, err := New(f.s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	if err := srv.refresh(t.Context()); err != nil { // no Start: no warm-up has run
+		t.Fatal(err)
+	}
+	st := srv.peek()
+	rec := perf.NewRecorder()
+	req := &sourcev1.GetFileRequest{Path: fixturePaths[0], StartLine: 1, EndLine: 3}
+	if _, err := srv.GetFile(perf.WithRecorder(t.Context(), rec), req); err != nil {
+		t.Fatal(err)
+	}
+	if !st.headIdxDone.Load() {
+		t.Fatal("the read did not build the head index")
+	}
+	for _, r := range rec.Records() {
+		if r.Name == "holders.part" || r.Name == "entries.tree" {
+			t.Fatalf("a read walked the tree (%s) instead of building the index", r.Name)
+		}
+	}
+}

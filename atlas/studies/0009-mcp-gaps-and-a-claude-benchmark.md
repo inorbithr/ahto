@@ -1348,3 +1348,36 @@ tree until the background step is done, about 100 ms, inside main's own spread (
 Moving the step back costs the warm-up wait 190 ms. `IndexHeads` is a single DuckDB query, so
 the GOMAXPROCS/2 limit has nothing to cut. No variant beats main on all four rows; the PR keeps
 the position that wins the wait and the cold builder.go, and #655 holds the rest.
+
+### Round five: a read builds the head index itself (2026-12-03)
+
+Round four found that a read racing the warm-up walks the tree because the index, built after
+`WarmRust`, is not there yet, where on main it was built right after `ResolveHeads`. The fix
+that was left open (#655): let the read that needs the index build it, and share one build.
+`Server.buildHeadIndex` runs `ResolveHeads` and `IndexHeads` once per state behind a slot of
+one (`state.headIdx`, `headIdxDone`). `holdersOfPath` and the file read call it before they
+look; the background step after `WarmRust` calls the same function (a no-op when a read got
+there first) and still builds the authors. A read that comes while the build is in flight
+waits for it (bounded by its own context) instead of walking. The warm-up wait is unchanged:
+it does not build the index.
+
+Measured with `TestFirstReadLake` on an APFS clone of the 10-repository lake, 8 alternating runs
+per build on a busy Mac (load 20 or more, so absolute numbers are higher than in round four;
+only the alternating comparison counts). Medians in ms (min to max):
+
+| Measure | Main f5cd0969 | #654 at 53b8507f | This round |
+|---|---|---|---|
+| Warm-up wait | 2348 (1975 to 3181) | 2250 (1902 to 4346) | 2218 (2040 to 4980) |
+| Cold `README.md` | 147 (118 to 250) | 119 (107 to 146) | 88 (82 to 145) |
+| Cold `builder.go` | 618 (400 to 925) | 441 (385 to 807) | 286 (267 to 380) |
+| Cold `notify.rs` | 612 (457 to 2081) | 911 (756 to 1082) | 338 (246 to 605) |
+| Named fresh `builder.go` | 549 (398 to 650) | 503 (338 to 747) | 352 (286 to 542) |
+| Named fresh `notify.rs` | 931 (731 to 1767) | 850 (541 to 1563) | 615 (390 to 1486) |
+| After the wait, `builder.go` | 114 | 87 | 86 |
+| After the wait, `notify.rs` | 133 | 85 | 86 |
+
+Every row is at or below main's median. MCP smoke (`source_get_file`: README, a range, a missing
+path, a directory, a named repo, a path only) gave identical hashes on main and this build;
+`source_list_repositories` differs between two runs of the same binary (its size changes), so it
+is not a signal. `go test -race` on `src/query` and `src/source` pass; golangci-lint 0 issues.
+`TestReadBuildsHeadIndex` checks a read before any warm-up builds the index and walks no tree.

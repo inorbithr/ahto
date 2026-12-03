@@ -266,6 +266,9 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *cal
 				return v.(*sourcev1.GetFileResponse), nil
 			}
 		}
+		if err := s.buildHeadIndex(ctx, st, st.reposOf()); err != nil && ctx.Err() != nil {
+			return nil, err
+		}
 		f, err := r.FileTimed(ctx, commit, req.GetPath(), tr.fileTimings(), gate, entryOnly)
 		if err != nil {
 			return nil, err

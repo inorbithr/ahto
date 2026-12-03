@@ -143,6 +143,10 @@ type state struct {
 	// indexed is closed when the background build of the head files and authors is done.
 	indexed     chan struct{}
 	indexedOnce sync.Once
+	// headIdx is the one build of the head files (Server.buildHeadIndex): a slot of one that
+	// the builder holds, and headIdxDone once a build finished.
+	headIdx     chan struct{}
+	headIdxDone atomic.Bool
 	// gone is closed when a newer state replaces this one.
 	gone  chan struct{}
 	users sync.WaitGroup
@@ -304,7 +308,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, nil
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -406,10 +410,7 @@ func (s *Server) warmHeads(st *state) {
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
-	repos := make([]*query.Repo, 0, len(st.repos))
-	for _, r := range st.repos {
-		repos = append(repos, r)
-	}
+	repos := st.reposOf()
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
@@ -466,11 +467,48 @@ func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 			}
 		}()
 	}
-	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
+	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	wg.Wait()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
+}
+
+// buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
+// once for the state: the background step and a read that comes before it share the one
+// build, and a read waits for a build in flight rather than walk the tree itself, as it found
+// the index ready right after ResolveHeads before the build moved off the warm-up wait
+// (#654, #655). It returns when ctx ends too.
+func (s *Server) buildHeadIndex(ctx context.Context, st *state, repos []*query.Repo) error {
+	if st.headIdxDone.Load() || st.engine == nil || st.headIdx == nil {
+		return nil
+	}
+	select {
+	case st.headIdx <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-st.headIdx }()
+	if st.headIdxDone.Load() {
+		return nil
+	}
+	if err := st.engine.ResolveHeads(ctx, repos); err != nil {
+		return err
+	}
+	if err := st.engine.IndexHeads(ctx, repos); err != nil {
+		return err
+	}
+	st.headIdxDone.Store(true)
+	return nil
+}
+
+// reposOf is the repositories of the state, in no order.
+func (st *state) reposOf() []*query.Repo {
+	repos := make([]*query.Repo, 0, len(st.repos))
+	for _, r := range st.repos {
+		repos = append(repos, r)
+	}
+	return repos
 }
 
 // untilGone returns a context that ends when the state is replaced or cancel is called.
@@ -610,9 +648,9 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := make([]*query.Repo, 0, len(st.repos))
-	for _, r := range st.repos {
-		repos = append(repos, r)
+	repos := st.reposOf()
+	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() != nil {
+		return nil, err
 	}
 	ids, err := st.engine.HoldersOfPath(ctx, repos, path)
 	if err == nil {
