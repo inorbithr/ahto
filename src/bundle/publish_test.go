@@ -333,7 +333,7 @@ func TestPublishRenewsExpiredCredentials(t *testing.T) {
 	var issued atomic.Int32
 	cf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		n := issued.Add(1)
-		_, _ = w.Write([]byte(fmt.Sprintf(`{"success":true,"result":{"accessKeyId":%q,"secretAccessKey":%q,"sessionToken":"tok%d"}}`, testAccess, testSecret, n)))
+		_, _ = fmt.Fprintf(w, `{"success":true,"result":{"accessKeyId":%q,"secretAccessKey":%q,"sessionToken":"tok%d"}}`, testAccess, testSecret, n)
 	}))
 	defer cf.Close()
 	var ticks atomic.Int64
