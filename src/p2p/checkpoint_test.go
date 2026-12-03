@@ -2,6 +2,8 @@ package p2p
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"maps"
@@ -197,4 +199,156 @@ func TestCheckpointFallsBack(t *testing.T) {
 			t.Fatalf("a second restore used the checkpoint: %d, %v", l.Started(), err)
 		}
 	})
+}
+
+// signedLog is a log with a CA-signed checkpoint entry in the middle of random entries,
+// and the checkpoint its F0 commits to.
+func signedLog(t *testing.T, seed uint64) (f *v2Fixture, cp Checkpoint, ca []byte) {
+	t.Helper()
+	f = newV2(t)
+	ca, _ = KeyV2(f.ca)
+	randomRun(t, f, seed, 600, func(int) {})
+	var d Draft
+	d, cp = f.log.CheckpointDraft()
+	if raw := f.add(t, f.ca, d); len(raw) == 0 {
+		t.Fatal("no entry")
+	}
+	randomRun(t, f, seed+1, 300, func(int) {})
+	return f, cp, ca
+}
+
+func signedRestore(t *testing.T, raws [][]byte, ca []byte, cp *Checkpoint) (*LogV2, error) {
+	t.Helper()
+	l := NewLogV2("acme", ca, testMethods)
+	l.SignedNext(cp)
+	return l, l.Restore(frames(raws))
+}
+
+// A node with no marker starts from the state a CA-signed checkpoint entry commits to, and
+// ends in the state of a full replay.
+func TestSignedCheckpointStarts(t *testing.T) {
+	f, cp, ca := signedLog(t, 11)
+	raws := f.log.raws()
+	full, err := restoreFrom(t, raws, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := signedRestore(t, raws, ca, &cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Started() != int(cp.N) || got.Trusted() != 0 {
+		t.Fatalf("started at %d, trusted %d, want %d and 0", got.Started(), got.Trusted(), cp.N)
+	}
+	sameState(t, "signed checkpoint", got, full)
+	if !bytes.Equal(got.Encode(), full.Encode()) {
+		t.Fatal("the entries differ")
+	}
+}
+
+// Anything that does not bind the state to the log is ignored, and the answer is a full
+// replay's.
+func TestSignedCheckpointFallsBack(t *testing.T) {
+	f, cp, ca := signedLog(t, 12)
+	raws := f.log.raws()
+	full, _ := restoreFrom(t, raws, nil, nil)
+	_, body, _ := ParseCheckpoint(cp.Raw)
+	other := bytes.Clone(body)
+	other[len(other)-1] ^= 1
+	forged := sealCheckpoint(cp.N, cp.Head, other)
+	moved := sealCheckpoint(cp.N-1, cp.Head, body)
+	wrongHead := sealCheckpoint(cp.N, [32]byte{9}, body)
+	// The next entry after the checkpoint entry is not a checkpoint.
+	late := sealCheckpoint(cp.N+1, cp.Head, body)
+	for name, c := range map[string]*Checkpoint{
+		"a body the entry does not commit to": &forged,
+		"a number that is not the entry's":    &moved,
+		"a head that is not the entry's prev": &wrongHead,
+		"a number that is another entry":      &late,
+	} {
+		got, err := signedRestore(t, raws, ca, c)
+		if err != nil || got.Started() != 0 {
+			t.Fatalf("%s: started %d, %v", name, got.Started(), err)
+		}
+		sameState(t, name, got, full)
+	}
+	// No CA key to check the signer against.
+	if got, err := signedRestore(t, raws, nil, &cp); err != nil || got.Started() != 0 {
+		t.Fatalf("no CA: started %d, %v", got.Started(), err)
+	}
+	// Another CA key: the genesis itself names a different CA, so the log is refused in full.
+	_, otherCA, _ := ed25519.GenerateKey(rand.Reader)
+	otherKey, _ := KeyV2(otherCA)
+	if got, err := signedRestore(t, raws, otherKey, &cp); err == nil || got.Started() != 0 {
+		t.Fatalf("other CA: started %d, %v", got.Started(), err)
+	}
+}
+
+// A checkpoint entry signed by a delegated admin, not the CA, is ignored: the node cannot
+// tell without the state that the key is delegated.
+func TestSignedCheckpointNeedsTheCA(t *testing.T) {
+	f := newV2(t)
+	ca, _ := KeyV2(f.ca)
+	randomRun(t, f, 13, 300, func(int) {})
+	d, cp := f.log.CheckpointDraft()
+	f.add(t, f.admin, d)
+	raws := f.log.raws()
+	got, err := signedRestore(t, raws, ca, &cp)
+	if err != nil || got.Started() != 0 || got.Len() != uint64(len(raws)) {
+		t.Fatalf("started %d, len %d, %v", got.Started(), got.Len(), err)
+	}
+}
+
+// A broken chain before the checkpoint is not hidden by the signature after it.
+func TestSignedCheckpointChain(t *testing.T) {
+	f, cp, ca := signedLog(t, 14)
+	raws := f.log.raws()
+	swapped := append([][]byte(nil), raws...)
+	swapped[5], swapped[6] = swapped[6], swapped[5]
+	if _, err := signedRestore(t, swapped, ca, &cp); err == nil {
+		t.Fatal("a log with entries out of order was restored")
+	}
+	forked := append([][]byte(nil), raws...)
+	forked[3] = f.log.raws()[4]
+	if _, err := signedRestore(t, forked, ca, &cp); err == nil {
+		t.Fatal("a log with a replaced entry was restored")
+	}
+}
+
+// The log tells its owner of each CA-signed checkpoint it appends, once, with the state the
+// entry committed to, and of no other.
+func TestOnSigned(t *testing.T) {
+	f := newV2(t)
+	ca, _ := KeyV2(f.ca)
+	randomRun(t, f, 16, 200, func(int) {})
+	l := NewLogV2("acme", ca, testMethods)
+	var got []Checkpoint
+	l.OnSigned(func(c Checkpoint) { got = append(got, c) })
+	for _, raw := range f.log.raws() {
+		if ok, err := l.Append(raw); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("%d calls with no checkpoint entry", len(got))
+	}
+	d, want := l.CheckpointDraft()
+	raw, err := l.Seal(f.ca, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := l.Append(raw); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if len(got) != 1 || got[0].N != want.N || !bytes.Equal(got[0].Raw, want.Raw) {
+		t.Fatalf("got %d calls, want one with the state of entry %d", len(got), want.N)
+	}
+	// An entry that commits to another state is taken, and does not call.
+	raw, err = l.Seal(f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := l.Append(raw); !ok || err != nil || len(got) != 1 {
+		t.Fatalf("%v, %v, %d calls", ok, err, len(got))
+	}
 }
