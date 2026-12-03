@@ -363,7 +363,12 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
       label: "WebSocket",
       lang: "js",
       code: [
-        `const ws = new WebSocket(${JSON.stringify(ws(sock))});`,
+        ...(post
+          ? [
+              'import WebSocket from "ws"; // Node: a browser cannot set the write header, so a write runs here',
+              `const ws = new WebSocket(${JSON.stringify(ws(sock))}, { headers: { ${JSON.stringify(WRITE_HEADER)}: process.env.${WRITE_ENV} } });`,
+            ]
+          : [`const ws = new WebSocket(${JSON.stringify(ws(sock))});`]),
         `ws.onopen = () => ws.send(JSON.stringify(${frame}));`,
         "ws.onmessage = (e) => {",
         "  const f = JSON.parse(e.data);",
@@ -385,7 +390,9 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
       code: [
         'import mqtt from "mqtt"; // MQTT 3.1.1 or 5 over WebSocket',
         "",
-        `const client = mqtt.connect(${JSON.stringify(ws(mqtt))});`,
+        post
+          ? `const client = mqtt.connect(${JSON.stringify(ws(mqtt))}, { wsOptions: { headers: { ${JSON.stringify(WRITE_HEADER)}: process.env.${WRITE_ENV} } } }); // Node: the write header`
+          : `const client = mqtt.connect(${JSON.stringify(ws(mqtt))});`,
         'client.on("connect", () => {',
         `  client.subscribe(${JSON.stringify(topic + "/+")}); // reply${op.stream ? ", end" : ""} and error`,
         `  client.publish(${JSON.stringify(topic)}, JSON.stringify(${JSON.stringify(params)}));`,

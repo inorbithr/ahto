@@ -144,7 +144,7 @@ test("samples add each surface the gateway serves, and gRPC only for a direct ga
   );
   const by = (l: string) => s.find((x) => x.label === l)!;
   assert.match(by("GraphQL").code, /mutation \{ base_watch\(count: 3\) \{ items \{/);
-  assert.match(by("WebSocket").code, /new WebSocket\("wss:\/\/demo\.ahto\.dev\/api\/ws"\)/);
+  assert.match(by("WebSocket").code, /new WebSocket\("wss:\/\/demo\.ahto\.dev\/api\/ws"/);
   assert.match(by("WebSocket").code, /"type":"call".*"rpc":"base\.Watch"/s);
   assert.match(by("MQTT").code, /rpc\/base\.Watch/);
   assert.match(by("MCP").code, /"name":"base_watch","arguments":\{"count":3\}/);
@@ -159,7 +159,7 @@ test("samples add each surface the gateway serves, and gRPC only for a direct ga
 
 test("a write carries the Ahto-Write header on every surface, a GET does not", () => {
   const ops = operations(spec);
-  const surfaces = [{ name: "graphql", path: "/graphql" }];
+  const surfaces = [{ name: "graphql", path: "/graphql" }, { name: "ws", path: "/ws" }, { name: "mqtt", path: "/mqtt" }];
   const w = samples(ops[1], {}, { count: 3 }, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc", surfaces);
   const by = (l: string) => w.find((x) => x.label === l)!.code;
   assert.match(by("curl"), /-H "Ahto-Write: \$AHTO_WRITE_TOKEN" -d /);
@@ -167,6 +167,8 @@ test("a write carries the Ahto-Write header on every surface, a GET does not", (
   assert.match(by("Go"), /req\.Header\.Set\("Ahto-Write", os\.Getenv\("AHTO_WRITE_TOKEN"\)\)/);
   assert.match(by("JSON-RPC"), /-H "Ahto-Write: \$AHTO_WRITE_TOKEN" -d /);
   assert.match(by("GraphQL"), /-H "Ahto-Write: \$AHTO_WRITE_TOKEN" -d /);
+  assert.match(by("WebSocket"), /new WebSocket\("ws:\/\/127\.0\.0\.1:8080\/ws", \{ headers: \{ "Ahto-Write": process\.env\.AHTO_WRITE_TOKEN \} \}\)/);
+  assert.match(by("MQTT"), /wsOptions: \{ headers: \{ "Ahto-Write": process\.env\.AHTO_WRITE_TOKEN \} \}/);
   const r = samples(ops[0], {}, undefined, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc", surfaces);
   for (const x of r) assert.doesNotMatch(x.code, /Ahto-Write/, x.label);
 });
