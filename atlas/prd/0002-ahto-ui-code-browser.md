@@ -4721,6 +4721,16 @@ order, before the log of events.
 - Not proven: a run still open (the "shows here when the run ends" copy), and the "Show the last failure" link
   was not clicked (the failing run already opens on its failure, so the link is hidden there).
 
+**Merge with main (2026-12-03):** main was merged into #333 and that branch into this one. Four files
+conflicted in #333: `sdk/go/probe/probe.go` (main already holds the same `Hit` change, so main's text was taken
+and the merge result has no Go diff against main), the imports at the top of `debug.ts` (both kept: `hideEmails`
+and `oneLine` from this branch, `escapeRe` from main), `format.ts` (`oneLine` and `escapeRe` both kept, they sit
+side by side) and this document (the Chunk 94 text kept, main added none there). Merging into this branch was
+clean. Duplicates: none found in `debug.ts`, `debugger.tsx` or `format.ts` (no name defined twice, and `oneLine`
+is still the one whitespace helper in `format.ts`). Main's run row now carries tool-call counts on the server
+(#437), but this UI's generated types do not have those fields yet; `toolTally` still counts from the events.
+Reading the counts from the row is a follow-up once the proto is regenerated.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
