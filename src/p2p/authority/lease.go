@@ -94,6 +94,11 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 // certificate nothing clips the term. It takes no lock and allocates nothing.
 func (le *Lease) Leased() bool { return le.holds(le.grant.Load(), le.g.log.Snapshot(), 0) }
 
+// Voter reports whether this node is in the voter set. Only voters sign and answer lease
+// renewals, so a node that is not one never holds a lease. It takes no lock and allocates
+// nothing.
+func (le *Lease) Voter() bool { return le.ly.voter(le.self) }
+
 // Serving reports whether this node may serve its last verified log: while it is leased,
 // and under a serve_last_verified policy for the policy's minutes past the end of its last
 // lease. Every other check of Leased holds, so nothing is served past not_after less ε.

@@ -819,8 +819,9 @@ answered sign-in with "the network authority is not reachable; remote calls wait
 lease" (`src/identity/authorize.go`, `errLease`). The network was founded again with both
 machines as voters and the same sign-in passed. The two earlier sections say both nodes were
 "authority voters" without recording the `voters` list given at `ca init`, so this run
-does not say whether their peer held a lease through that list. The error text does not
-say that the peer is not a voter; that is issue 495.
+does not say whether their peer held a lease through that list. The error text then did not
+say that the peer was not a voter; that was issue 495, fixed by pull request 498 (the error now
+names `authority.voters`, and `docs/identity.md` says only a voter holds a lease).
 
 Setup: as in the previous section (throwaway CA, rogue CA, leaf for `localhost`, network `pt`,
 `allow_remote`, `protocol.tls`, `agents.dispatch.accept`), plus on the peer a root sandbox
