@@ -242,6 +242,16 @@ service IdentityService {
       body: "*"
     };
   }
+  // Appends one CA-signed checkpoint entry to the membership log now, so a node with no
+  // marker can start from it instead of replaying the log. Admins only. It works only on
+  // a node that holds the network's CA key (the run mode that sets authority.checkpoint_every
+  // loads it); any other node answers FailedPrecondition. Takes no input.
+  rpc CheckpointLog(CheckpointLogRequest) returns (CheckpointLogResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/checkpoint"
+      body: "*"
+    };
+  }
   // Adds one guardian's signature to an open quorum request (a guardian change or a
   // rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
   // and its signature over the request's payload. The signature is the authority, so any
@@ -1043,6 +1053,15 @@ message StartRecoveryRehearsalRequest {}
 message StartRecoveryRehearsalResponse {
   // The quorum request for the rehearsal.
   QuorumRequest request = 1;
+}
+
+// CheckpointLogRequest is the input of CheckpointLog. It takes no fields.
+message CheckpointLogRequest {}
+
+// CheckpointLogResponse is the output of CheckpointLog.
+message CheckpointLogResponse {
+  // How many entries the log holds after the checkpoint, the checkpoint included.
+  uint64 entries = 1;
 }
 
 // SignQuorumRequestRequest is the input of SignQuorumRequest.

@@ -237,7 +237,7 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 		protocol.FromError(err).Write(w)
 		return
 	}
-	rr, err := st.engine.SelectArrow(ctx, sql, rows)
+	rr, err := s.selectArrow(ctx, st.engine, sql, rows)
 	if err != nil {
 		protocol.FromError(s.queryError(ctx, err)).Write(w)
 		return

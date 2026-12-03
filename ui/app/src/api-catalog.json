@@ -314,6 +314,13 @@
   },
   {
     "tag": "identity",
+    "name": "CheckpointLog",
+    "method": "POST",
+    "path": "/v1/identity/checkpoint",
+    "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Takes no input."
+  },
+  {
+    "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",

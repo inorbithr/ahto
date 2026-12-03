@@ -225,6 +225,7 @@ shows in `GET /v1/p2p/networks/{network}/self`.
 | `p2p init` | make this node's key for a network and print its peer ID |
 | `p2p id` | print this node's peer ID |
 | `p2p ca init` | make the CA key and the log's first entry; `--wait` waits for recovery to be ready |
+| `p2p ca checkpoint` | sign a log checkpoint now; the gateway must run with `authority.checkpoint_every` and hold the CA key (see [identity](identity.md)) |
 | `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`) |
 | `p2p revoke <peer id>` | sign a peer out |
 | `p2p network` | print the CA, its fingerprint and the members |

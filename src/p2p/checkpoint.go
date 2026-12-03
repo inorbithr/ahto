@@ -209,7 +209,7 @@ func (s *state) encode() []byte {
 		w.u(uint64(ids[s.who[k]]))
 	}
 	bind := func(b *binding) {
-		w.s(b.who)
+		w.s(b.p.id)
 		w.u(uint64(ids[b.p]))
 		w.h(b.adm)
 		w.t(b.live)
@@ -357,10 +357,17 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	}
 	for range r.n() {
 		k := r.s()
-		s.who[k] = pick()
+		if p := pick(); p != nil {
+			p.id = k
+			s.who[k] = p
+		}
 	}
 	bind := func() *binding {
-		b := &binding{who: r.s(), p: pick(), adm: r.h(), live: r.t(), exp: r.u(), transport: RoleSet(r.u())}
+		who := r.s()
+		b := &binding{p: pick(), adm: r.h(), live: r.t(), exp: r.u(), transport: RoleSet(r.u())}
+		if b.p != nil && b.p.id == "" {
+			b.p.id = who // a principal replaced since is held by its bindings only
+		}
 		if r.t() {
 			b.pass = &Passkey{}
 			readPasskey(r, b.pass)
