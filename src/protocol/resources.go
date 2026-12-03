@@ -29,7 +29,7 @@ const (
 	fileTool   = "source_get_file"
 )
 
-// addResources puts the resources whose tools s lists on s and takes the others off, so
+// addResources puts the resources whose tools rpcs has on s and takes the others off, so
 // a view without the source tools has no source resources. The caller holds g.viewsMu.
 func (g *Gateway) addResources(s *mcp.Server, rpcs map[string]*transcode.Rpc) {
 	if rpc := rpcs[schemaTool]; rpc != nil {

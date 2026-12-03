@@ -41,8 +41,8 @@ func (g *Gateway) buildMCP(t *table) {
 }
 
 // newMCP is one MCP server of the gateway, with its instructions (the short ones for a
-// core view); a brief one also has describe_tools, except a core one, whose notes say
-// what its tools need and whose every listed tool costs each turn of a conversation.
+// core view); a brief or core one also has describe_tools, which gives the full schema
+// of any tool, listed or not. Every tool Allow and Deny keep can be called on every view.
 func (g *Gateway) newMCP(v view) *mcp.Server {
 	text := instructions
 	if v.core {
@@ -51,6 +51,18 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: text, Capabilities: skillCapabilities()})
 	addPrompts(s)
 	addSkills(s)
+	// Added first, so it runs innermost and the call log sees the call: a tool the view
+	// does not list, but that Allow and Deny keep, still answers when it is called by name.
+	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+				if h := g.hiddenCall(v, call.Params.Name); h != nil {
+					return h(ctx, call)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
 	// A session that stays open passes the HTTP guard once, or never (stdio), so every
 	// message retries a backend that is down, as the guard does per request.
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -62,10 +74,29 @@ func (g *Gateway) newMCP(v view) *mcp.Server {
 	if g.opts.Calls != nil {
 		s.AddReceivingMiddleware(g.opts.Calls.middleware)
 	}
-	if v.brief && !v.core {
+	if v.brief || v.core {
 		s.AddTool(describeTool(), g.describe)
 	}
 	return s
+}
+
+// hiddenCall is the handler of a tool the view leaves out but the gateway serves (Allow
+// and Deny keep it), answering as the view's own tools do; nil for a listed or unknown name.
+func (g *Gateway) hiddenCall(v view, name string) mcp.ToolHandler {
+	if name == DescribeTools || v.has(name) {
+		return nil
+	}
+	g.viewsMu.Lock()
+	defer g.viewsMu.Unlock()
+	for _, e := range g.entries {
+		if e.full.Name == name {
+			if v.brief && !v.schema {
+				return e.call
+			}
+			return e.fullCall
+		}
+	}
+	return nil
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
@@ -141,10 +172,10 @@ func (g *Gateway) sseHandler() http.Handler {
 // ServeMCP serves one MCP session over in and out as the stdio transport of the MCP
 // specification says: one JSON-RPC message per line, and nothing else on out. It
 // returns when the client closes in or ctx ends. The client has the rights of a
-// loopback client: every tool that protocol.mcp lists, briefly when protocol.mcp.brief
-// is set.
+// loopback client: the view protocol.mcp.default_tools names (core unless it says all),
+// and every tool that Allow and Deny keep can be called by name.
 func (g *Gateway) ServeMCP(ctx context.Context, in io.Reader, out io.Writer) error {
-	err := g.server(view{brief: g.settings.MCP.brief()}).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
+	err := g.server(g.settings.MCP.defaultView()).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
 	if errors.Is(err, io.EOF) {
 		return nil
 	}

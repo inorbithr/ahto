@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,7 +22,7 @@ import (
 // brief setting pick the list.
 func TestMCPBrief(t *testing.T) {
 	_, url := serve(t, Settings{})
-	full, brief := connectTo(t, url+"/mcp?tools=full"), connectTo(t, url+"/mcp")
+	full, brief := connectTo(t, url+"/mcp?tools=full"), connectTo(t, url+"/mcp?tools=brief")
 	fullList, briefList := listTools(t, full), listTools(t, brief)
 	if init := brief.InitializeResult(); !strings.Contains(init.Instructions, "max_bytes") || !strings.Contains(init.Instructions, DescribeTools) {
 		t.Errorf("instructions: %q", init.Instructions)
@@ -32,7 +33,19 @@ func TestMCPBrief(t *testing.T) {
 	}
 	fullJSON, _ := json.Marshal(fullList)
 	briefJSON, _ := json.Marshal(briefList)
-	t.Logf("tools/list: full %d bytes, brief %d bytes", len(fullJSON), len(briefJSON))
+	coreList := listTools(t, connectTo(t, url+"/mcp"))
+	coreJSON, _ := json.Marshal(coreList)
+	want := 1 // describe_tools
+	for _, tool := range fullList {
+		if slices.Contains(coreTools, tool.Name) {
+			want++
+		}
+	}
+	if len(coreList) != want {
+		t.Errorf("bare /mcp lists %d tools, want the %d core tools this gateway has", len(coreList), want)
+	}
+	t.Logf("tools/list: full %d tools %d bytes, brief %d tools %d bytes, core (bare /mcp) %d tools %d bytes",
+		len(fullList), len(fullJSON), len(briefList), len(briefJSON), len(coreList), len(coreJSON))
 	for _, tool := range briefList {
 		if tool.Name != "base_watch" {
 			continue
@@ -54,8 +67,16 @@ func TestMCPBrief(t *testing.T) {
 		len(got.Unknown) != 1 {
 		t.Errorf("describe_tools: %+v, %v", got, err)
 	}
-	if res, _ := brief.CallTool(t.Context(), &mcp.CallToolParams{Name: DescribeTools, Arguments: map[string]any{"names": []string{}}}); res == nil || !res.IsError {
-		t.Errorf("describe_tools with no names: %+v", res)
+	// With no names, describe_tools names every tool, listed or not.
+	for _, args := range []map[string]any{{"names": []string{}}, nil} {
+		res, err := brief.CallTool(t.Context(), &mcp.CallToolParams{Name: DescribeTools, Arguments: args})
+		var all struct {
+			Names []string `json:"names"`
+		}
+		if err != nil || res.IsError || json.Unmarshal([]byte(text(t, res)), &all) != nil ||
+			!slices.Contains(all.Names, "base_watch") || !slices.Contains(all.Names, "base_ping") {
+			t.Errorf("describe_tools with no names %v: %+v, %v", args, all, err)
+		}
 	}
 	// A brief tool still calls.
 	if res, err := brief.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": "hi"}}); err != nil || res.IsError {
