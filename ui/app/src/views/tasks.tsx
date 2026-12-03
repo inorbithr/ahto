@@ -15,6 +15,8 @@ import {
   closed,
   columns,
   conflictOf,
+  moveSettled,
+  planNote,
   connectTasks,
   dueTone,
   fieldGuards,
@@ -23,16 +25,22 @@ import {
   listHistory,
   listNext,
   listTree,
+  missText,
   opLine,
+  planTasks,
   prLabel,
   refusalOf,
+  reorderArgs,
+  reordered,
   rollups,
   setState,
+  siblingBeside,
   STATES,
   stateKey,
   stateName,
   type Guard,
   type Op,
+  type Plan,
   type Refusal,
   type StateKey,
   type Task,
@@ -70,6 +78,8 @@ function Board({ scope }: { scope: string }) {
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
   const [mode, setMode] = useState<"children" | "tree">("children");
+  const [layout, setLayout] = useState<"board" | "plan">("board");
+  const [plan, setPlan] = useState<Plan | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState("");
   const [flash, setFlash] = useState<Set<string>>(new Set());
@@ -84,9 +94,15 @@ function Board({ scope }: { scope: string }) {
   const load = useCallback(async () => {
     const n = ++seq.current;
     try {
-      const [all, nx, v] = await Promise.all([listTree(scope), listNext(scope), scope ? getTask(scope) : Promise.resolve(null)]);
+      const [all, nx, v, pl] = await Promise.all([
+        listTree(scope),
+        listNext(scope),
+        scope ? getTask(scope) : Promise.resolve(null),
+        layout === "plan" ? planTasks(scope) : Promise.resolve(null),
+      ]);
       if (n !== seq.current) return;
       setTasks(all);
+      setPlan(pl);
       setNext(new Set(nx.map((t) => t.id)));
       setView(v);
       setErr("");
@@ -94,7 +110,7 @@ function Board({ scope }: { scope: string }) {
     } catch (e) {
       if (n === seq.current) setErr(msg(e));
     }
-  }, [scope]);
+  }, [scope, layout]);
 
   useEffect(() => {
     setTasks(null);
@@ -219,12 +235,47 @@ function Board({ scope }: { scope: string }) {
     if (i >= 0 && i < STATES.length) void tryMove(t, STATES[i].k);
   };
 
+  // Order inside a column: the card goes next to a sibling (MoveTask with before_id or after_id), so its rank
+  // changes and every other view reads the same order. The column shows it at once and the server has the last word.
+  const place = useCallback(
+    async (t: Task, overId: string) => {
+      const col = (tasks ?? []).filter((x) => stateKey(x.state) === stateKey(t.state) && (mode === "tree" || x.parent_id === scope) && (!picked.size || x.labels.some((l) => picked.has(l))));
+      const args = reorderArgs(col, t.id, overId);
+      if (!args) return;
+      setNotice("");
+      const before = tasks;
+      setTasks((ts) => {
+        if (!ts) return ts;
+        const order = reordered(ts.filter((x) => x.parent_id === t.parent_id), t.id, args);
+        let i = 0;
+        return ts.map((x) => (x.parent_id === t.parent_id ? order[i++] : x));
+      });
+      const failed = await moveSettled(t, args);
+      if (failed) {
+        setTasks(before);
+        setNotice(failed);
+        return;
+      }
+      void load();
+    },
+    [tasks, mode, scope, picked, load],
+  );
+
+  const nudge = (t: Task, dir: -1 | 1) => {
+    const col = cards.filter((x) => stateKey(x.state) === stateKey(t.state));
+    const over = siblingBeside(col, t.id, dir);
+    if (over) void place(t, over);
+  };
+
   const onDrop = (e: DragEvent, to: StateKey) => {
     e.preventDefault();
     setOver("");
     const t = byId.get(e.dataTransfer.getData("text/plain") || dragId);
     setDragId("");
-    if (t) void tryMove(t, to);
+    if (!t) return;
+    const onto = byId.get((e.target as HTMLElement).closest<HTMLElement>("[data-card]")?.dataset.card ?? "");
+    if (onto && stateKey(t.state) === to) void place(t, onto.id);
+    else void tryMove(t, to);
   };
 
   const head = view?.task;
@@ -279,7 +330,10 @@ function Board({ scope }: { scope: string }) {
               })}
             </nav>
             <span aria-hidden className="bg-border hidden h-4 w-px sm:block" />
-            <div id="mode">
+            <div id="layout">
+              <Seg label="View" value={layout} onChange={setLayout} options={[["board", "Board", { title: "Six columns, one per state" }], ["plan", "Plan", { title: "The open tasks laid out by day, as PlanTasks orders them" }]]} />
+            </div>
+            <div id="mode" hidden={layout === "plan"}>
               <Seg
                 label="Which tasks"
                 value={mode}
@@ -290,7 +344,7 @@ function Board({ scope }: { scope: string }) {
                 ]}
               />
             </div>
-            {labelCounts.length ? (
+            {labelCounts.length && layout === "board" ? (
               <div id="labels" className="flex min-w-0 flex-wrap items-center gap-1.5">
                 {labelCounts.map(([l, n]) => {
                   const on = picked.has(l);
@@ -340,6 +394,8 @@ function Board({ scope }: { scope: string }) {
             <Note>
               No tasks yet. Add one with <code className="font-mono">ahto task add &quot;title&quot;</code>; it shows up here as soon as it is written.
             </Note>
+          ) : layout === "plan" ? (
+            <PlanView plan={plan} err={err} open={open} onOpen={setOpen} />
           ) : (
             <div className="@container md:min-h-0 md:flex-1">
               <div className="grid grid-cols-1 items-start gap-3 @min-[36rem]:grid-cols-2 @min-[54rem]:grid-cols-3 @min-[72rem]:grid-cols-6 md:h-full md:auto-rows-[minmax(0,1fr)]">
@@ -380,6 +436,7 @@ function Board({ scope }: { scope: string }) {
                             onOpen={() => setOpen(t.id)}
                             onDrill={() => go(t.id)}
                             onStep={(d) => step(t, d)}
+                            onNudge={(d) => nudge(t, d)}
                             onDrag={(on) => setDragId(on ? t.id : "")}
                           />
                         ))
@@ -393,20 +450,25 @@ function Board({ scope }: { scope: string }) {
             </div>
           )}
 
-          <div id="hints" className="text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] max-md:hidden">
-            <span className="inline-flex items-center gap-1.5">
-              <KeyHint combo="drag" /> a card to another column
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <KeyHint combo="↩" /> opens the task
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <KeyHint combo="⌥← or ⌥→" /> moves it a column
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <KeyHint combo="Esc" /> closes
-            </span>
-          </div>
+          {layout === "board" ? (
+            <div id="hints" className="text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] max-md:hidden">
+              <span className="inline-flex items-center gap-1.5">
+                <KeyHint combo="drag" /> a card to another column
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <KeyHint combo="↩" /> opens the task
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <KeyHint combo="⌥← or ⌥→" /> moves it a column
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <KeyHint combo="⌥↑ or ⌥↓" /> moves it up or down its column
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <KeyHint combo="Esc" /> closes
+              </span>
+            </div>
+          ) : null}
         </div>
       </main>
 
@@ -464,6 +526,7 @@ function Card({
   onOpen,
   onDrill,
   onStep,
+  onNudge,
   onDrag,
 }: {
   t: Task;
@@ -475,6 +538,7 @@ function Card({
   onOpen: () => void;
   onDrill: () => void;
   onStep: (dir: -1 | 1) => void;
+  onNudge: (dir: -1 | 1) => void;
   onDrag: (on: boolean) => void;
 }) {
   const now = useNow(60_000);
@@ -488,6 +552,9 @@ function Card({
     } else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       onStep(e.key === "ArrowLeft" ? -1 : 1);
+    } else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      onNudge(e.key === "ArrowUp" ? -1 : 1);
     }
   };
   return (
@@ -579,6 +646,49 @@ function Card({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/** The plan: what PlanTasks lays out day by day (the same reader as ahto task plan), with what cannot fit above it. */
+function PlanView({ plan, err, open, onOpen }: { plan: Plan | null; err: string; open: string; onOpen: (id: string) => void }) {
+  if (!plan) return <Note>{planNote(plan, err)}</Note>;
+  if (!plan.days.length && !plan.misses.length) return <Note>Nothing open to plan. Tasks that are done or dropped are left out.</Note>;
+  const row = (key: string, id: string, text: ReactNode, aside: ReactNode) => (
+    <li key={key}>
+      <button
+        type="button"
+        data-plan-task={id}
+        onClick={() => onOpen(id)}
+        className={cn("hover:bg-accent flex w-full items-baseline gap-3 rounded-md px-2 py-1.5 text-left text-[13px]", open === id && "bg-accent")}
+      >
+        <span className="min-w-0 flex-1 truncate">{text}</span>
+        <span className="text-muted-foreground shrink-0 font-mono text-[11.5px] tabular-nums">{aside}</span>
+      </button>
+    </li>
+  );
+  return (
+    <div id="plan" className="scroll-thin flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <p className="text-muted-foreground text-[12.5px]">
+        {plan.planned} planned{plan.unestimated ? `, ${plan.unestimated} without hours` : ""}
+        {plan.ends_on ? `, ends ${plan.ends_on}` : ""}
+      </p>
+      {plan.truncated ? <p data-plan="truncated" className="text-destructive text-[12.5px]">The plan is cut short: only the first days are shown.</p> : null}
+      {plan.misses.length ? (
+        <section aria-label="Cannot fit" data-plan="misses" className="bg-muted/30 rounded-xl border px-3 py-2.5">
+          <h2 className="text-destructive text-[13px] font-semibold">Cannot fit ({plan.misses.length})</h2>
+          <ul>{plan.misses.map((m) => row(m.task.id, m.task.id, m.task.title, [m.due_on && `due ${m.due_on}`, missText(m)].filter(Boolean).join(" · ")))}</ul>
+        </section>
+      ) : null}
+      {plan.days.map((d) => (
+        <section key={d.day} aria-label={d.day} data-plan-day={d.day} className="bg-muted/30 rounded-xl border px-3 py-2.5">
+          <header className="flex items-baseline gap-2">
+            <h2 className="text-[13px] font-semibold">{d.day}</h2>
+            <span className="text-muted-foreground ml-auto font-mono text-[11px]">{d.hours}h</span>
+          </header>
+          <ul>{d.items.map((i) => row(`${d.day}${i.task_id}`, i.task_id, i.title, `${i.hours}h${i.ends ? " · ends" : ""}${i.due_on ? ` · due ${i.due_on.slice(5)}` : ""}`))}</ul>
+        </section>
+      ))}
+    </div>
   );
 }
 
