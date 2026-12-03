@@ -491,6 +491,10 @@ repository whose tree was never derived) and fails without the fix.
 
 `TestExportedAPIAcrossRustFiles` failed about 1 run in 15 under load at its "after a docs commit" step (`leak` and `member` answered exported). The server poller can swap in a state the crawl published before `query.Derive` wrote the new tree's `tree_files` rows (no files, not ready) or before the parse finished (one `.rs` file unparsed, not ready). Such a state answers as the parser does, by design (a partial result is never served as the derived one), until the next state. The code is right; the test queried before that next state. It now forces `refresh` after the crawl. Proof: 160 of 160 plain runs (four parallel loops), 50 of 50 with `-race`. `main` has no such test, so it cannot flake. The derive and warm path is unchanged, so no bench rerun.
 
+### Search ranking reads the derived result, proven by a test (2026-12-03, issue 631)
+
+Issue 631 asked whether `SearchSymbols` and the search index still rank by the parser's `exported` flag. They do not: both call `ExportedSQL`, the same `rustRows` path `exported_api` uses, with the same readiness rule, so no partial derived result is used. The ranking half was therefore already right on main (f5cd0969); no code changed. `TestSearchAgreesWithExportedAPIOnAnImplMember` now also covers the cross-file cases: an item in a file hidden by a private `mod x;` of another file ranks after the same name in a plain `pub mod`, and an item a cross-file `pub use` brings back ranks first, in `SearchSymbols`, in the index and in `exported_api`. With `ExportedSQLUnder` forced back to `s.exported` the test fails. Parse, query and the derive are untouched, so no bench or MCP smoke was needed.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
