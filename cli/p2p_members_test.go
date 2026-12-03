@@ -249,3 +249,18 @@ func TestCAInitFounds(t *testing.T) {
 		t.Errorf("the first certificate %d and profile %q", c.Epoch, snap.Profile())
 	}
 }
+
+// TestRekeyLandStopsWithCtx proves the wait after a rekey ends at once, with the cancel error,
+// when the context is cancelled, instead of sitting out its second.
+func TestRekeyLandStopsWithCtx(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	err := rekeyLand(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("rekeyLand on a cancelled ctx = %v, want context.Canceled", err)
+	}
+	if d := time.Since(start); d >= 900*time.Millisecond {
+		t.Fatalf("rekeyLand took %v on a cancelled ctx, want far under its second", d)
+	}
+}

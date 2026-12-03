@@ -253,9 +253,22 @@ func rekeyProve(ctx context.Context, cmd *ucli.Command, gw gwSession, file strin
 	err = rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{Proof: ed25519.Sign(key, sum[:])}, res)
 	if err == nil && bytes.Equal(res.GetCa(), pub) {
 		// A session made in the second the rekey landed is void with it; let that second pass.
-		time.Sleep(time.Second)
+		err = rekeyLand(ctx)
 	}
 	return err
+}
+
+// rekeyLand waits out the second a rekey takes to land, and stops with ctx.
+// It is tick.Sleep's twin: cli cannot import src/internal/tick (atlas ADR 0042).
+func rekeyLand(ctx context.Context) error {
+	t := time.NewTimer(time.Second)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // rekeyRedelegate has the new key delegate this node's admin key and each --admin, one
