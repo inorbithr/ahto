@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -305,6 +306,30 @@ func writeTemp(dir, bin string, r io.Reader, name string) (string, error) {
 	return f.Name(), nil
 }
 
+// OldSuffix is added to the exe's path for the copy a Windows upgrade moves aside.
+const OldSuffix = ".old"
+
+// RemoveOld deletes the .old copy of the running exe that a Windows upgrade could not delete
+// while it ran (issue #625). Call it early at startup. It does one os.Remove, only on Windows,
+// and a failure is logged at debug level and ignored.
+func RemoveOld() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		slog.Debug("upgrade: no exe path, leaving any .old file", "err", err)
+		return
+	}
+	removeOld(exe)
+}
+
+func removeOld(exe string) {
+	if err := os.Remove(exe + OldSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Debug("upgrade: could not remove the old exe", "err", err)
+	}
+}
+
 // replace moves tmp over target. Windows will not overwrite or delete a running .exe but
 // lets it be renamed, so the old file is moved aside first (and removed at once when it
 // can be, else it stays as target.old until the next upgrade).
@@ -312,7 +337,7 @@ func replace(tmp, target string) error {
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp, target)
 	}
-	old := target + ".old"
+	old := target + OldSuffix
 	_ = os.Remove(old)
 	if err := os.Rename(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

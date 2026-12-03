@@ -7,6 +7,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -296,5 +298,24 @@ func TestInstallZip(t *testing.T) {
 			}
 			leftovers(t, p)
 		})
+	}
+}
+
+// removeOld deletes exe+".old" and is fine when it is missing (issue #625).
+func TestRemoveOld(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "ahto.exe")
+	if err := os.WriteFile(exe, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removeOld(exe) // no .old file: no panic, nothing else touched
+	if err := os.WriteFile(exe+OldSuffix, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removeOld(exe)
+	if _, err := os.Stat(exe + OldSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".old still there: %v", err)
+	}
+	if _, err := os.Stat(exe); err != nil {
+		t.Errorf("exe removed: %v", err)
 	}
 }
