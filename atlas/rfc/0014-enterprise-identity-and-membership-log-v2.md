@@ -3576,3 +3576,14 @@ Built: `Lease.Voter()` (the same `Layer.voter` check the lease protocol uses), a
 `identity.Lease`; `Authorize` returns `errNotVoter` before `errLease`. Test:
 `TestAuthorizeNonVoter` (failed before). `docs/identity.md` states the rule.
 Not done: letting a non-voter member hold a read lease; no demand yet.
+
+Issue #499 (2026-12-03): the status path still said `RECONNECTING` for a node outside
+`authority.voters`, which sends a person to the network when the fix is a config line.
+Decided: a new enum value `LEASE_STATE_NOT_VOTER = 5`, not a new field. Adding a value to a
+proto3 enum is wire compatible (an old client reads an unknown number), and the state is one
+fact about the lease, so it belongs in `lease_state`, where the UI and `WatchStatus` already
+look. Built: `Service.AuthorityStatus` returns `NOT_VOTER` from `Lease.Voter()`; `ahto p2p
+status` prints a line naming `authority.voters` for that state. Tests:
+`TestAuthorityStatus` (non-voter case), `TestP2PStatusNotVoter`. `mise run proto` regenerated
+`sdk/go` and the descriptor. The python, rust and ts SDKs come from `proto:sdk` (needs the
+Buf Schema Registry) and were not regenerated. The UI has no label for the value yet.

@@ -505,6 +505,11 @@ message GetAuthorityStatusResponse {
     LEASE_STATE_SERVING_LAST_VERIFIED = 3;
     // The network has no v2 log: identity is off and the gateway works as before.
     LEASE_STATE_OFF = 4;
+    // This node is not in authority.voters, so it never holds a lease and will not
+    // reconnect. Add its peer ID to authority.voters when the network is founded, or call a
+    // voter. Added after v1 shipped: a client that does not know the value reads it as
+    // an unknown enum number, as proto3 enums allow.
+    LEASE_STATE_NOT_VOTER = 5;
   }
   // Whether this node holds a lease from the authority.
   LeaseState lease_state = 1;
