@@ -871,7 +871,6 @@ Cleanup: both gateways, the sandbox host (`ahto sandbox stop`, then `/run/ahto-s
 gone) and the ssh session were stopped by their own pids; the scratch folders on both
 machines were removed (the Go module cache needed `chmod` first); no `ahto` or `firecracker`
 process remained.
-||||||| 58c91b0c
 
 ## Live check on a Linux KVM host (2026-12-03)
 
