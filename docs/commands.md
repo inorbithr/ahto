@@ -67,6 +67,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | Command | What it does |
 |---|---|
 | `doctor` | check Git, the lake and DuckDB |
+| `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
 | `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one |

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	arrowgo "github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/status"
@@ -347,6 +348,17 @@ func owned(v any) any {
 	return v
 }
 
+// recordRow is row i of rec as a column-name map, values copied out of the record's buffers
+// (the next batch frees them). printReader's json formats and the self-review adapter share it.
+func recordRow(rec arrowgo.RecordBatch, i int) map[string]any {
+	fields := rec.Schema().Fields()
+	row := make(map[string]any, len(fields))
+	for c, f := range fields {
+		row[f.Name] = owned(rec.Column(c).GetOneForMarshal(i))
+	}
+	return row
+}
+
 // printReader prints every row of rr in the format of --output: text as aligned
 // columns with long cells clipped, csv and jsonl one row at a time, json as one array.
 func printReader(cmd *ucli.Command, rr array.RecordReader) error {
@@ -372,10 +384,7 @@ func printReader(cmd *ucli.Command, rr array.RecordReader) error {
 		for i := range int(rec.NumRows()) {
 			switch format {
 			case "json", "jsonl":
-				row := make(map[string]any, len(fields))
-				for c, f := range fields {
-					row[f.Name] = owned(rec.Column(c).GetOneForMarshal(i))
-				}
+				row := recordRow(rec, i)
 				if format == "json" {
 					all = append(all, row)
 				} else if err := enc.Encode(row); err != nil {
