@@ -86,3 +86,16 @@ Update 2026-12-03 (`TestIndexesThatDoNotFitLogOneLine` raced under `-race`, issu
   `refresh`. Without `Start` nothing warms, so nothing reads the fields while they are set, and
   warm cannot add or evict entries in the 1000-byte cache the test counts on. `parsedLake` is
   the lake half of `serveParsed`, split out so both use one fixture setup.
+
+Update 2026-12-03 (`TestGroupAddCert` raced leader election, issue 627):
+
+- Seen in CI run 47125282189 on PR 583: `group_test.go:92: node is not the leader`. Reproduced
+  with 4 to 12 copies of the test binary running at `GOMAXPROCS=1` under `-race`: the same
+  line failed, among election timeouts caused by the starvation itself. The test picked the
+  leader once, applied the frames, then called `Group.Add` on that member. The election
+  timeouts of the test cluster are 150ms, so a loaded runner can move the lead in between.
+  Product code is right to refuse: `Add` on a follower returns `raft.ErrNotLeader`.
+- Fix, test only: each `Add` goes to the voter that leads now (`leader`), is sent again on
+  `lostLead`, and the first certificate goes through the existing `install`/`propose`, which
+  already handle a commit lost with the lead. A resend refused as a bad entry after an
+  ambiguous loss counts as done when the log holds the entry's epoch. No new wait helper.
