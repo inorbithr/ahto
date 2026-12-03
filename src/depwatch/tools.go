@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // Run runs a command and returns its standard output; a test replaces it.
 type Run func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
 
-// run runs a command with env added to the process's, in a fresh temporary directory.
+// run runs a command with env added to childenv.Tools of the process's, in a fresh temporary directory.
 func run(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "ahto-deps-")
 	if err != nil {
@@ -27,7 +28,7 @@ func run(ctx context.Context, env []string, name string, args ...string) ([]byte
 	defer func() { _ = os.RemoveAll(dir) }()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return runIn(ctx, dir, append(os.Environ(), env...), name, args...)
+	return runIn(ctx, dir, append(childenv.Tools(os.Environ()), env...), name, args...)
 }
 
 // Exec runs a command in dir with exactly the environment env and returns its standard

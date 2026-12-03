@@ -96,6 +96,44 @@ func Err(name string, err error) Var {
 	return Var{name: name, kind: kindErr, s: msg, t: reflect.TypeOf(err).String()}
 }
 
+// Ptr is what the non-nil pointer p points to, copied now and read like Any, named name; a
+// nil pointer is "nil". T must hold no pointer, slice, map, interface or func (the
+// rewriter checks it): then copying *p moves nothing to the heap and p does not escape,
+// so a site that is off still costs no allocation.
+func Ptr[T any](name string, p *T) Var {
+	if p == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Any(name, *p)
+}
+
+// Ref is a pointer p named name, by type only: "nil", or its type such as "*pkg.T". It
+// never reads the pointee, so p does not escape. For a pointee that holds pointers.
+func Ref[T any](name string, p *T) Var {
+	if p == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeFor[*T]().String()}
+}
+
+// Type is an interface value x named name, by dynamic type only: "nil", or the type of
+// what it holds. It never reads the value, so x does not escape.
+func Type(name string, x any) Var {
+	if x == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeOf(x).String()}
+}
+
+// Func is a func value named name, by type only: "nil" when set is false, else its type.
+// The caller passes f != nil as set; f itself is never kept, so it does not escape.
+func Func[F any](name string, _ F, set bool) Var {
+	if !set {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	return Var{name: name, kind: kindString, s: reflect.TypeFor[F]().String()}
+}
+
 // capture copies the values of one hit within its byte budget.
 type capture struct {
 	left   int
