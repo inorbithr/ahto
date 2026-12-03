@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -362,11 +364,11 @@ func TestOnSigned(t *testing.T) {
 func TestOfflineCheckpoint(t *testing.T) {
 	f := newV2(t)
 	randomRun(t, f, 17, 40, func(int) {})
-	body, err := f.log.CheckpointUnsigned()
+	body, err := f.log.Unsigned(nil, Draft{Kind: KindCheckpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := SignCheckpoint(f.log.Network(), f.ca, body)
+	raw, err := SignOffline(f.log.Network(), f.ca, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,12 +381,12 @@ func TestOfflineCheckpoint(t *testing.T) {
 		t.Fatalf("kind %d, %v", e.Kind, err)
 	}
 
-	stale, err := f.log.CheckpointUnsigned()
+	stale, err := f.log.Unsigned(nil, Draft{Kind: KindCheckpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.add(t, f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
-	raw, err = SignCheckpoint(f.log.Network(), f.ca, stale)
+	raw, err = SignOffline(f.log.Network(), f.ca, stale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,11 +395,11 @@ func TestOfflineCheckpoint(t *testing.T) {
 	}
 
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	if _, err := SignCheckpoint(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
+	if _, err := SignOffline(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another key: %v", err)
 	}
-	body[1] = KindDelegate
-	if _, err := SignCheckpoint(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
+	body[1] = KindPolicy
+	if _, err := SignOffline(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another kind: %v", err)
 	}
 }
@@ -428,9 +430,11 @@ func FuzzDecodeState(f *testing.F) {
 
 // pinnedState is the SHA-256 of the state checkpoint of testdata/checkpoint-pinned.v2, a
 // fixed log of every entry kind that changes the state, refused ones and re-admitted
-// workloads included. It was taken before #488 changed how the state is held: a change
-// that moves it changes the checkpoint bytes, which the disk format does not allow.
-const pinnedState = "8d0a93da2f794317c1d8128008a85a3ff3ccf0c7590a51557eb7f1dce5f9b55f"
+// workloads included. A change that moves it changes the checkpoint bytes, which the disk
+// format allows only with a new checkpointVersion. It was taken before #488 changed how the
+// state is held, and again on 2026-12-03 when the CA rekey added its fields and moved
+// checkpointVersion to 2 (the bytes held across #488, which is what the pin proved).
+const pinnedState = "1bdc378852c5e6478bf6c6881b63c83aa21b7f916dd21b1966eb0e2046f7fae8"
 
 // TestCheckpointBytesPinned: the checkpoint bytes of a fixed log do not move, both from a
 // full apply and from a decode of those bytes (#488).
@@ -450,4 +454,42 @@ func TestCheckpointBytesPinned(t *testing.T) {
 	if !bytes.Equal(s.encode(), b) {
 		t.Fatal("a decoded checkpoint encodes to other bytes")
 	}
+}
+
+// pinnedStateV1 is the SHA-256 of the state body of testdata/checkpoint-pinned.v1, the
+// checkpoint format 1 bytes of the same fixed log, taken before the CA rekey added its fields.
+const pinnedStateV1 = "8d0a93da2f794317c1d8128008a85a3ff3ccf0c7590a51557eb7f1dce5f9b55f"
+
+// A node whose stored checkpoint is of format 1, written before the CA rekey, does not read
+// it as a version 2 one: the checkpoint is ignored and the restore applies every entry, with
+// no entry lost and the state a full apply gives.
+func TestCheckpointV1FallsBackToReplay(t *testing.T) {
+	old, err := os.ReadFile(filepath.Join("testdata", "checkpoint-pinned.v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(old[checkpointHdr:])); got != pinnedStateV1 || old[len(checkpointTag)] != 1 {
+		t.Fatalf("the v1 fixture changed: body sha256 %s, version %d", got, old[len(checkpointTag)])
+	}
+	if _, _, err := ParseCheckpoint(old); !errors.Is(err, ErrCheckpoint) {
+		t.Fatalf("a format 1 checkpoint parsed as format %d: %v", checkpointVersion, err)
+	}
+	l, err := LoadLogV2(filepath.Join("testdata", "checkpoint-pinned.v2"), "acme", nil, testMethods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raws := l.raws()
+	cp := Checkpoint{N: binary.BigEndian.Uint64(old[len(checkpointTag)+1:]), Raw: old}
+	copy(cp.Head[:], old[len(checkpointTag)+9:])
+	if cp.N != uint64(len(raws)) || cp.Head != l.Head() {
+		t.Fatalf("the fixture is for %d entries, the log has %d", cp.N, len(raws))
+	}
+	got, err := restoreFrom(t, raws, &Trust{N: cp.N, Head: cp.Head}, &cp)
+	if err != nil {
+		t.Fatalf("a format 1 checkpoint failed the restore: %v", err)
+	}
+	if got.Started() != 0 || got.Len() != uint64(len(raws)) {
+		t.Fatalf("started at %d with %d entries of %d: the old checkpoint was used or entries were lost", got.Started(), got.Len(), len(raws))
+	}
+	sameState(t, "format 1", got, l)
 }
