@@ -638,6 +638,15 @@ moves a reused id to the end so `Prune` cannot delete the newest bundle, and `St
 syncs the temporary file and the folder before and after the rename. A failed-unit alert for
 `ahto-bundle.service` is a follow-up issue, not built.
 
+2026-12-03, publisher review leftovers (fix/bundle-review-leftovers, refs #535): `latest.sig`
+removed from the package doc (the signature is embedded in `latest.json`); `objstore` now uses
+a client with a 2 hour timeout instead of `http.DefaultClient`, and its retry wait ends when
+the context does (tested); `bundle.Build` tests for a size mismatch and for names that escape
+the bundle root; the missing-settings check moved to `checkPublishEnv` and is tested to name
+variables and never values; `Publisher.Now` kept, it is the same clock injection the repo uses
+elsewhere (`source`, `depwatch`, `task`), and is now commented as such. The download side
+(#535) must check `latest.json`'s `ManifestSHA256` against the manifest it fetches.
+
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
 checks signatures with the query string, signed body hashes and part checksums; the bundle

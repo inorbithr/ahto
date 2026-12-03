@@ -7,7 +7,8 @@
 //	objects/<sha256[:2]>/<sha256>        every file of every bundle, named by its content
 //	<prefix>/<id>/manifest.json          the file list, one entry per lake file
 //	<prefix>/<id>/manifest.sig           ed25519 signature over the manifest bytes
-//	<prefix>/latest.json, latest.sig     the pointer to the newest id, written last
+//	<prefix>/latest.json                 the pointer to the newest id (its signature is embedded
+//	                                     in the file), written last
 package bundle
 
 import (

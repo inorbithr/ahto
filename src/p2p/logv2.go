@@ -86,12 +86,12 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = rekeyReader
+const ReaderVersion = admitReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 2
+const VerifyVersion = 3
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
@@ -105,6 +105,15 @@ const RekeyReader = rekeyReader
 const (
 	rekeyReader = 4
 	maxReader   = ReaderVersion
+)
+
+// admitReader is the reader version from which apply refuses an admit with no person for a
+// peer that is live already (#571). Logs written before it hold such admits, so the rule
+// applies only once the log's KindMinReader is this high, and a replay of an older log
+// decides as it did. AdmitReader is admitReader, for the service that writes the entry.
+const (
+	admitReader = 5
+	AdmitReader = admitReader
 )
 
 const (
