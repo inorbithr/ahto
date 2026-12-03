@@ -90,6 +90,9 @@ type Task struct {
 	Dir      string // the folder the agent works in; empty: a new empty folder
 	System   string // extra system prompt
 	MaxTurns int    // tool rounds; 0 means DefaultMaxTurns for a chat agent and no limit for claude
+	// EditPaths are the paths a run on a peer declared it would change; a patch that
+	// changes others is recorded as refused (RunEventRefusedPaths). Empty declares nothing.
+	EditPaths []string
 
 	// The fields below shape a claude run; other agents ignore them.
 	Tools    []string // built-in tools it may use: nil keeps the CLI's set, empty means none

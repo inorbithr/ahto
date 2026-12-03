@@ -83,6 +83,12 @@ pub struct RunRequest {
     /// With on set: hosts the sandbox may reach beside the model API. No wildcards.
     #[prost(string, repeated, tag="11")]
     pub egress_hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: the paths the run says it will change, files or folders relative to the
+    /// repository's top (no absolute path, no .. part). A patch that changes any other path
+    /// is refused when it is applied and listed in the run's refused_paths event. Empty
+    /// declares nothing and holds the run to nothing.
+    #[prost(string, repeated, tag="12")]
+    pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// RunResponse is one message of the Run stream.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -132,6 +138,9 @@ pub struct AskRequest {
     /// With on set: hosts the sandbox may reach beside the model API. No wildcards.
     #[prost(string, repeated, tag="11")]
     pub egress_hosts: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// With on set: the paths the run says it will change; see RunRequest.edit_paths.
+    #[prost(string, repeated, tag="12")]
+    pub edit_paths: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// AskResponse is the output of Ask.
 #[derive(Clone, PartialEq, ::prost::Message)]
