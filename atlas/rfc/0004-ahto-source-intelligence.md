@@ -2419,7 +2419,9 @@ Decided:
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
     `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
-    `predeclared` (calls only) or `none`. Local variables, fields, predeclared names and
+    `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
+    name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
+    ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and
     names that a call already holds are not in `symbol_refs`.
   - `imports` gains `name` (the name the file uses: the alias, else the last path element
     without a `/vN` suffix, a `.vN` suffix, a `go-` prefix or a `-go` suffix), `end_byte` and

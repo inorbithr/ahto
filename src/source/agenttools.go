@@ -202,6 +202,14 @@ func underDir(x, d string) string {
 	return `(` + x + ` = ` + d + ` OR ends_with(` + x + `, '/' || ` + d + `))`
 }
 
+// importOf is the SQL that says import path x names the directory d: as underDir does,
+// or d is x under a src root, as in GOROOT (import "net/url" is the directory src/net/url
+// of golang/go). Only that root: a bare suffix would let import "net/url" name
+// src/cmd/internal/net/url. A file found only under vendor/ is not parsed, so it holds no callee.
+func importOf(x, d string) string {
+	return `(` + underDir(x, d) + ` OR ` + d + ` = ('src/' || ` + x + `) OR ends_with(` + d + `, '/src/' || ` + x + `))`
+}
+
 // extOf is the SQL of the extension of a path column, so a match stays in one language.
 func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
 
@@ -374,10 +382,10 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
-  JOIN imports i ON ` + underDir("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
+  JOIN imports i ON ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
-  OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + underDir("c.import_path", "d.dir") + `)
+  OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
   OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -397,7 +405,7 @@ FROM d JOIN symbol_refs x ON x.name = d.name JOIN f rf ON rf.oid = x.blob_oid
 LEFT JOIN symbols us ON us.blob_oid = x.blob_oid AND us.idx = x.symbol_idx
 WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
-  OR (x.resolution = 'import' AND d.dir <> '' AND ` + underDir("x.import_path", "d.dir") + `)
+  OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
   OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
 
