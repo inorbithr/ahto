@@ -80,8 +80,7 @@ jobs:
           # A real crawl of this checkout (local path, newest commit, no parse) makes a lake.
           "$exe" crawl --depth 1 --no-parse "$GITHUB_WORKSPACE"
           "$exe" query sql "select count(*) as commits from commits" | tee query.out
-          grep -qE "[1-9]" query.out| tee query.out
-          grep -q 42 query.out
+          grep -qE "[1-9]" query.out
       - name: smoke, the lake lock (LockFileEx)
         run: mise exec -- go test -tags duckdb_arrow -count=1 ./src/lake ./src/upgrade
       # get.ps1 in Windows PowerShell 5.1, the one every Windows has.
