@@ -1238,6 +1238,80 @@ and both answers equal `Lookup` at the head. `go test ./src/query/... ./src/sour
 Left: what remains of a file read is `entries.stats` (`path_changes`, 14 to 31 ms) and the
 blob read.
 
+### The head index off the warm-up wait (2026-12-03)
+
+Asked: the merge of the head index (#652) slowed the warm-up wait and the first reads
+that race it, and the fix must keep the warm-read gains. This supersedes the line above
+that says the warm-up "builds it right after `ResolveHeads`".
+
+Found, on an APFS clone of the 10-repository lake, medians of 5, main before the merge
+against main after it:
+
+| Measure | Before #652 | After #652 |
+|---|---|---|
+| Warm-up wait | 1502 ms | 1691 ms |
+| Sync test, initial warm-up | 106 ms | 185 ms |
+| Cold first read racing the warm-up, `README.md` | 152 ms | 219 ms |
+| The same, `src/strings/builder.go` | 435 ms | 508 ms |
+
+Two changes of #652 sit in the serial part of the warm-up. `IndexHeads` ran right after
+`ResolveHeads`, and `WarmChain` read the `.mailmap` and the author key of each repository,
+one repository after the other. Moving only `IndexHeads` did not bring the wait back; the
+author key was the larger part.
+
+Decided and built:
+
+- `WarmChain` builds the commit graph and the chain again and nothing else.
+- `Repo.WarmAuthors` reads the `.mailmap` and the author key. The gateway runs it for every
+  repository in parallel, with `IndexHeads`, in one background step that starts when the
+  chain warm-up is done (`Server.indexHeads`). It holds a user of the state and stops when
+  the state is replaced.
+- A read never waits for either. Until the index exists a read takes `ResolveHeads` and the
+  batched walk of `HoldersOfPath`, the path from before #652. `KeepFrom` still carries the
+  index and the author key to the next state.
+
+Proof: `TestGetFileBeforeAndAfterHeadIndex` reads a path before and after the index exists
+and requires equal answers, with `file.lookup` spans only before.
+`BenchmarkGetFileColdRace` times a read that races the warm-up of a new gateway state.
+
+Cost of the choice: a read in the first moments after the warm-up wait takes the walk, as
+before #652, until the background step is done (about 35 ms for the index on this lake).
+
+#### Round two (2026-12-03): what was left on the warm-up path
+
+Asked: the wait was still 124 to 212 ms over before #652, and the cold read of
+`src/strings/builder.go` was unproven. Diffed `warmHeads`, `WarmChain`, `ResolveHeads` and
+the server start between before #652 (975f2b1f) and round one (0a6da305): the serial path
+is now the same queries in the same order. What #652 added is only `IndexHeads` and the
+author key, both now after the wait. What stays: the background step (the index and the
+authors) still runs right after the warm-up and shares the CPU with the first reads for
+about 60 to 90 ms; that is the price of the faster reads that follow.
+
+Measured on an APFS clone of the lake, 6 runs of each build alternated in one set, the
+warm-up wait over 48 samples per build (set 2 repeats it with the final harness):
+
+| Measure (median, min to max) | Before #652 | Main | Branch |
+|---|---|---|---|
+| Warm-up wait, set 1 | 1068 ms | 1255 ms | 1074 ms |
+| Warm-up wait, set 2 | 1067 ms (996 to 1234) | 1246 ms (1158 to 1427) | 1079 ms (1002 to 1198) |
+| Cold, `README.md`, first read | 97 ms (93 to 100) | 125 ms (101 to 148) | 96 ms (91 to 101) |
+| Cold, `src/strings/builder.go` | 355 ms (294 to 406) | 445 ms (297 to 498) | 354 ms (282 to 521) |
+| Cold, `tokio/src/sync/notify.rs` | 411 ms (381 to 470) | 389 ms (356 to 412) | 457 ms (386 to 517) |
+| Named repository, `builder.go`, fresh | 283 ms | 386 ms | 294 ms |
+| Named repository, `notify.rs`, fresh | 269 ms | 398 ms | 348 ms |
+| After the wait and the index, `README.md` | 50 ms | 0.03 ms | 0.03 ms |
+| After the wait and the index, `builder.go` | 181 ms | 30 ms | 29 ms |
+
+The wait is within noise of before #652 (+12 ms) and main is 180 ms over. The warm-read
+gains of #652 are all kept. Still open: the cold `notify.rs` reads on the branch are 45 to
+80 ms over before #652 (the ranges overlap); the cause was not found, the likely one is the
+background step of an earlier state of the same test process.
+
+`TestFirstReadLake` now waits for the index (`state.indexed`, closed when the background
+step is done) and logs it: the index is ready 57 to 91 ms after the wait. DuckDB spilled
+nothing on this lake (the spill directory stayed empty); there is no setting for a 4 GB cap
+(`openViews` sets only the memory limit), so the cap was not applied.
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
@@ -1260,3 +1334,50 @@ blob read.
   first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.
+
+### Round four: where the head index step runs (2026-12-03)
+
+The gate was no read slower than main. Cold `notify.rs` (about 616 against 475 ms) and the named
+fresh `builder.go` (478 against 361 ms) stayed over main when a read races the warm-up. Variants,
+6 alternating runs each against main f5cd0969 (cold notify.rs / cold builder.go, medians in ms):
+index after WarmRust (the PR) 616 / 367; before WarmRust 673 / 318; before WarmHeads 712 / 474;
+synchronous before WarmHeads 839 / 524; synchronous before WarmRust 711 / 382; authors serial or
+off 627 to 685; no index step 750 against main 589 / 469. The no-index row shows the cause: on
+main the index exists right after ResolveHeads, so a racing read finds it; here the read walks the
+tree until the background step is done, about 100 ms, inside main's own spread (330 to 780 ms).
+Moving the step back costs the warm-up wait 190 ms. `IndexHeads` is a single DuckDB query, so
+the GOMAXPROCS/2 limit has nothing to cut. No variant beats main on all four rows; the PR keeps
+the position that wins the wait and the cold builder.go, and #655 holds the rest.
+
+### Round five: a read builds the head index itself (2026-12-03)
+
+Round four found that a read racing the warm-up walks the tree because the index, built after
+`WarmRust`, is not there yet, where on main it was built right after `ResolveHeads`. The fix
+that was left open (#655): let the read that needs the index build it, and share one build.
+`Server.buildHeadIndex` runs `ResolveHeads` and `IndexHeads` once per state behind a slot of
+one (`state.headIdx`, `headIdxDone`). `holdersOfPath` and the file read call it before they
+look; the background step after `WarmRust` calls the same function (a no-op when a read got
+there first) and still builds the authors. A read that comes while the build is in flight
+waits for it (bounded by its own context) instead of walking. The warm-up wait is unchanged:
+it does not build the index.
+
+Measured with `TestFirstReadLake` on an APFS clone of the 10-repository lake, 8 alternating runs
+per build on a busy Mac (load 20 or more, so absolute numbers are higher than in round four;
+only the alternating comparison counts). Medians in ms (min to max):
+
+| Measure | Main f5cd0969 | #654 at 53b8507f | This round |
+|---|---|---|---|
+| Warm-up wait | 2348 (1975 to 3181) | 2250 (1902 to 4346) | 2218 (2040 to 4980) |
+| Cold `README.md` | 147 (118 to 250) | 119 (107 to 146) | 88 (82 to 145) |
+| Cold `builder.go` | 618 (400 to 925) | 441 (385 to 807) | 286 (267 to 380) |
+| Cold `notify.rs` | 612 (457 to 2081) | 911 (756 to 1082) | 338 (246 to 605) |
+| Named fresh `builder.go` | 549 (398 to 650) | 503 (338 to 747) | 352 (286 to 542) |
+| Named fresh `notify.rs` | 931 (731 to 1767) | 850 (541 to 1563) | 615 (390 to 1486) |
+| After the wait, `builder.go` | 114 | 87 | 86 |
+| After the wait, `notify.rs` | 133 | 85 | 86 |
+
+Every row is at or below main's median. MCP smoke (`source_get_file`: README, a range, a missing
+path, a directory, a named repo, a path only) gave identical hashes on main and this build;
+`source_list_repositories` differs between two runs of the same binary (its size changes), so it
+is not a signal. `go test -race` on `src/query` and `src/source` pass; golangci-lint 0 issues.
+`TestReadBuildsHeadIndex` checks a read before any warm-up builds the index and walks no tree.

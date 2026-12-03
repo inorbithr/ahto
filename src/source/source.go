@@ -140,6 +140,13 @@ type state struct {
 	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
+	// indexed is closed when the background build of the head files and authors is done.
+	indexed     chan struct{}
+	indexedOnce sync.Once
+	// headIdx is the one build of the head files (Server.buildHeadIndex): a slot of one that
+	// the builder holds, and headIdxDone once a build finished.
+	headIdx     chan struct{}
+	headIdxDone atomic.Bool
 	// gone is closed when a newer state replaces this one.
 	gone  chan struct{}
 	users sync.WaitGroup
@@ -301,7 +308,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, nil
 	}
 	ans := s.settings.Limits.Answers()
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), indexed: make(chan struct{}), headIdx: make(chan struct{}, 1), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -397,28 +404,15 @@ func (s *Server) swap(st *state) {
 // stops when the state is replaced.
 func (s *Server) warmHeads(st *state) {
 	defer st.users.Done()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := st.untilGone()
 	defer cancel()
-	go func() {
-		select {
-		case <-st.gone:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
 	// The heads, the files of each head, commit graphs and default branch chains first: a
 	// read with no repository needs them all (#644), and together they cost less than
 	// head_reach.
 	start := time.Now()
-	repos := make([]*query.Repo, 0, len(st.repos))
-	for _, r := range st.repos {
-		repos = append(repos, r)
-	}
+	repos := st.reposOf()
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
-	}
-	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
-		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	for _, r := range repos {
 		if ctx.Err() != nil {
@@ -428,6 +422,16 @@ func (s *Server) warmHeads(st *state) {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}
 	}
+	// The head files are built once the rest of the warm-up is done, off the path the
+	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
+	// batched walk until they are there), and building them inside the warm-up cost 189 ms
+	// more than before #652 (2026-12-03).
+	defer func() {
+		if ctx.Err() == nil {
+			st.users.Add(1)
+			go s.indexHeads(st, repos)
+		}
+	}()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: chain warm-up")
 	start = time.Now()
 	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
@@ -445,9 +449,93 @@ func (s *Server) warmHeads(st *state) {
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: rust warm-up")
 }
 
+// indexHeads builds the head file index of the state's repositories (query.IndexHeads) and
+// stops when the state is replaced. It holds a user of the state, as warmHeads does.
+func (s *Server) indexHeads(st *state, repos []*query.Repo) {
+	defer st.users.Done()
+	defer st.closeIndexed()
+	ctx, cancel := st.untilGone()
+	defer cancel()
+	start := time.Now()
+	var wg sync.WaitGroup
+	for _, r := range repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.WarmAuthors(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
+			}
+		}()
+	}
+	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head files warm-up")
+	}
+	wg.Wait()
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
+}
+
+// buildHeadIndex resolves the heads and builds the head file index of repos (query.IndexHeads)
+// once for the state: the background step and a read that comes before it share the one
+// build, and a read waits for a build in flight rather than walk the tree itself, as it found
+// the index ready right after ResolveHeads before the build moved off the warm-up wait
+// (#654, #655). It returns when ctx ends too.
+func (s *Server) buildHeadIndex(ctx context.Context, st *state, repos []*query.Repo) error {
+	if st.headIdxDone.Load() || st.engine == nil || st.headIdx == nil {
+		return nil
+	}
+	select {
+	case st.headIdx <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-st.headIdx }()
+	if st.headIdxDone.Load() {
+		return nil
+	}
+	if err := st.engine.ResolveHeads(ctx, repos); err != nil {
+		return err
+	}
+	if err := st.engine.IndexHeads(ctx, repos); err != nil {
+		return err
+	}
+	st.headIdxDone.Store(true)
+	return nil
+}
+
+// reposOf is the repositories of the state, in no order.
+func (st *state) reposOf() []*query.Repo {
+	repos := make([]*query.Repo, 0, len(st.repos))
+	for _, r := range st.repos {
+		repos = append(repos, r)
+	}
+	return repos
+}
+
+// untilGone returns a context that ends when the state is replaced or cancel is called.
+func (st *state) untilGone() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		select {
+		case <-st.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// closeIndexed marks the background build of the head files as over (done, cut short or
+// never started), so a waiter on indexed never hangs.
+func (st *state) closeIndexed() {
+	if st.indexed != nil {
+		st.indexedOnce.Do(func() { close(st.indexed) })
+	}
+}
+
 // retire waits for the calls on the state, then closes its engine and lake.
 func (st *state) retire() {
 	st.users.Wait()
+	st.closeIndexed()
 	if st.engine != nil {
 		_ = st.engine.Close()
 	}
@@ -560,9 +648,9 @@ func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]s
 	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
-	repos := make([]*query.Repo, 0, len(st.repos))
-	for _, r := range st.repos {
-		repos = append(repos, r)
+	repos := st.reposOf()
+	if err := s.buildHeadIndex(ctx, st, repos); err != nil && ctx.Err() != nil {
+		return nil, err
 	}
 	ids, err := st.engine.HoldersOfPath(ctx, repos, path)
 	if err == nil {

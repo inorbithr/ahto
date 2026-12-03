@@ -230,16 +230,24 @@ func TestGetFileRangeSkipsOwners(t *testing.T) {
 	}
 }
 
-// BenchmarkGetFileCold is the first get_file of a path on a gateway that has served nothing
-// (a new snapshot state, the case that follows each manifest a busy gateway installs). It
-// reports the phases File spent its time in (issue 348) and, as past-end, the first call that
-// asks for a line past the end of the file, which is refused.
-func BenchmarkGetFileCold(b *testing.B) {
+// coldLake is the settings of a lake with the bench repository crawled and parsed, for the
+// benchmarks that start a server on it per iteration.
+func coldLake(b *testing.B) lake.Settings {
+	b.Helper()
 	w := benchRepo(b)
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(b.TempDir(), "lake")
 	crawlParsed(b, s, w)
+	return s
+}
+
+// BenchmarkGetFileCold is the first get_file of a path on a gateway that has served nothing
+// (a new snapshot state, the case that follows each manifest a busy gateway installs). It
+// reports the phases File spent its time in (issue 348) and, as past-end, the first call that
+// asks for a line past the end of the file, which is refused.
+func BenchmarkGetFileCold(b *testing.B) {
+	s := coldLake(b)
 	for _, arm := range []struct {
 		name  string
 		start int32
@@ -390,11 +398,7 @@ func TestLoginsOf(t *testing.T) {
 // last read (another repository was crawled): the state is new and its cache cold, so
 // without the cross-manifest answer it costs what BenchmarkGetFileCold/whole does.
 func BenchmarkGetFileNewManifest(b *testing.B) {
-	w := benchRepo(b)
-	var s lake.Settings
-	s.SetDefaults()
-	s.Dir = filepath.Join(b.TempDir(), "lake")
-	crawlParsed(b, s, w)
+	s := coldLake(b)
 	srv, err := New(s, "bench", zerolog.Nop())
 	if err != nil {
 		b.Fatal(err)
@@ -427,4 +431,47 @@ func BenchmarkGetFileNewManifest(b *testing.B) {
 		d += time.Since(t)
 	}
 	b.ReportMetric(float64(d)/float64(b.N), "call-ns")
+}
+
+// BenchmarkGetFileColdRace is the first get_file with a path and no repository on a gateway
+// that has just started, so the read races the warm-up: it never waits for the head file
+// index, it takes ResolveHeads and the batched walk until the index is there. "named" gives
+// the repository, as BenchmarkGetFileCold does.
+func BenchmarkGetFileColdRace(b *testing.B) {
+	s := coldLake(b)
+	for _, named := range []bool{false, true} {
+		name := "path-only"
+		if named {
+			name = "named"
+		}
+		b.Run(name, func(b *testing.B) {
+			var d time.Duration
+			for range b.N {
+				b.StopTimer()
+				srv, err := New(s, "bench", zerolog.Nop())
+				if err != nil {
+					b.Fatal(err)
+				}
+				req := &sourcev1.GetFileRequest{Path: benchTargetPath}
+				if named {
+					repos, err := srv.ListRepositories(b.Context(), &sourcev1.ListRepositoriesRequest{})
+					if err != nil {
+						b.Fatal(err)
+					}
+					req.Repo = repos.GetRepositories()[0].GetId()
+				}
+				srv.Start() // the warm-up starts now; the read races it
+				b.StartTimer()
+				t := time.Now()
+				_, err = srv.GetFile(b.Context(), req)
+				d += time.Since(t)
+				b.StopTimer()
+				if err != nil {
+					b.Fatal(err)
+				}
+				_ = srv.Close()
+			}
+			b.ReportMetric(float64(d)/float64(b.N), "call-ns")
+		})
+	}
 }

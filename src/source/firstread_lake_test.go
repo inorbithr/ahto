@@ -50,7 +50,16 @@ func TestFirstReadLake(t *testing.T) {
 			st.users.Add(1)
 			t0 := time.Now()
 			srv.warmHeads(st)
-			t.Logf("  warm-up waited %v", time.Since(t0).Round(time.Millisecond))
+			waited := time.Since(t0)
+			t.Logf("  warm-up waited %v", waited.Round(time.Millisecond))
+			// The head files and authors are built after the warm-up, in the background: a
+			// read before they are there takes the walk, so the reads below start when they are.
+			select {
+			case <-st.indexed:
+				t.Logf("  index ready %v after the wait", (time.Since(t0) - waited).Round(time.Millisecond))
+			case <-time.After(time.Minute):
+				t.Fatal("the head index was not built in a minute")
+			}
 		}
 		return srv
 	}
