@@ -34,6 +34,6 @@ On 2026-12-03, 174 of the local lake's 14,376 `skipped_generated` Go blobs were 
 
 - One `ahto parse` after upgrading parses those blobs once. A blob held only at generated paths
   is still skipped.
-- A rows' path is chosen by the query that reads it, so the vendored path answers with the same
-  symbols as the package's own path. Queries that should leave vendored code out filter on
+- Both paths of such a blob read the same symbols, the vendored one included. Queries that
+  should leave vendored code out filter on
   `file_versions.is_vendor`, as before.
