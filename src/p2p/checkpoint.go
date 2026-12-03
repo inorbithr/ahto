@@ -190,10 +190,10 @@ func (s *state) encode() []byte {
 		w.h(p.adm)
 		w.t(p.live)
 		w.u(uint64(p.roles))
-		w.u(uint64(len(p.scoped)))
-		for _, g := range sortedKeys(p.scoped) {
+		w.u(uint64(len(p.scopes())))
+		for _, g := range sortedKeys(p.scopes()) {
 			w.s(g)
-			w.u(uint64(p.scoped[g]))
+			w.u(uint64(p.scopes()[g]))
 		}
 		w.u(uint64(len(p.grants)))
 		for _, g := range p.grants {
@@ -332,10 +332,10 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 	for i := range ps {
 		p := &principal{adm: r.h(), live: r.t(), roles: RoleSet(r.u())}
 		if n := r.n(); n > 0 {
-			p.scoped = make(map[string]RoleSet, n)
+			p.more = &extra{scoped: make(map[string]RoleSet, n)}
 			for range n {
 				g := r.s()
-				p.scoped[g] = RoleSet(r.u())
+				p.more.scoped[g] = RoleSet(r.u())
 			}
 		}
 		if n := r.n(); n > 0 {
@@ -356,7 +356,7 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		return ps[i]
 	}
 	for range r.n() {
-		k := r.s()
+		k := s.keys.of(r.bs())
 		if p := pick(); p != nil {
 			p.id = k
 			s.who[k] = p
@@ -375,11 +375,11 @@ func decodeState(b []byte, network string, ca []byte) (*state, error) {
 		return b
 	}
 	for range r.n() {
-		k := r.s()
+		k := s.keys.of(r.bs())
 		s.peers[peer.ID(k)] = bind()
 	}
 	for range r.n() {
-		k := r.s()
+		k := s.keys.of(r.bs())
 		s.creds[k] = bind()
 	}
 	for range r.n() {

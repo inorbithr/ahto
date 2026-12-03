@@ -397,6 +397,11 @@ pub struct ListRunsRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="4")]
     pub page_token: ::prost::alloc::string::String,
+    /// Only the runs this peer holds or held: a dispatch peer's name from
+    /// agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
+    /// Empty for all.
+    #[prost(string, tag="5")]
+    pub peer: ::prost::alloc::string::String,
 }
 /// ListRunsResponse is the output of ListRuns.
 #[derive(Clone, PartialEq, ::prost::Message)]

@@ -27,7 +27,7 @@
 (*     (which the gater asks first when the node follows one) are left    *)
 (*     out.                                                                *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets, Common
+EXTENDS Naturals, Sequences, FiniteSets, TLC, Common
 
 CONSTANTS
     Nodes,      \* nodes of the network, each with a log in memory and a log file on disk
@@ -295,9 +295,12 @@ NoSilentFileDrop == ~fileDrop
 \* make a node log an incident.
 ForksAlwaysIncident == ~quietFork
 
-\* A state constraint for forkclass: one node holds a longest log at a time, which cuts the
-\* states to what a fork needs (one side longer) and keeps the run inside CI's limit.
+\* For forkclass: one node holds a longest log at a time (a fork needs one side longer), and
+\* the two nodes are interchangeable, and no entry revokes, which together keep the run inside CI's limit.
 OneLongest == Cardinality({n \in Nodes : Len(log[n]) = MaxLen}) <= 1
+NodeSym == Permutations(Nodes)
+\* Revoking a peer plays no part in how a fork is classed, so forkclass leaves it out.
+NoRevoke == \A n \in Nodes : \A i \in 1..Len(log[n]) : log[n][i].act # "revoke"
 
 \* A state constraint for the cfgs that check the log alone: no peer connects, which keeps
 \* the longer logs those cfgs need inside a minute.

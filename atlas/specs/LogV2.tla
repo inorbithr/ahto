@@ -9,7 +9,7 @@
 (*     the signer must be an admin at the entry's index. Delegate and      *)
 (*     Undelegate (snapshot.go:695-708) are the CA's alone and never name  *)
 (*     the CA's own key.                                                   *)
-(*   - LogV2.append (snapshot.go:1206): an entry at a held index that      *)
+(*   - LogV2.append (snapshot.go:1297): an entry at a held index that      *)
 (*     differs is ErrFork or ErrBadEntry (not modelled: ErrGap, an entry   *)
 (*     past the next index; an entry at the next index must chain).        *)
 (*     Where it chains on our entry before it, ErrFork when its signer was *)
@@ -222,7 +222,7 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
-\* A fork signed by a key this log names is reported as a fork (ErrFork, snapshot.go:1234).
+\* A fork signed by a key this log names is reported as a fork (ErrFork, snapshot.go:1325).
 \* The receiver asks whether the signer was an admin at that index where the entry chains
 \* on ours, and whether it names the signer where the entry chains elsewhere. A key it
 \* never names reads as a bad entry, so a stranger cannot make a node log an incident.

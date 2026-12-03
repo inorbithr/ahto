@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	stdtls "crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -603,6 +604,90 @@ func TestMembersRevokedLateConnection(t *testing.T) {
 	close(release)
 	<-started
 	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
+}
+
+// A peer the log has revoked gets no members log from a sync stream it opens, even before
+// the node's enforce has closed its connection.
+func TestSyncChecksAccessPerStream(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	// The revoke reaches a's log without enforce running, as in the window before it does.
+	if _, err := na.log.Merge(l.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := nb.Sync(t.Context(), na.ID()); err == nil {
+		t.Fatal("a served its members log to revoked b on a new sync stream")
+	}
+}
+
+// A revoke that lands while a sync is running ends it: the entries b has not yet received
+// are not sent, though the stream was opened and the first bytes written while b was allowed.
+func TestSyncStopsWhenRevokedMidExchange(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	// b opens a sync and reads a's head, so a's handler is inside the exchange.
+	st, err := nb.h.NewStream(t.Context(), na.ID(), Proto(net.ID, "members"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Reset() }()
+	_ = st.SetDeadline(time.Now().Add(10 * time.Second))
+	dec := json.NewDecoder(st)
+	var head syncHead
+	if err := dec.Decode(&head); err != nil {
+		t.Fatal(err)
+	}
+
+	// The revoke reaches a's log, without enforce running, while the exchange is open.
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.log.Merge(l.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	// b says it holds nothing, so a would send its whole log.
+	if err := json.NewEncoder(st).Encode(syncHead{}); err != nil {
+		t.Fatal(err)
+	}
+	var m syncMsg
+	if err := dec.Decode(&m); err == nil {
+		t.Fatalf("a sent revoked b %+v in the middle of a sync", m)
+	}
 }
 
 // A sync that saves the log file takes in what an admin tool appended to it (saveLog).
