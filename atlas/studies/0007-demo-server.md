@@ -1219,6 +1219,26 @@ ready pull request, then deploy.
 - **Public safety.** The live page and its scripts (1.33 MB) had no secret, token, home
   path, private key, unmasked email or private address.
 
+## UI at f7fa413: run page, task plan view and Debugger peers (2026-12-03)
+
+- **f7fa413, deployed at 03:33:59 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit, not the shared checkout. The served version
+  reports `v0.1.4-123-gf7fa4134`, and the live entry script (`index-CsqB1ExP.js`) is the
+  one this build made.
+- **What it covers since 0ab08ce.** 78 merges. For the UI: #334 (the run page shows the
+  prompt, the answer and the changes), #476 (the task plan view and order inside a column),
+  #473 (tool calls and a Peer filter in the Debugger Runs tab), #475 (probeable lines marked
+  in the code view) and the Agent session page that reads each call in a few words. For the
+  engine: the probe build wrapper and typed capture (#438, #469, #472, #470), code search
+  from an in-memory index per head and per repository (#454, #466, #484), each client SQL
+  query in its own process (#376), output schemas for every MCP tool (#389, #445), and the
+  P2P checkpoint, invite and membership work (#427, #444, #446, #451, #453, #456, #460,
+  #486).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The scan of both sites (35 files on the demo, 71 on ahto.dev) found no
+  secret, token, home path, private marker, unmasked email or IPv4 address.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
