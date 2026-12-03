@@ -24,6 +24,7 @@ import (
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/ui"
 	"github.com/inorbithr/ahto/src/workspace"
 )
 
@@ -238,19 +239,20 @@ func keepPatch(ctx context.Context, cmd *ucli.Command, cfg Settings, local, comm
 
 // printEvent writes one event of a run as a line of progress.
 func printEvent(w io.Writer, e agent.Event) {
+	r := ui.For(w)
 	switch e.Kind {
 	case agent.EventToolCall:
 		if t := e.Tool; t != nil {
-			_, _ = fmt.Fprintf(w, "> %s %s\n", flat(t.Name, 80), flat(string(t.Input), 160))
+			r.Styled(ui.Muted, fmt.Sprintf("> %s %s", flat(t.Name, 80), flat(string(t.Input), 160)))
 		}
 	case agent.EventToolResult:
 		if t := e.Tool; t != nil && t.IsError {
-			_, _ = fmt.Fprintf(w, "! %s\n", flat(t.Output, 160))
+			r.Styled(ui.Fail, "! "+flat(t.Output, 160))
 		}
 	case agent.EventText:
-		_, _ = fmt.Fprintf(w, "%s\n", flat(e.Text, 400))
+		r.Println(flat(e.Text, 400))
 	case agent.EventError:
-		_, _ = fmt.Fprintf(w, "error: %s\n", agent.Printable(e.Text))
+		r.Styled(ui.Fail, "error: "+agent.Printable(e.Text))
 	}
 }
 
