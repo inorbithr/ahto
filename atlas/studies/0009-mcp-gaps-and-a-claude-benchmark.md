@@ -777,6 +777,40 @@ ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersio
 
 Whether the model now trusts `exported_api` shows in the next bench run on tokio.
 
+## A file read with a commit and no repository (2026-12-03)
+
+### Asked
+
+On the History bench, `source_get_file` for `src/strings/builder.go` on golang/go, with a
+commit id and no repository, answered `not_found`. The model then asked again with the
+repository named.
+
+### Found
+
+The tree step found the file through `repoAt` (the one repository holding the commit). The
+ranged text step then read the blob through `s.blob`, which looks the repository up by the
+request's name. The name was empty, and with more than one repository in the lake the
+answer was `NotFound` ("the lake has 2 repositories").
+
+### Decided and built
+
+ADR 0056: `GetFile` names the repository the commit picked (`Server.repoOf`) before any
+read, so every step reads the same one.
+
+### Proof
+
+Test `TestGetFileRangeRepoFromCommit` builds a lake of two repositories and reads lines 1 to
+4 of a file with a commit (full and 8-character) and no repository. On main it fails with
+"the lake has 2 repositories"; with the fix it answers the lines and `total_lines` 10 (3.7 s).
+With neither a repository nor a commit it still answers `NotFound`. The get_file, raw,
+search index, manifest, deps, agent tools and syntax tests in `./src/source` pass in
+77.6 s.
+
+### Not done
+
+A path with neither a repository nor a commit (the tokio lookup task asked one) is not
+resolved by the path.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

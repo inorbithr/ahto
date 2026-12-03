@@ -73,7 +73,7 @@ modifier.
 - Noir takes the same helpers: `noirVisit` calls `rustExported`, its `module` node goes
   through `rustMod`, and an `impl Trait for Type` (two names) sets `traitImpl`.
 
-- A plain `pub use` re-exports an item of a private module: `mod imp { pub struct Foo; }
+- A plain `pub use` re-exports an item of a private module: `mod imp { pub struct Foo; }`
   with `pub use imp::Foo;` keeps Foo exported. `rustReexport` runs at the end of the file
   and matches each `pub use` path (a name, `{A, B}`, or `*`) against the pub items of an
   inline module by the module's last segment. A method or field follows its type.
