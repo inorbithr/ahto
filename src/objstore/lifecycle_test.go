@@ -1,8 +1,10 @@
 package objstore
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -46,5 +48,49 @@ func TestAbortRule(t *testing.T) {
 				t.Fatalf("days = %d, err = %v; want %d", days, err, c.days)
 			}
 		})
+	}
+}
+
+// TestLifecycleFileExpiresProbeKeys keeps scripts/r2-lifecycle.json in step with the key prefix
+// bundle probe writes (cli/bundle_probe.go passes "objects/"), and with AbortRule's bucket-wide rule.
+func TestLifecycleFileExpiresProbeKeys(t *testing.T) {
+	raw, err := os.ReadFile("../../scripts/r2-lifecycle.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Rules []struct {
+			ID         string `json:"id"`
+			Enabled    bool   `json:"enabled"`
+			Conditions struct {
+				Prefix string `json:"prefix"`
+			} `json:"conditions"`
+			Delete *struct {
+				Condition struct {
+					MaxAge int64  `json:"maxAge"`
+					Type   string `json:"type"`
+				} `json:"condition"`
+			} `json:"deleteObjectsTransition"`
+			Abort *struct{} `json:"abortMultipartUploadsTransition"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	var abort, expire bool
+	for _, r := range f.Rules {
+		if !r.Enabled {
+			continue
+		}
+		if r.Abort != nil && r.Conditions.Prefix == "" {
+			abort = true
+		}
+		if r.Delete != nil && r.Conditions.Prefix == "objects/"+ProbeKeyPrefix &&
+			r.Delete.Condition.Type == "Age" && r.Delete.Condition.MaxAge > 0 {
+			expire = true
+		}
+	}
+	if !abort || !expire {
+		t.Errorf("r2-lifecycle.json: bucket-wide abort rule = %v, probe expiry rule = %v, want both", abort, expire)
 	}
 }
