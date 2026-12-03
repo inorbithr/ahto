@@ -1,7 +1,7 @@
 sym 0 type Shape in=- exported sig=-
 sym 1 method area in=Shape exported sig=() const
 sym 2 field sides in=Shape exported sig=-
-sym 3 method area in=Shape exported sig=() const doc=Area of a circle.
+sym 3 method area in=Shape exported sig=() const lines=10..11 doc=Area of a circle.
 sym 4 function twice in=- exported sig=(T v)
 sym 5 function main in=- exported sig=()
 imp vector alias=- name=vector

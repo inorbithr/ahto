@@ -32,19 +32,18 @@ type Pin struct {
 	Lenient bool
 }
 
-// pins are golang/go and the demo's four repositories, each at the head the lake had
-// mirrored on 2026-11-30. golang/go is the only one whose messages name CVEs.
+// pins are two public repositories of two languages, each at the head the lake had mirrored:
+// golang/go (Go, 2026-11-30), the only one whose messages name CVEs, and tokio-rs/tokio
+// (Rust, 2026-12-02).
 var pins = []Pin{
 	{Repo: "golang/go", ID: "01a217a5-615d-7d04-9eac-3a9039aa5243", Commit: "c58fec1c4493db6bff4e0196a9676bd5dadce2ca", Share: 4, Security: 12, Floor: 15},
-	{Repo: "golang/example", ID: "01a20db1-69b9-7328-9fc7-0c1ca1730d48", Commit: "7f05d217867b2af52b0a28c6d1c91df97e1b5b39", Share: 2},
-	{Repo: "unpackdev/solgo", ID: "01a20d99-c535-725d-b736-7cd07316fd6c", Commit: "b65433229109d6bbdfe1a92d2935ed58915852af", Share: 2},
-	{Repo: "peerdns/peerd", ID: "01a20e04-2d63-759d-a99b-4290e5dd7470", Commit: "dc788603dbe302abd8b158f6e0073c662d2a045b", Share: 2},
-	{Repo: "0x19/goesl", ID: "01a20cf4-92ef-7d71-a60e-1ee07157dc33", Commit: "48992ef4fdb1e4ba3cf53f8fcc0c3fc7c5df9573", Share: 2},
+	{Repo: "tokio-rs/tokio", ID: "01a23b22-1595-7aa6-8caa-4f22ef81fcc4", Commit: "d64421a1fcd56d17b6a6347935246fbd22052b74", Share: 4},
 }
 
-// crossPairs are the repositories whose people overlap, for the cross_repo family: golang/go
-// with its examples, and two of the demo's. More than two names work the same way.
-var crossPairs = [][]string{{"golang/go", "golang/example"}, {"unpackdev/solgo", "peerdns/peerd"}}
+// crossPairs are the repositories whose people overlap, for the cross_repo family: more
+// than a hundred people committed to both golang/go and tokio. More than two names work the
+// same way.
+var crossPairs = [][]string{{"golang/go", "tokio-rs/tokio"}}
 
 // DefaultSeed is the seed of every pick unless one is given.
 const DefaultSeed = 20261130

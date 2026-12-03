@@ -60,6 +60,7 @@ const (
 	IdentityService_CheckpointLog_FullMethodName          = "/ahto.identity.v1.IdentityService/CheckpointLog"
 	IdentityService_SignQuorumRequest_FullMethodName      = "/ahto.identity.v1.IdentityService/SignQuorumRequest"
 	IdentityService_CancelQuorumRequest_FullMethodName    = "/ahto.identity.v1.IdentityService/CancelQuorumRequest"
+	IdentityService_RekeyCA_FullMethodName                = "/ahto.identity.v1.IdentityService/RekeyCA"
 	IdentityService_ListAuditEvents_FullMethodName        = "/ahto.identity.v1.IdentityService/ListAuditEvents"
 	IdentityService_ExportAuditEvents_FullMethodName      = "/ahto.identity.v1.IdentityService/ExportAuditEvents"
 )
@@ -202,6 +203,19 @@ type IdentityServiceClient interface {
 	// in state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that
 	// id.
 	CancelQuorumRequest(ctx context.Context, in *CancelQuorumRequestRequest, opts ...grpc.CallOption) (*CancelQuorumRequestResponse, error)
+	// Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
+	// rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+	// signer, an admin opens the one rekey request for that tagged public key, after writing
+	// the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+	// signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+	// with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+	// checks the guardian's signature against the set in force, so no session is needed. With proof set,
+	// answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+	// key shows it holds its private half; with delegate set, the same for the entry that
+	// makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+	// happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+	// answers the open request and the rotation in force.
+	RekeyCA(ctx context.Context, in *RekeyCARequest, opts ...grpc.CallOption) (*RekeyCAResponse, error)
 	// Lists audit events, newest first: who did what, with which outcome, never the
 	// request's content. Filter by action, person and time range (since, until). Admins
 	// only. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and
@@ -501,6 +515,16 @@ func (c *identityServiceClient) CancelQuorumRequest(ctx context.Context, in *Can
 	return out, nil
 }
 
+func (c *identityServiceClient) RekeyCA(ctx context.Context, in *RekeyCARequest, opts ...grpc.CallOption) (*RekeyCAResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RekeyCAResponse)
+	err := c.cc.Invoke(ctx, IdentityService_RekeyCA_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAuditEventsResponse)
@@ -668,6 +692,19 @@ type IdentityServiceServer interface {
 	// in state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that
 	// id.
 	CancelQuorumRequest(context.Context, *CancelQuorumRequestRequest) (*CancelQuorumRequestResponse, error)
+	// Replaces the network's CA by a quorum of guardians (RFC 0014, "A guardian-quorum CA
+	// rekey"). Admins only, except the steps a guardian's key signs. With new_ca set and no
+	// signer, an admin opens the one rekey request for that tagged public key, after writing
+	// the minimum reader version 4 entry the rekey kinds need; the guardians then sign it. With
+	// signer set to a guardian's key, a guardian opens it (new_ca) or signs it (signature)
+	// with its own key, offline: ask for a draft, sign it, hand it back in signed, and the log
+	// checks the guardian's signature against the set in force, so no session is needed. With proof set,
+	// answers the unsigned entry (draft) or commits the signed one (signed) by which the new
+	// key shows it holds its private half; with delegate set, the same for the entry that
+	// makes an admin key a delegate of the new CA, which only the new CA key can sign. Signing
+	// happens offline (`ahto p2p ca rekey`), so no key sits on a gateway. With nothing set,
+	// answers the open request and the rotation in force.
+	RekeyCA(context.Context, *RekeyCARequest) (*RekeyCAResponse, error)
 	// Lists audit events, newest first: who did what, with which outcome, never the
 	// request's content. Filter by action, person and time range (since, until). Admins
 	// only. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and
@@ -770,6 +807,9 @@ func (UnimplementedIdentityServiceServer) SignQuorumRequest(context.Context, *Si
 }
 func (UnimplementedIdentityServiceServer) CancelQuorumRequest(context.Context, *CancelQuorumRequestRequest) (*CancelQuorumRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelQuorumRequest not implemented")
+}
+func (UnimplementedIdentityServiceServer) RekeyCA(context.Context, *RekeyCARequest) (*RekeyCAResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RekeyCA not implemented")
 }
 func (UnimplementedIdentityServiceServer) ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAuditEvents not implemented")
@@ -1302,6 +1342,24 @@ func _IdentityService_CancelQuorumRequest_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_RekeyCA_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RekeyCARequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).RekeyCA(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_RekeyCA_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).RekeyCA(ctx, req.(*RekeyCARequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_ListAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListAuditEventsRequest)
 	if err := dec(in); err != nil {
@@ -1449,6 +1507,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelQuorumRequest",
 			Handler:    _IdentityService_CancelQuorumRequest_Handler,
+		},
+		{
+			MethodName: "RekeyCA",
+			Handler:    _IdentityService_RekeyCA_Handler,
 		},
 		{
 			MethodName: "ListAuditEvents",

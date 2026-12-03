@@ -75,7 +75,7 @@ func loadGrammars() {
 			if v == "" {
 				v = ver(spec.module)
 			}
-			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(Version)
+			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(TreeSitterVersion)
 			grammars[spec.name] = g
 		}
 	})
@@ -502,7 +502,7 @@ func (t *tsx) sym(kind string, name *tsn, decl *tsn, container string, exported 
 	idx := i32(len(t.res.Symbols))
 	row := lake.SymbolRow{
 		Idx: idx, Kind: kind, Name: nm, StartByte: a, EndByte: b,
-		StartLine: x.line(a), EndLine: x.line(max(a, b-1)), NameStartByte: name.start, Exported: exported,
+		StartLine: x.line(a), EndLine: x.line(max(a, b-1)), NameStartByte: name.start, NameLine: x.line(name.start), Exported: exported,
 	}
 	if container != "" {
 		row.Container = x.strp(container)

@@ -53,6 +53,7 @@ type SymbolRow struct {
 	StartLine     int32   `parquet:"start_line,delta" doc:"line of start_byte"`
 	EndLine       int32   `parquet:"end_line,delta" doc:"line of end_byte"`
 	NameStartByte int32   `parquet:"name_start_byte,delta" doc:"start of the name"`
+	NameLine      int32   `parquet:"name_line,delta" doc:"line of name_start_byte: the declaration's own line, after its doc comment and any attributes, annotations or decorators; NULL in rows of an older parse"`
 	Exported      bool    `parquet:"exported" doc:"visible outside its file or package: Go upper-case, pub, export, public, not static or underscored, by language"`
 	Signature     *string `parquet:"signature,optional,dict" doc:"the parameters and results of a function or method as written, whitespace collapsed"`
 	BodyHash      *string `parquet:"body_hash,optional,dict" doc:"FNV-1a 64 of the body (function body, type, or values) with whitespace runs collapsed, hex"`
