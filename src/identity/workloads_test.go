@@ -64,6 +64,15 @@ func TestAdmitListWorkloads(t *testing.T) {
 	_, err = f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: newPeer(t).String(), Name: "x", TransportRole: 99})
 	code(t, err, codes.InvalidArgument)
 
+	// A peer that is live as a person's device is not rebound to a workload.
+	person := newPeer(t)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAdmit, Arg: 1, F: [][]byte{[]byte(person), []byte("laptop"), []byte("p1")}})
+	if g, _ := f.log.Snapshot().Lookup(person); !g.Live {
+		t.Fatal("the person's peer is not admitted")
+	}
+	_, err = f.client.AdmitWorkload(as, &identityv1.AdmitWorkloadRequest{PeerId: person.String(), Name: "takeover"})
+	code(t, err, codes.FailedPrecondition)
+
 	if _, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: pid.String(), Role: identityv1.Role_ROLE_MEMBER}); err != nil {
 		t.Fatal(err)
 	}

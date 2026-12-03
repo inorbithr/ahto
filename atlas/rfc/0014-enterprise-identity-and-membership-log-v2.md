@@ -3830,3 +3830,14 @@ Built: `src/identity/workloads.go`; `netIndex` tracks workload admits, grants, u
 and node revokes; a peer that is active cannot be admitted again (FAILED_PRECONDITION),
 a revoked one can. The owner is the person behind the signing credential. Test:
 `TestAdmitListWorkloads` (`src/identity`).
+
+Review follow-up (2026-12-03, PR 570): an admit with no person rebinds a peer that is live
+as a person's device (p2p apply, `KindAdmit`), so `AdmitWorkload` now also refuses
+FAILED_PRECONDITION when the snapshot has the peer live. Tests: the person-peer case in
+`TestAdmitListWorkloads` (fails with the guard removed) and the member-denied and
+admin-allowed `ListWorkloads` rows in `TestAuthorize` (`authorize_test.go`). The check and
+the write are not atomic: neither `Service.write` nor the snapshot offers a check under
+the log's lock, so a person's admit committed between them could still be rebound. The
+window is one admin call wide; closing it needs a precondition in p2p apply, which is
+later work. Duplicates folded: `addGrant`, `dropGrant`, `grantsPB` and `stateOf` in
+`persons.go` serve both persons and workloads; the two row types stay separate.

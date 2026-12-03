@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/hex"
 	"slices"
 	"time"
 
@@ -47,11 +46,11 @@ func (x *netIndex) trackWorkload(e p2p.EntryV2, seq uint64, h [32]byte, owner st
 		}
 	case p2p.KindGrant:
 		if w := x.workloads[string(f0)]; w != nil {
-			w.grants = append(w.grants, grantRow{h: h, glob: string(e.F[1]), roles: p2p.RoleSet(e.Arg)})
+			w.grants = addGrant(w.grants, h, string(e.F[1]), e.Arg)
 		}
 	case p2p.KindUngrant:
 		if w := x.workloads[string(f0)]; w != nil {
-			w.grants = slices.DeleteFunc(w.grants, func(g grantRow) bool { return bytes.Equal(g.h[:], e.F[1]) })
+			w.grants = dropGrant(w.grants, e.F[1])
 		}
 	case p2p.KindRevokeNode:
 		if w := x.workloads[string(f0)]; w != nil && bytes.Equal(w.adm[:], e.F[1]) {
@@ -74,22 +73,10 @@ func transportPB(tr uint64) identityv1.TransportRole {
 // workloadPB is the API's workload for w at unix time now.
 func workloadPB(w *workloadRow, now int64) *identityv1.Workload {
 	id := principalID([]byte(w.peer))
-	out := &identityv1.Workload{
+	return &identityv1.Workload{
 		Id: id, PeerId: id, Name: w.name, TransportRole: transportPB(w.tr), OwnerPersonId: w.owner,
-		State: identityv1.State_STATE_ACTIVE, CreatedAt: stamp(time.Unix(w.created, 0)),
+		State: stateOf(w.live, w.exp, now), CreatedAt: stamp(time.Unix(w.created, 0)), Grants: grantsPB(w.grants, id),
 	}
-	switch {
-	case !w.live:
-		out.State = identityv1.State_STATE_REVOKED
-	case w.exp != 0 && uint64(now) >= w.exp: //nolint:gosec // now is after 1970
-		out.State = identityv1.State_STATE_EXPIRED
-	}
-	for _, g := range w.grants {
-		out.Grants = append(out.Grants, &identityv1.Grant{
-			Id: hex.EncodeToString(g.h[:]), PrincipalId: id, Role: rolePB(g.roles), Resource: g.glob,
-		})
-	}
-	return out
 }
 
 // workloadList is the workloads in the order the log admitted them.
@@ -161,6 +148,11 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 	}
 	now := s.now().Unix()
 	if w := s.audit.workload(s.log, pid, now); w != nil && w.GetState() == identityv1.State_STATE_ACTIVE {
+		return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
+	}
+	// A peer that is live as a person's device would be rebound to a workload by an admit
+	// with no person (p2p apply), so it is refused here.
+	if g, ok := s.log.Snapshot().Lookup(pid); ok && g.Live {
 		return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
 	}
 	d := p2p.Draft{Kind: p2p.KindAdmit, Arg: 1 << (tr - 1), F: [][]byte{[]byte(pid), []byte(req.GetName()), nil}}
