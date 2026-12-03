@@ -121,14 +121,8 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		bundle.Describe(out, m, prefix, id)
 		return nil
 	}
-	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishAccessKey, envPublishSecretKey, envPublishKeyFile} {
-		if os.Getenv(n) == "" {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	if err := checkPublishEnv(); err != nil {
+		return err
 	}
 	k, _, err := p2p.LoadKey(os.Getenv(envPublishKeyFile), false)
 	if err != nil {
@@ -151,4 +145,18 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	}
 	_, err = p.Publish(ctx, m)
 	return err
+}
+
+// checkPublishEnv names every required setting that is empty. It never prints a value.
+func checkPublishEnv() error {
+	var missing []string
+	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishAccessKey, envPublishSecretKey, envPublishKeyFile} {
+		if os.Getenv(n) == "" {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	}
+	return nil
 }
