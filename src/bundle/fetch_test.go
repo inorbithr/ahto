@@ -530,3 +530,34 @@ func TestConcurrentFetchesDoNotInterleave(t *testing.T) {
 		t.Fatalf("the lake does not verify: %v", c.Problems)
 	}
 }
+
+// Preview reads and verifies the same documents Fetch starts with and requests no object.
+func TestPreviewReportsTheManifestAndRequestsNoObject(t *testing.T) {
+	lr := newLakeRig(t)
+	var keys []string
+	lr.mutate = func(key string, b []byte) []byte { keys = append(keys, key); return b }
+	res, err := lr.fetcher().Preview(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != len(lr.m.Files) || res.Bytes != lr.m.BytesTotal || res.Manifest.Name != "demo" || res.Latest.ID != "run1" {
+		t.Fatalf("preview = %+v", res)
+	}
+	want := []string{"crawls/latest.json", "crawls/run1/manifest.json", "crawls/run1/manifest.sig"}
+	if strings.Join(keys, " ") != strings.Join(want, " ") {
+		t.Fatalf("preview requested %v, want %v", keys, want)
+	}
+	if _, err := os.Stat(lr.dest); err == nil {
+		t.Fatal("preview created the destination")
+	}
+
+	f := lr.fetcher()
+	f.Trusted = []ed25519.PublicKey{lr.pub2}
+	if _, err := f.Preview(t.Context()); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Errorf("wrong key: error = %v, want a signature refusal", err)
+	}
+	f.Trusted = nil
+	if _, err := f.Preview(t.Context()); err == nil || !strings.Contains(err.Error(), "no trusted key") {
+		t.Errorf("no key: error = %v", err)
+	}
+}

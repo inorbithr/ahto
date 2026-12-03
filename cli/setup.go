@@ -18,7 +18,9 @@ import (
 
 	"github.com/inorbithr/ahto/skills"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // setupAgents are the agents ahto setup knows, in the order it reports them.
@@ -48,11 +50,18 @@ func SetupCommand() *ucli.Command {
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
 			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.cursor/skills (Cursor)\n" +
 			"or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already named ahto is left\n" +
-			"as it is. Run it again after an upgrade to bring the skill up to date.",
+			"as it is. Run it again after an upgrade to bring the skill up to date.\n" +
+			"Last it offers the public crawl bundle (what ahto bundle fetch downloads, with its signature\n" +
+			"and hash checks), showing its size first; the answer defaults to no, and with no terminal\n" +
+			"nothing is downloaded unless --bundle is given. It needs a trusted publisher key\n" +
+			"(--bundle-key or " + envBundleKeys + ").",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
+			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
+			&ucli.StringFlag{Name: "bundle-url", Value: DefaultBundleURL, Usage: "public base URL of the bundle (http only for 127.0.0.1)"},
+			&ucli.StringSliceFlag{Name: "bundle-key", Usage: "trusted publisher public key, ed25519:<base64> (repeat for more; also " + envBundleKeys + ")"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
@@ -83,7 +92,17 @@ func SetupCommand() *ucli.Command {
 				},
 				token: func() string { t, _ := resolveWriteToken(cfg, false); return t },
 			}
-			return s.setup(cmd.StringSlice("agent"))
+			s.bundle = &bundleOffer{
+				yes: cmd.Bool("bundle"), base: cmd.String("bundle-url"), keys: cmd.StringSlice("bundle-key"),
+				dir:         lakedir.Bundles(bundlePrefix),
+				interactive: ui.Terminal(os.Stdin) != nil,
+				ask:         func(q string) bool { return ui.Ask(os.Stdin, s.out, q) },
+			}
+			if s.bundle.dir == "" {
+				s.bundle = nil
+				s.say("crawl bundle: left out, neither XDG_DATA_HOME nor HOME is set")
+			}
+			return s.setup(ctx, cmd.StringSlice("agent"))
 		},
 	}
 }
@@ -98,6 +117,7 @@ type agentSetup struct {
 	run             func(name string, args ...string) error
 	token           func() string
 	tok             *string
+	bundle          *bundleOffer // the crawl bundle step; nil leaves it out
 }
 
 func (s *agentSetup) say(format string, a ...any) { _, _ = fmt.Fprintf(s.out, format+"\n", a...) }
@@ -111,12 +131,18 @@ func (s *agentSetup) writeToken() string {
 	return *s.tok
 }
 
-func (s *agentSetup) setup(only []string) error {
+func (s *agentSetup) setup(ctx context.Context, only []string) error {
 	for _, a := range only {
 		if !slices.Contains(setupAgents, a) {
 			return fmt.Errorf("unknown agent %q: ahto setup knows %s", a, strings.Join(setupAgents, ", "))
 		}
 	}
+	// The bundle step does not depend on an agent being found, and its failure does not
+	// undo the agents already set up.
+	return errors.Join(s.connect(only), s.offerBundle(ctx))
+}
+
+func (s *agentSetup) connect(only []string) error {
 	var errs []error
 	var roots []string // skill folders to fill, each once, in agent order
 	found, added := 0, 0
