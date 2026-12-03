@@ -4,7 +4,7 @@
 # failure. Needs gpg, gpgv, python3 and curl; with no gpg it says so and exits 0 (CI runners
 # have it). The key, the server and the temp dir are gone when it ends.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 command -v gpg >/dev/null && command -v gpgv >/dev/null || { echo "apt-probe-test: no gpg, skipped"; exit 0; }
 w=$(mktemp -d); chmod 700 "$w"
 srv=
