@@ -20,16 +20,44 @@ type searchIndex struct{ *query.SearchIndex }
 
 func (x searchIndex) cacheSize() int64 { return x.CacheSize() }
 
-// searchIndexKey names the search index of repo at commit in Server.codeIndexes. history
-// names the lake files its rows come from (state.history): symbols and history arrive
-// after a head is first searched, so a new file makes a new index.
-func searchIndexKey(repo string, commit git.OID, history string) string {
-	return "searchindex\x00" + repo + "\x00" + string(commit) + "\x00" + history
+// searchIndexKey names the search index of repo at commit in Server.codeIndexes. Its rows
+// come from the repository's own tables: snapshot is its last crawl, and stamp (see
+// query.Repo.SearchIndexStamp) the symbols and languages the parse step added since. The
+// lake-wide file hash (the old state.history) is not in it: another repository's sync changes
+// that, and an unchanged sync too, and neither changes these rows (#482).
+func searchIndexKey(repo string, commit git.OID, snapshot, stamp string) string {
+	return "searchindex\x00" + repo + "\x00" + string(commit) + "\x00" + snapshot + "\x00" + stamp
+}
+
+// searchStamp is r's query.Repo.SearchIndexStamp at commit, counted once per state.
+func (st *state) searchStamp(ctx context.Context, r *query.Repo, commit git.OID) (string, error) {
+	st.stampMu.Lock()
+	defer st.stampMu.Unlock()
+	k := r.Row.RepoID + "\x00" + string(commit)
+	if v, ok := st.stamps[k]; ok {
+		return v, nil
+	}
+	v, err := r.SearchIndexStamp(ctx, commit)
+	if err != nil {
+		return "", err
+	}
+	if st.stamps == nil {
+		st.stamps = map[string]string{}
+	}
+	st.stamps[k] = v
+	return v, nil
 }
 
 // searchIndex is the search index of r at commit when it is built, else nil (see index).
 func (s *Server) searchIndex(ctx context.Context, st *state, r *query.Repo, commit git.OID, wait bool) (*query.SearchIndex, error) {
-	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, st.history), "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
+	if s.codeIndexes == nil {
+		return nil, nil
+	}
+	stamp, err := st.searchStamp(ctx, r, commit)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.index(ctx, st, searchIndexKey(r.Row.RepoID, commit, r.Snapshot, stamp), "searchindex\x00"+r.Row.RepoID, "the search index of "+r.Row.DisplayName, wait, func(ctx context.Context) (any, error) {
 		start := time.Now()
 		x, err := r.BuildSearchIndex(ctx, commit, s.codeIndexLimit)
 		if err != nil {

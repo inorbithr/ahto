@@ -267,7 +267,9 @@ can be turned off or moved under `protocol.surfaces`.
 
 On 127.0.0.1 with no sign-in, a tool that writes (`function_call`, `task_add_task` and the
 like) also needs the gateway's write token in the `Ahto-Write` header, so a web page in your
-browser cannot write to ahto behind your back. Reads need nothing. `ahto write-token` prints
+browser cannot write to ahto behind your back. The same goes for a write over REST, JSON-RPC,
+GraphQL, WebSocket and MQTT (a call over MQTT carries the caller of the WebSocket upgrade
+request, so send the header when you connect). Reads need nothing. `ahto write-token` prints
 the token: it mints it on first use and keeps it beside the lake. `ahto setup` registers
 the header for every agent it finds, and the by-hand form for Claude Code is in
 [Register by hand](#register-by-hand) ([Set up coding agents](#set-up-coding-agents)). A write without the
@@ -589,6 +591,11 @@ starts), `after_due` (the plan ends it after its due day), `dependency_cycle` or
 `ahto task plan` prints a miss as one row with `-` for its hours, since a miss carries no hours.
 `GetChain` answers the chain with the most hours (fewer tasks between equals) and the ids of any
 dependency loop; `ListLate` answers the `overdue` and `after_due` misses.
+
+**In the UI.** The tasks page (`#/tasks/<id>`) has a Board and a Plan switch. Plan shows the days
+and the misses from `PlanTasks`, reading every page. On the board a card moves among its
+siblings by a drop on another card or by Alt+Up and Alt+Down; each calls `MoveTask` with
+`before_id` or `after_id`, and the order stays after a reload.
 
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`

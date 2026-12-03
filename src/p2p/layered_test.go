@@ -38,8 +38,8 @@ func TestLayeredFolds(t *testing.T) {
 			ch[k] = struct{}{}
 		}
 		m = m.next(ch, func(k int) int { return want[k] })
-		if len(m.top) > max(64, isqrt(len(m.base))) {
-			t.Fatalf("top = %d over base %d", len(m.top), len(m.base))
+		if len(m.top) > max(64, isqrt(m.baseLen())) {
+			t.Fatalf("top = %d over base %d", len(m.top), m.baseLen())
 		}
 		history, seen = append(history, m), append(seen, maps.Clone(want))
 	}
@@ -166,3 +166,44 @@ func sameSnapshot(t *testing.T, i int, l *LogV2) {
 }
 
 func equalGrant(a, b held) bool { return reflect.DeepEqual(a.grant(), b.grant()) }
+
+// TestLayeredSorted: a layered map with a sorted base keeps every value across folds, as the
+// hash base does, reads by []byte without a copy, and never changes an earlier value.
+func TestLayeredSorted(t *testing.T) {
+	want := map[string]int{}
+	src := map[string]struct{}{}
+	for i := range 300 {
+		k := fmt.Sprintf("k%03d", (i*7)%300)
+		want[k], src[k] = i, struct{}{}
+	}
+	m := layerSorted(src, func(k string) int { return want[k] })
+	var history []layered[string, int]
+	var seen []map[string]int
+	r := rand.New(rand.NewPCG(3, 4))
+	for range 2000 {
+		ch := map[string]struct{}{}
+		for range 1 + r.IntN(3) {
+			k := fmt.Sprintf("k%03d", r.IntN(600))
+			want[k]++
+			ch[k] = struct{}{}
+		}
+		m = m.next(ch, func(k string) int { return want[k] })
+		history, seen = append(history, m), append(seen, maps.Clone(want))
+	}
+	for i, h := range history {
+		if got := maps.Collect(h.all()); !maps.Equal(got, seen[i]) || h.len() != len(seen[i]) {
+			t.Fatalf("value %d changed after later ones were made", i)
+		}
+	}
+	for k, v := range want {
+		if got, ok := getString(m, []byte(k)); !ok || got != v {
+			t.Fatalf("getString(%q) = %d, %v; want %d", k, got, ok, v)
+		}
+	}
+	if _, ok := getString(m, []byte("none")); ok {
+		t.Fatal("a missing key was found")
+	}
+	if _, ok := getString(m, nil); ok {
+		t.Fatal("the empty key was found")
+	}
+}

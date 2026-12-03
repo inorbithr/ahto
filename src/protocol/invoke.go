@@ -51,7 +51,7 @@ type Stream struct {
 // the gate is off. Without it, a loopback gateway still carries a write token (the CLI
 // mints one): the write must present it in the Ahto-Write header, which a cross-site page
 // or a DNS-rebinding attacker can neither set nor read. A call with no Caller is the
-// program's own (a self-call, MQTT) and passes. The comparison is constant time.
+// program's own (a self-call) and passes. The comparison is constant time.
 func (g *Gateway) allowWrite(c *Caller) error {
 	if g.opts.Authorize != nil || g.writeToken == "" || c == nil {
 		return nil

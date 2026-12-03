@@ -18,12 +18,15 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func isolateFixture(t *testing.T) *fixtureServer {
@@ -243,15 +246,34 @@ func TestQueryWorkerBounds(t *testing.T) {
 		defer close(done)
 		f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM range(3000000000)", Timeout: durationpb.New(3 * time.Second)})
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for len(f.srv.workers) == 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testwait.Eventually(t, "the first query holds the worker slot", func() bool { return len(f.srv.workers) > 0 })
 	ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT 1"})
 	if ans.StatusCode != http.StatusTooManyRequests || !strings.Contains(string(body), "too many queries") {
 		t.Errorf("a second worker while the one slot is taken: %d %s, want 429", ans.StatusCode, body)
 	}
 	<-done
+}
+
+// A timeout that ends before the worker process has started is the client's timeout (504),
+// not an internal error: under load a 50ms timeout can run out inside exec.
+func TestQueryWorkerTimeoutBeforeStart(t *testing.T) {
+	f := isolateFixture(t)
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	p, err := f.srv.startWorker(ctx, workerRequest{})
+	if err == nil {
+		p.close()
+		t.Fatal("startWorker with an expired deadline started a worker")
+	}
+	if got := grpcstatus.Code(err); got != codes.DeadlineExceeded {
+		t.Errorf("startWorker past its deadline: %v, want DeadlineExceeded", err)
+	}
+	if !strings.Contains(err.Error(), "the query could not start its process") {
+		t.Errorf("startWorker past its deadline: %v, lost the message", err)
+	}
+	if len(f.srv.workers) != 0 {
+		t.Errorf("the worker slot was not given back")
+	}
 }
 
 // A stream the client cancels kills its worker.

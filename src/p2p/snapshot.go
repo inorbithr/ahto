@@ -659,11 +659,12 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	invOf := func(h [32]byte) int { return s.inv[h] }
 	inviteOf := func(i int) Invite { return s.invites[i] }
 	if l := s.last; l == nil {
-		n.peers, n.creds, n.pass, n.inv = layer(s.peers, peerOf), layer(s.creds, credOf), layer(s.pass, passOf), layer(s.inv, invOf)
-		n.invites = layered[int, Invite]{base: make(map[int]Invite, len(s.invites))}
+		n.peers, n.creds, n.pass, n.inv = layerSorted(s.peers, peerOf), layerSorted(s.creds, credOf), layer(s.pass, passOf), layer(s.inv, invOf)
+		inv := make(mapStore[int, Invite], len(s.invites))
 		for i, v := range s.invites {
-			n.invites.base[i] = v
+			inv[i] = v
 		}
+		n.invites = layered[int, Invite]{base: inv}
 	} else {
 		d := s.dirty
 		for p := range d.who {

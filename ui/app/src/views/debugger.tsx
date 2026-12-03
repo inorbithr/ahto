@@ -135,6 +135,10 @@ import {
   getAgentSession,
   hideLocal,
   indentJSON,
+  runChanges,
+  runTitle,
+  toolTally,
+  type RunChanges,
   listAgentSessions,
   maskedCount,
   MASKED,
@@ -2792,13 +2796,20 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
   const close = () => set({ event: "none" });
   const t0 = runStart(x, events);
   const ran = runMs(x, now);
+  const title = runTitle(events);
   return (
     <>
       <RunSide x={x} now={now} open={open} />
       <header className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">{x.agent || "Agent"} run</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.01em] break-words">{title || `${x.agent || "Agent"} run`}</h1>
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
+            {title ? (
+              <>
+                <span className="font-sans">{x.agent || "Agent"} run</span>
+                <span>·</span>
+              </>
+            ) : null}
             <span className="break-all">{x.id}</span>
             <CopyButton text={x.id} label="Copy id" className={COPY_SMALL} />
             {x.peer ? (
@@ -2822,7 +2833,7 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
               </>
             ) : null}
           </p>
-          {x.error ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{x.error}</p> : null}
+          {x.error ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{hideLocal(x.error)}</p> : null}
         </div>
         <Pill tone={tone}>{label}</Pill>
       </header>
@@ -2835,6 +2846,7 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
         </section>
         <RunTime x={x} now={now} card />
       </div>
+      {ev.events ? <RunResult events={events} open={open} pick={pick} choose={choose} /> : null}
       <section className={cn(CARD, "min-w-0 overflow-hidden")}>
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Events</h2>
@@ -2893,6 +2905,82 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
         </RightPanel>
       ) : null}
     </>
+  );
+}
+
+/** How many changed files the Result card names before it says "and N more". */
+const RESULT_FILES = 8;
+
+/** What the run came to, read from its events: the agent's answer, what it changed and its tool calls. */
+function RunResult({ events, open, pick, choose }: { events: RunEvent[]; open: boolean; pick: string; choose: (seq: string) => void }) {
+  const answer = [...events].reverse().find((e) => e.kind === "answer");
+  const changes = runChanges(events);
+  const tools = toolTally(events);
+  return (
+    <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+      <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">Result</h2>
+      <Sec sentence title="Answer">
+        {answer?.text ? (
+          <Folded text={answer.text} mono={false} bad={false} />
+        ) : (
+          <p className="text-muted-foreground text-[12.5px]">{open ? "The answer shows here when the run ends." : "The agent wrote no answer."}</p>
+        )}
+      </Sec>
+      <Sec sentence title="Changes">
+        {changes ? <ChangesList c={changes} /> : <p className="text-muted-foreground text-[12.5px]">{open ? "Changes show here when the run ends." : "No changes were recorded."}</p>}
+      </Sec>
+      <Sec sentence title="Tool calls">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+          <span>{tools.calls ? plural(tools.calls, "call") : "No tool calls"}</span>
+          {tools.failed ? (
+            <>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-destructive">{num(tools.failed)} failed</span>
+              {tools.lastFailed !== pick ? (
+                <button type="button" className="text-[12px] text-[var(--tone-blue)] hover:underline" onClick={() => choose(tools.lastFailed)}>
+                  Show the last failure
+                </button>
+              ) : null}
+            </>
+          ) : null}
+        </p>
+      </Sec>
+    </section>
+  );
+}
+
+/** A patch event's lists: the files changed, the commands run and the hosts reached or refused. */
+function ChangesList({ c }: { c: RunChanges }) {
+  const more = c.files.length - RESULT_FILES;
+  return (
+    <div className="flex flex-col gap-2 text-[12.5px]">
+      {c.files.length ? (
+        <ul className="flex flex-col gap-0.5 font-mono text-[12px]">
+          {c.files.slice(0, RESULT_FILES).map((f) => (
+            <li key={f} className="break-all">
+              {f}
+            </li>
+          ))}
+          {more > 0 ? <li className="text-muted-foreground font-sans text-[12px]">and {plural(more, "more file")}</li> : null}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">No files changed.</p>
+      )}
+      <Kv
+        rows={[
+          ["Commands", c.commands.length ? plural(c.commands.length, "command") : "none"],
+          ["Hosts", c.hosts.length ? <span key="h" className="font-mono break-all">{c.hosts.join(", ")}</span> : "none"],
+          ...(c.refused.length
+            ? ([["Refused", <span key="r" className="text-warning font-mono break-all">{c.refused.join(", ")}</span>]] as [string, ReactNode][])
+            : []),
+        ]}
+      />
+      {c.tooLarge || c.cut ? (
+        <p className="text-muted-foreground text-[12px]">
+          {[c.tooLarge ? "The diff was too large to send." : "", c.cut ? "Some lists are cut at their cap." : ""].filter(Boolean).join(" ")}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -3082,7 +3170,8 @@ function useRunEvents(id: string, open: boolean) {
         for (;;) {
           const page = await listRunEvents(id, last, ctl.signal);
           if (page.length) {
-            all = [...all, ...page];
+            // Event text can carry this machine's paths and emails (a started state names its dir): mask them once, here.
+            all = [...all, ...page.map((e) => ({ ...e, text: hideLocal(e.text) }))];
             last = int(page[page.length - 1].seq);
           }
           if (page.length < RUN_EVENTS_MAX) break;

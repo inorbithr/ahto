@@ -4698,6 +4698,62 @@ of 3 MCP calls, one with `repository: /Users/sam/work/shop` and `note: sam@examp
 | The page, 1440 px light and dark, 390 px | the call shows `repository=~/work/shop` and `note="(email hidden)"` in the table and the inspector; answers read `repositories: 2` and `1 row`; the failed call says `failed`. No local path in the page text, no horizontal scroll, no console errors in any of the three |
 | Wrapping | the failed call's message wraps at spaces (`ahto.source.v1.GetFileRequest:` stays whole) |
 
+### Chunk 95: Run page result (2026-12-02)
+
+**Asked:** make the Run page read like a result: what was asked, what came back and what changed, in that
+order, before the log of events.
+
+**Found:**
+- A run keeps these event kinds. `state` is written by every transition (`src/runs/store.go:184`).
+  `prompt` and `answer` are the agent's task and its final answer (`src/agent/runs.go:49-50`, written at
+  `runs.go:176` and `runs.go:238`). `tool_call` and `tool_result` are written as the agent works
+  (`src/agent/agent.go:115`, `runs.go:187-200`); a failed result reads `<tool> failed: <output>`. `patch` is
+  written once at the end by `AddPatch` (`src/runs/patch.go:15`, `:59`) with the text from `PatchText`
+  (`src/agent/runs.go:295-318`): lines `files:`, `commands:`, `hosts:`, an optional `refused hosts:`, `base:`
+  and `diff sha256:` (with "(too large to send)"), and "some lists are cut at their cap".
+- The page's heading was only "<agent> run", so every run looked alike, and the answer was one row in the log.
+- The `started` state event names the run's folder (`runs.go:326`), and a tool result can carry a path, so
+  the events could show a home folder. The Run page masked nothing; the Agent session page already used
+  `hideLocal` (Chunk 94).
+- Duplicates: none new. The failed-result parser `toolParts` is reused by the new tally.
+
+**Decided:**
+- The heading is the first line of the prompt, on one line and cut at 90 characters. A run with no prompt
+  keeps "<agent> run", and when there is a title the agent label moves into the line beneath it.
+- A "Result" card sits above Events with three parts: the answer, the changes, and the tool calls with a
+  count of failures and a link to the last failure. While the run is open the parts say they show when it ends;
+  after, they say there was no answer or no change.
+- Changes come only from the last `patch` event. The diff's hash is never shown. Files show up to eight, then
+  "and N more files".
+- Every event's text and the run's error go through `hideLocal`, once, where events are loaded.
+
+**Built:** `runTitle`, `runChanges` and `toolTally` in `ui/app/src/debug.ts`; `RunResult` and `ChangesList` in
+`ui/app/src/views/debugger.tsx` (reusing `Sec`, `Kv`, `Folded`, `CARD` and `plural`); the masking in
+`useRunEvents`; tests for the three helpers in `ui/app/test/debug.test.ts`.
+
+**Proof:**
+- `npx tsc --noEmit -p .` is clean. `npm test`: 506 tests, 505 pass, 0 fail, 1 skipped.
+- Runs came from a separate copy of the run store, seeded with invented content through the store's own
+  methods (a failing run with a long prompt, a failed tool, a patch with 11 files, refused hosts, a cut diff
+  and a fake `/Users/someone/...` path; and a plain "Say hello" run), served by a scratch gateway and the built UI.
+- Headless Chrome (`agent-shot.mjs`), 6 shots: `fail`, `fail-dark`, `fail-phone`, `hello`, `hello-dark`,
+  `hello-phone`. Each: leaks [], hscroll false, errors []. The path shows as `~/work/demo/...` in the
+  inspector, the events and the error line. The long prompt is cut with an ellipsis, the Result card shows
+  the answer, eight files and "and 3 more files", the refused hosts and "1 failed". The plain run shows
+  "No changes were recorded." and "No tool calls".
+- Not proven: a run still open (the "shows here when the run ends" copy), and the "Show the last failure" link
+  was not clicked (the failing run already opens on its failure, so the link is hidden there).
+
+**Merge with main (2026-12-03):** main was merged into #333 and that branch into this one. Four files
+conflicted in #333: `sdk/go/probe/probe.go` (main already holds the same `Hit` change, so main's text was taken
+and the merge result has no Go diff against main), the imports at the top of `debug.ts` (both kept: `hideEmails`
+and `oneLine` from this branch, `escapeRe` from main), `format.ts` (`oneLine` and `escapeRe` both kept, they sit
+side by side) and this document (the Chunk 94 text kept, main added none there). Merging into this branch was
+clean. Duplicates: none found in `debug.ts`, `debugger.tsx` or `format.ts` (no name defined twice, and `oneLine`
+is still the one whitespace helper in `format.ts`). Main's run row now carries tool-call counts on the server
+(#437), but this UI's generated types do not have those fields yet; `toolTally` still counts from the events.
+Reading the counts from the row is a follow-up once the proto is regenerated.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

@@ -83,10 +83,7 @@ func (r *Repo) runOne(ctx context.Context, st State, w *prefixed) Result {
 	start := r.now()
 	cmd := exec.CommandContext(ctx, "sh", "-c", st.Check.Run) //nolint:gosec // G204: the command a check names in the repository's own checks file
 	cmd.Dir = r.Dir
-	cmd.Env = r.Env
-	if cmd.Env == nil {
-		cmd.Env = os.Environ()
-	}
+	cmd.Env = r.environ()
 	pw := w.writer(name)
 	cmd.Stdout, cmd.Stderr = pw, pw
 	err := cmd.Run()

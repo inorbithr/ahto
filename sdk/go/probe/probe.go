@@ -418,10 +418,26 @@ type armed struct {
 	left              atomic.Int32
 }
 
+// hot counts the sites that have a probe set, over all agents. Zero means no site is
+// on and no recording runs: a recording begins at a site with a probe, so it needs one
+// of them to be set. It is the one load On makes when nothing is armed (issue 435). It
+// may count a site whose hits are used up until the next poll disarms it, never the
+// other way round.
+var hot atomic.Int64
+
 // On says whether a probe is set here, or a recording is running and this site may be
-// one of its steps. With neither it is two atomic loads: put the Hit call, and the work of
-// making its values, behind it.
+// one of its steps. With no probe set on any site it is one atomic load of a counter all
+// sites share, small enough for the compiler to inline: put the Hit call, and the work
+// of making its values, behind it.
 func (s *Site) On() bool {
+	if hot.Load() == 0 {
+		return false
+	}
+	return s.on()
+}
+
+// on is On with a probe set somewhere.
+func (s *Site) on() bool {
 	if s == nil {
 		return false
 	}
@@ -462,7 +478,9 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 	}
 	now := time.Now()
 	if !p.expires.IsZero() && now.After(p.expires) {
-		s.armed.CompareAndSwap(p, nil)
+		if s.armed.CompareAndSwap(p, nil) {
+			hot.Add(-1)
+		}
 		return
 	}
 	if p.kind == "record" {
@@ -498,10 +516,15 @@ func (s *Site) arm(live []Probe) {
 		}
 		ar := &armed{id: p.ID, kind: p.Kind, message: p.Message, expires: p.ExpireTime}
 		ar.left.Store(max(p.MaxHits-p.Hits, 0))
-		s.armed.Store(ar)
+		hot.Add(1) // before the store, so a site that is on is always counted
+		if s.armed.Swap(ar) != nil {
+			hot.Add(-1)
+		}
 		return
 	}
-	s.armed.Store(nil)
+	if s.armed.Swap(nil) != nil {
+		hot.Add(-1)
+	}
 }
 
 // matches says whether the runtime path file is the repository path rel: equal, or ending

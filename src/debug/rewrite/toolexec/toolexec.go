@@ -38,7 +38,7 @@ import (
 )
 
 // RewriterVersion changes when the rewriter's output changes, so cached builds are not reused.
-const RewriterVersion = "2"
+const RewriterVersion = "4"
 
 // Config says which packages are rewritten.
 type Config struct {
@@ -72,6 +72,7 @@ func Run(c Config, args []string, stdout, stderr io.Writer) int {
 	}
 	tool := strings.TrimSuffix(filepath.Base(args[0]), ".exe")
 	rest := args[1:]
+	setToolchain(args[0])
 	switch {
 	case len(rest) == 1 && rest[0] == "-V=full" && (tool == "compile" || tool == "link"):
 		return version(c, args, stdout, stderr)
@@ -109,10 +110,24 @@ func version(c Config, args []string, stdout, stderr io.Writer) int {
 	if code := run(args[0], args[1:], &out, stderr); code != 0 {
 		return code
 	}
-	h := sha256.Sum256([]byte(strings.TrimSpace(out.String()) + "|" + c.String()))
+	h := sha256.Sum256([]byte(strings.TrimSpace(out.String()) + "|" + c.String() + "|" + sdkHashHere(c)))
 	_, _ = fmt.Fprintf(stdout, "%s version devel +ahtoprobe buildID=_/_/_/%s\n",
 		strings.TrimSuffix(filepath.Base(args[0]), ".exe"), hex.EncodeToString(h[:16]))
 	return 0
+}
+
+// sdkHashHere is the SDK hash of the module the build runs in, so a changed SDK source
+// changes the tool version go keys every compile and link on (#434). "" outside a module.
+func sdkHashHere(c Config) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	root, _ := moduleOf(c, cwd)
+	if root == "" {
+		return ""
+	}
+	return sdkHash(root)
 }
 
 type rewritten struct {
