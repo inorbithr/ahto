@@ -18,6 +18,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // The questions of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section
@@ -727,3 +728,20 @@ func str(v any) string {
 	s, _ := v.(string)
 	return s
 }
+
+// ReadsRuns is whether the client SQL sql reads a run view (runs.Views), which only the
+// process that holds the live run store can answer. The error is the one Select would
+// give for SQL that is not one read-only SELECT. It is how src/source decides whether a
+// client query may run in a process of its own (atlas/rfc/0004, Client SQL).
+func (e *Engine) ReadsRuns(ctx context.Context, sql string) (bool, error) {
+	c, err := e.readOnly(ctx, sql)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(c.reads, func(t string) bool {
+		return slices.ContainsFunc(runs.Views, func(v runs.View) bool { return v.Name == t })
+	}), nil
+}
+
+// HasLake is whether the engine reads a lake, not the run views alone (OpenRuns).
+func (e *Engine) HasLake() bool { return e.dir != "" }

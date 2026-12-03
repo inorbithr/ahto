@@ -27,7 +27,7 @@
 (*     (which the gater asks first when the node follows one) are left    *)
 (*     out.                                                                *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, Common
 
 CONSTANTS
     Nodes,      \* nodes of the network, each with a log in memory and a log file on disk
@@ -65,10 +65,6 @@ vars == <<log, file, saved, conn, pending, silentSync, quietFork, fileDrop>>
 \* Sequences.
 
 Max(S) == CHOOSE x \in S : \A y \in S : y <= x
-
-IsPrefix(s, t) == Len(s) <= Len(t) /\ SubSeq(t, 1, Len(s)) = s
-
-Comparable(s, t) == IsPrefix(s, t) \/ IsPrefix(t, s)
 
 \* The index of the last entry of l about subj whose action is in A; 0 when none.
 LastAbout(l, subj, A) ==
@@ -235,13 +231,6 @@ TypeOK ==
           /\ saved[n] \in 1..MaxLen /\ conn[n] \subseteq Peers
           /\ pending[n] \in BOOLEAN
     /\ {silentSync, quietFork, fileDrop} \subseteq BOOLEAN
-
-\* Key k was delegated at entry i of r: a delegation of k before i, and no undelegation
-\* of k between it and i. Stated without IsAdmin and Valid, so a change to them shows.
-DelegatedAt(r, k, i) ==
-    \E j \in 1..(i - 1) :
-        /\ r[j].act = "delegate" /\ r[j].subj = k
-        /\ \A m \in (j + 1)..(i - 1) : ~(r[m].act = "undelegate" /\ r[m].subj = k)
 
 \* (b) Every entry of every copy is signed by the CA, or by a key the CA delegated in the
 \* entries before it; only the CA delegates; the genesis is first and only first.

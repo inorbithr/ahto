@@ -60,6 +60,16 @@ func briefTool(full *mcp.Tool) *mcp.Tool {
 	return &t
 }
 
+// briefToolOut is briefTool with the outputSchema of full, for the brief list of
+// ?tools=schema (issue 387). The default brief list lists none: the schemas take it from
+// 64.7 KB to 179.6 KB, and with one, every answer is also sent as structuredContent. A client
+// that validates structuredContent asks for it; describe_tools gives any tool's schema.
+func briefToolOut(full *mcp.Tool) *mcp.Tool {
+	t := briefTool(full)
+	t.OutputSchema = full.OutputSchema
+	return t
+}
+
 func describeTool() *mcp.Tool {
 	no := false
 	return &mcp.Tool{

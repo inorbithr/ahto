@@ -25,6 +25,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/source"
 )
 
 // version is set at build time with -ldflags "-X main.version=...". The listing cache is
@@ -36,6 +37,9 @@ var version = "dev"
 var environments = []string{"development", "test", "staging", "production"}
 
 func main() {
+	if source.RunQueryWorker(os.Args) {
+		return // this process was a query worker (src/source/isolate.go)
+	}
 	if req, ok := parse(os.Args[1:], os.Environ()); ok {
 		if done, err := answer(req); done {
 			if err != nil {

@@ -165,4 +165,4 @@ func sameSnapshot(t *testing.T, i int, l *LogV2) {
 	}
 }
 
-func equalGrant(a, b Grant) bool { return reflect.DeepEqual(a, b) }
+func equalGrant(a, b held) bool { return reflect.DeepEqual(a.grant(), b.grant()) }
