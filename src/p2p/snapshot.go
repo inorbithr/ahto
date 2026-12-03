@@ -549,6 +549,13 @@ type state struct {
 	signedAt  []int64       // parallel to guardians: each one's last quorum signature, entry time
 	quorums   []Quorum      // the open quorum requests, oldest first
 	rehearsed int64         // the entry time of the last rehearsal that reached k
+	genesisCA []byte        // the CA the genesis named, the pin a checkpoint must match
+	cas       [][]byte      // every CA the log has had, oldest first; the last is ca
+	rekeyAt   uint64        // the index of the last completed rekey, 0 for none
+	rekey     *Quorum       // the open rekey request, nil for none
+	opened    []byte        // the guardian keys that opened a rekey since the last completed one, 32 bytes each
+	reader    uint64        // test hook: the reader version this node claims, 0 for ReaderVersion
+	maxKind   byte          // test hook: the highest kind this node knows, 0 for all
 	last      *Snapshot     // the snapshot published last; the next one shares its maps
 	dirty     dirty         // what changed since last; nil maps until the first snapshot
 }
@@ -630,9 +637,9 @@ func earliest(a, b uint64) int64 {
 // snapshot is the state as an immutable Snapshot. After the first it builds on the last
 // one, copying only what changed since (dirty), so an entry costs O(√n), not O(n).
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
+	n := &Snapshot{blocked: s.minReader > s.readerV(), need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites), auth: s.auth, roots: s.roots,
-		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
+		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums), Rekey: s.rekey}}
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
 	}
@@ -702,14 +709,20 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.wide && e.Index != 0 && s.minReader < mldsaReader {
 		return fmt.Errorf("an ML-DSA-65 key or a field over %d bytes needs KindMinReader %d first", maxFieldV2, mldsaReader)
 	}
-	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.admins[string(e.Signer)].at(e.Index) {
+	if s.minReader > s.readerV() && (s.knows(e.Kind) || e.Flags&FlagNonCritical != 0) {
+		return errStale
+	}
+	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.admins[string(e.Signer)].at(e.Index) && !s.rekeyAuthor(e) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
-	if !knownKind(e.Kind) {
+	if !s.knows(e.Kind) {
 		if e.Flags&FlagNonCritical != 0 {
 			return nil
 		}
 		return errCritical
+	}
+	if (e.Kind == KindRekey || e.Kind == KindRekeyProof) && (e.Flags&FlagNonCritical != 0 || s.minReader < rekeyReader) {
+		return errors.New("a rekey entry is never non-critical, and needs KindMinReader 4 first")
 	}
 	if n := fieldCount[e.Kind]; e.N < n || e.N > n+2 {
 		return fmt.Errorf("kind %d has %d fields, want %d and an optional actor and note", e.Kind, e.N, n)
@@ -732,6 +745,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// The state copies what it keeps out of the entry, so a restored snapshot's bytes are
 		// not held alive by a few key bytes (#423).
 		s.ca, s.guardians, s.threshold, s.signedAt = bytes.Clone(f0), bytes.Clone(f1), int(e.Arg), make([]int64, len(f1)/keySize)
+		s.genesisCA, s.cas = s.ca, [][]byte{s.ca}
 		s.admins[string(f0)] = s.admins[string(f0)].set(0, true)
 		if e.wide {
 			s.minReader = mldsaReader // an older reader cannot parse the log at all
@@ -867,6 +881,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			}
 		}
 	case KindMinReader:
+		if e.Arg > maxReader {
+			return fmt.Errorf("reader version %d is above %d, the newest there is", e.Arg, maxReader)
+		}
 		s.minReader = max(s.minReader, e.Arg)
 	case KindCheckpoint:
 		if len(f0) != len(h) {
@@ -946,8 +963,25 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.signQuorum(e)
 	case KindQuorumCancel:
 		return s.cancelQuorum(e)
+	case KindRekey:
+		return s.startRekey(e, h)
+	case KindRekeyProof:
+		return s.proveRekey(e)
 	}
 	return nil
+}
+
+// readerV is the reader version this state claims: ReaderVersion, or a test's lower one.
+func (s *state) readerV() uint64 {
+	if s.reader != 0 {
+		return s.reader
+	}
+	return ReaderVersion
+}
+
+// knows is knownKind, cut at a test's older kind table.
+func (s *state) knows(k byte) bool {
+	return knownKind(k) && (s.maxKind == 0 || k <= s.maxKind)
 }
 
 // setPolicy makes next the passkey policy and roots its attestation roots. The policy
@@ -1041,6 +1075,8 @@ type LogV2 struct {
 
 	signed   atomic.Pointer[Checkpoint] // the signed checkpoint the next Restore may start from
 	onSigned func(Checkpoint)           // told of each CA-signed checkpoint this log takes
+	reader   uint64                     // test hook: see state.reader
+	maxKind  byte                       // test hook: see state.maxKind
 	lastCP   uint64                     // the entry count just after the last CA-signed checkpoint entry taken; 0 for none
 }
 
@@ -1157,6 +1193,13 @@ func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 		network: network, ca: ca, admins: map[string]flips{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{}, pass: map[string]Passkey{},
 	}}
+}
+
+// pretend makes the log read as an older node: reader is the version it claims and maxKind
+// the highest kind it knows, 0 for the real ones. For tests; call it on an empty log.
+func (l *LogV2) pretend(reader uint64, maxKind byte) {
+	l.reader, l.maxKind = reader, maxKind
+	l.st.reader, l.st.maxKind = reader, maxKind
 }
 
 // Snapshot is the current authorization snapshot, nil while the log is empty.
@@ -1318,7 +1361,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
 	var signed *Checkpoint
-	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.st.ca) {
 		// The state before this entry is what its F0 commits to.
 		if c := sealCheckpoint(e.Index, l.head, l.st.encode()); sha256.Sum256(c.Raw[checkpointHdr:]) == [32]byte(e.F[0]) {
 			signed = &c
@@ -1348,7 +1391,7 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	}
 	l.st.time = e.Time
 	l.head = h
-	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.st.ca) {
 		l.lastCP = e.Index + 1
 	}
 	return nil
@@ -1366,6 +1409,7 @@ func (l *LogV2) SnapshotAt(at time.Time) *Snapshot {
 		return nil
 	}
 	past := NewLogV2(l.network, l.ca, l.methods)
+	past.pretend(l.reader, l.maxKind)
 	for _, raw := range raws {
 		e, err := ParseV2(raw)
 		if err != nil || at.Unix() < 0 || e.Time > uint64(at.Unix()) {
@@ -1475,6 +1519,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 		if c, body, err := ParseCheckpoint(cp.Raw); err == nil && c.N == cp.N && c.Head == cp.Head {
 			if st, err := decodeState(body, l.network, l.ca); err == nil {
 				l.st, l.head, from = *st, cp.Head, int(cp.N)
+				l.st.reader, l.st.maxKind = l.reader, l.maxKind
 				l.ents.mem = raws[:from]
 				l.started = from
 			}
@@ -1483,6 +1528,7 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	if sc := l.signed.Load(); from == 0 && sc != nil {
 		if st := l.startSigned(raws, sc); st != nil {
 			l.st, l.head, from = *st, sc.Head, int(sc.N)
+			l.st.reader, l.st.maxKind = l.reader, l.maxKind
 			l.ents.mem = raws[:from]
 			l.started = from
 		}
@@ -1573,8 +1619,8 @@ func (l *LogV2) startSigned(raws [][]byte, c *Checkpoint) *state {
 	}
 	e, err := ParseV2(raws[c.N])
 	sum := sha256.Sum256(body)
-	if err != nil || e.Kind != KindCheckpoint || e.N == 0 || !bytes.Equal(e.Signer, l.ca) ||
-		!bytes.Equal(e.F[0], sum[:]) || !bytes.Equal(e.Prev, c.Head[:]) || l.dom.verify(e) != nil {
+	if err != nil || e.Kind != KindCheckpoint || e.N == 0 ||
+		!bytes.Equal(e.F[0], sum[:]) || !bytes.Equal(e.Prev, c.Head[:]) {
 		return nil
 	}
 	var prev [32]byte
@@ -1589,7 +1635,9 @@ func (l *LogV2) startSigned(raws [][]byte, c *Checkpoint) *state {
 		return nil
 	}
 	st, err := decodeState(body, l.network, l.ca)
-	if err != nil {
+	// The checkpoint is signed by the CA in force at N, which the state it commits to names:
+	// after a rekey that is not the genesis's.
+	if err != nil || !bytes.Equal(e.Signer, st.ca) || l.dom.verify(e) != nil {
 		return nil
 	}
 	return st
@@ -1636,10 +1684,12 @@ func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
 	n := NewLogV2(l.network, l.ca, l.methods)
+	n.pretend(l.reader, l.maxKind)
 	n.signed.Store(l.signed.Swap(nil))
 	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
 	if err != nil && (n.skipped > 0 || n.started > 0) {
 		n = NewLogV2(l.network, l.ca, l.methods)
+		n.pretend(l.reader, l.maxKind)
 		err = n.load(b, nil, nil)
 	}
 	if err != nil {

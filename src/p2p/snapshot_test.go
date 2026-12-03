@@ -458,11 +458,12 @@ func TestUngrantAndExpiry(t *testing.T) {
 
 func TestMinReaderBlocks(t *testing.T) {
 	f, id, _ := admitted(t)
-	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
+	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
 	if !f.log.Authorize(id, "read") {
 		t.Fatal("a min reader this code meets blocks")
 	}
-	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion + 1})
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
 	if f.log.Authorize(id, "read") {
 		t.Fatal("a log needing a newer reader still authorizes")
 	}

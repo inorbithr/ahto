@@ -3,6 +3,7 @@ package p2p
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"log/slog"
@@ -42,6 +43,7 @@ import (
 const (
 	tagGuardians  = "ahto-grd"
 	tagRehearsal  = "ahto-reh"
+	tagRekey      = "ahto-rkc"
 	quorumVersion = 1
 
 	// MaxQuorumAge is how long a quorum request stays open at most: long enough for
@@ -65,15 +67,19 @@ func (e QuorumError) Error() string { return string(e) }
 // Quorum is a guardian quorum request as the log holds it. Its byte fields are views of
 // log entries and must not be changed.
 type Quorum struct {
-	Kind    byte     // KindGuardians or KindRehearsal
+	Kind    byte     // KindGuardians, KindRehearsal or KindRekey
 	ID      [32]byte // the hash of the entry that opened it
-	Keys    []byte   // the proposed set, n x 32 Ed25519 keys
+	Keys    []byte   // the proposed set, n x 32 Ed25519 keys; for a rekey the one new CA key, tagged
 	K       int      // the proposed threshold
 	Labels  []string // the proposed keys' labels, nil when unnamed
 	Created int64    // unix seconds, the opening entry's time
 	Expires int64    // unix seconds; no signature counts from then on
 	Signers []byte   // who signed, 32 bytes each, in order: guardians in force and, for a change, the proposed keys not in force
 	Times   []int64  // parallel to Signers: each signature's entry time
+
+	// Proof and ByGuardian are a rekey's: the new key has signed the payload, and a guardian
+	// of the set in force opened it, so an admin may not cancel it.
+	Proof, ByGuardian bool
 }
 
 // Recovery is the guardian state beside Snapshot.Guardians: who the guardians are, when
@@ -83,6 +89,7 @@ type Recovery struct {
 	SignedAt  []int64  // parallel to the guardian keys: each one's last quorum signature, 0 never
 	Rehearsed int64    // the entry time of the last rehearsal that reached k under this set, 0 never
 	Open      []Quorum // oldest first; one that expired is dropped by the next quorum entry
+	Rekey     *Quorum  // the open CA rekey, if any; it has its own slot outside Open
 }
 
 // Recovery is the snapshot's guardian state.
@@ -91,6 +98,14 @@ func (s *Snapshot) Recovery() Recovery {
 		return Recovery{}
 	}
 	return s.rec
+}
+
+// Rekey is the open CA rekey request and whether it has not expired at t, unix seconds.
+func (s *Snapshot) Rekey(t int64) (Quorum, bool) {
+	if s == nil || s.rec.Rekey == nil || t >= s.rec.Rekey.Expires {
+		return Quorum{}, false
+	}
+	return *s.rec.Rekey, true
 }
 
 // CheckGuardians reports whether keys, 32-byte Ed25519 keys back to back, and k form a
@@ -185,8 +200,19 @@ func RecoveryReady(n, k int, rehearsed bool) error {
 // Payload is the bytes each guardian signs for q in network.
 func (q Quorum) Payload(network string) []byte {
 	tag := tagGuardians
-	if q.Kind == KindRehearsal {
+	switch q.Kind {
+	case KindRehearsal:
 		tag = tagRehearsal
+	case KindRekey:
+		// ahto-rkc ... u8 len, network | u16 len, the new key; the key is u16 because a
+		// tagged ML-DSA-65 key is 1953 bytes.
+		b := make([]byte, 0, len(tag)+1+32+8+1+len(network)+2+len(q.Keys))
+		b = append(append(b, tag...), quorumVersion)
+		b = append(b, q.ID[:]...)
+		b = binary.BigEndian.AppendUint64(b, uint64(q.Expires))
+		b = append(append(b, byte(len(network))), network...)
+		b = binary.BigEndian.AppendUint16(b, uint16(len(q.Keys))) //nolint:gosec // a field is at most maxField
+		return append(b, q.Keys...)
 	}
 	n := len(q.Keys) / keySize
 	b := make([]byte, 0, len(tag)+1+32+8+1+len(network)+2+n*(keySize+1+MaxLabel))
@@ -223,6 +249,8 @@ func ParseQuorum(b []byte) (Quorum, string, error) {
 		q.Kind = KindGuardians
 	case tagRehearsal:
 		q.Kind = KindRehearsal
+	case tagRekey:
+		q.Kind = KindRekey
 	default:
 		return bad("tag")
 	}
@@ -233,6 +261,14 @@ func ParseQuorum(b []byte) (Quorum, string, error) {
 		return bad("expiry or network")
 	}
 	network := string(b[hdr+1 : p])
+	if q.Kind == KindRekey {
+		kl := int(binary.BigEndian.Uint16(b[p:]))
+		if p+2+kl != len(b) {
+			return bad("key length or trailing bytes")
+		}
+		q.Expires, q.Keys = int64(exp), bytes.Clone(b[p+2:])
+		return q, network, nil
+	}
 	q.Expires, q.K = int64(exp), int(b[p])
 	n := int(b[p+1])
 	p += 2
@@ -314,6 +350,14 @@ func (s *state) live(t uint64) []Quorum {
 // request, which frees its slot at once. A fresh slice, since snapshots share the old one.
 func (s *state) cancelQuorum(e EntryV2) error {
 	id := e.F[0]
+	if rk := s.openRekey(e.Time); rk != nil && string(rk.ID[:]) == string(id) {
+		if rk.ByGuardian {
+			// A leaked CA could otherwise cancel every request the guardians open.
+			return QuorumError("a guardian opened this rekey; only the guardians' set ends it: it completes, expires or is replaced by a guardian's")
+		}
+		s.rekey = nil
+		return nil
+	}
 	qs := s.live(e.Time)
 	i := slices.IndexFunc(qs, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
 	if i < 0 {
@@ -328,6 +372,9 @@ func (s *state) cancelQuorum(e EntryV2) error {
 // k signers of the set in force, and every proposed key not in force having signed too.
 func (s *state) signQuorum(e EntryV2) error {
 	id, key, sig := e.F[0], e.F[1], e.F[2]
+	if rk := s.openRekey(e.Time); rk != nil && string(rk.ID[:]) == string(id) {
+		return s.signRekey(e, *rk)
+	}
 	qs := s.live(e.Time)
 	i := slices.IndexFunc(qs, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
 	if i < 0 {
@@ -374,6 +421,8 @@ func (s *state) signQuorum(e EntryV2) error {
 		// Every open request was signed for the old set; none may apply under the new one.
 		// A rehearsal proves the set that signed it, so the new set has passed none yet.
 		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums, s.rehearsed = q.Keys, q.K, q.Labels, at, nil, 0
+		// A rekey open for the old set holds signatures that count for no one now.
+		s.rekey, s.opened = nil, nil
 		s.certStale = s.cert.Epoch > 0
 	}
 	return nil
@@ -392,6 +441,9 @@ func (q Quorum) complete(guardians []byte, k int) bool {
 	if n < k {
 		return false
 	}
+	if q.Kind == KindRekey {
+		return q.Proof
+	}
 	if q.Kind == KindGuardians {
 		for i := 0; i < len(q.Keys); i += keySize {
 			key := string(q.Keys[i : i+keySize])
@@ -401,4 +453,132 @@ func (q Quorum) complete(guardians []byte, k int) bool {
 		}
 	}
 	return true
+}
+
+// openRekey is the rekey request that has not expired at entry time t, nil when none.
+func (s *state) openRekey(t uint64) *Quorum {
+	if s.rekey == nil || t >= uint64(s.rekey.Expires) {
+		return nil
+	}
+	return s.rekey
+}
+
+// guardianSigner reports whether e's signer is a guardian of the set in force: an
+// Ed25519 key, tagged, among s.guardians.
+func (s *state) guardianSigner(e EntryV2) bool {
+	return len(e.Signer) == 1+keySize && e.Signer[0] == KeyEd25519 && keyIndex(s.guardians, string(e.Signer[1:])) >= 0
+}
+
+// rekeyAuthor reports whether e may be authored by someone who is no admin, for a rekey
+// request only (RFC 0014, "Who signs the entries"): a guardian opens one, a guardian signs
+// it with its own key, and a guardian or the new CA key submits the proof. Every check
+// reads the state, so a replay decides alike.
+func (s *state) rekeyAuthor(e EntryV2) bool {
+	switch e.Kind {
+	case KindRekey:
+		return s.guardianSigner(e)
+	case KindQuorumSign:
+		rk := s.openRekey(e.Time)
+		return rk != nil && e.N >= 3 && string(rk.ID[:]) == string(e.F[0]) && s.guardianSigner(e) && string(e.F[1]) == string(e.Signer[1:])
+	case KindRekeyProof:
+		rk := s.openRekey(e.Time)
+		return rk != nil && e.N >= 2 && string(rk.ID[:]) == string(e.F[0]) && (s.guardianSigner(e) || bytes.Equal(e.Signer, rk.Keys))
+	}
+	return false
+}
+
+// startRekey applies a KindRekey entry whose hash is h: it opens the one rekey request,
+// which sits outside maxOpen so a leaked CA cannot crowd the guardians out with eight
+// others. It checks everything before it changes anything.
+func (s *state) startRekey(e EntryV2, h [32]byte) error {
+	key := e.F[0]
+	if !e.signingKey(0) {
+		return QuorumError("the new CA is not a strong key")
+	}
+	for _, c := range s.cas {
+		if bytes.Equal(c, key) {
+			return QuorumError("the new CA is the CA in force or an earlier one; a key that may have leaked is never CA again")
+		}
+	}
+	if e.Expires <= e.Time || e.Expires-e.Time > uint64(MaxQuorumAge/time.Second) {
+		return QuorumError(fmt.Sprintf("a quorum request expires after its time and within %v", MaxQuorumAge))
+	}
+	if len(s.network) > math.MaxUint8 {
+		return QuorumError("the network name is too long to sign")
+	}
+	byG := s.guardianSigner(e)
+	if byG && keyIndex(s.opened, string(e.Signer[1:])) >= 0 {
+		return QuorumError("this guardian opened a rekey already; it may open another once a rotation completes")
+	}
+	if cur := s.openRekey(e.Time); cur != nil && !byG {
+		return QuorumError("a rekey is open; only a guardian may replace it")
+	}
+	if byG {
+		s.opened = append(s.opened[:len(s.opened):len(s.opened)], e.Signer[1:]...)
+	}
+	s.rekey = &Quorum{Kind: KindRekey, ID: h, Keys: bytes.Clone(key), Created: int64(e.Time), Expires: int64(e.Expires), ByGuardian: byG}
+	return nil
+}
+
+// signRekey applies a guardian's KindQuorumSign on the open rekey rk.
+func (s *state) signRekey(e EntryV2, rk Quorum) error {
+	key, sig := e.F[1], e.F[2]
+	g := -1
+	if len(key) == keySize {
+		g = keyIndex(s.guardians, string(key))
+	}
+	switch {
+	case g < 0:
+		return QuorumError("the key is not one of the guardians in force")
+	case keyIndex(rk.Signers, string(key)) >= 0:
+		return QuorumError("the guardian has signed this request already")
+	case len(sig) != ed25519.SignatureSize || !ed25519.Verify(key, rk.Payload(s.network), sig):
+		return QuorumError("the signature is not the guardian's over this request's payload")
+	}
+	rk.Signers = append(rk.Signers[:len(rk.Signers):len(rk.Signers)], key...)
+	rk.Times = append(rk.Times[:len(rk.Times):len(rk.Times)], int64(e.Time))
+	s.signedAt[g] = int64(e.Time)
+	return s.stepRekey(e.Index, rk)
+}
+
+// proveRekey applies a KindRekeyProof entry: the new CA key's signature of the request's
+// payload, which shows its holder has the private key.
+func (s *state) proveRekey(e EntryV2) error {
+	rk := s.openRekey(e.Time)
+	if rk == nil || string(rk.ID[:]) != string(e.F[0]) {
+		return QuorumError("no open rekey by that id, or it has expired")
+	}
+	if rk.Proof {
+		return QuorumError("the new key has proved itself already")
+	}
+	sum := sha256.Sum256(rk.Payload(s.network))
+	if !VerifyKey(rk.Keys, sum[:], e.F[1]) {
+		return QuorumError("the signature is not the new CA's over this request's payload")
+	}
+	q := *rk
+	q.Proof = true
+	return s.stepRekey(e.Index, q)
+}
+
+// stepRekey keeps rk, or completes it at entry index r when k guardians of the set in force
+// and the new key have signed, whichever entry made it so.
+func (s *state) stepRekey(r uint64, rk Quorum) error {
+	if !rk.complete(s.guardians, s.threshold) {
+		s.rekey = &rk
+		return nil
+	}
+	s.ca = bytes.Clone(rk.Keys)
+	s.cas = append(s.cas[:len(s.cas):len(s.cas)], s.ca)
+	// Every delegation ends at r, and the old CA stops being an admin: a leaked key may have
+	// delegated keys the network does not know about.
+	for k, f := range s.admins {
+		if f.now() {
+			s.admins[k] = f.set(r, false)
+		}
+	}
+	s.admins[string(s.ca)] = s.admins[string(s.ca)].set(r, true)
+	// The guardians are unchanged, so the rehearsal and the certificate stand; the open
+	// guardian-change requests were made while the old CA could open them, so none applies.
+	s.quorums, s.rekey, s.opened, s.rekeyAt = nil, nil, nil, r
+	return nil
 }
