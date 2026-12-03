@@ -602,6 +602,38 @@ func TestForkUsesAdminsAtIndex(t *testing.T) {
 	}
 }
 
+// A fork is classified by each branch's own admin timeline: an entry signed by a key that
+// only the other branch delegated is a fork, while a key delegated later on this branch
+// stays a bad entry at an index where the branches still share their history.
+func TestForkUsesOwnBranchTimeline(t *testing.T) {
+	f := newV2(t)
+	late, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateKey, _ := KeyV2(late)
+	other := NewLogV2("acme", nil, testMethods)
+	for _, raw := range f.log.raws() {
+		if _, err := other.Append(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	person := Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}
+	// This branch: the admin adds two entries. The other: the CA delegates late, who signs.
+	f.add(t, f.admin, person)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	if _, err := other.Add(f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}}); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := other.Add(late, person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(theirs); !errors.Is(err, ErrFork) {
+		t.Fatalf("an entry of a key the other branch delegated: %v, want %v", err, ErrFork)
+	}
+}
+
 func TestSaveLoad(t *testing.T) {
 	f, id, _ := admitted(t)
 	path := filepath.Join(t.TempDir(), "sub", "log.v2")

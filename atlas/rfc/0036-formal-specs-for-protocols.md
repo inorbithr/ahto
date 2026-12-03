@@ -404,7 +404,7 @@ recovery (#286).
   has one caller, `src/agent/dispatch.go:362`.
 - The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
   (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
-  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
+  (:695-708) are CA-only; `LogV2.append` (:1206) splits a fork from a bad entry (:1234). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
   and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
 - No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
   re-signing after a compromise.
@@ -418,7 +418,7 @@ dropped to keep CI well inside its 120 s limit.
 
 **Built.** `atlas/specs/Common.tla`, `DataOut.tla` with `DataOut.cfg` and three windows
 (`revoke`, `unnamed`, `voter`), and `LogV2.tla` with `LogV2.cfg`, `LogV2.guardians.cfg` and
-three windows (`forkclass`, `recovery`, `carekey`). Meaning of each property and its
+two windows (`recovery`, `carekey`) and the `forkclass` case, kept since 2026-12-03. Meaning of each property and its
 mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
 `ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
 
@@ -427,7 +427,11 @@ not describe an attack):
 1. `NoLogAfterRevoke` (`DataOut.revoke`): tracked as a follow-up fix.
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
 3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
-4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
+4. `ForkAlwaysIncident` (`LogV2.forkclass`): fixed on 2026-12-03, no longer a window.
+   `LogV2.append` classes a differing entry that chains on another entry than the one held
+   before it as a fork once its signature verifies, because its signer's admin timeline is
+   its own branch's; where it chains on ours, `adminAt` is that timeline. The model's `Offer`
+   states the same and the cfg now expects no violation.
 5. `NewSetRecoverable` (`LogV2.recovery`): the log's guardian-set check and `RecoveryReady`
    are two checks; tracked in #442.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
