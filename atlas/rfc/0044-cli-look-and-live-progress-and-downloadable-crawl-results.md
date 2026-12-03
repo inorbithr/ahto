@@ -607,8 +607,10 @@ signatures with `VerifyLatest` and `Verify` against trusted keys, checks the man
 schema, path safety, sizes, lake manifest present), downloads files in parallel into a staging
 directory next to the destination with a size and sha256 check and a retry, runs `Lake.Verify`
 on the staging directory, then swaps it in (see the review round below).
-Plain http is accepted only for loopback. `src/objstore` is untouched; a small reader lives in
-`src/bundle` (its client timeout is being changed on another branch). Keys come from `--key`,
+Plain http is accepted only for loopback. the fetch
+reader lives in `src/bundle` (its client timeout is being changed on another branch);
+`src/objstore` later shares its retry loop with it through `src/retry` (see the fetch
+follow-ups entry below). Keys come from `--key`,
 `AHTO_BUNDLE_TRUSTED_KEYS` or a compiled-in list that is empty until the publisher key exists
 (open question 2). Proven with a real crawled lake served by an HTTP test server: a good fetch
 opens and verifies; refused with the old directory unchanged and nothing left beside it: bad
@@ -687,6 +689,36 @@ moves a reused id to the end so `Prune` cannot delete the newest bundle, and `St
 syncs the temporary file and the folder before and after the rename. A failed-unit alert for
 `ahto-bundle.service` is a follow-up issue, not built.
 
+2026-12-03, fetch follow-ups (closes #558, #559, #560; stacks on the fetch PR #549).
+Asked: check free disk before downloading, compile in the publisher key, fold the two retry
+loops into one. Found: two retry loops (`objstore.Client.do`, linear 250 ms steps, and
+`Fetcher.get` and `Fetcher.file`, doubling steps, each with its own attempts and sleep
+fields); and a free-space call already in `src/nodestats` (`filesystem`, unix only, nil
+elsewhere), plus `src/sandbox/firecracker/jail_linux.go`, which asks Statfs for its own need
+and was left alone (Linux only, different question).
+Built:
+- #560: `src/retry` (`Policy.Do`: attempts, doubling pause from 250 ms, stops when the context
+  ends, the callback says whether an error is retryable). The wait is `tick.Sleep` (the one
+  cancellable timer, also used by `src/lake`), so a cancel cuts a pause short; each pause is capped at 5 s and the shift
+  is guarded against overflow (review round 1). `objstore.Client.do` and the
+  fetcher use it; both loops and the fetcher's `attempts` and `wait` are deleted. One change
+  in behaviour: objstore pauses double (250, 500 ms) where they were linear (250, 500, 750).
+- #558: `src/internal/diskfree` (`Usage`: unix Statfs, Windows GetDiskFreeSpaceEx, nothing
+  elsewhere). `nodestats` now calls it, so its private copy is gone. `Fetcher` checks the
+  volume of the staging directory against `BytesTotal + BytesTotal/10` before the first
+  object and refuses with the numbers and a hint; a system that does not report space goes
+  on. The old lake already sits on the volume, so only the staged copy is counted.
+- #559: `cli.publisherKey`, a string that is empty in the repository and is set at release
+  with `-ldflags -X github.com/inorbithr/ahto/cli.publisherKey=ed25519:<base64>`;
+  `scripts/build.sh` passes it from `AHTO_BUNDLE_KEY` when that is set. It replaces the empty
+  `trustedBundleKeys` list. Unset: today's behaviour (a key must come from `--key` or
+  `AHTO_BUNDLE_TRUSTED_KEYS`, else the error names both). Set: a plain `bundle fetch` trusts
+  it, and an unsigned or wrongly signed latest.json or manifest is refused (tested).
+  No key is invented or committed; the owner creates it (open question 2).
+  Rotation: build with the new public key, keep publishing under the old key until clients
+  have updated (a fetch trusts the compiled key plus any `--key`), then switch the signing
+  key; a client on the old key can bridge with `--key` of the new one.
+Not proven live. The race run was on a scratch clone on the build server.
 2026-12-03, publisher review leftovers (fix/bundle-review-leftovers, refs #535): `latest.sig`
 removed from the package doc (the signature is embedded in `latest.json`); `objstore` now uses
 a client with a 2 hour timeout instead of `http.DefaultClient`, and its retry wait ends when

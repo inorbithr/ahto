@@ -21,7 +21,9 @@ import (
 
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/retry"
 )
 
 // Limits on what a reader accepts before it has verified anything.
@@ -53,8 +55,11 @@ type Fetcher struct {
 	// Attempts is how many times one request or file is tried; 0 is 3.
 	Attempts int
 	Client   *http.Client
-	// Sleep waits between attempts; nil is time.Sleep.
+	// Sleep waits between attempts; nil waits on a timer that ends with ctx (src/retry).
 	Sleep func(time.Duration)
+	// Free reports the bytes free on the volume that holds dir; nil asks the system. A
+	// system that does not say skips the disk check.
+	Free func(dir string) (free uint64, ok bool)
 	// Pin, when set, is the ManifestSHA256 a Preview showed: Fetch refuses to install a
 	// different manifest, so what the caller agreed to is what lands.
 	Pin string
@@ -82,12 +87,34 @@ func (f *Fetcher) line(format string, a ...any) {
 	_, _ = fmt.Fprintf(f.Out, format+"\n", a...)
 }
 
-func (f *Fetcher) attempts() int {
-	if f.Attempts > 0 {
-		return f.Attempts
-	}
-	return 3
+// spaceMargin is the share of the download kept free on top of it: the staged lake is
+// opened and checked before it is installed.
+const spaceMargin = 10 // percent; see needed
+
+// needed is the free space a download of bytes wants: the bytes plus a tenth.
+func needed(bytes int64) uint64 {
+	return uint64(bytes) + uint64(bytes)/10 //nolint:gosec // callers pass a positive count
 }
+
+// checkSpace refuses early when the volume that holds the staging directory (and so the
+// installed lake) cannot take the bundle, instead of failing partway through the download.
+func (f *Fetcher) checkSpace(dir string, bytes int64) error {
+	free := f.Free
+	if free == nil {
+		free = func(d string) (uint64, bool) { _, fr, ok := diskfree.Usage(d); return fr, ok }
+	}
+	avail, ok := free(dir)
+	if !ok || bytes <= 0 {
+		return nil
+	}
+	need := needed(bytes)
+	if avail < need {
+		return fmt.Errorf("bundle: not enough free disk space in %s: the bundle needs %d bytes (with %d%% headroom), %d are free; free some space or use --dir on a larger volume", dir, need, spaceMargin, avail)
+	}
+	return nil
+}
+
+func (f *Fetcher) retry() retry.Policy { return retry.Policy{Attempts: f.Attempts, Sleep: f.Sleep} }
 
 func (f *Fetcher) client() *http.Client {
 	c := &http.Client{Timeout: 10 * time.Minute}
@@ -109,15 +136,6 @@ func (f *Fetcher) client() *http.Client {
 		return nil
 	}
 	return c
-}
-
-func (f *Fetcher) wait(try int) {
-	d := time.Duration(1<<try) * 250 * time.Millisecond
-	if f.Sleep != nil {
-		f.Sleep(d)
-		return
-	}
-	time.Sleep(d)
 }
 
 // keyURL is the public URL of a bucket key.
@@ -151,28 +169,19 @@ func isLoopback(host string) bool {
 
 // get reads one document of at most limit bytes, retrying a network error or a 5xx.
 func (f *Fetcher) get(ctx context.Context, key string, limit int64) ([]byte, error) {
-	var last error
-	for try := 0; try < f.attempts(); try++ {
-		if try > 0 {
-			f.wait(try)
-		}
-		var b []byte
+	var b []byte
+	err := f.retry().Do(ctx, func() (bool, error) {
 		err := f.open(ctx, key, func(r io.Reader) error {
 			var err error
 			b, err = io.ReadAll(io.LimitReader(r, limit+1))
 			return err
 		})
 		if err == nil && int64(len(b)) > limit {
-			return nil, fmt.Errorf("bundle: %s is larger than %d bytes", key, limit)
+			return false, fmt.Errorf("bundle: %s is larger than %d bytes", key, limit)
 		}
-		if err == nil {
-			return b, nil
-		}
-		if last = err; !retryable(err) || ctx.Err() != nil {
-			break
-		}
-	}
-	return nil, last
+		return err != nil && retryable(err), err
+	})
+	return b, err
 }
 
 // statusError is an HTTP answer that is not 200.
@@ -252,6 +261,9 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	res.Latest, res.Manifest = latest, m
 	f.line("bundle %s (%s): %d files, %d bytes", m.Name, latest.ID, len(m.Files), m.BytesTotal)
 
+	if err = f.checkSpace(parent, m.BytesTotal); err != nil {
+		return res, err
+	}
 	stage, err := os.MkdirTemp(parent, ".fetch-"+filepath.Base(dest)+"-")
 	if err != nil {
 		return res, err
@@ -448,22 +460,18 @@ feed:
 // file downloads one file into the staging root and checks its size and sha256 as it
 // streams. A bad body is deleted and tried again, then fails.
 func (f *Fetcher) file(ctx context.Context, root *os.Root, file File) error {
-	var last error
-	for try := 0; try < f.attempts(); try++ {
-		if try > 0 {
-			f.wait(try)
-		}
+	err := f.retry().Do(ctx, func() (bool, error) {
 		err := f.openFile(ctx, root, file)
-		if err == nil {
-			f.line("get   %s  %d bytes", file.Path, file.Bytes)
-			return nil
+		if err != nil {
+			_ = root.Remove(filepath.FromSlash(file.Path))
 		}
-		_ = root.Remove(filepath.FromSlash(file.Path))
-		if last = fmt.Errorf("%s: %w", file.Path, err); !retryable(err) || ctx.Err() != nil {
-			break
-		}
+		return err != nil && retryable(err), err
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", file.Path, err)
 	}
-	return last
+	f.line("get   %s  %d bytes", file.Path, file.Bytes)
+	return nil
 }
 
 func (f *Fetcher) openFile(ctx context.Context, root *os.Root, file File) error {
