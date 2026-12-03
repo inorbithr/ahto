@@ -181,16 +181,20 @@ SELECT tree_oid, '', '' FROM roots
 // item is exported only when plain pub on the whole path from the crate root, which the parse
 // of one file cannot see. It is derived when a query first needs the tree (rustRows), not
 // while the crawl parses: a sync paid 0.23 s for it on one changed .rs file (2026-12-03).
-// A tree with no .rs file has no rows; ready is false while a .rs file is not parsed yet (a
-// snapshot can show the crawl before the parse), and then nothing is kept for the tree.
+// A tree with no .rs file has no rows; ready is false while the tree has no tree_files rows or a
+// .rs file is not parsed yet (a snapshot can show the crawl before the derive and the parse), and then nothing is kept for the tree.
 func (r *Repo) rustHiddenFor(ctx context.Context, tree string) (rows [][2]string, ready bool, err error) {
-	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE oid NOT IN (SELECT blob_oid FROM parse_status))
-FROM tree_files WHERE tree_oid = $1 AND `+ExtOf("path")+` = '.rs'`, tree)
+	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs'),
+  count(*) FILTER (WHERE `+ExtOf("path")+` = '.rs' AND oid NOT IN (SELECT blob_oid FROM parse_status))
+FROM tree_files WHERE tree_oid = $1`, tree)
 	if err != nil || len(res.Rows) == 0 {
 		return nil, false, err
 	}
-	n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64)
-	if unparsed > 0 {
+	total, n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64), res.Rows[0][2].(int64)
+	// A tree tree_files does not have yet (a sync shows the new head before its files are
+	// derived) is not a tree with no .rs file: nothing is kept for it, or its hidden items
+	// would be served as exported for the rest of the snapshot.
+	if total == 0 || unparsed > 0 {
 		return nil, false, nil
 	}
 	if n == 0 {

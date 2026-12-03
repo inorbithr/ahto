@@ -475,6 +475,18 @@ branch alike: the forge answered "rate limit is spent" (no GH_TOKEN), so it is n
 Duplicates: one derive SQL, one `rustAll` for lazy and warm paths, one warm-up goroutine
 (`warmHeads`); `headFiles.hasExt` is the only helper added.
 
+### A tree not in tree_files is not ready, rounds eight and nine (2026-12-03)
+
+Round eight removed a stray scratch archive, capped the per-path Rust row cache (`rustTree`) at 64
+entries and moved the derive mutex into the cache shared across `KeepFrom`. Round nine fixed an
+intermittent leak: after a docs-only commit `TestExportedAPIAcrossRustFiles` sometimes saw a
+private module's items exported. The cause: `rustHiddenFor` read "no .rs file" for a root tree
+that `tree_files` did not have yet (a sync shows the new head before the derive writes its
+files), answered ready with no rows, and `rustAll` and `rustRows` kept that empty result for the
+snapshot. A tree with no `tree_files` rows is now not ready and nothing is kept for it, so the next
+query derives it. `TestRustRowsTreeNotInTreeFilesIsNotReady` forces that ordering (a crawled
+repository whose tree was never derived) and fails without the fix.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
