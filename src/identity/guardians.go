@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -106,6 +107,28 @@ func (s *Service) StartRecoveryRehearsal(ctx context.Context, _ *identityv1.Star
 		return nil, err
 	}
 	return &identityv1.StartRecoveryRehearsalResponse{Request: r}, nil
+}
+
+// CheckpointLog appends one CA-signed checkpoint entry to the membership log now, on a
+// node that holds the CA key (authority.checkpoint_every). The group's leader commits it;
+// asked again while another entry takes its index. The gateway lets only an admin call it.
+func (s *Service) CheckpointLog(ctx context.Context, _ *identityv1.CheckpointLogRequest) (*identityv1.CheckpointLogResponse, error) {
+	if _, err := s.signedIn(ctx); err != nil {
+		return nil, err
+	}
+	if s.Checkpoints == nil || s.CA == nil {
+		return nil, status.Error(codes.FailedPrecondition, "this node does not hold the CA key; set authority.checkpoint_every and run it where the CA key is")
+	}
+	var err error
+	for range 3 {
+		if err = s.Checkpoints.Checkpoint(s.CA, commitWait); !errors.Is(err, p2p.ErrFork) && !errors.Is(err, p2p.ErrGap) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "the authority group did not commit the checkpoint; this node may not lead it")
+	}
+	return &identityv1.CheckpointLogResponse{Entries: s.log.Len()}, nil
 }
 
 // SignQuorumRequest hands in one guardian's signature over a request's payload. The log

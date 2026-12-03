@@ -152,6 +152,11 @@ type Authority struct {
 	// Dir holds the group's Raft log, stable store and snapshots, and the node's
 	// sessions, in p2p.dir unless absolute. Default <id>.authority.
 	Dir string `yaml:"dir"`
+	// CheckpointEvery runs this node as the CA holder: it loads the network's CA key (the file
+	// `ahto p2p ca init` made, in p2p.dir) and, while it leads the group, appends a CA-signed
+	// checkpoint entry once every this many entries since the last. Zero, the default, never does; the CA key then
+	// stays offline. `ahto p2p ca checkpoint` appends one on demand on such a node.
+	CheckpointEvery uint64 `yaml:"checkpoint_every"`
 }
 
 // Peer is one entry of a node's peer list.

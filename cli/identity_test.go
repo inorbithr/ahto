@@ -35,6 +35,9 @@ import (
 // remoteOrigin is the site a remote browser calls the gateway from.
 const remoteOrigin = "https://ahto.example"
 
+// authorityConfig is the authority block serveIdentity writes; a test sets it before the call.
+var authorityConfig = "{member: true}"
+
 // serveIdentity runs the command line with the node and the gateway built as `ahto serve`
 // builds them, from a config with p2p on, this node an authority member and
 // protocol.allow_remote as given, and hands the run's context, the member and the
@@ -58,8 +61,8 @@ p2p:
   nat: {port_map: false, autonat: false, hole_punching: false}
   networks:
     - id: acme
-      authority: {member: true}
-`, allowRemote, filepath.Join(dir, "p2p")))
+      authority: %s
+`, allowRemote, filepath.Join(dir, "p2p"), authorityConfig))
 	if found {
 		init := New("test")
 		init.Writer, init.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
