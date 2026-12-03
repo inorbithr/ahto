@@ -168,11 +168,15 @@ func snippet(r io.Reader) string {
 	return strings.Join(strings.Fields(string(b)), " ")
 }
 
+// defaultHTTP is the client when Client.HTTP is nil. The timeout bounds one whole request,
+// body included, so a stalled connection cannot hang a publish; 5 GiB at 1 MiB/s fits.
+var defaultHTTP = &http.Client{Timeout: 2 * time.Hour}
+
 // do sends one signed request, trying again on a transport error, 5xx or 429.
 func (c *Client) do(ctx context.Context, method, key string, h http.Header, payloadHash string, open func() (io.ReadCloser, error), size ...int64) (*http.Response, error) {
 	hc := c.HTTP
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = defaultHTTP
 	}
 	if payloadHash == "" {
 		payloadHash = emptySHA256

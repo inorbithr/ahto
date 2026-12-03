@@ -345,6 +345,9 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
+	if a.VEX.Source != "" {
+		out.Vex = &securityv1.VexSummary{Source: a.VEX.Source, Error: a.VEX.Error, Warnings: a.VEX.Warnings}
+	}
 	for _, m := range a.Manifests {
 		out.Manifests = append(out.Manifests, &securityv1.Manifest{Path: m.Path, Ecosystem: m.Ecosystem,
 			Dependencies: int64(m.Dependencies), Error: m.Error})
@@ -355,6 +358,16 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	for _, f := range a.Findings {
 		bySev[f.Severity]++
 		byKind[f.Kind]++
+		if v := f.VEX; v != nil && out.Vex != nil {
+			switch {
+			case v.Lapsed:
+				out.Vex.Lapsed++
+			case v.Status == query.VEXAccepted:
+				out.Vex.Accepted++
+			default:
+				out.Vex.NotAffected++
+			}
+		}
 		if f.ID != "" {
 			ids[f.ID] = true
 		}
@@ -521,6 +534,10 @@ func findingMsg(f *query.Finding) *securityv1.Finding {
 	}
 	if f.Kind == query.KindCommit && len(f.FixedCommits) > 0 {
 		m.FixedCommit = f.FixedCommits[0]
+	}
+	if v := f.VEX; v != nil {
+		m.Vex = &securityv1.Vex{Status: v.Status, Justification: v.Justification, Evidence: v.Evidence, Author: v.Author,
+			Date: v.Date, Source: v.Source, Lapsed: v.Lapsed}
 	}
 	return m
 }

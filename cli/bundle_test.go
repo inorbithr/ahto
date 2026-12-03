@@ -3,16 +3,15 @@ package cli
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/objstore/objstoretest"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -108,36 +107,30 @@ func TestBundleDefaultDir(t *testing.T) {
 // `ahto bundle publish --state-file` is what the demo's timer runs: it publishes when a tip
 // moved and the minimum interval has passed, and keeps the last N manifests.
 func TestBundlePublishSchedule(t *testing.T) {
-	var mu sync.Mutex
-	objects := map[string]bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		key := strings.TrimPrefix(r.URL.Path, "/bkt/")
-		mu.Lock()
-		defer mu.Unlock()
-		switch r.Method {
-		case http.MethodHead:
-			if !objects[key] {
-				w.WriteHeader(http.StatusNotFound)
-			}
-		case http.MethodPut:
-			objects[key] = true
-		case http.MethodDelete:
-			delete(objects, key)
-			w.WriteHeader(http.StatusNoContent)
-		}
-	}))
+	bucket := objstoretest.New(t)
+	bucket.RequireToken("sess-tok")
+	srv := httptest.NewServer(bucket)
 	defer srv.Close()
-	has := func(k string) bool { mu.Lock(); defer mu.Unlock(); return objects[k] }
+	// The Cloudflare API fake: hands out the credentials the bucket fake accepts.
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := objstoretest.Creds()
+		_, _ = w.Write([]byte(`{"success":true,"errors":[],"result":{"accessKeyId":"` + c.AccessKeyID +
+			`","secretAccessKey":"` + c.SecretAccessKey + `","sessionToken":"sess-tok"}}`))
+	}))
+	defer api.Close()
+	publishAPIBase = api.URL
+	defer func() { publishAPIBase = "" }()
+	has := func(k string) bool { _, ok := bucket.Obj(k); return ok }
 
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "a.txt", "one\n", "one")
 	lakeDir := filepath.Join(t.TempDir(), "lake")
 	state := filepath.Join(t.TempDir(), "go.json")
 	t.Setenv(envPublishEndpoint, srv.URL)
-	t.Setenv(envPublishBucket, "bkt")
-	t.Setenv(envPublishAccessKey, "AKIATEST")
-	t.Setenv(envPublishSecretKey, "secret")
+	t.Setenv(envPublishBucket, objstoretest.Bucket)
+	t.Setenv(envPublishAPIToken, "cf-token")
+	t.Setenv(envPublishAccountID, "acct")
+	t.Setenv(envPublishParentKey, "parent")
 	t.Setenv(envPublishKeyFile, filepath.Join(t.TempDir(), "key"))
 	ahto := func(args ...string) string {
 		t.Helper()
@@ -169,53 +162,47 @@ func TestBundlePublishSchedule(t *testing.T) {
 	if has("crawls/v1/manifest.json") || has("crawls/v1/manifest.sig") {
 		t.Error("keep 1 left the first manifest")
 	}
+	if bucket.Seen() == 0 {
+		t.Error("no request carried the temporary session token")
+	}
 }
 
-func TestPublishSettingsNamesMissingR2Variables(t *testing.T) {
-	base := map[string]string{
+func TestPublishSettings(t *testing.T) {
+	all := map[string]string{
 		envPublishEndpoint: "https://example.invalid", envPublishBucket: "bkt", envPublishKeyFile: "key-file-value",
+		envPublishAPIToken: "tok-secret-1", envPublishAccountID: "acct-value-2", envPublishParentKey: "parent-value-3",
 	}
-	cases := []struct {
-		name    string
-		set     map[string]string
-		missing []string
-	}{
-		{"token only", map[string]string{envPublishAPIToken: "tok-secret-1"}, []string{envPublishAccountID, envPublishParentKey}},
-		{"account only", map[string]string{envPublishAccountID: "acct-value-2"}, []string{envPublishAPIToken, envPublishParentKey}},
-		{"parent only", map[string]string{envPublishParentKey: "parent-value-3"}, []string{envPublishAPIToken, envPublishAccountID}},
-		{"token and account", map[string]string{envPublishAPIToken: "tok-secret-1", envPublishAccountID: "acct-value-2"}, []string{envPublishParentKey}},
-		{"token and parent", map[string]string{envPublishAPIToken: "tok-secret-1", envPublishParentKey: "parent-value-3"}, []string{envPublishAccountID}},
+	read := func(env map[string]string) error { return publishSettings(func(k string) string { return env[k] }) }
+	if err := read(all); err != nil {
+		t.Fatalf("all set: %v", err)
 	}
-	for _, c := range cases {
+	// Each variable missing in turn: the error names it and holds no value of the others.
+	for name := range all {
 		env := map[string]string{}
-		for k, v := range base {
-			env[k] = v
+		for k, v := range all {
+			if k != name {
+				env[k] = v
+			}
 		}
-		for k, v := range c.set {
-			env[k] = v
-		}
-		temp, err := publishSettings(func(k string) string { return env[k] })
-		if !temp || err == nil {
-			t.Errorf("%s: temp=%v err=%v", c.name, temp, err)
+		err := read(env)
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s missing: err %v", name, err)
 			continue
 		}
-		for _, m := range c.missing {
-			if !strings.Contains(err.Error(), m) {
-				t.Errorf("%s: error %q does not name %s", c.name, err, m)
-			}
-		}
-		for k, v := range env {
-			if _, missing := c.set[k]; (missing || base[k] != "") && strings.Contains(err.Error(), v) {
-				t.Errorf("%s: error %q holds the value of %s", c.name, err, k)
+		for _, v := range env {
+			if strings.Contains(err.Error(), v) {
+				t.Errorf("%s missing: error %q holds a value", name, err)
 			}
 		}
 	}
-	// All three set: no error, and the key pair is not asked for.
-	env := map[string]string{envPublishAPIToken: "a", envPublishAccountID: "b", envPublishParentKey: "c"}
-	for k, v := range base {
-		env[k] = v
+	// Nothing set: all six named. The old key pair is not a way in.
+	err := read(map[string]string{"AHTO_PUBLISH_S3_ACCESS_KEY_ID": "a", "AHTO_PUBLISH_S3_SECRET_ACCESS_KEY": "b"})
+	if err == nil {
+		t.Fatal("the old key pair satisfied the settings")
 	}
-	if temp, err := publishSettings(func(k string) string { return env[k] }); !temp || err != nil {
-		t.Errorf("all three: temp=%v err=%v", temp, err)
+	for name := range all {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
 	}
 }
