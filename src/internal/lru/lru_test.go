@@ -239,3 +239,21 @@ func TestGetFunc(t *testing.T) {
 		t.Fatalf("stats %+v", s)
 	}
 }
+
+// TestMaxValue: MaxValue raises the heaviest entry kept above an eighth of Bytes, and a
+// value over MaxValue is still refused.
+func TestMaxValue(t *testing.T) {
+	const bound = 1000
+	c := NewWith(Options[int]{Bytes: bound, MaxValue: bound, Size: func(v int) int64 { return int64(v) }})
+	c.Add("half", bound/2)
+	if _, ok := c.Peek("half"); !ok {
+		t.Fatal("a value of half the bound was refused under MaxValue = Bytes")
+	}
+	c.Add("over", bound)
+	if _, ok := c.Peek("over"); ok {
+		t.Fatal("a value over MaxValue was kept")
+	}
+	if _, ok := c.Peek("half"); !ok {
+		t.Fatal("a refused value pushed out the one kept")
+	}
+}
