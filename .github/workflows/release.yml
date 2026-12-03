@@ -173,7 +173,7 @@ jobs:
     needs: web-app
     permissions:
       contents: read
-    uses: ./.github/workflows/windows.yml
+    uses: $/.github/workflows/windows.yml
     with:
       web-app: true
 

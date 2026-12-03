@@ -255,3 +255,12 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   temp-dir symlink test for the usrmerge layout. The test is renamed `TestUpgradePackageManaged`
   so `-run Upgrade` covers it.
 - **Not proven.** A real brew or apt install.
+
+## Note 2026-12-03: self-repository syntax for the Windows reusable workflow
+
+`release.yml` calls `windows.yml` with `uses: $/.github/workflows/windows.yml` instead of
+`./.github/workflows/windows.yml`. Reason: zizmor's `self-repository` audit (code-scanning alert
+17) flags the workspace-relative form. GitHub added the `$/` form on 2026-07-30 (changelog
+"Reference same-repository actions with self-repository syntax"; runner 2.336.0 or newer; works
+for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint 1.7.12 (latest,
+2026-03-30) rejects `$/` in `jobs.<id>.uses`; CI does not run actionlint, so nothing fails.
