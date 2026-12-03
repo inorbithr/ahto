@@ -351,7 +351,7 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 	if err != nil {
 		return nil, nil, err
 	}
-	nk, _, err := p2p.LoadEd25519(s.KeyPath(n))
+	nk, _, err := p2p.LoadEd25519(s.KeyPath(n), false)
 	if err != nil {
 		return nil, nil, err
 	}

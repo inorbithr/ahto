@@ -88,10 +88,11 @@ func Ed25519(k crypto.PrivKey) (ed25519.PrivateKey, error) {
 	return raw, nil
 }
 
-// LoadEd25519 reads the node key at path (never making one) in the crypto/ed25519 form,
-// with its peer id: LoadKey then Ed25519, for a caller that signs with the key.
-func LoadEd25519(path string) (ed25519.PrivateKey, peer.ID, error) {
-	pk, id, err := LoadKey(path, false)
+// LoadEd25519 reads the node key at path (made when create is set and the file is missing)
+// in the crypto/ed25519 form, with its peer id: LoadKey then Ed25519, for a caller that
+// signs with the key.
+func LoadEd25519(path string, create bool) (ed25519.PrivateKey, peer.ID, error) {
+	pk, id, err := LoadKey(path, create)
 	if err != nil {
 		return nil, "", err
 	}

@@ -38,11 +38,11 @@ func run(args []string) error {
 	if len(args) != 3 {
 		return fmt.Errorf("usage: rekey-live <signing key file> <gateway base url> <node key file>")
 	}
-	k, _, err := p2p.LoadEd25519(args[0])
+	k, _, err := p2p.LoadEd25519(args[0], false)
 	if err != nil {
 		return err
 	}
-	_, peer, err := p2p.LoadEd25519(args[2])
+	_, peer, err := p2p.LoadEd25519(args[2], false)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func future(args []string) error {
 	if len(args) != 3 {
 		return fmt.Errorf("usage: rekey-live future <key file> <network id> <draft base64>")
 	}
-	k, _, err := p2p.LoadEd25519(args[0])
+	k, _, err := p2p.LoadEd25519(args[0], false)
 	if err != nil {
 		return err
 	}
