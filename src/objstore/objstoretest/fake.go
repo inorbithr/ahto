@@ -199,7 +199,11 @@ func mkPart(data []byte) part {
 }
 
 func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		// The client gave up mid-body (a cancelled upload): nothing arrived to judge.
+		return
+	}
 	if !f.verify(r, body) {
 		http.Error(w, "SignatureDoesNotMatch", http.StatusForbidden)
 		return
