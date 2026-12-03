@@ -208,6 +208,8 @@ type tctx struct {
 	container string
 	class     bool // in a class, struct or impl body: functions are methods
 	iface     bool // in an interface or trait body
+	hidden    bool // in a Rust or Cairo module that is not plain pub: nothing inside is exported
+	traitImpl bool // in an impl of a trait: its items carry no visibility and take the trait's
 	fn        int32
 	top       int32
 }

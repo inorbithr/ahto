@@ -40,3 +40,46 @@ syntax.
   unexported or unused code now sees them.
 - One `ahto parse` after upgrading: tokio's 16,788 blobs took 11.6 s.
 - Sway reuses the Rust visitor and has only plain `pub`, so its answers do not change.
+
+## Follow-up: private modules and trait impls (2026-12-03, issue #593)
+
+### Asked
+
+Two cases stayed wrong after the plain-pub rule: a `pub fn` inside a private `mod` was
+still exported, and the items of `impl Trait for X` were unexported because they carry no
+modifier.
+
+### Found
+
+- `rustVisit` had no `mod_item` case, so a module's visibility never reached its items.
+  Cairo's `mod_item` had one but only set the module's own flag.
+- An item in `impl Trait for X` has no `visibility_modifier` in the grammar, so
+  `rustPub` was false for it. tokio and the Rust test fixture show it: `impl Shape for Point`
+  gave `area` as unexported.
+
+### Decided
+
+- `tctx` gets `hidden` (inside a module that is not plain pub) and `traitImpl` (inside an
+  impl of a trait). One helper, `tsx.rustExported(n, c)`, answers for every Rust and Cairo
+  site: not hidden, and plain pub, a trait member, or in a trait impl.
+- `tsx.rustMod(n, c, asSym)` is the one `mod_item` handler. A module that is not plain pub,
+  or sits in one, sets `hidden` for everything below it, so `pub fn` in a private module,
+  and in a `pub(crate)` module, is unexported. Cairo also lists the module as a symbol
+  (`asSym`); Rust still does not, to keep its rows as they were.
+- Trait impl items are exported. The parser sees one file and cannot know whether the trait
+  and the type are public elsewhere, so it takes the trait impl as public unless it sits in
+  a hidden module. Cairo's `impl X of Trait` follows the same rule.
+- `TreeSitterVersion` goes from 5 to 6 (ADR 0047): stored rows change for trait impls.
+- Noir has no modules and its `impl` blocks are unchanged.
+
+### Built
+
+`src/parse/treesitter*.go` as above. `TestRustExportsOnlyPlainPub` now covers trait, enum,
+type alias, static and const items, private, public, nested and `pub(crate)` modules, trait
+impls, and the Cairo path. The Rust, Cairo and Sway golden rows gain `exported` on their
+trait impl methods.
+
+### Not covered
+
+An `impl Trait for X` where X or the trait is crate-private in another file is still
+exported. Resolving that needs the cross-file symbol table.

@@ -513,9 +513,26 @@ func TestTreeSitterLanguages(t *testing.T) {
 
 // TestRustExportsOnlyPlainPub: pub(crate), pub(super) and pub(in path) are visible only
 // inside the crate, so exported_api must not list them. tokio's Notify has
-// `pub(crate) fn lock_waiter_list` next to its seven pub methods.
+// `pub(crate) fn lock_waiter_list` next to its seven pub methods. Nothing inside a module
+// that is not plain pub is exported, and the items of an impl of a trait are.
 func TestRustExportsOnlyPlainPub(t *testing.T) {
-	src := `pub struct Notify { pub(crate) state: u8, pub waiters: u8 }
+	check := func(lang, src string, want map[string]bool) {
+		t.Helper()
+		r := Parse(lang, []byte(src), Options{Tables: true})
+		if r.Status != lake.ParseOK {
+			t.Fatalf("%s status %s: %s", lang, r.Status, r.Error)
+		}
+		got := map[string]bool{}
+		for _, s := range r.Symbols {
+			got[s.Name] = s.Exported
+		}
+		for name, exp := range want {
+			if e, ok := got[name]; !ok || e != exp {
+				t.Errorf("%s %s: exported %v (found %v), want %v", lang, name, e, ok, exp)
+			}
+		}
+	}
+	check("Rust", `pub struct Notify { pub(crate) state: u8, pub waiters: u8 }
 
 impl Notify {
     pub fn notify_one(&self) {}
@@ -529,23 +546,49 @@ impl Notify {
 pub(crate) struct Inner;
 pub(crate) const LIMIT: u8 = 1;
 pub const MAX: u8 = 2;
-`
-	r := Parse("Rust", []byte(src), Options{Tables: true})
-	if r.Status != lake.ParseOK {
-		t.Fatalf("status %s: %s", r.Status, r.Error)
-	}
-	got := map[string]bool{}
-	for _, s := range r.Symbols {
-		got[s.Name] = s.Exported
-	}
-	want := map[string]bool{
+
+pub trait Shape { fn area(&self) -> u8; }
+pub(crate) trait Hidden {}
+pub enum Kind { A }
+pub(crate) enum KindIn { B }
+pub type Alias = u8;
+pub(crate) type AliasIn = u8;
+pub static GLOBAL: u8 = 1;
+static LOCAL: u8 = 2;
+
+impl Shape for Notify {
+    fn area(&self) -> u8 { 0 }
+}
+impl Default for Notify {
+    fn default() -> Self { Notify { state: 0, waiters: 0 } }
+}
+
+mod private_mod {
+    pub fn in_private() {}
+    pub struct InPrivateStruct;
+    pub mod nested { pub fn deep() {} }
+}
+pub mod open_mod {
+    pub fn in_open() {}
+    fn hidden_in_open() {}
+    pub(crate) mod crate_mod { pub fn in_crate_mod() {} }
+}
+`, map[string]bool{
 		"Notify": true, "waiters": true, "notify_one": true, "MAX": true,
 		"state": false, "lock_waiter_list": false, "up": false, "scoped": false, "own": false,
 		"private": false, "Inner": false, "LIMIT": false,
-	}
-	for name, exp := range want {
-		if e, ok := got[name]; !ok || e != exp {
-			t.Errorf("%s: exported %v (found %v), want %v", name, e, ok, exp)
-		}
-	}
+		"Shape": true, "area": true, "Hidden": false, "Kind": true, "KindIn": false,
+		"Alias": true, "AliasIn": false, "GLOBAL": true, "LOCAL": false, "default": true,
+		"in_private": false, "InPrivateStruct": false, "deep": false,
+		"in_open": true, "hidden_in_open": false, "in_crate_mod": false,
+	})
+	// Cairo shares the visitor and the visibility syntax.
+	check("Cairo", `mod hidden_mod {
+    pub fn in_hidden() {}
+}
+pub mod open_mod {
+    pub fn in_open() {}
+    fn private() {}
+}
+`, map[string]bool{"hidden_mod": false, "in_hidden": false, "open_mod": true, "in_open": true, "private": false})
 }
