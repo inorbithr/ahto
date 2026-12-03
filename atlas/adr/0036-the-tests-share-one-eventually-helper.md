@@ -50,3 +50,25 @@ old 5 s and `EnforceEvery/10` bounds, and a failure still says what was awaited)
 `t.Error` exception above is gone: stopping the test there is fine, the redial check that
 followed needs the close first. The other p2p test waits are channel selects with their
 own timeout (`service_test.go`), not sleep loops.
+
+Update 2026-12-03 (two flaky tests, each failed once in CI on a PR that did not touch it):
+
+- `TestWorkbenchMatchGit/derived=true` (check job of PR 476, run 47021657455 attempt 1, the
+  rerun passed): "RunQuery past its timeout: 500 ... the query could not start its process:
+  context deadline exceeded". The test sends a 50 ms timeout; on a loaded runner the deadline
+  ran out inside `startWorker` (gob encode, `os.Executable`, `cmd.Start`), `cmd.Start` returned
+  the context error, and `startWorker` wrapped every such error as `codes.Internal`. A client
+  timeout is a 504, as `takePlace` already maps it with `FromContextError`. Fix in
+  `src/source/isolate.go`: a context error from those steps is returned as its own status.
+  `TestQueryWorkerTimeoutBeforeStart` starts a worker with an expired deadline and fails
+  before the fix with the same message. No retry or longer sleep was added. The hand-rolled
+  slot wait in `TestQueryWorkerBounds` (one of the three `src/source` loops listed above) now
+  uses `testwait.Eventually`.
+- `diffLines on a large file with one change stays quick` (`ui/app/test/diff.test.ts`) asserted
+  `performance.now() - t < 2000` and took 3333 ms once in a full run under CPU load. It now
+  counts work: `diffLines` takes an optional `Work` counter (line comparisons and diagonals)
+  and the test asserts at most 3.5 steps per line for 200000 lines and at most 12 times the
+  steps of 20000 lines. A second test bounds the steps for a spread of edits. Losing the
+  head and tail trim fails the first (800003 steps against 700000); a rescan per diagonal
+  fails the second (23549553 steps against 100000). TS has no shared wait helper in
+  `ui/app/test`; none was needed since nothing waits.
