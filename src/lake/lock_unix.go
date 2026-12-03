@@ -6,13 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/inorbithr/ahto/src/internal/tick"
 	"os"
 	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // lockPoll is how often a waiting writer tries the lock again.

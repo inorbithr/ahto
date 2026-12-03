@@ -1,9 +1,9 @@
 sym 0 constant MAX_SIZE in=- exported sig=-
 sym 1 variable counter in=- exported sig=-
-sym 2 function helper in=- exported sig=(v) doc=helper doubles.
+sym 2 function helper in=- exported sig=(v) lines=9..10 doc=helper doubles.
 sym 3 type Store in=- exported sig=- doc=A store.
 sym 4 field limit in=Store exported sig=-
-sym 5 method size in=Store exported sig=(self)
+sym 5 method size in=Store exported sig=(self) lines=17..18
 sym 6 method _load in=Store sig=(self, key)
 imp os alias=- name=os
 imp sys alias=system name=system

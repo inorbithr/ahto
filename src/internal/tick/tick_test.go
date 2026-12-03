@@ -2,6 +2,7 @@ package tick
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,5 +148,36 @@ func TestUntilNoCallAfterStop(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("run %d: %d calls after stop closed, want 1", i, calls)
 		}
+	}
+}
+
+// TestSleep proves Sleep waits about d, returns at once for d <= 0, and stops with ctx.
+func TestSleep(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		d        time.Duration
+		want     error
+		min, max time.Duration
+	}{
+		{"cancelled ctx", cancelled, time.Hour, context.Canceled, 0, 200 * time.Millisecond},
+		{"zero", t.Context(), 0, nil, 0, 200 * time.Millisecond},
+		{"negative", t.Context(), -time.Second, nil, 0, 200 * time.Millisecond},
+		{"short", t.Context(), 30 * time.Millisecond, nil, 25 * time.Millisecond, 2 * time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			err := Sleep(tc.ctx, tc.d)
+			took := time.Since(start)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if took < tc.min || took > tc.max {
+				t.Errorf("took %v, want between %v and %v", took, tc.min, tc.max)
+			}
+		})
 	}
 }
