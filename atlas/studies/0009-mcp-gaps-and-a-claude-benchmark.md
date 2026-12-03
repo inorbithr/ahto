@@ -1093,13 +1093,63 @@ lookup`, three seeds, four in parallel. The runs were recorded over 3 min 49 s; 
   3.7 turns), where it writes SQL or lists the folder instead of calling
   `language_breakdown` with `args.path` or `explain_symbol`.
 
+### The first read on a fresh process (#644, 2026-12-03)
+
+Asked: bring the first read with a path and no repository well under the ~300 ms above.
+
+Found: `TestFirstReadLake` (in `src/source`, runs only with `AHTO_FIRSTREAD_LAKE` and
+`AHTO_FIRSTREAD_PATHS` set; it opens the lake for reading and never syncs) times the read on a
+new gateway process against a real lake of ten repositories, one process per path, with
+perf spans. A new process is colder than the gateway timing above, which made a new state in
+a process that had already read. Most of the time was the heads, not the walk: `Repo.Head`
+and `commitTree` ran about four queries a repository (snapshot, ref, peel, commit), 10 to 25
+ms each, one repository after another, so about 40 queries for ten repositories.
+
+| Read, new process | First call before | Heads before | First call after | Heads after | Walk after | Warm after | Repo named, new process |
+|---|---|---|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs` | 898 ms | 612 ms | 363 ms | 61 ms | 129 ms (4 parts) | 1.6 ms | 296 ms |
+| golang/go `src/strings/builder.go` | 1116 ms | 807 ms | 448 ms | 71 ms | 115 ms (3 parts) | 0.4 ms | 373 ms |
+| `README.md`, in 10 repositories | 814 ms | 756 ms | 151 ms | 84 ms | 67 ms (1 part) | 0.01 ms | 245 ms |
+| a missing path | 1541 ms | 1512 ms | 153 ms | 112 ms | 41 ms (1 part) | 0.01 ms | - |
+
+One run per path on the same lake and machine, before and after the change, same day.
+
+Decided and built:
+
+- `Engine.ResolveHeads` resolves the default branch, head commit and root tree of every cold
+  repository in two queries (snapshots joined to refs, then commits joined to
+  `repo_commits`) and fills the same caches `Head` fills. A repository it cannot resolve that
+  way (a detached head, a missing ref, a commit not in the lake) is left to `Head`.
+  `HoldersOfPath` and search's per-repository heads call it first, and the gateway's
+  background warm-up calls it on every new state, so a request usually finds the heads
+  already resolved.
+- A new manifest keeps what did not change. Snapshot ids are content addressed: a sync that
+  finds nothing new keeps them. `Repo.KeepFrom` hands the heads and trees caches of the old
+  state's repository to the new one when the repository and snapshot are the same. The
+  answer of which repositories hold a path moved from the state to the gateway's kept cache,
+  keyed by every repository's snapshot and the path, so it survives a reload that moves no
+  head.
+- Not taken: a long-lived `git cat-file` process per repository. The lake already has the
+  trees; the cost was the number of round trips, not the reading.
+
+Proof: `TestGetFileRangeRepoFromCommit` checks that `ResolveHeads` gives the same commit,
+tree and branch as `Head` for every repository and that no per-repository head query runs
+after it; and that after a crawl that finds nothing new, the new state has the same
+snapshots and runs no head or holders query for a path read before. Both checks fail when
+the batch or the carry-over is removed. `go test -race ./src/source/... ./src/query/...`
+passes.
+
+Left: the file's own first read is now the larger part (245 to 373 ms with the repository
+named on a new process), then the walk (one query per part of the path, 41 to 129 ms).
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
   above.
 - `commits_of` with a commit id, and `exported_api` and `source_find_files` with no
   repository.
-- The first read of a path with no repository costs about 300 ms on a fresh state (#644).
+- The first read of a file on a new process, repository named or not: 245 to 373 ms, most
+  of it the file's own cold read (#644).
 
 ## Not done
 

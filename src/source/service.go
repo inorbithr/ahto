@@ -184,7 +184,7 @@ func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string,
 	if _, err := st.repo(name); err == nil || path == "" {
 		return name, nil // the lake's only repository
 	}
-	ids, err := st.holdersOfPath(ctx, path)
+	ids, err := s.holdersOfPath(ctx, st, path)
 	switch {
 	case err != nil || len(ids) == 0:
 		return name, nil

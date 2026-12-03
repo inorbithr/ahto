@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -134,9 +135,9 @@ type state struct {
 	// stamps are the search index stamps counted in this state (searchStamp).
 	stampMu sync.Mutex
 	stamps  map[string]string
-	// holders is holdersOfPath's answer by path: a session reads the same file several
-	// times, a range at a time.
-	holders sync.Map
+	// snaps is every live repository's id and snapshot, sorted: holdersOfPath's answers
+	// are kept in Server.kept under it, so a new manifest that moved no head keeps them.
+	snaps string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -338,6 +339,17 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 			st.repos[row.RepoID] = r
 		}
 	}
+	// A repository at the snapshot the last state read keeps its heads (#644).
+	prev := s.peek()
+	snaps := make([]string, 0, len(st.repos))
+	for id, r := range st.repos {
+		if prev != nil {
+			r.KeepFrom(prev.repos[id])
+		}
+		snaps = append(snaps, id+":"+r.Snapshot)
+	}
+	slices.Sort(snaps)
+	st.snaps = strings.Join(snaps, " ")
 	return st, nil
 }
 
@@ -510,9 +522,11 @@ func (st *state) repoAt(ctx context.Context, name, commit string) (*query.Repo, 
 }
 
 // holdersOfPath is the ids of the repositories whose default branch head has path, sorted.
-// The answer is kept for the life of the state: a write to the lake makes a new state.
-func (st *state) holdersOfPath(ctx context.Context, path string) ([]string, error) {
-	if ids, ok := st.holders.Load(path); ok {
+// The answer is kept in s.kept by every repository's snapshot (st.snaps): a write to the
+// lake that moves a head asks again, a manifest that moves none does not.
+func (s *Server) holdersOfPath(ctx context.Context, st *state, path string) ([]string, error) {
+	key := "holders\x00" + st.snaps + "\x00" + path
+	if ids, ok := s.kept.get(key); ok {
 		return ids.([]string), nil
 	}
 	repos := make([]*query.Repo, 0, len(st.repos))
@@ -521,7 +535,7 @@ func (st *state) holdersOfPath(ctx context.Context, path string) ([]string, erro
 	}
 	ids, err := st.engine.HoldersOfPath(ctx, repos, path)
 	if err == nil {
-		st.holders.Store(path, ids)
+		s.kept.add(key, ids)
 	}
 	return ids, err
 }

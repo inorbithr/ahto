@@ -198,6 +198,9 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
 	failed := map[int]error{}
+	// One batch for every head; a repository it leaves out is resolved by Head below,
+	// which says why it fails.
+	_ = st.engine.ResolveHeads(ctx, repos)
 	for i, r := range repos {
 		head, err := r.Head(ctx, "commit")
 		if err != nil {

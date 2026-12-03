@@ -64,8 +64,13 @@ one cost a second call with it named.
 - `HoldersOfPath` walks every head's tree at once, one query per part of the path (the
   shape of `dirsOf`). A `Repo.Lookup` per repository run side by side measured slower
   (221 ms against 116 ms on golang/go, `src/strings/builder.go`).
-- The answer is kept per path for the life of the gateway's state (`state.holders`); a
-  write to the lake makes a new state, so the cache never outlives the heads it read.
+- The answer is kept per path in the gateway's kept cache, keyed by every repository's
+  snapshot id and the path. A write that moves a head changes the key, so the answer never
+  outlives the heads it read; a reload that moves no head keeps it (#644).
+- The heads are resolved for every cold repository at once (`Engine.ResolveHeads`, two
+  queries), and a new state keeps the heads of a repository whose snapshot did not change
+  (`Repo.KeepFrom`). On a new process this took the first read from 898 to 363 ms for
+  tokio `tokio/src/sync/notify.rs` (study 0009, "The first read on a fresh process").
 
 ### Consequences
 
