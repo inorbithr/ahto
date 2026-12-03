@@ -13,3 +13,6 @@ archive_entry=ahto
 # Windows ships a .zip holding ahto.exe, and no raw binary (no old client ran there).
 windows_archive_ext=.zip
 windows_archive_entry=ahto.exe
+# Windows also ships an installer, <asset_prefix>-windows-amd64<windows_msi_ext> (scripts/msi.sh,
+# atlas/adr/0008); winget installs it (scripts/winget.sh). `ahto upgrade` and get.ps1 use the zip.
+windows_msi_ext=.msi

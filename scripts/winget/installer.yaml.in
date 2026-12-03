@@ -1,0 +1,17 @@
+# Written by scripts/winget.sh for ahto @VERSION@; regenerated on every release, not edited by hand.
+PackageIdentifier: InOrbit.Ahto
+PackageVersion: @VERSION@
+InstallerLocale: en-US
+InstallerType: wix
+Scope: machine
+UpgradeBehavior: install
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Git.Git
+Installers:
+  - Architecture: x64
+    InstallerUrl: @URL@
+    InstallerSha256: @SHA@
+    ProductCode: '{@PRODUCT_CODE@}'
+ManifestType: installer
+ManifestVersion: 1.9.0

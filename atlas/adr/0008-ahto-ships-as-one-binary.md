@@ -471,3 +471,46 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   its test, `.github/workflows/release.yml` or `mise.toml` change. Both need GNU `sha256sum`,
   which the CI image has. Built: `release:test` in `mise.toml` and its entry in `ci/checks.json`.
   Proof: the task passes; flipping `run=false` to `run=true` in `gate.sh` made it fail (reverted).
+
+## Follow-up: Windows MSI and winget manifest, signing deferred (2026-12-03, issue #624)
+
+- **Asked.** A signed MSI and a winget manifest, so Windows does not warn at install and
+  `winget upgrade` works (follow-up of #585). Do everything that needs no certificate.
+- **Found.** Windows has one definition, `.github/workflows/windows.yml` (also called by
+  `release.yml`), which builds `ahto.exe` and the zip on a `windows-2025` runner and uploads the
+  artifact `ahto-windows`. `publish` downloads `ahto-*` and already sums, attests and uploads
+  `ahto-*-*`, so a second Windows file in that artifact is released with no change to `publish`.
+  The asset layout lives in `scripts/assets.txt` (kept equal to a copy in `get.sh` by a Go test).
+  The Homebrew path (`ahto.rb.in`, `formula.sh`, `tap.sh`) is the model for a manifest filled
+  from `SHA256SUMS`. No MSI, winget or signing code existed (searched `windows`, `msi`, `winget`,
+  `goreleaser`, `zip` on 2026-12-03; there is no goreleaser).
+- **Decided.**
+  - WiX 5 (`wix build`, dotnet tool, pinned 5.0.2) in the Windows job, not a cross-build: the
+    runner already has dotnet, and the MSI wraps the `ahto.exe` built there. WiX 6 is not used
+    (its licence asks a maintenance fee for some uses; 5 is MS-RL).
+  - Per machine: `ahto.exe` in `%ProgramFiles%\ahto`, that folder on the system PATH, a major
+    upgrade replaces the old version. The zip and `get.ps1` stay for per-user installs, and
+    `ahto upgrade` keeps using the zip.
+  - One MSI file in the same artifact, `ahto-windows-amd64.msi` (`windows_msi_ext` in
+    `assets.txt`), so it is in `SHA256SUMS` and attested like every other asset.
+  - ProductCode is derived from the version (`scripts/lib/msi.sh`), never typed: the MSI build
+    and `scripts/winget.sh` both call it, so the winget manifest names the MSI's own code.
+    The UpgradeCode is one constant in `scripts/ahto.wxs`.
+  - winget manifest (`InOrbit.Ahto`, three files, schema 1.9.0) from `scripts/winget/*.yaml.in`
+    by `scripts/winget.sh`, from the release's `SHA256SUMS`; depends on `Git.Git` (crawl runs
+    git). Release job `winget` writes it and keeps it as the artifact `winget-manifest`. It does
+    not submit to microsoft/winget-pkgs: that needs a fork and a token.
+  - Signing is a marked, skipped step in `windows.yml` (needs a certificate). It never runs
+    unless the variable `AHTO_WINDOWS_SIGNING` is `yes`, and then it fails until a signtool call
+    is written. Until then the exe and MSI are unsigned and SmartScreen warns.
+- **Built.** `scripts/ahto.wxs`, `scripts/msi.sh`, `scripts/lib/msi.sh`, `scripts/winget.sh`,
+  `scripts/winget/*.yaml.in`, `scripts/winget-test.sh` (in `release:test` and its `ci/checks.json`
+  entry), the MSI and msiexec smoke steps in `windows.yml`, the `winget` job in `release.yml`.
+- **Proof.** `winget-test.sh` (manifest fields, sum, ProductCode stable per version and
+  different between versions, refusals). The Windows job on the PR builds the MSI, installs it
+  with `msiexec /i /qn`, runs the installed `ahto.exe --version`, checks the machine PATH and
+  uninstalls it.
+- **Not proven.** A tag release run (the `winget` job and the MSI in a published release),
+  `winget validate`/install of the manifest, the submission to winget-pkgs, and any signing.
+- **Left for the owner.** A code-signing certificate (an OV or EV certificate or a cloud
+  signing service) and, for winget, a token for a fork of microsoft/winget-pkgs.

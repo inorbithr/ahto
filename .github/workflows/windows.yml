@@ -1,6 +1,8 @@
 # Builds ahto for Windows on a Windows runner and proves the archive: ahto-windows-amd64.zip
 # (ahto.exe inside, scripts/build.sh), installed with scripts/get.ps1 after its SHA256SUMS
-# check, and `ahto upgrade` replacing an ahto.exe from that zip. It is the one definition of
+# check, and `ahto upgrade` replacing an ahto.exe from that zip. It also builds the installer
+# ahto-windows-amd64.msi (scripts/msi.sh, WiX 5), installs it with msiexec, runs the installed
+# ahto.exe and uninstalls it (issue #624). It is the one definition of
 # the Windows build: release.yml calls it for a tag (job build-windows, web-app true, so the
 # zip embeds the web app) and it runs on its own for a pull request that touches what it
 # proves, and by hand (workflow_dispatch). The zip is uploaded as the artifact ahto-windows.
@@ -17,6 +19,10 @@ on:
       - .github/workflows/windows.yml
       - scripts/build.sh
       - scripts/get.ps1
+      - scripts/msi.sh
+      - scripts/ahto.wxs
+      - scripts/lib/msi.sh
+      - scripts/assets.txt
       - src/upgrade/**
       - src/lake/**
   workflow_dispatch:
@@ -112,8 +118,45 @@ jobs:
           # renamed aside by `ahto upgrade`, and the new file moved in.
           "$RUNNER_TEMP/old.exe" upgrade --from dist --force
           "$RUNNER_TEMP/old.exe" --version
+      # The MSI (scripts/msi.sh). WiX 5 is pinned: from 6 on, WiX asks for a paid maintenance
+      # fee for some uses, and 5 is MS-RL. Version read 2026-12-03 from nuget.org.
+      - name: msi, build
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          export PATH="$PATH:$USERPROFILE/.dotnet/tools"
+          bash scripts/msi.sh "$want" dist/ahto-windows-amd64.exe dist
+          ls -l dist
+      # SIGNING IS SKIPPED until the owner provides a code-signing certificate (issue #624).
+      # With one, signtool signs ahto.exe (before the zip and the MSI are built) and the MSI, so
+      # both pass SmartScreen. Until then both are unsigned and Windows warns on first run. The
+      # step never runs (the variable is not set) and fails if someone sets it without wiring
+      # signtool in.
+      - name: sign (skipped, no certificate yet)
+        if: ${{ vars.AHTO_WINDOWS_SIGNING == 'yes' }}
+        run: |
+          echo "AHTO_WINDOWS_SIGNING is set, but no signtool step exists yet (issue 624)" >&2
+          exit 1
+      - name: smoke, msi installs, runs and uninstalls
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path dist\ahto-windows-amd64.msi).Path
+          $log = Join-Path $env:RUNNER_TEMP 'msi.log'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/l*v', $log -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 40; throw "msiexec /i exit $($p.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles 'ahto\ahto.exe'
+          $got = & $exe --version
+          Write-Host $got
+          if ($got -ne "ahto version $env:want") { throw "installed ahto says '$got'" }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if (-not ($path -split ';' | Where-Object { $_.TrimEnd('\') -eq (Join-Path $env:ProgramFiles 'ahto') })) { throw 'ahto is not on the machine PATH' }
+          $p = Start-Process msiexec.exe -ArgumentList '/x', $msi, '/qn' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec /x exit $($p.ExitCode)" }
+          if (Test-Path $exe) { throw 'ahto.exe is still there after uninstall' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-windows
-          path: dist/ahto-windows-amd64.zip
+          path: |
+            dist/ahto-windows-amd64.zip
+            dist/ahto-windows-amd64.msi
           if-no-files-found: error

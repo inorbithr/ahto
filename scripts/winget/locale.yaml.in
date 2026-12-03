@@ -1,0 +1,19 @@
+# Written by scripts/winget.sh for ahto @VERSION@; regenerated on every release, not edited by hand.
+PackageIdentifier: InOrbit.Ahto
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: InOrbit
+PublisherUrl: https://ahto.dev
+PackageName: ahto
+PackageUrl: https://ahto.dev
+License: Apache-2.0
+ShortDescription: Ask questions of your code with SQL
+Description: ahto crawls git repositories into a local lake and answers questions about them over SQL, the command line, a web app and MCP.
+Moniker: ahto
+Tags:
+  - git
+  - sql
+  - mcp
+  - code-search
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
