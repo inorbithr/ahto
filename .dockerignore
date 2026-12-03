@@ -14,4 +14,4 @@ ui/app/dist/
 **/*.tsbuildinfo
 .idea/
 .claude/settings.local.json
-.inorbit/project.toml
+.inorbit/

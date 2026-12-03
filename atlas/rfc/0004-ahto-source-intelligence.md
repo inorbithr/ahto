@@ -3804,6 +3804,12 @@ when the crawl found nothing new.
   job is done within the wait, the server refreshes before it answers.
 - Composite agent tools, as built-ins (`src/source/agenttools.go`):
   - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+    - The optional `section` param (comma-separated; definition, doc, caller, callee,
+      reference, test, history, owner, co_change, security) answers only those sections.
+      An unknown name is refused with the valid names; empty answers all. A section left
+      out is not built: no history table for the four history sections, no callers or
+      references table when no section reads them (ADR 0050). A test row says its calls
+      apart from references, so `section=caller,test` counts call sites.
   - `impact`;
   - `similar_code`, matched by body hash;
   - `symbol_history`.
@@ -4399,3 +4405,17 @@ it; the task commands keep their no-sign-in behaviour and their own error wordin
 and `callProto` (`cli/ui.go`) stay: they are REST with `http.DefaultClient`, a session cookie
 and the `gatewayError` status type, and their error text ("ui: is `ahto serve` running?")
 is user visible.
+
+## Rust module paths and macro bodies (2026-12-03, ADR 0051)
+
+A Rust path `crate::a::b::f()` or `<crate>::a::b::f()` names the module `a::b`: the
+directory `src/a/b` (with `mod.rs`) or the file `src/a/b.rs`. The callers and references
+joins take the module the path names, then the definition's file when the module declares
+it or re-exports it with `pub use` (followed up to any depth). The head is `crate` or the
+crate's name, which is its directory name with `_` read as `-`.
+
+Macro invocations are not code to tree-sitter: their arguments are a flat token tree. The
+parser scans it for the same call and `use` shapes it reads in code, so `tokio::join!(f())`,
+`select! { ... }` and `cfg_rt! { pub use a::f; }` give calls and imports. A call at item
+level inside a macro has no enclosing function.
+
