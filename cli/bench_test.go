@@ -103,8 +103,7 @@ func TestBenchRun(t *testing.T) {
 		servers = append(servers, s["ahto"].URL)
 		return ahto, nil
 	}
-	stdinTerminal = func() bool { return false }
-	t.Cleanup(func() { newBenchAgent, stdinTerminal = nil, func() bool { return false } })
+	t.Cleanup(func() { newBenchAgent = nil })
 
 	out := filepath.Join(t.TempDir(), "runs.jsonl")
 	run := []string{"--lake", lakeDir, "bench", "run", "--repo", r.Dir, "--questions", "1", "--out", out}
