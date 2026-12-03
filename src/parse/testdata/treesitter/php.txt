@@ -1,4 +1,4 @@
-sym 0 type User in=- exported sig=- doc=A user.
+sym 0 type User in=- exported sig=- lines=8..9 doc=A user.
 sym 1 field name in=User sig=-
 sym 2 constant TABLE in=User exported sig=-
 sym 3 method getName in=User exported sig=(): string

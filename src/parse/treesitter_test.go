@@ -62,6 +62,11 @@ fn helper(v: i32) -> i32 {
     db::open(v);
     v * 2
 }
+
+/// Twice the value.
+#[track_caller]
+#[inline]
+pub fn twice(v: i32) -> i32 { helper(v) }
 `},
 	{"C", `#include <stdio.h>
 #include "util/list.h"
@@ -173,6 +178,8 @@ public class Store implements Saver {
 
     public Store() { this.items = new ArrayList<>(); }
 
+    /** The count. */
+    @Override
     public int size() { return items.size() + helper(1); }
 
     private static int helper(int v) { return Math.abs(v); }
@@ -423,7 +430,13 @@ func summarize(r *Result) []string {
 		if s.Doc != nil {
 			doc = " doc=" + strings.ReplaceAll(*s.Doc, "\n", `\n`)
 		}
-		out = append(out, fmt.Sprintf("sym %d %s %s in=%s%s sig=%s%s", s.Idx, s.Kind, s.Name, ptr(s.Container), exp, ptr(s.Signature), doc))
+		// The name's own line, where a doc comment, an attribute or a decorator puts it below
+		// start_line.
+		at := ""
+		if s.NameLine != s.StartLine {
+			at = fmt.Sprintf(" lines=%d..%d", s.StartLine, s.NameLine)
+		}
+		out = append(out, fmt.Sprintf("sym %d %s %s in=%s%s sig=%s%s%s", s.Idx, s.Kind, s.Name, ptr(s.Container), exp, ptr(s.Signature), at, doc))
 	}
 	for _, i := range r.Imports {
 		out = append(out, fmt.Sprintf("imp %s alias=%s name=%s", i.Path, ptr(i.Alias), i.Name))

@@ -1,8 +1,8 @@
-sym 0 type Store in=- exported sig=- doc=A store.
+sym 0 type Store in=- exported sig=- lines=6..7 doc=A store.
 sym 1 constant MAX in=Store exported sig=-
 sym 2 field items in=Store sig=-
 sym 3 method Store in=Store exported sig=()
-sym 4 method size in=Store exported sig=()
+sym 4 method size in=Store exported sig=() lines=13..15 doc=The count.
 sym 5 method helper in=Store sig=(int v)
 sym 6 interface Saver in=- sig=-
 sym 7 interface_method save in=Saver exported sig=(Store s)
@@ -19,3 +19,4 @@ ref String qual=- path=- none target=- in=0
 ref ArrayList qual=- path=- none target=- in=0
 ref Store qual=- path=- same_file target=0 in=6
 comment block line 6 owner=0
+comment block line 13 owner=4

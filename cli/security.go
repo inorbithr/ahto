@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // SecurityCommand returns the "security" command group: the advisory tables of the lake
@@ -97,7 +98,7 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	defer func() { _ = l.Close() }()
-	status := newStatusWriter(cmd.Root().ErrWriter)
+	out := ui.For(cmd.Root().ErrWriter)
 	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
 		switch p.Phase {
 		case "done":
@@ -105,11 +106,12 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 			if p.Error != "" {
 				line += ": " + p.Error
 			}
-			status.println(line)
+			out.Result(p.Status, line)
 		default:
-			status.status(fmt.Sprintf("%-14s %s %d", p.Feed, p.Phase, p.Records))
+			out.Status(fmt.Sprintf("%-14s %s %d", p.Feed, p.Phase, p.Records))
 		}
 	}})
+	out.Status("")
 	if err != nil {
 		return err
 	}
@@ -203,7 +205,7 @@ func securitySources(ctx context.Context, cmd *ucli.Command) error {
 				msg = *r.Error
 			}
 			t.Rows = append(t.Rows, []string{r.Name, r.Status, strconv.FormatInt(r.Records, 10),
-				strconv.FormatFloat(float64(r.Bytes)/1e6, 'f', 1, 64), duration(time.Duration(r.Duration) * time.Microsecond),
+				strconv.FormatFloat(float64(r.Bytes)/1e6, 'f', 1, 64), ui.Duration(time.Duration(r.Duration) * time.Microsecond),
 				day(r.Changed), msg})
 		}
 		return printRecords(cmd, rows, nil, t)

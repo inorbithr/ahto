@@ -7,6 +7,9 @@
 (*   quorum.go    CheckGuardians; openQuorum, live, cancelQuorum,          *)
 (*                signQuorum and complete: a request opens, expires,       *)
 (*                is cancelled or completes under the set in force;        *)
+(*                openRekey and stepRekey: a guardian opens a CA rekey     *)
+(*                that k of the set in force sign, and no admin may        *)
+(*                cancel it (cancelQuorum refuses a rekey; issue 441);     *)
 (*   snapshot.go  apply: entry times never go back; KindEpoch installs     *)
 (*                the next epoch when k of the set in force signed it;     *)
 (*   epoch.go     VerifyCert, Renewal and Fresh;                           *)
@@ -38,7 +41,8 @@ CONSTANTS
     MaxOpen,  \* maxOpen: unexpired open requests at most
     MaxAge,   \* MaxQuorumAge, in days
     MaxLife,  \* MaxEpochLifetime + WallSkew, in days
-    MaxTime   \* the last day modelled
+    MaxTime,  \* the last day modelled
+    RekeyFence \* TRUE: cancelQuorum refuses a guardian-opened rekey (the code)
 
 \* CheckGuardians: a set of 1 to n keys with n/2 < k <= n, so two quorums of k share a key.
 ValidSet(keys, k) == keys # {} /\ k <= Cardinality(keys) /\ 2 * k > Cardinality(keys)
@@ -60,13 +64,14 @@ VARIABLES
     quorums,    \* state.quorums: open requests, expired ones until the next entry drops them
     rehearsed,  \* state.rehearsed: when a rehearsal last passed under this set, 0 for none
     changes,    \* every change of the set that applied, in order
+    rekeys,     \* every CA rekey that completed: the set and threshold that signed it
     lateSign,   \* a signature applied to a request at or after its expiry
     cert,       \* state.cert: the certificate in force, with the set and k it was checked against
     certStale,  \* state.certStale
     lock,       \* lock[g]: the <<epoch, not_after>> bodies guardian g's epoch-N files hold
     sigs        \* <<g, epoch, not_after>>: every certificate signature a guardian gave
 
-vars == <<guardians, threshold, time, used, quorums, rehearsed, changes, lateSign,
+vars == <<guardians, threshold, time, used, quorums, rehearsed, changes, rekeys, lateSign,
           cert, certStale, lock, sigs>>
 
 Gen == Len(changes)
@@ -87,26 +92,40 @@ OpenChange(id, keys, k, exp) ==
     /\ ValidSet(keys, k)
     /\ exp > time /\ exp - time <= MaxAge
     /\ Cardinality(Live(time)) < MaxOpen
-    /\ quorums' = Live(time) \cup {[id |-> id, kind |-> "change", keys |-> keys, k |-> k,
+    /\ quorums' = Live(time) \cup {[id |-> id, kind |-> "change", keys |-> keys, k |-> k, by |-> "admin",
                                     signers |-> {}, created |-> time, expires |-> exp, gen |-> Gen]}
     /\ used' = used \cup {id}
-    /\ UNCHANGED <<guardians, threshold, time, rehearsed, changes, lateSign, cert, certStale, lock, sigs>>
+    /\ UNCHANGED <<guardians, threshold, time, rehearsed, changes, rekeys, lateSign, cert, certStale, lock, sigs>>
 
 \* openQuorum for a KindRehearsal entry.
 OpenRehearsal(id, exp) ==
     /\ id \notin used
     /\ exp > time /\ exp - time <= MaxAge
     /\ Cardinality(Live(time)) < MaxOpen
-    /\ quorums' = Live(time) \cup {[id |-> id, kind |-> "rehearsal", keys |-> {}, k |-> 0,
+    /\ quorums' = Live(time) \cup {[id |-> id, kind |-> "rehearsal", keys |-> {}, k |-> 0, by |-> "admin",
                                     signers |-> {}, created |-> time, expires |-> exp, gen |-> Gen]}
     /\ used' = used \cup {id}
-    /\ UNCHANGED <<guardians, threshold, time, rehearsed, changes, lateSign, cert, certStale, lock, sigs>>
+    /\ UNCHANGED <<guardians, threshold, time, rehearsed, changes, rekeys, lateSign, cert, certStale, lock, sigs>>
 
-\* cancelQuorum: an admin drops a live request.
+\* openRekey: a guardian asks to replace the network CA. The new CA key rides in the entry
+\* and is not modelled: the request is what the guardians sign. One request is open at a
+\* time, as for any kind (MaxOpen).
+OpenRekey(id, exp) ==
+    /\ id \notin used
+    /\ exp > time /\ exp - time <= MaxAge
+    /\ Cardinality(Live(time)) < MaxOpen
+    /\ quorums' = Live(time) \cup {[id |-> id, kind |-> "rekey", keys |-> {}, k |-> 0, by |-> "guardian",
+                                    signers |-> {}, created |-> time, expires |-> exp, gen |-> Gen]}
+    /\ used' = used \cup {id}
+    /\ UNCHANGED <<guardians, threshold, time, rehearsed, changes, rekeys, lateSign, cert, certStale, lock, sigs>>
+
+\* cancelQuorum: an admin drops a live request. A rekey a guardian opened is not an admin's to
+\* drop: the admins are the key a rekey replaces.
 Cancel(q) ==
     /\ q \in Live(time)
+    /\ RekeyFence => q.by # "guardian"
     /\ quorums' = Live(time) \ {q}
-    /\ UNCHANGED <<guardians, threshold, time, used, rehearsed, changes, lateSign, cert, certStale, lock, sigs>>
+    /\ UNCHANGED <<guardians, threshold, time, used, rehearsed, changes, rekeys, lateSign, cert, certStale, lock, sigs>>
 
 \* complete: k signers of the set in force, and for a change every proposed key not in
 \* force signed too.
@@ -125,11 +144,16 @@ SignQ(q, key) ==
            rest == Live(time) \ {q}
        IN  IF ~Complete(q, s) THEN
                /\ quorums' = rest \cup {[q EXCEPT !.signers = s]}
-               /\ UNCHANGED <<guardians, threshold, rehearsed, changes, certStale>>
+               /\ UNCHANGED <<guardians, threshold, rehearsed, changes, rekeys, certStale>>
            ELSE IF q.kind = "rehearsal" THEN
                /\ rehearsed' = time
                /\ quorums' = rest
-               /\ UNCHANGED <<guardians, threshold, changes, certStale>>
+               /\ UNCHANGED <<guardians, threshold, changes, rekeys, certStale>>
+           ELSE IF q.kind = "rekey" THEN
+               \* stepRekey: the request is done; the set in force stays, and every open request goes
+               /\ rekeys' = Append(rekeys, [signers |-> s, from |-> guardians, fromK |-> threshold])
+               /\ quorums' = {}
+               /\ UNCHANGED <<guardians, threshold, rehearsed, changes, certStale>>
            ELSE
                /\ guardians' = q.keys
                /\ threshold' = q.k
@@ -138,13 +162,14 @@ SignQ(q, key) ==
                /\ changes' = Append(changes, [from |-> guardians, fromK |-> threshold,
                                               signers |-> s, to |-> q.keys, toK |-> q.k])
                /\ certStale' = (cert.epoch > 0)
+               /\ UNCHANGED rekeys
     /\ UNCHANGED <<time, used, cert, lock, sigs>>
 
 \* The next entry is written a day later.
 Tick ==
     /\ time < MaxTime
     /\ time' = time + 1
-    /\ UNCHANGED <<guardians, threshold, used, quorums, rehearsed, changes, lateSign, cert, certStale, lock, sigs>>
+    /\ UNCHANGED <<guardians, threshold, used, quorums, rehearsed, changes, rekeys, lateSign, cert, certStale, lock, sigs>>
 
 -----------------------------------------------------------------------------
 (* Epoch certificates (epoch.go, authority) *)
@@ -160,7 +185,7 @@ GuardianSign(g) ==
         /\ <<g, e, na>> \notin sigs
         /\ lock' = [lock EXCEPT ![g] = @ \cup {<<e, na>>}]
         /\ sigs' = sigs \cup {<<g, e, na>>}
-        /\ UNCHANGED <<guardians, threshold, time, used, quorums, rehearsed, changes, lateSign, cert, certStale>>
+        /\ UNCHANGED <<guardians, threshold, time, used, quorums, rehearsed, changes, rekeys, lateSign, cert, certStale>>
 
 \* apply, KindEpoch: the next epoch, fresh, signed by k of the set in force (VerifyCert).
 InstallCert(na) ==
@@ -171,7 +196,7 @@ InstallCert(na) ==
         /\ cert' = [epoch |-> e, notAfter |-> na, signers |-> s, set |-> guardians,
                     k |-> threshold, gen |-> Gen]
         /\ certStale' = FALSE
-        /\ UNCHANGED <<guardians, threshold, time, used, quorums, rehearsed, changes, lateSign, lock, sigs>>
+        /\ UNCHANGED <<guardians, threshold, time, used, quorums, rehearsed, changes, rekeys, lateSign, lock, sigs>>
 
 -----------------------------------------------------------------------------
 Init ==
@@ -182,6 +207,7 @@ Init ==
     /\ quorums = {}
     /\ rehearsed = 0
     /\ changes = <<>>
+    /\ rekeys = <<>>
     /\ lateSign = FALSE
     /\ cert = [epoch |-> 1, notAfter |-> 1, signers |-> G0, set |-> G0, k |-> K0, gen |-> 0]
     /\ certStale = FALSE
@@ -192,6 +218,7 @@ Next ==
     \/ \E id \in Ids, keys \in SUBSET Keys, k \in 1..Cardinality(Keys), x \in 1..MaxAge :
            OpenChange(id, keys, k, time + x)
     \/ \E id \in Ids, x \in 1..MaxAge : OpenRehearsal(id, time + x)
+    \/ \E id \in Ids, x \in 1..MaxAge : OpenRekey(id, time + x)
     \/ \E q \in quorums : Cancel(q)
     \/ \E q \in quorums, key \in Keys : SignQ(q, key)
     \/ Tick
@@ -207,7 +234,7 @@ TypeOK ==
     /\ guardians \subseteq Keys /\ threshold \in 1..Cardinality(Keys)
     /\ time \in 0..MaxTime /\ used \subseteq Ids /\ rehearsed \in 0..MaxTime
     /\ \A q \in quorums :
-           /\ q.id \in used /\ q.kind \in {"change", "rehearsal"}
+           /\ q.id \in used /\ q.kind \in {"change", "rehearsal", "rekey"} /\ q.by \in {"admin", "guardian"}
            /\ q.keys \subseteq Keys /\ q.signers \subseteq Keys
     /\ lateSign \in BOOLEAN /\ certStale \in BOOLEAN
     /\ cert.signers \subseteq Keys /\ cert.set \subseteq Keys
@@ -236,6 +263,19 @@ ChangeHadQuorum ==
     \A i \in 1..Gen :
         /\ Cardinality(changes[i].signers \cap changes[i].from) >= changes[i].fromK
         /\ changes[i].to \ changes[i].from \subseteq changes[i].signers
+
+\* complete: every rekey had k of the set in force when it completed.
+RekeyHadQuorum ==
+    \A i \in 1..Len(rekeys) :
+        Cardinality(rekeys[i].signers \cap rekeys[i].from) >= rekeys[i].fromK
+
+\* cancelQuorum: no step but a completed request or an expiry drops a live guardian-opened
+\* rekey. An admin's cancel leaves it open.
+AdminCannotCancelRekey ==
+    [][\A q \in Live(time) :
+        (q.kind = "rekey" /\ q.by = "guardian") =>
+            (q.id \in {x.id : x \in quorums'} \/ Len(rekeys') > Len(rekeys)
+             \/ Len(changes') > Len(changes))]_vars
 
 \* signQuorum: a change drops every open request, which the old set was asked to sign.
 NoQuorumOutlivesSet == \A q \in quorums : q.gen = Gen

@@ -687,15 +687,17 @@ class Guardian(_message.Message):
     def __init__(self, label: _Optional[str] = ..., key_type: _Optional[_Union[KeyType, str]] = ..., public_key: _Optional[bytes] = ..., fingerprint: _Optional[str] = ..., last_signed_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
 
 class QuorumRequest(_message.Message):
-    __slots__ = ("id", "kind", "payload", "threshold", "signers", "state", "expires_at", "error")
+    __slots__ = ("id", "kind", "payload", "threshold", "signers", "state", "expires_at", "error", "proved")
     class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         KIND_UNSPECIFIED: _ClassVar[QuorumRequest.Kind]
         KIND_GUARDIAN_CHANGE: _ClassVar[QuorumRequest.Kind]
         KIND_REHEARSAL: _ClassVar[QuorumRequest.Kind]
+        KIND_CA_REKEY: _ClassVar[QuorumRequest.Kind]
     KIND_UNSPECIFIED: QuorumRequest.Kind
     KIND_GUARDIAN_CHANGE: QuorumRequest.Kind
     KIND_REHEARSAL: QuorumRequest.Kind
+    KIND_CA_REKEY: QuorumRequest.Kind
     class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
         __slots__ = ()
         STATE_UNSPECIFIED: _ClassVar[QuorumRequest.State]
@@ -718,6 +720,7 @@ class QuorumRequest(_message.Message):
     STATE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    PROVED_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: QuorumRequest.Kind
     payload: bytes
@@ -726,7 +729,8 @@ class QuorumRequest(_message.Message):
     state: QuorumRequest.State
     expires_at: _timestamp_pb2.Timestamp
     error: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[QuorumRequest.Kind, str]] = ..., payload: _Optional[bytes] = ..., threshold: _Optional[int] = ..., signers: _Optional[_Iterable[str]] = ..., state: _Optional[_Union[QuorumRequest.State, str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ...) -> None: ...
+    proved: bool
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[_Union[QuorumRequest.Kind, str]] = ..., payload: _Optional[bytes] = ..., threshold: _Optional[int] = ..., signers: _Optional[_Iterable[str]] = ..., state: _Optional[_Union[QuorumRequest.State, str]] = ..., expires_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., proved: _Optional[bool] = ...) -> None: ...
 
 class ListGuardiansRequest(_message.Message):
     __slots__ = ()
@@ -783,6 +787,42 @@ class CheckpointLogResponse(_message.Message):
     entries: int
     draft: bytes
     def __init__(self, entries: _Optional[int] = ..., draft: _Optional[bytes] = ...) -> None: ...
+
+class RekeyCARequest(_message.Message):
+    __slots__ = ("new_ca", "proof", "delegate", "draft", "signed", "signer", "signature")
+    NEW_CA_FIELD_NUMBER: _ClassVar[int]
+    PROOF_FIELD_NUMBER: _ClassVar[int]
+    DELEGATE_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    SIGNED_FIELD_NUMBER: _ClassVar[int]
+    SIGNER_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    new_ca: bytes
+    proof: bytes
+    delegate: bytes
+    draft: bool
+    signed: bytes
+    signer: bytes
+    signature: bytes
+    def __init__(self, new_ca: _Optional[bytes] = ..., proof: _Optional[bytes] = ..., delegate: _Optional[bytes] = ..., draft: _Optional[bool] = ..., signed: _Optional[bytes] = ..., signer: _Optional[bytes] = ..., signature: _Optional[bytes] = ...) -> None: ...
+
+class RekeyCAResponse(_message.Message):
+    __slots__ = ("request", "draft", "entries", "ca", "min_reader", "rekey_at", "former_admins")
+    REQUEST_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    CA_FIELD_NUMBER: _ClassVar[int]
+    MIN_READER_FIELD_NUMBER: _ClassVar[int]
+    REKEY_AT_FIELD_NUMBER: _ClassVar[int]
+    FORMER_ADMINS_FIELD_NUMBER: _ClassVar[int]
+    request: QuorumRequest
+    draft: bytes
+    entries: int
+    ca: bytes
+    min_reader: int
+    rekey_at: int
+    former_admins: _containers.RepeatedScalarFieldContainer[bytes]
+    def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ..., draft: _Optional[bytes] = ..., entries: _Optional[int] = ..., ca: _Optional[bytes] = ..., min_reader: _Optional[int] = ..., rekey_at: _Optional[int] = ..., former_admins: _Optional[_Iterable[bytes]] = ...) -> None: ...
 
 class SignQuorumRequestRequest(_message.Message):
     __slots__ = ("id", "fingerprint", "signature")
