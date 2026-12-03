@@ -1315,10 +1315,12 @@ ready pull request, then deploy.
   repository that holds it), #609, #640 and #635 (the upgrade deletes the `ahto.exe.old`
   left by a Windows upgrade on the next start).
 - **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export. The run started at
-  17:51:37 UTC and the deploy finished at 17:52:12 UTC. The live UI entry is this build's.
+  17:51:37 UTC and the deploy finished at 17:52:12 UTC. Per the deploy run's own output, the
+  live UI entry is this build's.
 - **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
   answered 200. The served version matches 16aac069.
-- **Public safety.** All checks ok.
+- **Public safety.** "All checks ok" is from the deploy run's own output. It was not re-run
+  when this section was written.
 - **MCP tools.** A bare MCP `tools/list` at `https://demo.ahto.dev/api/mcp` is about 6 KB.
 - **source_get_file by path.** With only `path=src/cmd/go/main.go` it returns the golang/go
   file. With only `path=README.md` it returns `invalid_argument`, naming the 6 repositories
