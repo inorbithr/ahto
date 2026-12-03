@@ -38,6 +38,19 @@ func lookupLake(t *testing.T) (lake, pin string) {
 		"pkg/store/store_test.go": "package store\n\nfunc (s *Store) TestOnly() {}\n\nvar _ = NewStore()\n",
 		"pkg/store/sub/sub.go":    "package sub\n\nimport \"example.com/m/pkg/store\"\n\nvar a, b = store.NewStore(), store.NewStore() // NewStore() twice\n\nfunc last() {}", // no final newline
 		"main.go":                 "package main\n\n// call NewStore() here\nfunc main() {}\n",
+		// A Rust crate in rs/: the same questions asked of .rs files and a Cargo.toml.
+		"rs/Cargo.toml": "[package]\nname = \"m\"\n\n[dependencies]\nbytes = \"1.5.0\"\n" +
+			"tokio = { version = \"~1.47\", features = [\"full\"] }\n# a comment = \"no\"\npin-project-lite = \"0.2\"\n\n" +
+			"[dependencies.slab]\nversion = \"0.4\"\n\n[dev-dependencies]\nloom = \"0.7\"\n\n" +
+			"[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
+		"rs/src/store.rs": "pub struct Store<T> {\n    v: T,\n}\n\nimpl<T> Store<T> {\n    pub fn new(v: T) -> Self {\n        Store { v }\n    }\n" +
+			"    pub async fn get(&self) -> &T {\n        &self.v\n    }\n    pub(crate) fn hidden(&self) {}\n    fn private(&self) {}\n" +
+			"    pub fn make_store() {}\n}\n\nimpl<T> From<T> for Store<T> {\n    fn from(v: T) -> Self {\n        Store::new(v)\n    }\n}\n\n" +
+			"impl<T> Store<T>\nwhere\n    T: Default,\n{\n    pub fn reset(&mut self) {}\n}\n\n/// Makes a store.\n" +
+			"pub fn make_store() -> Store<u8> {\n    Store::new(0)\n}\n\npub trait Named {\n    fn name(&self) -> String;\n}\n",
+		"rs/src/lib.rs": "pub mod store;\n\npub fn run() {\n    let _a = store::make_store();\n" +
+			"    let _b = crate::store::make_store(); // not make_store() again\n}\n",
+		"rs/tests/it.rs": "#[test]\nfn it() {\n    m::store::make_store();\n}", // no final newline
 	}
 	for p, body := range files {
 		full := filepath.Join(repo, p)
@@ -72,6 +85,11 @@ func TestLookupTruth(t *testing.T) {
 	task := func(kind, path, text string, last int) Task {
 		return Task{Family: Lookup, Kind: kind, RepoID: "id", Commit: pin, Path: path, Text: text, Last: last}
 	}
+	rust := func(kind, path, text string) Task {
+		t := task(kind, path, text, 0)
+		t.Lang = Rust
+		return t
+	}
 	cases := []struct {
 		name string
 		task Task
@@ -88,6 +106,18 @@ func TestLookupTruth(t *testing.T) {
 		// Twice in sub.go, once in store_test.go; not the func line, not comments.
 		{"call sites", task(CallSites, "", "NewStore", 0), "3"},
 		{"requires", task(Requires, "go.mod", "example.com/two", 0), "count=2 version=0.4.0"},
+		// The free fn at column 0, not the method of the same name in the impl block.
+		{"rust definition", rust(Definition, "", "make_store"), "file=rs/src/store.rs line=31"},
+		// new, get (async), make_store and reset (an impl with a where clause); not hidden
+		// (pub(crate)), private, nor from (impl From<T> for Store<T>).
+		{"rust methods", rust(Methods, "rs/src", "Store"), "4"},
+		// 37 + 6 + 4 lines, it.rs's last with no newline.
+		{"rust package size", rust(PackageSize, "rs", ""), "files=3 lines=46|47"},
+		// store::make_store, crate::store::make_store and m::store::make_store; not the two fn
+		// lines, not the comment.
+		{"rust call sites", rust(CallSites, "", "make_store"), "3"},
+		// bytes, tokio, pin-project-lite and slab; not loom (dev) nor libc (target-specific).
+		{"rust requires", rust(Requires, "rs/Cargo.toml", "tokio"), "count=4 version=1.47|~1.47"},
 	}
 	for _, c := range cases {
 		tr, err := TruthOf(context.Background(), lake, c.task)

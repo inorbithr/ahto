@@ -1,166 +1,174 @@
 [
-  {
-    "id": "lookup-solgo-01",
-    "family": "lookup",
-    "kind": "definition",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "text": "NewDetectorFromSources"
-  },
-  {
-    "id": "lookup-peerd-01",
-    "family": "lookup",
-    "kind": "definition",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "text": "NewSequencer"
-  },
-  {
-    "id": "lookup-example-01",
-    "family": "lookup",
-    "kind": "recent_hot",
-    "repo": "golang/example",
-    "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
-    "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
-    "date": "2025-09-15T13:10:37-07:00",
-    "last": 20
-  },
-  {
-    "id": "lookup-peerd-02",
-    "family": "lookup",
-    "kind": "recent_hot",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "last": 20
-  },
-  {
-    "id": "lookup-example-02",
-    "family": "lookup",
-    "kind": "dir_author",
-    "repo": "golang/example",
-    "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
-    "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
-    "date": "2025-09-15T13:10:37-07:00",
-    "path": "gotypes"
-  },
-  {
-    "id": "lookup-peerd-03",
-    "family": "lookup",
-    "kind": "dir_author",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "path": "services"
-  },
-  {
-    "id": "lookup-solgo-02",
-    "family": "lookup",
-    "kind": "methods",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "path": "bytecode",
-    "text": "Metadata"
-  },
-  {
-    "id": "lookup-peerd-04",
-    "family": "lookup",
-    "kind": "methods",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "path": "pkg/txpool",
-    "text": "TxPool"
-  },
-  {
-    "id": "lookup-solgo-03",
-    "family": "lookup",
-    "kind": "first_added",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "path": "detector/detector.go"
-  },
-  {
-    "id": "lookup-peerd-05",
-    "family": "lookup",
-    "kind": "first_added",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "path": "pkg/sequencer/producer.go"
-  },
-  {
-    "id": "lookup-example-03",
-    "family": "lookup",
-    "kind": "package_size",
-    "repo": "golang/example",
-    "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
-    "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
-    "date": "2025-09-15T13:10:37-07:00",
-    "path": "gotypes"
-  },
-  {
-    "id": "lookup-peerd-06",
-    "family": "lookup",
-    "kind": "package_size",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "path": "pkg/ledger"
-  },
-  {
-    "id": "lookup-solgo-04",
-    "family": "lookup",
-    "kind": "call_sites",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "text": "NewClientPool"
-  },
-  {
-    "id": "lookup-peerd-07",
-    "family": "lookup",
-    "kind": "call_sites",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "text": "NewLedger"
-  },
-  {
-    "id": "lookup-solgo-05",
-    "family": "lookup",
-    "kind": "requires",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "path": "go.mod",
-    "text": "github.com/ethereum/go-ethereum"
-  },
-  {
-    "id": "lookup-peerd-08",
-    "family": "lookup",
-    "kind": "requires",
-    "repo": "peerdns/peerd",
-    "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-    "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-    "date": "2024-11-15T18:33:03+01:00",
-    "path": "go.mod",
-    "text": "github.com/libp2p/go-libp2p"
-  }
+ {
+  "id": "lookup-go-01",
+  "family": "lookup",
+  "kind": "definition",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "text": "ParseDuration"
+ },
+ {
+  "id": "lookup-tokio-01",
+  "family": "lookup",
+  "kind": "definition",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "text": "interval_at",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-02",
+  "family": "lookup",
+  "kind": "recent_hot",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "last": 20
+ },
+ {
+  "id": "lookup-tokio-02",
+  "family": "lookup",
+  "kind": "recent_hot",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "last": 20,
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-03",
+  "family": "lookup",
+  "kind": "dir_author",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "path": "src/encoding/csv"
+ },
+ {
+  "id": "lookup-tokio-03",
+  "family": "lookup",
+  "kind": "dir_author",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "path": "tokio-stream",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-04",
+  "family": "lookup",
+  "kind": "methods",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "path": "src/strings",
+  "text": "Builder"
+ },
+ {
+  "id": "lookup-tokio-04",
+  "family": "lookup",
+  "kind": "methods",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "path": "tokio/src/sync",
+  "text": "Notify",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-05",
+  "family": "lookup",
+  "kind": "first_added",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "path": "src/slices/iter.go"
+ },
+ {
+  "id": "lookup-tokio-05",
+  "family": "lookup",
+  "kind": "first_added",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "path": "tokio/src/sync/watch.rs",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-06",
+  "family": "lookup",
+  "kind": "package_size",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "path": "src/encoding/csv"
+ },
+ {
+  "id": "lookup-tokio-06",
+  "family": "lookup",
+  "kind": "package_size",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "path": "tokio-stream",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-07",
+  "family": "lookup",
+  "kind": "call_sites",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "text": "ParseRequestURI"
+ },
+ {
+  "id": "lookup-tokio-07",
+  "family": "lookup",
+  "kind": "call_sites",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "text": "consume_budget",
+  "lang": "rust"
+ },
+ {
+  "id": "lookup-go-08",
+  "family": "lookup",
+  "kind": "requires",
+  "repo": "golang/go",
+  "repo_id": "01a217a5-615d-7d04-9eac-3a9039aa5243",
+  "commit": "c58fec1c4493db6bff4e0196a9676bd5dadce2ca",
+  "date": "2026-11-28T23:12:59-05:00",
+  "path": "src/go.mod",
+  "text": "golang.org/x/net"
+ },
+ {
+  "id": "lookup-tokio-08",
+  "family": "lookup",
+  "kind": "requires",
+  "repo": "tokio-rs/tokio",
+  "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+  "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+  "date": "2026-12-02T18:15:24+05:45",
+  "path": "tokio-util/Cargo.toml",
+  "text": "bytes",
+  "lang": "rust"
+ }
 ]

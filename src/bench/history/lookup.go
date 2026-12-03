@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 )
 
 // The lookup family is Study 0009's first test: eight kinds of question a grep or a git log
-// answers in a step or two, asked of the demo's small Go repositories. Its tasks are picked
+// answers in a step or two, asked of golang/go (Go) and tokio-rs/tokio (Rust). Its tasks are picked
 // by hand (lookup.json), each with one clear answer at its pin, and checked with plain git
 // like every other family.
 
@@ -22,10 +23,37 @@ const (
 	DirAuthor   = "dir_author"   // T3: who wrote most commits under a directory
 	Methods     = "methods"      // T4: how many exported methods a type has
 	FirstAdded  = "first_added"  // T5: the commit that first added a file
-	PackageSize = "package_size" // T6: how many Go files and lines a directory holds
+	PackageSize = "package_size" // T6: how many source files and lines a directory holds
 	CallSites   = "call_sites"   // T7: how many times a function is called
-	Requires    = "requires"     // T8: a go.mod's direct requirements and one version
+	Requires    = "requires"     // T8: a go.mod's or Cargo.toml's direct requirements and one version
 )
+
+// Rust is a lookup task's Lang for a Rust repository; an empty Lang is Go.
+const Rust = "rust"
+
+// lang is what a lookup task's language changes: its source files, the keyword that starts
+// a function, and the grep pattern of a free function's line.
+type lang struct {
+	rust bool
+	ext  string // .go or .rs
+	fn   string // func or fn
+}
+
+func langOf(t Task) lang {
+	if t.Lang == Rust {
+		return lang{rust: true, ext: ".rs", fn: "fn"}
+	}
+	return lang{ext: ".go", fn: "func"}
+}
+
+// defLine matches the line that defines a free function name: Go's func with no receiver,
+// or a Rust fn at the start of a line (a method in an impl block is indented).
+func (l lang) defLine(name string) *regexp.Regexp {
+	if l.rust {
+		return regexp.MustCompile(`^(pub(\([^)]*\))?\s+)?((const|async|unsafe)\s+)*fn ` + regexp.QuoteMeta(name) + `\s*[<(]`)
+	}
+	return regexp.MustCompile(`^func ` + regexp.QuoteMeta(name) + `\s*[\[(]`)
+}
 
 // LookupKinds in report order.
 var LookupKinds = []string{Definition, RecentHot, DirAuthor, Methods, FirstAdded, PackageSize, CallSites, Requires}
@@ -49,6 +77,11 @@ func lookupFields(kind string) []string {
 }
 
 func lookupQuestion(t Task) string {
+	if t.Lang == Rust {
+		if q := rustQuestion(t); q != "" {
+			return q
+		}
+	}
 	switch t.Kind {
 	case Definition:
 		return fmt.Sprintf("Where is the function %s defined (a func with no receiver)?\n"+
@@ -78,23 +111,56 @@ func lookupQuestion(t Task) string {
 	return ""
 }
 
-func (m mirror) lookup(ctx context.Context, t Task) (Truth, error) {
+// rustQuestion is the question of a Rust task whose wording differs from Go's; empty for
+// the kinds any language asks alike.
+func rustQuestion(t Task) string {
 	switch t.Kind {
 	case Definition:
-		return m.definition(ctx, t.Text)
+		return fmt.Sprintf("Where is the function %s defined (a free fn, not a method in an impl or trait block)?\n"+
+			"Give the file's path from the repository root and the line number of its fn line.\n", t.Text)
+	case Methods:
+		return fmt.Sprintf("How many public methods (declared pub fn, not pub(crate)) does the type %s declare in its "+
+			"inherent impl blocks (impl %s, not impl Trait for %s) in the .rs files directly in %s, not its "+
+			"subdirectories?\nGive the number.\n", t.Text, t.Text, t.Text, t.Path)
+	case PackageSize:
+		return fmt.Sprintf("How many .rs files (tests included) are under the directory %s, at any depth, and how many "+
+			"lines do they hold together?\nGive both numbers.\n", t.Path)
+	case CallSites:
+		return fmt.Sprintf("How many calls to the function %s are there in the repository's .rs files, tests included? "+
+			"Count each call once, a path-qualified one (module::%s) too; its definition and comments do not count.\n"+
+			"Give the number.\n", t.Text, t.Text)
+	case Requires:
+		return fmt.Sprintf("How many crates does %s list in its [dependencies] table (not dev-dependencies, "+
+			"build-dependencies or a target-specific table), and which version of %s does it require?\n"+
+			"Give the number and the version.\n", t.Path, t.Text)
+	}
+	return ""
+}
+
+func (m mirror) lookup(ctx context.Context, t Task) (Truth, error) {
+	lg := langOf(t)
+	switch t.Kind {
+	case Definition:
+		return m.definition(ctx, t.Text, lg)
 	case RecentHot:
 		return m.recentHot(ctx, t.Last)
 	case DirAuthor:
 		return m.ownership(ctx, t.Path, ByCommits)
 	case Methods:
+		if lg.rust {
+			return m.rustMethods(ctx, t.Path, t.Text)
+		}
 		return m.methods(ctx, t.Path, t.Text)
 	case FirstAdded:
 		return m.firstAdded(ctx, t.Path)
 	case PackageSize:
-		return m.packageSize(ctx, t.Path)
+		return m.packageSize(ctx, t.Path, lg.ext)
 	case CallSites:
-		return m.callSites(ctx, t.Text)
+		return m.callSites(ctx, t.Text, lg)
 	case Requires:
+		if path.Base(t.Path) == "Cargo.toml" {
+			return m.cargoRequires(ctx, t.Path, t.Text)
+		}
 		return m.requires(ctx, t.Path, t.Text)
 	}
 	return Truth{}, fmt.Errorf("unknown lookup kind %q", t.Kind)
@@ -107,9 +173,15 @@ type grepLine struct {
 	text string
 }
 
-// grep runs git grep -n for a fixed text in the pin's .go files.
-func (m mirror) grep(ctx context.Context, text string) ([]grepLine, error) {
-	out, err := m.git(ctx, "grep", "-n", "-F", "-e", text, m.commit, "--", "*.go")
+// grep runs git grep -n for a fixed text in the pin's files of one extension (.go, .rs).
+func (m mirror) grep(ctx context.Context, text, ext string) ([]grepLine, error) {
+	return m.grepArgs(ctx, "-F", "-e", text, m.commit, "--", "*"+ext)
+}
+
+// grepArgs runs git grep -n with the patterns, the pin and the pathspecs args gives, and
+// reads its lines: each file's in line order.
+func (m mirror) grepArgs(ctx context.Context, args ...string) ([]grepLine, error) {
+	out, err := m.git(ctx, append([]string{"grep", "-n"}, args...)...)
 	if err != nil {
 		if bytes.Contains([]byte(err.Error()), []byte("exit status 1")) {
 			return nil, nil // no match
@@ -135,12 +207,12 @@ func (m mirror) grep(ctx context.Context, text string) ([]grepLine, error) {
 	return hits, nil
 }
 
-func (m mirror) definition(ctx context.Context, name string) (Truth, error) {
-	hits, err := m.grep(ctx, "func "+name)
+func (m mirror) definition(ctx context.Context, name string, lg lang) (Truth, error) {
+	hits, err := m.grep(ctx, lg.fn+" "+name, lg.ext)
 	if err != nil {
 		return Truth{}, err
 	}
-	re := regexp.MustCompile(`^func ` + regexp.QuoteMeta(name) + `\s*[\[(]`)
+	re := lg.defLine(name)
 	var found []grepLine
 	for _, h := range hits {
 		if re.MatchString(h.text) {
@@ -200,21 +272,21 @@ func (m mirror) firstAdded(ctx context.Context, path string) (Truth, error) {
 	return Truth{Accept: ids[len(ids)-1:], Count: len(ids)}, nil
 }
 
-// packageSize counts the .go files under a directory and their lines. A last line with no
-// newline counts as a line (as wc -l does not), so both totals pass.
-func (m mirror) packageSize(ctx context.Context, dir string) (Truth, error) {
+// packageSize counts the source files (ext: .go, .rs) under a directory and their lines. A
+// last line with no newline counts as a line (as wc -l does not), so both totals pass.
+func (m mirror) packageSize(ctx context.Context, dir, ext string) (Truth, error) {
 	out, err := m.git(ctx, "ls-tree", "-r", "--name-only", m.commit, "--", dir+"/")
 	if err != nil {
 		return Truth{}, err
 	}
 	var specs []string
 	for _, p := range lines(out) {
-		if strings.HasSuffix(p, ".go") {
+		if strings.HasSuffix(p, ext) {
 			specs = append(specs, m.commit+":"+p)
 		}
 	}
 	if len(specs) == 0 {
-		return Truth{}, fmt.Errorf("%w: no .go files under %s", ErrNoTruth, dir)
+		return Truth{}, fmt.Errorf("%w: no %s files under %s", ErrNoTruth, ext, dir)
 	}
 	blobs, err := m.gitIn(ctx, strings.Join(specs, "\n")+"\n", "cat-file", "--batch")
 	if err != nil {
@@ -250,10 +322,10 @@ func (m mirror) packageSize(ctx context.Context, dir string) (Truth, error) {
 		Also: map[string][]string{"lines": accept}}, nil
 }
 
-// callSites counts the calls to a function in .go files: name( not after func, outside a
-// // comment, qualified (pkg.Name) or not.
-func (m mirror) callSites(ctx context.Context, name string) (Truth, error) {
-	hits, err := m.grep(ctx, name+"(")
+// callSites counts the calls to a function in the source files: name( not after func (or
+// Rust's fn), outside a // comment, qualified (pkg.Name, module::name) or not.
+func (m mirror) callSites(ctx context.Context, name string, lg lang) (Truth, error) {
+	hits, err := m.grep(ctx, name+"(", lg.ext)
 	if err != nil {
 		return Truth{}, err
 	}
@@ -262,7 +334,7 @@ func (m mirror) callSites(ctx context.Context, name string) (Truth, error) {
 	for _, h := range hits {
 		code, _, _ := strings.Cut(h.text, "//")
 		for _, loc := range re.FindAllStringIndex(code, -1) {
-			if !strings.HasSuffix(strings.TrimRight(code[:loc[0]+1], " \t("), "func") {
+			if !strings.HasSuffix(strings.TrimRight(code[:loc[0]+1], " \t("), lg.fn) {
 				n++
 			}
 		}
@@ -314,6 +386,101 @@ func (m mirror) requires(ctx context.Context, path, module string) (Truth, error
 	}
 	return Truth{Accept: []string{strconv.Itoa(direct)}, Count: direct,
 		Also: map[string][]string{"version": {strings.ToLower(version)}}}, nil
+}
+
+// rustMethods counts the pub fn methods of a type's inherent impl blocks (impl T, not impl
+// Trait for T) in the .rs files directly in a directory. A block is the lines after its
+// impl line, up to the next line that starts at column 0 (a where clause or a lone { goes on
+// with it); the methods are the pub fn lines indented four spaces in it.
+func (m mirror) rustMethods(ctx context.Context, dir, typ string) (Truth, error) {
+	hits, err := m.grepArgs(ctx, "-E", "-e", `^[^[:space:]/]`, "-e", `^    pub ((const|async|unsafe) )*fn `,
+		m.commit, "--", ":(glob)"+dir+"/*.rs")
+	if err != nil {
+		return Truth{}, err
+	}
+	impl := regexp.MustCompile(`^(unsafe\s+)?impl(<.*>)?\s+` + regexp.QuoteMeta(typ) + `(<.*>)?\s*(\{.*|where.*)?$`)
+	method := regexp.MustCompile(`^    pub ((const|async|unsafe) )*fn (\w+)`)
+	names := map[string]bool{}
+	in, file := false, ""
+	for _, h := range hits {
+		if h.path != file {
+			in, file = false, h.path
+		}
+		switch {
+		case strings.HasPrefix(h.text, "    "):
+			if s := method.FindStringSubmatch(h.text); in && s != nil {
+				names[s[3]] = true
+			}
+		case strings.HasPrefix(h.text, "where") || strings.HasPrefix(h.text, "{"):
+		default:
+			in = impl.MatchString(h.text) && !strings.Contains(h.text, " for ")
+		}
+	}
+	if len(names) == 0 {
+		return Truth{}, fmt.Errorf("%w: no pub methods of %s in %s", ErrNoTruth, typ, dir)
+	}
+	return Truth{Accept: []string{strconv.Itoa(len(names))}, Count: len(names)}, nil
+}
+
+// cargoRequires reads a Cargo.toml: the crates of its [dependencies] table (and of
+// [dependencies.name] tables), not the dev, build or target-specific ones, and the version
+// one of them asks for, as written and without its ^, ~ or = operator.
+func (m mirror) cargoRequires(ctx context.Context, file, crate string) (Truth, error) {
+	out, err := m.git(ctx, "show", m.commit+":"+file)
+	if err != nil {
+		return Truth{}, err
+	}
+	quoted := regexp.MustCompile(`^"([^"]*)"`)
+	versionKey := regexp.MustCompile(`(^|[{,\s])version\s*=\s*"([^"]*)"`)
+	crates, version := map[string]bool{}, ""
+	in, table := false, "" // table: the crate of a [dependencies.name] table
+	for _, l := range strings.Split(string(out), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.HasPrefix(l, "[") {
+			h := strings.Trim(l, "[] ")
+			name, ok := strings.CutPrefix(h, "dependencies.")
+			in, table = h == "dependencies" || ok, ""
+			if ok {
+				table = strings.Trim(name, `"`)
+				crates[table] = true
+			}
+			continue
+		}
+		key, val, ok := strings.Cut(l, "=")
+		if !in || !ok {
+			continue
+		}
+		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
+		name := table
+		if table == "" {
+			name, _, _ = strings.Cut(key, ".")
+			name = strings.Trim(name, `"`)
+			crates[name] = true
+		}
+		if name != crate {
+			continue
+		}
+		switch {
+		case table != "" && key == "version", table == "" && quoted.MatchString(val):
+			version = quoted.FindStringSubmatch(val)[1]
+		case table == "":
+			if s := versionKey.FindStringSubmatch(val); s != nil {
+				version = s[2]
+			}
+		}
+	}
+	if len(crates) == 0 || version == "" {
+		return Truth{}, fmt.Errorf("%w: %s lists %d crates, %s at %q", ErrNoTruth, file, len(crates), crate, version)
+	}
+	accept := []string{version}
+	if bare := strings.TrimLeft(version, "^~= "); bare != version {
+		accept = append(accept, bare)
+	}
+	return Truth{Accept: []string{strconv.Itoa(len(crates))}, Count: len(crates),
+		Also: map[string][]string{"version": accept}}, nil
 }
 
 // acceptLine is what a truth accepts, for check and grade to print: the accepted answers
