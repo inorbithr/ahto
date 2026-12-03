@@ -183,7 +183,7 @@ const rustHiddenBatch = 16
 
 // rustDeriveMemory is the most memory the engine of DeriveRustHidden takes (the lake's
 // query_memory, half the machine's by default, let it grow 67 MB over a tokio parse).
-const rustDeriveMemory = "256MB"
+const rustDeriveMemory = "128MB"
 
 // DeriveRustHidden adds to rust_hidden the root trees of tree_files with a .rs file that
 // it does not have yet and whose .rs files are all parsed (parse.Run calls it when it ends, for
@@ -281,11 +281,19 @@ ORDER BY sel.tree_oid`)
 // the condition as constants, so a query reads no table for them (a join or a subquery on
 // rust_hidden cost 11 ms a call on a tokio path, 2026-12-03).
 func (r *Repo) ExportedSQL(ctx context.Context, commit git.OID, s, path string) (string, error) {
+	return r.ExportedSQLUnder(ctx, commit, s, path, "")
+}
+
+// ExportedSQLUnder is ExportedSQL for a query that keeps only the files whose path starts
+// with under (the exported_api path): the constants hold the rows of those files alone, so
+// the condition is small (the rows of all of tokio doubled a call's time, 2026-12-03). A
+// file outside under gets a wrong answer the query drops.
+func (r *Repo) ExportedSQLUnder(ctx context.Context, commit git.OID, s, path, under string) (string, error) {
 	tree, err := r.commitTree(ctx, commit)
 	if err != nil {
 		return "", err
 	}
-	rs, err := r.rustRows(ctx, tree)
+	rs, err := r.rustRows(ctx, tree, under)
 	if err != nil {
 		return "", err
 	}
@@ -299,14 +307,15 @@ func (r *Repo) ExportedSQL(ctx context.Context, commit git.OID, s, path string) 
 // has none besides the done row (no Rust, or not derived yet): it is read as the parser
 // wrote it, with main's plain query. A lake whose manifest has no rust_hidden rows at all
 // answers without a query.
-func (r *Repo) rustRows(ctx context.Context, tree string) (*rustSets, error) {
+func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, error) {
 	if r.e.m.Rows(lake.TableRustHidden) == 0 {
 		return nil, nil
 	}
-	if v, ok := r.rustTree.Get(tree); ok {
+	key := tree + rustKeySep + under
+	if v, ok := r.rustTree.Get(key); ok {
 		return v, nil
 	}
-	res, err := r.e.SQL(ctx, "SELECT path, item FROM rust_hidden WHERE tree_oid = $1 AND path <> ''", tree)
+	res, err := r.e.SQL(ctx, "SELECT path, item FROM rust_hidden WHERE tree_oid = $1 AND path <> '' AND starts_with(path, $2)", tree, under)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +332,7 @@ func (r *Repo) rustRows(ctx context.Context, tree string) (*rustSets, error) {
 		}
 		rs.hid, rs.keys = strings.Join(hid, ", "), strings.Join(keys, ", ")
 	}
-	r.rustTree.Add(tree, rs)
+	r.rustTree.Add(key, rs)
 	return rs, nil
 }
 

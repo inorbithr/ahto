@@ -9,6 +9,7 @@ import (
 	"iter"
 	"maps"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -167,6 +168,8 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	if !st.rust {
 		return st, nil
 	}
+	// The parse's heap is garbage by now: give it back before the derive's engine takes its own.
+	debug.FreeOSMemory()
 	d, err := query.DeriveRustHidden(ctx, l)
 	st.Rows[d.Table] += d.Rows
 	return st, err

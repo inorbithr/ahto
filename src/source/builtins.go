@@ -484,7 +484,8 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 // (Repo.ExportedSQL reads rust_hidden, which Derive writes). A field counts only when a
 // container is asked for: then it is a member of T.
 func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-	exported, err := r.ExportedSQL(ctx, c, "s", "f.path")
+	under := call.Args["path"]
+	exported, err := r.ExportedSQLUnder(ctx, c, "s", "f.path", under)
 	if err != nil {
 		return query.Named{}, err
 	}
