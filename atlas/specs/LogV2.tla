@@ -211,9 +211,9 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
-\* Every fork is an ErrFork. The receiver asks whether the signer is an admin at the index in
-\* its own log (snapshot.go:1182). A key the other branch delegated is not, so that entry
-\* reads as a bad entry, a warning, and no fork incident is raised (the v1 window, kept).
+\* Every fork is reported as a fork (ErrFork). The receiver classifies an entry at a held
+\* index by whether its signer is an admin at that index in its own log (snapshot.go:1182).
+\* The model checks the case of a signer delegated only on the other branch (the v1 window, kept).
 ForkAlwaysIncident == ~quiet
 
 \* The log takes only a guardian set that survives one lost and one compromised guardian

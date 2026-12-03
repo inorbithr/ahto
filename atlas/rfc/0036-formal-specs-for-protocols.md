@@ -432,7 +432,7 @@ not describe an attack):
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
    after the genesis; tracked in #441.
 
-The state checkpoint merged after this spec (`src/p2p/checkpoint.go`) holds no entry and no trust of its own, so it adds no entry kind to `LogV2`.
+The state checkpoint in `src/p2p/checkpoint.go` holds no entry. `KindCheckpoint` (`src/p2p/snapshot.go:808`) is a CA-signed entry whose `apply` only checks the length of its state hash; it changes neither the admin timeline nor the CA, so `LogV2` leaves it out.
 
 **Left.** The repository-serving code of RFC 0008 chunk 5 must keep `RepoOnlyShared` and its
 spec must follow it. Leases and co-signing keep the Go model as their check.

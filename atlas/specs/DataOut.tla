@@ -47,7 +47,7 @@ VARIABLES
     cutDue,    \* the certificate changed and the lease loop has not run
     mem,       \* a members stream is open
     auth,      \* an authority stream is open
-    late,      \* the log went to a peer the log had already revoked
+    late,      \* the log went to a peer the log had revoked
     unnamed,   \* the log went to a peer the log never named
     authLate,  \* authority traffic went to a peer that is no longer a voter
     repoLeak   \* repository bytes went out while the repository was not shared
@@ -105,13 +105,13 @@ Enforce ==
 -----------------------------------------------------------------------------
 (* The members stream *)
 
-\* The peer opens a sync; handleSync answers with no check of its own.
+\* The peer opens a sync on its connection (handleSync, node.go:349).
 OpenMem ==
     /\ conn /\ ~mem
     /\ mem' = TRUE
     /\ UNCHANGED <<entitled, voter, shared, conn, pending, cutDue, auth, late, unnamed, authLate, repoLeak>>
 
-\* exchange sends the log. Nothing asks Policy.Allowed here.
+\* exchange sends the log.
 SendLog ==
     /\ mem
     /\ late' = (late \/ (~entitled /\ ~Bootstrap))
@@ -186,16 +186,15 @@ RemovalEndsAuth == (auth /\ ~voter) ~> ~auth
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
-\* handleSync sends the log with no Allowed check, so a peer revoked since the last
-\* enforce still gets it. Not a secret: the log is the membership list every member
-\* holds, but it does list the other members.
+\* The log is sent only to a peer Policy.Allowed admits. The model checks this against a
+\* revoke that comes after the stream opened and before the next enforce.
 NoLogAfterRevoke == ~late
 
-\* A peer that is pinned but not named is allowed (Policy.Allowed), and gets the log. This
-\* is how a joiner starts, and a pinned peer that the log does not name is served the same way.
+\* The log is sent only to a peer the log names. A bootstrap node admits a pinned peer
+\* before it is named, which is how a joiner starts.
 LogOnlyToNamed == ~unnamed
 
-\* Layer.cut has one caller, the lease loop, so a removed voter keeps its authority
-\* stream, and what Raft sends on it, until the next lease iteration.
+\* An authority stream is open only while its peer is a voter. The model checks this
+\* against a voter removal that comes before the next Layer.cut (lease loop).
 NoAuthAfterRemoval == ~authLate
 =============================================================================

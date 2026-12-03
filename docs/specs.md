@@ -143,13 +143,13 @@ What each `DataOut` property means:
 
 | Property | Meaning | Kept or window |
 | --- | --- | --- |
-| `ConnNeedsAllowed`, `StreamsNeedConn` | A connection exists only for a peer the gater admits (or until the next `enforce`); a stream needs its connection. | Kept |
+| `ConnNeedsAllowed`, `StreamsNeedConn` | A connection exists only for a peer the gater admits, checked across an `enforce` gap; a stream needs its connection. | Kept |
 | `AuthOpensForVoter` | An authority stream opens only for a current voter, or one whose removal is awaiting the next lease-loop `cut`. | Kept |
 | `RepoOnlyShared` | Repository data is served only while the repository is shared. A rule for the code of RFC 0008 chunk 5; there is no Go to cite yet. | Kept |
 | `RevokeEndsConn`, `RemovalEndsAuth` | A revoked peer is disconnected, and a removed voter's stream ends (with `enforce` and `cut` fair). | Kept |
-| `NoLogAfterRevoke` | The members log is not sent to a revoked peer. Known window; the stream is checked at `enforce`. | Window, `DataOut.revoke` |
-| `LogOnlyToNamed` | The log goes only to a peer the log names. A bootstrap node serves it to a pinned peer the log does not name, by design. | Window, `DataOut.unnamed` |
-| `NoAuthAfterRemoval` | An authority stream ends the moment its voter is removed. Known window; it ends at the next `cut`. | Window, `DataOut.voter` |
+| `NoLogAfterRevoke` | The members log is sent only to a peer the gater admits, checked against a revoke between two `enforce` runs. | Window, `DataOut.revoke` |
+| `LogOnlyToNamed` | The log goes only to a peer the log names. Checked against a bootstrap node, which admits a pinned peer before the log names it, by design. | Window, `DataOut.unnamed` |
+| `NoAuthAfterRemoval` | An authority stream is open only while its peer is a voter, checked against a removal between two `cut` runs. | Window, `DataOut.voter` |
 
 What each `LogV2` property means:
 
@@ -159,9 +159,9 @@ What each `LogV2` property means:
 | `AdminTimelineMatches` | The flip-count `adminAt` agrees with replaying the log. | Kept |
 | `ClassifiedByIndex` | An entry offered at a held index is a fork when its signer is an admin there and it differs. | Kept |
 | `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
-| `ForkAlwaysIncident` | A fork is always reported as a fork. A key delegated only on the other branch is classified as a bad entry (the same known window as v1, kept in v2). | Window, `LogV2.forkclass` |
-| `NewSetRecoverable` | A guardian set the log accepts passes `RecoveryReady`. Known window (#442): `CheckGuardians` and `RecoveryReady` are two checks. | Window, `LogV2.recovery` |
-| `CompromisedCAReplaced` | A compromised CA can be replaced in the log. Known window (#441): the model has no such entry. | Window, `LogV2.carekey` |
+| `ForkAlwaysIncident` | Every fork is reported as a fork, checked for a signer delegated only on the other branch (the same window as v1, kept in v2). | Window, `LogV2.forkclass` |
+| `NewSetRecoverable` | Every guardian set the log accepts passes `RecoveryReady`. Window (#442): the two checks differ. | Window, `LogV2.recovery` |
+| `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
 
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at
 accept or no admission test breaks `AcceptNeedsAdmissionAndShare` (exit 12), no cap breaks
