@@ -12,6 +12,7 @@ tag="${1:?usage: formula.sh <tag> <SHA256SUMS> [base-url]}"
 sums="${2:?usage: formula.sh <tag> <SHA256SUMS> [base-url]}"
 base="${3:-https://github.com/${GITHUB_REPOSITORY:-inorbithr/ahto}/releases/download/$tag}"
 here="$(cd "$(dirname "$0")" && pwd)"
+"$here/checktag.sh" "$tag"
 
 sum_of() { # sum_of <os-arch> : the SHA-256 of ahto-<os-arch>.tar.gz
 	s="$(awk -v n="ahto-$1.tar.gz" '$2 == n || $2 == "*" n { print $1 }' "$sums")"

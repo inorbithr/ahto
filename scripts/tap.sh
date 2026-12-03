@@ -16,6 +16,7 @@ tap="${AHTO_TAP_REPO:-inorbithr/homebrew-tap}"
 branch="ahto-$tag"
 path="Formula/ahto.rb"
 here="$(cd "$(dirname "$0")" && pwd)"
+"$here/checktag.sh" "$tag"
 
 content="$("$here/formula.sh" "$tag" "$sums" | base64 | tr -d '\n')"
 base="$(gh api "repos/$tap/git/ref/heads/main" --jq .object.sha)"

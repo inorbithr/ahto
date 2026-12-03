@@ -281,13 +281,14 @@ jobs:
   # Proposes the Homebrew formula to the tap as a pull request (scripts/tap.sh, the shape the
   # iohr CLI uses, SDK ADR 0010). It runs after the release exists and reads that release's
   # SHA256SUMS, so a tap problem never blocks the release. The token is the owner's to create
-  # (AHTO_TAP_TOKEN, a token for the tap repository only); until it exists the job warns,
+  # (AHTO_TAP_TOKEN, in the `release` environment, a token for the tap repository only); until it exists the job warns,
   # names the secret in the step summary and skips. The token is in the env of the one step
   # that needs it, and is never printed.
   tap:
     name: homebrew tap
     needs: publish
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read # the release's SHA256SUMS
     timeout-minutes: 10
@@ -300,8 +301,8 @@ jobs:
           AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
         run: |
           if [ -z "$AHTO_TAP_TOKEN" ]; then
-            echo "::warning::homebrew tap skipped: repository secret not set: AHTO_TAP_TOKEN"
-            echo "homebrew tap skipped: repository secret not set (name only): AHTO_TAP_TOKEN" >>"$GITHUB_STEP_SUMMARY"
+            echo "::warning::homebrew tap skipped: release environment secret not set: AHTO_TAP_TOKEN"
+            echo "homebrew tap skipped: release environment secret not set (name only): AHTO_TAP_TOKEN" >>"$GITHUB_STEP_SUMMARY"
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
             echo "run=true" >>"$GITHUB_OUTPUT"
@@ -319,14 +320,19 @@ jobs:
 
   # Builds a .deb per Linux archive (scripts/deb.sh, from the static musl binary), the signed
   # APT repository (scripts/apt.sh) and uploads it to the bucket of the lake bundles, under
-  # apt/, public at https://lake.ahto.dev/apt (atlas/adr/0008). It reuses that bucket's secrets
-  # and adds one, AHTO_APT_KEY, a signing key for this repository only; until all exist the
-  # job warns, names the missing secrets and skips. Package files go up first and InRelease
-  # last, so a client never sees an index that names a file not there yet.
+  # apt/, public at https://lake.ahto.dev/apt (atlas/adr/0008). The upload is `ahto bundle
+  # upload-apt`, which signs with the same short-lived R2 credentials as `ahto bundle publish`
+  # (the bundle job's secrets and variables, scoped here to apt/); the one new secret is
+  # AHTO_APT_KEY, a signing key for this repository only. All live in the `release`
+  # environment (the owner's to create); until they exist the job warns, names the missing ones
+  # and skips. AHTO_APT_KEY is in the env of the apt.sh step only and the R2 secrets in the
+  # upload step only. Package files go up first and InRelease last, so a client never sees an
+  # index that names a file not there yet.
   apt:
     name: apt repository
     needs: publish
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
     timeout-minutes: 15
@@ -339,22 +345,24 @@ jobs:
           pattern: ahto-*
           path: dist
           merge-multiple: true
+      # Presence only: the values are tested for emptiness and never printed.
       - id: gate
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
           missing=""
-          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_S3_ACCESS_KEY_ID \
-            AHTO_PUBLISH_S3_SECRET_ACCESS_KEY AHTO_APT_KEY; do
+          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_R2_API_TOKEN \
+            AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY; do
             if [ -z "${!n}" ]; then missing="$missing $n"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::warning::apt publish skipped: repository secrets not set:$missing"
-            echo "apt publish skipped: repository secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
+            echo "::warning::apt publish skipped: release environment secrets not set:$missing"
+            echo "apt publish skipped: release environment secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
             echo "run=true" >>"$GITHUB_OUTPUT"
@@ -369,33 +377,21 @@ jobs:
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
-          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
           command -v apt-ftparchive >/dev/null || { echo "apt-ftparchive is missing on this runner" >&2; exit 1; }
           for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/ahto-linux-$a.tar.gz" dist; done
-          scripts/apt.sh dist/apt dist/ahto_*.deb
       - if: steps.gate.outputs.run == 'true'
         env:
-          AWS_ENDPOINT_URL: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_EC2_METADATA_DISABLED: "true"
-          # R2 answers the CLI's default extra checksums inconsistently; ask only when needed.
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
+        run: scripts/apt.sh dist/apt dist/ahto_*.deb
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
         run: |
-          # The pool is cached as immutable, so a file already there is never replaced; the .deb is
-          # reproducible (deb.sh), so a rerun of one tag has nothing to change.
-          for f in dist/apt/pool/main/a/ahto/*.deb; do
-            key="apt/pool/main/a/ahto/$(basename "$f")"
-            if aws s3api head-object --bucket "$BUCKET" --key "$key" >/dev/null 2>&1; then
-              echo "pool: $key exists, kept"
-            else
-              aws s3 cp "$f" "s3://$BUCKET/$key" --cache-control "public, max-age=31536000, immutable"
-            fi
-          done
-          aws s3 cp --recursive dist/apt/dists "s3://$BUCKET/apt/dists" --exclude "*InRelease" --cache-control "public, max-age=60"
-          aws s3 cp dist/apt/ahto.gpg "s3://$BUCKET/apt/ahto.gpg" --cache-control "public, max-age=300"
-          aws s3 cp dist/apt/dists/stable/InRelease "s3://$BUCKET/apt/dists/stable/InRelease" --cache-control "public, max-age=60"
+          chmod +x dist/ahto-linux-amd64
+          export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
+          dist/ahto-linux-amd64 bundle upload-apt --dir dist/apt
