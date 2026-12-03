@@ -417,6 +417,64 @@ commit appended that touches `tokio/src/sync`; each version parses its own base 
 (the tree-sitter version differs between builds, so a shared lake would make the branch
 re-parse everything).
 
+### Rust warm-up on the head tree, round seven (2026-12-03)
+
+Round six left the derive lazy, so the first `exported_api` on a new tokio tree cost 216 ms
+against 98 to 110 ms on main. The ask: fill the `rustHiddenFor` cache from the head warm-up
+that #652 added (`warmHeads`, e0c3b86c), single-flight with the lazy path, and not add to
+the warm-up wait that a separate change is shortening.
+
+Decision and build:
+
+- No second warm-up. `Server.warmHeads` already runs after each sync in a goroutine; its
+  last step is now `Engine.WarmRust`, after the head_reach warm-up. A query that arrives
+  before it finishes takes the lazy path as before, so the warm-up wait and head_reach are
+  unchanged.
+- `WarmRust` calls `Repo.rustAll(ctx, tree)`, the same function the lazy path calls. It takes
+  `rustMu` and checks the `rustFull` cache, so a query and the warm-up never compute the same
+  tree twice; the second one waits for the first and reads its result.
+- The tree comes from the `Repo.hf` head files #652 keeps (`hasExt(".rs")` skips repos with
+  no Rust). A single-repo lake has no `hf` (ResolveHeads and IndexHeads skip lakes with fewer
+  than two snapshots), so `WarmRust` falls back to `Head(ctx, "commit")` and `commitTree`.
+  If a separate change moves IndexHeads after the wait, this fallback keeps it correct.
+- `KeepFrom` carries `rustTree` and `rustFull` across syncs at the same snapshot, as it
+  does for `hf`. The rows are a function of the tree and are cached only when ready.
+- Non-head trees stay lazy.
+- Test: `TestWarmRustFillsTheHeadTree` records no `rust.derive` span on the first
+  `ExportedSQLUnder` after the warm-up and one span without it, with equal results.
+
+Numbers (nevio-server, 8 cores pinned, GOMAXPROCS=8, interleaved main, branch and main2;
+main2 is a copy of main and gives the noise band; load 10 to 19):
+
+| Measure | main / main2 | branch |
+|---|---|---|
+| tokio parse wall, 5 rounds | 7.06 to 7.28 s | 7.07 to 7.26 s |
+| etcd parse wall, 3 rounds | 11.32 to 11.53 s | 11.36 to 11.49 s |
+| one-.rs sync, 5 rounds | 0.84 to 0.88 s | 0.84 to 0.86 s |
+| exported_api cached p50, tokio, 3 rounds | 49 to 52 ms | 52 to 54 ms |
+| exported_api cached p50, etcd, 3 rounds | 57 to 61 ms | 59 to 60 ms |
+| first exported_api after warm-up, tokio | 66 to 82 ms | 77 to 85 ms |
+| first exported_api after warm-up, etcd | 71 to 80 ms | 74 to 82 ms |
+| head_reach warm-up log line, tokio (from start) | 578 to 912 ms | 582 to 892 ms |
+| head_reach warm-up `took`, tokio | 92 to 104 ms | 89 to 100 ms |
+| Rust warm-up `took`, tokio (after head_reach) | none | 100 to 119 ms |
+| Rust warm-up `took`, etcd | none | 12 ms |
+| RSS after warm-up, tokio | 458 to 481 MB | 522 to 538 MB |
+| RSS after warm-up, etcd | 564 to 595 MB | 583 to 588 MB |
+| MCP smoke, 150 calls per version, 3 rounds | 0 errors | 0 errors |
+
+The first call after the warm-up is 216 ms in round six and 77 to 85 ms now, inside main's
+band. The cost moved to a background step of about 110 ms on tokio and 12 ms on etcd, after
+head_reach, so the head_reach wait is unchanged. The added cost is about +60 MB RSS on tokio
+(the cached `rustFull` rows), none measurable on etcd. A query that arrives before the
+step finishes still pays the lazy derive (about +110 ms once).
+
+The one smoke error is `source_get_review {}` on etcd in round 3, on main, main2 and the
+branch alike: the forge answered "rate limit is spent" (no GH_TOKEN), so it is not the branch.
+
+Duplicates: one derive SQL, one `rustAll` for lazy and warm paths, one warm-up goroutine
+(`warmHeads`); `headFiles.hasExt` is the only helper added.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers
