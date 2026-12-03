@@ -3087,7 +3087,7 @@ such kind exists. If the CA key is lost or leaked, the network has no way forwar
 Decide between (A) a quorum entry that installs a new CA and (B) "recovery means a new
 network", and write the chosen design.
 
-### Found (read 2026-12-03, origin/main a214c1f3)
+### Found (read 2026-12-03, origin/main ae1d136d)
 
 - No CA replacement code exists. `KindGenesis` is the only kind that writes `state.ca`
   (`snapshot.go:733`). The kind table stops at `KindAttestation` = 24 (`logv2.go:64`).
@@ -3437,7 +3437,7 @@ kind does not exist (an unknown critical kind) or the CA stays fixed.
 14. TLA+: `LogV2.carekey.cfg` passes with the new action; `LogV2.rekeyearly.cfg` fails with
     `OldCAFenced` violated.
 
-Also verified, read 2026-12-03 on origin/main a214c1f3: #456 (`CheckNewGuardians`) has
+Also verified, read 2026-12-03 on origin/main ae1d136d: #456 (`CheckNewGuardians`) has
 merged, and `openQuorum` already uses it. #453 (fork classification by admin timeline in
 `snapshot.go` and `members.go`) has merged (a214c1f3), and the cites above are read after
 it. The build starts from that state. `VerifyVersion` is 1 on main, so this change takes it
