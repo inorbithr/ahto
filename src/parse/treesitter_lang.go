@@ -155,6 +155,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			if name.kind == "generic_type" {
 				name = name.f("type")
 			} else {
+				t.rustImplPath(name)
 				name = name.f("name")
 			}
 		}
@@ -1284,6 +1285,18 @@ func (t *tsx) rustModItem(n *tsn, c tctx) {
 	}
 	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: c.mod, Name: strings.TrimPrefix(name, "*"),
 		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("mod_item")})
+}
+
+// rustImplPath records the module path of an impl written with a path (impl Tr for
+// crate::a::S): an import row of kind impl_path (path the module, name the type), so the
+// type is found in that module and not by its name alone.
+func (t *tsx) rustImplPath(n *tsn) {
+	p, name := n.f("path"), n.f("name")
+	if p == nil || name == nil {
+		return
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: t.text(p), Name: t.text(name),
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("impl_path")})
 }
 
 // rustMod is the context inside the module n, which is also a symbol when asSym (Cairo

@@ -212,13 +212,19 @@ match: a member of `impl Tr for S` looked up `S` by name in the crate, so with a
 `a::S` and a public `b::S` both impls were exported.
 
 Decided: the type `rty` now carries its module (`mk`). An impl member matches the type of its
-own module, or the one its `use` names (`use crate::a::S`, resolved with `rustUseMod`). Only
-when nothing is near does the old rule hold (exported when any type of that name is). No new
+own module, the one its `use` names (`use crate::a::S`, or `use crate::a::S as T` then
+`impl T`, resolved with `rustUseMod`), or the one its own path names (`impl Tr for
+crate::a::S`; the parser now records that path as an `impl_path` import row, tree-sitter
+version 9). Only when nothing is near does the old rule hold (exported when any type of that name is). No new
 scan: the lookup is correlated and runs only for Rust members that have a container and a
 same-named crate type; the main query and `rty` scan are unchanged apart from one column.
 
-Built: `memberExportedSQL` and `rty` in `src/source/agenttools.go`; the test adds `a.rs`,
-`b.rs`, `c.rs`, `d.rs` to the module-forms fixture (`m1` false, `m2` true), failing before.
+Built: `memberExportedSQL` and `rty` in `src/source/agenttools.go`; `rustImplPath` in
+`src/parse/treesitter_lang.go`. The module-forms fixture gains `a.rs` to `j.rs`: `use` of a
+private and a public `S` (`m1` false, `m2` true), same module with no `use` (`m3` false),
+`use ... as` (`m4` false, `m6` true) and path-qualified impls (`m7` false, `m8` true). `m1`,
+`m4` and `m7` fail on the name rule. Cost: `memberExportedSQL` adds correlated subqueries
+and the near test an EXISTS over imports; not benched yet (the gate runs it).
 
 Still not covered: a glob `use crate::a::*` that brings the type in, and a `#[path]` on a
 `mod x;` inside an inline module (resolved from the file's directory; Rust uses the inline

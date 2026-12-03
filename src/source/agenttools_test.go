@@ -788,7 +788,7 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 func TestExportedAPIRustModuleForms(t *testing.T) {
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
-		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod a;\npub mod b;\npub mod c;\npub mod d;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
+		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\npub mod f;\npub mod h;\npub mod i;\npub mod j;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
 			"pub use cyc_a::*;\npub use chain::Link;\npub use inl::api::Shown;\npub use ali::Orig as Renamed;\n",
 		"c/src/types.rs":            "pub(crate) struct Inner;\npub struct Outer;\nimpl Inner { pub fn inherent(&self) {} }\nimpl Outer { pub fn mine(&self) {} }\n",
 		"c/src/impls.rs":            "impl std::fmt::Debug for Inner {}\nimpl Clone for Outer { fn clone(&self) -> Outer { Outer } }\nimpl Tr for Inner { fn tm(&self) {} }\n",
@@ -807,6 +807,11 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 		"c/src/b.rs":                "pub struct S;\n",
 		"c/src/c.rs":                "use crate::a::S;\nimpl Tr for S { fn m1(&self) {} }\n",
 		"c/src/d.rs":                "use crate::b::S;\nimpl Tr for S { fn m2(&self) {} }\n",
+		"c/src/e.rs":                "struct S;\nimpl Tr for S { fn m3(&self) {} }\n",
+		"c/src/f.rs":                "use crate::a::S as T;\nimpl Tr for T { fn m4(&self) {} }\n",
+		"c/src/h.rs":                "use crate::b::S as U;\nimpl Tr for U { fn m6(&self) {} }\n",
+		"c/src/i.rs":                "impl Tr for crate::a::S { fn m7(&self) {} }\n",
+		"c/src/j.rs":                "impl Tr for crate::b::S { fn m8(&self) {} }\n",
 		"c/src/ali.rs":              "pub struct Orig;\npub struct Other;\n",
 		"c/src/chain.rs":            "mod deeper;\npub use deeper::Link;\n",
 		"c/src/chain/deeper.rs":     "pub struct Link;\npub struct NotLink;\n",
@@ -856,6 +861,14 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 		// 630: two types named S, the impl means the one its use names.
 		{"c/src/c.rs", "m1", false},
 		{"c/src/d.rs", "m2", true},
+		// the type in the impl's own module, with no use, though a public S is elsewhere.
+		{"c/src/e.rs", "m3", false},
+		// use ... as T, then impl T: the type is the aliased one.
+		{"c/src/f.rs", "m4", false},
+		{"c/src/h.rs", "m6", true},
+		// an impl written with a path names the type in that module.
+		{"c/src/i.rs", "m7", false},
+		{"c/src/j.rs", "m8", true},
 		{"c/src/ali.rs", "Orig", true},
 		{"c/src/ali.rs", "Other", false},
 		// 621: a pub use of an inline module of a hidden file, and a chain through a hidden file.

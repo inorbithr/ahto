@@ -370,17 +370,22 @@ func exportedSQL(s, f string) string {
 func memberExportedSQL(s, f string) string {
 	name := `ltrim(` + s + `.container, '*')`
 	root := srcRoot(f + ".path")
-	// near is the type r of that name that the impl's file means: one in its own module, or
-	// the one its use of the name (use crate::a::S) names.
+	// near is the condition that the crate type r is the one the impl names: the type of
+	// that name in the impl's own module, the one a use brings in (use crate::a::S, or
+	// use crate::a::S as T), or the one the impl's path names (impl Tr for crate::a::S).
 	near := func(r string) string {
-		return `(` + r + `.mk = ` + modKey(f+".path") + ` OR EXISTS (SELECT 1 FROM imports ui WHERE ui.blob_oid = ` + s + `.blob_oid
-      AND (ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.alias IS NULL AND ui.name = ` + name + ` AND ui.path LIKE '%::%'
-      AND ` + rustUseMod(f+".path", `regexp_replace(ui.path, '::[^:]*$', '')`) + ` = ` + r + `.mk))`
+		return `(` + r + `.root = ` + root + ` AND ((` + r + `.name = ` + name + ` AND ` + r + `.mk = ` + modKey(f+".path") + `) OR EXISTS (
+      SELECT 1 FROM imports ui WHERE ui.blob_oid = ` + s + `.blob_oid AND ui.name = ` + name + `
+        AND (((ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.path LIKE '%::%'
+          AND ` + r + `.name = regexp_replace(ui.path, '^.*::', '')
+          AND ` + r + `.mk = ` + rustUseMod(f+".path", `regexp_replace(ui.path, '::[^:]*$', '')`) + `)
+        OR (ui.kind = 'impl_path' AND ` + r + `.name = ` + name + ` AND ` + r + `.mk = ` + rustUseMod(f+".path", "ui.path") + `)))))`
 	}
 	return `(` + exportedSQL(s, f) + ` AND (` + s + `.container IS NULL OR ` + extOf(f+".path") + ` <> '.rs'
-    OR NOT EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + root + ` AND rty.name = ` + name + `)
-    OR EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + root + ` AND rty.name = ` + name + ` AND rty.ex
-      AND (` + near("rty") + ` OR NOT EXISTS (SELECT 1 FROM rty r2 WHERE r2.root = ` + root + ` AND r2.name = ` + name + ` AND ` + near("r2") + `)))))`
+    OR EXISTS (SELECT 1 FROM rty WHERE rty.ex AND ` + near("rty") + `)
+    OR (NOT EXISTS (SELECT 1 FROM rty r2 WHERE ` + near("r2") + `)
+      AND (NOT EXISTS (SELECT 1 FROM rty r3 WHERE r3.root = ` + root + ` AND r3.name = ` + name + `)
+        OR EXISTS (SELECT 1 FROM rty r4 WHERE r4.root = ` + root + ` AND r4.name = ` + name + ` AND r4.ex)))))`
 }
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names

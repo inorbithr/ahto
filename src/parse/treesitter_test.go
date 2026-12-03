@@ -653,6 +653,17 @@ pub use self::imp::Bar;
 	if items["S"] != "a::b" || len(items) != 1 {
 		t.Errorf("mod_item rows = %v, want S in a::b", items)
 	}
+	// An impl written with a path records that path, so the type is found in its module.
+	r = Parse("Rust", []byte("impl Tr for crate::a::S { fn m(&self) {} }\nimpl<T> Tr for b::U<T> { fn n(&self) {} }\nimpl Tr for V { fn o(&self) {} }\n"), Options{Tables: true})
+	paths := map[string]string{}
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "impl_path" {
+			paths[i.Name] = i.Path
+		}
+	}
+	if paths["S"] != "crate::a" || paths["U"] != "b" || len(paths) != 2 {
+		t.Errorf("impl_path rows = %v, want S in crate::a and U in b", paths)
+	}
 	// Cairo shares the visitor and the visibility syntax.
 	check("Cairo", `mod hidden_mod {
     pub fn in_hidden() {}
