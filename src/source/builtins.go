@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strconv"
-	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -389,25 +388,16 @@ func window(c function.BuiltinCall) (query.Range, error) {
 // out the history of (git log rev..HEAD). A number is a time, never a short commit id.
 func windowOrRev(ctx context.Context, r *query.Repo, c function.BuiltinCall) (query.Range, git.OID, error) {
 	v := c.Args["since"]
-	if v == "" || isTime(v) {
+	if _, ok := parseTime(v); v == "" || ok {
 		rg, err := window(c)
 		return rg, "", err
 	}
 	not, err := r.At(ctx, v, "commit")
 	if err != nil {
-		return query.Range{}, "", grpcError(err)
+		return query.Range{}, "", err
 	}
 	rg, err := rangeParams(url.Values{"until": {c.Args["until"]}})
 	return rg, not, err
-}
-
-// isTime is whether v is RFC 3339 or Unix seconds, as rangeParams reads a time.
-func isTime(v string) bool {
-	if _, err := strconv.ParseInt(v, 10, 64); err == nil {
-		return true
-	}
-	_, err := time.Parse(time.RFC3339Nano, v)
-	return err == nil
 }
 
 // limitParam is the most rows a built-in answers, def by default.
