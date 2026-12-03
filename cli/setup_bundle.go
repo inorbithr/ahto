@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"unicode"
 
 	"github.com/inorbithr/ahto/src/bundle"
 	"github.com/inorbithr/ahto/src/perf"
@@ -20,7 +23,7 @@ type bundleOffer struct {
 	// interactive says whether anyone can answer; ask puts the yes/no question and reads it.
 	interactive bool
 	ask         func(q string) bool
-	// base, keys and dir are the fetch's --url, --key flags and --dir (the default dir
+	// base, keys and dir are the fetch's --url and --key (setup: --bundle-url, --bundle-key) and --dir (the default dir
 	// is lakedir.Bundles).
 	base string
 	keys []string
@@ -54,8 +57,9 @@ func (s *agentSetup) offerBundle(ctx context.Context) error {
 	}
 	keys, err := bundleKeys(o.keys)
 	if err != nil {
-		if o.yes {
-			s.say("crawl bundle: %v", err)
+		if o.yes || !errors.Is(err, errNoBundleKey) {
+			// An explicit download, or a key that does not parse, is an error to report.
+			s.say("crawl bundle: not downloaded: %v", err)
 			return err
 		}
 		// No key is compiled in yet, so an offer would end in a refusal; say how to pass one.
@@ -68,7 +72,7 @@ func (s *agentSetup) offerBundle(ctx context.Context) error {
 		s.say("crawl bundle: not downloaded: %v", err)
 		return err
 	}
-	size := fmt.Sprintf("%s, %d files, %s (%d bytes)", pre.Manifest.Name, pre.Files, perf.ByteSize(uint64(max(pre.Bytes, 0))), pre.Bytes)
+	size := fmt.Sprintf("%s, %d files, %s (%d bytes)", noControl(pre.Manifest.Name), pre.Files, perf.ByteSize(uint64(max(pre.Bytes, 0))), pre.Bytes)
 	s.say("crawl bundle: %s, signed and verified, goes into %s", size, o.dir)
 	if !o.yes {
 		q := "Download it now with ahto bundle fetch?"
@@ -80,11 +84,24 @@ func (s *agentSetup) offerBundle(ctx context.Context) error {
 			return nil
 		}
 	}
+	// Install exactly what was shown: the fetch refuses if latest.json moved since.
+	f.Pin = pre.Latest.ManifestSHA256
 	res, err := f.Fetch(ctx)
 	if err != nil {
 		s.say("crawl bundle: not installed, nothing was changed: %v", err)
 		return err
 	}
-	s.say("crawl bundle: installed %s (%d files, %d bytes) in %s; add it under lake.locations in the config to query it", res.Manifest.Name, res.Files, res.Bytes, res.Dest)
+	s.say("crawl bundle: installed %s (%d files, %d bytes) in %s; add it under lake.locations in the config to query it", noControl(res.Manifest.Name), res.Files, res.Bytes, res.Dest)
 	return nil
+}
+
+// noControl drops control characters from text the publisher wrote, so a manifest name cannot
+// move the cursor or draw over the question that follows it.
+func noControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }

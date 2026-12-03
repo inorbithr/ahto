@@ -55,6 +55,9 @@ type Fetcher struct {
 	Client   *http.Client
 	// Sleep waits between attempts; nil is time.Sleep.
 	Sleep func(time.Duration)
+	// Pin, when set, is the ManifestSHA256 a Preview showed: Fetch refuses to install a
+	// different manifest, so what the caller agreed to is what lands.
+	Pin string
 	// Out gets one plain line per step; nil is silent.
 	Out io.Writer
 
@@ -242,6 +245,9 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	latest, m, err := f.resolve(ctx, prefix)
 	if err != nil {
 		return res, err
+	}
+	if f.Pin != "" && latest.ManifestSHA256 != f.Pin {
+		return res, fmt.Errorf("bundle: latest.json moved to %s since it was previewed; nothing was downloaded, run it again", latest.ID)
 	}
 	res.Latest, res.Manifest = latest, m
 	f.line("bundle %s (%s): %d files, %d bytes", m.Name, latest.ID, len(m.Files), m.BytesTotal)

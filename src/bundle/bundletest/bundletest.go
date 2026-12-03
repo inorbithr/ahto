@@ -31,6 +31,9 @@ type Bundle struct {
 	Manifest      bundle.Manifest
 	// Gets counts the requests the server answered.
 	Gets func() int
+	// Move publishes a second bundle, named "moved", so latest.json points at a different
+	// manifest than the one a reader may already have seen.
+	Move func()
 }
 
 // Publish crawls a three-commit repository into a lake, publishes it under prefix with the
@@ -89,5 +92,13 @@ func Publish(t *testing.T, prefix string) *Bundle {
 		_, _ = w.Write(body) //nolint:gosec // test fixture serving stored bytes verbatim
 	}))
 	t.Cleanup(public.Close)
-	return &Bundle{URL: public.URL, Prefix: prefix, Public: pub, Other: other, Manifest: m, Gets: func() int { return int(gets.Load()) }}
+	move := func() {
+		m2 := m
+		m2.Name = "moved"
+		p.ID = "run2"
+		if _, err := p.Publish(t.Context(), m2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Bundle{Move: move, URL: public.URL, Prefix: prefix, Public: pub, Other: other, Manifest: m, Gets: func() int { return int(gets.Load()) }}
 }

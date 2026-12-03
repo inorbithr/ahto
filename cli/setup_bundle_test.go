@@ -185,3 +185,40 @@ func TestSetupBundleDryRunReadsAndWritesNothing(t *testing.T) {
 		t.Errorf("setup said:\n%s", bs.out)
 	}
 }
+
+func TestSetupBundleMalformedKeyIsAnErrorNotASkip(t *testing.T) {
+	bs := newBundleSetup(t, "claude")
+	bs.bundle.keys = []string{"ed25519:not-a-key"}
+	err := bs.setup(t.Context(), nil)
+	if err == nil {
+		t.Fatalf("a malformed key was skipped, setup said:\n%s", bs.out)
+	}
+	if len(bs.asked) != 0 || bs.b.Gets() != 0 {
+		t.Errorf("asked %d times, %d requests, with a key that does not parse", len(bs.asked), bs.b.Gets())
+	}
+	if !strings.Contains(bs.out.String(), "crawl bundle: not downloaded") {
+		t.Errorf("setup did not report the key error:\n%s", bs.out)
+	}
+	bs.noLake(t)
+}
+
+func TestSetupBundleInstallsWhatWasShownEvenIfLatestMoves(t *testing.T) {
+	bs := newBundleSetup(t)
+	ask := bs.bundle.ask
+	bs.bundle.ask = func(q string) bool {
+		bs.b.Move() // the publisher publishes while the question is open
+		return ask(q)
+	}
+	bs.answer = true
+	err := bs.setup(t.Context(), nil)
+	if err == nil || !strings.Contains(err.Error(), "moved") {
+		t.Fatalf("error = %v, want a refusal that latest moved", err)
+	}
+	bs.noLake(t)
+}
+
+func TestSetupBundleStripsControlCharactersFromTheName(t *testing.T) {
+	if got := noControl("de\x1b[2Jmo\r\n"); got != "de[2Jmo" {
+		t.Fatalf("noControl = %q", got)
+	}
+}

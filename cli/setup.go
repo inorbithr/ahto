@@ -60,8 +60,8 @@ func SetupCommand() *ucli.Command {
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "say what would change and change nothing"},
 			&ucli.BoolFlag{Name: "bundle", Usage: "download the public crawl bundle (ahto bundle fetch) without asking"},
-			&ucli.StringFlag{Name: "bundle-url", Value: DefaultBundleURL, Usage: "public base URL of the bundle (http only for 127.0.0.1)"},
-			&ucli.StringSliceFlag{Name: "bundle-key", Usage: "trusted publisher public key, ed25519:<base64> (repeat for more; also " + envBundleKeys + ")"},
+			bundleURLFlag("bundle-url"),
+			bundleKeyFlag("bundle-key"),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
