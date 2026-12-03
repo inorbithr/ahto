@@ -19,8 +19,10 @@ import (
 	"time"
 
 	driver "github.com/duckdb/duckdb-go/v2"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 	"github.com/inorbithr/ahto/src/filerole"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
@@ -75,8 +77,8 @@ type Engine struct {
 	// owner is, with several lakes, the index in [l, others...] of the lake whose rows
 	// stand for each repository: the first where it is not removed.
 	owner map[string]int
-	// views are the select of each table's view, by name.
-	views map[string]string
+	// views are the select of each table's view, by name, each made on its first use.
+	views map[string]*lazyView
 	// shapes are the columns of each view the shadow put in place, by name (columns).
 	shapes sync.Map
 	// locked is whether LockDown ran: client SQL then calls only the table functions
@@ -260,7 +262,7 @@ func openMem(ctx context.Context, l *lake.Lake, raw bool, spill, memory string) 
 }
 
 // lakeViews are the views of one lake, as open has them.
-func lakeViews(dir string, m lake.Manifest, raw bool) (map[string]string, error) {
+func lakeViews(dir string, m lake.Manifest, raw bool) (map[string]*lazyView, error) {
 	var removed []string
 	for id, st := range m.Repos {
 		if st.Removed && !raw {
@@ -274,36 +276,52 @@ func lakeViews(dir string, m lake.Manifest, raw bool) (map[string]string, error)
 	// of each of their files: about 40 ms of a 0.19 s `ahto files` for tables that command
 	// never reads (atlas/studies/0008). A view is bound on every use anyway, so a query
 	// costs the same either way. The catalog does not list them (SHOW TABLES); Tables does.
-	views := make(map[string]string, len(lake.Tables)+1)
+	// Each select is made on the view's first use, as making it reads its files' footers
+	// (readParquetOf).
+	views := make(map[string]*lazyView, len(lake.Tables)+1)
 	for _, t := range lake.Tables {
-		sel, err := view(t, dir, m.Files(t), removed, raw)
-		if err != nil {
-			return nil, err
-		}
-		views[t] = sel
+		views[t] = lazy(func() (string, error) { return view(t, dir, m.Files(t), removed, raw) })
 	}
-	views["syntax_tree"] = parseView(dir, m)
+	views["syntax_tree"] = lazy(func() (string, error) { return parseView(dir, m), nil })
 	for _, t := range m.Derived() {
-		views[t] = "SELECT * FROM " + readParquet(dir, m.Files(t), false)
+		views[t] = lazy(func() (string, error) { return "SELECT * FROM " + readParquet(dir, m.Files(t), false), nil })
 	}
 	return views, nil
+}
+
+// lazyView is the select of a view, made once, on its first use.
+type lazyView struct {
+	once sync.Once
+	make func() (string, error)
+	sel  string
+	err  error
+}
+
+// lazy is the view whose select make makes.
+func lazy(make func() (string, error)) *lazyView { return &lazyView{make: make} }
+
+// get is the view's select, made on the first call.
+func (v *lazyView) get() (string, error) {
+	v.once.Do(func() { v.sel, v.err = v.make(); v.make = nil })
+	return v.sel, v.err
 }
 
 // OpenRuns opens an engine with the run views only, for a gateway that has no lake yet: a
 // gateway that only dispatches agents still answers SQL over its runs (atlas/rfc/0033).
 // Every lake table is missing from it, and LockDown lets it read no file.
 func OpenRuns(ctx context.Context, s lake.Settings) (*Engine, error) {
-	return openViews(ctx, map[string]string{}, s.Limits.QueryMemory, "")
+	return openViews(ctx, map[string]*lazyView{}, s.Limits.QueryMemory, "")
 }
 
 // openViews opens DuckDB with views as the lake's tables, and the run views, limited to
 // memory and spilling into spill (see open). The caller sets the engine's lake, manifest,
 // directory and derived.
-func openViews(ctx context.Context, views map[string]string, memory, spill string) (*Engine, error) {
+func openViews(ctx context.Context, views map[string]*lazyView, memory, spill string) (*Engine, error) {
 	// The run views read the live run table through their table functions, and only in a
 	// query the caller was admitted to (runs.go).
 	for _, v := range runs.Views {
-		views[v.Name] = "SELECT * FROM " + v.Name + "()"
+		sel := "SELECT * FROM " + v.Name + "()"
+		views[v.Name] = lazy(func() (string, error) { return sel, nil })
 	}
 	own := ""
 	var err error
@@ -321,7 +339,11 @@ func openViews(ctx context.Context, views map[string]string, memory, spill strin
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
 		Functions: slices.Concat(functions, runFunctions()),
 		ReplacementScan: func(name string) (string, []any, error) {
-			if sel, ok := views[strings.ToLower(name)]; ok {
+			if v, ok := views[strings.ToLower(name)]; ok {
+				sel, err := v.get()
+				if err != nil {
+					return "", nil, err
+				}
 				return "query", []any{sel}, nil
 			}
 			return "", nil, nil
@@ -418,17 +440,82 @@ func absPaths(dir string, files []string) []string {
 	return paths
 }
 
-// readParquetOf is readParquet over absolute paths.
+// readParquetOf is readParquet over absolute paths: one read_parquet over each group of
+// files with the same schema (parquet.Schema), the groups' rows put together by column
+// name. union_by_name over every file did the same, but read every file's footer to bind
+// each query that named it: 12 ms for tree_entries' 139 files and 50 ms for comments' 679
+// on a lake of ten repositories, against 1 to 3 ms grouped (#644). The schemas come from
+// the footers once per file and process (bySchema). If one cannot be read, it is
+// union_by_name over every file, as before.
 func readParquetOf(abs []string, place bool) string {
-	paths := make([]string, len(abs))
-	for i, p := range abs {
-		paths[i] = duckdb.QuoteText(p)
-	}
 	opts := ""
 	if place {
 		opts = ", filename = true, file_row_number = true"
 	}
-	return fmt.Sprintf("read_parquet([%s], union_by_name = true%s)", strings.Join(paths, ", "), opts)
+	list := func(abs []string) string {
+		paths := make([]string, len(abs))
+		for i, p := range abs {
+			paths[i] = duckdb.QuoteText(p)
+		}
+		return "[" + strings.Join(paths, ", ") + "]"
+	}
+	if len(abs) <= 1 {
+		return fmt.Sprintf("read_parquet(%s%s)", list(abs), opts)
+	}
+	groups, err := bySchema(abs)
+	if err != nil {
+		return fmt.Sprintf("read_parquet(%s, union_by_name = true%s)", list(abs), opts)
+	}
+	if len(groups) == 1 {
+		return fmt.Sprintf("read_parquet(%s%s)", list(abs), opts)
+	}
+	sels := make([]string, len(groups))
+	for i, g := range groups {
+		sels[i] = fmt.Sprintf("SELECT * FROM read_parquet(%s%s)", list(g), opts)
+	}
+	return "(" + strings.Join(sels, " UNION ALL BY NAME ") + ")"
+}
+
+// schemas is the schema of each file bySchema read, by absolute path. A lake file never
+// changes once written (its name holds its manifest's sequence number and its run's id),
+// so one read serves every engine of the process.
+var schemas sync.Map
+
+// bySchema groups paths by their files' schema, in the order each schema first appears,
+// reading the footers not read before side by side.
+func bySchema(paths []string) ([][]string, error) {
+	var g errgroup.Group
+	g.SetLimit(16)
+	for _, p := range paths {
+		if _, ok := schemas.Load(p); ok {
+			continue
+		}
+		g.Go(func() error {
+			s, err := parquet.FileSchema(p)
+			if err != nil {
+				return err
+			}
+			schemas.Store(p, s)
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	var out [][]string
+	at := map[string]int{}
+	for _, p := range paths {
+		s, _ := schemas.Load(p)
+		k := s.(string)
+		i, ok := at[k]
+		if !ok {
+			i = len(out)
+			at[k] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], p)
+	}
+	return out, nil
 }
 
 // Close closes the database.

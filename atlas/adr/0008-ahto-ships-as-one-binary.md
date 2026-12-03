@@ -464,3 +464,10 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
     not added: it would be a second `$/` use (unproven until the dry run), for a four-line step.
 - **Built.** The scripts above, `scripts/gate-test.sh`, new cases in `scripts/verify-sums-test.sh`
   (exact match, tarball-only line, binary-mode line, listed-but-missing, tampered).
+- **Gate for those tests (#646, 2026-12-03).** Asked: no check ran `scripts/verify-sums-test.sh`
+  or `scripts/gate-test.sh`. Found: `apt:probe:test` already shows the pattern (a mise task plus
+  an entry in `ci/checks.json` with path inputs); no other test wiring for these scripts exists.
+  Decided: one task, `release:test`, runs both; its check entry runs only when a release script,
+  its test, `.github/workflows/release.yml` or `mise.toml` change. Both need GNU `sha256sum`,
+  which the CI image has. Built: `release:test` in `mise.toml` and its entry in `ci/checks.json`.
+  Proof: the task passes; flipping `run=false` to `run=true` in `gate.sh` made it fail (reverted).
