@@ -14,6 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // Formats accepted in Options.Format.
@@ -49,7 +51,7 @@ func New(o Options) (zerolog.Logger, error) {
 	switch o.Format {
 	case "", FormatJSON:
 	case FormatConsole:
-		out = zerolog.ConsoleWriter{Out: out, TimeFormat: time.RFC3339, NoColor: !isTerminal(out)}
+		out = zerolog.ConsoleWriter{Out: out, TimeFormat: time.RFC3339, NoColor: ui.For(out).Mode() != ui.Fancy}
 	default:
 		return zerolog.Nop(), fmt.Errorf("logger: unknown format %q", o.Format)
 	}
@@ -67,31 +69,4 @@ func Setup(o Options) error {
 	log.Logger = l
 	zerolog.DefaultContextLogger = &l
 	return nil
-}
-
-// isTerminal reports whether w is a terminal that should get colours.
-// NO_COLOR (https://no-color.org) turns colours off.
-func isTerminal(w io.Writer) bool {
-	return os.Getenv("NO_COLOR") == "" && Terminal(w) != nil
-}
-
-// Terminal returns the terminal w writes to, or nil when it is not one. A writer that
-// wraps another (Unwrap() io.Writer) is looked through.
-func Terminal(w io.Writer) *os.File {
-	for {
-		u, ok := w.(interface{ Unwrap() io.Writer })
-		if !ok {
-			break
-		}
-		w = u.Unwrap()
-	}
-	f, ok := w.(*os.File)
-	if !ok {
-		return nil
-	}
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return nil
-	}
-	return f
 }
