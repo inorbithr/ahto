@@ -9,11 +9,10 @@
 Your coding agent stops running `git log` and `grep` itself.
 
 ahto keeps every commit, file, author and symbol of your repositories as tables on your
-disk. Your agent asks, and gets the answer fast. Nothing is uploaded.
+disk. Your agent asks, and gets the answer fast. One binary and a local lake: no account,
+no cloud, nothing uploaded.
 
-No account, no cloud, one binary, a local lake.
-
-**[Try the live demo](https://demo.ahto.dev)** or go to [Quick start](#quick-start).
+**[Live demo](https://demo.ahto.dev)** · [Quick start](#quick-start) · [All commands](docs/commands.md)
 
 <!-- private:start -->
 <picture>
@@ -69,11 +68,14 @@ ahto history gotypes/weave.go                        # the commits that changed 
 ahto serve                                           # the web app at http://127.0.0.1:8080, API below /api
 ```
 
+These are the commands most people need. Every other command, with its flags, is in
+[commands](docs/commands.md).
+
 Start with `ahto setup`: without it your coding agents do not see ahto. It registers the
 MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code and installs the
 `ahto-mcp` skill (`--dry-run` changes nothing). Agents reach it while `ahto serve` runs.
 SQL stays one command away: `ahto query sql "select count(*) from commits"`
-([querying](docs/querying.md)). Every command of the CLI is in [commands](docs/commands.md).
+([querying](docs/querying.md)).
 
 The install checks the binary against the release's `SHA256SUMS` and puts it in
 `~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
