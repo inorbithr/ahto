@@ -51,3 +51,6 @@ instance) are corrected before the engine files anything on its own.
 ## Status log
 
 - 2026-12-01: opened with the engine. Method fixed; result pending the first live run.
+- 2026-12-03: the engine now runs end to end over a one-commit fixture repository (one hotspot,
+  no other signal), which proves the plumbing only. The ranked top-10 over ahto's own lake and
+  the human's top-5 are still to be recorded; the status stays running.

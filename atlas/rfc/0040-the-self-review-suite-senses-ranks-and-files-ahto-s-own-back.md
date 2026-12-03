@@ -119,3 +119,16 @@ with zero new code on the read side.
   `src/source/builtins.go` and `agenttools.go` — the signals already exist, so the engine is a
   thin composing orchestrator, not a new analyzer (ADR 0036). Study 0044 to follow once the
   engine runs over ahto's own lake.
+- 2026-12-03: rollout steps 1 to 3 built (PR 270). `src/selfreview` holds the four passes and
+  the ranking (step 1), `file.go` the upsert and reconcile against the task service (step 2), and
+  `ahto self-review [--repo] [--at] [--top N] [--write-tasks] [--gateway]` the command (step 3).
+  The command reads security findings through the existing analysis (`analyse`, `WithCode`)
+  before the lake is handed to the function service, then runs the passes through `callRows`.
+  Decisions: a task is closed only when its key is absent from the whole ranked list, never
+  because it ranks below the top N; a symbol the tree does not define is skipped in the weak-test
+  pass, so a missing symbol is not read as an untested one. Known limit: the weak-test and
+  hotspot passes are capped (80 symbols, 50 files), so a task whose symbol drops out of a cap is
+  closed as cleared on that run and reopened as a new task if it returns. Tests: pass and rank
+  unit tests on a fake Caller, filing tests on an in-process task store, and a CLI test that
+  crawls a fixture repo and files its list twice (second run adds nothing). The nightly schedule
+  and the owner's top-five spot check (Study 0044) are still open.

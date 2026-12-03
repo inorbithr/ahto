@@ -88,3 +88,7 @@ turns that answer into tracked work. Improvement depends on someone remembering 
   signals). Reuses PRD 0004 (task tree) for the backlog and `function_*`/`source_*`/`security_*`
   for sensing. RFC, ADR and the first study to follow before code; gateway was down
   (ECONNREFUSED) at writing, so live verification against the lake is pending its return.
+- 2026-12-03: the engine, the task filing and `ahto self-review` are built (RFC 0040 steps 1 to
+  3, PR 270). Goals met: one ranked, evidenced list; `--write-tasks` files it under one
+  self-review task and retires tasks whose signal clears. Not yet: the nightly schedule and the
+  live top-five check on ahto's own lake.

@@ -153,9 +153,11 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 		if err != nil {
 			continue // one symbol failing to explain does not sink the pass
 		}
-		tests, callers := 0, 0
+		tests, callers, missing := 0, 0, false
 		for _, s := range secs {
 			switch str(s, "section") {
+			case "not_found":
+				missing = true
 			case "test":
 				if str(s, "name") != "" || str(s, "path") != "" { // not a "more" placeholder row
 					tests++
@@ -164,8 +166,8 @@ func senseWeakTests(ctx context.Context, c Caller, repo, at string, opt Options)
 				callers++
 			}
 		}
-		if tests > 0 {
-			continue // reached by a test: not weak
+		if missing || tests > 0 {
+			continue // not found in the tree, or reached by a test: not weak
 		}
 		out = append(out, Finding{
 			Signal: WeakTest, File: path, Line: line, Symbol: name,
