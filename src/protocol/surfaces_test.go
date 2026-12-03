@@ -459,6 +459,34 @@ func TestMQTT(t *testing.T) {
 	}
 }
 
+// TestMQTTWriteGate: an MQTT call carries the caller of the upgrade request, so with identity
+// off the write token is checked as on REST and WebSocket: a write without the Ahto-Write
+// header is refused, with it the write runs, and a read needs no header.
+func TestMQTTWriteGate(t *testing.T) {
+	const token = "mqtt-write-token"
+	_, url := serveWith(t, Settings{WriteToken: token}, Options{Local: []Local{echo(t, "echo")}})
+	publish := func(header []string, topic, body string) packets.Packet {
+		t.Helper()
+		write, read := mqttClient(t, url, "", header...)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "rpc/#"}}})
+		read(packets.Suback)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: topic, Payload: []byte(body)})
+		return read(packets.Publish)
+	}
+	if pk := publish(nil, "rpc/echo.Say", `{"text":"x"}`); pk.TopicName != "rpc/echo.Say/error" || !strings.Contains(string(pk.Payload), `"code":"permission_denied"`) {
+		t.Errorf("write without the header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish([]string{WriteHeader, "wrong"}, "rpc/echo.Say", `{"text":"x"}`); !strings.Contains(string(pk.Payload), `"code":"permission_denied"`) {
+		t.Errorf("write with a wrong header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish([]string{WriteHeader, token}, "rpc/echo.Say", `{"text":"x"}`); pk.TopicName != "rpc/echo.Say/reply" || !strings.Contains(string(pk.Payload), "echo: x") {
+		t.Errorf("write with the header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish(nil, "rpc/base.Ping", `{"message":"hi"}`); !strings.Contains(string(pk.Payload), `"message":"hi"`) {
+		t.Errorf("read without the header: %s %s", pk.TopicName, pk.Payload)
+	}
+}
+
 func TestMQTTStreamLimit(t *testing.T) {
 	_, url := serve(t, Settings{Streams: Streams{MaxItems: 2}})
 	write, read := mqttClient(t, url, "limit")
@@ -495,7 +523,7 @@ func TestMQTTAuthorize(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []string{"base.Ping false", "base.Watch false"}; !slices.Equal(calls, want) {
+	if want := []string{"base.Ping true", "base.Watch true"}; !slices.Equal(calls, want) {
 		t.Errorf("authorized %v, want %v", calls, want)
 	}
 }
