@@ -230,11 +230,13 @@ class GetAuthorityStatusResponse(_message.Message):
         LEASE_STATE_RECONNECTING: _ClassVar[GetAuthorityStatusResponse.LeaseState]
         LEASE_STATE_SERVING_LAST_VERIFIED: _ClassVar[GetAuthorityStatusResponse.LeaseState]
         LEASE_STATE_OFF: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_NOT_VOTER: _ClassVar[GetAuthorityStatusResponse.LeaseState]
     LEASE_STATE_UNSPECIFIED: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_OK: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_RECONNECTING: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_SERVING_LAST_VERIFIED: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_OFF: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_NOT_VOTER: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_FIELD_NUMBER: _ClassVar[int]
     LEASE_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_VERIFIED_AT_FIELD_NUMBER: _ClassVar[int]
