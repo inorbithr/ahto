@@ -13,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/objstore"
 )
 
 // check is one line of `ahto doctor`.
@@ -55,7 +56,44 @@ func DoctorCommand() *ucli.Command {
 
 // doctor runs every check.
 func doctor(ctx context.Context, s lake.Settings) []check {
-	return []check{checkGit(ctx, s.Git), checkLake(s.Dir), checkDuckDB(ctx)}
+	checks := []check{checkGit(ctx, s.Git), checkLake(s.Dir), checkDuckDB(ctx)}
+	if c, ok := checkBucket(ctx, os.Getenv); ok {
+		checks = append(checks, c)
+	}
+	return checks
+}
+
+// checkBucket reads the publish bucket's lifecycle and warns when no enabled, bucket-wide rule
+// aborts incomplete multipart uploads (scripts/r2-lifecycle.json, atlas/rfc/0044). It runs only
+// when the key-pair settings of `ahto bundle publish` are all set, because reading bucket
+// settings needs a key that may do it; the temporary credentials publish uses for R2 cannot.
+// ok is false when it does not run, so doctor stays quiet for everyone who does not publish.
+func checkBucket(ctx context.Context, getenv func(string) string) (check, bool) {
+	if getenv(envPublishEndpoint) == "" || getenv(envPublishBucket) == "" ||
+		getenv(envPublishAccessKey) == "" || getenv(envPublishSecretKey) == "" {
+		return check{}, false
+	}
+	region := getenv(envPublishRegion)
+	if region == "" {
+		region = "auto"
+	}
+	c := &objstore.Client{
+		Endpoint: getenv(envPublishEndpoint), Bucket: getenv(envPublishBucket), Region: region,
+		Creds: objstore.Credentials{AccessKeyID: getenv(envPublishAccessKey), SecretAccessKey: getenv(envPublishSecretKey)},
+	}
+	out := check{Name: "bucket lifecycle"}
+	days, err := c.AbortRule(ctx)
+	switch {
+	case err != nil:
+		out.Level, out.Message = git.CheckWarn, "cannot read the lifecycle: "+err.Error()
+	case days == 0:
+		out.Level, out.Message = git.CheckWarn, "no rule aborts incomplete multipart uploads; apply scripts/r2-lifecycle.json (docs/development.md)"
+	case days > objstore.MaxAbortDays:
+		out.Level, out.Message = git.CheckWarn, fmt.Sprintf("incomplete multipart uploads are aborted after %d days; more than %d", days, objstore.MaxAbortDays)
+	default:
+		out.Level, out.Message = git.CheckOK, fmt.Sprintf("incomplete multipart uploads are aborted after %d days", days)
+	}
+	return out, true
 }
 
 func checkGit(ctx context.Context, s git.Settings) check {

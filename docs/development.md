@@ -68,6 +68,30 @@ It needs these repository secrets: `AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_
 `AHTO_PUBLISH_S3_ACCESS_KEY_ID`, `AHTO_PUBLISH_S3_SECRET_ACCESS_KEY` and `AHTO_PUBLISH_KEY`
 (the signing key file's contents). Without them the job logs that it skipped and ends green.
 
+### Expire incomplete multipart uploads
+
+A multipart upload that failed in transit is kept so the next run can resume it. One that is
+never resumed keeps its parts, and they cost storage. The bucket should abort them after a few
+days. Cloudflare R2 already does this after 7 days by default (Cloudflare docs, read
+2026-12-03); the rule in `scripts/r2-lifecycle.json` makes it 3 days for every key in the
+bucket. The owner applies it once, with a token that has the `Workers R2 Storage Write`
+permission (never the publisher's token), from the repository root:
+
+```sh
+npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+```
+
+`set` replaces all lifecycle rules of the bucket. If the bucket has others, run
+`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file. The same rule
+through the S3 API is `AbortIncompleteMultipartUpload` with `DaysAfterInitiation` 3 and an empty
+prefix, for MinIO or S3.
+
+`ahto doctor` checks it. When `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and
+`_SECRET_ACCESS_KEY` are set, it reads the lifecycle (GetBucketLifecycleConfiguration) and warns
+when no enabled bucket-wide rule aborts incomplete uploads within 7 days. It needs an S3 key
+that may read bucket settings; the one-hour credentials publish gets for R2 cannot, so on R2
+the check runs only with the owner's own key pair.
+
 ### Release highlights
 
 The notes of a release start with the highlights you write by hand and go on with the notes

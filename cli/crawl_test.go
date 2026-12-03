@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/objstore/objstoretest"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
 )
@@ -320,5 +322,34 @@ func TestCrawlLocations(t *testing.T) {
 	}
 	if _, err := runCLI(t, config+"    - dir: "+def+"\n      repos: [nope]\n", "crawl", "--dry-run", work); err == nil || !strings.Contains(err.Error(), "lake.locations[2]") {
 		t.Errorf("a bad location: %v", err)
+	}
+}
+
+// With the publish key pair set, doctor reads the bucket's lifecycle and warns when no rule
+// aborts incomplete multipart uploads; with nothing set it stays quiet.
+func TestDoctorBucketLifecycle(t *testing.T) {
+	ctx := t.Context()
+	if _, ok := checkBucket(ctx, func(string) string { return "" }); ok {
+		t.Fatal("checkBucket ran with no publish settings")
+	}
+	f := objstoretest.New(t)
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	cr := objstoretest.Creds()
+	env := map[string]string{
+		envPublishEndpoint: srv.URL, envPublishBucket: objstoretest.Bucket,
+		envPublishAccessKey: cr.AccessKeyID, envPublishSecretKey: cr.SecretAccessKey,
+	}
+	get := func(k string) string { return env[k] }
+	rule := func(days int) string {
+		return fmt.Sprintf("<LifecycleConfiguration><Rule><Status>Enabled</Status><Filter><Prefix></Prefix></Filter>"+
+			"<AbortIncompleteMultipartUpload><DaysAfterInitiation>%d</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>", days)
+	}
+	for xml, want := range map[string]git.CheckLevel{"": git.CheckWarn, rule(3): git.CheckOK, rule(30): git.CheckWarn} {
+		f.SetLifecycle(xml)
+		c, ok := checkBucket(ctx, get)
+		if !ok || c.Level != want {
+			t.Errorf("lifecycle %q: %+v ok=%v, want %s", xml, c, ok, want)
+		}
 	}
 }

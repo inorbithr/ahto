@@ -47,14 +47,15 @@ type upload struct {
 
 // Fake is the bucket. Use it as an http.Handler.
 type Fake struct {
-	t       *testing.T
-	mu      sync.Mutex
-	objects map[string][]byte
-	puts    []string
-	uploads map[string]*upload
-	calls   []string
-	nextID  int
-	fail    func(key string) bool
+	t         *testing.T
+	mu        sync.Mutex
+	objects   map[string][]byte
+	puts      []string
+	uploads   map[string]*upload
+	calls     []string
+	nextID    int
+	fail      func(key string) bool
+	lifecycle string
 	// failStatus is the status a failing PUT answers (403 unless SetFailStatus says otherwise).
 	failStatus int
 	// omitListSums leaves ChecksumSHA256 out of ListParts, as a server that does not keep them.
@@ -109,6 +110,14 @@ func Creds() objstore.Credentials {
 }
 
 // SetFail makes every PUT of a key (or a part of it) for which fn is true answer 403.
+// SetLifecycle sets the XML answer of GetBucketLifecycleConfiguration; "" is a bucket with
+// none (404 NoSuchLifecycleConfiguration).
+func (f *Fake) SetLifecycle(xml string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lifecycle = xml
+}
+
 func (f *Fake) SetFail(fn func(key string) bool) { f.SetFailStatus(http.StatusForbidden, fn) }
 
 // SetFailStatus is SetFail with the status to answer; nil fn clears it.
@@ -256,7 +265,14 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, hasUploads := q["uploads"]
+	_, hasLifecycle := q["lifecycle"]
 	switch {
+	case r.Method == http.MethodGet && hasLifecycle:
+		if f.lifecycle == "" {
+			http.Error(w, "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>", http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, f.lifecycle)
 	case r.Method == http.MethodGet && hasUploads:
 		f.listUploads(w, q)
 	case r.Method == http.MethodPost && hasUploads:
