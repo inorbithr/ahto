@@ -1011,11 +1011,14 @@ message ListHistoryRequest {
   google.protobuf.Timestamp until = 7;
   // The most commits in the page: 50 when 0, at most 1000.
   int32 page_size = 8;
+  // List the commits oldest first: the first commit of a file's history is the one that
+  // added it. next_page_token then pages towards the head.
+  bool oldest_first = 9;
 }
 
 // ListHistoryResponse is the output of ListHistory.
 message ListHistoryResponse {
-  // The commits, newest first along the first-parent chain.
+  // The commits, newest first along the first-parent chain (oldest first with oldest_first).
   repeated CommitSummary commits = 1;
   // Pass it as page_token for the next page. Empty on the last page.
   string next_page_token = 2;

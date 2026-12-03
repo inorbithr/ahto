@@ -916,11 +916,15 @@ pub struct ListHistoryRequest {
     /// The most commits in the page: 50 when 0, at most 1000.
     #[prost(int32, tag="8")]
     pub page_size: i32,
+    /// List the commits oldest first: the first commit of a file's history is the one that
+    /// added it. next_page_token then pages towards the head.
+    #[prost(bool, tag="9")]
+    pub oldest_first: bool,
 }
 /// ListHistoryResponse is the output of ListHistory.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListHistoryResponse {
-    /// The commits, newest first along the first-parent chain.
+    /// The commits, newest first along the first-parent chain (oldest first with oldest_first).
     #[prost(message, repeated, tag="1")]
     pub commits: ::prost::alloc::vec::Vec<CommitSummary>,
     /// Pass it as page_token for the next page. Empty on the last page.
