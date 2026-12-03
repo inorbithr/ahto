@@ -4447,3 +4447,10 @@ internal and false. `exported_api` on tokio's `Notify` answers its 7 public meth
 repository takes the repository that holds the commit (`repoAt`), and the tree, text,
 manifest and gate steps all read it. A request with neither still asks for a repository
 when the lake has more than one.
+
+## An unchanged scheduled sync publishes no manifest (2026-12-03, ADR 0058)
+
+A sync the schedule queued that finds nothing new aborts its run: no `crawl_runs` row, no
+manifest, so a gateway does not open the lake again for it. The syncer keeps the time it
+checked, the schedule counts from it, and the repository answer shows it as the last sync.
+A sync a person or a push asked for still records its run.
