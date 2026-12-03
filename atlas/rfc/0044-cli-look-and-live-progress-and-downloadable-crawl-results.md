@@ -476,10 +476,26 @@ a pointer. `latest.json` carries its signature inside the same object, so a read
 pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
 environment variables, never from flags, and no output or error prints them.
 
-Known limits, recorded rather than hidden: one PUT holds at most 5 GiB (multipart upload is a
-follow-up; the kernel's biggest lake file is the case to check); R2 temporary scoped
-credentials would be better than a long-lived key pair and are a follow-up; the publisher
-has not been run against the live bucket.
+Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
+sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
+`x-amz-checksum-algorithm: SHA256`), one UploadPart per part, CompleteMultipartUpload, and
+AbortMultipartUpload when the data is wrong or the server refuses a request. Sizes to plan for:
+the kernel lake is 33 GB (`atlas/studies/0007-demo-server.md`, 2026-11-24), and the lake rolls
+a table to a new file only after `lake.parquet.max_file_rows` (10,000,000, `src/lake/settings.go`)
+rows. The kernel has 3,244,667 blobs, under that cap, so its blobs table is one file per run and
+the largest object is bounded by the 33 GB lake, well above 5 GiB. Part size: 64 MiB by default.
+S3 and R2 allow 5 MiB to 5 GiB per part and at most 10,000 parts; 64 MiB gives about 500 parts
+for 33 GB, reaches 625 GiB before the cap, resends at most 64 MiB after a lost part, and costs
+64 MiB of memory per object in flight. A file that would need over 10,000 parts gets bigger
+parts (whole MiB), up to the 5 TiB object limit. Every part is signed with its own sha256
+(`X-Amz-Content-Sha256`) and sent with `x-amz-checksum-sha256`; the file is also hashed as it
+is read and must equal the manifest sha256 and size before Complete, so a file that changed
+after it was hashed is never stored. Resume: the client lists open uploads of the key
+(ListMultipartUploads), takes the newest, lists its parts, and skips each part whose size and
+sha256 match; an interrupted run is simply run again. An upload that failed in transit is kept
+for that resume (a bucket lifecycle rule should expire old ones); one that failed on bad data or
+a 4xx is aborted. R2 temporary scoped credentials would be better than a long-lived key pair and
+are a follow-up; the publisher has not been run against the live bucket.
 
 ### Theme scope (owner: "careful with introducing it")
 
@@ -566,5 +582,13 @@ scope (section above). Docs only.
 HEAD skip, fail-fast, dry run). Proven with a fake S3 that verifies every signature and body
 hash: objects before the manifest, `latest.json` last; a failed object means no manifest; a
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
-separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
+separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
+abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
+checks signatures with the query string, signed body hashes and part checksums; the bundle
+tests now use it instead of their own copy). Proven against that fake: parts and order,
+resume skipping a matching part and resending a wrong one, abort on a changed file and on a
+refused part, `If-None-Match` on Complete, a publish of a multi-part object and its re-run
+skip. Not proven live.
