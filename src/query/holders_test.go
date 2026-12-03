@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/crawl"
-	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 )
@@ -77,7 +76,7 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = r.Lookup(t.Context(), git.OID(head), strings.Trim(path, "/"))
+			_, err = r.Lookup(t.Context(), head, strings.Trim(path, "/"))
 			if errors.Is(err, ErrNotInLake) {
 				continue
 			}
