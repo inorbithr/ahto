@@ -795,6 +795,42 @@ Same lake, same machine, a busy Mac (load average 100 to 230, so single runs var
 | co_changes | 1.2 to 1.3 s | 0.7 to 1.0 s |
 | todo_count (a WASM module), after the first run | 1.1 to 1.9 s | 0.17 s |
 
+## The Mac speed job died at exit 143 (2026-12-03)
+
+### Asked
+
+ahto.dev showed the Mac half of the speed page from 2026-12-01, while the server half was
+from 2026-12-03. Why did the Mac not publish?
+
+### Found
+
+- The first scheduled Mac run of `scripts/speed-publish.sh` (03:00 local, `MAXLOAD=4`,
+  `WAIT=150`) waited on a high load average. About an hour later it ended.
+- Its log has one line, `Terminated: 15 sleep 60`. launchd shows `last exit code = 143`,
+  and no file was written.
+- Cause: the wait loop ran `sleep 60` under `set -e`. A SIGTERM that reached only the
+  `sleep` child made `sleep` fail, and `set -e` ended the whole script long before its
+  `WAIT` deadline. Where the signal came from is not known.
+
+### Decided
+
+- The loop runs `sleep 60 || true`, so a killed `sleep` only ends that one wait. The loop
+  then checks the load and the deadline again.
+- A signal to the script itself, which launchd sends when it stops the job, still ends it.
+
+### Built
+
+`scripts/speed-publish.sh` (the wait loop) and RFC 0010, "Found (2026-12-03)".
+
+### Proof
+
+Repro: run the script with `MAXLOAD=0 WAIT=1` and send SIGTERM to its `sleep` child.
+
+| | Exit | After the kill | Log |
+|---|---|---|---|
+| Before | 143 | 0 s | `Terminated: 15 sleep 60` |
+| After | 0 | 60 s (the deadline) | `load 3.59 is above 0; skipped, the last file stays` |
+
 ## Next
 
 - **`extractor.nodes` allocations (ours).** 117 GB per golang/go crawl: intern the kind
