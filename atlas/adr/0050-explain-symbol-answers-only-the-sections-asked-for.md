@@ -16,7 +16,9 @@ one function needs the caller and test sections only, and one asking where a sym
 defined needs definition only, yet each paid for the commit history, the co-change count
 and the security scan too. In a benchmark on golang/go the call-count question cost about
 25k input tokens with `explain_symbol` against about 4k with plain grep (study 0009).
-Numbers for the change come from a live before/after measurement and are added there.
+The measured change is in study 0009, "explain_symbol answers only the sections asked
+for (2026-12-03)": `url.ParseRequestURI` with `limit=500` went from 133,154 bytes to
+1,488 with `section=caller,test`.
 
 The `test` section groups uses by test function and wrote `N use(s)`, which mixes calls
 and references, so a call count could not be read from it.
