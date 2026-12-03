@@ -767,14 +767,20 @@ class StartRecoveryRehearsalResponse(_message.Message):
     def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
 
 class CheckpointLogRequest(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("draft", "signed")
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    SIGNED_FIELD_NUMBER: _ClassVar[int]
+    draft: bool
+    signed: bytes
+    def __init__(self, draft: _Optional[bool] = ..., signed: _Optional[bytes] = ...) -> None: ...
 
 class CheckpointLogResponse(_message.Message):
-    __slots__ = ("entries",)
+    __slots__ = ("entries", "draft")
     ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
     entries: int
-    def __init__(self, entries: _Optional[int] = ...) -> None: ...
+    draft: bytes
+    def __init__(self, entries: _Optional[int] = ..., draft: _Optional[bytes] = ...) -> None: ...
 
 class SignQuorumRequestRequest(_message.Message):
     __slots__ = ("id", "fingerprint", "signature")

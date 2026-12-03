@@ -42,13 +42,14 @@ var (
 	errorType = reflect.TypeFor[error]()
 )
 
-// Var is one named value a hit copies. Make it with Int, Int64, Float, String, Bool or Any.
+// Var is one named value a hit copies. Make it with Int, Int64, Float, String, Bool, Err or Any.
 type Var struct {
 	name string
 	kind byte
 	i    int64
 	f    float64
 	s    string
+	t    string // kindErr: the dynamic type of the error
 	b    bool
 	a    any
 }
@@ -59,6 +60,7 @@ const (
 	kindString
 	kindBool
 	kindAny
+	kindErr
 )
 
 // Int is the int v named name.
@@ -80,6 +82,19 @@ func Bool(name string, v bool) Var { return Var{name: name, kind: kindBool, b: v
 // the hit's MaxBytes, with the fields and map keys that look secret redacted. Its methods
 // are never called, except Error on an error.
 func Any(name string, v any) Var { return Var{name: name, kind: kindAny, a: v} }
+
+// Err is the error err named name: its type and Error text, read now, so the error is not
+// kept; a nil error is "nil". An Error that panics gives the text "[Error panicked]".
+func Err(name string, err error) Var {
+	if err == nil {
+		return Var{name: name, kind: kindString, s: "nil"}
+	}
+	msg, ok := errorText(reflect.ValueOf(err))
+	if !ok {
+		msg = "[Error panicked]"
+	}
+	return Var{name: name, kind: kindErr, s: msg, t: reflect.TypeOf(err).String()}
+}
 
 // capture copies the values of one hit within its byte budget.
 type capture struct {
@@ -128,6 +143,13 @@ func (c *capture) value(v Var) *commonpb.AnyValue {
 		return &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: v.b}}
 	case kindAny:
 		return c.any(reflect.ValueOf(v.a), 0, 0)
+	case kindErr:
+		c.left -= 2
+		out := &commonpb.KeyValueList{}
+		out.Values = append(out.Values,
+			&commonpb.KeyValue{Key: "type", Value: c.text(v.t)},
+			&commonpb.KeyValue{Key: "error", Value: c.text(v.s)})
+		return &commonpb.AnyValue{Value: &commonpb.AnyValue_KvlistValue{KvlistValue: out}}
 	}
 	return str("nil")
 }

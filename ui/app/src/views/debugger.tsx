@@ -130,7 +130,10 @@ import {
   agentFailure,
   agentSessionAt,
   AGENT_LIMITS,
+  answerSummary,
+  argsLine,
   getAgentSession,
+  hideLocal,
   indentJSON,
   listAgentSessions,
   maskedCount,
@@ -3180,7 +3183,7 @@ function EventDetail({ e, t0 }: { e: RunEvent; t0: number }) {
         />
       </Sec>
       <Sec sentence title="Row" aside={<CopyButton text={row} className={COPY_SMALL} />}>
-        <pre className="bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all">{row}</pre>
+        <pre className={PRE}>{row}</pre>
       </Sec>
     </>
   );
@@ -3358,6 +3361,7 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
   const close = () => set({ call: "none" });
   const t0 = msOf(s.start_time);
   const dropped = s.calls - calls.length;
+  const returned = calls.reduce((sum, c) => sum + (Number(c.result_bytes) || 0), 0);
   return (
     <>
       <AgentSide s={s} now={now} />
@@ -3391,8 +3395,8 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Calls</h2>
           <span className="text-muted-foreground font-mono text-[11px]">
-            {dropped > 0 ? `${num(calls.length)} of ${plural(s.calls, "call")} kept` : plural(calls.length, "call")} · reading every 5 s · times from the
-            first call
+            {dropped > 0 ? `${num(calls.length)} of ${plural(s.calls, "call")} kept` : plural(calls.length, "call")} · {bytesText(returned)} returned
+            {dropped > 0 ? " by the kept calls" : ""} · reading every 5 s · times from the first call
           </span>
         </div>
         {!calls.length ? (
@@ -3415,7 +3419,8 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
               <span role="columnheader" className="max-md:hidden">
                 Answer
               </span>
-              <span role="columnheader" className="text-right">
+              <span role="columnheader">Result</span>
+              <span role="columnheader" className="text-right max-md:hidden">
                 Size
               </span>
             </div>
@@ -3450,18 +3455,16 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
   );
 }
 
-/** The calls table's columns: number, time since the first call, tool, arguments and answer (from md), size. */
+/** The calls table's columns: number, time since the first call, tool, arguments and answer (from md),
+ *  result, size (from md). */
 const CALL_GRID =
-  "grid grid-cols-[32px_60px_minmax(0,1fr)_64px] items-baseline gap-x-3 px-4 md:grid-cols-[32px_64px_minmax(0,160px)_minmax(0,1fr)_minmax(0,1fr)_64px]";
-
-/** A kept text on one line, for a table cell. */
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+  "grid grid-cols-[28px_56px_minmax(0,1fr)_48px] items-baseline gap-x-3 px-4 md:grid-cols-[32px_64px_minmax(0,160px)_minmax(0,1fr)_minmax(0,1fr)_48px_64px]";
 
 function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: boolean; onPick: (seq: number) => void }) {
   const bad = !!c.error;
   const quiet = keepsNoText(c.tool);
-  const args = oneLine(c.arguments);
-  const answer = bad ? oneLine(c.error) : oneLine(c.result);
+  const args = argsLine(c.arguments);
+  const answer = answerSummary(c);
   return (
     <li role="row" aria-selected={picked}>
       <button
@@ -3484,21 +3487,24 @@ function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: 
           {quiet ? "not kept" : args || "—"}
         </span>
         <span className={cn("min-w-0 truncate font-mono text-[11.5px] max-md:hidden", bad ? "text-destructive" : "text-muted-foreground")} title={answer || undefined}>
-          {quiet && !bad ? "not kept" : answer || (c.result_cut ? "too big to keep" : "—")}
+          {quiet && !bad ? "not kept" : answer || "—"}
         </span>
-        <span className="text-muted-foreground text-right font-mono text-[11.5px] tabular-nums">{bytesText(Number(c.result_bytes) || 0)}</span>
+        <span className={cn("font-mono text-[11.5px]", bad ? "text-destructive font-medium" : "text-muted-foreground")}>{bad ? "failed" : "ok"}</span>
+        <span className="text-muted-foreground text-right font-mono text-[11.5px] tabular-nums max-md:hidden">{bytesText(Number(c.result_bytes) || 0)}</span>
       </button>
     </li>
   );
 }
 
-const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all";
+/** A JSON or text block in an inspector: it wraps at spaces, and breaks a word only when the word is longer
+ *  than a line. */
+const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** The inspector for one call: what the agent asked, what the gateway answered, when, and what the log left out. */
 function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
   const quiet = keepsNoText(c.tool);
-  const args = indentJSON(c.arguments, c.arguments_cut);
-  const result = indentJSON(c.result, c.result_cut);
+  const args = indentJSON(hideLocal(c.arguments), c.arguments_cut);
+  const result = indentJSON(hideLocal(c.result), c.result_cut);
   const size = Number(c.result_bytes) || 0;
   const kept = utf8Bytes(c.result);
   const masked = maskedCount(c.arguments) + maskedCount(c.result);
@@ -3533,7 +3539,7 @@ function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
           ) : undefined
         }
       >
-        {c.error ? <p className="text-destructive mb-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{c.error}</p> : null}
+        {c.error ? <p className="text-destructive mb-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{hideLocal(c.error)}</p> : null}
         {quiet ? (
           <p className="text-muted-foreground text-[12px]">Not kept: sign-in tools keep no text.</p>
         ) : c.result ? (
@@ -3545,7 +3551,7 @@ function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
         ) : null}
         {c.result_cut && c.result ? (
           <div className="mt-1.5">
-            <CopyButton text={c.result} label="Copy kept part" className={COPY_SMALL} />
+            <CopyButton text={result} label="Copy kept part" className={COPY_SMALL} />
           </div>
         ) : null}
       </Sec>

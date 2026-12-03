@@ -415,7 +415,9 @@ class IdentityServiceServicer:
         """Appends one CA-signed checkpoint entry to the membership log now, so a node with no
         marker can start from it instead of replaying the log. Admins only. It works only on
         a node that holds the network's CA key (the run mode that sets authority.checkpoint_every
-        loads it); any other node answers FailedPrecondition. Takes no input.
+        loads it); any other node answers FailedPrecondition. Or, with draft set, answers an
+        unsigned checkpoint draft for the CA to sign offline, and with signed set commits the
+        entry the CA signed from it; those two work on any member of the authority group.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

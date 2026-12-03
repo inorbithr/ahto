@@ -11,7 +11,7 @@ import { RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameRange, blameTime } from "../blame.ts";
 import { formatCode, type Lines } from "../code-route.ts";
 import { parseCommitMessage } from "../commit-message.ts";
-import { dayText } from "../format.ts";
+import { dayText, oneLine } from "../format.ts";
 import { loadCard, type Target } from "../name-card.ts";
 import { useAllowed } from "../notifications.tsx";
 import { EYEBROW, HOVER_PANEL, useHoverPanel } from "../parts.tsx";
@@ -104,6 +104,8 @@ export type SelectionWhere = {
   /** Opens the Debugger's probe form on one line; given only where a probe can be asked for (a Go file, a
    *  gateway that is not public). The bar offers it for a single line. */
   probe?: (line: number) => void;
+  /** Why a line cannot be probed in the running build (its probe sites), "" when it can. */
+  probeProblem?: (line: number) => string;
 };
 
 /**
@@ -240,7 +242,8 @@ export function useSelectionBar(w: SelectionWhere) {
             <button
               type="button"
               className={BAR_BTN}
-              title={`Ask for a probe on line ${lines.from} of a running build`}
+              disabled={!!w.probeProblem?.(lines.from)}
+              title={w.probeProblem?.(lines.from) || `Ask for a probe on line ${lines.from} of a running build`}
               onClick={() => {
                 panel.close();
                 w.probe!(lines.from);
@@ -290,7 +293,7 @@ export function useSelectionBar(w: SelectionWhere) {
 /** The first paragraph of a commit body, cut to about three lines. */
 const firstParagraph = (body: string) => {
   const p = body.split(/\n\s*\n/).find((x) => x.trim()) ?? "";
-  const t = p.replace(/\s+/g, " ").trim();
+  const t = oneLine(p);
   return t.length > 320 ? `${t.slice(0, 317)}…` : t;
 };
 
