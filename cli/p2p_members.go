@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -68,8 +71,248 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 				&ucli.StringFlag{Name: "submit", Usage: "hand the signed entry in `FILE` to the gateway"},
 			},
 			Action: p2pCACheckpoint,
+		}, {
+			Name:  "rekey",
+			Usage: "replace the CA key by a guardian quorum, after the old one leaked or is lost",
+			Description: "RFC 0014. With --new-key FILE alone it makes the new CA key (or reads it) and opens a " +
+				"rekey request at the running gateway, as this node's admin. A guardian needs no admin: with " +
+				"--guardian-key FILE and --new-key it opens the request, and with --guardian-key alone it " +
+				"signs the open one, each as an entry it signs offline with its own key and the gateway " +
+				"checks against the guardians in force, with no session, so a leaked CA key or an admin " +
+				"cannot stop it. The log must already hold minimum reader 4, which an admin's first open " +
+				"writes. Then --prove has the new key show it holds its private half, also with no " +
+				"session, and the rekey completes once enough guardians and the proof are in. It voids " +
+				"every session opened before. --redelegate then has the new key delegate the admin keys " +
+				"again (this node's, and each --admin), because the rekey ends every delegation, which " +
+				"takes an admin session. The new key signs offline, with no gateway. With no flag it " +
+				"prints the rekey's state.",
+			Flags: []ucli.Flag{
+				network, listenFlag,
+				&ucli.StringFlag{Name: "new-key", Usage: "the new CA key `FILE`, made if it does not exist"},
+				&ucli.StringFlag{Name: "guardian-key", Usage: "a guardian's key `FILE`: open the rekey with --new-key, or sign the open one, with no admin session"},
+				&ucli.BoolFlag{Name: "prove", Usage: "have the new key prove it holds its private half, which completes the rekey once the guardians have signed"},
+				&ucli.BoolFlag{Name: "redelegate", Usage: "have the new key delegate this node's admin key and each --admin again"},
+				&ucli.StringSliceFlag{Name: "admin", Usage: "an admin key to delegate again: 64 hex digits or an ed25519 peer ID; repeat for several"},
+			},
+			Action: p2pCARekey,
 		}},
 	}
+}
+
+// p2pCARekey is `ahto p2p ca rekey`: open the request (as an admin, or as a guardian with
+// its own key), sign it as a guardian, prove the new key, delegate the admins again, or show
+// where the rekey is.
+func p2pCARekey(ctx context.Context, cmd *ucli.Command) error {
+	prove, redelegate := cmd.Bool("prove"), cmd.Bool("redelegate")
+	file, gfile := cmd.String("new-key"), cmd.String("guardian-key")
+	switch {
+	case prove && redelegate:
+		return errors.New("p2p ca rekey: give one of --prove and --redelegate")
+	case (prove || redelegate) && file == "":
+		return errors.New("p2p ca rekey: --prove and --redelegate need --new-key")
+	case cmd.IsSet("admin") && !redelegate:
+		return errors.New("p2p ca rekey: --admin is for --redelegate")
+	case gfile != "" && (prove || redelegate):
+		return errors.New("p2p ca rekey: --guardian-key opens or signs a rekey, not --prove or --redelegate")
+	}
+	base, err := gatewayBase(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	// A guardian's step, and the new key's proof, are signed entries the log checks: no session.
+	gw := gwSession{base: base}
+	if gfile == "" && !prove {
+		if gw, err = openGateway(ctx, cmd); err != nil {
+			return err
+		}
+	}
+	var res identityv1.RekeyCAResponse
+	switch {
+	case prove:
+		err = rekeyProve(ctx, cmd, gw, file, &res)
+	case redelegate:
+		err = rekeyRedelegate(ctx, cmd, gw, file, &res)
+	case gfile != "":
+		err = rekeyGuardian(ctx, cmd, gw, gfile, file, &res)
+	case file != "":
+		_, pub, kerr := loadSigner(file, true)
+		if kerr != nil {
+			return kerr
+		}
+		err = gw.call(ctx, http.MethodPost, rekeyPath, &identityv1.RekeyCARequest{NewCa: pub}, &res)
+	default:
+		err = gw.call(ctx, http.MethodPost, rekeyPath, &identityv1.RekeyCARequest{}, &res)
+	}
+	if err != nil {
+		return err
+	}
+	return printRekey(cmd.Writer, &res)
+}
+
+const rekeyPath = "/v1/identity/ca/rekey"
+
+// loadSigner is the Ed25519 key in a key file, made if create, and its tagged public half as
+// the log holds it.
+func loadSigner(file string, create bool) (ed25519.PrivateKey, []byte, error) {
+	key, _, err := p2p.LoadKey(file, create)
+	if err != nil {
+		return nil, nil, err
+	}
+	k, err := p2p.Ed25519(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	pub, err := p2p.KeyV2(k)
+	return k, pub, err
+}
+
+// rekeyOffline asks the gateway for a draft that key signs, signs it with no gateway, and
+// hands the signed entry back. It is the draft, sign and submit steps of every offline
+// entry, a checkpoint's (p2pCASignCheckpoint) and each rekey step's.
+func rekeyOffline(ctx context.Context, cmd *ucli.Command, gw gwSession, key ed25519.PrivateKey, req *identityv1.RekeyCARequest, res *identityv1.RekeyCAResponse) error {
+	_, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	if req.Signer, err = p2p.KeyV2(key); err != nil {
+		return err
+	}
+	req.Draft = true
+	if err := gw.call(ctx, http.MethodPost, rekeyPath, req, res); err != nil {
+		return err
+	}
+	raw, err := p2p.SignOffline(n.ID, key, res.GetDraft())
+	if err != nil {
+		return err
+	}
+	return gw.call(ctx, http.MethodPost, rekeyPath, &identityv1.RekeyCARequest{Signed: raw}, res)
+}
+
+// openRekeyOf is the open rekey request, as key may read it: a status call naming key.
+func openRekeyOf(ctx context.Context, gw gwSession, key ed25519.PrivateKey, res *identityv1.RekeyCAResponse) (*identityv1.QuorumRequest, error) {
+	pub, err := p2p.KeyV2(key)
+	if err != nil {
+		return nil, err
+	}
+	if err := gw.call(ctx, http.MethodPost, rekeyPath, &identityv1.RekeyCARequest{Draft: true, Signer: pub}, res); err != nil {
+		return nil, err
+	}
+	open := res.GetRequest()
+	if open == nil || open.GetState() != identityv1.QuorumRequest_STATE_OPEN {
+		return nil, errors.New("p2p ca rekey: no rekey is open; a guardian opens one with --guardian-key and --new-key")
+	}
+	return open, nil
+}
+
+// rekeyGuardian is a guardian's step with its own key: with --new-key it opens a rekey for
+// that key, and without it signs the open one after saying what it replaces.
+func rekeyGuardian(ctx context.Context, cmd *ucli.Command, gw gwSession, gfile, nfile string, res *identityv1.RekeyCAResponse) error {
+	key, _, err := loadSigner(gfile, false)
+	if err != nil {
+		return err
+	}
+	if nfile != "" {
+		_, pub, err := loadSigner(nfile, true)
+		if err != nil {
+			return err
+		}
+		return rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{NewCa: pub}, res)
+	}
+	open, err := openRekeyOf(ctx, gw, key, res)
+	if err != nil {
+		return err
+	}
+	q, network, err := p2p.ParseQuorum(open.GetPayload())
+	if err != nil {
+		return err
+	}
+	if q.Kind != p2p.KindRekey || hex.EncodeToString(q.ID[:]) != open.GetId() {
+		return errors.New("p2p ca rekey: the open request is not a rekey")
+	}
+	if err := describeQuorum(cmd.ErrWriter, q, network); err != nil {
+		return err
+	}
+	return rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{Signature: ed25519.Sign(key, open.GetPayload())}, res)
+}
+
+// rekeyProve signs the open request's payload with the new key and commits the proof. The new
+// key's own signature is the authority, so it needs no session.
+func rekeyProve(ctx context.Context, cmd *ucli.Command, gw gwSession, file string, res *identityv1.RekeyCAResponse) error {
+	key, pub, err := loadSigner(file, false)
+	if err != nil {
+		return err
+	}
+	open, err := openRekeyOf(ctx, gw, key, res)
+	if err != nil {
+		return err
+	}
+	q, _, err := p2p.ParseQuorum(open.GetPayload())
+	if err != nil {
+		return err
+	}
+	if q.Kind != p2p.KindRekey || !bytes.Equal(q.Keys, pub) {
+		return errors.New("p2p ca rekey: the open rekey is for another key than --new-key")
+	}
+	sum := sha256.Sum256(open.GetPayload())
+	err = rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{Proof: ed25519.Sign(key, sum[:])}, res)
+	if err == nil && bytes.Equal(res.GetCa(), pub) {
+		// A session made in the second the rekey landed is void with it; let that second pass.
+		time.Sleep(time.Second)
+	}
+	return err
+}
+
+// rekeyRedelegate has the new key delegate this node's admin key and each --admin, one
+// signed entry each.
+func rekeyRedelegate(ctx context.Context, cmd *ucli.Command, gw gwSession, file string, res *identityv1.RekeyCAResponse) error {
+	key, _, err := loadSigner(file, false)
+	if err != nil {
+		return err
+	}
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	_, self, err := loadSigner(s.KeyPath(n), false)
+	if err != nil {
+		return err
+	}
+	admins := [][]byte{self}
+	for _, a := range cmd.StringSlice("admin") {
+		k, err := parseGuardianKey(a)
+		if err != nil {
+			return err
+		}
+		if t := p2p.TagEd25519(k); !slices.ContainsFunc(admins, func(x []byte) bool { return bytes.Equal(x, t) }) {
+			admins = append(admins, t)
+		}
+	}
+	for _, a := range admins {
+		if err := rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{Delegate: a}, res); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// printRekey says where the rekey is: the CA in force, then the open request.
+func printRekey(w io.Writer, r *identityv1.RekeyCAResponse) error {
+	if _, err := fmt.Fprintf(w, "ca in force: ed25519:%s (rekeyed at entry %d)\nlog: %d entries\n",
+		base64.StdEncoding.EncodeToString(bytes.TrimPrefix(r.GetCa(), []byte{p2p.KeyEd25519})), r.GetRekeyAt(), r.GetEntries()); err != nil {
+		return err
+	}
+	if q := r.GetRequest(); q != nil {
+		if _, err := fmt.Fprintf(w, "rekey request %s: %s, %d of %d guardians signed, new key proved: %t\n",
+			q.GetId(), stateText(q), len(q.GetSigners()), q.GetThreshold(), q.GetProved()); err != nil {
+			return err
+		}
+	}
+	for _, k := range r.GetFormerAdmins() {
+		if _, err := fmt.Fprintf(w, "ended admin key: %x\n", k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // p2pCACheckpoint is `ahto p2p ca checkpoint`: one of the three offline steps, or, with no
@@ -117,15 +360,11 @@ func p2pCASignCheckpoint(ctx context.Context, cmd *ucli.Command, file string) er
 	if err != nil {
 		return err
 	}
-	key, _, err := p2p.LoadKey(caKeyPath(cmd, s, n), false)
+	signer, _, err := loadSigner(caKeyPath(cmd, s, n), false)
 	if err != nil {
 		return err
 	}
-	signer, err := p2p.Ed25519(key)
-	if err != nil {
-		return err
-	}
-	raw, err := p2p.SignCheckpoint(n.ID, signer, draft)
+	raw, err := p2p.SignOffline(n.ID, signer, draft)
 	if err != nil {
 		return err
 	}
@@ -309,7 +548,7 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 	if err != nil {
 		return err
 	}
-	f, err := p2p.LoadLogV2(path, n.ID, append([]byte{p2p.KeyEd25519}, caKey[ed25519.SeedSize:]...), nil)
+	f, err := p2p.LoadLogV2(path, n.ID, p2p.TagEd25519(caKey[ed25519.SeedSize:]), nil)
 	if err != nil || f.Len() > 0 {
 		return err
 	}

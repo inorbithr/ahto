@@ -83,7 +83,7 @@ func randomRun(t testing.TB, f *v2Fixture, seed uint64, steps int, each func(i i
 	now := uint64(time.Now().Unix())
 	who := func() []byte { return fmt.Appendf(nil, "p%d", r.IntN(12)) }
 	key := func(i int) []byte {
-		return append([]byte{KeyEd25519}, ed25519.NewKeyFromSeed(hashOf(fmt.Appendf(nil, "k%d", i))).Public().(ed25519.PublicKey)...)
+		return TagEd25519(ed25519.NewKeyFromSeed(hashOf(fmt.Appendf(nil, "k%d", i))).Public().(ed25519.PublicKey))
 	}
 	var nodes []peer.ID
 	for range 40 {

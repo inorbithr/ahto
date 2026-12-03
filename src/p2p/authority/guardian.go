@@ -98,7 +98,7 @@ func (g *Guardian) SignQuorum(b []byte, now time.Time) ([]byte, error) {
 	case q.Expires <= t || q.Expires > t+int64((p2p.MaxQuorumAge+p2p.WallSkew)/time.Second):
 		return nil, p2p.QuorumError(fmt.Sprintf("the request expires at %d, outside the signing window", q.Expires))
 	}
-	if err := p2p.CheckGuardians(q.Keys, uint64(q.K)); err != nil {
+	if err := q.CheckKeys(); err != nil {
 		return nil, err
 	}
 	// The log applies a weak set, so the guardian is where it is refused (#442). Every

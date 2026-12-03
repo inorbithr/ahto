@@ -162,6 +162,43 @@ not held to the rule.
 
 Rehearse the recovery once after you set the guardians, and again when they change.
 
+## Replace the CA key
+
+If the CA key may have leaked, the guardians replace it. The new key is made on a machine of
+its own; the old key is never needed, and a CA key held offline stays offline.
+
+```
+ahto p2p ca rekey --new-key new-ca.key              # open the request (the file is made if absent)
+ahto p2p guardian sign <request id>                 # each guardian signs, k of n as for any change
+ahto p2p ca rekey --new-key new-ca.key --prove      # the new key proves it holds the key; the CA changes
+ahto p2p ca rekey --new-key new-ca.key --redelegate # the new CA delegates this node's admin key again
+ahto p2p ca rekey                                   # the CA in force, the open request, the ended admin keys
+```
+
+If no admin can act, the guardians do it with no admin session. Each uses its own key file:
+
+```
+ahto p2p ca rekey --guardian-key guardian.key --new-key new-ca.key   # one guardian opens it
+ahto p2p ca rekey --guardian-key guardian.key                        # each guardian signs
+ahto p2p ca rekey --new-key new-ca.key --prove                       # the new key proves itself
+```
+
+The gateway checks the guardians' own signatures, not a sign-in, so a leaked CA key or an admin
+cannot stop it, and an admin cannot cancel a rekey a guardian opened. The log must already
+hold minimum reader 4, which an admin's first open writes, so open once as an admin at upgrade
+time. A request lasts until its expiry; each guardian may open one per rotation, so if one runs
+out unsigned another guardian opens the next. The log takes no entry dated more than five
+minutes past the gateway's clock, so the CA key cannot date an entry ahead to run a request out.
+
+The signing of the proof and of each delegation happens in the command, from the key file,
+with no gateway holding the key. The rekey ends every admin key the old CA delegated, and every
+sign-in made before it: sign in again after `--prove`. Add more admin keys with
+`--redelegate --admin <key>`. The first rekey raises the log's minimum reader to 4, so nodes
+older than that stop following the log until they are updated.
+
+Members the leaked CA admitted before the rekey stay in the log. Revoke each one you do not
+trust with the usual revoke.
+
 ## Not built yet
 
 - Sign-in on a network that is not a members network.

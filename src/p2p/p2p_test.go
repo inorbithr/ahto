@@ -440,3 +440,22 @@ func TestConnectOldConnection(t *testing.T) {
 		t.Errorf("connect over a connection the peer closed returned %v, want a refusal", err)
 	}
 }
+
+// A key file LoadKey makes, the new CA key of a rekey among them, is readable by its owner
+// alone, and a copy that others can read is refused.
+func TestLoadKeyCreatesOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys", "new-ca.key")
+	if _, _, err := LoadKey(path, true); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600: %v", fi, err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadKey(path, false); err == nil {
+		t.Fatal("a key file others can read was loaded")
+	}
+}
