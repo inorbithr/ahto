@@ -915,3 +915,102 @@ by `mise run sandbox:image`, one root test binary built as an ordinary user and 
   folder under `/var/tmp` does not do; one under `/var/lib` did.
 - Still open: a real `claude` run with a real model that calls a tool. It needs an API key or a token,
   and none was used on the shared test host.
+
+### A dispatch over a direct LAN path, with ca_file and a sandbox run (2026-12-03)
+
+Asked (issues 288, 372 and 413): the same dispatch with no ssh forward and no loopback hop:
+the caller dials the peer's own https address, the right `ca_file` is accepted, a rogue CA is
+refused, the sign-in passes, and the run happens in a Firecracker VM on the peer.
+
+Checked first, read-only, with no change to any router, firewall or security setting:
+
+- Shared LAN: the Mac and the Linux KVM host sit on the same /24 and use the same default
+  gateway.
+- A TCP connect from the Mac to the host's LAN address on the ssh port answered (open).
+- A throwaway listener on a high port on the host (started by the run, no firewall rule
+  added) was reached from the Mac and received its bytes. So the host takes direct TCP on
+  this network today.
+- No overlay (Tailscale, WireGuard) was running on either machine, and none was installed or
+  joined. IPv6 was not needed.
+- The earlier statement that the host answers only through a router-forwarded port was true
+  for the path used then. It does not hold from this Mac on this LAN: the path here is plain
+  LAN, not through the router.
+
+Setup: origin/main 5e2c607a. Own binaries on each machine, own `XDG_*` and `HOME`, own ports.
+Throwaway certificates (CA, rogue CA, leaf) were made with openssl; the leaf has an IP SAN
+for the host's LAN address and the serverAuth usage, so `https://<lan address>:<port>`
+verifies. The CA and leaf private keys were deleted from the Mac after the leaf went to the
+host.
+
+- Peer gateway: `protocol.listen` on the LAN address, `allow_remote: true`, `protocol.tls`,
+  `agents.dispatch.accept: true`, `agents.dispatch.repos`, `firecracker.host_socket`, and in
+  the network `share: [{repo: "github.com/octocat/*", access: run}]`. Its claude agent had a
+  made-up API key (`auth: api_key`), as in the earlier run.
+- Sandbox host on the peer: `sudo ahto sandbox host --user <me>` with `--jailer`,
+  `--firecracker`, `--kernel` and `--rootfs`, each with its `--*-sha256`. The host refuses a
+  file owned by another user unless its hash is given, for the kernel and the rootfs too.
+  The image came from `mise run sandbox:image` in the user's home area.
+- Caller gateway (Mac): loopback listener, `agents.dispatch.peers.box: {url: https://<lan
+  address>:<port>, peer_id, ca_file}`, p2p listening on its LAN address.
+- Network `pt`: the caller founds it (`p2p init`, `p2p ca init` with `authority.member`), admits
+  the peer (`p2p admit <peer id> --name box --role member`), and `authority.voters` lists both
+  peer ids on both nodes.
+
+Found, p2p direction: the gater lets a node accept only peers its own log names, and lets
+it dial a peer that is named or pinned in `bootstrap` (`src/p2p/gater.go`, `Allowed`). The
+caller is the founder and is not an entry in its own log. With the caller dialing the peer,
+the peer refused it ("not on its list"). With the peer's `bootstrap` pointing at the
+caller's p2p address and the caller listening there with no bootstrap, the group formed.
+That is the same shape as `scripts/rekey-live.sh` (founder listens, others bootstrap to it).
+
+Found, genesis: the group's genesis file lives in `<p2p dir>/<network>.authority/` and is made
+by `p2p ca init`. Deleting that folder to start the group again leaves a node that answers
+sign-in with FAILED_PRECONDITION, which the CLI reads as "identity is off" and then the run
+fails with "sign in first". Running `p2p ca init` again, with the same two voters, made it.
+This is the most likely cause of the "no genesis yet" with two voters noted in the earlier
+section; the follow-up there should check that first.
+
+```sh
+ahto --config caller.yaml agent run --on box --provider firecracker \
+  --commit 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d \
+  claude https://github.com/octocat/Hello-World.git "Run the shell command ls and say what you see."
+# right ca_file:
+run 01M8Y394JF8177RSC9344C5N4H on box
+error: claude: Invalid API key
+patch
+  files: none   commands: none   hosts: api.anthropic.com
+  base: 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d
+ahto agent runs --peer box
+01M8Y394JF8177RSC9344C5N4H  claude  box  failed  ...  claude: Invalid API key
+# ca_file of the rogue CA (caller gateway restarted with it):
+ahto: ... peer box: signing in: connection error: desc = "transport: authentication handshake failed: tls: failed to verify certificate: x509: certificate signed by unknown authority"
+```
+
+Peer gateway log for the right-CA run:
+
+```
+INF call backend=identity code=ok rpc=/ahto.identity.v1.IdentityService/CreateSignInChallenge
+INF call backend=identity code=ok rpc=/ahto.identity.v1.IdentityService/VerifySignIn
+INF call backend=agent code=ok person=owner rpc=/ahto.agent.v1.AgentService/Dispatch items=6
+```
+
+Sandbox host log, same second: `vsock: connection closed ... decision=forwarded port=1027
+target=relay`. The peer's Dispatch count was 1 after the right-CA run and still 1 after the
+rogue-CA run.
+
+Proven: a dispatch over a direct network path (no ssh forward, no loopback), over TLS with
+`ca_file`; the right CA is accepted and the rogue CA is refused before any call; the sign-in
+with the node key works across that path (`person=owner` on Dispatch); the run started a
+Firecracker VM on the peer, the guest reached the model API only through the relay
+(`decision=forwarded ... target=relay`), and the run, its events and the empty patch summary
+came back to the caller's run table.
+
+Not proven: an answer from a real model. The key was made up, so the run ended `failed` with
+"Invalid API key", the same as the earlier ssh-forward run; that is the expected end and it
+shows the VM, relay and result path. Other networks (the office router path, the public
+internet) were not tried. The LAN route may not exist from another place.
+
+Cleanup: both gateways were killed and waited for, `ahto sandbox stop` ended the host and
+`/run/ahto-sandbox` was gone, no `ahto`, `firecracker` or `jailer` process remained, the scratch
+folder on the peer (image, Go cache, certificates) and the Mac's scratch files were deleted,
+and the Mac's Go build cache was cleaned.
