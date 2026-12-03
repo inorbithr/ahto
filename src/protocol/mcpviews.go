@@ -28,13 +28,18 @@ type view struct {
 // coreTools are the tools an agent answering questions about code and history calls:
 // /mcp?tools=core lists only them, so its model reads a list a fraction of the whole.
 // Measured on the history benchmark, agents call these and almost never the rest.
-// source_get_schema, source_get_commit and function_list are left out: the notes name the
-// tables and the built-ins, and no agent on the benchmark called them.
+// explain_symbol, explain_change, impact and relevant_tests are the built-ins an agent needs
+// most before it changes code, listed as tools of their own (mcpbuiltin.go) so the model sees
+// them and calls them without a function_call name; source_get_file_summary and
+// source_get_commit are the cheap reads of a file and a commit. source_get_schema and
+// function_list are left out: the notes name the tables and the built-ins, and no agent on
+// the benchmark called them.
 var coreTools = []string{
 	"source_list_repositories", "source_run_query",
 	"source_list_history", "source_list_authors", "source_get_blame",
-	"source_get_file", "source_find_files", "source_search",
-	"function_call",
+	"source_get_file", "source_get_file_summary", "source_get_commit",
+	"source_find_files", "source_search",
+	"function_call", "explain_symbol", "explain_change", "impact", "relevant_tests",
 }
 
 // maxViews bounds the views the gateway keeps. Past it, a view is built for its
@@ -53,8 +58,12 @@ type toolEntry struct {
 	fullCall    mcp.ToolHandler // the handler of the full view: also sends structuredContent
 }
 
-// toolGroup is the group of a tool: its name up to the first "_".
+// toolGroup is the group of a tool: its name up to the first "_"; a built-in listed as its
+// own tool (explain_symbol) is in function, as function_call is.
 func toolGroup(name string) string {
+	if isDirectBuiltin(name) {
+		return "function"
+	}
 	g, _, _ := strings.Cut(name, "_")
 	return g
 }

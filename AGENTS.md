@@ -11,7 +11,7 @@
   port). Check it is up with `curl -s 127.0.0.1:8080/healthz`.
 - **Which tool, when:** the `ahto-mcp` skill (`skills/ahto-mcp/SKILL.md`) says it, and the
   gateway serves the same file as `skill://ahto-mcp/SKILL.md` (`skills/list`). In short:
-  `source_list_repositories` first; before changing code, `function_call` `explain_symbol`
+  `source_list_repositories` first; before changing code, `explain_symbol`
   for the symbol, `impact` and `relevant_tests` with the diff or the name, then run the
   commands `relevant_tests` gives; `explain_change` for why code is as it is. No `git log`,
   `git blame`, `grep -r` or `find` when an ahto tool answers: the shell is for build, test,

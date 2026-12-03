@@ -478,7 +478,7 @@ func TestCoreNotes(t *testing.T) {
 	}
 	// The core view answers the first test's questions (Study 0009) in one call each, as the
 	// full instructions do: it names the built-in and its argument.
-	for _, hint := range []string{"explain_symbol with args.name", "hot_files", "exported_api with args.container",
+	for _, hint := range []string{"explain_symbol, explain_change, impact and relevant_tests", "hot_files", "exported_api with args.container",
 		"language_breakdown with args.path"} {
 		if !strings.Contains(coreDescriptions["function_call"], hint) {
 			t.Errorf("function_call's core note lacks %q", hint)
@@ -499,7 +499,7 @@ func TestMCPCoreList(t *testing.T) {
 			t.Errorf("%s lacks %s: %v", q, DescribeTools, names)
 		}
 	}
-	for _, name := range []string{"source_get_schema", "source_get_commit", "function_list"} {
+	for _, name := range []string{"source_get_schema", "function_list"} {
 		if (view{core: true}).has(name) {
 			t.Errorf("core view has %s", name)
 		}
@@ -508,7 +508,9 @@ func TestMCPCoreList(t *testing.T) {
 	for _, note := range coreDescriptions {
 		n += len(note)
 	}
-	if budget := 2100; n > budget {
+	// 2300: the notes of source_get_file_summary and source_get_commit, which the core view lists.
+	t.Logf("core instructions and notes: %d bytes", n)
+	if budget := 2300; n > budget {
 		t.Errorf("core instructions and notes are %d bytes, over %d", n, budget)
 	}
 }

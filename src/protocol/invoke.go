@@ -76,7 +76,7 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if err := g.admitCall(v, surface); err != nil {
 		return nil, err
 	}
-	if !ReadOnly(rpc) {
+	if !ChangesNothing(rpc, req, g.opts.Builtin) {
 		if err := g.allowWrite(CallerOf(ctx)); err != nil {
 			return nil, err
 		}

@@ -84,7 +84,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		cur, stale = s.session(c.Session, idle, life)
 	}
 	if cur == nil {
-		if s.Public && !own && !adminOnly(m) && protocol.ReadOnly(rpc) {
+		if s.Public && !own && !adminOnly(m) && protocol.ChangesNothing(rpc, req, s.Builtin) {
 			return "", nil
 		}
 		return "", errNoSession
@@ -134,7 +134,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return "", s.refused(m, g.Person, cur.cred, errDenied)
 	case own && !s.yours(g.Person, m.Name(), req):
 		return "", s.refused(m, g.Person, cur.cred, errDenied)
-	case protocol.ReadOnly(rpc) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
+	case protocol.ChangesNothing(rpc, req, s.Builtin) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
 		return g.Person, nil
 	}
 	return "", s.refused(m, g.Person, cur.cred, errDenied)

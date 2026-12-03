@@ -197,11 +197,17 @@ destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself
 option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
 does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
 
-By default `/mcp` and stdio list the core tools: the 9 an agent answering questions about
+By default `/mcp` and stdio list the core tools: the 15 an agent answering questions about
 code and history calls (`source_list_repositories`, `source_run_query`,
 `source_list_history`, `source_list_authors`, `source_get_blame`, `source_get_file`,
-`source_find_files`, `source_search`, `function_call`), each with its title, the first
+`source_get_file_summary`, `source_get_commit`, `source_find_files`, `source_search`,
+`function_call`, and the four built-ins `explain_symbol`, `explain_change`, `impact` and
+`relevant_tests`, which are tools of their own), each with its title, the first
 sentence of its description and the names and types of its fields, and `describe_tools`.
+The four built-ins are read-only tools that take `repository`, `commit`, `name`, `path`,
+`paths`, `diff`, `section` and `limit` as top-level arguments and call the same built-in as
+`function_call` with that name. A call of a built-in needs no write token on a loopback
+gateway that has one; a call of a function you added with `function add` still does.
 The full list of every tool is about 60 KB, which every session would read before its first
 call. `describe_tools` with `names` gives those tools in full (schema and description), and
 with no names it answers the name of every tool the gateway serves. Every tool that
