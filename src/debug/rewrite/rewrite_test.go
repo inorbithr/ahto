@@ -257,14 +257,14 @@ func TestPackageCapturesVariables(t *testing.T) {
 		return strings.Count(typed[:strings.Index(typed, text)], "\n") + 1
 	}
 	// The first statement sees the parameters: numbers, strings, bools, durations by value,
-	// slices and maps by length; the pointer is left out, and so is the not-yet-declared total.
+	// slices and maps by length, pointers to plain values by pointee; the not-yet-declared total is left out.
 	first := wantAt("total := 0")
-	for _, n := range []string{"id", "name", "ratio", "ok", "items.len", "d", "res"} {
+	for _, n := range []string{"id", "name", "ratio", "ok", "items.len", "d", "res", "p"} {
 		if !has(first, n) {
 			t.Errorf("line %d does not capture %q: %v", first, n, byLine[first].Vars)
 		}
 	}
-	for _, n := range []string{"p", "t", "total"} {
+	for _, n := range []string{"total"} {
 		if has(first, n) {
 			t.Errorf("line %d captures %q", first, n)
 		}
@@ -372,16 +372,16 @@ func TestPackageCapturesErrorsAndStructs(t *testing.T) {
 			vars = s.Vars
 		}
 	}
-	if got := strings.Join(vars, ","); got != "err,f,o" {
-		t.Errorf("captures %q, want err,f,o (a pointer, a slice and a custom type with Error are checked below)", got)
+	if got := strings.Join(vars, ","); got != "bad,err,f,o" {
+		t.Errorf("captures %q, want bad,err,f,o (a struct with a pointer or a slice is left out, checked below)", got)
 	}
 	out := string(res[0].Out)
-	for _, want := range []string{`_ahtoprobe.Any("o", o)`, `_ahtoprobe.Err("err", error(err))`, `_ahtoprobe.Err("f", error(f))`} {
+	for _, want := range []string{`_ahtoprobe.Any("o", o)`, `_ahtoprobe.Err("err", error(err))`, `_ahtoprobe.Err("f", error(f))`, `_ahtoprobe.Ptr("bad", bad)`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s in the output", want)
 		}
 	}
-	for _, no := range []string{`"l"`, `"w"`, `"bad"`} {
+	for _, no := range []string{`"l"`, `"w"`} {
 		if strings.Contains(out, "_ahtoprobe.Any("+no) {
 			t.Errorf("%s is captured but holds a pointer or slice", no)
 		}
@@ -405,6 +405,10 @@ type pair struct {
 	b string
 }
 
+type holder struct{ next *holder }
+
+type namer interface{ Name() string }
+
 func Sum(xs []int, label string, scale float64, t *T, pr pair, err error) (total int, s string) {
 	buf := [4]int{}
 	for i, x := range xs {
@@ -419,6 +423,14 @@ func Sum(xs []int, label string, scale float64, t *T, pr pair, err error) (total
 	}
 	_ = pr
 	return total + buf[0], s
+}
+
+func Refs(h *holder, fn func(int) int, nm namer, pi *int, t *T) int {
+	n := 0
+	if h != nil && fn != nil && nm != nil && pi != nil {
+		n = fn(*pi) + t.n
+	}
+	return n
 }
 `
 
@@ -459,6 +471,11 @@ func TestSitesDoNotEscape(t *testing.T) {
 	}
 	if !strings.Contains(string(res[0].Out), `_ahtoprobe.Int("xs.len"`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Any("pr", pr)`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Err("err", error(err))`) {
 		t.Fatal("no variables captured")
+	}
+	for _, want := range []string{`_ahtoprobe.Ptr("t", t)`, `_ahtoprobe.Ptr("pi", pi)`, `_ahtoprobe.Ref("h", h)`, `_ahtoprobe.Type("nm", any(nm))`, `_ahtoprobe.Func("fn", fn, fn != nil)`} {
+		if !strings.Contains(string(res[0].Out), want) {
+			t.Fatalf("missing %s", want)
+		}
 	}
 	before, after := heap([]byte(escapeSrc), "esc_before"), heap(res[0].Out, "esc_after")
 	for k := range after {
