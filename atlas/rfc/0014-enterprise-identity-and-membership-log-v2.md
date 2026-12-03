@@ -3807,3 +3807,18 @@ Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=check
 | checkpoint bytes | pinned | same (`TestCheckpointBytesPinned`) |
 
 Both targets are met. `go test -race ./src/p2p/...` passes.
+
+## guardian list -o json carries the request payload (issue 565, 2026-12-03)
+
+Asked: `ahto p2p guardian list -o json` left out the payload of each open request, so a
+script could not see what a request asks guardians to sign.
+
+Found (origin/main 334ab696): `requestRow` in `cli/p2p_guardian.go` had no payload field,
+although `guardian sign` reads `GetOpenRequests()[i].GetPayload()` from the same answer.
+No helper for bytes in `-o json` rows exists in `cli/`; `encoding/json` writes a `[]byte`
+as base64, which is what the issue asked for.
+
+Decided: add `Payload []byte` (`json:"payload"`) to `requestRow`. The text table is unchanged.
+
+Built: the field, and a check in `TestP2PGuardianCommands` that the JSON payload of an open
+change parses back (`p2p.ParseQuorum`) to the request id. It failed before the field existed.
