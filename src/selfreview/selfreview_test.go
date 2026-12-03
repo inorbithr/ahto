@@ -240,3 +240,39 @@ func TestCollidingKeysAreDisambiguated(t *testing.T) {
 		t.Errorf("ranked %d, findings were lost", len(res.Ranked))
 	}
 }
+
+// A vendored or generated path is dropped from the hotspot, duplicate and risk passes (parse
+// errors, security, FIXME comments); a normal path stays (issue 519).
+func TestPassesSkipVendoredAndGenerated(t *testing.T) {
+	vendored := "third_party/treesitter/go/src/parser.c"
+	f := fixture()
+	f.rows["hot_files"] = append(f.rows["hot_files"],
+		Row{"path": vendored, "commits": int64(99)},
+		Row{"path": "src/gen.go", "role": "generated", "commits": int64(99)})
+	f.rows["largest_functions"] = append(f.rows["largest_functions"],
+		Row{"path": vendored, "name": "ts_parse", "line": int64(1), "lines": int64(900)},
+		Row{"path": "src/gen.go", "name": "G", "line": int64(1), "lines": int64(900)})
+	f.rows["duplicate_functions"] = append(f.rows["duplicate_functions"],
+		Row{"body_hash": "h3", "copies": int64(9), "lines": int64(40), "places": "third_party/treesitter/c/src/array.h:7 _array__splice, third_party/treesitter/go/src/array.h:7 _array__splice"})
+	f.rows["parse_errors"] = append(f.rows["parse_errors"], Row{"path": vendored, "errors": int64(9), "error": "x"})
+	f.rows["todo_comments"] = append(f.rows["todo_comments"], Row{"path": "vendor/x/y.go", "line": int64(1), "tag": "FIXME", "text": "theirs"})
+	f.sec = append(f.sec, Row{"severity": "high", "rule": "G101", "path": "node_modules/p/i.js", "line": int64(1), "title": "t"})
+	res, err := Sense(context.Background(), f, "repo", "", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[Signal]int{}
+	for _, r := range res.Ranked {
+		kept[r.Signal]++
+		for _, bad := range []string{"third_party/", "src/gen.go", "vendor/", "node_modules/"} {
+			if strings.HasPrefix(r.File, bad) || r.File == bad {
+				t.Errorf("%s finding on %s was not skipped", r.Signal, r.File)
+			}
+		}
+	}
+	for _, s := range []Signal{Hotspot, Duplicate, Risk} {
+		if kept[s] == 0 {
+			t.Errorf("no %s finding kept: a normal path must stay", s)
+		}
+	}
+}
