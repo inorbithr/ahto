@@ -568,3 +568,13 @@ hash: objects before the manifest, `latest.json` last; a failed object means no 
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
 separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`.
+It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
+`ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
+release. Repository secrets it expects (the owner creates them, none exist yet):
+`AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_BUCKET`, `AHTO_PUBLISH_S3_ACCESS_KEY_ID`,
+`AHTO_PUBLISH_S3_SECRET_ACCESS_KEY`, and `AHTO_PUBLISH_KEY` (the publisher key file's
+contents; the job writes it to a 0600 temp file as `AHTO_PUBLISH_KEY_FILE` and deletes it).
+`AHTO_PUBLISH_S3_REGION` stays at its default. With any secret absent the step logs the
+missing names and skips. Checked with actionlint and zizmor (no findings). Not proven live.

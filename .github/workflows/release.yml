@@ -142,3 +142,52 @@ jobs:
           if [ -f "docs/releases/$TAG.md" ]; then notes=(--notes-file "docs/releases/$TAG.md"); fi
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             "${notes[@]}" --generate-notes --title "ahto $TAG"
+
+  # Crawls ahto at the release tag and publishes the lake as a signed bundle (atlas/rfc/0044,
+  # Part B) by calling `ahto bundle publish`, the only publish path. It runs after the release
+  # exists, so a bundle problem never blocks the release. The secrets are the owner's to
+  # create; until they exist the step logs one line and skips. Values reach the step only
+  # through env, are never printed, and the key file is a 0600 temp file removed on exit.
+  bundle:
+    name: crawl bundle
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ahto-0 # linux/amd64 (matrix job-index 0)
+          path: dist
+      - env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
+          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
+        run: |
+          missing=""
+          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_S3_ACCESS_KEY_ID \
+            AHTO_PUBLISH_S3_SECRET_ACCESS_KEY PUBLISH_KEY; do
+            if [ -z "${!n}" ]; then missing="$missing $n"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "bundle publish skipped: repository secrets not set (names:$missing)"
+            exit 0
+          fi
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          ( umask 077; printf '%s\n' "$PUBLISH_KEY" >"$work/publisher.key" )
+          chmod 600 "$work/publisher.key"
+          unset PUBLISH_KEY
+          export AHTO_PUBLISH_KEY_FILE="$work/publisher.key"
+          export XDG_DATA_HOME="$work/data" XDG_CONFIG_HOME="$work/config"
+          chmod +x dist/ahto-linux-amd64
+          ahto=./dist/ahto-linux-amd64
+          "$ahto" crawl --tag "$TAG" --baseline "refs/tags/$TAG" "https://github.com/$REPO"
+          "$ahto" bundle publish --name ahto --source "https://github.com/$REPO" \
+            --source-commit "$SHA" --id "$TAG"
