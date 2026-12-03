@@ -1326,6 +1326,20 @@ ready pull request, then deploy.
   file. With only `path=README.md` it returns `invalid_argument`, naming the 6 repositories
   that hold that file, and asks for `repo`.
 
+## Demo at 01b047ed: faster first read by path alone (2026-12-03)
+
+- **Shipped.** main 01b047ed (served version `v0.1.5-77-g01b047ed`) after main CI passed on
+  that commit. It includes #651: `HoldersOfPath` resolves every repository's head in two
+  batched queries (`Engine.ResolveHeads`) instead of one query per repository (ADR 0056,
+  Study 0009). Before the merge, an MCP smoke run gave answers byte-identical to main's, and
+  the first read by path alone took 29 to 47 ms against main's 46 to 56 ms.
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 19:14:22 UTC.
+- **Checks.** `https://demo.ahto.dev/` and `https://ahto.dev/` answered 200, re-checked after the
+  deploy. The served version is the one above, per the deploy run's output.
+- **Public safety.** The deploy run's checks passed (IPv4, private markers, secrets, unmasked
+  emails).
+- **MCP tools.** A bare `tools/list` at `https://demo.ahto.dev/api/mcp` lists 11 tools, about 6 KB.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
