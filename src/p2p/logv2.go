@@ -89,7 +89,7 @@ const ReaderVersion = 3
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 1
+const VerifyVersion = 2
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3

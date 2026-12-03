@@ -111,17 +111,37 @@ func CheckGuardians(keys []byte, k uint64) error {
 	return nil
 }
 
-// RecoveryReady reports why n guardians with threshold k, rehearsed or not, cannot yet be
-// relied on to recover the network (RFC 0014, "Recovery"), or nil once they can: the set
-// survives one lost guardian (k < n) and one compromised (2k - n > 1, so two quorums share
-// an honest guardian), and a rehearsal passed under it. 3 of 4 is the smallest such set.
-func RecoveryReady(n, k int, rehearsed bool) error {
+// CheckNewGuardians is CheckGuardians plus the recovery rule on k and n (RecoverableSet): the
+// check for a set a KindGuardians entry installs, in the log and where the entry is built.
+// The genesis set and a rehearsal's throwaway key take CheckGuardians alone.
+func CheckNewGuardians(keys []byte, k uint64) error {
+	if err := CheckGuardians(keys, k); err != nil {
+		return err
+	}
+	return RecoverableSet(len(keys)/keySize, int(k)) //nolint:gosec // CheckGuardians holds k <= 32
+}
+
+// RecoverableSet reports why n guardians with threshold k cannot recover the network (RFC
+// 0014, "Recovery"), or nil: the set survives one lost guardian (k < n) and one compromised
+// (2k - n > 1, so two quorums share an honest guardian). 3 of 4 is the smallest such set.
+func RecoverableSet(n, k int) error {
 	switch {
 	case k >= n:
 		return QuorumError(fmt.Sprintf("%d of %d guardians: losing one leaves too few to sign; add guardians (3 of 4 is the smallest set that recovers)", k, n))
 	case 2*k-n <= 1:
 		return QuorumError(fmt.Sprintf("%d of %d guardians: one compromised guardian could sign two answers; raise k (3 of 4 is the smallest set that recovers)", k, n))
-	case !rehearsed:
+	}
+	return nil
+}
+
+// RecoveryReady reports why n guardians with threshold k, rehearsed or not, cannot yet be
+// relied on to recover the network, or nil once they can: RecoverableSet holds and a
+// rehearsal passed under the set.
+func RecoveryReady(n, k int, rehearsed bool) error {
+	if err := RecoverableSet(n, k); err != nil {
+		return err
+	}
+	if !rehearsed {
 		return QuorumError(fmt.Sprintf("%d of %d guardians: no rehearsal has passed under this set; ahto p2p guardian rehearse, then each guardian signs", k, n))
 	}
 	return nil
@@ -209,7 +229,11 @@ func ParseQuorum(b []byte) (Quorum, string, error) {
 // everything before it changes anything.
 func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 	keys, names := e.F[0], e.F[1]
-	if err := CheckGuardians(keys, e.Arg); err != nil {
+	check := CheckGuardians // a rehearsal's one throwaway key is no recoverable set
+	if e.Kind == KindGuardians {
+		check = CheckNewGuardians
+	}
+	if err := check(keys, e.Arg); err != nil {
 		return err
 	}
 	var labels []string

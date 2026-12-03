@@ -51,7 +51,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 | `DataOut` | 1 kept (4 invariants, 2 properties), 3 windows, a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
-| `LogV2` | 2 kept (8 invariants), 3 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
+| `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
 
 ## Reading a trace
 
@@ -160,7 +160,7 @@ What each `LogV2` property means:
 | `ClassifiedByIndex` | An entry offered at a held index is a fork when its signer is an admin there and it differs. | Kept |
 | `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
 | `ForkAlwaysIncident` | Every fork is reported as a fork, checked for a signer delegated only on the other branch (the same window as v1, kept in v2). | Window, `LogV2.forkclass` |
-| `NewSetRecoverable` | Every guardian set the log accepts passes `RecoveryReady`. Window (#442): the two checks differ. | Window, `LogV2.recovery` |
+| `NewSetRecoverable` | Every guardian set the log accepts after the genesis passes the rule `RecoveryReady` holds (`k < n`, `2k - n > 1`; 3 of 4 is the smallest). Fixed in #442: `CheckNewGuardians` asks it of a `KindGuardians` entry. A rehearsal's one key and the genesis set need only `CheckGuardians`. Shown to fail against the model of the old check. | Kept, `LogV2.recovery` |
 | `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
 
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at

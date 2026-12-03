@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"filippo.io/edwards25519"
+	"fmt"
 	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"slices"
 	"strings"
@@ -67,7 +68,7 @@ func refused(t *testing.T, name string, err error) {
 func TestQuorumRequestRules(t *testing.T) {
 	f := newQuorum(t)
 	_, next := p2ptest.Guardians(40)
-	three := next[4*keySize : 7*keySize]
+	three := next[4*keySize : 8*keySize] // four keys: with k 3 the smallest set that recovers
 	at := f.t0
 	for name, c := range map[string]struct {
 		kind   byte
@@ -77,15 +78,15 @@ func TestQuorumRequestRules(t *testing.T) {
 	}{
 		"k of 0":           {KindGuardians, three, "", 0, day},
 		"k at half":        {KindGuardians, next[:4*keySize], "", 2, day},
-		"k past n":         {KindGuardians, three, "", 4, day},
+		"k past n":         {KindGuardians, three, "", 5, day},
 		"no keys":          {KindGuardians, nil, "", 1, day},
-		"a short key":      {KindGuardians, three[:3*keySize-1], "", 2, day},
-		"a duplicate key":  {KindGuardians, append(slices.Clone(three[:2*keySize]), three[:keySize]...), "", 2, day},
-		"too few labels":   {KindGuardians, three, "a\nb", 2, day},
-		"a long label":     {KindGuardians, three, "a\nb\n" + strings.Repeat("x", MaxLabel+1), 2, day},
-		"a control char":   {KindGuardians, three, "a\nb\nc\x01", 2, day},
-		"no expiry":        {KindGuardians, three, "", 2, 0},
-		"past 7 days":      {KindGuardians, three, "", 2, 7*day + 1},
+		"a short key":      {KindGuardians, three[:4*keySize-1], "", 3, day},
+		"a duplicate key":  {KindGuardians, append(slices.Clone(three[:3*keySize]), three[:keySize]...), "", 3, day},
+		"too few labels":   {KindGuardians, three, "a\nb", 3, day},
+		"a long label":     {KindGuardians, three, "a\nb\nc\n" + strings.Repeat("x", MaxLabel+1), 3, day},
+		"a control char":   {KindGuardians, three, "a\nb\nc\nd\x01", 3, day},
+		"no expiry":        {KindGuardians, three, "", 3, 0},
+		"past 7 days":      {KindGuardians, three, "", 3, 7*day + 1},
 		"labelled rehears": {KindRehearsal, three[:keySize], "x", 1, day},
 	} {
 		_, err := f.open(c.kind, c.keys, c.labels, c.k, at, c.exp)
@@ -102,7 +103,7 @@ func TestQuorumRequestRules(t *testing.T) {
 	if _, err := f.open(KindGuardians, next[:32*keySize], "", 17, at, 7*day); err != nil {
 		t.Errorf("32 keys, k 17, 7 days: %v", err)
 	}
-	if _, err := f.open(KindGuardians, three, "Ada\nZoë Ünal\n", 2, at, day); err != nil {
+	if _, err := f.open(KindGuardians, three, "Ada\nZoë Ünal\n\n", 3, at, day); err != nil {
 		t.Errorf("labels, one empty: %v", err)
 	}
 	if got := len(f.log.Snapshot().Recovery().Open); got != 2 {
@@ -116,9 +117,9 @@ func TestQuorumRequestRules(t *testing.T) {
 func TestQuorumChange(t *testing.T) {
 	f := newQuorum(t)
 	_, next := p2ptest.Guardians(6)
-	// The new set keeps guardian 0, drops 1 to 3 and adds two new keys: 2 of 3.
-	set := append(slices.Clone(f.gpub[:keySize]), next[4*keySize:]...)
-	id, err := f.open(KindGuardians, set, "kept\nnew one\nnew two", 2, f.t0, day)
+	// The new set keeps guardians 0 and 1, drops 2 and 3 and adds two new keys: 3 of 4.
+	set := append(slices.Clone(f.gpub[:2*keySize]), next[4*keySize:]...)
+	id, err := f.open(KindGuardians, set, "kept\nkept too\nnew one\nnew two", 3, f.t0, day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,32 +174,32 @@ func TestQuorumChange(t *testing.T) {
 	}
 	s = f.log.Snapshot()
 	keys, k := s.Guardians()
-	if !bytes.Equal(keys, set) || k != 2 {
+	if !bytes.Equal(keys, set) || k != 3 {
 		t.Fatalf("the last new key's signature did not apply: k %d", k)
 	}
 	r := s.Recovery()
-	if !slices.Equal(r.Labels, []string{"kept", "new one", "new two"}) || !slices.Equal(r.SignedAt, []int64{int64(at), int64(at + 4), int64(at + 5)}) || len(r.Open) != 0 {
+	if !slices.Equal(r.Labels, []string{"kept", "kept too", "new one", "new two"}) || !slices.Equal(r.SignedAt, []int64{int64(at), int64(at + 2), int64(at + 4), int64(at + 5)}) || len(r.Open) != 0 {
 		t.Errorf("after the change: %+v", r)
 	}
 	refused(t, "a voided request", f.sign(other, f.guardians[0], o.Payload("acme"), at+6))
-	// The old guardians are out: a new request needs the new set.
+	// Guardians 2 and 3 are out: a new request needs the new set.
 	id2, err := f.open(KindRehearsal, next[5*keySize:], "", 1, at+7, day)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p2 := f.request(t, id2).Payload("acme")
-	refused(t, "an old guardian", f.sign(id2, f.guardians[1], p2, at+8))
+	refused(t, "an old guardian", f.sign(id2, f.guardians[2], p2, at+8))
 	if err := f.sign(id2, newKey, p2, at+8); err != nil {
 		t.Fatal(err)
 	}
 	// The set in force signs the next certificate: the old guardians cannot, the new can.
 	member := groupKey(1)
 	body := testBody(t, "acme", 1, int64(at)+3600, member)
-	newSet := []ed25519.PrivateKey{f.guardians[0], newKey, newKey2}
+	newSet := []ed25519.PrivateKey{f.guardians[0], f.guardians[1], newKey, newKey2}
 	if _, err := f.log.Add(member, Draft{Kind: KindEpoch, Time: at + 9, F: [][]byte{cosign(body, f.guardians, 1, 2, 3)}}); !errors.Is(err, ErrBadEntry) {
 		t.Errorf("the old guardians signed a certificate: %v", err)
 	}
-	f.add(t, member, Draft{Kind: KindEpoch, Time: at + 9, F: [][]byte{cosign(body, newSet, 1, 2)}})
+	f.add(t, member, Draft{Kind: KindEpoch, Time: at + 9, F: [][]byte{cosign(body, newSet, 1, 2, 3)}})
 	if f.log.Snapshot().Cert().Epoch != 1 {
 		t.Error("the new guardians' certificate was not installed")
 	}
@@ -212,7 +213,7 @@ func TestQuorumRehearsal(t *testing.T) {
 	privs, next := p2ptest.Guardians(6)
 	now := time.Now().Unix()
 	f.add(t, groupKey(1), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 1, now+3600, groupKey(1)), f.guardians, 0, 1, 2)}})
-	change, err := f.open(KindGuardians, next[3*keySize:], "", 2, f.t0, day)
+	change, err := f.open(KindGuardians, next[2*keySize:], "", 3, f.t0, day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +241,8 @@ func TestQuorumRehearsal(t *testing.T) {
 	}
 
 	cp := f.request(t, change).Payload("acme")
-	for i, g := range append(slices.Clone(privs[3:]), f.guardians[:3]...) {
-		if keys, _ := f.log.Snapshot().Guardians(); bytes.Equal(keys, next[3*keySize:]) {
+	for i, g := range append(slices.Clone(privs[2:]), f.guardians[:3]...) {
+		if keys, _ := f.log.Snapshot().Guardians(); bytes.Equal(keys, next[2*keySize:]) {
 			break // applied
 		}
 		if err := f.sign(change, g, cp, f.t0+uint64(i)+10); err != nil {
@@ -249,11 +250,37 @@ func TestQuorumRehearsal(t *testing.T) {
 		}
 	}
 	after := f.log.Snapshot()
-	if keys, _ := after.Guardians(); !bytes.Equal(keys, next[3*keySize:]) || after.Recovery().Rehearsed != 0 {
+	if keys, _ := after.Guardians(); !bytes.Equal(keys, next[2*keySize:]) || after.Recovery().Rehearsed != 0 {
 		t.Errorf("after the change: %x rehearsed %d, want the new set and no rehearsal", keys, after.Recovery().Rehearsed)
 	}
 	if s.Recovery().Rehearsed != int64(f.t0+3) {
 		t.Error("the change altered an earlier snapshot's rehearsal")
+	}
+}
+
+// The log takes a guardian change only when the set can recover: k < n and 2k - n > 1,
+// the rule RecoveryReady holds (#442). CheckGuardians alone took 2 of 3, 3 of 3 and 1 of 1.
+// The genesis set and a rehearsal's one key stay under CheckGuardians alone.
+func TestGuardianChangeMustRecover(t *testing.T) {
+	f := newQuorum(t)
+	_, next := p2ptest.Guardians(40)
+	for _, c := range []struct{ n, k int }{{1, 1}, {2, 2}, {3, 2}, {3, 3}, {4, 4}, {5, 3}} {
+		_, err := f.open(KindGuardians, next[:c.n*keySize], "", uint64(c.k), f.t0, day)
+		refused(t, fmt.Sprintf("%d of %d", c.k, c.n), err)
+		if err == nil || RecoverableSet(c.n, c.k) == nil || CheckNewGuardians(next[:c.n*keySize], uint64(c.k)) == nil {
+			t.Errorf("%d of %d: the log and the rule disagree", c.k, c.n)
+		}
+	}
+	for _, c := range []struct{ n, k int }{{4, 3}, {5, 4}, {6, 4}, {7, 5}, {32, 17}} {
+		if _, err := f.open(KindGuardians, next[:c.n*keySize], "", uint64(c.k), f.t0, day); err != nil {
+			t.Errorf("%d of %d: %v", c.k, c.n, err)
+		}
+		if err := RecoveryReady(c.n, c.k, true); err != nil {
+			t.Errorf("%d of %d: the log took it and RecoveryReady refuses: %v", c.k, c.n, err)
+		}
+	}
+	if _, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0, day); err != nil {
+		t.Errorf("a rehearsal's one key: %v", err)
 	}
 }
 
@@ -574,8 +601,8 @@ func TestCertStale(t *testing.T) {
 	if f.log.Snapshot().CertStale() {
 		t.Fatal("stale right after a certificate")
 	}
-	set := f.gpub[:3*keySize] // drops guardian 3, adds no one: no proof of possession needed
-	id, err := f.open(KindGuardians, set, "", 2, f.t0, day)
+	set := f.gpub // the same four keys: no new key, so no proof of possession needed
+	id, err := f.open(KindGuardians, set, "", 3, f.t0, day)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +617,7 @@ func TestCertStale(t *testing.T) {
 	if !s.CertStale() || before.CertStale() {
 		t.Fatalf("stale %v after the change, %v in the snapshot before it", s.CertStale(), before.CertStale())
 	}
-	f.add(t, groupKey(2), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 2, now+7200, groupKey(2)), f.guardians, 0, 1)}})
+	f.add(t, groupKey(2), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 2, now+7200, groupKey(2)), f.guardians, 0, 1, 2)}})
 	if f.log.Snapshot().CertStale() || f.log.Snapshot().Cert().Epoch != 2 {
 		t.Fatal("the new set's certificate did not clear the mark")
 	}

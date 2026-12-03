@@ -115,6 +115,11 @@ A key is 64 hex digits of an Ed25519 key or a peer ID. A request stays open for 
 guardian who cannot reach a gateway can give `sign --payload <hex> --print` and send the
 signature on.
 
+A new set must be one recovery can use: with n keys and k signers, k is below n and 2k - n is
+above 1, so 3 of 4 is the smallest set, and the request is refused otherwise. The first set
+(set when the network is made) is not held to this. A members log that already holds a weaker
+guardian set entry fails to load at that entry; cut it there or rebuild it.
+
 Rehearse the recovery once after you set the guardians, and again when they change.
 
 ## Not built yet

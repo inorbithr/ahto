@@ -404,8 +404,8 @@ recovery (#286).
   has one caller, `src/agent/dispatch.go:362`.
 - The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
   (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
-  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
-  and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
+  (:695-708) are CA-only; `LogV2.append` (:1167) splits a fork from a bad entry (:1182). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differed
+  (fixed in #442, see below), and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
 - No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
   re-signing after a compromise.
 
@@ -418,7 +418,7 @@ dropped to keep CI well inside its 120 s limit.
 
 **Built.** `atlas/specs/Common.tla`, `DataOut.tla` with `DataOut.cfg` and three windows
 (`revoke`, `unnamed`, `voter`), and `LogV2.tla` with `LogV2.cfg`, `LogV2.guardians.cfg` and
-three windows (`forkclass`, `recovery`, `carekey`). Meaning of each property and its
+two windows (`forkclass`, `carekey`) and the kept `recovery` cfg (a window until #442). Meaning of each property and its
 mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
 `ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
 
@@ -428,8 +428,7 @@ not describe an attack):
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
 3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
 4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
-5. `NewSetRecoverable` (`LogV2.recovery`): the log's guardian-set check and `RecoveryReady`
-   are two checks; tracked in #442.
+5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below).
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
    after the genesis; tracked in #441.
 
@@ -437,3 +436,34 @@ The state checkpoint in `src/p2p/checkpoint.go` holds no entry. `KindCheckpoint`
 
 **Left.** The repository-serving code of RFC 0008 chunk 5 must keep `RepoOnlyShared` and its
 spec must follow it. Leases and co-signing keep the Go model as their check.
+
+## Built: the log refuses a guardian set recovery cannot use (2026-12-03, issue #442)
+
+**Asked.** The log's `apply` took any guardian set `CheckGuardians` accepts (1 to 32 distinct
+Ed25519 keys, `n/2 < k <= n`), while `RecoveryReady` refuses `k >= n` and `2k - n <= 1`.
+A 2 of 3 or 3 of 3 set could become authoritative and then never be recoverable.
+
+**Found.** The model window `NewSetRecoverable` (`LogV2.recovery`) reproduced it. In the code
+the two rules lived in two places: `CheckGuardians` in `openQuorum`, and an inline n and k
+test inside `RecoveryReady`, asked by the CLI alone. A rehearsal uses one throwaway key with
+`k = 1`, so it cannot take the stricter rule. The genesis set is checked by `CheckGuardians`
+at the genesis and tests and dev networks start from 1 of 1 and 2 of 3.
+
+**Decided.** One new rule, folded from `RecoveryReady`: `RecoverableSet(n, k)`.
+`CheckNewGuardians` is `CheckGuardians` plus `RecoverableSet`; `openQuorum` asks it for a
+`KindGuardians` entry and `SetGuardians` (`src/identity/guardians.go`) asks it before it builds
+the entry. `RecoveryReady` calls `RecoverableSet` and then checks the rehearsal. The genesis
+and `KindRehearsal` keep `CheckGuardians`. For a log that already holds a weak
+`KindGuardians` entry the choice is to reject on apply, as for any rule a load checks:
+replay stops at that entry with `ErrBadEntry`, so no weak set can ever be authoritative. Entry
+times are not wall-clock checked, so a cutoff that spares old entries could be bypassed, and
+no state-free test tells an old entry from a new one. `VerifyVersion` is now 2, so every node
+re-checks its held entries once. A log with such an entry must be cut at it or rebuilt.
+
+**Built.** `RecoverableSet` and `CheckNewGuardians` (`src/p2p/quorum.go`), the `SetGuardians`
+call, `VerifyVersion = 2`, `TestGuardianChangeMustRecover` and the weak cases in
+`TestSetGuardiansRefused`; the existing quorum tests now use 3 of 4 sets. `LogV2.tla` has
+`Recoverable(n, k)` as a guard on `SetGuardians`, no `weak` variable, and `NewSetRecoverable`
+as a state invariant; `LogV2.recovery.cfg` expects a pass. Against the old model
+(`git show HEAD:atlas/specs/LogV2.tla`) `mise run spec:check LogV2.recovery` reported
+"NewSetRecoverable violated"; against the new one it passes (3592 states).

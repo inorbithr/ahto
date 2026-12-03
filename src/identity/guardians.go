@@ -75,7 +75,7 @@ func (s *Service) SetGuardians(ctx context.Context, req *identityv1.SetGuardians
 		named = named || g.GetLabel() != ""
 	}
 	k := uint64(max(req.GetThreshold(), 0))
-	if err := p2p.CheckGuardians(keys, k); err != nil {
+	if err := p2p.CheckNewGuardians(keys, k); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if !named {
