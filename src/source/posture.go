@@ -208,6 +208,32 @@ func (s *Server) warm(st *state) {
 		}
 		ev.Str("repo", row.DisplayName).Int64("manifest_seq", st.seq).Dur("took", time.Since(start)).Msg("source: security warmed")
 	}
+	// The code indexes last, one at a time: a code search finds its index ready instead
+	// of running git grep while the first one builds (ADR 0045).
+	for _, row := range st.live {
+		select {
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		r, ok := st.repos[row.RepoID]
+		if !ok || s.codeIndexes == nil {
+			continue
+		}
+		if !s.hold(st) {
+			return
+		}
+		head, err := r.Head(s.ctx, "commit")
+		if err == nil {
+			_, err = s.codeIndex(s.ctx, st, r, head, true)
+		}
+		st.users.Done()
+		if err != nil {
+			s.logger.Warn().Err(err).Str("repo", row.DisplayName).Msg("source: code index not warmed")
+		}
+	}
 }
 
 // feedsOf names the advisory, KEV and EPSS files of the manifests, the tables a security

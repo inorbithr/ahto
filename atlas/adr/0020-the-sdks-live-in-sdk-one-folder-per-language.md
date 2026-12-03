@@ -99,3 +99,13 @@ flowchart LR
   googleapis-common-protos 1.76.0. `uv build` makes a wheel.
 - `tsc` (strict, `erasableSyntaxOnly`) passes on the TypeScript package with
   @bufbuild/protobuf 2.17.0.
+
+## Regenerated for identity CheckpointLog (2026-12-03, issue #450)
+
+- `mise run proto:sdk` ran with no Buf Schema Registry login (the remote plugins are public, pinned
+  in `proto/buf.gen.sdk.yaml`). The earlier note that it needs the registry means network access
+  to buf.build, not an account.
+- `sdk/python`, `sdk/rust` and `sdk/ts` now carry the `/v1/identity/checkpoint` RPC from #443/#451.
+  The same run also refreshed the agent, debug, function, source and task modules, which had
+  drifted since the last run because `proto:sdk` is not checked in CI. No file was edited by hand.
+- Checked with `git diff --stat` only. The Rust crate, Python imports and `tsc` were not rerun.

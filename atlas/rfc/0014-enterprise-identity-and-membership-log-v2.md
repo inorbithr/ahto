@@ -2954,19 +2954,35 @@ is what is left of the 10 MB target of issue 274 at 100,000 entries.
   `walkLog` that yields the raw bytes, hash and parse. The walk in
   `p2p/authority/group.go` reads a different thing (a group's own entries) and stays.
 
-**Results** (M4 Pro, benchtime 3x, 100,000 entries, store=file):
+**Second pass (2026-12-03, issue 439).** The same benchmark, same machine, again:
 
-| mode | before | after |
-|---|---|---|
-| marker | 42.5 MB | 20.05 MB |
-| checkpoint | 23.4 MB | 20.24 MB |
+- `binding` fields are ordered to remove padding (80 B to 72 B objects, which fell in a
+  smaller size class).
+- A principal holds its first peer and first credential inline (`peer0`, `cred0`) and the
+  rest, and its scoped roles, in an optional `extra`. The generic `backrefs` slab is gone.
+  The common person has one peer and one credential, so no map or slice is allocated.
+- `view.scoped` is a pointer to a slice, so a person with no scopes pays 8 B, not 24 B.
+- The strings the maps are keyed by (person ids, peer ids, credential keys) are packed in
+  64 KB chunks (`keys` in `src/p2p/keys.go`). A 38 B id used to take a 48 B size class.
+  No second interning helper existed in `src/p2p`, so this is the only one.
+- Wire and disk formats are unchanged; behaviour is unchanged.
 
-**Not met.** The target is 10 MB; the gap is about 10 MB. What is left is about 770 B per
-person (25,000 persons in 100,000 entries): the principal (~141 B), the peers binding with
-its peer.ID key and map slot (~169 B), the credentials binding, 64 B of grant backing per
-grant, the `held` layers (3 to 4 MB), the backrefs slab (0.75 MB) and the entries offset
-index (0.77 MB). Go map string keys also cost one allocation each. Reaching 10 MB needs a
-slab or arena layout with fixed-size keys, an open follow-up.
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, store=file, 2026-12-03):
+
+| mode | before issue 423 | after 423 (PR 440) | after 439 |
+|---|---|---|---|
+| marker | 42.5 MB | 20.05 MB | 17.00 MB |
+| checkpoint | 23.4 MB | 20.24 MB | 17.00 MB |
+
+**Not met.** The target is 10 MB; the gap is about 7 MB. What is left is about 650 B per
+person (25,000 persons in 100,000 entries): Go map slots and swiss-table control bytes for
+the four maps (who, peers, creds, and their `layered` tops), one `binding` and one
+`principal` object per row, the `held` layers (3 to 4 MB) and the entries offset index
+(0.77 MB). A fixed-size-key slab for the bindings alone would save about 3 MB, because the
+maps still need a key. Reaching 10 MB needs a persistent state (the snapshot shares the
+state's maps instead of layering copies of them) with person-indexed views, which touches
+consensus code and `snapshot.go` construction. Decided: ship the measured gain and open
+that as its own follow-up.
 
 ## Signed checkpoint entry (2026-12-03, issue 405)
 
@@ -3057,3 +3073,42 @@ key; with it, the log grows by one and its checkpoint age is zero).
 
 Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
 draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
+
+## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
+
+Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
+holder signs it on an offline machine, the gateway takes the signed entry.
+
+Found: `LogV2.CheckpointDraft` already made the draft and `Group.Add` sealed and committed it
+in one step with a key in the process. The signature covers the entry's bytes under the
+network's domain prefix, and those bytes name the CA as signer, the index and the previous
+hash. So the offline step needs only the unsigned bytes, the network id and the key file
+(`p2p.LoadKey`, `CAKeyPath`). `domainV2.seal` already built those bytes; the admit and
+invite flows sign in one place and have no draft step, so there was no pattern to reuse. The
+`CheckpointLog` RPC, `openGateway` and `callProto` already carry the call.
+
+Decided and built:
+- One RPC, no new path: `CheckpointLogRequest` gains `draft` and `signed`, the response gains
+  `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
+  and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
+  set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+  returns the body for the log's own state, with the CA from the genesis as signer.
+  `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
+  checkpoint made for that key, so the offline tool signs nothing else.
+- `Group.CommitCheckpoint` commits a signed entry through the group and refuses any other
+  kind. A fork or gap (another entry took the index) is FailedPrecondition: take a new draft.
+  A bad entry is InvalidArgument. The same entry again is harmless.
+- CLI, base64 text so it moves by file or pipe: `ahto p2p ca checkpoint --draft` (gateway),
+  `--sign FILE` (offline, no gateway, reads the config and the key file), `--submit FILE`
+  (gateway). One of the three at a time.
+- No new RPC, so the API catalog count is unchanged.
+
+Tests: `TestOfflineCheckpoint` (`src/p2p`: signed from bytes, appended, stale draft is a
+fork, wrong key and wrong kind refused), `TestOfflineCheckpointCommit` (`authority`),
+`TestCheckpointLogOffline` (`src/identity`: codes), `TestP2PCACheckpoint` (`cli`: draft, sign,
+submit end to end on a node with no CA key).
+
+Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
+entry, so a busy network may need a retry; the draft is not checked by the CA machine
+beyond kind and key, since it cannot see the log (it signs what the gateway shows).

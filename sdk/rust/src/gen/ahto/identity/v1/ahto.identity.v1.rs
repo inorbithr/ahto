@@ -1100,6 +1100,17 @@ pub struct StartRecoveryRehearsalResponse {
     #[prost(message, optional, tag="1")]
     pub request: ::core::option::Option<QuorumRequest>,
 }
+/// CheckpointLogRequest is the input of CheckpointLog. It takes no fields.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckpointLogRequest {
+}
+/// CheckpointLogResponse is the output of CheckpointLog.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckpointLogResponse {
+    /// How many entries the log holds after the checkpoint, the checkpoint included.
+    #[prost(uint64, tag="1")]
+    pub entries: u64,
+}
 /// SignQuorumRequestRequest is the input of SignQuorumRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SignQuorumRequestRequest {

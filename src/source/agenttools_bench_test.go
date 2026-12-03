@@ -137,12 +137,15 @@ func benchRepo(b testing.TB) string {
 }
 
 // benchServer crawls and parses w into a lake and answers the source server and its one
-// repository's id.
-func benchServer(b testing.TB, w string) (*Server, string) {
+// repository's id. set changes the settings first.
+func benchServer(b testing.TB, w string, set ...func(*lake.Settings)) (*Server, string) {
 	b.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(b.TempDir(), "lake")
+	for _, f := range set {
+		f(&s)
+	}
 	crawlParsed(b, s, w)
 	srv, err := New(s, "bench", zerolog.Nop())
 	if err != nil {

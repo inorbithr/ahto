@@ -4948,9 +4948,16 @@ func (x *StartRecoveryRehearsalResponse) GetRequest() *QuorumRequest {
 	return nil
 }
 
-// CheckpointLogRequest is the input of CheckpointLog. It takes no fields.
+// CheckpointLogRequest is the input of CheckpointLog. With neither field set, the node signs
+// the checkpoint with the CA key it holds. The two fields are the offline flow, which needs
+// no CA key on the node: draft, sign elsewhere, submit.
 type CheckpointLogRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Return an unsigned checkpoint draft in the answer instead of appending one.
+	Draft bool `protobuf:"varint,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	// A checkpoint entry the CA signed offline from a draft; the node commits it. Set at
+	// most one of draft and signed.
+	Signed        []byte `protobuf:"bytes,2,opt,name=signed,proto3" json:"signed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4985,11 +4992,28 @@ func (*CheckpointLogRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_identity_v1_identity_proto_rawDescGZIP(), []int{65}
 }
 
+func (x *CheckpointLogRequest) GetDraft() bool {
+	if x != nil {
+		return x.Draft
+	}
+	return false
+}
+
+func (x *CheckpointLogRequest) GetSigned() []byte {
+	if x != nil {
+		return x.Signed
+	}
+	return nil
+}
+
 // CheckpointLogResponse is the output of CheckpointLog.
 type CheckpointLogResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// How many entries the log holds after the checkpoint, the checkpoint included.
-	Entries       uint64 `protobuf:"varint,1,opt,name=entries,proto3" json:"entries,omitempty"`
+	Entries uint64 `protobuf:"varint,1,opt,name=entries,proto3" json:"entries,omitempty"`
+	// The unsigned checkpoint draft, when the request asked for one: the bytes the CA key
+	// signs (`ahto p2p ca checkpoint --sign`). Stale once another entry is appended.
+	Draft         []byte `protobuf:"bytes,2,opt,name=draft,proto3" json:"draft,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5029,6 +5053,13 @@ func (x *CheckpointLogResponse) GetEntries() uint64 {
 		return x.Entries
 	}
 	return 0
+}
+
+func (x *CheckpointLogResponse) GetDraft() []byte {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
 }
 
 // SignQuorumRequestRequest is the input of SignQuorumRequest.
@@ -6020,10 +6051,13 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\"\x1f\n" +
 	"\x1dStartRecoveryRehearsalRequest\"[\n" +
 	"\x1eStartRecoveryRehearsalResponse\x129\n" +
-	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\"\x16\n" +
-	"\x14CheckpointLogRequest\"1\n" +
+	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\"D\n" +
+	"\x14CheckpointLogRequest\x12\x14\n" +
+	"\x05draft\x18\x01 \x01(\bR\x05draft\x12\x16\n" +
+	"\x06signed\x18\x02 \x01(\fR\x06signed\"G\n" +
 	"\x15CheckpointLogResponse\x12\x18\n" +
-	"\aentries\x18\x01 \x01(\x04R\aentries\"j\n" +
+	"\aentries\x18\x01 \x01(\x04R\aentries\x12\x14\n" +
+	"\x05draft\x18\x02 \x01(\fR\x05draft\"j\n" +
 	"\x18SignQuorumRequestRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x1c\n" +

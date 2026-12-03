@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -51,28 +53,98 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 		}, {
 			Name:  "checkpoint",
 			Usage: "append a CA-signed checkpoint to the membership log now",
-			Description: "A node with no marker starts from it instead of replaying the log (RFC 0014). It asks " +
-				"the running gateway, as this node's owner, which signs with the CA key it holds: run the " +
-				"gateway with authority.checkpoint_every set, on the machine that holds the CA key. The key " +
-				"never leaves that machine.",
-			Flags:  []ucli.Flag{listenFlag},
+			Description: "A node with no marker starts from it instead of replaying the log (RFC 0014). By " +
+				"default it asks the running gateway, as this node's owner, which signs with the CA key it " +
+				"holds: run the gateway with authority.checkpoint_every set, on the machine that holds the " +
+				"CA key. To keep the key off every gateway: --draft prints an unsigned checkpoint from the " +
+				"gateway, --sign FILE signs it on the offline CA machine with the key file and no gateway, " +
+				"and --submit FILE hands the signed entry to the gateway. FILE - is standard input. A " +
+				"draft goes stale once another entry lands; take a new one.",
+			Flags: []ucli.Flag{
+				network, caKeyFlag, listenFlag,
+				&ucli.BoolFlag{Name: "draft", Usage: "print an unsigned checkpoint draft (base64), to sign offline"},
+				&ucli.StringFlag{Name: "sign", Usage: "sign the draft in `FILE` with the CA key, offline, and print the signed entry"},
+				&ucli.StringFlag{Name: "submit", Usage: "hand the signed entry in `FILE` to the gateway"},
+			},
 			Action: p2pCACheckpoint,
 		}},
 	}
 }
 
-// p2pCACheckpoint asks the running CA-holder gateway for one checkpoint.
+// p2pCACheckpoint is `ahto p2p ca checkpoint`: one of the three offline steps, or, with no
+// flag, a checkpoint the gateway signs with the CA key it holds.
 func p2pCACheckpoint(ctx context.Context, cmd *ucli.Command) error {
+	if cmd.Bool("draft") && (cmd.String("sign") != "" || cmd.String("submit") != "") || cmd.String("sign") != "" && cmd.String("submit") != "" {
+		return errors.New("p2p ca checkpoint: give one of --draft, --sign and --submit")
+	}
+	if f := cmd.String("sign"); f != "" {
+		return p2pCASignCheckpoint(ctx, cmd, f)
+	}
+	req := &identityv1.CheckpointLogRequest{Draft: cmd.Bool("draft")}
+	if f := cmd.String("submit"); f != "" {
+		b, err := readBase64(cmd, f)
+		if err != nil {
+			return err
+		}
+		req.Signed = b
+	}
 	gw, err := openGateway(ctx, cmd)
 	if err != nil {
 		return err
 	}
 	var res identityv1.CheckpointLogResponse
-	if err := gw.call(ctx, http.MethodPost, "/v1/identity/checkpoint", &identityv1.CheckpointLogRequest{}, &res); err != nil {
+	if err := gw.call(ctx, http.MethodPost, "/v1/identity/checkpoint", req, &res); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.Writer, "checkpoint signed; the log holds %d entries\n", res.GetEntries())
+	if req.Draft {
+		_, err = fmt.Fprintln(cmd.Writer, base64.StdEncoding.EncodeToString(res.GetDraft()))
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Writer, "checkpoint committed; the log holds %d entries\n", res.GetEntries())
 	return err
+}
+
+// p2pCASignCheckpoint signs the draft in file with the CA key file, on this machine and with
+// no gateway, and prints the signed entry. It signs a checkpoint draft for that key and
+// nothing else.
+func p2pCASignCheckpoint(ctx context.Context, cmd *ucli.Command, file string) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	draft, err := readBase64(cmd, file)
+	if err != nil {
+		return err
+	}
+	key, _, err := p2p.LoadKey(caKeyPath(cmd, s, n), false)
+	if err != nil {
+		return err
+	}
+	signer, err := p2p.Ed25519(key)
+	if err != nil {
+		return err
+	}
+	raw, err := p2p.SignCheckpoint(n.ID, signer, draft)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.Writer, base64.StdEncoding.EncodeToString(raw))
+	return err
+}
+
+// readBase64 reads a base64 file, or standard input for "-".
+func readBase64(cmd *ucli.Command, file string) ([]byte, error) {
+	var b []byte
+	var err error
+	if file == "-" {
+		b, err = io.ReadAll(cmd.Root().Reader)
+	} else {
+		b, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
 }
 
 func p2pAdmitCommand(network ucli.Flag) *ucli.Command {

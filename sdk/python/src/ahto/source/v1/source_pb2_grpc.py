@@ -313,9 +313,9 @@ class SourceServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListAuthors(self, request, context):
-        """Lists every author of the commits that change a file or a directory along the
-        first-parent history of a commit, the most commits first, with the author times of
-        their first and last such commit.
+        """Lists every author of the commits that change a file or a directory in the full
+        history reachable from a commit (not only its first-parent chain), merges left out,
+        the most commits first, with the author times of their first and last such commit.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -347,8 +347,10 @@ class SourceServiceServicer:
 
     def RunQuery(self, request, context):
         """Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
-        table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
-        statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+        table, as `ahto query sql` does, and returns its first rows as JSON values; the
+        statement may not recurse (WITH RECURSIVE), name a schema or catalog (commits, not
+        lake.commits), use SUMMARIZE or DESCRIBE, or run past its timeout (10 s unless set, at
+        most 60 s). Any other statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
         as Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is
         INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
         is DuckDB's and the error carries a QueryError detail with where it points.
@@ -360,8 +362,9 @@ class SourceServiceServicer:
     def GetSchema(self, request, context):
         """Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
         what it holds; set table to read one, since all of them run to tens of kilobytes. It
-        prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-        refs and snapshots say which repository has them. The tables the lake's functions
+        prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and
+        blobs are shared by every repository; repo_commits, refs and snapshots say which
+        repository has them. The tables the lake's functions
         wrote (fn_<name>) come last, with the columns their manifests gave them.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
