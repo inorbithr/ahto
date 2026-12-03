@@ -72,3 +72,17 @@ Update 2026-12-03 (two flaky tests, each failed once in CI on a PR that did not 
   head and tail trim fails the first (800003 steps against 700000); a rescan per diagonal
   fails the second (23549553 steps against 100000). TS has no shared wait helper in
   `ui/app/test`; none was needed since nothing waits.
+
+Update 2026-12-03 (`TestIndexesThatDoNotFitLogOneLine` raced under `-race`, issue 504):
+
+- Seen on main at 98fe9c34: 2 of 10 runs of `go test -race -count=10 -run TestIndexesThatDoNotFitLogOneLine`
+  failed. The report had two stacks. The test goroutine wrote `srv.logger` and
+  `srv.codeIndexes` (`searchindex_test.go`, after `serveParsed`). The warm goroutine that
+  `Server.Start` launches through `refresh` read them (`posture.go` `warm`, `codeindex.go`
+  `codeIndex`, `searchindex.go` `searchIndex`). The log buffer was already the locked
+  `testwait.Buffer`; the fault was setting server fields after `Start`, not the buffer. Product
+  code is fine: those fields are set once in `New`.
+- Fix, test only: the test builds the server with `New`, sets the logger and cache, then calls
+  `refresh`. Without `Start` nothing warms, so nothing reads the fields while they are set, and
+  warm cannot add or evict entries in the 1000-byte cache the test counts on. `parsedLake` is
+  the lake half of `serveParsed`, split out so both use one fixture setup.
