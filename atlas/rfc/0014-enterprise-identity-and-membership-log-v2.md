@@ -3057,3 +3057,42 @@ key; with it, the log grows by one and its checkpoint age is zero).
 
 Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
 draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
+
+## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
+
+Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
+holder signs it on an offline machine, the gateway takes the signed entry.
+
+Found: `LogV2.CheckpointDraft` already made the draft and `Group.Add` sealed and committed it
+in one step with a key in the process. The signature covers the entry's bytes under the
+network's domain prefix, and those bytes name the CA as signer, the index and the previous
+hash. So the offline step needs only the unsigned bytes, the network id and the key file
+(`p2p.LoadKey`, `CAKeyPath`). `domainV2.seal` already built those bytes; the admit and
+invite flows sign in one place and have no draft step, so there was no pattern to reuse. The
+`CheckpointLog` RPC, `openGateway` and `callProto` already carry the call.
+
+Decided and built:
+- One RPC, no new path: `CheckpointLogRequest` gains `draft` and `signed`, the response gains
+  `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
+  and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
+  set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+  returns the body for the log's own state, with the CA from the genesis as signer.
+  `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
+  checkpoint made for that key, so the offline tool signs nothing else.
+- `Group.CommitCheckpoint` commits a signed entry through the group and refuses any other
+  kind. A fork or gap (another entry took the index) is FailedPrecondition: take a new draft.
+  A bad entry is InvalidArgument. The same entry again is harmless.
+- CLI, base64 text so it moves by file or pipe: `ahto p2p ca checkpoint --draft` (gateway),
+  `--sign FILE` (offline, no gateway, reads the config and the key file), `--submit FILE`
+  (gateway). One of the three at a time.
+- No new RPC, so the API catalog count is unchanged.
+
+Tests: `TestOfflineCheckpoint` (`src/p2p`: signed from bytes, appended, stale draft is a
+fork, wrong key and wrong kind refused), `TestOfflineCheckpointCommit` (`authority`),
+`TestCheckpointLogOffline` (`src/identity`: codes), `TestP2PCACheckpoint` (`cli`: draft, sign,
+submit end to end on a node with no CA key).
+
+Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
+entry, so a busy network may need a retry; the draft is not checked by the CA machine
+beyond kind and key, since it cannot see the log (it signs what the gateway shows).

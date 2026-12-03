@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -528,6 +529,41 @@ func TestCheckpointSchedule(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if log.Len() != base+5 {
 		t.Fatalf("a checkpoint with the schedule off: %d entries", log.Len())
+	}
+}
+
+// The group commits a checkpoint the CA signed offline from a draft, with no CA key in the
+// process, and refuses any other kind of entry and a draft another entry overtook.
+func TestOfflineCheckpointCommit(t *testing.T) {
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	caKey, _ := p2p.KeyV2(ca)
+	src := founded(t, ca, guardianKeys, 3)
+	log := p2p.NewLogV2("acme", caKey, methods)
+	g := openGroup(t, t.TempDir(), log)
+	defer func() { _ = g.Close() }()
+	for _, f := range src.Since(0) {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body, err := log.CheckpointUnsigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := p2p.SignCheckpoint("acme", ca, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := log.Len()
+	if err := g.CommitCheckpoint(raw, time.Second); err != nil || log.Len() != n+1 {
+		t.Fatalf("len %d, %v", log.Len(), err)
+	}
+	if err := g.CommitCheckpoint(raw, time.Second); err != nil && !errors.Is(err, p2p.ErrFork) {
+		t.Fatalf("the same entry again: %v", err)
+	}
+	person, _ := log.Seal(ca, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}})
+	if err := g.CommitCheckpoint(person, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+		t.Fatalf("a person entry: %v", err)
 	}
 }
 

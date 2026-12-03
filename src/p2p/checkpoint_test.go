@@ -352,3 +352,49 @@ func TestOnSigned(t *testing.T) {
 		t.Fatalf("%v, %v, %d calls", ok, err, len(got))
 	}
 }
+
+// A checkpoint draft is signed on another machine from its bytes and the network id alone, and
+// the log takes the result like one it signed itself. It signs nothing else, and a draft that
+// another entry overtook is a fork.
+func TestOfflineCheckpoint(t *testing.T) {
+	f := newV2(t)
+	randomRun(t, f, 17, 40, func(int) {})
+	body, err := f.log.CheckpointUnsigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := SignCheckpoint(f.log.Network(), f.ca, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := f.log.Len()
+	if added, err := f.log.Append(raw); err != nil || !added || f.log.Len() != n+1 {
+		t.Fatalf("added %v, len %d, %v", added, f.log.Len(), err)
+	}
+	e, err := ParseV2(raw)
+	if err != nil || e.Kind != KindCheckpoint {
+		t.Fatalf("kind %d, %v", e.Kind, err)
+	}
+
+	stale, err := f.log.CheckpointUnsigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
+	raw, err = SignCheckpoint(f.log.Network(), f.ca, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(raw); !errors.Is(err, ErrFork) {
+		t.Fatalf("stale draft: %v", err)
+	}
+
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	if _, err := SignCheckpoint(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("another key: %v", err)
+	}
+	body[1] = KindDelegate
+	if _, err := SignCheckpoint(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("another kind: %v", err)
+	}
+}
