@@ -822,7 +822,7 @@ by `mise run sandbox:image`, one root test binary built as an ordinary user and 
   connection to the model route closing after the run. The guest ran the real `claude` binary of the
   image; its model API was a local fake over TLS (a made-up key, the peer trusting the fake's
   certificate), which answered a Bash tool call and then a final text. No real key or token was used.
-- What the two-gateway setup needs, found the hard way (not in the docs before): both nodes are
+- What the two-gateway setup needs, what it needs: both nodes are
   authority members, the CA node runs `ahto p2p ca init` after `authority.member` is set so the founding
   log (the "genesis" file) exists, and the first run needs the group to elect a leader. With both nodes
   as voters from the start, no leader appeared in two minutes and sign-in failed with "the network has
