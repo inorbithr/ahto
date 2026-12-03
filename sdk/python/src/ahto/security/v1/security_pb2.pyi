@@ -381,7 +381,7 @@ class DependencyCounts(_message.Message):
     def __init__(self, total: _Optional[int] = ..., direct: _Optional[int] = ..., by_ecosystem: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ...) -> None: ...
 
 class GetPostureResponse(_message.Message):
-    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code")
+    __slots__ = ("repo", "commit", "grade", "grade_reason", "findings", "by_severity", "kev", "fixable", "advisories", "oldest_open_published", "dependencies", "exposure", "manifests", "manifests_truncated", "manifest_seq", "by_kind", "code", "vex")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     GRADE_FIELD_NUMBER: _ClassVar[int]
@@ -399,6 +399,7 @@ class GetPostureResponse(_message.Message):
     MANIFEST_SEQ_FIELD_NUMBER: _ClassVar[int]
     BY_KIND_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
+    VEX_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     grade: Grade
@@ -416,7 +417,8 @@ class GetPostureResponse(_message.Message):
     manifest_seq: int
     by_kind: _containers.RepeatedCompositeFieldContainer[Facet]
     code: CodeScan
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ...) -> None: ...
+    vex: VexSummary
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., grade: _Optional[_Union[Grade, str]] = ..., grade_reason: _Optional[str] = ..., findings: _Optional[int] = ..., by_severity: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., kev: _Optional[int] = ..., fixable: _Optional[int] = ..., advisories: _Optional[int] = ..., oldest_open_published: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., dependencies: _Optional[_Union[DependencyCounts, _Mapping]] = ..., exposure: _Optional[_Iterable[_Union[Exposure, _Mapping]]] = ..., manifests: _Optional[_Iterable[_Union[Manifest, _Mapping]]] = ..., manifests_truncated: _Optional[bool] = ..., manifest_seq: _Optional[int] = ..., by_kind: _Optional[_Iterable[_Union[Facet, _Mapping]]] = ..., code: _Optional[_Union[CodeScan, _Mapping]] = ..., vex: _Optional[_Union[VexSummary, _Mapping]] = ...) -> None: ...
 
 class CodeScan(_message.Message):
     __slots__ = ("files", "skipped", "bytes", "truncated", "counted")
@@ -533,7 +535,7 @@ class ListFindingsRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., severity_min: _Optional[_Union[Severity, str]] = ..., kev_only: _Optional[bool] = ..., fixable_only: _Optional[bool] = ..., direct_only: _Optional[bool] = ..., ecosystem: _Optional[str] = ..., query: _Optional[str] = ..., order: _Optional[_Union[FindingOrder, str]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., kinds: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Finding(_message.Message):
-    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint")
+    __slots__ = ("id", "kind", "advisory", "also", "ecosystem", "package", "version", "paths", "direct", "fixed_version", "fixed_commit", "rule", "introduced_commit", "fixed_commits", "severity", "path", "line", "rule_id", "cwe", "title", "fingerprint", "vex")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     ADVISORY_FIELD_NUMBER: _ClassVar[int]
@@ -555,6 +557,7 @@ class Finding(_message.Message):
     CWE_FIELD_NUMBER: _ClassVar[int]
     TITLE_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    VEX_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     advisory: Advisory
@@ -576,7 +579,42 @@ class Finding(_message.Message):
     cwe: str
     title: str
     fingerprint: str
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ...) -> None: ...
+    vex: Vex
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., advisory: _Optional[_Union[Advisory, _Mapping]] = ..., also: _Optional[_Iterable[str]] = ..., ecosystem: _Optional[str] = ..., package: _Optional[str] = ..., version: _Optional[str] = ..., paths: _Optional[_Iterable[str]] = ..., direct: _Optional[bool] = ..., fixed_version: _Optional[str] = ..., fixed_commit: _Optional[str] = ..., rule: _Optional[str] = ..., introduced_commit: _Optional[str] = ..., fixed_commits: _Optional[_Iterable[str]] = ..., severity: _Optional[_Union[Severity, str]] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., rule_id: _Optional[str] = ..., cwe: _Optional[str] = ..., title: _Optional[str] = ..., fingerprint: _Optional[str] = ..., vex: _Optional[_Union[Vex, _Mapping]] = ...) -> None: ...
+
+class Vex(_message.Message):
+    __slots__ = ("status", "justification", "evidence", "author", "date", "source", "lapsed")
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    JUSTIFICATION_FIELD_NUMBER: _ClassVar[int]
+    EVIDENCE_FIELD_NUMBER: _ClassVar[int]
+    AUTHOR_FIELD_NUMBER: _ClassVar[int]
+    DATE_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    LAPSED_FIELD_NUMBER: _ClassVar[int]
+    status: str
+    justification: str
+    evidence: str
+    author: str
+    date: str
+    source: str
+    lapsed: bool
+    def __init__(self, status: _Optional[str] = ..., justification: _Optional[str] = ..., evidence: _Optional[str] = ..., author: _Optional[str] = ..., date: _Optional[str] = ..., source: _Optional[str] = ..., lapsed: _Optional[bool] = ...) -> None: ...
+
+class VexSummary(_message.Message):
+    __slots__ = ("source", "not_affected", "accepted", "lapsed", "error", "warnings")
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    NOT_AFFECTED_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    LAPSED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
+    source: str
+    not_affected: int
+    accepted: int
+    lapsed: int
+    error: str
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, source: _Optional[str] = ..., not_affected: _Optional[int] = ..., accepted: _Optional[int] = ..., lapsed: _Optional[int] = ..., error: _Optional[str] = ..., warnings: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class ListFindingsResponse(_message.Message):
     __slots__ = ("repo", "commit", "findings", "total", "next_page_token", "severities", "ecosystems", "kev", "fixable", "manifest_seq", "kinds", "folders")
