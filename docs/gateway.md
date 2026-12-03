@@ -221,8 +221,9 @@ lake table (what `source_get_schema` answers), and the template
 through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
 `source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
-says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
-`max_bytes` or says `_truncated`, and the input schema and description say the fields.
+says `binary` and `raw_url`. Tool answers are JSON text; in the full list (`?tools=full`) every tool also has an `outputSchema`
+and sends the answer as `structuredContent` beside the text, and the brief default sends text only.
+Each answer fits `max_bytes` or says `_truncated`, and the input schema and description say the fields.
 `function_call` and `function_test` answer their rows as `source_run_query` does, `columns`
 and then `rows` as lists of values, where REST and gRPC keep the column layout of `Batch`;
 an integer is a JSON number up to 2^53 and a string beyond, and a null is null. Their
