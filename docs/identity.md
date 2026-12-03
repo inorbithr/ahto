@@ -41,6 +41,21 @@ p2p:
 this node alone. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
 keeps working as it is; v2 is what `authority.member` turns on.
 
+### Checkpoints
+
+A new member can start from a CA-signed checkpoint entry instead of replaying the whole log.
+Only a process that holds the CA key can sign one, so the key stays off the other members.
+Run the node that has the key (the file `p2p ca init` made, in `p2p.dir`) with
+`authority.checkpoint_every: 1000`. While it leads the group it appends a checkpoint once
+every 1000 entries since the last. Zero, the default, never does.
+
+```sh
+ahto p2p ca checkpoint    # sign one now, on a node run this way
+```
+
+The command asks the running gateway, as the owner or an admin. A node without the CA key
+refuses it.
+
 ## Sign in
 
 `ahto ui` is the first sign-in. On the machine that runs the node, it signs a challenge with the

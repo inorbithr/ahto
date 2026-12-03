@@ -457,7 +457,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	hb := make(chan struct{})
 	var revoked atomic.Pointer[error]
 	// admitted asks Recheck; a caller that fails it stops the run for good. The beat and
-	// the send of the patch both ask it.
+	// the send of every event both ask it (Recheck reads the local log, so it is cheap).
 	admitted := func() bool {
 		if revoked.Load() != nil {
 			return false
@@ -490,8 +490,8 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		if sendErr != nil || revoked.Load() != nil {
 			continue // let the run stop and close its channel
 		}
-		if e.Kind == EventPatch && !admitted() {
-			continue // the caller was removed before its patch: it gets none
+		if !admitted() {
+			continue // the caller was removed: it gets no event after that, the patch least of all
 		}
 		if sendErr = send(&agentv1.DispatchResponse{Event: eventPB(e)}); sendErr != nil {
 			cancel()

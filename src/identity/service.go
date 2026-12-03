@@ -66,6 +66,11 @@ type Service struct {
 	// authority group of a node that founded the network. Nil, invites are refused.
 	Writer Writer
 	Key    crypto.Signer
+	// Checkpoints and CA let CheckpointLog append a CA-signed checkpoint: the group, and the
+	// network's CA key, held only by a node run as the CA holder (authority.checkpoint_every).
+	// Nil, CheckpointLog is refused.
+	Checkpoints Checkpointer
+	CA          crypto.Signer
 	// Self is this node's peer id, the audience of its challenges: a device key signs it,
 	// so a signature made for one node never signs in at another (RFC 0030).
 	Self string

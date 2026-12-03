@@ -93,10 +93,15 @@ func TestLakeSettings(t *testing.T) {
 	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "lake.limits.answer_memory") {
 		t.Errorf("Validate lacks answer_memory: %v", err)
 	}
+	bad.Limits.SearchMemory = "lots"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "lake.limits.search_memory") {
+		t.Errorf("Validate lacks search_memory: %v", err)
+	}
 	for _, ok := range []string{"", "0MiB", "5%", "256MiB", "1GB"} {
 		s.Limits.AnswerMemory = ok
-		if err := s.Validate(); err != nil && strings.Contains(err.Error(), "answer_memory") {
-			t.Errorf("answer_memory %q: %v", ok, err)
+		s.Limits.SearchMemory = ok
+		if err := s.Validate(); err != nil && (strings.Contains(err.Error(), "answer_memory") || strings.Contains(err.Error(), "search_memory")) {
+			t.Errorf("answer_memory or search_memory %q: %v", ok, err)
 		}
 	}
 	for _, ok := range []string{"", "50%", "4GB", "512MiB", "1.5 gb"} {
@@ -152,6 +157,21 @@ func TestAnswerBudget(t *testing.T) {
 	s.SetDefaults()
 	if s.Limits.AnswerMemory != "256MiB" {
 		t.Errorf("default answer_memory = %q", s.Limits.AnswerMemory)
+	}
+}
+
+// search_memory is the code indexes' bound in bytes: the default when empty or invalid
+// (Validate refuses invalid), 0 when off.
+func TestSearchBytes(t *testing.T) {
+	for in, want := range map[string]int64{"": 512 << 20, "lots": 512 << 20, "0MiB": 0, "1GiB": 1 << 30, "64MiB": 64 << 20} {
+		if got := (Limits{SearchMemory: in}).SearchBytes(); got != want {
+			t.Errorf("SearchBytes(%q) = %d, want %d", in, got, want)
+		}
+	}
+	var s Settings
+	s.SetDefaults()
+	if s.Limits.SearchMemory != DefaultSearchMemory {
+		t.Errorf("default search_memory = %q", s.Limits.SearchMemory)
 	}
 }
 
