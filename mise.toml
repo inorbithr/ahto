@@ -75,7 +75,7 @@ description = "ahto setup from this checkout: register the gateway as \"ahto\" w
 run = "go run ./entrypoint --log-level error setup"
 
 [tasks.release]
-description = "Build dist/ tar.gz archives (AHTO_STATIC=1 for the static Linux build) for linux and darwin on amd64 and arm64, with SHA-256 checksums (cgo: a target that is not this machine needs CC)"
+description = "Build dist/ tar.gz archives and raw binaries (AHTO_STATIC=1 for the static Linux build) for linux and darwin on amd64 and arm64, with SHA-256 checksums (cgo: a target that is not this machine needs CC)"
 depends = ["check"]
 run = "scripts/build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 

@@ -55,17 +55,24 @@ install step for `dist/ahto`.
 Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
 on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
 binary reports the tag, and publishes a GitHub release with one `ahto-<os>-<arch>.tar.gz`
-archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), `SHA256SUMS`, `get.sh` and a
-build provenance attestation per archive.
+archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), the raw `ahto-<os>-<arch>`
+binaries beside them for a transition, `SHA256SUMS` (all of them and `get.sh`), `get.sh` and a
+build provenance attestation per file. Asset names and the archive layout are one file,
+`scripts/assets.txt`; `build.sh` reads it, `get.sh` carries a copy and a test keeps both equal
+to `upgrade.Asset`.
 
 The Linux binaries are static: they build inside a pinned Alpine Go image with
 `AHTO_STATIC=1 scripts/build.sh` and link against musl, so one file runs on any Linux, old
 glibc and musl alike, with no minimum glibc. DuckDB's prebuilt libraries call four glibc-only
-functions; `scripts/musl-shim.c` supplies them ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
+functions; `scripts/musl-shim.c` supplies them. The link sets an 8 MiB thread stack
+(`AHTO_STACK_SIZE`, in bytes) as musl's 128 KiB default is small, and the release links
+mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc-dev`) because musl's own malloc made a crawl 2.3
+times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
 Each build installs its own archive with `scripts/get.sh` in a clean machine and runs it: Alpine
 and Debian 12 for Linux, the macOS runner for macOS. A release published before this change
-(v0.1.5 and earlier) carries raw `ahto-<os>-<arch>` files, so `ahto upgrade` from those
-versions needs the new `get.sh` once.
+(v0.1.5 and earlier) carries only raw files. Those clients keep working because the raw files
+stay published; a new `ahto upgrade --version v0.1.5` (or any release before the archives)
+fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get.sh`.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0

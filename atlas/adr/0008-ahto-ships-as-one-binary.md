@@ -129,13 +129,19 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
      per download than xz would be; a later chunk (Homebrew) can offer xz where the tool exists.
   2. **`scripts/get.sh` and `ahto upgrade` read the archive.** `upgrade.Asset` names it and
      `Install` checks the archive's sum, then unpacks the `ahto` entry by its base name into a
-     file beside the target. Old clients (v0.1.5 and earlier) look for the raw file and fail
-     against an archive-only release; they update once with the new `get.sh`.
+     file beside the target. Old clients (v0.1.5 and earlier) look for the raw file, so the raw
+     binaries stay published beside the archives for a transition, with their lines in
+     `SHA256SUMS` (ADR 0018 says when they go). Asset names and the archive layout live in one
+     file, `scripts/assets.txt`, which `build.sh` reads, `get.sh` carries a checked copy of, and
+     a Go test holds `upgrade.Asset` to.
   3. **The Linux binary is static, built on musl.** `AHTO_STATIC=1 scripts/build.sh` links
      with `-linkmode external -extldflags "-static -Wl,--gc-sections <shim>"`. DuckDB's prebuilt
      libraries call four glibc-only functions, `malloc_trim`, `backtrace`, `backtrace_symbols`
      and `__res_init`, which the first static link reported as undefined; `scripts/musl-shim.c`
-     defines them (the first three do nothing, the last calls musl's `res_init`). The release
+     defines them (the first three do nothing, the last calls musl's `res_init`). The link also
+     sets the thread stack size to 8 MiB (`-Wl,-z,stack-size=8388608`, `AHTO_STACK_SIZE`),
+     because musl gives a thread 128 KiB unless the binary says otherwise (`readelf` GNU_STACK
+     size 0x20000 without the flag, 0x800000 with it). The release
      builds in `golang:1.27.4-alpine`, pinned by digest, as the SDK does for iohr (SDK ADR
      0010). `--gc-sections` took 4.3 MB (about 2.5%) off the raw binary.
   4. **No UPX.** Compression of the binary on disk would cost startup time on every run and
@@ -144,9 +150,38 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   bytes raw, 55,898,135 bytes as an archive (v0.1.5: 184,821,264). `--version` ran on
   `alpine:3.22`, `debian:bookworm-slim` and `ubuntu:18.04`, so there is no minimum glibc.
   On Alpine a real crawl of a small local repository parsed 74 files and `ahto query sql`
-  answered. Not proven: linux/arm64 (the release run builds it), DuckDB under heavy load on
-  musl's small default thread stacks and its allocator, and what the stubbed `malloc_trim`
-  and `backtrace` cost (memory held after a big query, and no native stack in a crash).
+  answered. Not proven: linux/arm64 (the release run builds it), and what the stubbed
+  `malloc_trim` and `backtrace` cost (memory held after a big query, and no native stack in a
+  crash).
+- **musl under load (2026-12-03, review of PR #583).** Built in the pinned Alpine image and
+  run in Docker on a 48-core x86_64 server, the web app not embedded (so about 14 MB smaller
+  than a release build). The musl binaries ran in `alpine:3.22`, the glibc build
+  (`golang:1.27.4-bookworm`, dynamic) in `debian:trixie-slim`; both with git, on a copy of a
+  local 32 MB bare clone of this repository. Time and peak RSS, `/usr/bin/time`, three runs
+  for the crawl and the cross join and the distinct count:
+
+  | Workload | musl default malloc | musl and mimalloc | glibc |
+  |---|---|---|---|
+  | `crawl` of the clone | 20.7 to 21.2 s, 1.18 to 1.22 GB | 11.2 to 11.3 s, 1.49 to 1.55 GB | 8.9 to 9.1 s, 1.62 to 1.74 GB |
+  | group by on `commits` | 0.15 s, 128 MB | 0.16 s, 151 MB | 0.15 s, 151 MB |
+  | cross join, 48 threads | 8.25 to 8.29 s, 128 to 131 MB | 8.27 to 8.31 s, 140 MB | 8.25 to 8.26 s, 155 to 158 MB |
+  | `count(distinct hash(i))` over 40 million rows | 1.77 to 1.82 s, 1.07 GB | 1.86 to 1.88 s, 1.10 GB | 1.66 to 1.71 s, 1.09 GB |
+
+  - The heavy queries run as fast on musl as on glibc (the distinct count is 4 to 10% slower).
+    The crawl is not: with musl's own allocator it takes 2.3 times as long as on glibc. The
+    same musl binary in the trixie container took 19 to 21 s, so the gap is the binary, not
+    git or the container. musl's malloc is known to be slow under many threads, and the crawl
+    allocates heavily on many.
+  - **Decided: the release links mimalloc over musl's malloc.** `AHTO_MALLOC_LIB` names
+    Alpine's `libmimalloc.a` (`apk add mimalloc-dev`); it brings the crawl to 11.2 s, 1.2 times
+    glibc's, for about 0.2 MB more binary and a higher peak RSS than plain musl but still below
+    glibc's. mimalloc's `operator new` clashes with libstdc++'s, so the link allows multiple
+    definitions; its C `malloc` family is what DuckDB's allocations use either way. The
+    plain-musl numbers stay here as the reason.
+  - **The 8 MiB stack was not what the workload needed.** A 128 KiB build ran the same crawl
+    (20 to 24 s) and queries without a crash. It stays as a cheap guard
+    for deep recursion on worker threads (a parse of a deeply nested file, a wide query plan),
+    which this workload did not reach; no cost showed in time or RSS.
 - **macOS.** A `curl` download of the v0.1.5 darwin-arm64 asset carries no
   `com.apple.quarantine` attribute (checked with `xattr -l`); a browser download does. Both
   that binary and a local build are ad hoc, linker-signed (`codesign -dv`: Signature=adhoc,
@@ -161,7 +196,9 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   (Alpine and Debian) and a macOS smoke (get.sh, `codesign --verify`, doctor) for each target.
 - **Not proven.** A real tag release run; the workflow runs only on a tag.
 - **Duplicates.** `scripts/get.sh` and `src/upgrade` still each implement the download, the sum
-  check and the asset naming (see ADR 0018). A change to the layout needs both; folding them
+  check (see ADR 0018). The asset naming is now one file, `scripts/assets.txt`, with a Go test
+  that holds `upgrade.Asset`, the `get.sh` copy and `build.sh` to it. The two installers are
+  still two implementations; folding them
   means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
   done here.
 - **Follow-ups.** Homebrew tap and APT (next section, #584 and #586), Windows (zip and MSI).

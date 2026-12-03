@@ -58,7 +58,20 @@ func Newer(current, latest string) bool {
 
 // Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz. It
 // holds one file, ahto-darwin-arm64/ahto (scripts/build.sh writes it, scripts/get.sh reads it).
-func Asset(goos, goarch string) string { return "ahto-" + goos + "-" + goarch + ".tar.gz" }
+func Asset(goos, goarch string) string { return assetPrefix + "-" + goos + "-" + goarch + ArchiveExt }
+
+// The release layout. scripts/assets.txt is the one written copy: build.sh reads it, get.sh
+// carries a checked copy, and a test fails when these differ from it.
+const (
+	assetPrefix = "ahto"
+	// ArchiveExt ends every archive name.
+	ArchiveExt = ".tar.gz"
+	// ArchiveEntry is the file inside an archive, in a folder named like the archive.
+	ArchiveEntry = "ahto"
+)
+
+// Entry is the path of the binary inside the named archive: ahto-linux-amd64/ahto.
+func Entry(asset string) string { return strings.TrimSuffix(asset, ArchiveExt) + "/" + ArchiveEntry }
 
 // Release is one published release.
 type Release struct {
@@ -137,6 +150,10 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	sum, err := sumFor(sums, name)
 	if err != nil {
+		if strings.HasSuffix(name, ArchiveExt) {
+			// Releases up to v0.1.5 have only the raw ahto-<os>-<arch>; this client reads archives.
+			err = fmt.Errorf("%w (releases before the archive layout, v0.1.5 and older, have only raw binaries: install one with the scripts/get.sh of that release)", err)
+		}
 		return "", err
 	}
 	dir := filepath.Dir(target)
@@ -206,7 +223,7 @@ func unpack(archive, dir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hd.Typeflag != tar.TypeReg || filepath.Base(hd.Name) != "ahto" {
+		if hd.Typeflag != tar.TypeReg || filepath.Base(hd.Name) != ArchiveEntry {
 			continue
 		}
 		f, err := os.CreateTemp(dir, ".ahto-upgrade-*")
