@@ -3670,13 +3670,18 @@ Second half (RPC, CLI, session void), same issue:
   `--redelegate` a new admin session and write worked. Open files under the user data
   directory: 0.
 
-- Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; an earlier 1 of 30 on this branch did not repeat. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
+- Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; a first run of 30 on this branch had one failure that no later run reproduced. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
 - Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and
   the log, which takes no entry dated before the last, would then see a guardian's open rekey
   as expired and, since each guardian opens once per rotation, stall recovery. The wall
   clock bound (a time past now and `p2p.WallSkew` is refused) used to sit only in
   `Group.Add`; it now sits in `Group.commit`, which `Add`, `CommitSigned` and the founding
-  log all pass, so no commit path skips it. `Unsigned` stamps the time itself, so only a
+  log all pass, so no commit path skips it. `Group.commit` is the only way a v2 entry
+  reaches the log: the one `raft.Apply` proposal is there, `FSM.Apply` only applies what the
+  leader committed, and the peer sync (`exchange`, `Node.handleSync`) carries the v1
+  `Log`, not `LogV2`, so it has no v2 ingress to bound. The check is deliberately not in
+  `FSM.Apply`, `Restore` or file reload: those must apply what was already accepted the
+  same way on every node, and an old log must still load. `Unsigned` stamps the time itself, so only a
   hand-sealed entry (the CA key holder) could carry a future time. Expiry of a guardian's
   rekey still reads the entry time, which is now at most `WallSkew` ahead of the wall clock
   at commit, so a CA entry can cut a request short by five minutes at most. `opened` is not

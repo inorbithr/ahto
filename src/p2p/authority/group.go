@@ -294,7 +294,7 @@ func (g *Group) Close() (err error) {
 // Add signs d with key as the next entry of the log and commits it through the group, on
 // the leader. It answers the committed entry, or its refusal, or p2p.ErrFork (p2p.ErrGap
 // for a log ahead of the group) when another entry committed at its index first and d must
-// be signed again. Every commit path refuses a time past now and p2p.WallSkew (commit).
+// be signed again. Every commit path refuses a time past now and p2p.WallSkew (commit), the only way an entry reaches the group's log.
 func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error) {
 	raw, err := g.log.Seal(key, d)
 	if err != nil {
