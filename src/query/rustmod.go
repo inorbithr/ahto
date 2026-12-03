@@ -181,28 +181,33 @@ SELECT tree_oid, '', '' FROM roots
 // item is exported only when plain pub on the whole path from the crate root, which the parse
 // of one file cannot see. It is derived when a query first needs the tree (rustRows), not
 // while the crawl parses: a sync paid 0.23 s for it on one changed .rs file (2026-12-03).
-// A tree with no .rs file, or one whose .rs files are not all parsed yet, has no rows.
-func (r *Repo) rustHiddenFor(ctx context.Context, tree string) ([][2]string, error) {
+// A tree with no .rs file has no rows; ready is false while a .rs file is not parsed yet (a
+// snapshot can show the crawl before the parse), and then nothing is kept for the tree.
+func (r *Repo) rustHiddenFor(ctx context.Context, tree string) (rows [][2]string, ready bool, err error) {
 	res, err := r.e.SQL(ctx, `SELECT count(*), count(*) FILTER (WHERE oid NOT IN (SELECT blob_oid FROM parse_status))
 FROM tree_files WHERE tree_oid = $1 AND `+ExtOf("path")+` = '.rs'`, tree)
 	if err != nil || len(res.Rows) == 0 {
-		return nil, err
+		return nil, false, err
 	}
-	if n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64); n == 0 || unparsed > 0 {
-		return nil, nil
+	n, unparsed := res.Rows[0][0].(int64), res.Rows[0][1].(int64)
+	if unparsed > 0 {
+		return nil, false, nil
+	}
+	if n == 0 {
+		return nil, true, nil
 	}
 	defer perf.Span(ctx, "rust.derive")()
 	out, err := r.e.SQL(ctx, fmt.Sprintf(rustHiddenSQL, duckdb.QuoteText(tree)))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	rows := make([][2]string, 0, len(out.Rows))
+	rows = make([][2]string, 0, len(out.Rows))
 	for _, row := range out.Rows {
 		if p := row[1].(string); p != "" {
 			rows = append(rows, [2]string{p, row[2].(string)})
 		}
 	}
-	return rows, nil
+	return rows, true, nil
 }
 
 // ExportedSQL is the SQL condition that the symbol s declared in the file at path (columns
@@ -246,8 +251,8 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 	if v, ok := r.rustTree.Get(key); ok {
 		return v, nil
 	}
-	all, err := r.rustAll(ctx, tree)
-	if err != nil {
+	all, ready, err := r.rustAll(ctx, tree)
+	if err != nil || !ready {
 		return nil, err
 	}
 	var rs *rustSets
@@ -276,20 +281,20 @@ func (r *Repo) rustRows(ctx context.Context, tree, under string) (*rustSets, err
 	return rs, nil
 }
 
-// rustAll is the rows of rustHiddenFor of tree, derived once per tree: the mutex makes a
+// rustAll is the rows of rustHiddenFor of tree, derived once per tree (when ready): the mutex makes a
 // second caller wait for the first instead of running the rules again.
-func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, error) {
+func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, error) {
 	r.rustMu.Lock()
 	defer r.rustMu.Unlock()
 	if v, ok := r.rustFull.Get(tree); ok {
-		return v, nil
+		return v, true, nil
 	}
-	all, err := r.rustHiddenFor(ctx, tree)
-	if err != nil {
-		return nil, err
+	all, ready, err := r.rustHiddenFor(ctx, tree)
+	if err != nil || !ready {
+		return nil, false, err
 	}
 	r.rustFull.Add(tree, all)
-	return all, nil
+	return all, true, nil
 }
 
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.
