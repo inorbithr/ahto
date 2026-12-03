@@ -6,7 +6,21 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/filerole"
 )
+
+// vendoredOrGenerated says whether a row's file is someone else's code or generated: the
+// pass would rank it for what no person here can fix. It is the one classifier of every
+// pass (src/filerole, the same rules the lake's role column holds): the row's own role
+// column when it has one (the lake read the content too), else the path's role.
+func vendoredOrGenerated(path string, r Row) bool {
+	role := str(r, "role")
+	if role == "" {
+		role = filerole.Of(path, "", false)
+	}
+	return role == filerole.Vendor || role == filerole.Generated
+}
 
 // SecuritySource is the optional second capability the Risk pass uses: the Security service
 // is not a function built-in (src/source/posture.go), so a Caller that can also reach it
@@ -57,6 +71,9 @@ func senseHotspots(ctx context.Context, c Caller, repo, at string, opt Options) 
 	var out []Finding
 	for _, r := range hot {
 		path := str(r, "path")
+		if vendoredOrGenerated(path, r) {
+			continue
+		}
 		commits := num(r, "commits")
 		lf, ok := longest[path]
 		if !ok || commits <= 0 {
@@ -98,8 +115,8 @@ func senseDuplicates(ctx context.Context, c Caller, repo, at string, opt Options
 			continue
 		}
 		file, line, sym := firstPlace(str(r, "places"))
-		if file == "" {
-			continue
+		if file == "" || vendoredOrGenerated(file, nil) {
+			continue // a cluster anchored in a vendored copy is its own project's
 		}
 		out = append(out, Finding{
 			Signal: Duplicate, File: file, Line: line, Symbol: sym,
@@ -240,6 +257,9 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 			secNote = "security findings failed: " + err.Error()
 		} else {
 			for _, r := range rows {
+				if vendoredOrGenerated(str(r, "path"), r) {
+					continue
+				}
 				out = append(out, Finding{
 					Signal: Risk, File: str(r, "path"), Line: int(num(r, "line")), Symbol: str(r, "rule"),
 					Raw:      severityRaw(str(r, "severity")),
@@ -256,6 +276,9 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 	if pe, err := c.Builtin(ctx, "parse_errors", repo, at, map[string]string{"limit": strconv.Itoa(parseLimit)}); err == nil {
 		complete = complete && len(pe) < parseLimit
 		for _, r := range pe {
+			if vendoredOrGenerated(str(r, "path"), r) {
+				continue
+			}
 			out = append(out, Finding{
 				Signal: Risk, File: str(r, "path"), Line: 1, Symbol: "parse-error",
 				Raw:      60 + num(r, "errors"),
@@ -271,6 +294,9 @@ func senseRisk(ctx context.Context, c Caller, repo, at string, opt Options) ([]F
 	if td, err := c.Builtin(ctx, "todo_comments", repo, at, map[string]string{"tag": "any", "limit": strconv.Itoa(todoLimit)}); err == nil {
 		complete = complete && len(td) < todoLimit
 		for _, r := range td {
+			if vendoredOrGenerated(str(r, "path"), r) {
+				continue
+			}
 			tag := strings.ToUpper(str(r, "tag"))
 			raw := 0.0
 			switch tag {
