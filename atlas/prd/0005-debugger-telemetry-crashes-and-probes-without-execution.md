@@ -507,3 +507,15 @@ Chunk 1 is done when all of these hold:
   - **Not built (follow-up issues):** the code view marking probeable lines (UI), capturing errors and struct fields,
     a persistent export-data cache (the 60 s one is per machine and temp dir), and a change of the SDK source not
     invalidating the compile cache key.
+  - **Built (434 and 433, 2026-12-03):** the wrapper's cache key now includes the SDK. **Found:** a rewritten package
+    that does not import the SDK itself (most of a service) is keyed by cmd/go on its own files and imports, so after
+    an SDK source change it stayed cached against the old SDK, and the link failed with `fingerprint mismatch:
+    .../sdk/go/probe has X, import from .../lib expecting Y` (reproduced by the new test before the fix). **Decided:**
+    `sdkHash` hashes the SDK package's `.go` files (not tests) plus the module's `go.mod` and `go.sum`; it goes into the
+    `-V=full` line the wrapper prints (so every compile and link key changes) and into the export table key. The rewriter
+    version went to 3. The 60 s temp-dir table became a persistent one under `$GOCACHE/ahtoprobe` (or the user cache
+    dir `go-build/ahtoprobe`), keyed by Go version (from the tool path's `GOROOT/VERSION`), SDK hash, module root and
+    build environment; there is no time limit, an entry whose export files are gone is listed again with `go list`.
+    `AHTO_PROBE_CACHE` overrides the directory. **Proof:** `TestSDKChangeRecompilesWrappedPackage` (fails before, passes
+    after) and `TestSDKExportsPersist` (second lookup answers with no `go`, a changed SDK file lists again).
+    **Not covered:** `-overlay` edits of SDK files are not hashed (the hash reads the disk).
