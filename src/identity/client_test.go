@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -193,5 +194,46 @@ func TestSignInHTTP(t *testing.T) {
 	}
 	if _, err := SignInHTTP(ctx, srv.URL+"/nowhere", dev, "", testSelf); err == nil {
 		t.Error("a refusing gateway signed in")
+	}
+}
+
+func TestCallJSON(t *testing.T) {
+	var gotMethod, gotHeader, gotBody string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		gotMethod, gotHeader, gotBody = r.Method, r.Header.Get(protocol.SessionHeader), string(b)
+		http.SetCookie(w, &http.Cookie{Name: protocol.SessionCookie, Value: "secret"})
+		_, _ = w.Write([]byte("{}"))
+	})
+	mux.HandleFunc("/refused", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"no way"}`))
+	})
+	mux.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", http.StatusBadGateway) })
+	mux.HandleFunc("/huge", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"nonce":"` + strings.Repeat("A", 2<<20) + `"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx := context.Background()
+
+	in := &identityv1.CreateSignInChallengeRequest{}
+	sess, err := CallJSON(ctx, http.MethodPut, srv.URL+"/ok", "mine", in, &identityv1.CreateSignInChallengeResponse{})
+	if err != nil || sess != "secret" || gotMethod != http.MethodPut || gotHeader != "mine" || gotBody != "{}" {
+		t.Errorf("ok: %q %v, %s header %q body %q", sess, err, gotMethod, gotHeader, gotBody)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/ok", "", nil, &identityv1.CreateSignInChallengeResponse{}); err != nil || gotBody != "" || gotHeader != "" {
+		t.Errorf("no body, no session: %v, body %q header %q", err, gotBody, gotHeader)
+	}
+	se := (*StatusError)(nil)
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/refused", "", nil, &identityv1.CreateSignInChallengeResponse{}); !errors.As(err, &se) || se.Status != http.StatusForbidden || se.Message != "identity: no way" {
+		t.Errorf("refused: %v", err)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/plain", "", nil, &identityv1.CreateSignInChallengeResponse{}); !errors.As(err, &se) || se.Status != http.StatusBadGateway {
+		t.Errorf("plain refusal: %v", err)
+	}
+	if _, err := CallJSON(ctx, http.MethodGet, srv.URL+"/huge", "", nil, &identityv1.CreateSignInChallengeResponse{}); err == nil {
+		t.Error("an answer past 1 MiB was read whole")
 	}
 }

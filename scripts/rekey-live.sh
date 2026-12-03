@@ -9,8 +9,8 @@
 #
 # Opt-in: no default gate runs it (mise run rekey:live). It binds 127.0.0.1 only: HTTP on
 # REKEY_PORT.. (default 18327, three ports) and p2p on REKEY_P2P.. (default 18337, three
-# ports). Every node has its own HOME and XDG dirs under a fresh work dir (REKEY_WORK, default
-# .rekey-live/<time> in the repo), and the script never touches another gateway.
+# ports). Every node has its own HOME and XDG dirs under a fresh work dir (a temp dir, or
+# the new or empty REKEY_WORK), and the script never touches another gateway.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,7 +18,19 @@ ahto=${AHTO:-$root/dist/ahto}
 http=${REKEY_PORT:-18327}
 p2pp=${REKEY_P2P:-18337}
 # The work dir is a fresh temp dir, removed on exit; REKEY_KEEP=1 keeps it (and the nodes).
-if [[ -n ${REKEY_WORK:-} ]]; then mkdir -p "$REKEY_WORK"; work=$(cd "$REKEY_WORK" && pwd); else work=$(mktemp -d "${TMPDIR:-/tmp}/rekey-live.XXXXXX"); fi
+# REKEY_WORK names a dir of your own instead: it must be new or empty, and is never removed.
+own=0 # 1 when this script made the work dir, the only one it may remove
+if [[ -n ${REKEY_WORK:-} ]]; then
+  if [[ -e $REKEY_WORK && ( ! -d $REKEY_WORK || -n $(ls -A "$REKEY_WORK") ) ]]; then
+    printf 'FAIL: REKEY_WORK=%s must be a new or empty directory\n' "$REKEY_WORK" >&2
+    exit 1
+  fi
+  mkdir -p "$REKEY_WORK"
+  work=$(cd "$REKEY_WORK" && pwd)
+else
+  work=$(mktemp -d "${TMPDIR:-/tmp}/rekey-live.XXXXXX")
+  own=1
+fi
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -77,7 +89,8 @@ cleanup() {
   [[ ${REKEY_KEEP:-} == 1 ]] && return 0 # a debugging aid: leave the nodes and the work dir
   for p in "${pids[@]:-}"; do [[ -n $p ]] && kill "$p" 2>/dev/null || true; done
   for p in "${pids[@]:-}"; do [[ -n $p ]] && wait "$p" 2>/dev/null || true; done
-  rm -rf "$work"
+  [[ $own -eq 1 ]] && rm -rf "$work"
+  return 0
 }
 trap cleanup EXIT
 
@@ -301,7 +314,7 @@ for n in a b c; do stop "$n"; done
 left=$(lsof -nP -iTCP:"$http-$((http + 3))" -iTCP:"$p2pp-$((p2pp + 3))" 2>/dev/null | grep -c . || true)
 say "listeners on the test ports: $left"
 [[ $left -eq 0 ]] || fail "something is still running"
-if [[ ${REKEY_KEEP:-} != 1 ]]; then
+if [[ ${REKEY_KEEP:-} != 1 && $own -eq 1 ]]; then
   rm -rf "$work"
   [[ ! -e $work ]] || fail "the work dir is still there"
   say "the work dir is gone"

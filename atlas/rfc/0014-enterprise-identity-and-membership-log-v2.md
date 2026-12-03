@@ -3693,6 +3693,16 @@ Second half (RPC, CLI, session void), same issue:
   new `identity.SignInHTTP` (the HTTP form of `identity.SignIn`) and `p2p.LoadEd25519`, which
   `nodeKey` in `cli/ui.go` and `guardian sign` use as well. `ownerSession` and `mintCode` keep
   the one-time-code route. `guardian list -o json` drops the request payload (issue 565).
+  After a second review (2026-12-03): a `REKEY_WORK` dir must be new or empty and the script
+  never removes it (only the `mktemp -d` dir is removed; a refusal on a non-empty scratch dir
+  left its file in place). `caHolder` now uses `p2p.LoadEd25519` and `p2p.FormatCA`, the same
+  check as `p2p.PublicCA` without the second key derivation. `cli`'s `callProto` and
+  `identity.postJSON` are one `identity.CallJSON` (1 MiB limit, session cookie, a typed
+  `*identity.StatusError` that `cli` reads with `errors.As`), with a unit test; `cli` keeps a
+  three-line `callProto` only to add the "is `ahto serve` running?" hint to a refused
+  connection. The windows build of `./cli` already fails on main inside the duckdb bindings
+  (`undefined: IdxT`), so only src/identity, src/p2p and scripts/rekey-live were built for
+  windows and linux.
 
 - Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; a first run of 30 on this branch had one failure that no later run reproduced. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
 - Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and

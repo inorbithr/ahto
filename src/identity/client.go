@@ -71,7 +71,7 @@ func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, n
 // the HTTP status and the gateway's message.
 func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer string) (string, error) {
 	var ch identityv1.CreateSignInChallengeResponse
-	if _, err := postJSON(ctx, base+"/v1/identity/signin/challenge", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
+	if _, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin/challenge", "", &identityv1.CreateSignInChallengeRequest{}, &ch); err != nil {
 		return "", err
 	}
 	if network != "" && ch.GetNetworkFingerprint() != network {
@@ -86,7 +86,7 @@ func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer
 		return "", err
 	}
 	req := &identityv1.VerifySignInRequest{Nonce: ch.GetNonce(), Proof: &identityv1.VerifySignInRequest_Key{Key: proof}}
-	session, err := postJSON(ctx, base+"/v1/identity/signin", req, &identityv1.VerifySignInResponse{})
+	session, err := CallJSON(ctx, http.MethodPost, base+"/v1/identity/signin", "", req, &identityv1.VerifySignInResponse{})
 	if err != nil {
 		return "", err
 	}
@@ -96,18 +96,35 @@ func SignInHTTP(ctx context.Context, base string, k crypto.Signer, network, peer
 	return session, nil
 }
 
-// postJSON POSTs in to url as protobuf JSON, reads the answer into out and returns the
-// session cookie the gateway set, "" for none.
-func postJSON(ctx context.Context, url string, in, out proto.Message) (string, error) {
-	b, err := protojson.Marshal(in)
-	if err != nil {
-		return "", err
+// StatusError is a gateway's answer other than 200: its HTTP status and what it said.
+type StatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *StatusError) Error() string { return e.Message }
+
+// CallJSON sends in (nil for none) to url as protobuf JSON with method, as the session whose
+// secret is given ("" for none, sent in the session header), reads the answer into out and
+// returns the session secret the gateway set in its session cookie, "" for none. A refusal
+// is a *StatusError carrying the HTTP status and the gateway's problem message.
+func CallJSON(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
+	var rd io.Reader
+	if in != nil {
+		b, err := protojson.Marshal(in)
+		if err != nil {
+			return "", err
+		}
+		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if session != "" {
+		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "", err
@@ -120,11 +137,10 @@ func postJSON(ctx context.Context, url string, in, out proto.Message) (string, e
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
 		if json.Unmarshal(body, &p) != nil || p.Message == "" {
-			return "", fmt.Errorf("identity: %s: %s", res.Request.URL.Path, res.Status)
+			return "", &StatusError{res.StatusCode, fmt.Sprintf("identity: %s: %s", req.URL.Path, res.Status)}
 		}
-		return "", fmt.Errorf("identity: %s: %s", res.Status, p.Message)
+		return "", &StatusError{res.StatusCode, "identity: " + p.Message}
 	}
-	var session string
 	for _, c := range res.Cookies() {
 		if c.Name == protocol.SessionCookie {
 			session = c.Value

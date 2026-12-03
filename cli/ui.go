@@ -1,18 +1,16 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -63,14 +61,6 @@ func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
 	}
 	return loopbackURL(addr)
 }
-
-// gatewayError is a gateway's answer other than 200: its HTTP status and what it said.
-type gatewayError struct {
-	status int
-	msg    string
-}
-
-func (e *gatewayError) Error() string { return e.msg }
 
 // ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
 // session secret.
@@ -149,46 +139,11 @@ func postProto(ctx context.Context, url string, in, out proto.Message) error {
 	return err
 }
 
-// callProto sends in (nil for none) to url as protobuf JSON with method, as the session
-// whose secret is given ("" for none), reads the answer into out and returns the session
-// secret the gateway set, "" for none. A refusal is the gateway's problem as the error.
-func callProto(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
-	var body io.Reader
-	if in != nil {
-		b, err := protojson.Marshal(in)
-		if err != nil {
-			return "", err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if session != "" {
-		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
-	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
+// callProto is identity.CallJSON with the hint a refused connection needs.
+func callProto(ctx context.Context, method, target, session string, in, out proto.Message) (string, error) {
+	s, err := identity.CallJSON(ctx, method, target, session, in, out)
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
 		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
 	}
-	defer func() { _ = res.Body.Close() }()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	if res.StatusCode != http.StatusOK {
-		var p protocol.Problem
-		if json.Unmarshal(b, &p) != nil || p.Message == "" {
-			return "", &gatewayError{res.StatusCode, fmt.Sprintf("ui: %s: %s", req.URL.Path, res.Status)}
-		}
-		return "", &gatewayError{res.StatusCode, "ui: " + p.Message}
-	}
-	for _, c := range res.Cookies() {
-		if c.Name == protocol.SessionCookie {
-			session = c.Value
-		}
-	}
-	return session, protojson.Unmarshal(b, out)
+	return s, err
 }
