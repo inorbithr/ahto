@@ -316,12 +316,29 @@ func RemoveOld() {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	exe, err := os.Executable()
+	exe, err := Executable()
 	if err != nil {
 		slog.Debug("upgrade: no exe path, leaving any .old file", "err", err)
 		return
 	}
 	removeOld(exe)
+}
+
+// Executable is the path of the running exe with symlinks resolved, the file `replace` puts
+// the .old copy next to. When the links cannot be resolved it is the raw path.
+func Executable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return resolve(exe), nil
+}
+
+func resolve(exe string) string {
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		return real
+	}
+	return exe
 }
 
 func removeOld(exe string) {

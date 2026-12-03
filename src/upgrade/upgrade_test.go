@@ -319,3 +319,33 @@ func TestRemoveOld(t *testing.T) {
 		t.Errorf("exe removed: %v", err)
 	}
 }
+
+// resolve follows symlinks, so the .old file is removed next to the real exe, and it falls
+// back to the raw path when the links cannot be resolved.
+func TestResolveSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.WriteFile(real, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("symlinks not allowed:", err)
+	}
+	want, _ := filepath.EvalSymlinks(real)
+	got := resolve(link)
+	if got != want {
+		t.Fatalf("resolve(link) = %q, want %q", got, want)
+	}
+	if err := os.WriteFile(got+OldSuffix, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	removeOld(resolve(link))
+	if _, err := os.Stat(want + OldSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf(".old still there: %v", err)
+	}
+	missing := filepath.Join(dir, "nope")
+	if resolve(missing) != missing {
+		t.Errorf("no fallback to the raw path")
+	}
+}
