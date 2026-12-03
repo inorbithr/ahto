@@ -105,7 +105,9 @@ type DecideRequest struct {
 	// The questions, by name (letters, digits, - and _, up to 64). The answers come back
 	// under the same names. At most 32.
 	Questions map[string]*Question `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider for this call: local, jev, agent or human. Empty uses decide.provider.
+	// The provider for this call: local, jev, agent or human, or an order such as agent,human.
+	// The first answers every question; each later one gets only what the one before abstained
+	// on, so a person is asked only what the agent could not decide. Empty uses decide.provider.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
 	// 0 never abstains.
@@ -252,7 +254,7 @@ type DecideResponse struct {
 	// One answer per question, by the question's name.
 	Answers map[string]*Answer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The provider that answered: local, jev, agent or human. After a fallback, the one that
-	// answered.
+	// answered. For an order it is the whole order, such as agent,human.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The model that answered, as the provider names it.
 	Model string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`

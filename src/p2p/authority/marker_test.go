@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/raft"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // logTo makes the default logger, which a group's marker logs to, write into a buffer for
@@ -389,24 +390,8 @@ func TestCheckpointRestart(t *testing.T) {
 // file that is changed or cut costs only applying the entries.
 func TestSignedCheckpointRestart(t *testing.T) {
 	logs := logTo(t)
-	_, ca, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	src, ca, cp := signedSource(t)
 	caKey, _ := p2p.KeyV2(ca)
-	src := founded(t, ca, guardianKeys, 3)
-	add := func(d p2p.Draft) {
-		t.Helper()
-		if _, err := src.Add(ca, d); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, p := range []string{"ana", "bob", "cy"} {
-		add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(p), []byte("person")}})
-	}
-	d, cp := src.CheckpointDraft()
-	add(d)
-	add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("dee"), []byte("person")}})
 
 	dir := t.TempDir()
 	g := openGroup(t, dir, p2p.NewLogV2("acme", caKey, methods))
@@ -415,6 +400,15 @@ func TestSignedCheckpointRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The snapshot is taken with no signed file, so it carries none: the file's own fallback
+	// is what the restarts below test. TestSnapshotCarriesSignedCheckpoint covers the carry.
+	good, err := os.ReadFile(filepath.Join(dir, signedFile))
+	if err != nil {
+		t.Fatalf("a signed checkpoint entry left no file: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, signedFile)); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.Snapshot().Error(); err != nil {
 		t.Fatal(err)
 	}
@@ -422,9 +416,8 @@ func TestSignedCheckpointRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := openRoot(t, dir)
-	good, err := root.ReadFile(signedFile)
-	if err != nil {
-		t.Fatalf("a signed checkpoint entry left no file: %v", err)
+	if err := root.WriteFile(signedFile, good, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	// This node has no marker and no checkpoint of its own.
 	for _, f := range []string{markerFile, checkpointFile} {
@@ -460,5 +453,139 @@ func TestSignedCheckpointRestart(t *testing.T) {
 		if n := start(); n != 0 {
 			t.Fatalf("%s: a bad signed checkpoint took %d entries", name, n)
 		}
+	}
+}
+
+// signedSource is a log of a CA with a signed checkpoint entry in it, and that entry's state.
+func signedSource(t *testing.T) (src *p2p.LogV2, ca ed25519.PrivateKey, cp p2p.Checkpoint) {
+	t.Helper()
+	_, ca, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = founded(t, ca, guardianKeys, 3)
+	add := func(d p2p.Draft) {
+		t.Helper()
+		if _, err := src.Add(ca, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"ana", "bob", "cy"} {
+		add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(p), []byte("person")}})
+	}
+	d, cp := src.CheckpointDraft()
+	add(d)
+	add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("dee"), []byte("person")}})
+	return src, ca, cp
+}
+
+// A leader that holds the CA key issues a signed checkpoint once enough entries passed since
+// the last, and then waits for that many again.
+func TestCheckpointSchedule(t *testing.T) {
+	_, ca, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, _ := p2p.KeyV2(ca)
+	src := founded(t, ca, guardianKeys, 3)
+	dir := t.TempDir()
+	log := p2p.NewLogV2("acme", caKey, methods)
+	g := openGroup(t, dir, log)
+	defer func() { _ = g.Close() }()
+	for _, f := range src.Since(0) {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := log.Len()
+	g.Checkpoints(ca, base+2)
+	add := func(name string) {
+		t.Helper()
+		if _, err := g.Add(ca, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(name), []byte("person")}}, time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("ana")
+	time.Sleep(300 * time.Millisecond) // many ticks of 50 ms
+	if log.Len() != base+1 {
+		t.Fatalf("a checkpoint came after %d entries, every %d", 1, 2)
+	}
+	add("bob")
+	testwait.Eventually(t, "the checkpoint entry", func() bool { return log.Len() == base+3 })
+	if log.CheckpointAge() != 0 {
+		t.Fatalf("age %d after a checkpoint", log.CheckpointAge())
+	}
+	if _, err := openRoot(t, dir).ReadFile(signedFile); err != nil {
+		t.Fatalf("the leader kept no signed checkpoint: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if log.Len() != base+3 {
+		t.Fatalf("a second checkpoint with no entries since: %d entries", log.Len())
+	}
+	g.Checkpoints(nil, 0) // off
+	add("cy")
+	add("dee")
+	time.Sleep(300 * time.Millisecond)
+	if log.Len() != base+5 {
+		t.Fatalf("a checkpoint with the schedule off: %d entries", log.Len())
+	}
+}
+
+// A snapshot the leader sends carries the signed checkpoint: a follower that installs it has
+// the same log, starts from the state, and keeps the body for its own restarts.
+func TestSnapshotCarriesSignedCheckpoint(t *testing.T) {
+	src, ca, cp := signedSource(t)
+	caKey, _ := p2p.KeyV2(ca)
+	leaderRoot := openRoot(t, t.TempDir())
+	leader := FSM{Log: p2p.NewLogV2("acme", caKey, methods), root: leaderRoot}
+	leader.Log.OnSigned(func(c p2p.Checkpoint) { writeSigned(leaderRoot, c) })
+	for _, f := range src.Since(0) {
+		if r := leader.Apply(&raft.Log{Data: f}); r != nil {
+			t.Fatal(r)
+		}
+	}
+	snaps, err := OpenSnapshots(openRoot(t, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := leader.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, _ := snaps.Create(1, 4, 1, raft.Configuration{}, 0, nil)
+	if err := snap.Persist(sink); err != nil {
+		t.Fatal(err)
+	}
+	install := func(root *os.Root) *FSM {
+		t.Helper()
+		f := &FSM{Log: p2p.NewLogV2("acme", caKey, methods), root: root}
+		_, rc, err := snaps.Open(sinkID(t, snaps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Restore(rc); err != nil {
+			t.Fatal(err)
+		}
+		sameLog(t, f.Log, src)
+		return f
+	}
+	followerRoot := openRoot(t, t.TempDir())
+	f := install(followerRoot)
+	if f.Log.Started() != int(cp.N) {
+		t.Fatalf("the follower started at %d, want %d", f.Log.Started(), cp.N)
+	}
+	got, err := followerRoot.ReadFile(signedFile)
+	if err != nil || !bytes.Equal(got, cp.Raw) {
+		t.Fatalf("the follower kept %d bytes, %v", len(got), err)
+	}
+	// A node with no way to keep it still installs the same log.
+	install(nil)
+	// A snapshot with no trailer is the entries as before.
+	b, sc := splitSigned(withSigned([]byte("entries"), &cp))
+	if string(b) != "entries" || sc == nil || sc.N != cp.N {
+		t.Fatalf("split: %q %v", b, sc)
+	}
+	if b, sc := splitSigned([]byte("entries")); string(b) != "entries" || sc != nil {
+		t.Fatalf("a plain snapshot split into %q %v", b, sc)
 	}
 }
