@@ -788,11 +788,13 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 func TestExportedAPIRustModuleForms(t *testing.T) {
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
-		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
-			"pub use chain::Link;\npub use inl::api::Shown;\n",
+		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
+			"pub use chain::Link;\npub use inl::api::Shown;\npub use ali::Orig as Renamed;\n",
 		"c/src/types.rs":            "pub(crate) struct Inner;\npub struct Outer;\nimpl Inner { pub fn inherent(&self) {} }\nimpl Outer { pub fn mine(&self) {} }\n",
 		"c/src/impls.rs":            "impl std::fmt::Debug for Inner {}\nimpl Clone for Outer { fn clone(&self) -> Outer { Outer } }\nimpl Tr for Inner { fn tm(&self) {} }\n",
-		"c/src/elsewhere/real.rs":   "pub fn via_path() {}\n",
+		"c/src/elsewhere/real.rs":   "mod kid;\npub fn via_path() {}\n",
+		"c/src/elsewhere/kid.rs":    "pub fn in_kid() {}\n",
+		"c/src/ali.rs":              "pub struct Orig;\npub struct Other;\n",
 		"c/src/chain.rs":            "mod deeper;\npub use deeper::Link;\n",
 		"c/src/chain/deeper.rs":     "pub struct Link;\npub struct NotLink;\n",
 		"c/src/inl.rs":              "pub mod api { pub struct Shown; pub struct Unshown; }\nmod nested { mod inner; }\n",
@@ -825,6 +827,11 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 		// 620: #[path] mounts a file, and a private inline module hides the mod x; in it.
 		{"c/src/elsewhere/real.rs", "via_path", false},
 		{"c/src/inl/nested/inner.rs", "in_nested", false},
+		// a #[path] file's own mod x; is read from the directory of that file (630, 631).
+		{"c/src/elsewhere/kid.rs", "in_kid", false},
+		// pub use a::Orig as Renamed re-exports Orig, not the rest of ali.
+		{"c/src/ali.rs", "Orig", true},
+		{"c/src/ali.rs", "Other", false},
 		// 621: a pub use of an inline module of a hidden file, and a chain through a hidden file.
 		{"c/src/inl.rs", "Shown", true},
 		{"c/src/inl.rs", "Unshown", false},

@@ -284,8 +284,20 @@ const importRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
 // a #[path = "f.rs"] attribute, read from the directory of the declaring file.
 func modTarget(i, col string) string {
 	rel := `replace(regexp_replace(` + i + `.path, '^self::', ''), '::', '/')`
-	file := `regexp_replace(regexp_replace(` + dirOf(col) + ` || '/' || ` + i + `.path, '(^|/)\./', '/'), '[^/]+/\.\./', '')`
-	return `(CASE WHEN starts_with(` + i + `.path, 'self::') THEN ` + modKey(col) + ` || '/' || ` + rel + ` ELSE ` + modKey(file) + ` END)`
+	return `(CASE WHEN starts_with(` + i + `.path, 'self::') THEN ` + pathBase(col) + ` || '/' || ` + rel + ` ELSE ` + modKey(pathFile(i, col)) + ` END)`
+}
+
+// pathFile is the SQL of the file that a #[path] value (i.path) names, from the directory of
+// the declaring file at path col.
+func pathFile(i, col string) string {
+	return `regexp_replace(regexp_replace(` + dirOf(col) + ` || '/' || ` + i + `.path, '(^|/)\./', '/'), '[^/]+/\.\./', '')`
+}
+
+// pathBase is the SQL of the key that the children (mod x;) of the file at path col are
+// below: the key of the file, but the directory of the file when it is mounted by a
+// #[path] attribute (its key is in pk of pathkeys), as Rust reads them.
+func pathBase(col string) string {
+	return `(CASE WHEN ` + modKey(col) + ` IN (SELECT k FROM pathkeys) THEN ` + dirOf(col) + ` ELSE ` + modKey(col) + ` END)`
 }
 
 // rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid, rex and rty, the cross-file module tree of the Rust
@@ -298,7 +310,11 @@ func modTarget(i, col string) string {
 // for what that module itself exports, so a chain of pub use through hidden files holds.
 // rty is each type of a crate (root) with whether it is exported, for the members written
 // elsewhere (an impl of a crate-private type is not exported).
-var rustReexportsSQL = `WITH RECURSIVE mods AS (
+var rustReexportsSQL = `WITH RECURSIVE pathkeys(k) AS (
+  SELECT ` + modKey(pathFile("i", "t.path")) + `
+  FROM t JOIN imports i ON i.blob_oid = t.oid
+  WHERE i.kind IN ('mod', 'pub_mod') AND NOT starts_with(i.path, 'self::') AND ` + extOf("t.path") + ` = '.rs'
+), mods AS (
   SELECT ` + modKey("t.path") + ` AS pk, ` + modTarget("i", "t.path") + ` AS mk, i.kind
   FROM t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind IN ('mod', 'pub_mod') AND ` + extOf("t.path") + ` = '.rs'

@@ -194,3 +194,5 @@ Tests: the parser (inline `mod x;`, `#[path]`, `mod_item` rows) and
   the attribute's directory.
 - `src/query` search ranking still reads the parser's `exported` alone.
 
+
+Follow-up (2026-12-03, issues #630, #631): the children (`mod x;`) of a file mounted by `#[path]` are read from the directory of that file, as Rust reads them (`pathkeys`, `pathBase`). `pub use a::Orig as Renamed` already re-exports `Orig` (the item is the last segment of the path, not the alias); a test pins it. Still open: crate types are matched by name, so two same-named types in a crate answer as exported when either is. That errs toward exported, and a path-based match needs the impl file's `use` resolved.
