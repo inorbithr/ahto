@@ -101,7 +101,7 @@ type Repo struct {
 	hasFiles *lrucache.Cache[bool]
 	rustTree *lrucache.Cache[*rustSets]   // the derived Rust rows of a tree and a path prefix, nil when none (rustmod.go)
 	rustFull *lrucache.Cache[[][2]string] // the derived Rust rows of a whole tree
-	rustMu   sync.Mutex                   // one derive at a time (rustAll)
+	rustMu   *sync.Mutex                  // one derive at a time (rustAll); shared with the Repo KeepFrom copies
 
 	// hf is the files of the default branch head's root tree, once IndexHeads read them.
 	hf atomic.Pointer[headFiles]
@@ -146,6 +146,10 @@ type chain struct {
 // lookEntries is how many commit trees and tree_files answers a Repo keeps.
 const lookEntries = 4096
 
+// rustTreeEntries is how many (tree, path prefix) Rust row sets a Repo keeps: each is a string of
+// constants as large as the tree's derived rows, so it is held to a small count.
+const rustTreeEntries = 64
+
 // Repo opens row for reading. It fails for a repository with no snapshot yet.
 func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 	snap := e.m.Repos[row.RepoID].LastSnapshot
@@ -153,7 +157,7 @@ func (e *Engine) Repo(row lake.RepositoryRow) (*Repo, error) {
 		return nil, notFound("%s has no snapshot yet; crawl it first", row.DisplayName)
 	}
 	return &Repo{e: e, Row: row, Snapshot: snap,
-		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](lookEntries), rustFull: lrucache.New[[][2]string](4)}, nil
+		heads: lrucache.New[git.OID](2), trees: lrucache.New[string](lookEntries), hasFiles: lrucache.New[bool](lookEntries), rustTree: lrucache.New[*rustSets](rustTreeEntries), rustFull: lrucache.New[[][2]string](4), rustMu: new(sync.Mutex)}, nil
 }
 
 // Ref returns the object id a ref of the last snapshot points at, peeled when peeled is
@@ -500,7 +504,7 @@ func (r *Repo) KeepFrom(old *Repo) {
 	}
 	r.heads, r.trees = old.heads, old.trees
 	r.hf.Store(old.hf.Load())
-	r.rustTree, r.rustFull = old.rustTree, old.rustFull // fixed by the tree, kept only when ready
+	r.rustTree, r.rustFull, r.rustMu = old.rustTree, old.rustFull, old.rustMu // fixed by the tree, kept only when ready
 	old.mmMu.Lock()
 	mm, mmRead, ak, akRead := old.mm, old.mmRead, old.ak, old.akRead
 	old.mmMu.Unlock()
