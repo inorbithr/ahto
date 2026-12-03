@@ -4,6 +4,7 @@ package parse
 
 import (
 	"path"
+	"regexp"
 	"strings"
 	"unicode"
 	"unsafe"
@@ -154,6 +155,7 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 			if name.kind == "generic_type" {
 				name = name.f("type")
 			} else {
+				t.rustImplPath(name)
 				name = name.f("name")
 			}
 		}
@@ -1139,6 +1141,9 @@ func (t *tsx) rustPub(n *tsn) bool {
 // is plain pub, a member of a trait, or in an impl of a trait (those carry no visibility
 // of their own and are public when the trait and the type are).
 func (t *tsx) rustExported(n *tsn, c tctx) bool {
+	if c.mod != "" && (t.rustPub(n) || c.iface || c.traitImpl) {
+		t.rustModItem(n, c)
+	}
 	if c.hidden {
 		// A pub item of a private module is still exported when a pub use re-exports it;
 		// rustReexport decides once the whole file is read.
@@ -1220,11 +1225,13 @@ func rustLocalMod(p string) string {
 }
 
 // rustModDecl records an out-of-line module, mod x;, as an import row of kind mod (private)
-// or pub_mod, so the joined tables can follow it to x.rs or x/mod.rs and learn whether a
-// private module hides that file. A module inside an inline module is not recorded: its
-// file is under that module's directory, which the join does not model.
+// or pub_mod, so the joined tables can follow it to its file and learn whether a private
+// module hides that file. The path is self::x at the top of a file and self::a::x inside
+// the inline module a (its file is under a's directory); a module in a module that is not
+// plain pub counts as private. #[path = "f.rs"] puts the attribute's value in the path
+// instead, which the join reads from the declaring file's directory.
 func (t *tsx) rustModDecl(n *tsn, c tctx) {
-	if n.f("body") != nil || c.mod != "" || c.fn >= 0 {
+	if n.f("body") != nil || c.fn >= 0 {
 		return
 	}
 	name := t.text(n.f("name"))
@@ -1232,12 +1239,64 @@ func (t *tsx) rustModDecl(n *tsn, c tctx) {
 		return
 	}
 	kind := "mod"
-	if t.rustPub(n) {
+	if t.rustPub(n) && !c.hidden {
 		kind = "pub_mod"
 	}
+	path := "self::" + name
+	if c.mod != "" {
+		path = "self::" + c.mod + "::" + name
+	}
+	if p := t.rustPathAttr(n); p != "" {
+		path = p
+	}
 	a := n.start
-	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: "self::" + name, Name: name,
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: path, Name: name,
 		StartByte: a, EndByte: n.end, StartLine: t.x.line(a), Kind: t.x.strp(kind)})
+}
+
+var rustPathAttrRe = regexp.MustCompile(`^#\[\s*path\s*=\s*"([^"]*)"\s*\]$`)
+
+// rustPathAttr is the value of a #[path = "..."] attribute written just before the item n,
+// else empty.
+func (t *tsx) rustPathAttr(n *tsn) string {
+	if n.parent == nil {
+		return ""
+	}
+	k := n.parent.kids
+	i := 0
+	for i < len(k) && k[i] != n {
+		i++
+	}
+	for i--; i >= 0 && (k[i].kind == "attribute_item" || strings.HasSuffix(k[i].kind, "comment")); i-- {
+		if m := rustPathAttrRe.FindStringSubmatch(strings.TrimSpace(t.text(k[i]))); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// rustModItem records that the item n, which is or would be exported, is in the inline
+// module c.mod: an import row of kind mod_item (path the module, name the item or the type
+// it is a member of), so a pub use in another file that names the module can export it.
+func (t *tsx) rustModItem(n *tsn, c tctx) {
+	name := c.container
+	if name == "" {
+		name = t.text(n.f("name"))
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: c.mod, Name: strings.TrimPrefix(name, "*"),
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("mod_item")})
+}
+
+// rustImplPath records the module path of an impl written with a path (impl Tr for
+// crate::a::S): an import row of kind impl_path (path the module, name the type), so the
+// type is found in that module and not by its name alone.
+func (t *tsx) rustImplPath(n *tsn) {
+	p, name := n.f("path"), n.f("name")
+	if p == nil || name == nil {
+		return
+	}
+	t.res.Imports = append(t.res.Imports, lake.ImportRow{Idx: i32(len(t.res.Imports)), Path: t.text(p), Name: t.text(name),
+		StartByte: n.start, EndByte: n.end, StartLine: t.x.line(n.start), Kind: t.x.strp("impl_path")})
 }
 
 // rustMod is the context inside the module n, which is also a symbol when asSym (Cairo

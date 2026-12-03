@@ -139,7 +139,7 @@ func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, s
 	}
 	// The same exported rule as SearchSymbols and exported_api (ExportedSQL).
 	q := `WITH RECURSIVE t AS (SELECT * FROM (SELECT DISTINCT path, oid FROM ` + from + `) WHERE path IS NOT NULL), ` + strings.TrimPrefix(RustReexportsSQL, "WITH RECURSIVE ") + `
-SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + ExportedSQL() + `, ` + DeclLineSQL("s") + `
+SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + SearchExportedSQL("s", "f") + `, ` + DeclLineSQL("s") + `
 FROM t f JOIN symbols s ON s.blob_oid = f.oid`
 	return r.e.Each(ctx, q, args, func(row []any) error {
 		s := idxSymbol{name: row[0].(string), kind: row[1].(string), container: text(row[2]), path: row[3].(string), signature: text(row[5]), exported: 2}

@@ -199,9 +199,6 @@ func files(ctx context.Context, r *query.Repo, c git.OID, p *parts, history bool
 	return nil
 }
 
-// dirOf is the SQL of the directory of a path column: ” at the root.
-func dirOf(col string) string { return `regexp_replace(` + col + `, '/?[^/]*$', '')` }
-
 // underDir is the SQL that says path expression x is the directory d (an expression, or
 // ?) or ends in it as a whole segment: an import path or a directory named like d.
 func underDir(x, d string) string {
@@ -264,7 +261,7 @@ func isTest(col string) string {
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
-var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
+var symbolCols = `f.path, ` + query.DirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
@@ -328,7 +325,7 @@ func addRule(p *parts, call function.BuiltinCall) {
 	args := append([]any{name, container}, scopeArgs...)
 	args = append(args, name, container, container)
 	p.sql("rule", `SELECT CASE WHEN EXISTS (`+from+`ltrim(coalesce(s.container, ''), '*') = ? AND `+scope+`) THEN 'container'
-  WHEN EXISTS (`+from+`s.container IS NULL AND `+underDir(dirOf("f.path"), "?")+` AND `+scope+`) THEN 'directory'
+  WHEN EXISTS (`+from+`s.container IS NULL AND `+underDir(query.DirOf("f.path"), "?")+` AND `+scope+`) THEN 'directory'
   ELSE 'none' END AS rule`, append(args, scopeArgs...)...)
 }
 
@@ -376,7 +373,7 @@ func symbolCond(sym, path string, call function.BuiltinCall) (string, []any) {
 		return sym + `.name = ? AND (? = '' OR ltrim(coalesce(` + sym + `.container, ''), '*') = ?)`, []any{name, container, container}
 	}
 	return sym + `.name = ? AND CASE (SELECT rule FROM rule) WHEN 'container' THEN ltrim(coalesce(` + sym + `.container, ''), '*') = ?
-    WHEN 'directory' THEN ` + sym + `.container IS NULL AND ` + underDir(dirOf(path), "?") + ` ELSE false END`, []any{name, container, container, container}
+    WHEN 'directory' THEN ` + sym + `.container IS NULL AND ` + underDir(query.DirOf(path), "?") + ` ELSE false END`, []any{name, container, container, container}
 }
 
 // nameMatch is the condition on symbols s in the tree f of the name, container and path params.
@@ -416,7 +413,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
-    WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
+    WHEN ` + query.DirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0,
   CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
@@ -430,7 +427,7 @@ LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d W
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
-  OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
+  OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + query.DirOf("cf.path") + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR ` + rustOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
@@ -452,7 +449,7 @@ WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
   OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
   OR ` + rustOf("x", "rf.path") + `
-  OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
+  OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + query.DirOf("rf.path") + ` = d.dir
     AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
 
 // addUses adds callers and refs, the calls of and references to the definitions d, each
@@ -922,7 +919,7 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
 	sameDir := ""
 	if call.Args["tests"] != "direct" {
 		sameDir = `
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)`
+    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + query.DirOf("f.path") + ` IN (SELECT ` + query.DirOf("path") + ` FROM chg)`
 	}
 	callers := "callers WHERE path NOT IN (SELECT path FROM chg)"
 	if target == targetSymbol {
@@ -989,7 +986,7 @@ func explainChange(ctx context.Context, r *query.Repo, c git.OID, call function.
 // testCommand is the SQL of the command that runs test (a column, may be NULL or empty)
 // in the test file path: go test for Go, pytest for Python, NULL for the rest.
 func testCommand(path, test string) string {
-	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + dirOf(path) + ` ||
+	return `CASE WHEN ends_with(` + path + `, '_test.go') THEN 'go test ./' || ` + query.DirOf(path) + ` ||
     CASE WHEN regexp_matches(coalesce(` + test + `, ''), '^(Test|Fuzz|Example)[A-Za-z0-9_]*$') THEN ' -run ''^' || ` + test + ` || '$''' ELSE '' END
   WHEN ends_with(` + path + `, '.py') THEN 'pytest ' || ` + path + ` || CASE WHEN coalesce(` + test + `, '') <> '' THEN '::' || replace(` + test + `, '.', '::') ELSE '' END
   END`
@@ -1014,7 +1011,7 @@ WHERE `+isTest("path")+` GROUP BY path, test`)
   SELECT 1, near, path, line, test, why, ` + testCommand("path", "test") + ` FROM linked
   UNION ALL
   SELECT 2, 99, f.path, NULL, NULL, 'in the directory of the change', ` + testCommand("f.path", "NULL::VARCHAR") + `
-  FROM f WHERE ` + isTest("f.path") + ` AND ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg)
+  FROM f WHERE ` + isTest("f.path") + ` AND ` + query.DirOf("f.path") + ` IN (SELECT ` + query.DirOf("path") + ` FROM chg)
     AND f.path NOT IN (SELECT path FROM linked)
 ) ORDER BY o, near, path, line NULLS FIRST LIMIT ` + limit(call), nil, nil
 }

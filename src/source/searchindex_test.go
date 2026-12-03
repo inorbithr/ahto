@@ -386,3 +386,57 @@ func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
 		t.Errorf("index probe = %v; want c/src/z_api.rs first", got)
 	}
 }
+
+// TestSearchAgreesWithExportedAPIOnAnImplMember: two impls of a type named S write the same
+// method, memb. In c.rs the S is the crate-private one of a.rs, in d.rs it is the pub one of
+// b.rs. exported_api lists only the d.rs one, and search ranks it first though c.rs sorts
+// first by path, both through the SQL and through the in-memory index.
+func TestSearchAgreesWithExportedAPIOnAnImplMember(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("run with -tags=duckdb_arrow")
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs": "pub mod a;\npub mod b;\npub mod c;\npub mod d;\n",
+		"c/src/a.rs":   "struct S;\n",
+		"c/src/b.rs":   "pub struct S;\n",
+		"c/src/c.rs":   "use crate::a::S;\nimpl Tr for S { fn memb(&self) {} }\n",
+		"c/src/d.rs":   "use crate::b::S;\nimpl Tr for S { fn memb(&self) {} }\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	rows, err := runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(rows, map[string]string{"path": "c/src/c.rs", "name": "memb"}) || !has(rows, map[string]string{"path": "c/src/d.rs", "name": "memb"}) {
+		t.Errorf("exported_api memb: want only d.rs in\n%v", rows)
+	}
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, v := range st.repos {
+		r = v
+	}
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"memb"}, 10)
+	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/d.rs" {
+		t.Errorf("SearchSymbols memb = %v, %v; want c/src/d.rs first", hits, err)
+	}
+	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	if err != nil || x.TooBig {
+		t.Fatalf("build: %v", err)
+	}
+	if got, _ := x.Symbols([]string{"memb"}, 10); len(got) != 2 || got[0].Path != "c/src/d.rs" {
+		t.Errorf("index memb = %v; want c/src/d.rs first", got)
+	}
+}

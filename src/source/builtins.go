@@ -290,10 +290,10 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
 		}, overFiles(func(c function.BuiltinCall) (string, []any) {
 			// A field counts only when a container is asked for: then it is a member of T.
-			return query.RustReexportsSQL + `
+			return query.RustReexportsSQL + query.RustMembersSQL + `
 SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
-FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE ` + query.ExportedSQL() + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+FROM f JOIN symbols s ON s.blob_oid = f.oid` + query.RsxJoin + `
+WHERE ` + query.MemberExportedSQL("s", "f") + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
   AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
 ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
 		})),

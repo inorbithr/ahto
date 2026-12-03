@@ -163,7 +163,7 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	// exported is the cross-file rule exported_api reads (ExportedSQL), not the parser flag
 	// alone: a Rust item a private mod x; hides ranks as not exported (issue 622).
 	q := `WITH RECURSIVE t AS (SELECT * FROM (SELECT DISTINCT path, oid FROM ` + from + `) WHERE path IS NOT NULL), ` + strings.TrimPrefix(RustReexportsSQL, "WITH RECURSIVE ") + `,
-m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + ExportedSQL() + ` AS exported, ` + rank + ` AS rank
+m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + SearchExportedSQL("s", "f") + ` AS exported, ` + rank + ` AS rank
   FROM t f JOIN symbols s ON s.blob_oid = f.oid
   WHERE ` + cond + `),
 top AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)

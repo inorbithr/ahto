@@ -628,6 +628,42 @@ pub use self::imp::Bar;
 			t.Errorf("import %s kind %q (found %v), want %q in %v", path, got, ok, want, kinds)
 		}
 	}
+	// mod x; inside an inline module and #[path] are recorded, with the path the join reads.
+	r = Parse("Rust", []byte("mod a { mod b; pub mod c; pub mod d { pub mod e; } }\n#[path = \"sub/x.rs\"]\nmod renamed;\n"), Options{Tables: true})
+	kinds = map[string]string{}
+	for _, i := range r.Imports {
+		if i.Kind != nil {
+			kinds[i.Path] = *i.Kind
+		}
+	}
+	// a is private, so everything under it counts as private, even a pub mod.
+	for path, want := range map[string]string{"self::a::b": "mod", "self::a::c": "mod", "self::a::d::e": "mod", "sub/x.rs": "mod"} {
+		if got, ok := kinds[path]; !ok || got != want {
+			t.Errorf("import %s kind %q (found %v), want %q in %v", path, got, ok, want, kinds)
+		}
+	}
+	// An item of an inline module is recorded with its module, for a pub use elsewhere.
+	r = Parse("Rust", []byte("pub mod a { pub mod b { pub struct S; impl S { pub fn m(&self) {} } } }\n"), Options{Tables: true})
+	items := map[string]string{}
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "mod_item" {
+			items[i.Name] = i.Path
+		}
+	}
+	if items["S"] != "a::b" || len(items) != 1 {
+		t.Errorf("mod_item rows = %v, want S in a::b", items)
+	}
+	// An impl written with a path records that path, so the type is found in its module.
+	r = Parse("Rust", []byte("impl Tr for crate::a::S { fn m(&self) {} }\nimpl<T> Tr for b::U<T> { fn n(&self) {} }\nimpl Tr for V { fn o(&self) {} }\n"), Options{Tables: true})
+	paths := map[string]string{}
+	for _, i := range r.Imports {
+		if i.Kind != nil && *i.Kind == "impl_path" {
+			paths[i.Name] = i.Path
+		}
+	}
+	if paths["S"] != "crate::a" || paths["U"] != "b" || len(paths) != 2 {
+		t.Errorf("impl_path rows = %v, want S in crate::a and U in b", paths)
+	}
 	// Cairo shares the visitor and the visibility syntax.
 	check("Cairo", `mod hidden_mod {
     pub fn in_hidden() {}
