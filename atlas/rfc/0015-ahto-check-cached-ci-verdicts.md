@@ -299,3 +299,15 @@ and a pull request run logs a cache restore from a `go-delta-` key saved on main
   unchanged packages inside it).
 - `ahto cas gocacheprog` (RFC 0013) as Go's cache in CI, and sharing verdicts between
   members over P2P.
+
+## Update 2026-12-03: merge-markers check
+
+- Asked: fail the gate when a tracked file holds a leftover git merge marker. The merge of
+  #478 left a `|||||||` line in a PRD and nothing caught it; #503 removed it by hand.
+- Found: no script scanned tracked files for this. `scripts/docs-public.sh` reads only
+  README.md and docs/*.md for one pattern; `scripts/public-safety.sh` reads the live sites.
+  No file in the repository holds a marker on purpose, so the allow-list is empty.
+- Decided: one new script, `scripts/merge-markers.sh`, run by the `merge-markers` task, in
+  the `check` gate and in ci/checks.json (inputs `.`, salt `commit`, like `secrets`). It
+  matches `<<<<<<< `, `||||||| ` and `>>>>>>> ` at line start with `git grep -I`. The
+  `=======` line is skipped because Markdown and RST use it as an underline.
