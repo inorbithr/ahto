@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -121,7 +122,7 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 		if e.headFilled[id] {
 			continue
 		}
-		rows, err := e.headRows(ctx, id)
+		rows, err := e.headRowsKept(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -136,6 +137,65 @@ func (e *Engine) headReach(ctx context.Context, ids []string) error {
 		e.headFilled[id] = true
 	}
 	return nil
+}
+
+// headKept is the commits a repository's default branch reached when head_reach was
+// filled for it, with the snapshot it was filled from. A snapshot id names the
+// repository's refs and commits: a crawl that finds no change keeps the last snapshot
+// (crawl.go), so the same id on a later lake state means the same rows.
+type headKept struct {
+	snap string
+	oids []string
+}
+
+// InheritHeads lets e reuse the head_reach rows old filled for the repositories whose
+// snapshot is the same in e's lake state, so WarmHeads walks only the repositories whose
+// refs changed. Call it before the first fill of e; a repository old no longer has is
+// not carried, since e only keeps what it fills. It is safe while old is still filling.
+func (e *Engine) InheritHeads(old *Engine) {
+	if old == nil || old == e {
+		return
+	}
+	old.headMu.Lock()
+	prev := maps.Clone(old.headKept)
+	old.headMu.Unlock()
+	e.headMu.Lock()
+	e.headPrev = prev
+	e.headMu.Unlock()
+}
+
+// headRowsKept is headRows, but a repository whose snapshot e inherited rows for
+// (InheritHeads) skips the walk. e.headMu is held.
+func (e *Engine) headRowsKept(ctx context.Context, arg string) ([][]any, error) {
+	id, err := e.headRepoID(arg)
+	if err != nil {
+		return nil, err
+	}
+	snap := e.m.Repos[id].LastSnapshot
+	if snap == "" {
+		return nil, nil
+	}
+	k, ok := e.headKept[id]
+	if p, had := e.headPrev[id]; !ok && had && p.snap == snap {
+		k, ok = p, true
+	}
+	if !ok || k.snap != snap {
+		oids, err := e.headOids(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		k = headKept{snap: snap, oids: oids}
+		e.headWalks++
+	}
+	if e.headKept == nil {
+		e.headKept = map[string]headKept{}
+	}
+	e.headKept[id] = k
+	rows := make([][]any, 0, len(k.oids))
+	for _, oid := range k.oids {
+		rows = append(rows, []any{arg, id, oid})
+	}
+	return rows, nil
 }
 
 // headRepoID is the repository a commits_of argument names: its id, or a name as
@@ -164,17 +224,9 @@ func (e *Engine) headRepoID(arg string) (string, error) {
 	return r.RepoID, nil
 }
 
-// headRows are the rows of head_reach for the repository arg names (headRepoID): arg as
-// the call gave it, so the macro's arg = repo matches, and the id it resolves to, so a
-// query groups or joins on repo_id: none when the lake has no snapshot of it.
-func (e *Engine) headRows(ctx context.Context, arg string) ([][]any, error) {
-	id, err := e.headRepoID(arg)
-	if err != nil {
-		return nil, err
-	}
-	if e.m.Repos[id].LastSnapshot == "" {
-		return nil, nil
-	}
+// headOids are the commits the default branch of repository id reaches: none when the
+// lake has no snapshot of it.
+func (e *Engine) headOids(ctx context.Context, id string) ([]string, error) {
 	r, err := e.Repo(lake.RepositoryRow{RepoID: id, DisplayName: id})
 	if err != nil {
 		return nil, err
@@ -187,13 +239,13 @@ func (e *Engine) headRows(ctx context.Context, arg string) ([][]any, error) {
 	if err != nil || s == nil {
 		return nil, err
 	}
-	var rows [][]any
+	var oids []string
 	for i, oid := range g.oids {
 		if s.has(int32(i)) {
-			rows = append(rows, []any{arg, id, oid})
+			oids = append(oids, oid)
 		}
 	}
-	return rows, nil
+	return oids, nil
 }
 
 // WarmHeads fills head_reach for every repository, one at a time, so the first
