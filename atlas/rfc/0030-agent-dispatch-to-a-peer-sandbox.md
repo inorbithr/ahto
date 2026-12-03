@@ -809,7 +809,27 @@ by `mise run sandbox:image`, one root test binary built as an ordinary user and 
   events. After that it passed: the stub run changed README, was refused `example.org`, and showed no
   credential in the sandbox environment; the real `claude` run reached the model API through the
   host's route (one request forwarded) and, with a made-up key, ended failed with "Invalid API key".
-- Not run: `ahto agent run --on <peer>` between two separate gateways. Both sides ran in one process,
-  with the caller's gRPC server in front of the peer's. The peer ran the Firecracker provider in the
-  same root process. The split is merged (see above), so a peer that runs as a user and a root sandbox
-  host would now do; that two-gateway setup with the CLI is the open part of issue 400.
+- Two separate gateways through the CLI (same host, same day, after the first check). The sandbox image
+  is the prebuilt one from the repo's image task, read-only. Three processes ran, all as an ordinary
+  user except the first: a root `ahto sandbox host` (RFC 0028 split) on a socket; the peer, a user-level
+  `ahto serve` with `agents.dispatch.accept`, `repos`, a `run` share and `firecracker.host_socket`; and
+  the caller, a second `ahto serve` with `agents.dispatch.peers.box`. Each had its own XDG folders and a
+  port on 127.0.0.1. Then `ahto agent run --on box --provider firecracker --commit <sha> claude
+  <repo> "<task>"` printed the run id, the Bash tool call, the answer, `usage: 240 in, 42 out, 2 turns`
+  and the patch (`files: README`, `hosts: api.anthropic.com`). `ahto agent runs --peer box` listed the
+  row `claude box finished 2 turns 1 tool 0 failed`, and the run's events were `state` x3, `prompt`,
+  `tool_call`, `tool_result`, `answer`, `patch`, `state`. The peer's host log showed the vsock
+  connection to the model route closing after the run. The guest ran the real `claude` binary of the
+  image; its model API was a local fake over TLS (a made-up key, the peer trusting the fake's
+  certificate), which answered a Bash tool call and then a final text. No real key or token was used.
+- What the two-gateway setup needs, found the hard way (not in the docs before): both nodes are
+  authority members, the CA node runs `ahto p2p ca init` after `authority.member` is set so the founding
+  log (the "genesis" file) exists, and the first run needs the group to elect a leader. With both nodes
+  as voters from the start, no leader appeared in two minutes and sign-in failed with "the network has
+  no genesis yet" (the founding log is committed only by a leader; the cause of the missing election
+  was not traced). It worked with `authority.voters` naming the founding node alone
+  on both nodes (the second node bootstraps as a non-voter and the group adds it from the certificate).
+  The sandbox host also refuses a `--dir` whose parent is writable by others or not root's, so a
+  folder under `/var/tmp` does not do; one under `/var/lib` did.
+- Still open: a real `claude` run with a real model that calls a tool. It needs an API key or a token,
+  and none was used on the shared test host.
