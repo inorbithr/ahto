@@ -1105,9 +1105,47 @@ func (l *LogV2) OnSigned(f func(Checkpoint)) {
 func (l *LogV2) CheckpointDraft() (Draft, Checkpoint) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.checkpointDraft()
+}
+
+// checkpointDraft is CheckpointDraft's work; the caller holds the lock.
+func (l *LogV2) checkpointDraft() (Draft, Checkpoint) {
 	c := sealCheckpoint(uint64(l.ents.len()), l.head, l.st.encode())
 	sum := sha256.Sum256(c.Raw[checkpointHdr:])
 	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
+}
+
+// CheckpointUnsigned is CheckpointDraft's entry as bytes ready to sign, with its index, the
+// previous entry's hash, its time and the CA's key as the signer, so the CA's key can sign
+// it on another machine (SignCheckpoint) and the group take the result (Group.CommitCheckpoint).
+// It needs the log's genesis, which names the CA key. The entry is stale once another one lands first.
+func (l *LogV2) CheckpointUnsigned() ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.st.ca) == 0 {
+		return nil, errors.New("p2p: the log has no genesis, so no CA key")
+	}
+	d, _ := l.checkpointDraft()
+	d.Time = max(uint64(time.Now().Unix()), l.st.time)
+	return l.dom.body(l.st.ca, uint64(l.ents.len()), l.head, d)
+}
+
+// SignCheckpoint signs body, a CheckpointUnsigned answer, with key, the CA's key, for the
+// log of network, and answers the entry. It signs nothing but a checkpoint entry made for
+// key: the one thing an offline CA machine is asked to sign here.
+func SignCheckpoint(network string, key crypto.Signer, body []byte) ([]byte, error) {
+	signer, err := KeyV2(key)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) <= hdrLen || body[0] != 2 || body[1] != KindCheckpoint || !bytes.HasSuffix(body, signer) {
+		return nil, fmt.Errorf("%w: not a checkpoint draft for this key", ErrBadEntry)
+	}
+	sig, err := sign(key, signer[0], newDomainV2(network).digest(body))
+	if err != nil {
+		return nil, err
+	}
+	return append(bytes.Clone(body), sig...), nil
 }
 
 // CheckpointAge is how many entries the log took since its last CA-signed checkpoint entry,

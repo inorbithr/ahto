@@ -43,6 +43,7 @@ type Writer interface {
 // (authority.Group.Checkpoint).
 type Checkpointer interface {
 	Checkpoint(key crypto.Signer, timeout time.Duration) error
+	CommitCheckpoint(raw []byte, timeout time.Duration) error
 }
 
 var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used, revoked or expired")
