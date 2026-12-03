@@ -280,8 +280,8 @@ CLI, so it showed neither connecting a coding agent nor the questions ahto answe
 Decided: Quick start is install, `ahto crawl`, `ahto setup` (connects the coding agents),
 three commands an engineer runs first (`explain_symbol`, `ahto security posture`,
 `ahto history <path>`), then `ahto serve`. SQL is one sentence below them. A level-3 table,
-"What the CLI covers", lists every command group from `ahto --help` and links to
-`docs/commands.md`, which stays the full list. "What you get" and "The API" became tables.
+"What the CLI covers", listed every command group from `ahto --help` (removed 2026-12-03:
+Quick start now links `docs/commands.md`, which stays the full list). "What you get" and "The API" became tables.
 The level-2 headings, and so the in-app docs addresses, are unchanged (ADR 0040). Details and
 timings: study 0020, seventh pass.
 

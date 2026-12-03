@@ -51,7 +51,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch ([agents](agents.md#use-it)) |
+| `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch; off by default, and a run on a peer needs Linux and Firecracker ([agents](agents.md#use-it)) |
 | `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
 | `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |
 | `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link |
