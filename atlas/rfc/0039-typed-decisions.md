@@ -230,4 +230,7 @@ decision informs and never authorizes.
   the person is asked only kind and risk when the agent is sure of urgent, the reply is the
   outcome of the agent's row, a sure agent never asks, a duplicate is refused, public mode
   refuses the order. They fail before (the order is an unknown provider) and pass after.
+- 2026-12-03: issue 416. The `provider` comments in decide.proto still listed one name; they
+  now state the order (first answers all, each later one gets what the one before abstained on)
+  and the generated Go and descriptor were regenerated. docs/configuration.md already said so.
 - Not built: a batch call, a decision cache, any caller inside ahto.

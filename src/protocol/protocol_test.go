@@ -257,8 +257,8 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("ping: %+v, %v", res, err)
 	}
 
-	// The answer is sent once, as text.
-	if res.StructuredContent != nil || len(res.Content) != 1 {
+	// In the full list the answer is text and, as the tool lists an outputSchema, structuredContent.
+	if res.StructuredContent == nil || len(res.Content) != 1 {
 		t.Errorf("ping sent %d parts and structured %v", len(res.Content), res.StructuredContent != nil)
 	}
 

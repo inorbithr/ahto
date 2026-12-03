@@ -974,6 +974,10 @@ type LogV2 struct {
 	skipped int // the entries the last load took on trust
 	cp      atomic.Pointer[Checkpoint]
 	started int // the entries the last load took from a state checkpoint, 0 for none
+
+	signed   atomic.Pointer[Checkpoint] // the signed checkpoint the next Restore may start from
+	onSigned func(Checkpoint)           // told of each CA-signed checkpoint this log takes
+	lastCP   uint64                     // the entry count just after the last CA-signed checkpoint entry taken; 0 for none
 }
 
 // Trust is what this node itself verified: the log's first N entries, whose last hashes to
@@ -996,6 +1000,44 @@ func (l *LogV2) TrustNext(t *Trust) { l.trust.Store(t) }
 // other checkpoint is ignored and the entries are applied, so a checkpoint never changes
 // the answer. The next Restore clears it; nil clears it now.
 func (l *LogV2) CheckpointNext(c *Checkpoint) { l.cp.Store(c) }
+
+// SignedNext makes the next Restore start from c, the state a CA-signed KindCheckpoint
+// entry commits to, when this log knows its CA key. Unlike CheckpointNext it needs no
+// trust: the CA's signature over the entry, the entry's hash of the entry before it and
+// the chain of the entries before that bind c's state to the log. Any c that does not
+// fit is ignored and the entries are applied. The next Restore clears it; nil clears it now.
+func (l *LogV2) SignedNext(c *Checkpoint) { l.signed.Store(c) }
+
+// OnSigned sets f, called under the log's lock with the state each CA-signed KindCheckpoint
+// entry committed to, as the entry is appended. Entries loaded or restored do not call it.
+// Set it before the log is used.
+func (l *LogV2) OnSigned(f func(Checkpoint)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.onSigned = f
+}
+
+// CheckpointDraft is the entry that commits the group to the log's state now: a
+// KindCheckpoint whose F0 is the SHA-256 of the state's encoding, and that encoding. Seal
+// it with the CA's key (Add). The entry lands at c.N unless another entry gets there
+// first; then the state is stale and the caller asks again.
+func (l *LogV2) CheckpointDraft() (Draft, Checkpoint) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := sealCheckpoint(uint64(l.ents.len()), l.head, l.st.encode())
+	sum := sha256.Sum256(c.Raw[checkpointHdr:])
+	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
+}
+
+// CheckpointAge is how many entries the log took since its last CA-signed checkpoint entry,
+// or all of them when it took none (a log started from a marker or a state checkpoint knows
+// no earlier one). A scheduler that holds the CA key issues the next checkpoint when this
+// reaches its interval.
+func (l *LogV2) CheckpointAge() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return uint64(l.ents.len()) - l.lastCP
+}
 
 // Started is how many entries the last Restore took from a state checkpoint and did not
 // apply; 0 when it applied every entry.
@@ -1158,10 +1200,20 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.dom.verify(e); err != nil {
 		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
+	var signed *Checkpoint
+	if l.onSigned != nil && e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		// The state before this entry is what its F0 commits to.
+		if c := sealCheckpoint(e.Index, l.head, l.st.encode()); sha256.Sum256(c.Raw[checkpointHdr:]) == [32]byte(e.F[0]) {
+			signed = &c
+		}
+	}
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
 	l.publish(l.st.snapshot(l.methods))
+	if signed != nil {
+		l.onSigned(*signed)
+	}
 	return true, nil
 }
 
@@ -1179,6 +1231,9 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	}
 	l.st.time = e.Time
 	l.head = h
+	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		l.lastCP = e.Index + 1
+	}
 	return nil
 }
 
@@ -1308,6 +1363,13 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 			}
 		}
 	}
+	if sc := l.signed.Load(); from == 0 && sc != nil {
+		if st := l.startSigned(raws, sc); st != nil {
+			l.st, l.head, from = *st, sc.Head, int(sc.N)
+			l.ents.mem = raws[:from]
+			l.started = from
+		}
+	}
 	blocks := (len(raws) - from + loadBlock - 1) / loadBlock
 	workers := min(runtime.GOMAXPROCS(0), blocks)
 	free := make(chan *checked, 2*workers)
@@ -1379,6 +1441,43 @@ func (l *LogV2) load(b []byte, t *Trust, cp *Checkpoint) error {
 	return nil
 }
 
+// startSigned is the state c commits to, or nil when c does not fit raws: c must name the
+// entry at its N, which must be a KindCheckpoint signed by this log's CA key, carry the
+// body's sum and chain to c's head, and the entries before it must chain, each carrying
+// the hash of the one before. No other signature is checked here; the entries from N on are
+// checked by load as any entry is.
+func (l *LogV2) startSigned(raws [][]byte, c *Checkpoint) *state {
+	if l.ca == nil || c.N == 0 || c.N >= uint64(len(raws)) {
+		return nil
+	}
+	cc, body, err := ParseCheckpoint(c.Raw)
+	if err != nil || cc.N != c.N || cc.Head != c.Head {
+		return nil
+	}
+	e, err := ParseV2(raws[c.N])
+	sum := sha256.Sum256(body)
+	if err != nil || e.Kind != KindCheckpoint || e.N == 0 || !bytes.Equal(e.Signer, l.ca) ||
+		!bytes.Equal(e.F[0], sum[:]) || !bytes.Equal(e.Prev, c.Head[:]) || l.dom.verify(e) != nil {
+		return nil
+	}
+	var prev [32]byte
+	for i, raw := range raws[:c.N] {
+		p, err := ParseV2(raw)
+		if err != nil || p.Index != uint64(i) || (i > 0 && !bytes.Equal(p.Prev, prev[:])) {
+			return nil
+		}
+		prev = sha256.Sum256(raw)
+	}
+	if prev != c.Head {
+		return nil
+	}
+	st, err := decodeState(body, l.network, l.ca)
+	if err != nil {
+		return nil
+	}
+	return st
+}
+
 // Save writes the log to path, one u32-length-framed entry after another.
 func (l *LogV2) Save(path string) error {
 	b, _, _, err := l.encode(false)
@@ -1420,8 +1519,9 @@ func (l *LogV2) encode(state bool) ([]byte, Trust, Checkpoint, error) {
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
 	n := NewLogV2(l.network, l.ca, l.methods)
+	n.signed.Store(l.signed.Swap(nil))
 	err := n.load(b, l.trust.Swap(nil), l.cp.Swap(nil))
-	if err != nil && n.skipped > 0 {
+	if err != nil && (n.skipped > 0 || n.started > 0) {
 		n = NewLogV2(l.network, l.ca, l.methods)
 		err = n.load(b, nil, nil)
 	}
@@ -1433,7 +1533,7 @@ func (l *LogV2) Restore(b []byte) error {
 	if err := l.ents.replace(n.ents.mem, b); err != nil {
 		return err
 	}
-	l.head, l.st, l.skipped, l.started = n.head, n.st, n.skipped, n.started
+	l.head, l.st, l.skipped, l.started, l.lastCP = n.head, n.st, n.skipped, n.started, n.lastCP
 	l.publish(n.snap.Load())
 	return nil
 }
