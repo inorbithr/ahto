@@ -3171,8 +3171,9 @@ Rule: the entry kind is gated by reader version, as the wide keys are.
    apply, so every new voter reaches the same state at the same index.
 4. The rollout order is therefore: upgrade every voter and node, then write `KindMinReader`
    4, then rekey when needed. Writing `KindMinReader` 4 is the explicit moment old nodes
-   stop; the admin tool (`ahto p2p ca rekey`) refuses to open a request while any peer in
-   the snapshot reports a reader below 4, using the version the nodes already exchange.
+   stop; `ahto p2p ca rekey` refuses to open a request while the snapshot's `minReader` is
+   below 4 and says to write it first. The apply check is the real guard; the tool only
+   saves a refused entry.
 
 ### What a completed rekey does
 
