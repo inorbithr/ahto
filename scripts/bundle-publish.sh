@@ -8,7 +8,7 @@
 # Settings come from the environment (the unit loads /etc/ahto/publish.env; the file is
 # the owner's, no value is in this repository):
 #   AHTO_PUBLISH_BUNDLES        "go=<lake dir> rust=<lake dir> kernel=<lake dir>", required
-#   AHTO_PUBLISH_S3_*, AHTO_PUBLISH_KEY_FILE    as `ahto bundle publish --help` says
+#   AHTO_PUBLISH_S3_ENDPOINT/_BUCKET, AHTO_PUBLISH_R2_*, AHTO_PUBLISH_KEY_FILE   as `ahto bundle publish --help` says
 #   AHTO_PUBLISH_MIN_INTERVAL   least time between two bundles of a name (default 168h)
 #   AHTO_PUBLISH_KEEP           bundles kept per name (default 3)
 #   STATE_DIR                   where the state files live (default $STATE_DIRECTORY or

@@ -1295,7 +1295,7 @@ and a signing key.
 - Settings are in `/etc/ahto/publish.env`, 0640 root:ahto-publish, created by hand. The
   repository holds no value. Without the file systemd skips the unit
   (`ConditionPathExists`), so a server without a bucket stays green. Names:
-  `AHTO_PUBLISH_BUNDLES`, `AHTO_PUBLISH_S3_*`, `AHTO_PUBLISH_KEY_FILE`, and optionally
+  `AHTO_PUBLISH_BUNDLES`, `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, the three `AHTO_PUBLISH_R2_*` names, `AHTO_PUBLISH_KEY_FILE`, and optionally
   `AHTO_PUBLISH_MIN_INTERVAL` (168h) and `AHTO_PUBLISH_KEEP` (3).
 - To switch on, after a deploy: create the user and units by running `demo-server.sh`,
   make the env file, `sudo -u ahto-publish ahto bundle key` for the public key, then start
