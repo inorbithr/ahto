@@ -745,6 +745,38 @@ source and function tests that touch the built-ins pass in 17 s.
 `ahto sync` skips the parse when the refs did not move, so a parser version bump still
 needs one `ahto parse`.
 
+## Rust exported_api counted pub(crate) (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on some public lookup questions of the
+2026-12-03 run.
+
+### Found
+
+On tokio "the public methods of `Notify`", ahto alone never called `exported_api`: it read
+`notify.rs` over 800-line ranges, 16,000 to 19,000 input tokens a run. `exported_api`
+answered 8 rows where the answer is 7: `pub(crate) fn lock_waiter_list` was counted as
+exported, because the parser took any visibility modifier for `pub`. golang/go's
+`strings.Builder` answered right (9 rows, 143 ms).
+
+### Decided and built
+
+ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersion` 5.
+
+### Proof
+
+- Test `TestRustExportsOnlyPlainPub`: a struct, an impl, constants and fields with every
+  visibility. On main the 7 `pub(...)` items come out exported; now it passes. `go
+  test ./src/parse` passes in 8.3 s.
+- `ahto parse --repo tokio-rs/tokio`: 16,788 blobs in 11.6 s. Then `exported_api`
+  container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
+  `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
+
+### Not done
+
+Whether the model now trusts `exported_api` shows in the next bench run on tokio.
+
 ## A file read with a commit and no repository (2026-12-03)
 
 ### Asked

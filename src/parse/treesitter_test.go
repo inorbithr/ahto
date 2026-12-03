@@ -510,3 +510,42 @@ func TestTreeSitterLanguages(t *testing.T) {
 		t.Error("LanguageOf maps extensions wrong")
 	}
 }
+
+// TestRustExportsOnlyPlainPub: pub(crate), pub(super) and pub(in path) are visible only
+// inside the crate, so exported_api must not list them. tokio's Notify has
+// `pub(crate) fn lock_waiter_list` next to its seven pub methods.
+func TestRustExportsOnlyPlainPub(t *testing.T) {
+	src := `pub struct Notify { pub(crate) state: u8, pub waiters: u8 }
+
+impl Notify {
+    pub fn notify_one(&self) {}
+    pub(crate) fn lock_waiter_list(&self) {}
+    pub(super) fn up(&self) {}
+    pub(in crate::sync) fn scoped(&self) {}
+    pub(self) fn own(&self) {}
+    fn private(&self) {}
+}
+
+pub(crate) struct Inner;
+pub(crate) const LIMIT: u8 = 1;
+pub const MAX: u8 = 2;
+`
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, s := range r.Symbols {
+		got[s.Name] = s.Exported
+	}
+	want := map[string]bool{
+		"Notify": true, "waiters": true, "notify_one": true, "MAX": true,
+		"state": false, "lock_waiter_list": false, "up": false, "scoped": false, "own": false,
+		"private": false, "Inner": false, "LIMIT": false,
+	}
+	for name, exp := range want {
+		if e, ok := got[name]; !ok || e != exp {
+			t.Errorf("%s: exported %v (found %v), want %v", name, e, ok, exp)
+		}
+	}
+}
