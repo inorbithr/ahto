@@ -41,6 +41,7 @@ archive_ext=.tar.gz
 archive_entry=ahto
 windows_archive_ext=.zip
 windows_archive_entry=ahto.exe
+windows_msi_ext=.msi
 # --- end of assets.txt ---
 
 main() {

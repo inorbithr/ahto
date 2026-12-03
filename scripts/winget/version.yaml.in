@@ -1,0 +1,6 @@
+# Written by scripts/winget.sh for ahto @VERSION@; regenerated on every release, not edited by hand.
+PackageIdentifier: InOrbit.Ahto
+PackageVersion: @VERSION@
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0
