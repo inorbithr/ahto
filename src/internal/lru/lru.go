@@ -19,9 +19,13 @@ type Options[V any] struct {
 	// Entries is the most entries the cache keeps.
 	Entries int
 	// Bytes is the most bytes the cache keeps, each entry weighed as its key, Size of its
-	// value and Overhead. A value heavier than an eighth of Bytes is not kept, so one huge
-	// answer never flushes every small one.
+	// value and Overhead. A value heavier than MaxValue is not kept, so one huge answer
+	// never flushes every small one.
 	Bytes int64
+	// MaxValue is the heaviest entry kept when Bytes bounds the cache; 0 or less is an
+	// eighth of Bytes. A cache of a few large values (one code index per repository head)
+	// sets it to Bytes, or it would refuse each of them and its callers rebuild them.
+	MaxValue int64
 	// Size weighs a value; nil weighs every value as 0, so only keys and Overhead count.
 	Size func(V) int64
 	// Evicted is called with each value the cache lets go: dropped as the oldest, replaced
@@ -208,7 +212,7 @@ func (c *Cache[V]) remove(el *list.Element) {
 // put is Add with c.mu held.
 func (c *Cache[V]) put(key string, val V) {
 	w := c.weigh(key, val)
-	if c.o.Bytes > 0 && w > c.o.Bytes/8 {
+	if c.o.Bytes > 0 && w > c.maxValue() {
 		// Too heavy to keep: an older value under key would now be stale, so it goes too.
 		if el, ok := c.items[key]; ok {
 			c.remove(el)
@@ -234,6 +238,14 @@ func (c *Cache[V]) put(key string, val V) {
 	for c.order.Len() > 1 && c.over() {
 		c.remove(c.order.Back())
 	}
+}
+
+// maxValue is the heaviest entry put keeps when Bytes bounds the cache.
+func (c *Cache[V]) maxValue() int64 {
+	if c.o.MaxValue > 0 {
+		return c.o.MaxValue
+	}
+	return c.o.Bytes / 8
 }
 
 // over says whether the cache holds more than its bounds, with c.mu held.

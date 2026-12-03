@@ -35,6 +35,10 @@ Once the lines came from memory, those compiles took longer than the lookup itse
   build the same way a code scan is shared. It is kept in `Server.codeIndexes`, an LRU
   bounded in bytes, keyed by repository and head commit. `Server.warm` builds it after the
   other warm steps.
+  - The LRU keeps an index as heavy as its whole bound (`newWholeLRU`, `lru.Options.MaxValue`).
+    The other LRUs refuse a value over an eighth of their bound. For this cache, that refused
+    every index over 64 MiB at the default, so a large repository rebuilt its index on every
+    search and never read it (issue 464, fixed 2026-12-03).
   - A code search that finds no index yet starts the build and runs git grep for this
     call. The next call reads the index.
 - **Bounded by a setting.** `lake.limits.search_memory` defaults to 512MiB. It takes a
@@ -58,6 +62,12 @@ Once the lines came from memory, those compiles took longer than the lookup itse
 - Limitation: the LRU is shared by all repositories. Several large repositories whose text
   together passes the bound evict each other, and an evicted repository goes back to git
   grep until its index is rebuilt.
+- On a laptop lake with nine repositories (2026-12-03, issue 464), before the MaxValue fix the
+  three indexes over 64 MiB (golang/go at 138 MB, solgo at 128 MB, captain-claw at 82 MB)
+  were rebuilt after every code search. Each search there was cut at the 150 ms git grep
+  budget and came back `partial` ("ReadFull" in golang/go: 177 of 376 hits, 156 ms). After
+  the fix, each index is built once, and the same searches answer in full in 10.7 to
+  15.7 ms, or about 0.07 ms when repeated. `TestCodeIndexCacheKeepsALargeIndex` covers it.
 - `TestCodeIndexGrepMatchesGitGrep` compares the index with git grep on a fixture with
   CRLF lines, no final line feed, duplicate blobs, a binary file, a late NUL, a symlink,
   `-diff` attributes and non-ASCII text.
