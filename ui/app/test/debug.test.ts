@@ -64,6 +64,9 @@ import {
   runStateText,
   runSteps,
   runUsage,
+  runPeers,
+  runQuery,
+  toolsText,
   usdText,
   seqGaps,
   parseWatches,
@@ -608,6 +611,22 @@ test("run states read as words with a tone, and an unknown one is kept", () => {
   assert.equal(runOpen(run("finished")), false);
 });
 
+test("a run's tool calls: counted beside turns, the failed ones named, none when not reported", () => {
+  assert.equal(toolsText(runUsage(run("finished"))), null);
+  assert.equal(toolsText(runUsage(run("finished", { turns: 3 }))), null);
+  assert.deepEqual(toolsText(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 0 }))), { text: "12", failed: "" });
+  assert.deepEqual(toolsText(runUsage(run("failed", { tool_calls: 5, failed_tool_calls: 2 }))), { text: "5", failed: "2 failed" });
+  assert.deepEqual(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 1 }))?.failed, 1);
+});
+
+test("the Runs tab's peer filter: peers from the list plus the one picked, and peer= in the read", () => {
+  assert.deepEqual(runPeers([{ peer: "b" }, { peer: "" }, { peer: "a" }, { peer: "b" }]), ["a", "b"]);
+  assert.deepEqual(runPeers([{ peer: "a" }], "gone"), ["a", "gone"]);
+  assert.equal(runQuery({ peer: "box-1" }), "?peer=box-1");
+  assert.equal(runQuery({ agent: "claude", peer: "box 1", states: ["running"], page_size: 50 }), "?agent=claude&peer=box+1&states=running&page_size=50");
+  assert.equal(runQuery({ peer: "" }), "");
+});
+
 test("an exit as a person reads it: none yet, none at all, good and bad", () => {
   assert.deepEqual(exitText(run("running")), ["", "Not ended yet."]);
   assert.equal(exitText(run("lost"))[0], "—");
@@ -621,7 +640,7 @@ test("an exit as a person reads it: none yet, none at all, good and bad", () => 
 test("a run's usage: int64 counts as strings, none when nothing was reported, cost under a cent kept", () => {
   assert.equal(runUsage(run("finished")), null);
   assert.equal(runUsage(run("finished", { input_tokens: "0", output_tokens: "0", cached_tokens: "0", cost_usd: 0, turns: 0 })), null);
-  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1 });
+  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1, tools: 0, failed: 0 });
   assert.equal(runUsage(run("finished", { cost_usd: 0.0123 }))?.cost, 0.0123);
   assert.equal(usdText(1.5), "$1.50");
   assert.equal(usdText(0.0042), "$0.0042");

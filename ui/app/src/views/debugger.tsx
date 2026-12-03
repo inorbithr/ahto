@@ -87,6 +87,8 @@ import {
   listRunEvents,
   listRuns,
   RUN_AGENTS,
+  runPeers,
+  toolsText,
   RUN_EVENTS_MAX,
   runFailure,
   runMs,
@@ -418,7 +420,7 @@ function Lists() {
     );
   const service = params.get("service") ?? "";
   // A list's own address, with the service (or agent) swapped: the side panel's links keep every other filter.
-  const swap = (k: "service" | "agent") => (v: string) => {
+  const swap = (k: "service" | "agent" | "peer") => (v: string) => {
     const q = new URLSearchParams(params);
     q.delete("tab");
     q.delete("probe");
@@ -445,19 +447,7 @@ function Lists() {
         </>
       ) : tab === "runs" ? (
         // Runs come from the run table, not the debug store: they show even when the store does not answer.
-        <>
-          <LeftPanel>
-            <SideList
-              title="Agents"
-              aside="agent"
-              all="Every agent"
-              current={RUN_AGENTS.includes(params.get("agent") as (typeof RUN_AGENTS)[number]) ? (params.get("agent") as string) : ""}
-              href={swap("agent")}
-              rows={RUN_AGENTS.map((a) => ({ key: a, text: a }))}
-            />
-          </LeftPanel>
-          <Runs params={params} set={set} />
-        </>
+        <RunsTab params={params} set={set} swap={swap} />
       ) : (
         <>
           <DebugSide d={t.data} current={service} href={swap("service")} rows={targetRows(ts, Date.now())} all />
@@ -475,6 +465,30 @@ function Lists() {
         </>
       )}
     </Workspace>
+  );
+}
+
+/** The Runs tab: the Agent and Peer side lists, then the runs. The peers come from an unfiltered read of the
+ *  newest runs, so the list stays whole while one peer is picked. */
+function RunsTab({ params, set, swap }: Pick<ListProps, "params" | "set"> & { swap: (k: "agent" | "peer") => (v: string) => string }) {
+  const rawPeer = params.get("peer") ?? "";
+  const all = useLoad((s) => listRuns({ page_size: PAGE }, s), "debug:runs:peers", EVERY);
+  const peers = runPeers(all.data?.runs ?? [], rawPeer);
+  return (
+    <>
+      <LeftPanel>
+        <SideList
+          title="Agents"
+          aside="agent"
+          all="Every agent"
+          current={RUN_AGENTS.includes(params.get("agent") as (typeof RUN_AGENTS)[number]) ? (params.get("agent") as string) : ""}
+          href={swap("agent")}
+          rows={RUN_AGENTS.map((a) => ({ key: a, text: a }))}
+        />
+        <SideList title="Peers" aside="peer" all="Every peer" current={rawPeer} href={swap("peer")} rows={peers.map((p) => ({ key: p, text: shortPeer(p), title: p }))} />
+      </LeftPanel>
+      <Runs params={params} set={set} peers={peers} />
+    </>
   );
 }
 
@@ -2577,13 +2591,14 @@ const taskAt = (id: string) => `#/tasks/${encodeURIComponent(id)}`;
 const tookText = (ms: number | null) => (ms === null ? "—" : usText(ms * 1000));
 
 /** Agent runs: every run `ahto serve` started, newest first, read again every few seconds while one is open. */
-function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
+function Runs({ params, set, peers }: Pick<ListProps, "params" | "set"> & { peers: string[] }) {
   const now = useNow();
   const rawAgent = params.get("agent") ?? "";
   const agent = (RUN_AGENTS as readonly string[]).includes(rawAgent) ? rawAgent : "";
   const rawView = params.get("state") ?? "";
   const view = RUN_VIEWS.some(([v]) => v === rawView) ? rawView : "";
-  const f = { agent, states: runStates(view), page_size: PAGE };
+  const peer = params.get("peer") ?? "";
+  const f = { agent, peer, states: runStates(view), page_size: PAGE };
   const key = JSON.stringify(f);
   const [live, setLive] = useState(false);
   const r = useLoad((s) => listRuns(f, s), `debug:runs:${key}`, live ? LIVE_EVERY : EVERY);
@@ -2609,6 +2624,16 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
             ))}
           </select>
         </span>
+        <span className="w-52 max-w-full flex-none lg:hidden">
+          <select aria-label="Peer" value={peer} onChange={(e) => set({ peer: e.target.value || null })} className={FIELD_LG}>
+            <option value="">Every peer</option>
+            {peers.map((p) => (
+              <option key={p} value={p} title={p}>
+                {shortPeer(p)}
+              </option>
+            ))}
+          </select>
+        </span>
         <Seg label="Which runs" value={view} options={RUN_VIEWS} onChange={(v) => set({ state: v || null })} />
       </div>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
@@ -2624,7 +2649,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
           <Note>
-            {agent || view ? (
+            {agent || peer || view ? (
               "No run matches."
             ) : (
               <>
@@ -2644,6 +2669,8 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                 <th className="text-right">Exit</th>
                 <th>Model</th>
                 <th className="text-right">Tokens</th>
+                <th className="text-right">Turns</th>
+                <th className="text-right">Tools</th>
                 <th>Peer</th>
                 <th>Task</th>
               </tr>
@@ -2653,6 +2680,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                 const [label, tone] = runStateText(x.state);
                 const [exit, exitLong] = exitText(x);
                 const use = runUsage(x);
+                const tools = toolsText(use);
                 return (
                   <tr key={x.id} className={ROW} onClick={() => (location.hash = runPageAt(x.id))}>
                     <td className="max-w-[380px]">
@@ -2686,6 +2714,17 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                       title={use ? `${num(use.input)} in, ${num(use.output)} out${use.cached ? `, ${num(use.cached)} from cache` : ""}` : runOpen(x) ? "Set when the run ends" : "Not reported"}
                     >
                       {use && (use.input || use.output) ? num(use.input + use.output) : <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td className="text-right whitespace-nowrap tabular-nums">{use?.turns ? use.turns : <span className="text-muted-foreground">—</span>}</td>
+                    <td className="text-right whitespace-nowrap tabular-nums" title={tools ? `${tools.text} tool calls${tools.failed ? `, ${tools.failed}` : ""}` : runOpen(x) ? "Set when the run ends" : "Not reported"}>
+                      {tools ? (
+                        <>
+                          {tools.text}
+                          {tools.failed ? <span className="text-destructive ml-1.5 text-[12px]">{tools.failed}</span> : null}
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                     <td className="text-muted-foreground font-mono text-[12px] whitespace-nowrap" title={x.peer || "No peer has taken it yet"}>
                       {x.peer ? shortPeer(x.peer) : "—"}
@@ -2986,6 +3025,8 @@ function runUseRows(x: AgentRun, open: boolean): [string, ReactNode][] {
     ),
   ]);
   if (u?.turns) rows.push(["Turns", <span key="n" className="tabular-nums">{num(u.turns)}</span>]);
+  const tools = toolsText(u);
+  if (tools) rows.push(["Tool calls", <span key="tc" className="tabular-nums">{tools.text}{tools.failed ? <span className="text-destructive"> · {tools.failed}</span> : null}</span>]);
   if (u?.cost) rows.push(["Cost", <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{usdText(u.cost)}</span>]);
   return rows;
 }

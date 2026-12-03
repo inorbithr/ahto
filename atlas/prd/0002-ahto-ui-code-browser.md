@@ -4579,6 +4579,26 @@ result, a struct-typed parameter) and `ui/app/test/format.test.ts` (`escapeRe`).
 | The new tests fail on the old code | on the fifth commit's `debug.ts`, `funcParams("func f(x Pair[int, string], n int) {")` gave `x`, `string`, `n`; on its `format.ts` the `escapeRe` test fails, since there is no such export. Each file was restored and compared byte for byte |
 | Nothing private in the build | the rebuilt `dist` has no repository name, `0x19`, `pages.dev` host or token; the only email is the docs' `git@github.com` example |
 
+### Runs tab: tool calls and a Peer filter (2026-12-03)
+
+**Asked:** issues #436 and #398. Each run carries `tool_calls` and `failed_tool_calls` (#399), and the list read takes `peer`
+(#277). The Runs tab showed neither.
+
+**Found:** the tab (`Runs` in `ui/app/src/views/debugger.tsx`) already had an Agent side list on wide screens and an Agent select
+on narrow ones, both fed by `RUN_AGENTS` and the `agent` address parameter. The run type is written by hand in `src/debug.ts`
+(there is no generated client for it), so the two fields were added there. The gateway answers `tool_calls` and
+`failed_tool_calls` as plain numbers in snake case, next to `turns`, checked against `GET /v1/agents/runs` on a local gateway.
+
+**Decided:** the Peer filter is built like the Agent filter: a second side list through the same `SideList`, a select beside the
+Agent select, and the same `swap` and `set` address code, now taking `peer`. Its rows are the peers the newest runs name, read
+unfiltered so the list stays whole while one peer is picked, plus the picked peer. `agents.dispatch.peers` has no public read,
+so the list is what the runs show. `runQuery` sends `peer=`. Turns stay as they were; the table gets Turns and Tools columns, and the
+run page gets a Tool calls row. Failed calls show in red after the count.
+
+**Built:** `runPeers`, `toolsText`, `runQuery` (exported) and the two fields in `ui/app/src/debug.ts`; `RunsTab` and the columns in
+`debugger.tsx`; tests in `ui/app/test/debug.test.ts`. Live check on 2026-12-03: three seeded runs through the run store on a
+private gateway; `?tab=runs` showed `11 2 failed`, `5` and `—` in Tools, and `&peer=box-two` listed one run.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
