@@ -104,6 +104,9 @@ func (m Manifest) Derived() []string {
 // DerivedPrefix starts the name of every table a function writes.
 const DerivedPrefix = "fn_"
 
+// Names is every data file and seen index the manifest refers to, lake-relative.
+func (m Manifest) Names() []string { return m.names() }
+
 // names is every lake file the manifest refers to.
 func (m Manifest) names() []string {
 	var out []string
