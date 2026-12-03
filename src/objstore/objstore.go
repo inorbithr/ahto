@@ -113,6 +113,22 @@ func (c *Client) Head(ctx context.Context, key string) (exists bool, size int64,
 	return false, 0, &Error{Op: "HEAD", Key: key, Status: resp.StatusCode}
 }
 
+// Delete removes the object. A key that is not there is not an error (S3 answers 204).
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	resp, err := c.do(ctx, "DELETE", key, nil, "", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return &Error{Op: "DELETE", Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
+}
+
 // Put uploads size bytes from open(), which is called again for every try. sha256hex is the
 // hex sha256 of those bytes: it is signed into the request, and the server refuses a body
 // that does not match, so a file that changed after it was hashed is never stored.

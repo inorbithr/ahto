@@ -613,6 +613,49 @@ Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 mi
 callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
 sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
 
+### History oldest first and explain_symbol sections in the instructions (2026-12-03)
+
+### Asked
+
+On the public lookup bench, ahto alone cost more than files and git on the questions that
+ask which commit added a file, and on `explain_symbol` questions that need one kind of row.
+
+### Found
+
+- "The commit that added a file" was answered by paging `source_list_history` newest first
+  to its end. tokio `tokio/src/sync/watch.rs` has 78 commits; the default first page is
+  11,653 bytes, and the model read on to the last page.
+- `explain_symbol` has a `section` argument (ADR 0050), but the MCP instructions did not
+  name it, so the model asked for every section.
+- `hot_files` `since` takes an RFC 3339 time; the instructions did not say so, and a model
+  passed a date and got an error.
+
+### Decided and built
+
+ADR 0053: `ListHistory` takes `oldest_first`, the MCP instructions say the commit that added
+a file is the first of `source_list_history` with `path`, `oldest_first` and `page_size 1`,
+name `explain_symbol`'s `section` with two examples, and give `hot_files` its time form.
+
+### Proof
+
+| `source_list_history`, `page_size 1`, oldest first | Answer | Default first page | Commits touching the path |
+|---|---|---|---|
+| tokio `tokio/src/sync/watch.rs` at `d64421a1` | 290 bytes, `2b909d6805` (the gold) | 11,653 bytes | 78 |
+| golang/go `src/net/url/url.go` at `c58fec1c` | 297 bytes, `c007ce824d` | 10,865 bytes | 136 |
+
+The first call took 110 to 127 ms, a repeat 1 to 2 ms. `TestTreeHistoryMatchGit` pages the
+history oldest first, three at a time, and compares it with `git log --reverse`.
+
+A one-seed ahto-alone run of five public tasks on this branch was right on 5 of 5 at a mean
+$0.0189 a run (6.52 s), against $0.0570 on the same five in the three-seed run before. That
+model used neither `oldest_first` nor `section`, so the drop is not credited to this change:
+it is one seed with a different call mix.
+
+### Not done
+
+The Python, Rust and TypeScript SDKs pick up `oldest_first` with the next
+`mise run proto:sdk`. Whether models use the new argument is for the next full bench run.
+
 ### Two cold answers on golang/go (2026-12-03)
 
 ### Asked
@@ -711,6 +754,7 @@ needs one `ahto parse`.
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
 - More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
-- The write-gate choice above, (a) or (b), and shorter `source_list_history` answers.
+- The write-gate choice above, (a) or (b). Shorter `source_list_history` answers for the
+  first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.

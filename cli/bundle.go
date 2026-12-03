@@ -70,6 +70,9 @@ func BundleCommand() *ucli.Command {
 					&ucli.StringFlag{Name: "source-commit", Usage: "the commit that was crawled"},
 					&ucli.StringFlag{Name: "ahto-version", Usage: "version that crawled it (default: this one)"},
 					&ucli.IntFlag{Name: "jobs", Value: 4, Usage: "objects uploaded at once"},
+					&ucli.StringFlag{Name: "state-file", Usage: "remember the last publish here; with it, publish only when a tip moved and --min-interval has passed (for a timer)"},
+					&ucli.DurationFlag{Name: "min-interval", Usage: "with --state-file: least time between two publishes (0 is none)"},
+					&ucli.IntFlag{Name: "keep", Value: 3, Usage: "with --state-file: bundles kept; older manifests are deleted (shared objects stay)"},
 					&ucli.BoolFlag{Name: "dry-run", Usage: "print what would be uploaded and send nothing"},
 				},
 				Action: bundlePublish,
@@ -134,6 +137,17 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if version == "" {
 		version = cmd.Root().Version
 	}
+	var state bundle.State
+	statePath := cmd.String("state-file")
+	if statePath != "" {
+		if state, err = bundle.LoadState(statePath); err != nil {
+			return err
+		}
+		if due, why := state.Due(bundle.TipsOf(l.Current()), time.Now().UTC(), cmd.Duration("min-interval")); !due {
+			_, err = fmt.Fprintln(out, "skipped: "+why)
+			return err
+		}
+	}
 	m, err := bundle.Build(l.Dir(), l.Current(), bundle.Meta{
 		Name: cmd.String("name"), Source: cmd.String("source"), SourceCommit: cmd.String("source-commit"),
 		AhtoVersion: version, CrawledAt: time.Now().UTC(),
@@ -190,5 +204,16 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if src != nil {
 		err = src.Wrap(err)
 	}
-	return err
+	if err != nil || statePath == "" {
+		return err
+	}
+	state = bundle.State{Tips: bundle.TipsOf(l.Current()), PublishedAt: time.Now().UTC(), IDs: state.Add(id)}
+	if err := state.Save(statePath); err != nil {
+		return err
+	}
+	// A prune that fails is reported, not fatal: the bundle is published and the next run retries.
+	if state.IDs, err = p.Prune(ctx, state.IDs, cmd.Int("keep")); err != nil {
+		_, _ = fmt.Fprintln(out, "prune failed, will retry next run: "+err.Error())
+	}
+	return state.Save(statePath)
 }

@@ -51,7 +51,7 @@ func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 			return nil, err
 		}
 	}
-	f, err := atomicfile.Create(s.root, name)
+	f, err := atomicfile.CreateShared(s.root, name)
 	if err != nil {
 		return nil, err
 	}
