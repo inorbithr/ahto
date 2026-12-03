@@ -657,7 +657,7 @@ class SyntaxNode(_message.Message):
     def __init__(self, kind: _Optional[str] = ..., parent: _Optional[int] = ..., depth: _Optional[int] = ..., start: _Optional[int] = ..., end: _Optional[int] = ..., name: _Optional[str] = ..., name_raw: _Optional[bytes] = ...) -> None: ...
 
 class ListHistoryRequest(_message.Message):
-    __slots__ = ("repo", "commit", "path", "page_token", "limit", "since", "until", "page_size")
+    __slots__ = ("repo", "commit", "path", "page_token", "limit", "since", "until", "page_size", "oldest_first")
     REPO_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     PATH_FIELD_NUMBER: _ClassVar[int]
@@ -666,6 +666,7 @@ class ListHistoryRequest(_message.Message):
     SINCE_FIELD_NUMBER: _ClassVar[int]
     UNTIL_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    OLDEST_FIRST_FIELD_NUMBER: _ClassVar[int]
     repo: str
     commit: str
     path: str
@@ -674,7 +675,8 @@ class ListHistoryRequest(_message.Message):
     since: _timestamp_pb2.Timestamp
     until: _timestamp_pb2.Timestamp
     page_size: int
-    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., page_token: _Optional[str] = ..., limit: _Optional[int] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page_size: _Optional[int] = ...) -> None: ...
+    oldest_first: bool
+    def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., page_token: _Optional[str] = ..., limit: _Optional[int] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., until: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page_size: _Optional[int] = ..., oldest_first: _Optional[bool] = ...) -> None: ...
 
 class ListHistoryResponse(_message.Message):
     __slots__ = ("commits", "next_page_token")

@@ -31,6 +31,10 @@ type Runner struct {
 	mu     sync.Mutex
 	login  *Login
 	search sync.Mutex
+
+	// graphs holds a graphTry per mirror, so two blames of a mirror with no commit-graph
+	// write it once (EnsureCommitGraph).
+	graphs sync.Map
 }
 
 // killDelay is how long a cancelled git process group has between SIGTERM and SIGKILL.

@@ -102,3 +102,27 @@ func TestBlameMatchesGit(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureCommitGraph(t *testing.T) {
+	gittest.RequireGit(t)
+	src := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(src, "a.txt"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, src, "add", "-A")
+	gittest.Git(t, src, "-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "-q", "-m", "add a")
+	gd := filepath.Join(src, ".git")
+	head := OID(gittest.Git(t, src, "rev-parse", "HEAD"))
+	r := fileRunner(t)
+	graph := filepath.Join(gd, "objects", "info", "commit-graphs")
+	if _, err := os.Stat(graph); err == nil {
+		t.Fatal("the fresh repository has a commit-graph")
+	}
+	b, err := r.Blame(t.Context(), gd, head, "a.txt")
+	if err != nil || len(b.Hunks) != 1 {
+		t.Fatalf("blame: %v, %d hunks", err, len(b.Hunks))
+	}
+	if _, err := os.Stat(graph); err != nil {
+		t.Fatalf("blame wrote no commit-graph: %v", err)
+	}
+}

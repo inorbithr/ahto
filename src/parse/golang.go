@@ -27,8 +27,9 @@ const Version = 2
 // TreeSitterVersion is Version for the tree-sitter languages: their rows change on their
 // own, so bumping it parses only their blobs again. 3 adds symbols.name_line (the line of
 // the name, after any attributes, annotations or decorators). 4 reads the calls and the
-// use declarations inside a Rust macro invocation's token tree.
-const TreeSitterVersion = 4
+// use declarations inside a Rust macro invocation's token tree. 5 exports a Rust, Cairo or
+// Noir item only when it is plain pub, not pub(crate), pub(super) or pub(in path).
+const TreeSitterVersion = 5
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {

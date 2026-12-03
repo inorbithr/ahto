@@ -24,6 +24,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -167,7 +168,7 @@ func (c *Collector) now() time.Time {
 
 func (c *Collector) measure(ctx context.Context, window int) (*Document, error) {
 	start, startAt := cpuSeconds(), c.now()
-	wait := sleep
+	wait := tick.Sleep
 	if c.Wait != nil {
 		wait = c.Wait
 	}
@@ -199,17 +200,6 @@ func (c *Collector) measure(ctx context.Context, window int) (*Document, error) 
 	b.Memory = memory()
 	b.Disk = c.disk(ctx)
 	return c.sign(&b)
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 func memory() Memory {

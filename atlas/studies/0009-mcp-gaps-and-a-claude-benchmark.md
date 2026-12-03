@@ -613,7 +613,102 @@ Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 mi
 callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
 sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
 
+### History oldest first and explain_symbol sections in the instructions (2026-12-03)
+
+### Asked
+
+On the public lookup bench, ahto alone cost more than files and git on the questions that
+ask which commit added a file, and on `explain_symbol` questions that need one kind of row.
+
+### Found
+
+- "The commit that added a file" was answered by paging `source_list_history` newest first
+  to its end. tokio `tokio/src/sync/watch.rs` has 78 commits; the default first page is
+  11,653 bytes, and the model read on to the last page.
+- `explain_symbol` has a `section` argument (ADR 0050), but the MCP instructions did not
+  name it, so the model asked for every section.
+- `hot_files` `since` takes an RFC 3339 time; the instructions did not say so, and a model
+  passed a date and got an error.
+
+### Decided and built
+
+ADR 0053: `ListHistory` takes `oldest_first`, the MCP instructions say the commit that added
+a file is the first of `source_list_history` with `path`, `oldest_first` and `page_size 1`,
+name `explain_symbol`'s `section` with two examples, and give `hot_files` its time form.
+
+### Proof
+
+| `source_list_history`, `page_size 1`, oldest first | Answer | Default first page | Commits touching the path |
+|---|---|---|---|
+| tokio `tokio/src/sync/watch.rs` at `d64421a1` | 290 bytes, `2b909d6805` (the gold) | 11,653 bytes | 78 |
+| golang/go `src/net/url/url.go` at `c58fec1c` | 297 bytes, `c007ce824d` | 10,865 bytes | 136 |
+
+The first call took 110 to 127 ms, a repeat 1 to 2 ms. `TestTreeHistoryMatchGit` pages the
+history oldest first, three at a time, and compares it with `git log --reverse`.
+
+A one-seed ahto-alone run of five public tasks on this branch was right on 5 of 5 at a mean
+$0.0189 a run (6.52 s), against $0.0570 on the same five in the three-seed run before. That
+model used neither `oldest_first` nor `section`, so the drop is not credited to this change:
+it is one seed with a different call mix.
+
 ### Not done
+
+The Python, Rust and TypeScript SDKs pick up `oldest_first` with the next
+`mise run proto:sdk`. Whether models use the new argument is for the next full bench run.
+
+### Two cold answers on golang/go (2026-12-03)
+
+### Asked
+
+Make the first call of two answers faster on golang/go (head c58fec1c): `source_get_blame`
+of src/net/http/server.go with authors_only (1738 ms cold, 1-2 ms repeated) and
+`function_call explain_symbol http.Server.Shutdown` (1427 ms cold, about 440 ms with
+section=definition; repeats cached, ADR 0052).
+
+### Found
+
+Blame: `git blame --porcelain` is the whole time. No copy or move detection is on, and
+`--incremental` is no faster (3.0 s against 3.2 s, same file, same mirror). The mirror has
+no commit-graph. Writing one with `--changed-paths` takes 3.7 s once and cuts the same blame
+from 1.43 s to 0.42 s (git 2.56, 201 packs, 5 MB graph).
+
+explain_symbol: one SQL with every section as a CTE. By section, on the CLI (process start
+and lake open included, about 800 ms): definition 834 ms, caller+test 1073, callee+reference
+909, owner 1033, co_change 1187, security 1237, history 1513, all 1905. The history sections
+cost most: `h` (`Repo.ChangesQuery`) is the whole first-parent change set joined to
+`symbols`, and `co_change` reads it again. The machine was shared and the numbers move by
+several hundred ms between runs.
+
+### Decided and built
+
+ADR 0054: the crawl writes the commit-graph (`Runner.WriteCommitGraph`) and the first blame
+of a mirror without one writes it (`Runner.EnsureCommitGraph`). No change to explain_symbol.
+
+### Proof
+
+Gateway of this branch against the gateway of main, same golang/go lake, first call after a
+start (ms):
+
+| call | before | after |
+|---|---|---|
+| source_get_blame server.go, cold | 1813 | 530 |
+| source_get_blame transport.go, cold | 1260 | 615 |
+| either, repeated | 2 | 1 |
+| first blame of a legacy mirror (writes the graph once) | 1813 | 5406 |
+
+`go test ./src/git/... ./src/crawl/...` passes (`TestEnsureCommitGraph` is new).
+
+### Not done
+
+explain_symbol is unchanged. I tried to cut `h` to the paths of the definition before the
+join (a filter on top of the `DISTINCT ON`): the filter is not pushed down and history got
+slower, so it was dropped. Running the history sections as a second query beside the rest
+would save at most the smaller part (about 25 %, the non-history sections take about 250 ms
+over the definition against about 700 for history) and needs not_found, matched and the
+per-section limit merged in Go. That is a larger change than one PR of this size; the
+better one is a path-keyed `changes` read that does not scan the whole chain.
+
+## Not done
 
 `self::` and `super::` call paths, relative 2018 `use` in call resolution, a crate whose
 folder is not named like it, a crate without `src/`. The crawl times are from different
@@ -650,6 +745,72 @@ source and function tests that touch the built-ins pass in 17 s.
 `ahto sync` skips the parse when the refs did not move, so a parser version bump still
 needs one `ahto parse`.
 
+## Rust exported_api counted pub(crate) (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on some public lookup questions of the
+2026-12-03 run.
+
+### Found
+
+On tokio "the public methods of `Notify`", ahto alone never called `exported_api`: it read
+`notify.rs` over 800-line ranges, 16,000 to 19,000 input tokens a run. `exported_api`
+answered 8 rows where the answer is 7: `pub(crate) fn lock_waiter_list` was counted as
+exported, because the parser took any visibility modifier for `pub`. golang/go's
+`strings.Builder` answered right (9 rows, 143 ms).
+
+### Decided and built
+
+ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersion` 5.
+
+### Proof
+
+- Test `TestRustExportsOnlyPlainPub`: a struct, an impl, constants and fields with every
+  visibility. On main the 7 `pub(...)` items come out exported; now it passes. `go
+  test ./src/parse` passes in 8.3 s.
+- `ahto parse --repo tokio-rs/tokio`: 16,788 blobs in 11.6 s. Then `exported_api`
+  container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
+  `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
+
+### Not done
+
+Whether the model now trusts `exported_api` shows in the next bench run on tokio.
+
+## A file read with a commit and no repository (2026-12-03)
+
+### Asked
+
+On the History bench, `source_get_file` for `src/strings/builder.go` on golang/go, with a
+commit id and no repository, answered `not_found`. The model then asked again with the
+repository named.
+
+### Found
+
+The tree step found the file through `repoAt` (the one repository holding the commit). The
+ranged text step then read the blob through `s.blob`, which looks the repository up by the
+request's name. The name was empty, and with more than one repository in the lake the
+answer was `NotFound` ("the lake has 2 repositories").
+
+### Decided and built
+
+ADR 0056: `GetFile` names the repository the commit picked (`Server.repoOf`) before any
+read, so every step reads the same one.
+
+### Proof
+
+Test `TestGetFileRangeRepoFromCommit` builds a lake of two repositories and reads lines 1 to
+4 of a file with a commit (full and 8-character) and no repository. On main it fails with
+"the lake has 2 repositories"; with the fix it answers the lines and `total_lines` 10 (3.7 s).
+With neither a repository nor a commit it still answers `NotFound`. The get_file, raw,
+search index, manifest, deps, agent tools and syntax tests in `./src/source` pass in
+77.6 s.
+
+### Not done
+
+A path with neither a repository nor a commit (the tokio lookup task asked one) is not
+resolved by the path.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -659,6 +820,7 @@ needs one `ahto parse`.
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
 - More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
-- The write-gate choice above, (a) or (b), and shorter `source_list_history` answers.
+- The write-gate choice above, (a) or (b). Shorter `source_list_history` answers for the
+  first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.

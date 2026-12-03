@@ -59,14 +59,16 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`strings; a built-in that ranks takes args.limit, the most rows it answers, so set it to the number the `+
 	`question asks for). Where a symbol is defined (line is its func line, after the doc comment), who calls `+
 	`it (one caller row per call, tests included; a more row says how many were left out), its tests and `+
-	`history: explain_symbol with args.name. The most changed files: hot_files, args.last=N for the last N `+
-	`commits, since and until for a window. The exported methods of a type: exported_api with args.container `+
+	`history: explain_symbol with args.name; args.section asks only the parts the question needs, which is `+
+	`smaller and faster (section=definition for where it is, section=caller,test to count its calls: the caller `+
+	`and test rows plus what a more row adds). The most changed files: hot_files, args.last=N for the last N `+
+	`commits, since and until for a window (RFC 3339 times, as 2020-01-01T00:00:00Z). The exported methods of a type: exported_api with args.container `+
 	`and args.path. Files and lines under a directory, at any depth: language_breakdown with args.path. The `+
 	`files that change with a path: co_changes. The commits that added or removed a text: introduced_by. `+
 	`Commits by weekday and hour: commit_heatmap; one line per repository (commits, authors, first and last `+
 	`time, head): repo_summary. Who `+
 	`made the most commits under a path is source_list_authors with path; the commit that added a file is the `+
-	`oldest of source_list_history with path; a go.mod or any other file is source_get_file. The packages `+
+	`first of source_list_history with path, oldest_first and page_size 1; a go.mod or any other file is source_get_file. The packages `+
 	`a go.mod, package.json or other manifest requires and their versions: `+
 	`security_list_dependencies with ecosystem and direct_only. How many a manifest requires: source_get_file `+
 	`of it answers manifest with the direct and indirect counts, its every require line (do not count lines). Who last changed `+

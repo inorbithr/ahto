@@ -209,3 +209,21 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   done here.
 - **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
 
+## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
+
+- **Asked.** After `brew install` or `apt install` (#584, #586, PR #594), `ahto upgrade` would
+  replace a file the package manager owns.
+- **Found.** `cli/upgrade.go` resolved the running binary's path and installed over it, with
+  one guard, a build from source, overridden by `--force`. Nothing looked at who owns the path.
+- **Decided.** The same guard grows a second case, with the same override. `--force` already
+  means "replace what the command would leave alone", so no new flag. The check is
+  `upgrade.PackageManaged(exe, dpkgInfo)` in `src/upgrade/owner.go`: a `Cellar` directory in
+  the resolved path means Homebrew (`brew upgrade ahto`); a line equal to the path in
+  `/var/lib/dpkg/info/ahto.list` means apt (`sudo apt upgrade ahto`). The path is the one
+  after symlinks, so Homebrew's `bin/ahto` link resolves into the Cellar. `--check` does not
+  refuse; its note names the command. The dpkg directory is a parameter, so tests use a scratch
+  directory.
+- **Built.** The helper, a refusal in `runUpgrade` before any download, table tests for the
+  path cases and for the three outcomes (refuse, check note, no manager), and the line in
+  `docs/commands.md`.
+- **Not proven.** A real brew or apt install (the packages are not released yet).

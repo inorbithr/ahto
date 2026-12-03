@@ -227,15 +227,16 @@ jobs:
       # Presence only: the values are tested for emptiness and never printed.
       - id: gate
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           missing=""
-          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_S3_ACCESS_KEY_ID \
-            AHTO_PUBLISH_S3_SECRET_ACCESS_KEY AHTO_PUBLISH_KEY; do
+          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY; do
             if [ -z "${!n}" ]; then missing="$missing $n"; fi
           done
           if [ -n "$missing" ]; then
@@ -258,10 +259,11 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           work="$(mktemp -d)"

@@ -366,8 +366,26 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 					break
 				}
 			}
-			if want := gittest.Log(t, f.w, c, p); !slices.Equal(got, want) {
+			want := gittest.Log(t, f.w, c, p)
+			if !slices.Equal(got, want) {
 				t.Errorf("ListHistory %s %q: got %d commits, git log %d", c, p, len(got), len(want))
+			}
+			// oldest first is git log --reverse, paged the same
+			got = got[:0]
+			for token, pages := "", 0; pages == 0 || token != ""; pages++ {
+				h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: c, Path: p, PageToken: token, PageSize: 3, OldestFirst: true})
+				if err != nil || len(h.GetCommits()) > 3 || pages > 100 {
+					t.Fatalf("ListHistory oldest first %s %q: %v", c, p, err)
+				}
+				for _, s := range h.GetCommits() {
+					got = append(got, s.GetCommit())
+				}
+				token = h.GetNextPageToken()
+			}
+			reversed := slices.Clone(want)
+			slices.Reverse(reversed)
+			if !slices.Equal(got, reversed) {
+				t.Errorf("ListHistory oldest first %s %q: %q, want %q", c, p, got, reversed)
 			}
 		}
 	}

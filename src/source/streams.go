@@ -109,7 +109,7 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 		if err := s.ctx.Err(); err != nil {
 			return grpcError(err)
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), after, chunk, rg)
+		commits, next, err := r.History(ctx, commit, req.GetPath(), after, chunk, rg, false)
 		if err != nil {
 			return grpcError(err)
 		}

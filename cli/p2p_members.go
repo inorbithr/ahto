@@ -144,6 +144,9 @@ func p2pCARekey(ctx context.Context, cmd *ucli.Command) error {
 		err = gw.call(ctx, http.MethodPost, rekeyPath, &identityv1.RekeyCARequest{}, &res)
 	}
 	if err != nil {
+		if len(res.GetCa()) > 0 && errors.Is(err, ctx.Err()) { // landed, then the wait was stopped
+			_ = printRekey(cmd.Writer, &res)
+		}
 		return err
 	}
 	return printRekey(cmd.Writer, &res)
@@ -253,9 +256,31 @@ func rekeyProve(ctx context.Context, cmd *ucli.Command, gw gwSession, file strin
 	err = rekeyOffline(ctx, cmd, gw, key, &identityv1.RekeyCARequest{Proof: ed25519.Sign(key, sum[:])}, res)
 	if err == nil && bytes.Equal(res.GetCa(), pub) {
 		// A session made in the second the rekey landed is void with it; let that second pass.
-		time.Sleep(time.Second)
+		err = rekeyLanded(ctx, res)
 	}
 	return err
+}
+
+// rekeyLanded is the wait after the rekey in res landed. If ctx stops it, the error says the CA
+// was rekeyed and only the wait was stopped, so a rekey that succeeded does not look failed.
+func rekeyLanded(ctx context.Context, res *identityv1.RekeyCAResponse) error {
+	if err := rekeyLand(ctx); err != nil {
+		return fmt.Errorf("p2p ca rekey: the CA was rekeyed at entry %d; only the wait before a new sign-in was stopped: %w", res.GetRekeyAt(), err)
+	}
+	return nil
+}
+
+// rekeyLand waits out the second a rekey takes to land, and stops with ctx.
+// It is tick.Sleep's twin: cli is outside src/, so Go's internal rule blocks the import (atlas ADR 0042).
+func rekeyLand(ctx context.Context) error {
+	t := time.NewTimer(time.Second)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // rekeyRedelegate has the new key delegate this node's admin key and each --admin, one

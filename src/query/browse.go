@@ -485,8 +485,9 @@ type CommitSummary struct {
 // The root ("", "/", "." or "./") is every commit of the chain, as `git log --first-parent head`.
 // after, when set, is the last commit of the previous page; limit 0 is every commit.
 // next is the last commit of this page when more follow. Only commits whose author time is
-// in rg are listed.
-func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int, rg Range) (commits []CommitSummary, next string, err error) {
+// in rg are listed. oldest lists them oldest first instead, so the first row of a file's
+// history is the commit that added it; after then pages towards the head.
+func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int, rg Range, oldest bool) (commits []CommitSummary, next string, err error) {
 	if err := rg.check(); err != nil {
 		return nil, "", err
 	}
@@ -495,22 +496,37 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		return nil, "", err
 	}
 	defer release()
-	from := start - 1
+	from, until := start-1, -1
 	if after != "" {
 		p, ok := ch.pos[after]
 		if !ok || p < start {
 			return nil, "", notFound("page token %s is not on the first-parent history of %s", after, head)
 		}
-		from = p
+		if oldest {
+			until = p
+		} else {
+			from = p
+		}
 	}
 	q, args := r.touchingIn(ch, from, path, rg)
+	order := "h.pos"
+	if oldest {
+		// The chain's positions grow towards the root, so the oldest commit has the largest.
+		order = "h.pos DESC"
+		q = `SELECT * FROM (` + q + `) o`
+		if until >= 0 {
+			q += ` WHERE o.pos < ?`
+			args = append(args, until)
+		}
+		q += ` ORDER BY o.pos DESC`
+	}
 	if limit > 0 {
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
 	// The committer time of each listed commit, from commits: path_changes copies only the
 	// author, and the page is at most limit+1 rows.
-	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY h.pos`
+	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY ` + order
 	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
 		return nil, "", err

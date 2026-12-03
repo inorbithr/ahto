@@ -3842,6 +3842,70 @@ Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=check
 
 Both targets are met. `go test -race ./src/p2p/...` passes.
 
+### Log: AdmitWorkload and ListWorkloads implemented (2026-12-03, issue 564)
+
+Asked: the identity service advertised `AdmitWorkload` and `ListWorkloads` but nothing
+implemented them, so REST answered 501 (seen on a local three-node run, 2026-12-03).
+
+Found: this RFC specifies both (API table, "`AdmitWorkload` writes a `workload` entry:
+admins only, default deny", and the test plan). The proto, the admit entry kind
+(`KindAdmit` with no person), the audit action `workload.admit`, `Revoke` of a workload
+and the authorize tests already existed. Only the two handlers were missing.
+
+Decided: implement, do not remove the RPCs, because the RFC names them and the rest of
+the stack depends on them. No second store or signer: `AdmitWorkload` writes through
+`Service.write` (the same call as `Revoke` and `CreateInvite`) and reads through the
+audit `netIndex`, which already folds persons, so workloads are one more map there.
+`ListWorkloads` joins `adminRead` (admin session only), as `ListInvites` does, because a
+workload list shows peer ids and who admitted them; ListPersons shows a non-admin only
+themselves and a workload has no such self view.
+
+Built: `src/identity/workloads.go`; `netIndex` tracks workload admits, grants, ungrants
+and node revokes; a peer that is active cannot be admitted again (FAILED_PRECONDITION),
+a revoked one can. The owner is the person behind the signing credential. Test:
+`TestAdmitListWorkloads` (`src/identity`).
+
+Review follow-up (2026-12-03, PR 570): an admit with no person rebinds a peer that is live
+as a person's device (p2p apply, `KindAdmit`), so `AdmitWorkload` now also refuses
+FAILED_PRECONDITION when the snapshot has the peer live. Tests: the person-peer case in
+`TestAdmitListWorkloads` (fails with the guard removed) and the member-denied and
+admin-allowed `ListWorkloads` rows in `TestAuthorize` (`authorize_test.go`). The check and
+the write are not atomic: neither `Service.write` nor the snapshot offers a check under
+the log's lock, so a person's admit committed between them could still be rebound. The
+window is one admin call wide; closing it needs a precondition in p2p apply, which is
+later work. Duplicates folded: `addGrant`, `dropGrant`, `grantsPB` and `stateOf` in
+`persons.go` serve both persons and workloads; the two row types stay separate.
+
+### Log: the workload admit precondition moves into p2p apply (2026-12-03, issue 571)
+
+Asked: the `AdmitWorkload` check (peer already a workload, or live as a person's device)
+read the snapshot in the handler and wrote through `Service.write`, so two admins admitting
+one peer at once could both land, and the log itself accepted a second admit of a live peer.
+
+Found: p2p apply (`state.apply`, `KindAdmit` with no person) rebinds any peer it is given.
+The pinned checkpoint log (`testdata/checkpoint-pinned.v2`) holds re-admits of live
+workloads, written before this rule, so a plain precondition made `TestCheckpointBytesPinned`
+and `TestCheckpointV1FallsBackToReplay` fail with "bad membership entry 326": the same
+change would have made older logs unreadable.
+
+Decided: add the precondition to the existing apply switch, gated by a new reader version
+(`admitReader` 5, the same mechanism as `rekeyReader` 4): apply refuses an admit with no
+person for a peer whose binding is usable only once the log's `KindMinReader` is 5, so a
+replay of an older log decides as it was written. `AdmitWorkload` writes `KindMinReader` 5
+first when the log lacks it (the pattern of `openRekey`), so any log that admits a
+workload from now on is guarded by the log. A revoked peer can be admitted again.
+`VerifyVersion` is 3, so a verified marker from before is ignored once. The handler check
+stays, only for its better error message and for the log below reader 5. Cost: the first
+workload admit raises the minimum reader, so a node on older code stops authorizing from
+that log until it is upgraded, as it does for the CA rekey. `LogV2.tla` does not model
+admit, so no spec change.
+
+Built: `src/p2p/snapshot.go`, `src/p2p/logv2.go`, `src/identity/workloads.go`. Test:
+`TestApplyRefusesWorkloadAdmitOfLivePeer` (`src/p2p`): a double admit replays below reader
+5; at reader 5 a second admit of a live workload and an admit of a person's device are
+refused, the device stays bound, and an admit after a revoke is taken. It failed before the
+change.
+
 ## guardian list -o json carries the request payload (issue 565, 2026-12-03)
 
 Asked: `ahto p2p guardian list -o json` left out the payload of each open request, so a
