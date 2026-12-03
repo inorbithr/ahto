@@ -433,3 +433,34 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
 - **Not shared.** `formula.sh` keeps its awk lookup: it reads one exact name and returns the
   sum to paste into a formula, it checks no file on disk.
 - **Built.** `scripts/verify-sums-test.sh` proves good passes, empty match fails, bad sum fails.
+
+## Follow-up: release.yml folds its repeated steps and gets a dry run (2026-12-03, #641, #642)
+
+- **Asked.** #642 rest: use `$asset_prefix` instead of hard-coded names, fold the three secret
+  gates and the download-and-verify pair into scripts, and make the bundle check exact. #641:
+  prove the `$/` call to `windows.yml` resolves on a runner before the next tag.
+- **Found.** A workflow audit (2026-12-03) saw that the bundle job verified with the prefix
+  pattern `" ahto-linux-amd64"`. A prefix also matches `ahto-linux-amd64.tar.gz`, so the raw
+  binary that then runs with the release secrets was unchecked if only the tarball had a sum
+  line. `release.yml` had no dry-run path: it ran on `v*` tags only.
+- **Decided.**
+  - `scripts/verify-sums.sh --exact <dir> <SHA256SUMS> <name>` matches the name field exactly
+    (also `*name` binary mode), and also fails when the file is listed but missing on disk.
+    The prefix mode stays for groups of files. Anything that runs or is installed is checked
+    by exact name.
+  - `scripts/verify-release.sh <tag> <dir>` downloads the release's SHA256SUMS and checks the
+    amd64 binary and both Linux archives by exact name; bundle and apt both call it.
+  - `scripts/gate.sh <label> <VAR>...` is the one secret gate (bundle, tap, apt). The env of
+    each gate step still names its own secrets, so a secret reaches no step that does not list it.
+  - Dry run: `workflow_dispatch` on `release.yml`, no inputs. `build`, `publish`, `bundle`,
+    `tap` and `apt` carry `if: github.event_name == 'push'`; only `web-app` and
+    `build-windows` run, neither has secrets, an environment or a publish step (the Windows
+    build only uploads a workflow artifact). Because no input turns publishing on, a dry run
+    cannot publish by a wrong click. The Linux and macOS build is skipped in a dry run: its
+    version check compares against the tag name.
+  - Left as is: the `pattern: ahto-*` artifact downloads (artifact names are workflow names,
+    not asset names, and `with:` inputs cannot read `scripts/assets.txt`) and the upload and
+    attest paths `dist/ahto-*-*` for the same reason. A composite action for the download was
+    not added: it would be a second `$/` use (unproven until the dry run), for a four-line step.
+- **Built.** The scripts above, `scripts/gate-test.sh`, new cases in `scripts/verify-sums-test.sh`
+  (exact match, tarball-only line, binary-mode line, listed-but-missing, tampered).
