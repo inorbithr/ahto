@@ -590,5 +590,9 @@ pub mod open_mod {
     pub fn in_open() {}
     fn private() {}
 }
-`, map[string]bool{"hidden_mod": false, "in_hidden": false, "open_mod": true, "in_open": true, "private": false})
+trait Shape { fn area(self: @Point) -> u32; }
+impl PointShape of Shape<Point> {
+    fn area(self: @Point) -> u32 { 0 }
+}
+`, map[string]bool{"hidden_mod": false, "in_hidden": false, "open_mod": true, "in_open": true, "private": false, "area": true})
 }

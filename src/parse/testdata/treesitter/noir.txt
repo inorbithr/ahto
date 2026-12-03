@@ -4,7 +4,7 @@ sym 2 field x in=Point exported sig=-
 sym 3 field y in=Point exported sig=-
 sym 4 interface Shape in=- sig=-
 sym 5 interface_method area in=Shape exported sig=(self) -> Field
-sym 6 method area in=Point sig=(self) -> Field
+sym 6 method area in=Point exported sig=(self) -> Field
 sym 7 function helper in=- exported sig=(v: Field) -> Field lines=17..18 doc=helper doubles.
 sym 8 function main in=- sig=(x: Field, y: pub Field)
 imp dep::std::hash::pedersen_hash alias=- name=pedersen_hash

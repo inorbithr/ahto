@@ -70,13 +70,15 @@ modifier.
   and the type are public elsewhere, so it takes the trait impl as public unless it sits in
   a hidden module. Cairo's `impl X of Trait` follows the same rule.
 - `TreeSitterVersion` goes from 5 to 6 (ADR 0047): stored rows change for trait impls.
-- Noir has no modules and its `impl` blocks are unchanged.
+- Noir takes the same helpers: `noirVisit` calls `rustExported`, its `module` node goes
+  through `rustMod`, and an `impl Trait for Type` (two names) sets `traitImpl`.
 
 ### Built
 
 `src/parse/treesitter*.go` as above. `TestRustExportsOnlyPlainPub` now covers trait, enum,
 type alias, static and const items, private, public, nested and `pub(crate)` modules, trait
-impls, and the Cairo path. The Rust, Cairo and Sway golden rows gain `exported` on their
+impls, and the Cairo path (including `impl X of Trait`). `TestNoirExportsOnlyPlainPub`
+(build tag `noir`) covers Noir trait impls and modules. The Rust, Cairo and Sway golden rows gain `exported` on their
 trait impl methods.
 
 ### Not covered
