@@ -149,7 +149,7 @@ func TestP2PGuardianCommands(t *testing.T) {
 		_, weakKeys := p2ptest.Guardians(3)
 		weak := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{7}, Expires: time.Now().Add(time.Hour).Unix(), K: 2, Keys: weakKeys}
 		weakID := hex.EncodeToString(weak.ID[:])
-		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(weak.Payload("acme")), weakID); err == nil || !strings.Contains(err.Error(), "refusing to sign") {
+		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(weak.Payload("acme")), weakID); err == nil || !strings.Contains(err.Error(), "3 of 4") {
 			t.Fatalf("a guardian signed a weak change: %v\n%s", err, out)
 		}
 		if out := must("sign", change); !strings.Contains(out, "state: done") {

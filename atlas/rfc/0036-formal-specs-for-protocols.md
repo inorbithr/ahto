@@ -464,22 +464,20 @@ cancelled or expired weak request never changed the set, yet replay would still 
 **Decided.** Apply and replay must not reject anything they accepted before, so `openQuorum`
 stays on `CheckGuardians` and `VerifyVersion` stays 1. A weak set is refused only where one
 node chooses, which cannot fork: when it is proposed (`identity.SetGuardians`, through
-`CheckNewGuardians`) and when a guardian signs (`Quorum.Signable`, asked by `ahto p2p guardian
-sign` before the key signs). A request for a weak set can still be opened by an old node, but
+`CheckNewGuardians`) and when a guardian signs (`Quorum.Signable`, asked inside
+`Guardian.SignQuorum`, the one function every signing path calls). A request for a weak set can still be opened by an old node, but
 it cannot complete while guardians refuse to sign. The rule is one function, `RecoverableSet`,
 folded from the inline test in `RecoveryReady`. A node that loads or applies a log whose
 current set fails it warns once per set in its log (k of n, cannot recover, rotate it), from
 `LogV2.publish`, so an old weak set stays readable. No new entry kind is needed. A CA-signed
 cut-over entry that replaces a weak set without the old guardians would work, and is a
-follow-up. The signing check sits in the CLI because `Guardian.SignQuorum` is in the authority
-package, held by another PR; moving it there is a follow-up.
+follow-up.
 
 **Built.** `RecoverableSet`, `CheckNewGuardians` and `Quorum.Signable` (`src/p2p/quorum.go`),
-the warning (`warnWeakSet`), the `signRequest` refusal (`cli/p2p_guardian.go`) and the
+the warning (`warnWeakSet`), the `SignQuorum` refusal (`src/p2p/authority/guardian.go`) and the
 `SetGuardians` call. Tests: `TestGuardianChangeMustRecover` (the log still opens weak
 requests; signing and proposing refuse them), `TestWeakGuardianSetWarns` (a weak-set log
-loads and warns), the refusal in `TestP2PGuardianCommands` (fails without the check: "a
-guardian signed a weak change"), and the weak cases in `TestSetGuardiansRefused`. `LogV2.tla`
+loads and warns), the weak cases in `TestGuardianSignQuorum` (fail without the check), and the weak cases in `TestSetGuardiansRefused`. `LogV2.tla`
 may start weak, takes any `CheckGuardians` set in the log, and lets a change complete only
 under `Recoverable`, modelling honest guardians who refuse to sign a weak set;
 `NewSetRecoverable` is `~weak`, and `LogV2.recovery.cfg` expects a pass (12529 states).
