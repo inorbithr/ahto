@@ -1320,6 +1320,10 @@ of one per unit (the advisories and speed services had the same gap).
   by the owner, the repository holds no value) sets `AHTO_ALERT_WEBHOOK`, it posts
   `{"text": ...}` there too (Slack, Discord-compatible and ntfy-style hooks accept it). A
   failed post is logged, never fatal.
+- `jq` is in the apt list of `demo-server.sh`; the script uses it to build the JSON body, so
+  the log tail survives. Without jq it sends the first line only.
+  The script is mode 0755 in git (the unit runs it directly; `deploy.sh` rsyncs the tree with
+  modes, and the directories on the path are 0755, so the DynamicUser can execute it).
 - A skipped bundle unit (no `publish.env`) is not a failure and does not alert.
 - Proven in an Ubuntu 24.04 container with systemd 255 (on the build server): `systemd-analyze
   verify` is clean on the bundle, advisories, speed and alert units and the bundle timer; a
