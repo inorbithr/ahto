@@ -23,6 +23,11 @@ set -eu
 cd "$(dirname "$0")/.."
 version="$(scripts/version.sh)"
 ldflags="-s -w -X main.version=${version}"
+# The publisher key `ahto bundle fetch` trusts with no argument (atlas/rfc/0044). Release
+# builds set AHTO_BUNDLE_KEY (ed25519:<base64>, the public half); it is empty otherwise.
+if [ -n "${AHTO_BUNDLE_KEY:-}" ]; then
+	ldflags="${ldflags} -X github.com/inorbithr/ahto/cli.publisherKey=${AHTO_BUNDLE_KEY}"
+fi
 
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
 

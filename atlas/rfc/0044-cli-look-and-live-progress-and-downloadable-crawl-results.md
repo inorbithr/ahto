@@ -687,6 +687,35 @@ moves a reused id to the end so `Prune` cannot delete the newest bundle, and `St
 syncs the temporary file and the folder before and after the rename. A failed-unit alert for
 `ahto-bundle.service` is a follow-up issue, not built.
 
+2026-12-03, fetch follow-ups (closes #558, #559, #560; stacks on the fetch PR #549).
+Asked: check free disk before downloading, compile in the publisher key, fold the two retry
+loops into one. Found: two retry loops (`objstore.Client.do`, linear 250 ms steps, and
+`Fetcher.get` and `Fetcher.file`, doubling steps, each with its own attempts and sleep
+fields); and a free-space call already in `src/nodestats` (`filesystem`, unix only, nil
+elsewhere), plus `src/sandbox/firecracker/jail_linux.go`, which asks Statfs for its own need
+and was left alone (Linux only, different question).
+Built:
+- #560: `src/retry` (`Policy.Do`: attempts, doubling pause from 250 ms, stops when the context
+  ends, the callback says whether an error is retryable). `objstore.Client.do` and the
+  fetcher use it; both loops and the fetcher's `attempts` and `wait` are deleted. One change
+  in behaviour: objstore pauses double (250, 500 ms) where they were linear (250, 500, 750).
+- #558: `src/internal/diskfree` (`Usage`: unix Statfs, Windows GetDiskFreeSpaceEx, nothing
+  elsewhere). `nodestats` now calls it, so its private copy is gone. `Fetcher` checks the
+  volume of the staging directory against `BytesTotal` plus 10 percent before the first
+  object and refuses with the numbers and a hint; a system that does not report space goes
+  on. The old lake already sits on the volume, so only the staged copy is counted.
+- #559: `cli.publisherKey`, a string that is empty in the repository and is set at release
+  with `-ldflags -X github.com/inorbithr/ahto/cli.publisherKey=ed25519:<base64>`;
+  `scripts/build.sh` passes it from `AHTO_BUNDLE_KEY` when that is set. It replaces the empty
+  `trustedBundleKeys` list. Unset: today's behaviour (a key must come from `--key` or
+  `AHTO_BUNDLE_TRUSTED_KEYS`, else the error names both). Set: a plain `bundle fetch` trusts
+  it, and an unsigned or wrongly signed latest.json or manifest is refused (tested).
+  No key is invented or committed; the owner creates it (open question 2).
+  Rotation: build with the new public key, keep publishing under the old key until clients
+  have updated (a fetch trusts the compiled key plus any `--key`), then switch the signing
+  key; a client on the old key can bridge with `--key` of the new one.
+Not proven live. The race run was on a scratch clone on the build server.
+
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
 checks signatures with the query string, signed body hashes and part checksums; the bundle

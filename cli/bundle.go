@@ -40,10 +40,14 @@ const (
 // DefaultBundleURL is where the project publishes bundles (atlas/rfc/0044).
 const DefaultBundleURL = "https://lake.ahto.dev"
 
-// trustedBundleKeys are the publisher keys compiled into this build, as ed25519:<base64>.
-// None is set until the publisher key exists (atlas/rfc/0044, open question 2); until then
-// a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS.
-var trustedBundleKeys []string
+// publisherKey is the publisher key compiled into this build, as ed25519:<base64>. It is empty
+// unless the release build sets it (scripts/build.sh does, from AHTO_BUNDLE_KEY, with
+// -ldflags -X); the repository never holds a key (atlas/rfc/0044, open question 2). While
+// it is empty a reader names the key with --key or AHTO_BUNDLE_TRUSTED_KEYS. When it is set
+// the build trusts it with no argument, and `bundle fetch` still accepts only a bundle
+// whose latest.json and manifest carry a valid signature from a trusted key, so an
+// unsigned bundle is refused.
+var publisherKey string
 
 // publishTempTTL is how long one set of temporary credentials lives; the source renews it.
 const publishTempTTL = time.Hour
@@ -251,7 +255,9 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 	all := append([]string(nil), flag...)
 	all = append(all, strings.FieldsFunc(os.Getenv(envBundleKeys), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })...)
-	all = append(all, trustedBundleKeys...)
+	if publisherKey != "" {
+		all = append(all, publisherKey)
+	}
 	var keys []ed25519.PublicKey
 	for _, k := range all {
 		pub, err := p2p.ParseCA(k)

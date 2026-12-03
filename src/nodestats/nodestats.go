@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/internal/diskfree"
 	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
@@ -236,7 +237,9 @@ func (c *Collector) disk(ctx context.Context) Disk {
 		}
 	}
 	if c.FilesystemDir != "" {
-		d.FilesystemBytes, d.FilesystemFreeB = filesystem(c.FilesystemDir)
+		if t, f, ok := diskfree.Usage(c.FilesystemDir); ok {
+			d.FilesystemBytes, d.FilesystemFreeB = &t, &f
+		}
 	}
 	return d
 }

@@ -229,6 +229,14 @@ func TestFetchRefusals(t *testing.T) {
 			bad := ObjectKey(dataFile(lr).SHA256)
 			lr.over = map[string][]byte{bad: nil}
 		}},
+		{"unsigned manifest", "bundle", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
+			lr.mutate = func(k string, b []byte) []byte {
+				if strings.HasSuffix(k, "manifest.sig") {
+					return nil
+				}
+				return b
+			}
+		}},
 		{"no latest.json", "HTTP 404", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Prefix = "nothing-here" }},
 		{"no trusted key", "no trusted key", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Trusted = nil }},
 		{"plain http to a remote host", "must be https", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Base = "http://lake.example.com" }},
@@ -244,6 +252,35 @@ func TestFetchRefusals(t *testing.T) {
 			}
 			lr.untouched(t)
 		})
+	}
+}
+
+// A volume with too little room is refused before the first object is requested; a system
+// that does not report free space goes on.
+func TestFetchChecksFreeSpace(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t)
+	objects := 0
+	lr.mutate = func(k string, b []byte) []byte {
+		if strings.HasPrefix(k, "objects/") {
+			objects++
+		}
+		return b
+	}
+	f := lr.fetcher()
+	f.Free = func(string) (uint64, bool) { return uint64(lr.m.BytesTotal) - 1, true }
+	_, err := f.Fetch(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "not enough free disk space") {
+		t.Fatalf("error = %v", err)
+	}
+	if objects != 0 {
+		t.Errorf("%d objects were requested before the refusal", objects)
+	}
+	lr.untouched(t)
+
+	f.Free = func(string) (uint64, bool) { return 0, false }
+	if _, err := f.Fetch(t.Context()); err != nil {
+		t.Fatalf("a system with no free-space report: %v", err)
 	}
 }
 
