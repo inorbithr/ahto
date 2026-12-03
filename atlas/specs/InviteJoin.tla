@@ -155,10 +155,17 @@ Issue(b, ttl) ==
     /\ issued' = issued \cup {[content |-> [gen |-> RealGen, boot |-> b, exp |-> time + ttl], at |-> time]}
     /\ UNCHANGED <<time, realLog, stage, via, settings, jlog, keyMade>>
 
-\* `ahto p2p admit`: the CA signs the node into the real log.
-Admit(n) ==
+\* `ahto p2p admit [--invite id]`: the CA signs the node into the real log. An admit that
+\* names an invite is refused when another node was admitted under it (Log.check,
+\* ErrInviteSpent): the spent state is the log itself, so it survives a restart and
+\* reaches every admin that merges the log.
+NoInv == {}  \* an invite is named as {its content}, so "none" is a set too
+
+Admit(n, inv) ==
     /\ Len(realLog) < MaxLen
-    /\ realLog' = Append(realLog, [act |-> "admit", subj |-> n, by |-> CA])
+    /\ inv = NoInv \/ \A j \in 1..Len(realLog) :
+           ~(realLog[j].act = "admit" /\ realLog[j].inv = inv /\ realLog[j].subj # n)
+    /\ realLog' = Append(realLog, [act |-> "admit", subj |-> n, by |-> CA, inv |-> inv])
     /\ UNCHANGED <<time, issued, stage, via, settings, jlog, keyMade>>
 
 \* `ahto p2p revoke`.
@@ -211,7 +218,8 @@ Sync(n) ==
 Next ==
     \/ Tick
     \/ \E b \in Boots, ttl \in 1..(MaxTTL + 1) : Issue(b, ttl)
-    \/ \E n \in Nodes : Admit(n) \/ Revoke(n)
+    \/ \E n \in Nodes, inv \in {NoInv} \cup {{i.content} : i \in issued} : Admit(n, inv)
+    \/ \E n \in Nodes : Revoke(n)
     \/ \E n \in Nodes, inv \in Invites : JoinStart(n, inv)
     \/ \E n \in Nodes : JoinSettings(n) \/ JoinLog(n) \/ Crash(n) \/ Sync(n)
 
@@ -277,15 +285,18 @@ HalfJoinRecoverable ==
 FingerprintPinned ==
     \A n \in Nodes : jlog[n] # <<>> => jlog[n][1].g = Fp
 
+\* One invite admits one node (issue #361): no two admits of different nodes in the log
+\* name the same invite. A join alone writes nothing the admin sees, so the invite is
+\* spent where the admin signs, in the log. It does not stop a second holder from joining
+\* (it reads the psk of a psk invite offline); it stops the admin admitting a second node.
+InviteUsedOnce ==
+    \A i, j \in 1..Len(realLog) :
+        (realLog[i].act = "admit" /\ realLog[j].act = "admit"
+         /\ realLog[i].inv # NoInv /\ realLog[i].inv = realLog[j].inv)
+            => realLog[i].subj = realLog[j].subj
+
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
-
-\* One invite joins one node. Not so: an invite is a bearer token, valid for any node
-\* until it expires, and nothing records that it was used. A join still grants nothing
-\* until the admin admits the peer id the node prints.
-InviteUsedOnce ==
-    \A n1, n2 \in Nodes :
-        (settings[n1] /\ settings[n2] /\ via[n1].inv = via[n2].inv) => n1 = n2
 
 \* A psk network can be joined by an invite (issue #282). Not so: p2pInvite refuses it, so
 \* its nodes copy the psk file and the config by hand.

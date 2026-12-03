@@ -60,6 +60,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			network, caKeyFlag,
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
+			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -68,7 +69,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 				return err
 			}
 			return p2pSign(ctx, cmd, p2p.Entry{
-				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires,
+				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires, Invite: cmd.String("invite"),
 			})
 		},
 	}

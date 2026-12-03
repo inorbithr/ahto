@@ -48,6 +48,8 @@ var (
 	ErrFork = errors.New("p2p: fork in the membership log")
 	// ErrGap is an entry past the next index.
 	ErrGap = errors.New("p2p: the membership entries skip an index")
+	// ErrInviteSpent is an admit that names an invite another peer was admitted under.
+	ErrInviteSpent = errors.New("p2p: the invite is spent")
 	// ErrBadEntry is an entry that does not check: signature, signer, chain or content.
 	ErrBadEntry = errors.New("p2p: bad membership entry")
 )
@@ -67,9 +69,12 @@ type Entry struct {
 	Name    string    `json:"name,omitempty"`
 	Roles   []string  `json:"roles,omitempty"`
 	Expires time.Time `json:"expires,omitzero"`
-	Key     string    `json:"key,omitempty"` // genesis: the CA; delegate, undelegate: the admin key
-	Signer  string    `json:"signer"`        // ed25519:<base64>
-	Sig     []byte    `json:"sig,omitempty"` // over signContext + the entry without Sig
+	// Invite is the id of the invite this admit spends (cli/p2p_invite.go). The log
+	// refuses a second peer under the same id, so an invite admits one node.
+	Invite string `json:"invite,omitempty"`
+	Key    string `json:"key,omitempty"` // genesis: the CA; delegate, undelegate: the admin key
+	Signer string `json:"signer"`        // ed25519:<base64>
+	Sig    []byte `json:"sig,omitempty"` // over signContext + the entry without Sig
 }
 
 func (e Entry) signed() []byte {
@@ -124,12 +129,13 @@ type Log struct {
 	hashes  []string
 	admins  map[string]bool
 	members map[peer.ID]*Member
+	spent   map[string]peer.ID // invite id -> the peer it admitted
 }
 
 // NewLog is an empty log of network. ca is the CA public key the genesis must carry; nil
 // takes the key of whatever genesis comes first, which only the admin tools do.
 func NewLog(network string, ca ed25519.PublicKey) *Log {
-	l := &Log{network: network, admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	l := &Log{network: network, admins: map[string]bool{}, members: map[peer.ID]*Member{}, spent: map[string]peer.ID{}}
 	if ca != nil {
 		l.ca = FormatCA(ca)
 	}
@@ -252,7 +258,7 @@ func (l *Log) Member(id peer.ID) (Member, bool) {
 func (l *Log) MemberAt(id peer.ID, at time.Time) (Member, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	past := &Log{admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	past := &Log{admins: map[string]bool{}, members: map[peer.ID]*Member{}, spent: map[string]peer.ID{}}
 	for _, e := range l.entries {
 		if e.Time.After(at) {
 			continue
@@ -366,6 +372,11 @@ func (l *Log) check(e Entry) error {
 				return fmt.Errorf("role %q is not one of %v", r, Roles)
 			}
 		}
+		if e.Action == ActAdmit && e.Invite != "" {
+			if by, ok := l.spent[e.Invite]; ok && by.String() != e.Peer {
+				return fmt.Errorf("%w: invite %s admitted %s already", ErrInviteSpent, short(e.Invite), by)
+			}
+		}
 	case ActDelegate, ActUndelegate:
 		if e.Signer != l.ca {
 			return errors.New("only the CA delegates")
@@ -399,6 +410,9 @@ func (l *Log) apply(e Entry) {
 			roles = []string{RoleMember}
 		}
 		l.members[id] = &Member{ID: id, Name: e.Name, Roles: roles, Expires: e.Expires, Since: e.Index}
+		if e.Invite != "" {
+			l.spent[e.Invite] = id
+		}
 	case ActRevoke:
 		id, _ := peer.Decode(e.Peer)
 		m, ok := l.members[id]
