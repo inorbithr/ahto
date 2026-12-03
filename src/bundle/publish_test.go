@@ -42,7 +42,11 @@ type fakeS3 struct {
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(r.URL.Path, "/bkt/")
-	body, _ := io.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		// The publisher cancelled this upload after another one failed; nothing to check.
+		return
+	}
 	if !f.verify(r, body) {
 		http.Error(w, "SignatureDoesNotMatch", http.StatusForbidden)
 		return
