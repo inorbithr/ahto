@@ -188,12 +188,11 @@ One package, `src/ui` (name open), with a small surface, all on stderr:
 - stdout stays data only. A pipe, `--json` or CI never sees a question; a command that needs
   one takes a flag (`--yes`, `--no-download`) and fails with a clear message if it would have
   had to ask.
-- Colours: the `inorbit` theme from iohr's `themes.json` (table above), 24-bit when
-  `COLORTERM` is `truecolor` or `24bit`, else the nearest of 256, else none. Accent amber
+- Colours: the `inorbit` theme from iohr's `themes.json` (table above), as ANSI-256
+  values (no truecolor detection: the theme scope keeps the palette only), else none. Accent amber
   `#ff9e1b` for the active phase and the bar, green ok, yellow warn, red fail, muted grey for
-  detail and time. Marks: a check, a warning triangle, a cross, and a Braille spinner; each
-  has an ASCII fallback (`ok`, `warn`, `fail`, `-\|/`) for `LANG` without UTF-8 and for
-  Windows consoles that cannot draw them.
+  detail and time. Marks: a check, a warning triangle, a cross, and a Braille spinner. No
+  ASCII-mark or locale fallback in chunk 1: the plain mode is the fallback.
 - Width: cut to the terminal width as `crawlView.fit` does, and redraw on a resize signal.
 - Windows: a modern console needs virtual terminal processing turned on once
   (`SetConsoleMode` through `golang.org/x/sys/windows`, which `x/term` already imports on
@@ -576,3 +575,12 @@ hash: objects before the manifest, `latest.json` last; a failed object means no 
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
 separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, renderer (PR #530, closes #525): `src/ui` is the one renderer: the colour rule
+(`Colors`: terminal, NO_COLOR unset, TERM not dumb), `Renderer` with one live line (spinner,
+step, bar), ok/warn/fail marks, ANSI-256 theme colours, Plain and JSON modes, and the v1
+progress event with a `Tracker`. `--progress=auto|plain|json` (env `AHTO_PROGRESS`).
+`cli/progress.go`, `cli/security.go` and `cli/agent.go` print through it; the logger takes
+its colour from the renderer's mode, so plain and json never colour log lines. Theme kept to
+the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui` and
+`src/logger` tests and the cli crawl view tests; not run in other terminal emulators or on Windows. Not folded (follow-ups): `cli/bench.go` `confirmRun`, `cli/setup.go` (#526).

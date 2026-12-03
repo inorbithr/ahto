@@ -92,4 +92,5 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `--env <name>` | `development`, `test`, `staging` or `production` (`AHTO_ENV`) |
 | `--profile <dir>` | write Go profiles (cpu, heap, mutex and more) to this directory; `report` prints a table of spans, `trace` adds an execution trace (large, and slow for cgo-heavy commands such as parse) |
 | `--log-level`, `--log-format` | how much to log, and as console text or JSON |
+| `--progress` | `auto` (live spinner and bar on a terminal; plain lines when stderr is a pipe, `NO_COLOR` is set or `TERM=dumb`), `plain`, or `json` (one `{"event":"progress","v":1,...}` line per event, and a `phase_end` per phase, on stderr) |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |
