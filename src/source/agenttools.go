@@ -315,7 +315,7 @@ func pathBase(col string) string {
 // written with, so other::imp::Foo does not name this imp. A module is a file or an inline
 // module (the file's key, then the module path). A pub use in a hidden module counts only
 // for what that module itself exports, so a chain of pub use through hidden files holds.
-// rty is each type of a crate (root) with whether it is exported, for the members written
+// rty is each type of a crate (root) with its module (mk) and whether it is exported, for the members written
 // elsewhere (an impl of a crate-private type is not exported).
 var rustReexportsSQL = `WITH RECURSIVE pathkeys(k) AS (
   SELECT ` + modKey(pathFile("i", "t.path")) + `
@@ -342,7 +342,7 @@ var rustReexportsSQL = `WITH RECURSIVE pathkeys(k) AS (
   FROM uses u JOIN rex r ON r.mk = ` + modKey("u.path") + ` AND (r.item = '*' OR u.item = '*' OR r.item = u.item)
   WHERE u.hidden
 ), rty AS (
-  SELECT ` + srcRoot("f.path") + ` AS root, s.name, ` + exportedSQL("s", "f") + ` AS ex
+  SELECT ` + srcRoot("f.path") + ` AS root, ` + modKey("f.path") + ` AS mk, s.name, ` + exportedSQL("s", "f") + ` AS ex
   FROM t f JOIN symbols s ON s.blob_oid = f.oid
   WHERE ` + extOf("f.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
 )`
@@ -368,9 +368,19 @@ func exportedSQL(s, f string) string {
 // in the crate (rty) is not exported, trait impl or not. A type not found in the crate (an
 // outside type) leaves the member as it was.
 func memberExportedSQL(s, f string) string {
+	name := `ltrim(` + s + `.container, '*')`
+	root := srcRoot(f + ".path")
+	// near is the type r of that name that the impl's file means: one in its own module, or
+	// the one its use of the name (use crate::a::S) names.
+	near := func(r string) string {
+		return `(` + r + `.mk = ` + modKey(f+".path") + ` OR EXISTS (SELECT 1 FROM imports ui WHERE ui.blob_oid = ` + s + `.blob_oid
+      AND (ui.kind IS NULL OR ui.kind = 'pub_use') AND ui.alias IS NULL AND ui.name = ` + name + ` AND ui.path LIKE '%::%'
+      AND ` + rustUseMod(f+".path", `regexp_replace(ui.path, '::[^:]*$', '')`) + ` = ` + r + `.mk))`
+	}
 	return `(` + exportedSQL(s, f) + ` AND (` + s + `.container IS NULL OR ` + extOf(f+".path") + ` <> '.rs'
-    OR NOT EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + srcRoot(f+".path") + ` AND rty.name = ltrim(` + s + `.container, '*'))
-    OR EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + srcRoot(f+".path") + ` AND rty.name = ltrim(` + s + `.container, '*') AND rty.ex)))`
+    OR NOT EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + root + ` AND rty.name = ` + name + `)
+    OR EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + root + ` AND rty.name = ` + name + ` AND rty.ex
+      AND (` + near("rty") + ` OR NOT EXISTS (SELECT 1 FROM rty r2 WHERE r2.root = ` + root + ` AND r2.name = ` + name + ` AND ` + near("r2") + `)))))`
 }
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names

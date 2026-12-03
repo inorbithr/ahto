@@ -788,7 +788,7 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 func TestExportedAPIRustModuleForms(t *testing.T) {
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
-		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
+		"c/src/lib.rs": "pub mod types;\nmod chain;\nmod inl;\nmod ali;\nmod a;\npub mod b;\npub mod c;\npub mod d;\nmod d1;\nmod cyc_a;\nmod cyc_b;\n#[path = \"./x/./y.rs\"]\nmod up3;\n#[path = \"pp/real.rs\"]\npub mod pubpath;\n#[path = \"elsewhere/real.rs\"]\nmod renamed;\n" +
 			"pub use cyc_a::*;\npub use chain::Link;\npub use inl::api::Shown;\npub use ali::Orig as Renamed;\n",
 		"c/src/types.rs":            "pub(crate) struct Inner;\npub struct Outer;\nimpl Inner { pub fn inherent(&self) {} }\nimpl Outer { pub fn mine(&self) {} }\n",
 		"c/src/impls.rs":            "impl std::fmt::Debug for Inner {}\nimpl Clone for Outer { fn clone(&self) -> Outer { Outer } }\nimpl Tr for Inner { fn tm(&self) {} }\n",
@@ -803,6 +803,10 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 		"c/src/cyc_a.rs":            "pub use crate::cyc_b::*;\npub fn in_cyc_a() {}\n",
 		"c/src/cyc_b.rs":            "pub use crate::cyc_a::*;\npub fn in_cyc_b() {}\n",
 		"c/go/p.go":                 "package p\n\nfunc Plain() {}\n",
+		"c/src/a.rs":                "struct S;\n",
+		"c/src/b.rs":                "pub struct S;\n",
+		"c/src/c.rs":                "use crate::a::S;\nimpl Tr for S { fn m1(&self) {} }\n",
+		"c/src/d.rs":                "use crate::b::S;\nimpl Tr for S { fn m2(&self) {} }\n",
 		"c/src/ali.rs":              "pub struct Orig;\npub struct Other;\n",
 		"c/src/chain.rs":            "mod deeper;\npub use deeper::Link;\n",
 		"c/src/chain/deeper.rs":     "pub struct Link;\npub struct NotLink;\n",
@@ -849,6 +853,9 @@ func TestExportedAPIRustModuleForms(t *testing.T) {
 		{"c/src/cyc_b.rs", "in_cyc_b", true},
 		// a file that is not Rust is read by the parser's exported alone.
 		{"c/go/p.go", "Plain", true},
+		// 630: two types named S, the impl means the one its use names.
+		{"c/src/c.rs", "m1", false},
+		{"c/src/d.rs", "m2", true},
 		{"c/src/ali.rs", "Orig", true},
 		{"c/src/ali.rs", "Other", false},
 		// 621: a pub use of an inline module of a hidden file, and a chain through a hidden file.

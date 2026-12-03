@@ -196,11 +196,30 @@ Tests: the parser (inline `mod x;`, `#[path]`, `mod_item` rows) and
 
 ### Still not covered
 
-- A `pub use ... as Alias` renames the item and is not followed.
-- Types are matched by name within a crate; two types of one name in a crate are exported
-  when either is (#630). That errs toward exported; a path-based match needs the impl
-  file's `use` resolved.
 - A `#[path]` on a `mod x;` inside an inline module is resolved from the file's directory;
   Rust uses the inline module's directory. Known gap.
 - `src/query` search ranking still reads the parser's `exported` alone.
 
+### Follow-up: types by path (2026-12-03, issues #630, #631)
+
+Asked: `exported_api` follows `pub use ... as Alias` and globs (#630), and a `#[path]`
+file's own children are read from its directory (#631).
+
+Found: the alias, the glob and the `#[path]` children were already done in the #619 to #621
+branch and are pinned by `TestExportedAPIRustModuleForms` (`pub use ali::Orig as Renamed`,
+`pub use cyc_a::*`, `elsewhere/real.rs` with `mod kid;`). The one real gap left was the type
+match: a member of `impl Tr for S` looked up `S` by name in the crate, so with a private
+`a::S` and a public `b::S` both impls were exported.
+
+Decided: the type `rty` now carries its module (`mk`). An impl member matches the type of its
+own module, or the one its `use` names (`use crate::a::S`, resolved with `rustUseMod`). Only
+when nothing is near does the old rule hold (exported when any type of that name is). No new
+scan: the lookup is correlated and runs only for Rust members that have a container and a
+same-named crate type; the main query and `rty` scan are unchanged apart from one column.
+
+Built: `memberExportedSQL` and `rty` in `src/source/agenttools.go`; the test adds `a.rs`,
+`b.rs`, `c.rs`, `d.rs` to the module-forms fixture (`m1` false, `m2` true), failing before.
+
+Still not covered: a glob `use crate::a::*` that brings the type in, and a `#[path]` on a
+`mod x;` inside an inline module (resolved from the file's directory; Rust uses the inline
+module's directory).
