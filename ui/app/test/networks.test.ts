@@ -3,7 +3,7 @@
 // Written for ahto on 2026-12-03 (issue 281).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addrsOf, createProblem, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
+import { addrsOf, clearWaiting, createProblem, gatewayLacksNetworks, markWaiting, needsGrant, peersText, stateOf, waitingForGrant, joinProblem, kindOf, memberState, networkFromRest, networkHash, shortPeer, ttlSeconds } from "../src/networks.ts";
 
 test("a network admitted by log is an organization's, the rest are personal", () => {
   assert.equal(kindOf({ admission: "members" }), "organization");
@@ -57,4 +57,34 @@ test("the create form names a network the gateway will take", () => {
   assert.notEqual(createProblem("Home"), "");
   assert.notEqual(createProblem("-x"), "");
   assert.notEqual(createProblem("a".repeat(64)), "");
+});
+
+test("a gateway without the networks route is told from one that failed", () => {
+  for (const m of ["no route matches the path", "404 Not Found", "rpc error: code = Unimplemented desc = unknown service", "not implemented"]) assert.equal(gatewayLacksNetworks(m), true, m);
+  for (const m of ["boom", "connection refused", "invalid: name taken", "", null, undefined]) assert.equal(gatewayLacksNetworks(m), false, String(m));
+});
+
+test("Finish joining waits only for a join whose answer carried a grant key, and is forgotten once finished", () => {
+  assert.equal(needsGrant({ grant_key: "GK" }), true);
+  assert.equal(needsGrant({ grant_key: "" }), false);
+  let v: string | null = null;
+  const store = { getItem: () => v, removeItem: () => {}, setItem: (_k: string, x: string) => void (v = x) };
+  assert.deepEqual(waitingForGrant(store), []);
+  assert.deepEqual(markWaiting(store, "acme"), ["acme"]);
+  assert.deepEqual(markWaiting(store, "acme"), ["acme"], "the same name is one row");
+  assert.deepEqual(markWaiting(store, "home"), ["acme", "home"]);
+  assert.deepEqual(clearWaiting(store, "acme"), ["home"]);
+  assert.ok(!String(v).includes("GK"), "only names are kept");
+  assert.deepEqual(waitingForGrant({ getItem: () => "not json", removeItem: () => {}, setItem: () => {} }), []);
+  assert.deepEqual(waitingForGrant({ getItem: () => '{"a":1}', removeItem: () => {}, setItem: () => {} }), []);
+  assert.deepEqual(waitingForGrant(undefined), []);
+  assert.deepEqual(markWaiting({ getItem: () => null, removeItem: () => {}, setItem: () => { throw new Error("full"); } }, "x"), ["x"]);
+});
+
+test("a card's state and peers read in a few words", () => {
+  assert.equal(stateOf({ connected: 2 }), "Connected");
+  assert.equal(stateOf({ connected: 0 }), "No peers connected");
+  assert.equal(peersText({ admission: "list", connected: 2, members: 0 }), "2 connected");
+  assert.equal(peersText({ admission: "members", connected: 1, members: 1 }), "1 connected of 1 member");
+  assert.equal(peersText({ admission: "members", connected: 0, members: 3 }), "0 connected of 3 members");
 });

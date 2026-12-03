@@ -1,15 +1,18 @@
-// The Networks page (issue 281; atlas/rfc/0034-networks-and-join.md): the networks this node is in, split into
-// Personal (a list of peers, or open) and Organization (admitted by the CA-signed log), each with its peers,
-// members and shares, and the two things the CLI does with an invite: `#/networks` lists them,
-// `#/networks/<id>` shows one and mints an invite for it, and the Join card takes an invite and its
-// fingerprint. Every number comes from the gateway's P2PService (networks.ts); nothing is invented.
+// The Networks page (issue 281; atlas/rfc/0034-organizations-on-a-node.md): the networks this node is in come first,
+// each a card with its kind (Personal or Organization), peers and state; `#/networks/<id>` shows one and mints an
+// invite for it. Create and Join are the two things the CLI does with a network, and each opens in a dialog
+// only when asked for, with the listen addresses behind "Advanced". Finish joining shows only for a join that
+// waits for a grant (the Join answer carried a grant key), as a step after Join and as a row on the list. A
+// gateway that does not serve networks gets one calm sentence and no actions. Every number comes from the
+// gateway's P2PService (networks.ts); nothing is invented.
 //
 // Secrets: the invite and the grant key are shown once in the card that minted them, with a copy button,
 // and live only in that card's state. They are never put in the address, localStorage or a log, and the
 // gateway keeps neither the arguments nor the answer of these two calls in its call log.
+import { localStore, type Store } from "../local.ts";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Network as NetworkIcon, Plus, UserPlus } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Network as NetworkIcon, Plus, TriangleAlert, UserPlus } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { ApiError, useLoad } from "../api.ts";
 import {
   addrsOf,
@@ -20,9 +23,11 @@ import {
   createInvite,
   createNetwork,
   createProblem,
+  clearWaiting,
   finishJoin,
   finishProblem,
   type Finished,
+  gatewayLacksNetworks,
   getSelf,
   type Invite,
   type Joined,
@@ -33,7 +38,10 @@ import {
   listMembers,
   listNetworks,
   listPeers,
+  markWaiting,
+  needsGrant,
   type Peer,
+  peersText,
   type Published,
   publishLog,
   memberState,
@@ -42,19 +50,23 @@ import {
   networkHash,
   type Self,
   shortPeer,
+  stateOf,
   ttlSeconds,
+  waitingForGrant,
 } from "../networks.ts";
 import {
   Card,
   CopyButton,
+  Dialog,
   Dot,
   Facts,
   FIELD,
-  Note,
   outlineButton,
+  Note,
   PageHead,
   Pill,
   primaryButton,
+  ReadFailed,
 } from "../parts.tsx";
 
 const errText = (e: unknown) =>
@@ -69,90 +81,164 @@ export function NetworksPage({ rest }: { rest: string }) {
   );
 }
 
+/** The browser's store, or nothing when there is none (the server render in the tests). */
+
+type Open = null | "create" | "join" | { finish: string };
+
 function NetworkList() {
   const nets = useLoad((s) => listNetworks(s), "networks", 5000);
-  return <NetworkListScreen nets={nets.data} error={nets.error} />;
+  return <NetworkListScreen nets={nets.data} error={nets.error} reload={nets.reload} />;
 }
 
-/** The list screen, from the loaded networks (null while loading). Exported for test/networks-screens.test.ts. */
-export function NetworkListScreen({ nets, error }: { nets: Network[] | null; error: string | null }) {
+/** The list screen, from the loaded networks (null while loading). Exported for test/networks-screens.test.ts.
+ *  `open` starts a dialog open (the tests; the page starts with none) and `store` holds the joins waiting for a grant. */
+export function NetworkListScreen({
+  nets,
+  error,
+  reload,
+  open: start = null,
+  store = localStore(),
+}: {
+  nets: Network[] | null;
+  error: string | null;
+  reload?: () => void;
+  open?: Open;
+  store?: Store | null;
+}) {
   const list = nets ?? [];
-  // The banner would contradict the Created card below it, so it hides while that card is open.
-  const [created, setCreated] = useState(false);
-  const groups: ["personal" | "organization", string][] = [
-    ["personal", "Personal"],
-    ["organization", "Organization"],
-  ];
+  const [open, setOpen] = useState<Open>(start);
+  const [waiting, setWaiting] = useState(() => waitingForGrant(store));
+  const lacks = gatewayLacksNetworks(error);
+  // A network already in the list is not waiting any more: its key is in place.
+  const pending = waiting.filter((w) => !list.some((n) => n.id === w));
+  const empty = !!nets && list.length === 0 && pending.length === 0;
+  const actions = (
+    <>
+      <button type="button" className={primaryButton} onClick={() => setOpen("create")}>
+        <Plus /> Create a network
+      </button>
+      <button type="button" className={outlineButton} onClick={() => setOpen("join")}>
+        <UserPlus /> Join with an invite
+      </button>
+    </>
+  );
   return (
     <>
       <PageHead
         eyebrow="Networks"
         title="Networks"
-        lede="The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone; join one with an invite."
+        lede="The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone."
+        aside={!lacks && !empty && nets ? actions : undefined}
       />
-      {error ? <Note>The gateway did not answer: {error}</Note> : null}
-      {nets && list.length === 0 && !created ? (
+      {lacks ? (
         <Card>
-          <p className="text-muted-foreground text-[13px]">
-            This machine is in no network yet. Create a Personal network below,
-            or join one with an invite.
+          <p role="status" className="text-muted-foreground flex items-center gap-2.5 text-[13px]">
+            <TriangleAlert className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+            This gateway does not serve networks; update ahto to use them.
           </p>
         </Card>
+      ) : error ? (
+        <ReadFailed title="The networks did not load" error={error} retry={reload} />
       ) : null}
-      {groups.map(([kind, label]) => {
-        const rows = list.filter((n) => kindOf(n) === kind);
-        if (!rows.length) return null;
-        return (
-          <section key={kind} className="flex flex-col gap-2">
-            <h2 className="text-muted-foreground font-mono text-[11px] tracking-[0.14em] uppercase">
-              {label}
-            </h2>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {rows.map((n) => (
-                <NetworkCard key={n.id} n={n} />
-              ))}
+      {!lacks && !nets && !error ? <Note>Loading…</Note> : null}
+      {!lacks && empty ? (
+        <Card>
+          <div className="flex flex-col items-center gap-3 px-2 py-8 text-center">
+            <span className="bg-muted text-muted-foreground flex size-10 items-center justify-center rounded-full">
+              <NetworkIcon className="size-5" />
+            </span>
+            <div>
+              <h2 className="text-[15px] font-semibold">This machine is in no network yet</h2>
+              <p className="text-muted-foreground mx-auto mt-1 max-w-md text-[13px] text-pretty">
+                Create one of your own to connect your machines, or join one with the invite and fingerprint an admin sent you.
+              </p>
             </div>
-          </section>
-        );
-      })}
-      <CreateCard onShown={setCreated} />
-      <JoinCard />
-      <FinishCard />
+            <div className="flex flex-wrap justify-center gap-2">{actions}</div>
+          </div>
+        </Card>
+      ) : null}
+      {!lacks && pending.length ? (
+        <section className="flex flex-col gap-2" aria-label="Waiting for a grant">
+          <h2 className="text-muted-foreground font-mono text-[11px] tracking-[0.14em] uppercase">Waiting for a grant</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {pending.map((id) => (
+              <Card
+                key={id}
+                title={
+                  <span className="flex items-center gap-2">
+                    <Dot tone="warn" title="Join not finished" />
+                    {id}
+                  </span>
+                }
+                aside={<Pill tone="warn">Waiting for grant</Pill>}
+              >
+                <p className="text-muted-foreground text-[13px]">The admin admits you and sends a grant back. Paste it to finish joining.</p>
+                <div className="mt-3">
+                  <button type="button" className={primaryButton} onClick={() => setOpen({ finish: id })}>
+                    Finish joining
+                  </button>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {!lacks && list.length ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {list.map((n) => (
+            <NetworkCard key={n.id} n={n} />
+          ))}
+        </div>
+      ) : null}
+      {!lacks && open === "create" ? <CreateDialog onClose={() => setOpen(null)} onChanged={reload} /> : null}
+      {!lacks && open === "join" ? (
+        <JoinDialog
+          onClose={() => setOpen(null)}
+          onJoined={(j) => {
+            if (needsGrant(j)) setWaiting(markWaiting(store, j.network));
+            reload?.();
+          }}
+          onFinished={(f) => setWaiting(clearWaiting(store, f.network))}
+        />
+      ) : null}
+      {!lacks && open && typeof open === "object" ? (
+        <FinishDialog
+          network={open.finish}
+          onClose={() => setOpen(null)}
+          onFinished={(f) => {
+            setWaiting(clearWaiting(store, f.network));
+            reload?.();
+          }}
+        />
+      ) : null}
     </>
   );
 }
 
 function NetworkCard({ n }: { n: Network }) {
+  const org = kindOf(n) === "organization";
   return (
-    <a
-      href={networkHash(n.id)}
-      className="focus-visible:ring-ring/50 rounded-xl outline-none focus-visible:ring-[3px]"
-    >
+    <a href={networkHash(n.id)} className="focus-visible:ring-ring/50 min-w-0 rounded-xl outline-none focus-visible:ring-[3px]">
       <Card
+        className="hover:bg-accent/30 h-full transition-colors"
         title={
-          <span className="flex items-center gap-2">
-            <Dot
-              tone={n.connected > 0 ? "ok" : "idle"}
-              title={n.connected > 0 ? "Peers connected" : "No peers connected"}
-            />
-            {n.id}
+          <span className="flex min-w-0 items-center gap-2">
+            <Dot tone={n.connected > 0 ? "ok" : "idle"} title={stateOf(n)} />
+            <span className="truncate">{n.id}</span>
           </span>
         }
-        aside={<Pill title="Who may connect">{n.admission || "open"}</Pill>}
+        aside={
+          <Pill tone={org ? "info" : "muted"} title={org ? "Admitted by the CA-signed log" : "A list of peers, or open"}>
+            {org ? "Organization" : "Personal"}
+          </Pill>
+        }
       >
         <Facts
           rows={[
-            ["Peers", `${n.connected} connected`],
-            [
-              "Members",
-              n.admission === "members" ? String(n.members) : "not by log",
-            ],
-            [
-              "Shares",
-              n.shares.length
-                ? n.shares.map((s) => `${s.repo} (${s.access})`).join(", ")
-                : "nothing",
-            ],
+            ["State", stateOf(n)],
+            ["Peers", peersText(n)],
+            ["Admits", n.admission || "open"],
+            ["Shares", n.shares.length ? n.shares.map((s) => `${s.repo} (${s.access})`).join(", ") : "nothing"],
             ["Fingerprint", n.fingerprint || "none"],
           ]}
         />
@@ -386,12 +472,14 @@ export function InviteCard({ id }: { id: string }) {
         <InviteShown made={made} onDone={() => setMade(null)} />
       ) : (
         <div className="flex flex-col gap-3">
-          <Field
-            label="Bootstrap addresses the invitee dials (one per line, each ending /p2p/<peer id>; none uses the ones this network is set up with)"
-            value={boot}
-            onChange={setBoot}
-            area
-          />
+          <Advanced>
+            <Field
+              label="Bootstrap addresses the invitee dials (one per line, each ending /p2p/<peer id>; none uses the ones this network is set up with)"
+              value={boot}
+              onChange={setBoot}
+              area
+            />
+          </Advanced>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-[12.5px]">
               Valid for (hours, up to 168)
@@ -475,73 +563,54 @@ function Secret({ label, value }: { label: string; value: string }) {
 
 /** The CLI's `ahto p2p init --save`: names a Personal network, makes its key and adds it to the settings. It
  *  starts on the next `ahto serve`. */
-export function CreateCard({ onShown }: { onShown?: (open: boolean) => void } = {}) {
+export function CreateDialog({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
+  const [done, setDone] = useState<Created | null>(null);
+  return (
+    <Dialog title={done ? "Network created" : "Create a network"} onClose={onClose}>
+      <div className="px-5 py-5">
+        {done ? <CreatedShown done={done} onDone={onClose} /> : <CreateForm onClose={onClose} onCreated={(c) => (setDone(c), onChanged?.())} />}
+      </div>
+    </Dialog>
+  );
+}
+
+export function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: (c: Created) => void }) {
   const [name, setName] = useState("");
   const [listen, setListen] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<Created | null>(null);
+  const [tried, setTried] = useState(false);
   const problem = createProblem(name);
   const send = async () => {
+    setTried(true);
+    if (problem) return;
     setBusy(true);
     setErr("");
     try {
-      setDone(await createNetwork(name, addrsOf(listen)));
-      onShown?.(true);
-      setName("");
-      setListen("");
+      onCreated(await createNetwork(name, addrsOf(listen)));
     } catch (e) {
       setErr(errText(e));
-    } finally {
       setBusy(false);
     }
   };
   return (
-    <Card
-      title="Create a Personal network"
-      description="A network of your own machines, admitted by a list of peers. It makes this machine's key and adds the network to its settings."
+    <form
+      className="flex flex-col gap-4"
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
     >
-      {done ? (
-        <CreatedShown done={done} onDone={() => {
-            setDone(null);
-            onShown?.(false);
-          }} />
-      ) : (
-        <form
-          className="flex flex-col gap-3"
-          autoComplete="off"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!problem) void send();
-          }}
-        >
-          <Field label="Name" value={name} onChange={setName} />
-          <Field
-            label="Listen addresses (optional, one per line)"
-            value={listen}
-            onChange={setListen}
-            area
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              className={primaryButton}
-              disabled={busy || !!problem}
-            >
-              <Plus className="size-3.5" /> {busy ? "Creating…" : "Create"}
-            </button>
-            {problem && name ? (
-              <span className="text-muted-foreground text-[12.5px]">
-                {problem}
-              </span>
-            ) : null}
-            {err ? (
-              <span className="text-destructive text-[12.5px]">{err}</span>
-            ) : null}
-          </div>
-        </form>
-      )}
-    </Card>
+      <p className="text-muted-foreground text-[13px]">
+        A network of your own machines, admitted by a list of peers. It makes this machine's key and adds the network to its settings.
+      </p>
+      <Field label="Name" value={name} onChange={setName} autoFocus />
+      <Advanced>
+        <Field label="Listen addresses (optional, one per line)" value={listen} onChange={setListen} area />
+      </Advanced>
+      <FormFoot onClose={onClose} busy={busy} submit="Create" busyText="Creating…" problem={tried ? problem : ""} err={err} icon={<Plus />} />
+    </form>
   );
 }
 
@@ -570,76 +639,73 @@ export function CreatedShown({ done, onDone }: { done: Created; onDone: () => vo
 }
 
 /** The CLI's `ahto p2p join`: an invite and the fingerprint the admin sent apart from it. */
-export function JoinCard() {
+export function JoinDialog({
+  onClose,
+  onJoined,
+  onFinished,
+}: {
+  onClose: () => void;
+  onJoined?: (j: Joined) => void;
+  onFinished?: (f: Finished) => void;
+}) {
+  const [done, setDone] = useState<Joined | null>(null);
+  return (
+    <Dialog title={done ? "Joined" : "Join with an invite"} onClose={onClose}>
+      <div className="px-5 py-5">
+        {done ? (
+          <JoinedShown done={done} onDone={onClose} onFinished={onFinished} />
+        ) : (
+          <JoinForm onClose={onClose} onJoined={(j) => (setDone(j), onJoined?.(j))} />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+export function JoinForm({ onClose, onJoined }: { onClose: () => void; onJoined: (j: Joined) => void }) {
   const [invite, setInvite] = useState("");
   const [fp, setFp] = useState("");
   const [listen, setListen] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<Joined | null>(null);
+  const [tried, setTried] = useState(false);
   const problem = joinProblem(invite, fp);
   const send = async () => {
+    setTried(true);
+    if (problem) return;
     setBusy(true);
     setErr("");
     try {
-      const r = await joinNetwork(invite, fp, addrsOf(listen));
-      setDone(r);
-      setInvite("");
+      onJoined(await joinNetwork(invite, fp, addrsOf(listen)));
     } catch (e) {
       setErr(errText(e));
-    } finally {
       setBusy(false);
     }
   };
   return (
-    <Card
-      title="Join a network"
-      description="Paste the invite and, from the admin's other message, its fingerprint. Joining writes this machine's settings; it does not connect yet."
+    <form
+      className="flex flex-col gap-4"
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send();
+      }}
     >
-      {done ? (
-        <JoinedShown done={done} onDone={() => setDone(null)} />
-      ) : (
-        <form
-          className="flex flex-col gap-3"
-          autoComplete="off"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!problem) void send();
-          }}
-        >
-          <Field label="Invite" value={invite} onChange={setInvite} area />
-          <Field label="Fingerprint" value={fp} onChange={setFp} />
-          <Field
-            label="Listen addresses (optional, one per line)"
-            value={listen}
-            onChange={setListen}
-            area
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="submit"
-              className={primaryButton}
-              disabled={busy || !!problem}
-            >
-              {busy ? "Joining…" : "Join"}
-            </button>
-            {problem ? (
-              <span className="text-muted-foreground text-[12.5px]">
-                {problem}
-              </span>
-            ) : null}
-            {err ? (
-              <span className="text-destructive text-[12.5px]">{err}</span>
-            ) : null}
-          </div>
-        </form>
-      )}
-    </Card>
+      <p className="text-muted-foreground text-[13px]">
+        Paste the invite and, from the admin's other message, its fingerprint. Joining writes this machine's settings; it does not connect yet.
+      </p>
+      <Field label="Invite" value={invite} onChange={setInvite} area autoFocus />
+      <Field label="Fingerprint" value={fp} onChange={setFp} />
+      <Advanced>
+        <Field label="Listen addresses (optional, one per line)" value={listen} onChange={setListen} area />
+      </Advanced>
+      <FormFoot onClose={onClose} busy={busy} submit="Join" busyText="Joining…" problem={tried ? problem : ""} err={err} />
+    </form>
   );
 }
 
 /** What a joined network shows: the peer ID to give the admin. */
-export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void }) {
+export function JoinedShown({ done, onDone, onFinished }: { done: Joined; onDone: () => void; onFinished?: (f: Finished) => void }) {
   return (
     <div className="flex flex-col gap-3 text-[13px]">
       <p>
@@ -648,7 +714,7 @@ export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void
         admin this peer ID to admit:
       </p>
       <Secret label="Peer ID" value={done.peer_id} />
-      {done.grant_key ? (
+      {needsGrant(done) ? (
         <>
           <p>
             This network has a pre-shared key. Give the admin this grant key
@@ -656,7 +722,7 @@ export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void
             below to finish.
           </p>
           <Secret label="Grant key" value={done.grant_key} />
-          <FinishForm />
+          <FinishForm onFinished={onFinished} />
         </>
       ) : null}
       <div>
@@ -781,54 +847,54 @@ export function AdmittedShown({ id, done, onDone }: { id: string; done: Admitted
 }
 
 /** The joiner's last step on a pre-shared key network: the grant the admin sent back opens here, writes the
- *  network's key file and asks for a restart. Also on the list page, for a joiner who closed the join card. */
-export function FinishCard() {
+ *  network's key file and asks for a restart. It is offered only for a join that waits: after Join, and on the
+ *  list as a row of that network. */
+export function FinishDialog({ network, onClose, onFinished }: { network: string; onClose: () => void; onFinished?: (f: Finished) => void }) {
   return (
-    <Card
-      title="Finish joining"
-      description="For a network with a pre-shared key: paste the grant the admin sent back. It opens on this machine only."
-    >
-      <FinishForm />
-    </Card>
+    <Dialog title={`Finish joining ${network}`} onClose={onClose}>
+      <div className="flex flex-col gap-4 px-5 py-5">
+        <p className="text-muted-foreground text-[13px]">Paste the grant the admin sent back. It opens on this machine only.</p>
+        <FinishForm onFinished={onFinished} onClose={onClose} />
+      </div>
+    </Dialog>
   );
 }
 
-export function FinishForm() {
+export function FinishForm({ onFinished, onClose }: { onFinished?: (f: Finished) => void; onClose?: () => void }) {
   const [grant, setGrant] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [tried, setTried] = useState(false);
   const [done, setDone] = useState<Finished | null>(null);
   const problem = finishProblem(grant);
   const send = async () => {
+    setTried(true);
+    if (problem) return;
     setBusy(true);
     setErr("");
     try {
-      setDone(await finishJoin(grant));
+      const f = await finishJoin(grant);
+      setDone(f);
       setGrant("");
+      onFinished?.(f);
     } catch (e) {
       setErr(errText(e));
     } finally {
       setBusy(false);
     }
   };
-  if (done) return <FinishedShown done={done} onDone={() => setDone(null)} />;
+  if (done) return <FinishedShown done={done} onDone={onClose ?? (() => setDone(null))} />;
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       autoComplete="off"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!problem) void send();
+        void send();
       }}
     >
       <Field label="Grant" value={grant} onChange={setGrant} area />
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={primaryButton} disabled={busy || !!problem}>
-          {busy ? "Finishing…" : "Finish"}
-        </button>
-        {problem ? <span className="text-muted-foreground text-[12.5px]">{problem}</span> : null}
-        {err ? <span className="text-destructive text-[12.5px]">{err}</span> : null}
-      </div>
+      <FormFoot onClose={onClose} busy={busy} submit="Finish" busyText="Finishing…" problem={tried ? problem : ""} err={err} />
     </form>
   );
 }
@@ -860,12 +926,14 @@ function Field({
   onChange,
   area,
   secret,
+  autoFocus,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   area?: boolean;
   secret?: boolean;
+  autoFocus?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1 text-[12.5px]">
@@ -876,6 +944,7 @@ function Field({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           spellCheck={false}
+          autoFocus={autoFocus}
         />
       ) : (
         <input
@@ -885,8 +954,54 @@ function Field({
           onChange={(e) => onChange(e.target.value)}
           spellCheck={false}
           autoComplete="off"
+          autoFocus={autoFocus}
         />
       )}
     </label>
+  );
+}
+
+/** The fields most people never touch, closed until asked for. */
+function Advanced({ children }: { children: ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-[12.5px] select-none">Advanced</summary>
+      <div className="mt-3 flex flex-col gap-3">{children}</div>
+    </details>
+  );
+}
+
+/** A form's last row: Cancel (when there is a dialog to close), the primary button, and what is wrong. The
+ *  button is only disabled while the request runs; an incomplete form says what is missing when it is sent. */
+function FormFoot({
+  onClose,
+  busy,
+  submit,
+  busyText,
+  problem,
+  err,
+  icon,
+}: {
+  onClose?: () => void;
+  busy: boolean;
+  submit: string;
+  busyText: string;
+  problem: string;
+  err: string;
+  icon?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button type="submit" className={primaryButton} disabled={busy}>
+        {icon} {busy ? busyText : submit}
+      </button>
+      {onClose ? (
+        <button type="button" className={outlineButton} onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+      ) : null}
+      {problem ? <span className="text-muted-foreground text-[12.5px]">{problem}</span> : null}
+      {err ? <span className="text-destructive text-[12.5px]">{err}</span> : null}
+    </div>
   );
 }
