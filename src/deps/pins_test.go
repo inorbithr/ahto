@@ -22,10 +22,10 @@ func TestParsePinsWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Dependency{
-		{Actions, "org/shared", "v2", true, ".github/workflows/ci.yml"},
-		{Actions, "actions/checkout", "v4.2.1", true, ".github/workflows/ci.yml"},
-		{Actions, "jdx/mise-action", "v2", true, ".github/workflows/ci.yml"},
-		{Actions, "github/codeql-action", "abcdefabcdefabcdefabcdefabcdefabcdefabcd", true, ".github/workflows/ci.yml"},
+		{Ecosystem: Actions, Name: "org/shared", Version: "v2", Direct: true, Path: ".github/workflows/ci.yml"},
+		{Ecosystem: Actions, Name: "actions/checkout", Version: "v4.2.1", Direct: true, Path: ".github/workflows/ci.yml"},
+		{Ecosystem: Actions, Name: "jdx/mise-action", Version: "v2", Direct: true, Path: ".github/workflows/ci.yml"},
+		{Ecosystem: Actions, Name: "github/codeql-action", Version: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", Direct: true, Path: ".github/workflows/ci.yml"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)

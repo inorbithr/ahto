@@ -22,7 +22,8 @@ import (
 )
 
 // TestSecurityRoutes syncs two small feeds over the REST stream, then reads them back
-// through the search, detail and sources routes, and checks the refusals.
+// through the search, detail and sources routes, and checks the refusals. The go.mod
+// replaces one affected module with a local folder: it is counted, never a finding.
 func TestSecurityRoutes(t *testing.T) {
 	var zb bytes.Buffer
 	z := zip.NewWriter(&zb)
@@ -31,7 +32,8 @@ func TestSecurityRoutes(t *testing.T) {
 "modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
 "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
 "affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},
- "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]}],
+ "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]},
+ {"package":{"ecosystem":"Go","name":"example.com/folder"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}],
 "references":[{"type":"FIX","url":"https://github.com/example/fetch/commit/0123456789abcdef0123456789abcdef01234567"}],
 "database_specific":{"cwe_ids":["CWE-22"]}}`))
 	if err := z.Close(); err != nil {
@@ -57,7 +59,8 @@ func TestSecurityRoutes(t *testing.T) {
 	t.Cleanup(func() { advisory.Feeds = saved })
 
 	w0 := fixture(t)
-	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/safe v0.2.0 // indirect\n)\n", "deps")
+	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/folder v1.0.0\n"+
+		"\texample.com/safe v0.2.0 // indirect\n)\n\nreplace example.com/folder => ../folder\n", "deps")
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -181,7 +184,7 @@ func TestSecurityRoutes(t *testing.T) {
 	var d securityv1.GetAdvisoryResponse
 	f.rest(t, "/v1/security/advisories/CVE-2026-0001", nil, &d)
 	if d.GetAdvisory().GetId() != "GO-2026-0001" || d.GetKevEntry().GetDueDate() != "2026-12-11" ||
-		len(d.GetAffected()) != 1 || len(d.GetAffected()[0].GetRanges()[0].GetEvents()) != 2 ||
+		len(d.GetAffected()) != 2 || len(d.GetAffected()[0].GetRanges()[0].GetEvents()) != 2 ||
 		d.GetReferences()[0].GetCommit() != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("detail = %v", &d)
 	}
@@ -197,7 +200,7 @@ func TestSecurityRoutes(t *testing.T) {
 	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
 	if p.GetGrade() != securityv1.Grade_GRADE_F || p.GetFindings() != 1 || p.GetKev() != 1 || p.GetFixable() != 1 ||
 		len(p.GetBySeverity()) != 6 || p.GetBySeverity()[1].GetValue() != "high" || p.GetBySeverity()[1].GetCount() != 1 ||
-		p.GetDependencies().GetTotal() != 2 || p.GetDependencies().GetDirect() != 1 || len(p.GetManifests()) != 1 ||
+		p.GetDependencies().GetTotal() != 3 || p.GetDependencies().GetDirect() != 2 || len(p.GetManifests()) != 1 ||
 		p.GetOldestOpenPublished().AsTime().Format("2006-01-02") != "2026-10-30" || len(p.GetExposure()) != 1 ||
 		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" {
 		t.Fatalf("posture = %v", &p)
@@ -209,7 +212,7 @@ func TestSecurityRoutes(t *testing.T) {
 		t.Fatalf("vulnerable dependencies = %v", &dl)
 	}
 	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "page_size": {"1"}}, &dl)
-	if dl.GetTotal() != 2 || len(dl.GetDependencies()) != 1 || dl.GetNextPageToken() == "" {
+	if dl.GetTotal() != 3 || len(dl.GetDependencies()) != 1 || dl.GetNextPageToken() == "" {
 		t.Fatalf("dependency page = %v", &dl)
 	}
 	var fl securityv1.ListFindingsResponse
