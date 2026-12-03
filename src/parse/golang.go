@@ -29,13 +29,20 @@ const Version = 2
 // the name, after any attributes, annotations or decorators). 4 reads the calls and the
 // use declarations inside a Rust macro invocation's token tree. 5 exports a Rust, Cairo or
 // Noir item only when it is plain pub, not pub(crate), pub(super) or pub(in path). 6 also
-// exports the items of an impl of a trait, and none inside a module that is not plain pub. 7 adds imports.kind to Rust (pub_use, mod, pub_mod). 8 adds mod_item rows, reads mod x; inside an inline module and #[path]. 9 adds impl_path rows (impl Tr for a::S).
-const TreeSitterVersion = 9
+// exports the items of an impl of a trait, and none inside a module that is not plain pub. 7 adds imports.kind to Rust (pub_use, mod, pub_mod). 8 adds mod_item rows, reads mod x; inside an inline module and #[path].
+const TreeSitterVersion = 8
+
+// RustVersion is TreeSitterVersion plus the rows only Rust changed since: 1 adds impl_path
+// rows (impl Tr for a::S), so that change parses Rust blobs again and no other language's.
+const RustVersion = TreeSitterVersion + 1
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
-	if lang == Language {
+	switch lang {
+	case Language:
 		return Version
+	case "Rust":
+		return RustVersion
 	}
 	return TreeSitterVersion
 }

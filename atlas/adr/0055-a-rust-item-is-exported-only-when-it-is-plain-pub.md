@@ -214,8 +214,8 @@ match: a member of `impl Tr for S` looked up `S` by name in the crate, so with a
 Decided: the type `rty` now carries its module (`mk`). An impl member matches the type of its
 own module, the one its `use` names (`use crate::a::S`, or `use crate::a::S as T` then
 `impl T`, resolved with `rustUseMod`), or the one its own path names (`impl Tr for
-crate::a::S`; the parser now records that path as an `impl_path` import row, tree-sitter
-version 9). Only when nothing is near does the old rule hold (exported when any type of that name is). No new
+crate::a::S`; the parser now records that path as an `impl_path` import row, Rust
+version 9, see below). Only when nothing is near does the old rule hold (exported when any type of that name is). No new
 scan: the lookup is correlated and runs only for Rust members that have a container and a
 same-named crate type; the main query and `rty` scan are unchanged apart from one column.
 
@@ -229,3 +229,10 @@ and the near test an EXISTS over imports; not benched yet (the gate runs it).
 Still not covered: a glob `use crate::a::*` that brings the type in, and a `#[path]` on a
 `mod x;` inside an inline module (resolved from the file's directory; Rust uses the inline
 module's directory).
+
+Version scope: the `impl_path` rows change only Rust, so the bump is per language.
+`versionOf` (`src/parse/golang.go`) returns `RustVersion` (`TreeSitterVersion` + 1) for Rust
+and `TreeSitterVersion` (still 8, as #629 left it) for every other tree-sitter language; the
+stale check in `run.go` and the parser string in `treeSitterParser` both read `versionOf`.
+Only Rust blobs parse again. Cairo shares the Rust visitor and so lacks `impl_path` rows
+until its next re-parse; `exported_api` reads them for `.rs` files only.
