@@ -782,6 +782,48 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 	}
 }
 
+// TestExportedAPISkipsRustCTEsOutsideRust: the module tree reads the imports of the crates
+// of the .rs files under the path, so a path with none (Go, Markdown) reads none and answers
+// as the parser's exported says; a Rust crate beside it does not change that.
+func TestExportedAPISkipsRustCTEsOutsideRust(t *testing.T) {
+	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
+	if q := exportedAPISQL(call, false); strings.Contains(q, "hid") || strings.Contains(q, "rex") || strings.Contains(q, "imports") {
+		t.Fatalf("a path with no .rs file still reads the Rust CTEs:\n%s", q)
+	}
+	if q := exportedAPISQL(call, true); !strings.Contains(q, "WITH RECURSIVE crates") {
+		t.Fatalf("a Rust path does not read the Rust CTEs:\n%s", q)
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":    "mod hidden;\n",
+		"c/src/hidden.rs": "pub fn leak() {}\n",
+		"g/main.go":       "package g\n\nfunc Exported() {}\n",
+		"README.md":       "# readme\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	for path, want := range map[string]map[string]bool{"g": {"Exported": true}, "README.md": {}, "c": {"leak": false}} {
+		rows, err := runTool(t, f, "exported_api", map[string]string{"path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, w := range want {
+			if got := has(rows, map[string]string{"name": name}); got != w {
+				t.Errorf("exported_api %s: %s = %v, want %v in %v", path, name, got, w, rows)
+			}
+		}
+	}
+}
+
 // TestAnswerVersionMovesWithTheLake: a built-in's cached answer is keyed on the lake
 // snapshot. An explain_symbol answered before the parse (no definition) must not be the
 // answer after it at the same commit, so the parse must change every lake built-in's

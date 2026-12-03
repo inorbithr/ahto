@@ -59,6 +59,22 @@ func (r *Repo) filesOf(ctx context.Context, commit git.OID) (from string, args [
 	return r.filesIn(ctx, tree)
 }
 
+// HasFileExt is whether commit's tree has a file with the extension ext (".rs") at path or
+// under it, the one cheap look a query that only reads the files around a path for one
+// language (the Rust module tree) makes before it adds its CTEs.
+func (r *Repo) HasFileExt(ctx context.Context, commit git.OID, path, ext string) (bool, error) {
+	from, args, err := r.filesOf(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	res, err := r.e.SQL(ctx, `SELECT EXISTS (SELECT 1 FROM (SELECT path FROM `+from+`) WHERE ends_with(path, ?)
+  AND (? = '' OR path = ? OR starts_with(path, ? || '/')))`, append(args, ext, path, path, path)...)
+	if err != nil {
+		return false, err
+	}
+	return res.Rows[0][0].(bool), nil
+}
+
 // filesIn is the FROM clause of every file under the root tree tree, with the columns of
 // tree_files, and its arguments: tree_files when it has the tree (a head), else the
 // files `git ls-tree -r` lists from the repository's mirror, else (no mirror) the

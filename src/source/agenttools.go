@@ -270,7 +270,7 @@ func rustUseMod(file, up string) string {
 	return `(CASE ` + pathHead(up) + `
       WHEN 'crate' THEN ` + modAt(srcRoot(file), up) + `
       WHEN 'self' THEN ` + modAt(modKey(file), up) + `
-      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey(file)+`, '/?[^/]*$', '')`, up) + `
+      WHEN 'super' THEN ` + modAt(dirOf(modKey(file)), up) + `
       ELSE ` + modKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
 }
 
@@ -278,27 +278,34 @@ func rustUseMod(file, up string) string {
 // record of an out-of-line mod x; (kind mod or pub_mod).
 const importRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
 
-// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid and rex, the cross-file module tree of the Rust
-// files of t. mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key
+// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t
+// that add hid and rex, the cross-file module tree of the Rust files of t. Only the crates
+// (the src directories) of the Rust files in f are read, so a path with no .rs file reads
+// no imports at all. mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key
 // modKey/x. hid is the keys (mk) of the modules a private mod x; hides, and every module
 // below one, even by a pub mod. rex is the items that a plain pub use re-exports from a
 // module (mk): the item (name), or * for a glob, read by the path it is written with, so
 // other::imp::Foo does not name this imp. A pub use in a hidden module is not counted.
-var rustReexportsSQL = `WITH RECURSIVE mods AS (
-  SELECT ` + modKey("t.path") + ` AS pk, i.name, i.kind
-  FROM t JOIN imports i ON i.blob_oid = t.oid
-  WHERE i.kind IN ('mod', 'pub_mod') AND ` + extOf("t.path") + ` = '.rs'
-), hid(mk) AS (
+var rustReexportsSQL = `WITH RECURSIVE crates AS MATERIALIZED (
+  SELECT DISTINCT coalesce(nullif(` + srcRoot("path") + `, ''), ` + dirOf("path") + `) AS r FROM f WHERE ` + extOf("path") + ` = '.rs'
+), ri AS MATERIALIZED (
+  SELECT t.path, i.name, i.kind, i.path AS ipath
+  FROM t JOIN crates c ON c.r = '' OR starts_with(t.path, c.r || '/')
+  JOIN imports i ON i.blob_oid = t.oid
+  WHERE ` + extOf("t.path") + ` = '.rs' AND i.kind IN ('mod', 'pub_mod', 'pub_use')
+), mods AS MATERIALIZED (
+  SELECT ` + modKey("path") + ` AS pk, name, kind FROM ri WHERE kind IN ('mod', 'pub_mod')
+), hid(mk) AS MATERIALIZED (
   SELECT pk || '/' || name FROM mods WHERE kind = 'mod'
   UNION
   SELECT m.pk || '/' || m.name FROM mods m JOIN hid h ON h.mk = m.pk
-), uses AS (
-  SELECT t.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up,
-    CASE WHEN i.name = '*' THEN '*' ELSE regexp_extract(i.path, '[^:]*$') END AS item
-  FROM t JOIN imports i ON i.blob_oid = t.oid
-  WHERE i.kind = 'pub_use' AND ` + extOf("t.path") + ` = '.rs' AND (i.name = '*' OR i.path LIKE '%::%')
-    AND ` + modKey("t.path") + ` NOT IN (SELECT mk FROM hid)
-), rex AS (
+), uses AS MATERIALIZED (
+  SELECT path, CASE WHEN name = '*' THEN ipath ELSE regexp_replace(ipath, '::[^:]*$', '') END AS up,
+    CASE WHEN name = '*' THEN '*' ELSE regexp_extract(ipath, '[^:]*$') END AS item
+  FROM ri
+  WHERE kind = 'pub_use' AND (name = '*' OR ipath LIKE '%::%')
+    AND ` + modKey("path") + ` NOT IN (SELECT mk FROM hid)
+), rex AS MATERIALIZED (
   SELECT ` + rustUseMod("path", "up") + ` AS mk, item FROM uses
 )`
 

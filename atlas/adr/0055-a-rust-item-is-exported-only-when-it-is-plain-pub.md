@@ -140,6 +140,31 @@ found `rustReexport` too loose: it matched only the last segment of the use path
 `TestExportedAPIAcrossRustFiles` (private mod, nested pub mod, pub use of one item, glob,
 and a use whose last segment matches an unrelated item). They fail before the change.
 
+### Cost of the Rust CTEs (2026-12-03)
+
+The bench gate on the server held the first version: every `exported_api` call, any
+language and any path, got slower, because the Rust CTEs read the whole tree and its
+imports each time (tokio/src/sync 80 to 155 ms, etcd server 90 to 136 ms; crawl, parse
+and RSS unchanged). Profile with `ahto query explain` found three costs: the CTEs cost
+a fixed amount even when they read nothing (about 75 ms on README.md), the imports of the
+crate were scanned three times (a recursive CTE and the CTEs that read it were
+re-evaluated, not shared), and `imports` was read once per CTE.
+
+Decided and built:
+
+- `overRust` asks `Repo.HasFileExt` (one `EXISTS` over the tree files at the path) and
+  `exportedAPISQL` leaves the CTEs out when the path has no `.rs` file. A SQL-only skip
+  (an empty `crates` CTE) did not remove the fixed cost, so the check is in Go.
+- On a Rust path the CTEs read only the crates (the `src` directories) of the `.rs` files
+  in `f`, read `imports` once (`ri`) and are `MATERIALIZED`, so each runs once.
+- `rustUseMod` takes the `super` parent from `dirOf(modKey(file))`, as `rx` does.
+
+Measured on the server (tokio lake, one process per call, which includes about 150 ms of
+start-up that both sides pay, p50 of 15 runs, load 12 to 20): tokio/src/sync 240 ms before
+the change from #604, 305 ms with the first version, 268 ms now; README.md 216 ms before,
+278 ms with the first version, 224 ms now. Without start-up the Rust path is about 1.3x
+the old query, down from 1.9x. What is left is reading the crate's imports once.
+
 ### Still not covered
 
 - `impl Trait for X` where X is a crate-private type in another file.

@@ -288,14 +288,8 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 			Columns: []function.Col{pathCol, {Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
 				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
-		}, overFiles(func(c function.BuiltinCall) (string, []any) {
-			// A field counts only when a container is asked for: then it is a member of T.
-			return rustReexportsSQL + `
-SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
-FROM f JOIN symbols s ON s.blob_oid = f.oid
-WHERE ` + exportedSQL() + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
-  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
-ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
+		}, overRust(func(c function.BuiltinCall, rust bool) (string, []any) {
+			return exportedAPISQL(c, rust), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
 		})),
 		s.lake(function.Builtin{
 			Name: "largest_functions", Title: "Longest functions", Category: function.CategoryQuality,
@@ -492,6 +486,34 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 		n.Args = append(append(n.Args, p, p, p), args...)
 		return n, nil
 	}
+}
+
+// overRust is overFiles for a query that reads the Rust module tree around the path: rust is
+// whether the path has a .rs file at or under it, and a path with none gets the query
+// without the Rust CTEs, which cost the same on every path even when they read nothing.
+func overRust(sel func(c function.BuiltinCall, rust bool) (string, []any)) lakeQuery {
+	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+		rust, err := r.HasFileExt(ctx, c, call.Args["path"], ".rs")
+		if err != nil {
+			return query.Named{}, err
+		}
+		return overFiles(func(call function.BuiltinCall) (string, []any) { return sel(call, rust) })(ctx, r, c, call)
+	}
+}
+
+// exportedAPISQL is the exported_api query; rust adds the Rust CTEs (rustReexportsSQL) that
+// the exported test of a Rust file reads. A field counts only when a container is asked for:
+// then it is a member of T.
+func exportedAPISQL(c function.BuiltinCall, rust bool) string {
+	head, exported := "", "s.exported"
+	if rust {
+		head, exported = rustReexportsSQL+"\n", exportedSQL()
+	}
+	return head + `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
+FROM f JOIN symbols s ON s.blob_oid = f.oid
+WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+  AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))
+ORDER BY f.path, s.start_line LIMIT ` + limit(c)
 }
 
 // with puts n as the table name in front of the query sel and its args.
