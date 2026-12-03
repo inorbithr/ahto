@@ -119,6 +119,14 @@ Patch(r) ==
     /\ leaked' = IF admitted THEN leaked ELSE leaked \cup {r}
     /\ UNCHANGED <<admitted, shared, cid, tries, badAccept, unshared>>
 
+\* A text or tool-call event goes out on the stream, once Recheck says the caller is admitted
+\* (issue 421): the send of every event asks it, not only the patch.
+Emit(r) ==
+    /\ st[r] = "fetched"
+    /\ admitted
+    /\ leaked' = IF admitted THEN leaked ELSE leaked \cup {r}
+    /\ UNCHANGED <<admitted, shared, st, cid, tries, patches, badAccept, unshared>>
+
 \* The run's sandbox is destroyed and its slot and caller_run_id are free again (release).
 Release(r) ==
     /\ st[r] \in {"done", "stopped"}
@@ -129,7 +137,7 @@ Release(r) ==
 Next ==
     \/ Revoke \/ Reload
     \/ \E r \in Slots : \/ \E c \in AllIDs : Accept(r, c)
-                        \/ Fetch(r) \/ FetchRefused(r) \/ Beat(r) \/ Patch(r) \/ Release(r)
+                        \/ Fetch(r) \/ FetchRefused(r) \/ Beat(r) \/ Emit(r) \/ Patch(r) \/ Release(r)
 
 Spec == Init /\ [][Next]_vars
         /\ \A r \in Slots : WF_vars(Beat(r)) /\ WF_vars(Release(r))
@@ -166,8 +174,8 @@ RevokedRunEnds == \A r \in Slots : [](~admitted /\ Live(r) => <>~Live(r))
 \* share between the two stops the fetch (issue 390).
 FetchOnlyShared == unshared = {}
 
-\* A caller revoked mid-run gets no result: Recheck runs before the patch goes out, not only
-\* on the heartbeat (issue 391).
+\* A caller revoked mid-run gets no result and no event: Recheck runs before the patch and
+\* before every text or tool-call event goes out, not only on the heartbeat (issues 391, 421).
 NoResultAfterRevoke == leaked = {}
 
 \* A caller_run_id is answered once. The id dedupes only while the run is live: after the
