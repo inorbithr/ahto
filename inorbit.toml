@@ -1,6 +1,6 @@
 # The InOrbit project record: what `iohr` and InOrbit Desktop read to know this folder is an
 # InOrbit project. It is committed with the project. It holds no secrets, ever: no tokens, keys
-# or passwords. The link to the Decisions space is beside it, in `.inorbit/` (RFC 0103).
+# or passwords. The link to the Decisions space is beside it, in `.inorbit/`, which is local and git-ignored (RFC 0103).
 
 # The record's format version. `iohr` raises it when the format changes.
 version = 1
