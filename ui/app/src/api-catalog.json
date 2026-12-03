@@ -296,56 +296,64 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready."
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "AddCredential",
     "method": "POST",
     "path": "/v1/identity/credentials",
-    "description": "Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce\nfrom CreateSignInChallenge and the new credential with its proof that its holder has\nthe key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED\notherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to\nthe membership log."
+    "description": "Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce\nfrom CreateSignInChallenge and the new credential with its proof that its holder has\nthe key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED\notherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to\nthe membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log."
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CancelQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/cancel",
-    "description": "Cancels an open quorum request, which frees its slot at once, and returns the request\nin state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that\nid."
+    "description": "Cancels an open quorum request, which frees its slot at once, and returns the request\nin state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that\nid.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CheckpointLog",
     "method": "POST",
     "path": "/v1/identity/checkpoint",
-    "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Or, with draft set, answers an\nunsigned checkpoint draft for the CA to sign offline, and with signed set commits the\nentry the CA signed from it; those two work on any member of the authority group."
+    "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Or, with draft set, answers an\nunsigned checkpoint draft for the CA to sign offline, and with signed set commits the\nentry the CA signed from it; those two work on any member of the authority group.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",
-    "description": "Creates an invite for a new person with a role and returns the invite and its token.\nThe token is in this answer only; the log keeps its hash. The invite lives for ttl, 0\nmeaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a\nrole that is not admin or member or a ttl over the longest an invite may live."
+    "description": "Creates an invite for a new person with a role and returns the invite and its token.\nThe token is in this answer only; the log keeps its hash. The invite lives for ttl, 0\nmeaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a\nrole that is not admin or member or a ttl over the longest an invite may live.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateOneTimeCode",
     "method": "POST",
     "path": "/v1/identity/signin/code",
-    "description": "Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge\nfrom CreateSignInChallenge and gets a code that signs one browser in as the node\nowner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no\nsession, but works over loopback only: it is refused from any other address, and\nwhenever allow_remote is true."
+    "description": "Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge\nfrom CreateSignInChallenge and gets a code that signs one browser in as the node\nowner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no\nsession, but works over loopback only: it is refused from any other address, and\nwhenever allow_remote is true.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateSignInChallenge",
     "method": "POST",
     "path": "/v1/identity/signin/challenge",
-    "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input."
+    "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
@@ -353,161 +361,184 @@
     "method": "GET",
     "path": "/v1/identity/audit/export",
     "description": "Streams the audit events of a time range, oldest first, one per message, for a SIEM\nor an archive. Admins only. Server stream: it ends after the last event up to until\n(or now).",
-    "stream": true
+    "stream": true,
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetAuthorityStatus",
     "method": "GET",
     "path": "/v1/identity/authority",
-    "description": "Returns the network's authority as this node sees it: the lease state and expiry, the\nepoch and its certificate, the group of nodes and which are reachable, the newest log\nentry applied, and the outage policy. \"Reconnecting\" in the UI is lease_state\nRECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log\nand identity is off. Takes no input."
+    "description": "Returns the network's authority as this node sees it: the lease state and expiry, the\nepoch and its certificate, the group of nodes and which are reachable, the newest log\nentry applied, and the outage policy. \"Reconnecting\" in the UI is lease_state\nRECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log\nand identity is off. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetNetworkPolicy",
     "method": "GET",
     "path": "/v1/identity/policy",
-    "description": "Returns the network-wide rules: the session profile and its timeouts, the outage\npolicy and the passkey authenticator rules. Takes no input."
+    "description": "Returns the network-wide rules: the session profile and its timeouts, the outage\npolicy and the passkey authenticator rules. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetPerson",
     "method": "GET",
     "path": "/v1/identity/persons/{id}",
-    "description": "Returns one person with their roles (grants), by id. Anyone may read themselves;\nanother person is for an admin, and NOT_FOUND for anyone else, so ids cannot be\nprobed."
+    "description": "Returns one person with their roles (grants), by id. Anyone may read themselves;\nanother person is for an admin, and NOT_FOUND for anyone else, so ids cannot be\nprobed.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetSession",
     "method": "GET",
     "path": "/v1/identity/session",
-    "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth."
+    "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GrantRole",
     "method": "POST",
     "path": "/v1/identity/roles/grant",
-    "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log."
+    "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListAuditEvents",
     "method": "GET",
     "path": "/v1/identity/audit",
-    "description": "Lists audit events, newest first: who did what, with which outcome, never the\nrequest's content. Filter by action, person and time range (since, until). Admins\nonly. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and\ntotal_size counts them all."
+    "description": "Lists audit events, newest first: who did what, with which outcome, never the\nrequest's content. Filter by action, person and time range (since, until). Admins\nonly. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and\ntotal_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListCredentials",
     "method": "GET",
     "path": "/v1/identity/credentials",
-    "description": "Lists the live device keys and passkeys ordered by key: of person_id when set, else\nof the whole network for an admin and the caller's own for anyone else. Only an admin\nmay name another person. The log keeps no label or times for a credential, so those\nstay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on."
+    "description": "Lists the live device keys and passkeys ordered by key: of person_id when set, else\nof the whole network for an admin and the caller's own for anyone else. Only an admin\nmay name another person. The log keeps no label or times for a credential, so those\nstay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListGuardians",
     "method": "GET",
     "path": "/v1/identity/guardians",
-    "description": "Lists the guardians who can recover the network, the threshold, when a rehearsal last\npassed and the quorum requests still open. Admins only. Takes no input."
+    "description": "Lists the guardians who can recover the network, the threshold, when a rehearsal last\npassed and the quorum requests still open. Admins only. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListInvites",
     "method": "GET",
     "path": "/v1/identity/invites",
-    "description": "Lists the invites of the network, open and used, oldest first. Admins only. Paged:\npage_size 0 means 50, at most 200; next_page_token reads on, and total_size counts\nthem all."
+    "description": "Lists the invites of the network, open and used, oldest first. Admins only. Paged:\npage_size 0 means 50, at most 200; next_page_token reads on, and total_size counts\nthem all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListPersons",
     "method": "GET",
     "path": "/v1/identity/persons",
-    "description": "Lists the people in the network in the order they were admitted: everyone for an\nadmin, only the caller for anyone else. Revoked people are left out unless\ninclude_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token\nreads on, and total_size counts them all."
+    "description": "Lists the people in the network in the order they were admitted: everyone for an\nadmin, only the caller for anyone else. Revoked people are left out unless\ninclude_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token\nreads on, and total_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListSessions",
     "method": "GET",
     "path": "/v1/identity/sessions",
-    "description": "Lists the sessions on this node, newest first: the caller's own, or, for an admin who\nnames person_id, another person's. Sessions are kept on this node only, not in the\nnetwork's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,\nand total_size counts them all."
+    "description": "Lists the sessions on this node, newest first: the caller's own, or, for an admin who\nnames person_id, another person's. Sessions are kept on this node only, not in the\nnetwork's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,\nand total_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListWorkloads",
     "method": "GET",
     "path": "/v1/identity/workloads",
-    "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non."
+    "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "Revoke",
     "method": "POST",
     "path": "/v1/identity/revoke",
-    "description": "Revokes a person, a credential, a workload or an invite, whichever target names, and\nreturns its position in the log. Open sessions and streams of what is revoked end at\nonce on every node the authority reaches. Pass a short reason with no names or\npersonal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when\nit would revoke the last admin or an invite that is used already."
+    "description": "Revokes a person, a credential, a workload or an invite, whichever target names, and\nreturns its position in the log. Open sessions and streams of what is revoked end at\nonce on every node the authority reaches. Pass a short reason with no names or\npersonal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when\nit would revoke the last admin or an invite that is used already.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "RevokeRole",
     "method": "POST",
     "path": "/v1/identity/roles/revoke",
-    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin."
+    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "RevokeSession",
     "method": "POST",
     "path": "/v1/identity/sessions/revoke",
-    "description": "Ends one session on this node by its id and returns nothing. A member may end only\ntheir own sessions; an admin may end any. Needs no lease, since sessions are local.\nErrors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is\nno such session."
+    "description": "Ends one session on this node by its id and returns nothing. A member may end only\ntheir own sessions; an admin may end any. Needs no lease, since sessions are local.\nErrors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is\nno such session.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SetGuardians",
     "method": "POST",
     "path": "/v1/identity/guardians",
-    "description": "Proposes a new guardian set and threshold and returns the quorum request that carries\nit. The set replaces the one in force and applies once enough current guardians sign\nthe request (SignQuorumRequest). Admins only."
+    "description": "Proposes a new guardian set and threshold and returns the quorum request that carries\nit. The set replaces the one in force and applies once enough current guardians sign\nthe request (SignQuorumRequest). Admins only.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SetNetworkPolicy",
     "method": "POST",
     "path": "/v1/identity/policy",
-    "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey."
+    "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SignOut",
     "method": "POST",
     "path": "/v1/identity/signout",
-    "description": "Ends the caller's own session and clears the session cookie. Takes no input and\nreturns nothing. Works for a session that needs reauthentication."
+    "description": "Ends the caller's own session and clears the session cookie. Takes no input and\nreturns nothing. Works for a session that needs reauthentication.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SignQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/sign",
-    "description": "Adds one guardian's signature to an open quorum request (a guardian change or a\nrehearsal) and returns the request. Pass the request's id, the guardian's fingerprint\nand its signature over the request's payload. The signature is the authority, so any\nsigned-in caller may hand it in. FAILED_PRECONDITION when no open request has that\nid."
+    "description": "Adds one guardian's signature to an open quorum request (a guardian change or a\nrehearsal) and returns the request. Pass the request's id, the guardian's fingerprint\nand its signature over the request's payload. The signature is the authority, so any\nsigned-in caller may hand it in. FAILED_PRECONDITION when no open request has that\nid.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "StartRecoveryRehearsal",
     "method": "POST",
     "path": "/v1/identity/guardians/rehearsal",
-    "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input."
+    "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection."
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection.",
+    "secret": true
   },
   {
     "tag": "p2p",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/invites",
-    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and, for a network with a pre-shared key, the one-time code that opens the key\nin the invite. Nothing is stored: the invite and the code are shown once, and the\ngateway does not log them. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet; INTERNAL for a failure reading local files."
+    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and, for a network with a pre-shared key, the one-time code that opens the key\nin the invite. Nothing is stored: the invite and the code are shown once, and the\ngateway does not log them. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet; INTERNAL for a failure reading local files.",
+    "secret": true
   },
   {
     "tag": "p2p",
@@ -535,7 +566,8 @@
     "name": "JoinNetwork",
     "method": "POST",
     "path": "/v1/p2p/networks:join",
-    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one, a\nmissing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION\nfor a settings file that cannot take it; INTERNAL when the key or the file cannot be written."
+    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one, a\nmissing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION\nfor a settings file that cannot take it; INTERNAL when the key or the file cannot be written.",
+    "secret": true
   },
   {
     "tag": "p2p",

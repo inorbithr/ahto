@@ -144,6 +144,7 @@ import {
   MASKED,
   type AgentCall,
   type AgentSession,
+  keepsNoText,
 } from "../debug.ts";
 import { localStore, writeSafe } from "../local.ts";
 import { hunkNear, type Row } from "../diff.ts";
@@ -3315,8 +3316,6 @@ function Back({ href, text }: { href: string; text: string }) {
 
 /** How a person names an MCP transport the call log records (src/protocol/calllog.go). */
 const transportText = (t: string) => (t === "http" ? "Streamable HTTP" : t === "sse" ? "SSE" : t === "stdio" ? "stdio" : t || "—");
-/** Sign-in tools keep no argument or answer text in the log. */
-const keepsNoText = (tool: string) => tool.startsWith("identity_");
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 const SIDE_SESSIONS = 8;
 

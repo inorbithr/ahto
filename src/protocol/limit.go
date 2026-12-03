@@ -326,7 +326,8 @@ func callVisit(client, key, name string) (*visit, error) {
 
 // keyed says whether an Idempotency-Key applies to a call: a unary write that is not a
 // sign-in or sign-out, nor one that carries a secret (Secret). A request over REST,
-// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call has the key of its own frame (callVisit).
+// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call
+// has the key of its own frame (callVisit).
 func keyed(rpc *transcode.Rpc) bool {
 	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
 		!Secret(rpc)
