@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
@@ -357,10 +363,26 @@ func newPSKFixture(t *testing.T) (f inviteFixture, hexKey string) {
 	return f, strings.TrimSpace(strings.Split(string(b), "\n")[2])
 }
 
-// A psk invite carries the key sealed under a one-time code: the joiner with the code gets
-// the same key file, 0600, and the settings point at it; a wrong or missing code, a second
-// join and an expired invite are refused; and the key itself shows nowhere the node prints.
-func TestP2PPSKInvite(t *testing.T) {
+// pskNode joins the psk network of f under its own data dir and saved settings file, and
+// returns its config path, peer id, grant key and the invite id the join printed.
+func pskNode(t *testing.T, f inviteFixture, invite, fingerprint, name string) (cfg, peerID, grantKey, inviteID string) {
+	t.Helper()
+	cfg = filepath.Join(f.dir, name+".yaml")
+	writeConfig(t, cfg, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, name)))
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, name+"-saved.yaml"))
+	out, err := ahtoAt(t, cfg, "join", invite, "--fingerprint", fingerprint, "--p2p-listen", "/ip4/127.0.0.1/tcp/0")
+	id := regexp.MustCompile(`(?m)^peer id: (\S+)$`).FindStringSubmatch(out)
+	gk := regexp.MustCompile(`(?m)^grant key: (\S+)$`).FindStringSubmatch(out)
+	inv := regexp.MustCompile(`--invite (\S+)`).FindStringSubmatch(out)
+	if err != nil || id == nil || gk == nil || inv == nil {
+		t.Fatalf("join %s: %q %v", name, out, err)
+	}
+	return cfg, id[1], gk[1], inv[1]
+}
+
+// A psk invite no longer carries the key, sealed or not, and no code: the invite, what
+// invite prints and what join prints and saves show none of the key's encodings.
+func TestP2PPSKInviteCarriesNoKey(t *testing.T) {
 	f, hexKey := newPSKFixture(t)
 	raw, _ := hex.DecodeString(hexKey)
 	leaks := []string{hexKey, base64.StdEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)}
@@ -372,156 +394,393 @@ func TestP2PPSKInvite(t *testing.T) {
 			}
 		}
 	}
-
 	out, err := ahtoAt(t, f.adminCfg, "invite")
 	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
-	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
 	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
-	if err != nil || inv == nil || code == nil || fp == nil {
+	if err != nil || inv == nil || fp == nil {
 		t.Fatalf("psk invite: %q %v", out, err)
 	}
 	noLeak("invite output", out)
-	if body, _ := base64.RawURLEncoding.DecodeString(inv[1]); len(body) == 0 || strings.Contains(string(body), code[1]) {
-		t.Error("the invite carries its own code")
-	} else {
-		noLeak("invite body", string(body))
+	if regexp.MustCompile(`(?m)^code: `).MatchString(out) || !strings.Contains(out, "--grant") {
+		t.Errorf("the invite output still has a code, or does not name the grant:\n%s", out)
 	}
-	if !strings.Contains(out, "--code-file <file>") || !strings.Contains(out, EnvPrefix+"JOIN_CODE") || !strings.Contains(out, "shows in ps") {
-		t.Errorf("the join hint does not prefer a file, stdin or the environment over --code:\n%s", out)
+	body, _ := base64.RawURLEncoding.DecodeString(inv[1])
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(body, &m); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(out, "--fingerprint <fingerprint> --code <code>") {
-		t.Errorf("the join hint puts the code on the command line:\n%s", out)
+	if _, ok := m["psk"]; ok {
+		t.Errorf("the invite body has a psk field: %s", body)
 	}
-	if _, _, err := openInvite(inv[1], fp[1], time.Now().Add(2*time.Hour)); err == nil || !strings.Contains(err.Error(), "expired") {
-		t.Errorf("a psk invite past its 1h default life: %v", err)
+	if string(m["needs_psk"]) != "true" {
+		t.Errorf("the invite does not say the network needs a key: %s", body)
 	}
+	noLeak("invite body", string(body))
 
-	keys := filepath.Join(f.dir, "laptop")
-	cfgPath := filepath.Join(f.dir, "laptop.yaml")
-	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
-	saved := filepath.Join(f.dir, "saved.yaml")
-	writeConfig(t, saved, "")
-	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-	pskPath := filepath.Join(keys, "acme.psk")
-
-	for name, args := range map[string][]string{
-		"no code":    {"join", inv[1], "--fingerprint", fp[1]},
-		"wrong code": {"join", inv[1], "--fingerprint", fp[1], "--code", "AAAAAAAAAAAAAAAAAAAAAA"},
-	} {
-		o, err := ahtoAt(t, cfgPath, args...)
-		if err == nil || !strings.Contains(err.Error(), "--code") {
-			t.Errorf("join with %s: %q %v", name, o, err)
-			continue
-		}
-		noLeak(name+" output", o+err.Error())
-		if _, serr := os.Stat(pskPath); serr == nil {
-			t.Errorf("join with %s wrote the key file", name)
-		}
-		if b, _ := os.ReadFile(saved); strings.Contains(string(b), "acme") {
-			t.Errorf("join with %s wrote the saved file:\n%s", name, b)
-		}
+	cfg, _, gk, _ := pskNode(t, f, inv[1], fp[1], "laptop")
+	pskPath := filepath.Join(f.dir, "laptop", "acme.psk")
+	if _, err := os.Stat(pskPath); err == nil {
+		t.Error("join wrote a key file before any grant")
 	}
-
-	out, err = ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0")
-	if err != nil || !strings.Contains(out, "peer id: ") {
-		t.Fatalf("join: %q %v", out, err)
-	}
-	noLeak("join output", out)
-	b, err := os.ReadFile(pskPath)
-	if err != nil || !strings.Contains(string(b), hexKey) {
-		t.Fatalf("the joiner's key file: %q %v", b, err)
-	}
-	if fi, _ := os.Stat(pskPath); fi.Mode().Perm() != 0o600 {
-		t.Errorf("key file mode %v, want 0600", fi.Mode().Perm())
-	}
-	sb, _ := os.ReadFile(saved)
+	sb, _ := os.ReadFile(filepath.Join(f.dir, "laptop-saved.yaml"))
 	if !strings.Contains(string(sb), "psk_file: acme.psk") {
 		t.Errorf("saved file lacks psk_file:\n%s", sb)
 	}
 	noLeak("saved settings", string(sb))
-	for _, args := range [][]string{{"network", "--network", "acme"}, {"id", "--network", "acme"}} {
-		o, err := ahtoAt(t, cfgPath, args...)
-		if err != nil {
-			t.Errorf("%v: %v", args, err)
-		}
-		noLeak(args[0]+" output", o)
+	if o, err := ahtoAt(t, cfg, "network", "--network", "acme"); err != nil {
+		t.Error(err)
+	} else {
+		noLeak("network output", o)
 	}
-
-	// The same invite again, with the right code, is refused: the node is in the network.
-	if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code", code[1]); err == nil || !strings.Contains(err.Error(), "already") {
-		t.Errorf("a reused invite: %v", err)
+	mk, _ := filepath.Glob(filepath.Join(f.dir, "laptop", "*.x25519"))
+	if len(mk) != 1 {
+		t.Fatalf("grant key files: %v", mk)
 	}
-	// Opened under another network's name the seal does not open.
-	if _, err := openPSK("other", code[1], mustSealed(t, inv[1])); err == nil {
-		t.Error("a seal opened under another network id")
+	xb, _ := os.ReadFile(mk[0])
+	if strings.Contains(string(xb), gk) {
+		t.Error("the grant key file holds the public key text, not the private key")
 	}
 }
 
-// The code reaches join from a file, from stdin, from the environment and from --code; each
-// opens the key, and a file wins over --code.
-func TestP2PJoinCodeSources(t *testing.T) {
+// The whole flow: join prints a grant key, `admit --grant` prints a grant, and `join --grant`
+// writes the same key file, 0600. A grant sealed to node B used on node C is refused and
+// writes nothing.
+func TestP2PGrantFlow(t *testing.T) {
 	f, hexKey := newPSKFixture(t)
-	out, err := ahtoAt(t, f.adminCfg, "invite")
-	inv := regexp.MustCompile(`(?m)^invite: (\S+)$`).FindStringSubmatch(out)
-	code := regexp.MustCompile(`(?m)^code: (\S+) `).FindStringSubmatch(out)
-	fp := regexp.MustCompile(`(?m)^fingerprint: (\S+) `).FindStringSubmatch(out)
-	if err != nil || inv == nil || code == nil || fp == nil {
-		t.Fatalf("psk invite: %q %v", out, err)
+	invite, fp := inviteFrom(t, f.adminCfg)
+	cfgB, peerB, gkB, invB := pskNode(t, f, invite, fp, "bee")
+	cfgC, peerC, gkC, _ := pskNode(t, f, invite, fp, "cee")
+	if gkB == gkC {
+		t.Fatal("two nodes, one grant key")
 	}
-	codeFile := filepath.Join(f.dir, "code.txt")
-	if err := os.WriteFile(codeFile, []byte(code[1]+"\n"), 0o600); err != nil {
+	admit := func(peerID, gk string, extra ...string) (string, error) {
+		return ahtoAt(t, f.adminCfg, append([]string{"admit", peerID, "--network", "acme", "--grant", gk}, extra...)...)
+	}
+	// A bad grant key stops the admit before the log changes.
+	if _, err := admit(peerB, "not-a-key", "--invite", invB); err == nil {
+		t.Error("admit with a bad grant key")
+	}
+	if o, _ := ahtoAt(t, f.adminCfg, "network", "--network", "acme"); strings.Contains(o, peerB) {
+		t.Errorf("a failed admit signed the peer:\n%s", o)
+	}
+	out, err := admit(peerB, gkB, "--invite", invB)
+	gr := regexp.MustCompile(`(?m)^grant: (\S+)$`).FindStringSubmatch(out)
+	if err != nil || gr == nil {
+		t.Fatalf("admit --grant: %q %v", out, err)
+	}
+	if strings.Contains(out, hexKey) {
+		t.Error("admit shows the key in the clear")
+	}
+	// Used on C: refused, nothing written.
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "cee-saved.yaml"))
+	if _, err := ahtoAt(t, cfgC, "join", "--grant", gr[1]); err == nil || !strings.Contains(err.Error(), "sealed to peer "+peerB) {
+		t.Errorf("a grant for B used on C: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "cee", "acme.psk")); err == nil {
+		t.Error("C has a key file after a refused grant")
+	}
+	_ = peerC
+	// Used on B: opens.
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "bee-saved.yaml"))
+	if o, err := ahtoAt(t, cfgB, "join", "--grant", gr[1]); err != nil || !strings.Contains(o, "acme.psk") {
+		t.Fatalf("join --grant on B: %q %v", o, err)
+	}
+	pskPath := filepath.Join(f.dir, "bee", "acme.psk")
+	if b, err := os.ReadFile(pskPath); err != nil || !strings.Contains(string(b), hexKey) {
+		t.Fatalf("B's key file: %q %v", b, err)
+	}
+	if fi, _ := os.Stat(pskPath); fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file mode %v, want 0600", fi.Mode().Perm())
+	}
+	// A key file is never replaced.
+	if _, err := ahtoAt(t, cfgB, "join", "--grant", gr[1]); err == nil {
+		t.Error("a second join --grant replaced the key file")
+	}
+}
+
+// testBinding is the admit entry and deadline the fixture grants follow.
+func testBinding() grantBinding {
+	return grantBinding{Index: 3, Hash: "abc123", Expires: time.Now().Add(time.Hour).Truncate(time.Second)}
+}
+
+// grantFixture is a CA, a psk, a node key pair and a grant sealed to that node.
+func grantFixture(t *testing.T) (ca crypto.PrivKey, caPub ed25519.PublicKey, psk []byte, id peer.ID, x *ecdh.PrivateKey, text string) {
+	t.Helper()
+	ca, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]struct {
-		args  []string
-		env   string
-		stdin string
-	}{
-		"file":           {args: []string{"--code-file", codeFile}},
-		"stdin":          {args: []string{"--code-file", "-"}, stdin: code[1] + "\n"},
-		"env":            {env: code[1]},
-		"flag":           {args: []string{"--code", code[1]}},
-		"file over flag": {args: []string{"--code-file", codeFile, "--code", "AAAAAAAAAAAAAAAAAAAAAA"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p2pEnv(t)
-			t.Setenv(EnvPrefix+"JOIN_CODE", c.env)
-			saved := filepath.Join(f.dir, name+"-saved.yaml")
-			writeConfig(t, saved, "")
-			t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
-			keys := filepath.Join(f.dir, name)
-			cfgPath := filepath.Join(f.dir, name+".yaml")
-			writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", keys))
-			var o, eo bytes.Buffer
-			cmd := New("test")
-			cmd.Writer, cmd.ErrWriter, cmd.Reader = &o, &eo, strings.NewReader(c.stdin)
-			args := append([]string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "join", inv[1], "--fingerprint", fp[1], "--p2p-listen", "/ip4/127.0.0.1/tcp/0"}, c.args...)
-			if err := cmd.Run(t.Context(), args); err != nil {
-				t.Fatalf("join: %v", err)
-			}
-			if b, err := os.ReadFile(filepath.Join(keys, "acme.psk")); err != nil || !strings.Contains(string(b), hexKey) {
-				t.Errorf("key file: %q %v", b, err)
-			}
-		})
+	raw, _ := ca.GetPublic().Raw()
+	caPub = ed25519.PublicKey(raw)
+	_, nodePub, _ := crypto.GenerateEd25519Key(rand.Reader)
+	id, _ = peer.IDFromPublicKey(nodePub)
+	psk = bytes.Repeat([]byte{0x5a}, pskLen)
+	x, _ = ecdh.X25519().GenerateKey(rand.Reader)
+	text, err = makeGrant(ca, "acme", id, x.PublicKey().Bytes(), psk, testBinding())
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Run("oversized file", func(t *testing.T) {
-		big := filepath.Join(f.dir, "big.txt")
-		if err := os.WriteFile(big, []byte(strings.Repeat("A", 5000)), 0o600); err != nil {
+	return
+}
+
+// A grant opens on the node it was sealed to and on no other: another node's X25519 key
+// fails, and so does the right key under another peer id.
+func TestGrantOpensOnlyOnItsNode(t *testing.T) {
+	_, caPub, psk, id, x, text := grantFixture(t)
+	g, err := decodeGrant(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openGrant(g, caPub, "acme", id, x, time.Now())
+	if err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("the node it was sealed to: %v", err)
+	}
+	other, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	if _, err := openGrant(g, caPub, "acme", id, other, time.Now()); err == nil {
+		t.Error("another node's X25519 key opened the grant")
+	}
+	_, otherPub, _ := crypto.GenerateEd25519Key(rand.Reader)
+	otherID, _ := peer.IDFromPublicKey(otherPub)
+	if _, err := openGrant(g, caPub, "acme", otherID, x, time.Now()); err == nil {
+		t.Error("the grant opened under another peer id")
+	}
+	if _, err := openGrant(g, caPub, "other", id, x, time.Now()); err == nil {
+		t.Error("the grant opened under another network")
+	}
+}
+
+// A grant signed by another CA, or changed after the CA signed it, is refused.
+func TestGrantRefusesBadSignatureAndTampering(t *testing.T) {
+	_, caPub, _, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+
+	otherCA, _, _ := crypto.GenerateEd25519Key(rand.Reader)
+	oraw, _ := otherCA.GetPublic().Raw()
+	if _, err := openGrant(g, ed25519.PublicKey(oraw), "acme", id, x, time.Now()); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Errorf("a grant checked against another CA: %v", err)
+	}
+	bad := g
+	bad.Sig = append([]byte{}, g.Sig...)
+	bad.Sig[0] ^= 1
+	if _, err := openGrant(bad, caPub, "acme", id, x, time.Now()); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Errorf("a grant with a bad signature: %v", err)
+	}
+	for name, mut := range map[string]func(*pskGrant){
+		"sealed":  func(g *pskGrant) { g.Sealed = append([]byte{}, g.Sealed...); g.Sealed[len(g.Sealed)-1] ^= 1 },
+		"eph":     func(g *pskGrant) { g.Eph = append([]byte{}, g.Eph...); g.Eph[0] ^= 1 },
+		"peer":    func(g *pskGrant) { g.Peer = "12D3KooWtampered" },
+		"network": func(g *pskGrant) { g.Network = "other" },
+		"index":   func(g *pskGrant) { g.Index++ },
+		"hash":    func(g *pskGrant) { g.Hash = "other" },
+		"expires": func(g *pskGrant) { g.Expires += 3600 },
+	} {
+		tampered := g
+		mut(&tampered)
+		if _, err := openGrant(tampered, caPub, tampered.Network, id, x, time.Now()); err == nil {
+			t.Errorf("a grant with a changed %s opened", name)
+		}
+	}
+	// Re-signed by an attacker with their own key, the sealed psk is still theirs to choose
+	// only if the CA signs: a grant whose signature is dropped is refused.
+	g.Sig = nil
+	if _, err := openGrant(g, caPub, "acme", id, x, time.Now()); err == nil {
+		t.Error("an unsigned grant opened")
+	}
+}
+
+// The seal binds the admit index, hash and expiry on its own, not only through the CA's
+// signature: a grant the CA signs again over a changed index, hash or expiry, with the
+// original sealed psk and ephemeral key kept, must fail on the seal. This pins the AAD and
+// the HKDF info; the tamper table above stops at the signature and cannot.
+func TestGrantSealBindsItsTerms(t *testing.T) {
+	ca, caPub, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	if got, err := openGrant(g, caPub, "acme", id, x, time.Now()); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("the untouched grant: %v", err)
+	}
+	for name, mut := range map[string]func(*pskGrant){
+		"index":   func(g *pskGrant) { g.Index++ },
+		"hash":    func(g *pskGrant) { g.Hash = "other" },
+		"expires": func(g *pskGrant) { g.Expires += 60 },
+	} {
+		r := g
+		mut(&r)
+		msg, err := r.signed()
+		if err != nil {
 			t.Fatal(err)
 		}
-		cfgPath := filepath.Join(f.dir, "big.yaml")
-		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "bigkeys")))
-		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", big); err == nil || !strings.Contains(err.Error(), "more than") {
-			t.Errorf("join with an oversized code file: %v", err)
+		if r.Sig, err = ca.Sign(msg); err != nil {
+			t.Fatal(err)
 		}
-	})
-	t.Run("missing file", func(t *testing.T) {
-		cfgPath := filepath.Join(f.dir, "none.yaml")
-		writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(f.dir, "none")))
-		if _, err := ahtoAt(t, cfgPath, "join", inv[1], "--fingerprint", fp[1], "--code-file", filepath.Join(f.dir, "absent")); err == nil || !strings.Contains(err.Error(), "--code-file") {
-			t.Errorf("join with a missing code file: %v", err)
+		if _, err := openGrant(r, caPub, "acme", id, x, time.Now()); err == nil {
+			t.Errorf("a grant re-signed over a changed %s opened", name)
+		} else if !strings.Contains(err.Error(), "grant key") {
+			t.Errorf("changed %s: failed before the seal: %v", name, err)
 		}
-	})
+	}
+}
+
+// Each layer of the seal binds the terms alone. openGrant mixes the terms into the HKDF info
+// and into the AAD, so dropping either one leaves the other to fail the open; this checks
+// each directly, with the other layer held fixed.
+func TestGrantSealLayersBindAlone(t *testing.T) {
+	_, _, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	b := grantBinding{Index: g.Index, Hash: g.Hash, Expires: time.Unix(g.Expires, 0)}
+	eph, err := ecdh.X25519().NewPublicKey(g.Eph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, _ := x.ECDH(eph)
+	key := func(b grantBinding) []byte {
+		k, err := grantSealKey(shared, g.Eph, x.PublicKey().Bytes(), g.Network, g.Peer, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	k := key(b)
+	if got, err := gcmOpen(k, grantAAD(g.Network, g.Peer, b), g.Sealed); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("the seal under its own terms: %v", err)
+	}
+	for name, c := range map[string]grantBinding{
+		"index":   {Index: b.Index + 1, Hash: b.Hash, Expires: b.Expires},
+		"hash":    {Index: b.Index, Hash: "other", Expires: b.Expires},
+		"expires": {Index: b.Index, Hash: b.Hash, Expires: b.Expires.Add(time.Minute)},
+	} {
+		// AAD alone: the right key, the changed terms in the AAD.
+		if _, err := gcmOpen(k, grantAAD(g.Network, g.Peer, c), g.Sealed); err == nil {
+			t.Errorf("the AAD does not bind the %s", name)
+		}
+		// HKDF info alone: a changed term must derive another key.
+		if bytes.Equal(key(c), k) {
+			t.Errorf("the HKDF info does not bind the %s", name)
+		}
+	}
+	if bytes.Equal(grantAAD("acme", id.String(), b), grantAAD("other", id.String(), b)) {
+		t.Error("the AAD does not bind the network")
+	}
+}
+
+// A grant past its deadline is refused, even with a good signature and the right key.
+func TestGrantExpires(t *testing.T) {
+	_, caPub, psk, id, x, text := grantFixture(t)
+	g, _ := decodeGrant(text)
+	exp := time.Unix(g.Expires, 0)
+	if got, err := openGrant(g, caPub, "acme", id, x, exp.Add(-time.Second)); err != nil || !bytes.Equal(got, psk) {
+		t.Fatalf("before the deadline: %v", err)
+	}
+	if _, err := openGrant(g, caPub, "acme", id, x, exp.Add(time.Second)); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("an expired grant: %v", err)
+	}
+}
+
+// The node's own membership log decides what a signed, unexpired grant may still do: the admit
+// entry must be the one it follows, and the peer must not have been revoked since.
+func TestCheckGrantLog(t *testing.T) {
+	ca, caPub, _, id, _, _ := grantFixture(t)
+	l := p2p.NewLog("acme", caPub)
+	if _, err := l.Add(ca, p2p.Entry{Action: p2p.ActGenesis, Key: mustPublicCA(t, ca)}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	g := pskGrant{Peer: id.String(), Index: 1}
+	// The log has not reached entry 1: it cannot say, so the grant passes.
+	if err := checkGrantLog(g, l, now); err != nil {
+		t.Errorf("a log without the admit entry: %v", err)
+	}
+	if err := checkGrantLog(g, nil, now); err != nil {
+		t.Errorf("no log: %v", err)
+	}
+	admit, err := l.Add(ca, p2p.Entry{Action: p2p.ActAdmit, Peer: id.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, head := l.Head()
+	g.Hash = head
+	if err := checkGrantLog(g, l, now); err != nil {
+		t.Errorf("the admit it follows: %v", err)
+	}
+	// A grant that names another index or another hash is refused.
+	wrongIdx := g
+	wrongIdx.Index = 0
+	if err := checkGrantLog(wrongIdx, l, now); err == nil {
+		t.Error("a grant following the genesis entry passed")
+	}
+	wrongHash := g
+	wrongHash.Hash = "deadbeef"
+	if err := checkGrantLog(wrongHash, l, now); err == nil {
+		t.Error("a grant with another entry hash passed")
+	}
+	_ = admit
+	// After a revoke the same grant is refused, with the log longer than the admit.
+	if _, err := l.Add(ca, p2p.Entry{Action: p2p.ActRevoke, Peer: id.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGrantLog(g, l, now); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Errorf("a grant after revoke: %v", err)
+	}
+}
+
+func mustPublicCA(t *testing.T, k crypto.PrivKey) string {
+	t.Helper()
+	s, err := p2p.PublicCA(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// The whole flow with a revoke: the admin admits B with a grant, revokes B, and B's log has the
+// revoke; B's join --grant is refused and writes nothing. An expired grant is refused too.
+func TestP2PGrantAfterRevokeAndExpiry(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	invite, fp := inviteFrom(t, f.adminCfg)
+	cfgB, peerB, gkB, invB := pskNode(t, f, invite, fp, "bee")
+	out, err := ahtoAt(t, f.adminCfg, "admit", peerB, "--network", "acme", "--grant", gkB, "--invite", invB, "--grant-ttl", "1h")
+	gr := regexp.MustCompile(`(?m)^grant: (\S+)$`).FindStringSubmatch(out)
+	if err != nil || gr == nil {
+		t.Fatalf("admit --grant: %q %v", out, err)
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "admit", peerB, "--network", "acme", "--grant", gkB, "--grant-ttl", "999h"); err == nil {
+		t.Error("a grant ttl beyond the maximum")
+	}
+	if _, err := ahtoAt(t, f.adminCfg, "revoke", peerB, "--network", "acme"); err != nil {
+		t.Fatal(err)
+	}
+	// B receives the log with the admit and the revoke.
+	adminLog, err := os.ReadFile(filepath.Join(f.dir, "admin", "acme.members"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "bee", "acme.members"), adminLog, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", filepath.Join(f.dir, "bee-saved.yaml"))
+	if _, err := ahtoAt(t, cfgB, "join", "--grant", gr[1]); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Errorf("a grant after revoke: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "bee", "acme.psk")); err == nil {
+		t.Error("B has a key file after a refused grant")
+	}
+}
+
+// An invite from the sealed-psk format is refused with the new flow named, before anything is saved.
+func TestP2PJoinRefusesTheOldPSKInvite(t *testing.T) {
+	f, _ := newPSKFixture(t)
+	invite, fp := inviteFrom(t, f.adminCfg)
+	b, _ := base64.RawURLEncoding.DecodeString(invite)
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["psk"] = map[string]any{"sealed": "AAAA"}
+	b, _ = json.Marshal(m)
+	old := base64.RawURLEncoding.EncodeToString(b)
+	_, _, err := openInvite(old, fp, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "admit --grant") || !strings.Contains(err.Error(), "join --grant") {
+		t.Errorf("an old psk invite: %v", err)
+	}
 }
 
 // A psk network takes tcp bootstrap addresses only; a quic one is refused at invite time.
@@ -537,16 +796,6 @@ func TestP2PPSKInviteRefusesQUICBootstrap(t *testing.T) {
 	}
 }
 
-func mustSealed(t *testing.T, invite string) []byte {
-	t.Helper()
-	b, _ := base64.RawURLEncoding.DecodeString(invite)
-	var inv nodeInvite
-	if err := json.Unmarshal(b, &inv); err != nil || len(inv.PSK) == 0 {
-		t.Fatalf("invite has no sealed psk: %v", err)
-	}
-	return inv.PSK
-}
-
 // TestSignatureDomainsDistinct lists every domain prefix ahto signs or hashes under. No
 // prefix may equal or begin another, or one signed message could pass as another kind.
 // The two membership-log prefixes are unexported in p2p and pinned by its TestLogDomains.
@@ -556,6 +805,8 @@ func TestSignatureDomainsDistinct(t *testing.T) {
 		"possession":  identity.PossessionContext,
 		"node stats":  nodestats.Domain,
 		"invite":      inviteDomain,
+		"grant":       grantDomain,
+		"grant seal":  grantSealDomain,
 		"members v1":  "ahto/members/v1\n",
 		"members v2":  "ahto/members/v2\x00",
 		"person hash": "ahto/person/v1\n",
