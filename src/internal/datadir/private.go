@@ -71,3 +71,12 @@ func resolve(p string) string {
 		rest = append([]string{filepath.Base(q)}, rest...)
 	}
 }
+
+// Real resolves p through symlinks when it exists, else returns p unchanged: a path that
+// does not exist cannot be read, and the lexical compare still applies.
+func Real(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}

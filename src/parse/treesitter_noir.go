@@ -20,7 +20,7 @@ var noirPrimitive = set("Field", "bool", "str", "u1", "u8", "u16", "u32", "u64",
 	"i8", "i16", "i32", "i64", "i128", "Self")
 
 func noirVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
-	exported := t.rustPub(n)
+	exported := t.rustExported(n, c)
 	switch n.kind {
 	case "import":
 		t.noirImport(n)
@@ -43,18 +43,23 @@ func noirVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		name := n.kid("identifier")
 		idx := t.sym("interface", name, n, "", exported, nil, nil, nil)
 		return member(c, idx, t.text(name), true), true
+	case "module":
+		return t.rustMod(n, c, false), true
 	case "trait_function_signature":
-		t.sym("interface_method", n.kid("identifier"), n, c.container, true, n.kid("parameter"), n.kid("return_type"), nil)
+		t.sym("interface_method", n.kid("identifier"), n, c.container, !c.hidden, n.kid("parameter"), n.kid("return_type"), nil)
 		return c, true
 	case "impl_block":
 		var last *tsn
+		idents := 0
 		for _, k := range n.kids {
 			if k.kind == "identifier" {
 				t.ref(k, t.text(k), "", c)
 				last = k
+				idents++
 			}
 		}
 		c.container, c.class, c.iface = t.text(last), true, false
+		c.traitImpl = idents > 1 // impl Trait for Type names two
 		return c, true
 	case "function_definition":
 		if c.fn >= 0 {

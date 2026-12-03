@@ -1,0 +1,12 @@
+# The release asset layout, in one place. Plain NAME=value lines, so scripts/build.sh sources
+# it and src/upgrade's test reads it. scripts/get.sh is downloaded on its own and cannot read
+# a file beside it, so it carries a verbatim copy between its "assets.txt" marker lines, and
+# the same test fails when that copy differs from this file.
+#
+#   archive of a target   <asset_prefix>-<os>-<arch><archive_ext>   ahto-linux-amd64.tar.gz
+#   file inside it        <asset_prefix>-<os>-<arch>/<archive_entry>  ahto-linux-amd64/ahto
+#   raw binary (legacy)   <asset_prefix>-<os>-<arch>   published beside the archives for
+#                         the transition only (atlas/adr/0018), for ahto v0.1.5 and older
+asset_prefix=ahto
+archive_ext=.tar.gz
+archive_entry=ahto

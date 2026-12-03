@@ -5,8 +5,11 @@ This page takes you from nothing to a first answer by installing ahto, crawling 
 ## Install
 
 One line installs the newest release on Linux and macOS (amd64 and arm64), checked against
-the release's `SHA256SUMS`, into `~/.local/bin`, without sudo. It needs `curl` and
-Git 2.42.0 or newer; see `scripts/get.sh --help` for the options:
+the release's `SHA256SUMS`, into `~/.local/bin`, without sudo. The installer needs only `sh`,
+`curl` or `wget`, `tar`, and `sha256sum` or `shasum`; crawling needs Git 2.42.0 or newer. The Linux
+binary is static, so it runs on Alpine and on old glibc too. On macOS it is signed ad hoc, and a
+`curl` download carries no quarantine flag; a download in a browser does (clear it with
+`xattr -d com.apple.quarantine ahto`). See `scripts/get.sh --help` for the options:
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh
@@ -65,6 +68,12 @@ new objects. A crawl that is stopped halfway leaves the lake as it was before th
 
 After it publishes, a crawl also derives the read models and parses the new source files
 ([parsing](parsing.md)), so the symbols and the call graph are there when it ends.
+
+Want a head start on a big repository? `ahto bundle fetch` downloads a signed, already
+crawled lake instead (see [the lake](lake.md#starting-from-a-downloaded-lake)).
+`ahto setup` offers the same download: on a terminal it reads the signed manifest, shows the
+size, and asks `[y/N]` (the default is no). Without a terminal it downloads nothing; pass
+`--bundle` to download without asking.
 
 ## Choosing what to crawl
 

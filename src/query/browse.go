@@ -917,7 +917,7 @@ const topN = 10
 // File is the entry at path of commit, a commit of the repository, with its owners and
 // co-changed files. path names a blob, a symlink or a gitlink, not a directory.
 func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo, error) {
-	return r.FileTimed(ctx, commit, path, nil, nil)
+	return r.FileTimed(ctx, commit, path, nil, nil, false)
 }
 
 // FileTimings is the time File spent in each of its phases. A nil *FileTimings asks for
@@ -941,8 +941,10 @@ func (ft *FileTimings) lap(t *time.Time, d func(*FileTimings) *time.Duration) {
 // not nil it is called with the entry as soon as the entry is known, before the owners and
 // the co-changes are read, and an error it returns ends the call: a caller that can refuse
 // a request from the entry (a line past the end of the file) does not pay for them. The
-// owners and the co-changes are read together, as they share only the chain.
-func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error) (FileInfo, error) {
+// owners and the co-changes are read together, as they share only the chain. With entryOnly
+// the answer is the entry alone: a read of some lines of a file does not pay for the
+// owners and the co-changes it does not show.
+func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error, entryOnly bool) (FileInfo, error) {
 	var t time.Time
 	if ft != nil {
 		t = time.Now()
@@ -982,6 +984,9 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		if err := gate(es[0]); err != nil {
 			return FileInfo{}, err
 		}
+	}
+	if entryOnly {
+		return info, nil
 	}
 	ch, start, release, err := r.chain(ctx, commit)
 	if err != nil {

@@ -28,8 +28,9 @@ const Version = 2
 // own, so bumping it parses only their blobs again. 3 adds symbols.name_line (the line of
 // the name, after any attributes, annotations or decorators). 4 reads the calls and the
 // use declarations inside a Rust macro invocation's token tree. 5 exports a Rust, Cairo or
-// Noir item only when it is plain pub, not pub(crate), pub(super) or pub(in path).
-const TreeSitterVersion = 5
+// Noir item only when it is plain pub, not pub(crate), pub(super) or pub(in path). 6 also
+// exports the items of an impl of a trait, and none inside a module that is not plain pub.
+const TreeSitterVersion = 6
 
 // versionOf is the extraction version that parses lang today.
 func versionOf(lang string) int {
