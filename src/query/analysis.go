@@ -24,6 +24,7 @@ type Analysis struct {
 	Findings  []Finding  // riskiest first
 	Exposure  []Exposure // per ecosystem the manifests use
 	Code      *CodeScan  // the code scan whose findings are among Findings; nil when none ran
+	VEX       VEXReport  // the repository's .ahto/security.vex.yaml, whose records mark findings
 }
 
 // ManifestStatus is one manifest or lockfile read: how many packages it gave, or why none.
@@ -117,6 +118,7 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 		a.Findings = append(a.Findings, commits...)
 		slices.SortStableFunc(a.Findings, CompareRisk)
 	}
+	a.readVEX(ctx, r, commit, read)
 	type key struct{ eco, name, version string }
 	rows := map[key]*Package{}
 	for _, d := range all {
@@ -158,19 +160,72 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 // KEV), then E to B by severity (critical, high, medium, the rest), A when there is none.
 // The reason says it in words, and what was graded. A dangerous call is listed but not
 // graded: it is a call that is often a flaw, not a flaw found, and most large C projects
-// call strcpy somewhere.
+// call strcpy somewhere. Neither is a finding the repository's security.vex.yaml marks
+// not affected or accepted, with its evidence: it stays listed, and the reason counts it.
 func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
+	dangerous, notAffected, accepted, lapsed := 0, 0, 0, 0
 	for _, f := range a.Findings {
-		if f.Kind != KindDangerous {
+		switch {
+		case f.Kind == KindDangerous:
+			dangerous++
+		case f.Graded():
 			graded = append(graded, f)
+			if f.VEX != nil {
+				lapsed++
+			}
+		case f.VEX.Status == VEXAccepted:
+			accepted++
+		default:
+			notAffected++
 		}
 	}
 	grade, reason = a.grade(graded)
-	if n := len(a.Findings) - len(graded); n > 0 {
-		reason += "; " + words.Count(n, "dangerous call") + " listed, not graded"
+	if len(graded) == 0 && notAffected+accepted > 0 {
+		reason = "no graded finding among " + words.Count(len(a.Packages), "package") // "no known vulnerable version" would be untrue
+	}
+	if dangerous > 0 {
+		reason += "; " + words.Count(dangerous, "dangerous call") + " listed, not graded"
+	}
+	if notAffected > 0 {
+		reason += "; " + strconv.Itoa(notAffected) + " not affected (with evidence), listed, not graded"
+	}
+	if accepted > 0 {
+		reason += "; " + strconv.Itoa(accepted) + " accepted (with evidence), listed, not graded"
+	}
+	if lapsed > 0 {
+		reason += "; " + strconv.Itoa(lapsed) + " accepted but a fix is known, graded again"
+	}
+	if a.VEX.Error != "" {
+		reason += "; " + a.VEX.Source + " refused, none of its records apply: " + strings.ReplaceAll(a.VEX.Error, "\n", "; ")
 	}
 	return grade, reason
+}
+
+// readVEX reads the repository's VEX file at commit and marks the findings it is about. A
+// file that cannot be read or is invalid is refused whole, and says so in a.VEX.
+func (a *Analysis) readVEX(ctx context.Context, r *Repo, commit git.OID, read func(git.OID) ([]byte, error)) {
+	fs, _, err := r.FilesMatching(ctx, commit, VEXPattern)
+	if err != nil {
+		a.VEX.Source, a.VEX.Error = ".ahto/security.vex.yaml", "not looked up: "+err.Error()
+		return
+	}
+	if len(fs) == 0 {
+		return
+	}
+	f := fs[0]
+	a.VEX.Source = f.Path
+	data, err := read(f.OID)
+	if err != nil {
+		a.VEX.Error = "not read: " + err.Error()
+		return
+	}
+	v, err := ParseVEX(f.Path, data)
+	if err != nil {
+		a.VEX.Error = err.Error()
+		return
+	}
+	a.VEX.Warnings = v.Apply(a.Findings)
 }
 
 // grade is Grade over the graded findings, without the dangerous calls.

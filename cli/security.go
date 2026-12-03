@@ -259,6 +259,8 @@ type postureDoc struct {
 	Truncated  bool                   `json:"manifests_truncated"`
 	Exposure   []query.Exposure       `json:"exposure"`
 	Code       *query.CodeScan        `json:"code"`
+	VEX        query.VEXReport        `json:"vex"`
+	NotGraded  map[string]int         `json:"not_graded"` // findings a VEX record keeps out of the grade, by status
 }
 
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
@@ -270,7 +272,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		a = a.WithCode(cs)
 		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings), Code: cs,
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
-			Exposure: a.Exposure}
+			Exposure: a.Exposure, VEX: a.VEX, NotGraded: map[string]int{}}
 		d.Grade, d.Reason = a.Grade()
 		for _, sev := range query.Severities {
 			d.BySeverity[sev] = 0
@@ -287,6 +289,9 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 				d.Fixable++
 			}
 			d.ByKind[f.Kind]++
+			if f.VEX != nil && !f.VEX.Lapsed {
+				d.NotGraded[f.VEX.Status]++
+			}
 		}
 		for _, p := range a.Packages {
 			if p.Direct {
@@ -309,6 +314,16 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			kinds = append(kinds, k+" "+strconv.Itoa(d.ByKind[k]))
 		}
 		add("kinds", strings.Join(kinds, ", "))
+		if d.VEX.Source != "" {
+			add("vex", fmt.Sprintf("%s: %d not affected, %d accepted (with evidence), listed, not graded", d.VEX.Source,
+				d.NotGraded[query.VEXNotAffected], d.NotGraded[query.VEXAccepted]))
+			if d.VEX.Error != "" {
+				add("vex", "refused: "+d.VEX.Error)
+			}
+			for _, w := range d.VEX.Warnings {
+				add("vex", "warning: "+w)
+			}
+		}
 		add("packages", strconv.Itoa(d.Packages)+", direct "+strconv.Itoa(d.Direct))
 		code := strconv.Itoa(cs.Files) + " files read (" + strconv.FormatInt(cs.Bytes, 10) + " bytes), " + strconv.Itoa(cs.Skipped) + " skipped"
 		if cs.Truncated {
@@ -408,7 +423,18 @@ func findingRow(f *query.Finding) []string {
 			where += ":" + strconv.Itoa(f.Line)
 		}
 	}
+	if v := f.VEX; v != nil { // listed, not graded: say why in the row
+		summary = notGraded(v) + " " + summary
+	}
 	return []string{id, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), where, version, fixed, yes(f.Direct), clip(summary, 60)}
+}
+
+// notGraded says in a few words that a record keeps a finding out of the grade.
+func notGraded(v *query.VEXStatus) string {
+	if v.Lapsed {
+		return "[accepted, lapsed: fix known, graded]"
+	}
+	return "[" + v.Status + ": " + v.Justification + ", not graded]"
 }
 
 // streamFindings prints each finding as it is found, as StreamFindings sends them: the

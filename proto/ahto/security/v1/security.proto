@@ -493,6 +493,9 @@ message GetPostureResponse {
   // The scan of the files for code findings. Dangerous calls are counted in findings but
   // not graded: a call that is often a flaw is not a flaw found.
   CodeScan code = 17;
+  // What the repository's .ahto/security.vex.yaml did: findings listed but not graded
+  // because a record says they are not affected or accepted, with its evidence.
+  VexSummary vex = 18;
 }
 
 // CodeScan is how a scan of a commit's files for code findings went.
@@ -685,6 +688,50 @@ message Finding {
   // same token in two files has one fingerprint; a password assigned by name is hashed with
   // its name and file, never its value. The secret itself is never stored or sent.
   string fingerprint = 21;
+  // The record in the repository's .ahto/security.vex.yaml that says this advisory does
+  // not apply or is accepted. The finding is listed either way; one with a record that
+  // has not lapsed is not graded. Not set when there is no record.
+  Vex vex = 22;
+}
+
+// Vex is a justified determination a repository committed about an advisory
+// (.ahto/security.vex.yaml): it is shown with its evidence and never hides the finding.
+message Vex {
+  // not_affected (the advisory does not apply, with a CISA VEX justification code) or
+  // accepted (the maintainer lives with it).
+  string status = 1;
+  // For not_affected one of component_not_present, vulnerable_code_not_present,
+  // vulnerable_code_not_in_execute_path, vulnerable_code_cannot_be_controlled_by_adversary
+  // or inline_mitigations_already_exist; for accepted, the reason in words.
+  string justification = 2;
+  // What shows it, in words.
+  string evidence = 3;
+  // Who made the determination.
+  string author = 4;
+  // When, as YYYY-MM-DD.
+  string date = 5;
+  // The file and line of the record.
+  string source = 6;
+  // An accepted record lapses once a fix is known: the finding is graded again. A
+  // not_affected record does not lapse.
+  bool lapsed = 7;
+}
+
+// VexSummary is what the repository's VEX file did to the grade.
+message VexSummary {
+  // The file read; empty when the repository has none.
+  string source = 1;
+  // Findings with a not_affected record, listed and not graded.
+  int64 not_affected = 2;
+  // Findings with an accepted record, listed and not graded.
+  int64 accepted = 3;
+  // Findings with an accepted record that lapsed because a fix is known: graded again.
+  int64 lapsed = 4;
+  // Why the file was refused, with the file and line of each fault. When set, none of its
+  // records apply.
+  string error = 5;
+  // Records that match no finding at this commit, by file and line.
+  repeated string warnings = 6;
 }
 
 // ListFindingsResponse is one page of findings with counts for the whole result.
