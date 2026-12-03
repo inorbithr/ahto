@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/testwait"
@@ -333,6 +334,43 @@ func (f *fakeP2P) ListPeers(_ context.Context, r *p2pv1.ListPeersRequest) (*p2pv
 		return &p2pv1.ListPeersResponse{}, nil
 	}
 	return &p2pv1.ListPeersResponse{Peers: []*p2pv1.Peer{{PeerId: "12D3KooWlaptop", Name: "laptop-1", Direction: "inbound", LatencyMs: 12, Addrs: []string{"/ip4/127.0.0.1/tcp/4001"}}}}, nil
+}
+
+// fakeAuthority answers GetAuthorityStatus with one lease state.
+type fakeAuthority struct {
+	identityv1.UnimplementedIdentityServiceServer
+	state identityv1.GetAuthorityStatusResponse_LeaseState
+}
+
+func (f *fakeAuthority) GetAuthorityStatus(context.Context, *identityv1.GetAuthorityStatusRequest) (*identityv1.GetAuthorityStatusResponse, error) {
+	return &identityv1.GetAuthorityStatusResponse{LeaseState: f.state}, nil
+}
+
+// `ahto p2p status` says NOT_VOTER, and what to do, for a node outside authority.voters,
+// and says nothing about the authority for a node that is a voter.
+func TestP2PStatusNotVoter(t *testing.T) {
+	run := func(state identityv1.GetAuthorityStatusResponse_LeaseState) string {
+		lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := grpc.NewServer()
+		p2pv1.RegisterP2PServiceServer(s, &fakeP2P{nets: []*p2pv1.Network{{Id: "acme", PeerId: "12D3KooWacme"}}})
+		identityv1.RegisterIdentityServiceServer(s, &fakeAuthority{state: state})
+		go func() { _ = s.Serve(lis) }()
+		t.Cleanup(s.Stop)
+		out, err := runCLI(t, "", "p2p", "status", "--gateway", lis.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := run(identityv1.GetAuthorityStatusResponse_LEASE_STATE_NOT_VOTER); !strings.Contains(out, "NOT_VOTER") || !strings.Contains(out, "authority.voters") {
+		t.Errorf("a non-voter's status lacks NOT_VOTER and authority.voters:\n%s", out)
+	}
+	if out := run(identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK); strings.Contains(out, "authority:") {
+		t.Errorf("a voter's status mentions the authority:\n%s", out)
+	}
 }
 
 // `ahto p2p status` lists each network with this node's peer ID in it, its shares and
