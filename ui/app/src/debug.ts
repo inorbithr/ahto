@@ -972,10 +972,14 @@ export type AgentRun = {
   cached_tokens?: string | number;
   cost_usd?: number;
   turns?: number;
+  /** The tool calls the run made and how many failed, set when it ends. An older gateway sends neither, and
+   *  0 means none or not reported. */
+  tool_calls?: number;
+  failed_tool_calls?: number;
 };
 /** One entry of a run's log: a state change (`from` and `to`) or what the agent did (`text`, cut to 8 KiB). */
 export type RunEvent = { run_id: string; seq: string; time: string | null; kind: string; from: string; to: string; peer: string; text: string };
-export type RunFilter = { agent?: string; states?: string[]; page_size?: number; page_token?: string };
+export type RunFilter = { agent?: string; peer?: string; states?: string[]; page_size?: number; page_token?: string };
 
 /** The states in the order a run moves through them; the last three are ends. */
 export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost"] as const;
@@ -986,9 +990,10 @@ export const NO_EXIT = -1;
 /** The most events the gateway gives in one read (ListRunEvents' limit). */
 export const RUN_EVENTS_MAX = 1000;
 
-const runQuery = (f: RunFilter) => {
+export const runQuery = (f: RunFilter) => {
   const q = new URLSearchParams();
   if (f.agent) q.set("agent", f.agent);
+  if (f.peer) q.set("peer", f.peer);
   for (const s of f.states ?? []) q.append("states", s);
   if (f.page_size) q.set("page_size", String(f.page_size));
   if (f.page_token) q.set("page_token", f.page_token);
@@ -996,6 +1001,10 @@ const runQuery = (f: RunFilter) => {
   return s ? `?${s}` : "";
 };
 const runAt = (id: string) => `/v1/agents/runs/${encodeURIComponent(id)}`;
+
+/** The peers to offer in a Peer filter: the ones the runs name, plus the one picked (its runs may be gone), sorted. */
+export const runPeers = (runs: Pick<AgentRun, "peer">[], picked = ""): string[] =>
+  [...new Set([...runs.map((r) => r.peer), picked].filter(Boolean))].sort();
 
 export const listRuns = (f: RunFilter, signal?: AbortSignal) => call<{ runs: AgentRun[]; next_page_token: string }>(`/v1/agents/runs${runQuery(f)}`, opt(signal));
 export const getRun = (id: string, signal?: AbortSignal) => call<{ run: AgentRun }>(runAt(id), opt(signal)).then((r) => r.run);
@@ -1214,11 +1223,15 @@ export const int = (s: string | number | null | undefined) => {
 
 /** What a run used, or null when it reported nothing: a run still open, a run made before the gateway kept
  *  usage, or an agent that sends none. */
-export type RunUsage = { input: number; output: number; cached: number; cost: number; turns: number };
+export type RunUsage = { input: number; output: number; cached: number; cost: number; turns: number; tools: number; failed: number };
 export const runUsage = (r: AgentRun): RunUsage | null => {
-  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), turns: int(r.turns) };
-  return u.input || u.output || u.cached || u.cost || u.turns ? u : null;
+  const u = { input: int(r.input_tokens), output: int(r.output_tokens), cached: int(r.cached_tokens), cost: int(r.cost_usd), turns: int(r.turns), tools: int(r.tool_calls), failed: int(r.failed_tool_calls) };
+  return u.input || u.output || u.cached || u.cost || u.turns || u.tools || u.failed ? u : null;
 };
+
+/** A run's tool calls for a table cell: the count and how many failed, or null when none were reported. */
+export const toolsText = (u: RunUsage | null): { text: string; failed: string } | null =>
+  u && (u.tools || u.failed) ? { text: String(u.tools), failed: u.failed ? `${u.failed} failed` : "" } : null;
 
 /** A cost in US dollars: cents, or four places under a cent so a cheap run does not read as $0.00. */
 export const usdText = (usd: number) => `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
