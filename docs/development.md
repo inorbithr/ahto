@@ -15,7 +15,7 @@ mise run bench          # benchmarks with allocation counts
 mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
-mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise run release        # dist/ahto-<os>-<arch>.tar.gz for linux and darwin, with SHA256SUMS
 ```
 
 A test that needs a certificate uses `src/internal/testcert` (a CA, a leaf it signs, PEM files in a
@@ -31,7 +31,7 @@ library only and builds without cgo.
 ## Install from a release
 
 `scripts/get.sh` is what `curl ... | sh` runs ([getting started](getting-started.md#install)):
-it picks the binary for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin`
+it picks the archive for this machine, checks it against `SHA256SUMS`, unpacks it, puts the binary in `~/.local/bin`
 without sudo, then runs `ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`
 ([set up coding agents](gateway.md#set-up-coding-agents)); `--claude` does the same for Claude
 Code only. `--dry-run` says every step and changes nothing. On a terminal it draws a progress
@@ -54,9 +54,25 @@ install step for `dist/ahto`.
 
 Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
 on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
-binary reports the tag, and publishes a GitHub release with the binaries, `SHA256SUMS`,
-`get.sh` and a build provenance attestation per binary. Linux builds on Ubuntu 22.04, so they
-need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
+binary reports the tag, and publishes a GitHub release with one `ahto-<os>-<arch>.tar.gz`
+archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), the raw `ahto-<os>-<arch>`
+binaries beside them for a transition, `SHA256SUMS` (all of them and `get.sh`), `get.sh` and a
+build provenance attestation per file. Asset names and the archive layout are one file,
+`scripts/assets.txt`; `build.sh` reads it, `get.sh` carries a copy and a test keeps both equal
+to `upgrade.Asset`.
+
+The Linux binaries are static: they build inside a pinned Alpine Go image with
+`AHTO_STATIC=1 scripts/build.sh` and link against musl, so one file runs on any Linux, old
+glibc and musl alike, with no minimum glibc. DuckDB's prebuilt libraries call four glibc-only
+functions; `scripts/musl-shim.c` supplies them. The link sets an 8 MiB thread stack
+(`AHTO_STACK_SIZE`, in bytes) as musl's 128 KiB default is small, and the release links
+mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc-dev`) because musl's own malloc made a crawl 2.3
+times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
+Each build installs its own archive with `scripts/get.sh` in a clean machine and runs it: Alpine
+and Debian 12 for Linux, the macOS runner for macOS. A release published before this change
+(v0.1.5 and earlier) carries only raw files. Those clients keep working because the raw files
+stay published; a new `ahto upgrade --version v0.1.5` (or any release before the archives)
+fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get.sh`.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0

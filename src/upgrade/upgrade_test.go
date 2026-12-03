@@ -1,6 +1,9 @@
 package upgrade
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -43,11 +46,32 @@ func fakeBinary(version string) []byte {
 	return []byte("#!/bin/sh\necho ahto version " + version + "\n")
 }
 
-// release serves a release directory: name and SHA256SUMS (sum of sumOf, or a bad sum).
+// archive packs bin the way scripts/build.sh does: one file, <name minus .tar.gz>/ahto.
+func archive(t *testing.T, name string, bin []byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := gzip.NewWriter(&b)
+	tw := tar.NewWriter(zw)
+	if err := tw.WriteHeader(&tar.Header{Name: Entry(name), Mode: 0o755, Size: int64(len(bin))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// release serves a release directory: the archive name holding bin, and SHA256SUMS.
 func release(t *testing.T, name string, bin []byte, sums string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), bin, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), archive(t, name, bin), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
@@ -56,8 +80,10 @@ func release(t *testing.T, name string, bin []byte, sums string) string {
 	return dir
 }
 
-func sumLine(b []byte, name string) string {
-	h := sha256.Sum256(b)
+// sumLine is the SHA256SUMS line for the archive of b.
+func sumLine(t *testing.T, b []byte, name string) string {
+	t.Helper()
+	h := sha256.Sum256(archive(t, name, b))
 	return hex.EncodeToString(h[:]) + "  " + name + "\n"
 }
 
@@ -91,12 +117,12 @@ func TestInstall(t *testing.T) {
 		what, sums, want, err string
 		bin                   []byte
 	}{
-		{"installs", other + sumLine(good, name), "v9.9.9", "", good},
-		{"binary-mode sum", strings.Replace(sumLine(good, name), "  ", " *", 1), "", "", good},
-		{"sum differs", sumLine([]byte("other"), name), "", "does not match SHA256SUMS", good},
+		{"installs", other + sumLine(t, good, name), "v9.9.9", "", good},
+		{"binary-mode sum", strings.Replace(sumLine(t, good, name), "  ", " *", 1), "", "", good},
+		{"sum differs", sumLine(t, []byte("other"), name), "", "does not match SHA256SUMS", good},
 		{"no sum", other, "", "has no sum for", good},
-		{"wrong version", sumLine(good, name), "v9.9.8", "says it is v9.9.9, not v9.9.8", good},
-		{"not ahto", sumLine([]byte("#!/bin/sh\necho hello\n"), name), "", "--version printed", []byte("#!/bin/sh\necho hello\n")},
+		{"wrong version", sumLine(t, good, name), "v9.9.8", "says it is v9.9.9, not v9.9.8", good},
+		{"not ahto", sumLine(t, []byte("#!/bin/sh\necho hello\n"), name), "", "--version printed", []byte("#!/bin/sh\necho hello\n")},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			dir := release(t, name, c.bin, c.sums)
@@ -139,9 +165,9 @@ func TestLatestAndInstallHTTP(t *testing.T) {
 		case "/releases/latest":
 			_, _ = w.Write([]byte(`{"tag_name":"v0.1.2","published_at":"2026-11-30T12:00:00Z","assets":[{"name":"` + name + `"},{"name":"SHA256SUMS"}]}`))
 		case "/download/v0.1.2/" + name:
-			_, _ = w.Write(bin)
+			_, _ = w.Write(archive(t, name, bin))
 		case "/download/v0.1.2/SHA256SUMS":
-			_, _ = w.Write([]byte(sumLine(bin, name)))
+			_, _ = w.Write([]byte(sumLine(t, bin, name)))
 		default:
 			http.NotFound(w, r)
 		}

@@ -1,6 +1,7 @@
-# Publishes a release when a tag v* is pushed: ahto for linux and darwin on amd64 and arm64,
-# SHA256SUMS, scripts/get.sh (the installer) and a build provenance attestation for each
-# binary, on the GitHub release of that tag. The installer's default source is the newest
+# Publishes a release when a tag v* is pushed: ahto for linux and darwin on amd64 and arm64
+# as ahto-<os>-<arch>.tar.gz archives (and, for old clients, the raw ahto-<os>-<arch> binaries;
+# ADR 0018), SHA256SUMS, scripts/get.sh (the installer) and a build provenance attestation for
+# each file, on the GitHub release of that tag. The installer's default source is the newest
 # release (releases/latest/download), so publishing one is all the install needs.
 #
 # The release notes start with docs/releases/<tag>.md when it exists (docs/development.md),
@@ -11,9 +12,12 @@
 # with the API also below /api (atlas/rfc/0002).
 #
 # Each target builds on its own runner, because the engine uses cgo (atlas/adr/0003) and a
-# native build needs no cross-compiler. Linux builds on Ubuntu 22.04, so the binary runs on
-# glibc 2.35 and newer. Actions are pinned to commits (the same pins as inorbithr/sdk,
-# read 2026-11-27).
+# native build needs no cross-compiler. Linux builds inside a pinned Alpine Go image and links
+# statically against musl (AHTO_STATIC=1, scripts/build.sh), so one binary runs on every Linux:
+# old glibc and musl alike (atlas/adr/0008). Each build then installs its own archive with
+# scripts/get.sh into a clean machine and runs it: Alpine and Debian for Linux, the macOS
+# runner itself for macOS. Actions and images are pinned to commits and digests (the same
+# pins as inorbithr/sdk, read 2026-11-27).
 name: release
 
 on:
@@ -21,6 +25,14 @@ on:
     tags: ["v*"]
 
 permissions: {}
+
+env:
+  # The Linux build image: Go 1.27.4 (the version in mise.toml) on Alpine 3.24.4, the
+  # multi-arch index, so amd64 and arm64 runners both pull their own.
+  BUILD_IMAGE: golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+  # The clean machines the Linux archive is installed and run in.
+  ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+  DEBIAN_IMAGE: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 concurrency:
   group: release-${{ github.ref }}
@@ -65,18 +77,19 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { target: linux/amd64, os: ubuntu-22.04 }
-          - { target: linux/arm64, os: ubuntu-22.04-arm }
-          - { target: darwin/arm64, os: macos-15 }
-          - { target: darwin/amd64, os: macos-15-intel }
+          - { target: linux/amd64, os: ubuntu-24.04, linux: true }
+          - { target: linux/arm64, os: ubuntu-24.04-arm, linux: true }
+          - { target: darwin/arm64, os: macos-15, linux: false }
+          - { target: darwin/amd64, os: macos-15-intel, linux: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # scripts/version.sh stamps the tag
           persist-credentials: false
       # Go only: the build needs nothing else. CI is set, so mise's postinstall hook
-      # (scripts/install.sh) does not run.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      # (scripts/install.sh) does not run. Linux builds in the container below instead.
+      - if: ${{ !matrix.linux }}
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: go
           cache: false
@@ -84,10 +97,26 @@ jobs:
         with:
           name: web-app
           path: ui/app/dist
+      - if: ${{ !matrix.linux }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: mise exec -- scripts/build.sh "$TARGET"
+      # The Alpine image has Go; the C toolchain and git (scripts/version.sh) come from apk.
+      # The files are made the runner user's again at the end, so the later steps can read them.
+      - if: ${{ matrix.linux }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
+              # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
+              apk add --no-cache build-base git mimalloc-dev
+              git config --global --add safe.directory /src
+              scripts/build.sh "$TARGET"
+              chown -R "$HOST_UID:$HOST_GID" dist src/webui/dist'
       - env:
           TARGET: ${{ matrix.target }}
         run: |
-          mise exec -- scripts/build.sh "$TARGET"
           name="ahto-$(echo "$TARGET" | tr / -)"
           "dist/$name" version
           got="$("dist/$name" --version)"
@@ -101,10 +130,39 @@ jobs:
             echo "dist/$name has no web app (${entry:-no entry chunk})" >&2
             exit 1
           fi
+          if [ "${TARGET%/*}" = linux ] && ! file "dist/$name" | grep -Eq 'statically linked|static-pie linked'; then
+            echo "dist/$name is not a static binary" >&2
+            exit 1
+          fi
+      # Smoke test, Linux: install the archive with get.sh (sh, tar, sha256sum and awk are all
+      # it needs) in a clean Alpine (musl) and a clean Debian 12 (glibc 2.36), and run it. Its
+      # doctor loads DuckDB, so a broken static link shows here. Neither image has the Git that
+      # crawl needs, so only the DuckDB line of the doctor is checked.
+      - if: ${{ matrix.linux }}
+        run: |
+          for image in "$ALPINE_IMAGE" "$DEBIAN_IMAGE"; do
+            echo "::group::$image"
+            docker run --rm -e GITHUB_REF_NAME \
+              -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/get.sh:/get.sh:ro" "$image" sh -ec '
+                sh /get.sh --from /dist --bin-dir /usr/local/bin --no-doctor
+                test "$(ahto --version)" = "ahto version $GITHUB_REF_NAME"
+                ahto doctor | grep -E "^duckdb +ok"'
+            echo "::endgroup::"
+          done
+      # Smoke test, macOS: this runner is the clean machine. get.sh downloads nothing here
+      # (--from is the dist directory), so what it proves is the archive, its sum, the unpack
+      # and that the installed binary is signed and runs.
+      - if: ${{ !matrix.linux }}
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          sh scripts/get.sh --from dist --bin-dir "$bin" --no-doctor
+          test "$("$bin/ahto" --version)" = "ahto version $GITHUB_REF_NAME"
+          codesign --verify --verbose "$bin/ahto"
+          "$bin/ahto" doctor | grep -E '^duckdb +ok'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ahto-${{ strategy.job-index }}
-          path: dist/ahto-*-*
+          path: dist/ahto-*-* # the archives and, for the transition, the raw binaries (ADR 0018)
           if-no-files-found: error
 
   publish:
@@ -114,7 +172,7 @@ jobs:
     permissions:
       contents: write # create the release
       id-token: write # sign the attestation
-      attestations: write
+      attestations: write # store the attestation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,11 +185,13 @@ jobs:
       - run: |
           cp scripts/get.sh dist/get.sh
           cd dist
-          sha256sum ahto-* get.sh >SHA256SUMS
+          sha256sum ahto-*-* get.sh >SHA256SUMS
           cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/ahto-*
+          subject-path: |
+            dist/ahto-*-*
+            dist/get.sh
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

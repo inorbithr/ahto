@@ -71,7 +71,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
-| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given |
+| `upgrade` (`update`) | replace this binary with the newest release archive, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one; a binary Homebrew (a `Cellar/ahto/<version>/` path) or apt (listed in `/var/lib/dpkg/info/ahto.list`) installed is left alone and the command prints `brew upgrade ahto` or `sudo apt upgrade ahto`, unless `--force` is given |
 
 ## Tools
 
