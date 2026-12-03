@@ -444,7 +444,7 @@ func (s *Server) warmHeads(st *state) {
 // stops when the state is replaced. It holds a user of the state, as warmHeads does.
 func (s *Server) indexHeads(st *state, repos []*query.Repo) {
 	defer st.users.Done()
-	defer st.indexedOnce.Do(func() { close(st.indexed) })
+	defer st.closeIndexed()
 	ctx, cancel := st.untilGone()
 	defer cancel()
 	start := time.Now()
@@ -478,9 +478,18 @@ func (st *state) untilGone() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
+// closeIndexed marks the background build of the head files as over (done, cut short or
+// never started), so a waiter on indexed never hangs.
+func (st *state) closeIndexed() {
+	if st.indexed != nil {
+		st.indexedOnce.Do(func() { close(st.indexed) })
+	}
+}
+
 // retire waits for the calls on the state, then closes its engine and lake.
 func (st *state) retire() {
 	st.users.Wait()
+	st.closeIndexed()
 	if st.engine != nil {
 		_ = st.engine.Close()
 	}

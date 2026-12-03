@@ -1,64 +1,73 @@
 package source
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
-	"google.golang.org/protobuf/proto"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/perf"
 	"github.com/inorbithr/ahto/src/query"
 )
 
-// A read with a path and no repository answers the same before the head file index exists
-// (ResolveHeads and the batched walk of #651) as after IndexHeads built it, and never waits
-// for the index.
-func TestGetFileBeforeAndAfterHeadIndex(t *testing.T) {
+// The background step the warm-up starts builds the head file index: after state.indexed
+// closes, a read with a path and no repository takes it and runs no tree walk. (The answers
+// equal the walk's in TestResolveHeadsBatchedAndIndexed.)
+func TestBackgroundHeadIndex(t *testing.T) {
 	f := serve(t, fixture(t))
-	ctx := t.Context()
-	srv, err := New(f.s, "test", zerolog.Nop()) // no Start: no warm-up has run
+	srv, err := New(f.s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Close() }()
-	if err := srv.refresh(ctx); err != nil {
+	srv.Start()
+	st := srv.peek()
+	select {
+	case <-st.indexed:
+	case <-time.After(time.Minute):
+		t.Fatal("the head index was not built within a minute")
+	}
+	rec := perf.NewRecorder()
+	req := &sourcev1.GetFileRequest{Path: fixturePaths[0], StartLine: 1, EndLine: 3}
+	if _, err := srv.GetFile(perf.WithRecorder(t.Context(), rec), req); err != nil {
 		t.Fatal(err)
 	}
-	req := &sourcev1.GetFileRequest{Path: fixturePaths[0], StartLine: 1, EndLine: 3}
-	read := func() (*sourcev1.GetFileResponse, map[string]bool) {
-		rec := perf.NewRecorder()
-		out, err := srv.GetFile(perf.WithRecorder(ctx, rec), req)
+	for _, r := range rec.Records() {
+		if r.Name == "file.lookup" || r.Name == "entries.tree" {
+			t.Fatalf("a read after the head index ran %s", r.Name)
+		}
+	}
+}
+
+// Replacing the state while the background step is starting or running ends it: the
+// state retires and indexed closes, so no waiter hangs.
+func TestRetireDuringHeadIndex(t *testing.T) {
+	f := serve(t, fixture(t))
+	srv, err := New(f.s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	if err := srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st := srv.peek()
+	repos := make([]*query.Repo, 0, len(st.live))
+	for _, row := range st.live {
+		r, err := st.engine.Repo(row)
 		if err != nil {
 			t.Fatal(err)
 		}
-		names := map[string]bool{}
-		for _, r := range rec.Records() {
-			names[r.Name] = true
-		}
-		return out, names
-	}
-	before, spans := read()
-	if !spans["file.lookup"] {
-		t.Fatalf("a read with no head index must take the tree walk; spans %v", spans)
-	}
-	// The warm-up builds the index beside head_reach; wait for it the way retire does.
-	st := srv.peek()
-	repos := make([]*query.Repo, 0, len(st.repos))
-	for _, r := range st.repos {
 		repos = append(repos, r)
 	}
-	if err := st.engine.ResolveHeads(ctx, repos); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.engine.IndexHeads(ctx, repos); err != nil {
-		t.Fatal(err)
-	}
-	after, spans := read()
-	if spans["file.lookup"] || spans["entries.tree"] {
-		t.Fatalf("a read with the head index must not walk; spans %v", spans)
-	}
-	if !proto.Equal(before, after) {
-		t.Fatalf("read before the index:\n%v\nread after it:\n%v", before, after)
+	st.users.Add(1)
+	go srv.indexHeads(st, repos)
+	srv.swap(&state{err: errors.New("replaced"), gone: make(chan struct{})}) // mid-build
+	select {
+	case <-st.indexed:
+	case <-time.After(time.Minute):
+		t.Fatal("indexed is still open after the state was replaced and retired")
 	}
 }
