@@ -507,3 +507,29 @@ Chunk 1 is done when all of these hold:
   - **Not built (follow-up issues):** the code view marking probeable lines (UI), capturing errors and struct fields,
     a persistent export-data cache (the 60 s one is per machine and temp dir), and a change of the SDK source not
     invalidating the compile cache key.
+- 2026-12-03: cost of an off site (issue 435, follow-up of 397).
+  - **Asked:** a site at every statement cost 30 to 65 percent on tiny hot functions (Authorize, SessionGet, SeenHas
+    above). Consider a site filter (skip small leaf functions, or a package allowlist).
+  - **Found:** `Site.On` made a nil check, then two atomic loads (the site's probe, then its agent) and, with an agent,
+    a third for a recording. It was also too big to inline into the guarded function, so each statement paid a call
+    and its register spills. Reading the code: a recording only begins from a site that has a probe set, so one
+    counter of armed sites is enough to know that nothing at all is on.
+  - **Decided:** fix the check, not the placement. A filter would make lines unprobeable (the site table would refuse
+    a probe there), which is the product failing quietly in the functions people most want to look at. Instead `On` is
+    now `if hot.Load() == 0 { return false }; return s.on()`: one load of a counter shared by all sites, and it
+    inlines. `hot` counts the sites with a probe set; `arm` and the expiry in `Hit` keep it in step. It may count a
+    site whose hits are used up until the next poll, never the other way round, so no armed site is missed.
+    The placement stays as it was; a package filter is still `AHTO_PROBE_PACKAGES`.
+  - **Built:** `sdk/go/probe/probe.go` (`hot`, `On`, `on`, `arm`, `Hit`), `TestArm` checks the counter returns to
+    zero, `sdk/go/probe/site_bench_test.go` (`BenchmarkSitePlain`, `BenchmarkSiteOff`).
+  - **Measured (2026-12-03, Apple M4 Pro, `go test -bench Site -count 6 ./sdk/go/probe`, both functions
+    `//go:noinline`, a function of 4 statements with a guard before each, the way the rewriter writes it):**
+
+    | | before | after |
+    | --- | --- | --- |
+    | plain function | 1.2 ns | 1.2 ns |
+    | guarded function, all sites off | 5.0 ns (4.2x) | 1.77 ns (1.5x) |
+    | cost per site | about 0.95 ns | about 0.14 ns |
+
+    **Not re-measured:** Authorize, SessionGet and SeenHas on a full instrumented gateway build; the microbenchmark is
+    the bound to expect, and the first one to rerun when a build with sites is next timed.

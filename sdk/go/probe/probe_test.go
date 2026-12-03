@@ -192,6 +192,7 @@ func TestOffSiteCostsNothing(t *testing.T) {
 }
 
 func TestArm(t *testing.T) {
+	base := hot.Load()
 	s := &Site{file: "/b/internal/cart/total.go", line: 17}
 	exp := time.Now().Add(time.Minute)
 	live := []Probe{
@@ -203,6 +204,9 @@ func TestArm(t *testing.T) {
 	if p := s.armed.Load(); p == nil || p.id != "p1" || p.left.Load() != 2 {
 		t.Fatalf("armed = %+v, want p1 with 2 hits left", p)
 	}
+	if got := hot.Load() - base; got != 1 || !s.On() {
+		t.Fatalf("an armed site counts %d in hot, on = %v; want 1 and on", got, s.On())
+	}
 	s.armed.Load().left.Store(1) // one hit since; the next poll keeps the count
 	s.arm(live)
 	if p := s.armed.Load(); p.left.Load() != 1 {
@@ -211,6 +215,9 @@ func TestArm(t *testing.T) {
 	s.arm(live[:1])
 	if s.On() {
 		t.Error("a probe no longer listed is still on")
+	}
+	if got := hot.Load() - base; got != 0 {
+		t.Errorf("a disarmed site leaves %d in hot, want 0 (the fast path would stay slow)", got)
 	}
 	s.arm([]Probe{{ID: "spent", File: "internal/cart/total.go", Line: 17, Kind: "logpoint", Hits: 5, MaxHits: 5}})
 	if s.On() {
