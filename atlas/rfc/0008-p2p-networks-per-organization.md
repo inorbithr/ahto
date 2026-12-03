@@ -1122,6 +1122,8 @@ fingerprint is derived from the genesis entry that the invite carries, so it is 
 `cutIfDenied` in `src/p2p/node.go` is the only allow check and is not touched: the psk is a
 transport layer below it, and an admitted peer must still be in the membership log.
 
+Superseded 2026-12-03 (issue 374): the sealed invite below was removed; the psk now travels as a grant sealed to the joiner's node key (see "Design: the psk wrapped to the joiner's node key"). The text stays as the record of what was built then.
+
 Decided: wrap the key, in the same invite type. A new `psk` field holds the key sealed under a
 one-time code (HKDF-SHA256 of the code, bound to the network id, then AES-256-GCM). The code
 is 128 random bits printed as `code:` and sent apart from the invite, so the invite alone, a
@@ -1189,8 +1191,8 @@ who admit two nodes under one invite at the same moment fork the log at one inde
 detection (`ErrFork`) already turns that into an incident, and the later merge is refused.
 Invites made before this change have no id and cannot be spent. The join itself still writes
 the node's settings and, for a psk invite, opens the psk: a leaked psk invite and its code
-still give the psk to the holder. Only binding the psk to the node key closes that (issue
-374, below).
+still gave the psk to the holder. Issue 374 closed that: the invite no longer carries the
+psk (see "Design: the psk wrapped to the joiner's node key", below).
 
 Built: `nodeInvite.ID`, `--invite` on `admit`, `Entry.Invite`, `Log.spent`, `ErrInviteSpent`
 in `src/p2p/members.go`. Spec: `InviteUsedOnce` moved from the window `InviteJoin.twice.cfg`
@@ -1240,11 +1242,54 @@ Limit, stated plainly: the psk is one key for the whole network, so wrapping it 
 not make it revocable per node. A revoked node that still holds the psk keeps the pnet layer
 until the psk is rotated. Wrapping fixes who can obtain it, not who can keep it.
 
-Not built (2026-12-03). The design is clear but not small: it needs an ed25519 to X25519
-step (a new direct dependency or a node-held X25519 key kept beside the node key, with its
-public half printed by `join`), a grant format with its own domain string and a signature by
-the CA, a change to `join` into two steps, and a spec for the new state. Issue 374 stays open
-with this design recorded.
+Built (2026-12-03, issue 374). Option 3, as recommended.
+
+Flow. `ahto p2p join <invite>` on a psk network makes the node key and, beside it, a node-held
+X25519 key (`<node key>.x25519`, 0600, stdlib `crypto/ecdh`, no new dependency), and prints
+the peer id and the X25519 public key (the grant key). The admin runs
+`ahto p2p admit <peer id> --grant <grant key>`, which prints a grant. The node runs
+`ahto p2p join --grant <grant>` and the psk is written. The invite carries no psk and no code.
+
+The grant (`cli/p2p_grant.go`). The psk is sealed to the grant key: X25519 ECDH with an
+ephemeral admin key, HKDF-SHA256 (salt = ephemeral public key plus node public key, info =
+`ahto/p2p-grant-psk/v1`, network, peer id), AES-256-GCM with the network and peer id as
+additional data. The CA signs the whole grant under its own domain string
+`ahto/p2p-grant/v1`. The node checks the signature against the CA in its own settings, never
+one carried by the grant, then the network, then that the grant names its own peer id, then
+opens it. There is one AES-GCM path (`gcmSeal`, `gcmOpen`); the old `sealPSK` and `openPSK`
+were folded into it, and no second sealing path exists.
+
+Decided: the old sealed-psk invite (the `psk` field and the one-time `code`) is removed,
+because nothing else used it. An old invite gets a clear error that names the new flow
+(`admit --grant`, `join --grant`). Keeping it would leave the leaked-invite-plus-code hole
+this issue is about.
+
+Remaining limit, stated plainly: the psk is still one key for the whole network. Wrapping it
+to a node fixes who can obtain it, not who can keep it; a revoked node that holds the psk
+keeps the pnet layer until the psk is rotated.
+
+Tests (`cli/p2p_invite_test.go`; each fails on the old tree, where `makeGrant`, `openGrant`
+and `grantDomain` do not exist and the invite still has `PSK []byte`):
+`TestGrantOpensOnlyOnItsNode`, `TestGrantRefusesBadSignatureAndTampering`,
+`TestP2PPSKInviteCarriesNoKey`, `TestP2PGrantFlow` (a grant for B used on C is refused and
+writes nothing), `TestP2PJoinRefusesTheOldPSKInvite`, and the domain-prefix test extended
+with the two new domains. Mutation proof: with the signature check removed
+`TestGrantRefusesBadSignatureAndTampering` fails; with the peer check removed
+`TestP2PGrantFlow` and `TestGrantOpensOnlyOnItsNode` fail.
+
+Spec. `atlas/specs/InviteJoin.tla` gains `Grant` and `OpenGrant` and the invariant
+`PskOnlyToAdmittedNode`; `InviteJoin.cfg` keeps it (`Bound = TRUE`). The window
+`InviteJoin.unbound.cfg` (`Bound = FALSE`, a grant that opens on any node) expects it
+violated, so a change that drops the binding check fails the spec. It replaces the old
+`InviteJoin.psk.cfg` window and the stale `NoInviteForPsk`. `mise run spec:check InviteJoin`
+passes.
+
+Live check (2026-12-03, loopback, three data dirs, ports 18323 to 18325): `p2p invite`,
+`join` on B and C (each printed a peer id and a grant key), `admit --grant` for each, then
+`join --grant`. B's grant used on C was refused ("sealed to peer B ... opens on that node
+only") and wrote no psk; B's grant on B and C's on C wrote identical 0600 psk files. The
+admin and B ran `ahto serve`; B connected over the psk transport and took in the admin's
+4-entry membership log. A psk in settings before the file exists does not stop `serve`.
 
 ## Built: a revoke taken in by a save cuts at once (2026-12-03, issue 408)
 

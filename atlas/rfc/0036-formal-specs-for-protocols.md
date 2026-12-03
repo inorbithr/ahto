@@ -279,7 +279,7 @@ invite and join. Data out, dispatch and the v2 log stay open.
   only to a node the log admits; a hostile one serves its own log. `Log.check` makes the
   genesis name the CA key of the config.
 
-Kept (6 invariants, plus `NoInviteForPsk`): a join happens only on a verified invite; the
+Kept (6 invariants, plus `PskOnlyToAdmittedNode`): a join happens only on a verified invite; the
 TTL is bounded; the writes go in order; an invite alone gives no log beyond the genesis
 before the admin admits the peer id; a joined node's log is rooted in its CA key and holds
 no entry signed by anyone else.
@@ -290,7 +290,7 @@ no entry signed by anyone else.
    bearer token. Now an invite carries an id, `admit --invite` writes it into the log, and
    the log refuses a second node under it. A join alone still writes nothing the admin
    sees; the spend is at admit (RFC 0008, "an invite admits one node").
-2. `PskNetworkJoinable` (`InviteJoin.psk.cfg`): a psk network refuses invites (issue #282).
+2. `PskOnlyToAdmittedNode` (closed 2026-12-03, issue #374; now in `InviteJoin.cfg`, with `InviteJoin.unbound.cfg` as the window): the invite carried the psk, so a leaked invite gave it away. Now the psk is wrapped to the joiner's node key and handed over only after `admit --grant`; the window is a grant that opens on any node.
 3. `HalfJoinRecoverable` (closed 2026-12-02, issue #362; now in `InviteJoin.cfg`): a join that stopped after the settings
    write cannot be run again, because `p2pJoin` refuses a network the settings file names;
    the settings must be edited by hand.

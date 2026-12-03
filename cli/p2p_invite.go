@@ -2,17 +2,12 @@ package cli
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/ed25519"
-	"crypto/hkdf"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -41,10 +36,6 @@ const (
 	inviteDomain = "ahto/p2p-invite/v1\n"
 	inviteTTL    = 24 * time.Hour
 	inviteMaxTTL = 7 * 24 * time.Hour
-	// invitePSKTTL is the default life of an invite that carries a pre-shared key.
-	invitePSKTTL = time.Hour
-	// invitePSKDomain separates the key that seals a psk from every other use of the code.
-	invitePSKDomain = "ahto/p2p-invite-psk/v1\n"
 )
 
 // nodeInvite is what `ahto p2p invite` prints, base64url JSON.
@@ -55,10 +46,13 @@ type nodeInvite struct {
 	Genesis   p2p.Entry `json:"genesis"`
 	Bootstrap []string  `json:"bootstrap"`
 	Expires   time.Time `json:"expires"`
-	// PSK is the network's pre-shared key sealed under the invite code (sealPSK). The code
-	// travels apart from the invite, so the invite alone does not give the key away.
-	PSK []byte `json:"psk,omitempty"`
-	Sig []byte `json:"sig,omitempty"`
+	// NeedsPSK says the network has a pre-shared key. The invite never carries it: the admin
+	// wraps it to this node after admit (a grant, p2p_grant.go).
+	NeedsPSK bool `json:"needs_psk,omitempty"`
+	// LegacyPSK is only read, to refuse an invite of the earlier format that carried the key
+	// sealed under a one-time code.
+	LegacyPSK json.RawMessage `json:"psk,omitempty"`
+	Sig       []byte          `json:"sig,omitempty"`
 }
 
 // signed is the text the CA signs: the domain, then the invite without its signature.
@@ -78,10 +72,10 @@ func p2pInviteCommand(network ucli.Flag) *ucli.Command {
 		Description: "Signed by the CA key, so it runs where the key is. The invite carries the network's id, " +
 			"its genesis entry and its bootstrap addresses; send the fingerprint it prints over another channel. " +
 			"Joining grants nothing until you admit the peer ID the node prints. For a network with a pre-shared key " +
-			"the invite carries the key sealed under a one-time code it prints; send the code apart from the invite and the fingerprint.",
+			"the invite carries no key: the node prints a grant key, and `admit --grant <key>` prints the psk sealed to that node.",
 		Flags: []ucli.Flag{
 			network, caKeyFlag,
-			&ucli.DurationFlag{Name: "ttl", Value: inviteTTL, Usage: "how long the invite is valid, at most 168h (1h by default for a psk network)"},
+			&ucli.DurationFlag{Name: "ttl", Value: inviteTTL, Usage: "how long the invite is valid, at most 168h"},
 			&ucli.StringSliceFlag{Name: "bootstrap", Usage: "a bootstrap multiaddr ending in /p2p/<id>; repeat for several (default: the network's bootstrap)"},
 		},
 		Action: p2pInvite,
@@ -96,9 +90,6 @@ func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
 	ttl := cmd.Duration("ttl")
 	if ttl <= 0 || ttl > inviteMaxTTL {
 		return fmt.Errorf("p2p: --ttl %s: give more than 0 and at most %s", ttl, inviteMaxTTL)
-	}
-	if n.PSKFile != "" && !cmd.IsSet("ttl") {
-		ttl = invitePSKTTL
 	}
 	boot := cmd.StringSlice("bootstrap")
 	if len(boot) == 0 {
@@ -140,16 +131,7 @@ func p2pInvite(ctx context.Context, cmd *ucli.Command) error {
 		Genesis:   l.Since(0)[0],
 		Bootstrap: boot,
 		Expires:   time.Now().UTC().Add(ttl).Truncate(time.Second),
-	}
-	var code string
-	if n.PSKFile != "" {
-		psk, err := p2p.LoadPSK(s.PSKPath(n))
-		if err != nil {
-			return err
-		}
-		if code, inv.PSK, err = sealPSK(n.ID, psk); err != nil {
-			return err
-		}
+		NeedsPSK:  n.PSKFile != "",
 	}
 	msg, err := inv.signed()
 	if err != nil {
@@ -169,34 +151,35 @@ expires: %s
 `, base64.RawURLEncoding.EncodeToString(b), l.Fingerprint(), inv.Expires.Format(time.RFC3339)); err != nil {
 		return err
 	}
-	joinHint := "ahto p2p join <invite> --fingerprint <fingerprint>"
-	if code != "" {
-		joinHint += " --code-file <file>"
-		if _, err = fmt.Fprintf(w, "code: %s (opens the pre-shared key in the invite; send it apart from the invite and the fingerprint)\n"+
-			"The node gives the code with --code-file <file> (or - for stdin) or %sJOIN_CODE. --code also works but shows in ps and shell history.\n", code, EnvPrefix); err != nil {
-			return err
-		}
+	hint := "ahto p2p admit <peer id> --network " + n.ID + " --name <label>"
+	if inv.NeedsPSK {
+		hint += " --grant <grant key>"
+	}
+	also := ""
+	if inv.NeedsPSK {
+		also = " and a grant key"
 	}
 	_, err = fmt.Fprintf(w, `
-On the new node: %s
-It prints its peer ID; then here: ahto p2p admit <peer id> --network %s --name <label>, and ahto p2p publish.
-`, joinHint, n.ID)
+On the new node: ahto p2p join <invite> --fingerprint <fingerprint>
+It prints its peer ID%s; then here: %s, and ahto p2p publish.
+`, also, hint)
 	return err
 }
 
 func p2pJoinCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "join",
-		Usage: "join a network from an invite",
+		Usage: "join a network from an invite, or finish a psk join with a grant",
 		Description: "Checks the invite's signature and expiry and the network's fingerprint, adds the network and the " +
 			"fingerprint to the saved settings file, writes the membership log's first entry and makes this node's key for it. " +
 			"Run it again with the same invite (or a new one) after a crash to finish a half join. " +
-			"It prints the peer ID for the admin to admit. Restart `ahto serve` to start the network.",
+			"It prints the peer ID for the admin to admit. For a network with a pre-shared key it also prints a grant key; " +
+			"the admin's `admit --grant <key>` prints a grant, and `join --grant <grant>` writes the key. " +
+			"Restart `ahto serve` to start the network.",
 		ArgsUsage: "<invite>",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "code", Sources: ucli.EnvVars(EnvPrefix + "JOIN_CODE"), Usage: "the one-time code that opens the pre-shared key in the invite of a psk network, sent apart from the invite (shows in ps and shell history; prefer --code-file or " + EnvPrefix + "JOIN_CODE)"},
-			&ucli.StringFlag{Name: "code-file", Usage: "read the one-time code from this file, or from stdin when it is - (wins over --code)"},
-			&ucli.StringFlag{Name: "fingerprint", Required: true, Usage: "the network's fingerprint, from the admin, sent apart from the invite"},
+			&ucli.StringFlag{Name: "fingerprint", Usage: "the network's fingerprint, from the admin, sent apart from the invite (needed with an invite)"},
+			&ucli.StringFlag{Name: "grant", Usage: "the grant `admit --grant` printed: opens the pre-shared key for a network this node joined, and writes it"},
 			&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "this network's own listen multiaddr; repeat for several (needed in server mode when the node is in another network)"},
 		},
 		Action: p2pJoin,
@@ -204,7 +187,10 @@ func p2pJoinCommand() *ucli.Command {
 }
 
 func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
-	if cmd.Args().Len() != 1 {
+	if cmd.String("grant") != "" {
+		return p2pJoinGrant(ctx, cmd)
+	}
+	if cmd.Args().Len() != 1 || cmd.String("fingerprint") == "" {
 		return errors.New("p2p: give the invite: ahto p2p join <invite> --fingerprint <fingerprint>")
 	}
 	inv, l, err := openInvite(cmd.Args().First(), cmd.String("fingerprint"), time.Now())
@@ -220,7 +206,7 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 	saved := "unchanged (the network was in it already; this finished the join)"
 	if !resume {
 		pn := p2p.Network{ID: inv.Network, CA: inv.Genesis.Key, Fingerprint: l.Fingerprint()}
-		if len(inv.PSK) > 0 {
+		if inv.NeedsPSK {
 			pn.PSKFile = inv.Network + ".psk"
 		}
 		s.Networks = append(s.Networks, pn)
@@ -246,38 +232,16 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 			n.Fingerprint = l.Fingerprint()
 		}
 	}
-	var psk []byte
-	if len(inv.PSK) > 0 && (!resume || !pskPresent(s, n)) {
-		code, err := joinCode(cmd)
-		if err != nil {
-			return err
-		}
-		if psk, err = openPSK(inv.Network, code, inv.PSK); err != nil {
-			return err
-		}
-	}
 	if !resume {
 		entry := map[string]any{"id": inv.Network, "ca": inv.Genesis.Key, "fingerprint": l.Fingerprint(), "bootstrap": inv.Bootstrap}
-		if psk != nil {
+		if inv.NeedsPSK {
 			entry["psk_file"] = inv.Network + ".psk"
 		}
 		if ls := cmd.StringSlice("p2p-listen"); len(ls) > 0 {
 			entry["listen"] = ls
 		}
-		if psk != nil {
-			if err := writePSKFile(s.PSKPath(n), psk); err != nil {
-				return err
-			}
-		}
 		var err error
 		if saved, err = saveNetwork(ctx, entry, !cfg.P2P.Enabled); err != nil {
-			if psk != nil {
-				_ = os.Remove(s.PSKPath(n))
-			}
-			return err
-		}
-	} else if psk != nil {
-		if err := writePSKFile(s.PSKPath(n), psk); err != nil {
 			return err
 		}
 	}
@@ -289,18 +253,33 @@ func p2pJoin(ctx context.Context, cmd *ucli.Command) error {
 			return err
 		}
 	}
+	grantKey, grantHint, grantNext := "", "", ""
+	if inv.NeedsPSK {
+		// Made before the node key, so a rerun after a crash finds the node key missing and
+		// finishes the join, never a node key with no grant key.
+		gk, err := loadGrantKey(grantKeyPath(s, n), true)
+		if err != nil {
+			return err
+		}
+		pub := base64.RawURLEncoding.EncodeToString(gk.PublicKey().Bytes())
+		grantKey, grantHint, grantNext = "grant key: "+pub+"\n", " and the grant key", " --grant "+pub
+	}
 	_, id, err := p2p.LoadKey(s.KeyPath(n), true)
 	if err != nil {
 		return err
 	}
+	next := "Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.\n"
+	if inv.NeedsPSK {
+		next = "This network has a pre-shared key. The admin's admit prints a grant; give it here: ahto p2p join --grant <grant>\n" +
+			"Then restart ahto serve. Until the key is written and the admin admits this node, the network refuses it.\n"
+	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
 fingerprint: %s
 peer id: %s
-settings: %s
+%ssettings: %s
 
-Send the peer ID%s to the network's admin: ahto p2p admit %s --network %s%s --name <label>, then ahto p2p publish.
-Restart ahto serve to start the network. Until the admin admits this node, its peers refuse it.
-`, inv.Network, l.Fingerprint(), id, saved, withInvite(inv, " and the invite id"), id, inv.Network, withInvite(inv, " --invite "+inv.ID))
+Send the peer ID%s%s to the network's admin: ahto p2p admit %s --network %s%s%s --name <label>, then ahto p2p publish.
+%s`, inv.Network, l.Fingerprint(), id, grantKey, saved, withInvite(inv, " and the invite id"), grantHint, id, inv.Network, withInvite(inv, " --invite "+inv.ID), grantNext, next)
 	return err
 }
 
@@ -325,97 +304,6 @@ func checkHalfJoin(s p2p.Settings, n p2p.Network, inv nodeInvite, l *p2p.Log) er
 	return nil
 }
 
-// pskPresent reports whether the network's psk file is on disk.
-func pskPresent(s p2p.Settings, n p2p.Network) bool {
-	_, err := os.Stat(s.PSKPath(n))
-	return err == nil
-}
-
-// joinCode reads the invite code from --code-file (a path, or - for stdin), else from
-// --code or the environment.
-// maxCodeRead caps what --code-file reads: the code is 22 characters.
-const maxCodeRead = 4096
-
-func joinCode(cmd *ucli.Command) (string, error) {
-	f := cmd.String("code-file")
-	if f == "" {
-		return cmd.String("code"), nil
-	}
-	r := cmd.Root().Reader
-	if f != "-" {
-		file, err := os.Open(f)
-		if err != nil {
-			return "", fmt.Errorf("p2p: --code-file: %w", err)
-		}
-		defer func() { _ = file.Close() }()
-		r = file
-	}
-	b, err := io.ReadAll(io.LimitReader(r, maxCodeRead+1))
-	if err != nil {
-		return "", fmt.Errorf("p2p: --code-file: %w", err)
-	}
-	if len(b) > maxCodeRead {
-		return "", fmt.Errorf("p2p: --code-file: more than %d bytes; it holds the one-time code only", maxCodeRead)
-	}
-	return string(b), nil
-}
-
-// pskSealKey derives the key that seals a psk from the invite code. The code is 128 random
-// bits, so one HKDF step is enough; the network id binds the seal to its network.
-func pskSealKey(network, code string) ([]byte, error) {
-	return hkdf.Key(sha256.New, []byte(code), nil, invitePSKDomain+network, 32)
-}
-
-// sealPSK seals the psk under a new random one-time code and returns the code and the
-// sealed bytes (nonce then ciphertext). The psk is never written anywhere else.
-func sealPSK(network string, psk []byte) (code string, sealed []byte, err error) {
-	raw := make([]byte, 16)
-	_, _ = rand.Read(raw) // crypto/rand.Read never fails
-	code = base64.RawURLEncoding.EncodeToString(raw)
-	k, err := pskSealKey(network, code)
-	if err != nil {
-		return "", nil, err
-	}
-	blk, err := aes.NewCipher(k)
-	if err != nil {
-		return "", nil, err
-	}
-	gcm, err := cipher.NewGCM(blk)
-	if err != nil {
-		return "", nil, err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	_, _ = rand.Read(nonce)
-	return code, gcm.Seal(nonce, nonce, psk, []byte(network)), nil
-}
-
-// openPSK opens what sealPSK made. A wrong code, a changed invite and a short invite give
-// the same error, which names neither the key nor the code.
-func openPSK(network, code string, sealed []byte) ([]byte, error) {
-	errBad := errors.New("p2p: the invite's pre-shared key does not open; give the --code the admin sent apart from the invite, or ask for a new invite")
-	code = strings.TrimSpace(code)
-	if code == "" {
-		return nil, errors.New("p2p: this invite carries a pre-shared key; give --code-file (or - for stdin) or set " + EnvPrefix + "JOIN_CODE, the one-time code the admin sent apart from the invite")
-	}
-	k, err := pskSealKey(network, code)
-	if err != nil {
-		return nil, errBad
-	}
-	blk, err := aes.NewCipher(k)
-	if err != nil {
-		return nil, errBad
-	}
-	gcm, err := cipher.NewGCM(blk)
-	if err != nil || len(sealed) < gcm.NonceSize() {
-		return nil, errBad
-	}
-	psk, err := gcm.Open(nil, sealed[:gcm.NonceSize()], sealed[gcm.NonceSize():], []byte(network))
-	if err != nil || len(psk) != 32 {
-		return nil, errBad
-	}
-	return psk, nil
-}
-
 // openInvite decodes an invite and checks it: its version, the CA's signature, its expiry
 // at now, and the fingerprint of the genesis it carries. It returns the one-entry log.
 func openInvite(text, fingerprint string, now time.Time) (nodeInvite, *p2p.Log, error) {
@@ -426,6 +314,10 @@ func openInvite(text, fingerprint string, now time.Time) (nodeInvite, *p2p.Log, 
 	}
 	if err := json.Unmarshal(b, &inv); err != nil {
 		return inv, nil, fmt.Errorf("p2p: the invite does not read: %w", err)
+	}
+	if len(inv.LegacyPSK) > 0 {
+		return inv, nil, errors.New("p2p: this invite carries a pre-shared key sealed under a code, a format ahto no longer reads; " +
+			"ask the admin for a new invite: the node joins with it, prints a grant key, and the admin's `admit --grant <key>` prints a grant for `ahto p2p join --grant <grant>`")
 	}
 	if inv.V != inviteVersion {
 		return inv, nil, fmt.Errorf("p2p: invite version %d; this ahto reads %d", inv.V, inviteVersion)
