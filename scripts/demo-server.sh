@@ -236,7 +236,8 @@ EOF
 # the top findings into the task tree. The unit and timer are installed but the timer is NOT
 # enabled below, and the command is a no-op until self_review.nightly is true in the config.
 # Both are the owner's, after the spot check in atlas/studies/0051 agrees on four of five.
-# To go live: systemctl enable --now ahto-self-review.timer  (and self_review.nightly: true).
+# To go live: point it at a non-public gateway (see the unit), then
+# systemctl enable --now ahto-self-review.timer  (and self_review.nightly: true).
 cat >/etc/systemd/system/ahto-self-review.service <<'EOF'
 [Unit]
 Description=ahto self-review nightly run (files the top findings as tasks)
@@ -250,9 +251,14 @@ User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
 UMask=0027
-# The lake is read without a lock (lake.Read), so it works while ahto serve runs; the task
-# file is held by serve, so the run writes through the gateway (--gateway) with the loopback
-# write token kept under /var/lib/ahto.
+# The lake is read without a lock (lake.Read: the analysis, selectRepo and the function
+# service all open it that way), so it works while ahto serve runs; the task file is held by
+# serve, so the run writes through the gateway (--gateway).
+# NEEDS A NON-PUBLIC GATEWAY. The demo runs `public: true`, and a public gateway refuses the
+# whole task service, to a loopback caller with the write token as well (task.Server.store:
+# "tasks are the owner's own"; test TestTaskCommandGatewayPublic). With allow_remote there is
+# no write token either. So on this demo the run files nothing: keep the timer disabled
+# until it points at a private gateway (public: false, loopback only) that holds the tasks.
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly --gateway 127.0.0.1:8080
 TimeoutStartSec=2h
 MemoryMax=3G

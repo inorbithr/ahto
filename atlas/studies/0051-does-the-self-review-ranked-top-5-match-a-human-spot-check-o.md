@@ -93,6 +93,23 @@ cron line runs the command that already exists:
 Ship it in the cron or systemd timer of the machine that holds the lake; with the setting off
 the line is harmless, so it can be installed before the spot check.
 
+### Where the nightly run can run (re-review, 2026-12-03)
+
+Found in the code: a public gateway refuses the whole task service. `task.Server.store`
+(`src/task/service.go`) answers PermissionDenied "tasks are the owner's own; this gateway is
+public" for every call while public mode is on, and there is no loopback exception: the write
+token only opens the write gate of a non-public loopback gateway, and `resolveWriteToken` returns
+none when `protocol.allow_remote` is set (the demo's setting). `TestTaskCommandGatewayPublic`
+(`cli/task_test.go`) proves it: a public gateway plus a loopback caller with the token, `task
+add` refused; the same call on a non-public gateway works. Decision: no new auth path. The
+timer needs a non-public gateway and stays disabled; the unit, the PR and the configuration page
+say so. Also checked: the analysis (`readLakes`), `selectRepo` and the function service
+(`source.open`) all open the lake through `lake.OpenAll`, which is `lake.Read`. `lakedir.Default()`
+is `$XDG_DATA_HOME/ahto/lake`, else `$HOME/.local/share/ahto/lake`; for user `ahto` that is
+under `/var/lib/ahto/.local/share/ahto`, not `/var/lib/ahto/lake`. The server and the nightly
+unit run as the same user with the same HOME, so both find the same token file, and no
+`Environment=` is needed; the lake itself comes from `lake.dir` in the config.
+
 ## Status log
 
 - 2026-12-01: opened with the engine. Method fixed; result pending the first live run.
