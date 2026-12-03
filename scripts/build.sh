@@ -5,7 +5,8 @@
 #   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, packed as
 #                                             dist/ahto-<os>-<arch>.tar.gz (one file,
 #                                             ahto-<os>-<arch>/ahto), and dist/SHA256SUMS
-#                                             over the archives: the release assets
+#                                             over the archives and the raw binaries: the
+#                                             release assets (the raw ones only for the transition)
 #   scripts/build.sh windows/amd64            on a Windows machine (Git Bash, MinGW gcc on
 #                                             PATH): dist/ahto-windows-amd64.zip holding
 #                                             ahto-windows-amd64/ahto.exe, and dist/SHA256SUMS
@@ -22,7 +23,12 @@
 #
 # AHTO_STATIC=1 links the binary statically (for Linux, in an Alpine container: musl), so
 # one file runs on any Linux, old glibc and musl alike. DuckDB's prebuilt libraries call four
-# glibc-only functions; scripts/musl-shim.c supplies them (atlas/adr/0008).
+# glibc-only functions; scripts/musl-shim.c supplies them (atlas/adr/0008). musl gives a thread
+# 128 KiB of stack by default, too little for DuckDB's workers, so the link sets it to 8 MiB
+# (AHTO_STACK_SIZE, in bytes) as glibc's default is; musl reads it from the binary.
+# musl's malloc is slow under DuckDB's many threads (a crawl took 2.3x as long as on glibc), so the
+# release links mimalloc over it: AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a (apk add mimalloc-dev);
+# --allow-multiple-definition lets its operator new win over libstdc++'s (atlas/adr/0008).
 #
 # When ui/app/dist holds a built web app (`mise run ui:build`), it is copied into
 # src/webui/dist and so built into the binary: `ahto serve` then answers it at / with the
@@ -30,6 +36,8 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+# The asset layout: asset_prefix, archive_ext, archive_entry (also read by get.sh and upgrade).
+. scripts/assets.txt
 version="$(scripts/version.sh)"
 ldflags="-s -w -X main.version=${version}"
 
@@ -43,7 +51,7 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 		shim="$(mktemp -d)/musl-shim.o"
 		${CC:-cc} -c -O2 -o "$shim" scripts/musl-shim.c
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false \
-			-ldflags "$ldflags -linkmode external -extldflags \"-static -Wl,--gc-sections $shim\"" -o "$1" ./entrypoint
+			-ldflags "$ldflags -linkmode external -extldflags \"-static -Wl,--gc-sections -Wl,-z,stack-size=${AHTO_STACK_SIZE:-8388608} $shim ${AHTO_MALLOC_LIB:+-Wl,--allow-multiple-definition $AHTO_MALLOC_LIB}\"" -o "$1" ./entrypoint
 		rm -rf "$(dirname "$shim")"
 	else
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
@@ -85,33 +93,37 @@ names=""
 for target in "$@"; do
 	os="${target%/*}"
 	arch="${target#*/}"
-	name="ahto-${os}-${arch}"
+	name="${asset_prefix}-${os}-${arch}"
 	if [ "$target" != "$host" ] && [ -z "${CC:-}" ]; then
 		echo "cross-building ${target} on ${host} needs CC, e.g. CC=\"zig cc -target x86_64-linux-gnu\"" >&2
 		exit 1
 	fi
-	# Windows: ahto.exe, packed as a .zip (what Windows unpacks without more tools).
+	# Windows: ahto.exe, packed as a .zip (what Windows unpacks without more tools). It has no
+	# raw-binary asset: that one is only for ahto v0.1.5 and older, which never ran on Windows.
 	exe=""
-	ext=tar.gz
+	ext="$archive_ext"
+	entry="$archive_entry"
 	if [ "$os" = windows ]; then
 		exe=.exe
-		ext=zip
+		ext="$windows_archive_ext"
+		entry="$windows_archive_entry"
 	fi
 	GOOS="$os" GOARCH="$arch" build "dist/${name}${exe}"
-	# The release asset is an archive holding one file, <name>/ahto or <name>/ahto.exe
-	# (scripts/get.sh, scripts/get.ps1 and `ahto upgrade` read it); the raw binary stays in
-	# dist/ for smoke tests. upgrade.Asset (src/upgrade) names the archive the same way.
+	# The release asset is an archive holding one file, <name>/<entry> (scripts/get.sh,
+	# scripts/get.ps1 and `ahto upgrade` read it). The raw binary stays in dist/ and, on Unix,
+	# is published too, for the transition (atlas/adr/0018).
 	stage="$(mktemp -d)"
 	mkdir "${stage}/${name}"
-	cp "dist/${name}${exe}" "${stage}/${name}/ahto${exe}"
+	cp "dist/${name}${exe}" "${stage}/${name}/${entry}"
 	if [ "$os" = windows ]; then
-		pack_zip "$stage" "$name" "$PWD/dist/${name}.zip"
+		pack_zip "$stage" "$name" "$PWD/dist/${name}${ext}"
+		names="${names} ${name}${ext}"
 	else
-		tar -C "$stage" -czf "dist/${name}.tar.gz" "$name"
+		tar -C "$stage" -czf "dist/${name}${ext}" "$name"
+		names="${names} ${name}${ext} ${name}"
 	fi
 	rm -rf "$stage"
-	echo "packed dist/${name}.${ext}"
-	names="${names} ${name}.${ext}"
+	echo "packed dist/${name}${ext}"
 done
 
 cd dist

@@ -28,7 +28,7 @@ func TestRunUpgrade(t *testing.T) {
 	zw := gzip.NewWriter(&arc)
 	tw := tar.NewWriter(zw)
 	for _, e := range []error{
-		tw.WriteHeader(&tar.Header{Name: strings.TrimSuffix(name, ".tar.gz") + "/ahto", Mode: 0o755, Size: int64(len(bin))}),
+		tw.WriteHeader(&tar.Header{Name: upgrade.Entry(name), Mode: 0o755, Size: int64(len(bin))}),
 		func() error { _, err := tw.Write(bin); return err }(),
 		tw.Close(), zw.Close(),
 	} {

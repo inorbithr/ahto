@@ -65,18 +65,37 @@ func Newer(current, latest string) bool {
 // ahto-windows-amd64.zip for Windows. It holds one file, ahto-darwin-arm64/ahto (ahto.exe
 // on Windows); scripts/build.sh writes it, scripts/get.sh and scripts/get.ps1 read it.
 func Asset(goos, goarch string) string {
+	ext := ArchiveExt
 	if goos == "windows" {
-		return "ahto-" + goos + "-" + goarch + ".zip"
+		ext = WindowsArchiveExt
 	}
-	return "ahto-" + goos + "-" + goarch + ".tar.gz"
+	return assetPrefix + "-" + goos + "-" + goarch + ext
 }
+
+// The release layout. scripts/assets.txt is the one written copy: build.sh reads it, get.sh
+// carries a checked copy, get.ps1 names the Windows pair, and a test fails when these differ.
+const (
+	assetPrefix = "ahto"
+	// ArchiveExt ends every Unix archive name.
+	ArchiveExt = ".tar.gz"
+	// ArchiveEntry is the file inside a Unix archive, in a folder named like the archive.
+	ArchiveEntry = "ahto"
+	// WindowsArchiveExt and WindowsArchiveEntry are the same for the Windows .zip.
+	WindowsArchiveExt   = ".zip"
+	WindowsArchiveEntry = "ahto.exe"
+)
 
 // binaryName is the file an archive holds: ahto, or ahto.exe in a .zip.
 func binaryName(archive string) string {
-	if strings.HasSuffix(archive, ".zip") {
-		return "ahto.exe"
+	if strings.HasSuffix(archive, WindowsArchiveExt) {
+		return WindowsArchiveEntry
 	}
-	return "ahto"
+	return ArchiveEntry
+}
+
+// Entry is the path of the binary inside the named archive: ahto-linux-amd64/ahto.
+func Entry(asset string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(asset, ArchiveExt), WindowsArchiveExt) + "/" + binaryName(asset)
 }
 
 // Release is one published release.
@@ -156,6 +175,10 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	sum, err := sumFor(sums, name)
 	if err != nil {
+		if strings.HasSuffix(name, ArchiveExt) {
+			// Releases up to v0.1.5 have only the raw ahto-<os>-<arch>; this client reads archives.
+			err = fmt.Errorf("%w (releases before the archive layout, v0.1.5 and older, have only raw binaries: install one with the scripts/get.sh of that release)", err)
+		}
 		return "", err
 	}
 	dir := filepath.Dir(target)

@@ -35,6 +35,14 @@
 # Everything runs inside main, called on the last line, so a download cut short runs nothing.
 set -eu
 
+# --- assets.txt: a copy of scripts/assets.txt, kept equal by a test in src/upgrade ---
+asset_prefix=ahto
+archive_ext=.tar.gz
+archive_entry=ahto
+windows_archive_ext=.zip
+windows_archive_entry=ahto.exe
+# --- end of assets.txt ---
+
 main() {
 	from="${AHTO_DOWNLOAD_URL:-}"
 	version="${AHTO_VERSION:-}"
@@ -70,8 +78,8 @@ main() {
 	done
 
 	target="$(detect_target)"
-	name="ahto-$(echo "$target" | tr / -)"
-	archive="${name}.tar.gz"
+	name="${asset_prefix}-$(echo "$target" | tr / -)"
+	archive="${name}${archive_ext}"
 
 	tmp=""
 	if [ -z "$binary" ]; then
@@ -91,7 +99,7 @@ main() {
 		if [ "$dry" = 1 ]; then
 			step "would download ${archive} and SHA256SUMS"
 			step "would check ${archive} against SHA256SUMS"
-			step "would unpack ${name}/ahto from it"
+			step "would unpack ${name}/${archive_entry} from it"
 			binary="(downloaded ${name})"
 		else
 			tmp="$(mktemp -d "${TMPDIR:-/tmp}/ahto-get.XXXXXX")"
@@ -103,8 +111,8 @@ main() {
 			fetch "${from}/SHA256SUMS" "$tmp/SHA256SUMS"
 			verify "$tmp" "$archive"
 			command -v tar >/dev/null 2>&1 || fail "needs tar to unpack ${archive}"
-			tar -xzf "$tmp/$archive" -C "$tmp" "${name}/ahto" || fail "${archive} does not hold ${name}/ahto; nothing was installed"
-			binary="$tmp/${name}/ahto"
+			tar -xzf "$tmp/$archive" -C "$tmp" "${name}/${archive_entry}" || fail "${archive} does not hold ${name}/${archive_entry}; nothing was installed"
+			binary="$tmp/${name}/${archive_entry}"
 		fi
 	elif [ "$dry" != 1 ] && [ ! -f "$binary" ]; then
 		fail "no such file: $binary"
