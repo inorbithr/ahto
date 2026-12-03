@@ -26,6 +26,7 @@ import (
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 	"github.com/inorbithr/ahto/src/records"
 	"github.com/inorbithr/ahto/src/source"
+	"github.com/inorbithr/ahto/src/upgrade"
 )
 
 // version is set at build time with -ldflags "-X main.version=...". The listing cache is
@@ -40,6 +41,7 @@ func main() {
 	if source.RunQueryWorker(os.Args) {
 		return // this process was a query worker (src/source/isolate.go)
 	}
+	upgrade.RemoveOld() // Windows only: the exe an upgrade moved aside (#625)
 	if req, ok := parse(os.Args[1:], os.Environ()); ok {
 		if done, err := answer(req); done {
 			if err != nil {
