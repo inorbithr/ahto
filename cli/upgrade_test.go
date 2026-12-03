@@ -41,6 +41,7 @@ func TestRunUpgrade(t *testing.T) {
 	c := upgrade.Client{API: srv.URL}
 	exe := filepath.Join(t.TempDir(), "ahto")
 	old := []byte("old")
+	dpkg := t.TempDir() // no ahto.list: no package manager owns exe
 	reset := func() {
 		if err := os.WriteFile(exe, old, 0o755); err != nil {
 			t.Fatal(err)
@@ -69,7 +70,7 @@ func TestRunUpgrade(t *testing.T) {
 			// --from points the download at the directory; without --version the newest
 			// release comes from the fake API.
 			want, from := k.want, k.from
-			r, err := runUpgrade(t.Context(), c, k.current, exe, runtime.GOOS, runtime.GOARCH, want, from, k.check, k.force)
+			r, err := runUpgrade(t.Context(), c, dpkg, k.current, exe, runtime.GOOS, runtime.GOARCH, want, from, k.check, k.force)
 			if k.err != "" {
 				if err == nil || !strings.Contains(err.Error(), k.err) {
 					t.Fatalf("err = %v, want %q", err, k.err)
@@ -88,6 +89,38 @@ func TestRunUpgrade(t *testing.T) {
 			}
 			if k.upgraded && r.Version != "v0.1.2" {
 				t.Errorf("version = %q", r.Version)
+			}
+		})
+	}
+}
+
+// A binary a package manager owns is not replaced, except with --force.
+func TestRunUpgradePackageManaged(t *testing.T) {
+	cellar := filepath.Join(t.TempDir(), "Cellar", "ahto", "0.1.1", "bin", "ahto")
+	listed := filepath.Join(t.TempDir(), "usr", "bin", "ahto")
+	dpkg := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dpkg, "ahto.list"), []byte(listed+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []struct {
+		what, exe, check, hint string
+		isCheck                bool
+	}{
+		{"brew", cellar, "", "brew upgrade ahto", false},
+		{"apt", listed, "", "sudo apt upgrade ahto", false},
+		{"brew check", cellar, "", "brew upgrade ahto", true},
+	} {
+		t.Run(k.what, func(t *testing.T) {
+			// The refusal comes before any download, so no server is needed.
+			r, err := runUpgrade(t.Context(), upgrade.Client{}, dpkg, "v0.1.1", k.exe, runtime.GOOS, runtime.GOARCH, "v0.1.2", "file:///none", k.isCheck, false)
+			if k.isCheck {
+				if err != nil || !strings.Contains(r.Note, k.hint) {
+					t.Fatalf("note = %q, err = %v, want %q", r.Note, err, k.hint)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), k.hint) || r.Upgraded {
+				t.Fatalf("err = %v, upgraded = %v, want a refusal naming %q", err, r.Upgraded, k.hint)
 			}
 		})
 	}
