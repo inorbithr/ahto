@@ -4454,3 +4454,10 @@ when the lake has more than one.
 commit, without `owners` and `co_changes`; the whole-file read keeps them. The ranged read
 skips the commit walk that finds them, and its cached answer is kept apart from the whole
 read's, under `GetFileEntry`.
+
+## An unchanged scheduled sync publishes no manifest (2026-12-03, ADR 0058)
+
+A sync the schedule queued that finds nothing new aborts its run: no `crawl_runs` row, no
+manifest, so a gateway does not open the lake again for it. The syncer keeps the time it
+checked, the schedule counts from it, and the repository answer shows it as the last sync.
+A sync a person or a push asked for still records its run.

@@ -904,6 +904,50 @@ skips the walk. A whole-file read is unchanged.
 The live bytes and seconds of the same golang/go read are measured again once the gateway
 runs the merged build. Expected: about 2,100 bytes, from 3,992.
 
+## Unchanged scheduled syncs publish no manifest (2026-12-03)
+
+### Asked
+
+A local gateway built from main spent several cores while nothing was asked of it.
+
+### Found
+
+- Over 3 minutes on a laptop, the gateway used 104.9 s of CPU (58% of a core on average,
+  peaks above 400%) and served 11 new lake manifests. Its log held about 6,500 "serving a
+  new manifest" lines.
+- Every one of those manifests came from a scheduled sync that ended `status=unchanged`: the
+  crawl still wrote a `crawl_runs` row and published.
+- A CPU profile of 120 s: 84% of samples in DuckDB, `Server.warm` 4.1 s and
+  `SearchIndexStamp` 3.3 s. Each manifest opens a new engine and warms all ten
+  repositories again.
+
+### Decided and built
+
+ADR 0058: a scheduled sync that finds nothing new aborts its run (`crawl.Options.SkipUnchanged`)
+and publishes nothing. The syncer keeps the time it checked, `Next` counts from it, and the
+repository answer shows it as the last sync. Manual and push syncs still record their run.
+
+### Proof
+
+| Gateway, 180 s idle after warm-up | main `5e2c607a` | this change |
+|---|---|---|
+| CPU | 104.9 s (58%) | 18.6 s (10%) |
+| New manifests | 11 | 1 (a sync that published new commits) |
+| Scheduled syncs that found nothing | about 11 | 11, none published |
+| RSS | 5.4 GB | 3.4 GB (just restarted) |
+
+`TestJobs` now checks that an unchanged scheduled sync answers an empty run id, leaves the
+manifest sequence as it was, sets `Checked`, and that the next one is due an hour after it.
+Without `SkipUnchanged` it fails ("scheduled sync with nothing new" with a run id). The
+crawl and syncer packages pass in 19.3 s and 17.2 s, and the sync and repository tests in
+`./src/source` in 13.8 s.
+
+### Not done
+
+- A gateway still reloads fully for a manifest that changes only `crawl_runs` (a manual sync
+  with nothing new). A lighter reload for it is open.
+- The gateway's resident memory (3.4 to 5.4 GB) is not studied here.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
