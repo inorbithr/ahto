@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
 // DpkgInfo is where dpkg keeps the file list of each installed package.
@@ -24,7 +26,7 @@ func PackageManaged(exe, dpkgInfo string) (cmd string, ok bool) {
 			return "brew upgrade ahto", true
 		}
 	}
-	exe = resolved(exe)
+	exe = datadir.Real(exe)
 	f, err := os.Open(filepath.Join(dpkgInfo, "ahto.list"))
 	if err != nil {
 		return "", false
@@ -32,18 +34,9 @@ func PackageManaged(exe, dpkgInfo string) (cmd string, ok bool) {
 	defer func() { _ = f.Close() }()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
-		if resolved(strings.TrimSpace(s.Text())) == exe {
+		if datadir.Real(filepath.Clean(strings.TrimSpace(s.Text()))) == exe {
 			return "sudo apt upgrade ahto", true
 		}
 	}
 	return "", false
-}
-
-// resolved cleans p and follows its symlinks; a path that does not exist stays as cleaned.
-func resolved(p string) string {
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
