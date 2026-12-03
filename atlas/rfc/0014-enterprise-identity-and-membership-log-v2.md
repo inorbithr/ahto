@@ -3013,6 +3013,35 @@ Results (`BenchmarkRestoreV2_100k`, store=file, `-count=5`, 2026-12-03): 17.00 M
 
 Not met: 10 MB. The remaining 6.6 MB is the follow-up issue (a slab state with shared maps).
 
+**Fourth pass (2026-12-03, issue 485).** Asked: the slab state, from 16.6 MB toward 10 MB.
+
+Found (code read, benchmark, 2026-12-03):
+
+- A snapshot cannot share the state's maps today. The state writes its `binding` and
+  `principal` objects in place, and every binding reaches its person through a `*principal`.
+  A snapshot that shares them must read a frozen version, so three things change together:
+  a binding names its person by key (not by pointer), `who` becomes a `layered` map too, and
+  a record is copied to the top before it is first written after a snapshot (an epoch mark).
+  That is the whole slab state; it also moves `checkpoint.go` (it walks the maps and the
+  pointers) and `lastAdmin`. Done alone it saves the 3.6 MB snapshot copy, so about 12.9 MB;
+  the person and binding records in slabs with one key table are what take it from there to
+  10 MB. It is too large and too risky to land as one cut beside other work in
+  `snapshot.go`, so it stays open as the follow-up.
+- Safe first step found on the way: the base of a `layered` map is never written after it is
+  made, so it does not need to be a hash map. For the nodes and credentials it is now a
+  sorted slice of key and `held` (40 B a binding, binary search), where a Go map slot costs
+  about twice that after the control bytes and the spare slots. `layered.base` is a small
+  `store` interface with a map and a sorted-slice implementation; the fold of the sorted one
+  is a merge. `layered`, `layer`, `getString` stay the one mechanism (no second map type).
+
+Results (`BenchmarkRestoreV2_100k`, store=file, `-count=3`, 2026-12-03): 16.60 MB to 15.42 MB
+in every mode. ns/op in the full mode is unchanged within noise (423 to 429 ms before, 423 to
+461 ms after); the marked mode rebuilds the first snapshot with a sort and is a few ms slower.
+Wire and disk formats and every consensus result are unchanged (`TestSnapshotIncremental`
+checks the incremental snapshot against a full rebuild after every entry).
+
+Not met: 10 MB. Still open as the slab-state issue, with the plan above.
+
 ## Signed checkpoint entry (2026-12-03, issue 405)
 
 Asked: a node with no marker of its own (a new member, a wiped disk) still replays and
