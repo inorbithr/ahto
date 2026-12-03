@@ -43,10 +43,10 @@ async function withFetch(answer: unknown, fn: () => Promise<unknown>) {
   return seen;
 }
 
-const noStore = { getItem: () => null, setItem: () => {} };
+const noStore = { getItem: () => null, removeItem: () => {}, setItem: () => {} };
 const memory = (init: string[] = []) => {
   let v: string | null = init.length ? JSON.stringify(init) : null;
-  return { getItem: () => v, setItem: (_k: string, x: string) => void (v = x) };
+  return { getItem: () => v, removeItem: () => {}, setItem: (_k: string, x: string) => void (v = x) };
 };
 
 test("list screen: the networks come first, each with its kind, peers and state, and the actions sit in the header", () => {

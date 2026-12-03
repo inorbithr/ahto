@@ -226,12 +226,16 @@ export function CloseButton({ onClick, label = "Close", title, disabled }: { onC
  *  The add-function dialog (views/functions.tsx) and the Networks page's Create, Join and Finish dialogs use it. */
 export function Dialog({ title, onClose, busy, wide, children }: { title: string; onClose: () => void; busy?: boolean; wide?: boolean; children: ReactNode }) {
   const card = useRef<HTMLDivElement>(null);
+  // Focus once, on mount, and only when no child (an autoFocus field) took it. The latest `onClose` and `busy`
+  // live in refs so a parent that re-renders (a poll, a reload) neither re-runs the effect nor steals focus.
+  const live = useRef({ onClose, busy });
+  live.current = { onClose, busy };
   useEffect(() => {
-    card.current?.focus();
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
+    if (!card.current?.contains(document.activeElement)) card.current?.focus();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !live.current.busy && live.current.onClose();
     addEventListener("keydown", esc);
     return () => removeEventListener("keydown", esc);
-  }, [busy, onClose]);
+  }, []);
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4 pt-[10vh] pb-8 max-sm:pt-[4vh]"

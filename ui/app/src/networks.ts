@@ -7,6 +7,7 @@
 // is never written to the address, localStorage or a log: `createInvite`, `joinNetwork`, `admitMember` and
 // `finishJoin` take or answer it in a body only, and the gateway keeps neither the arguments nor the answer
 // of the calls marked secret in its call log. The grant `admitMember` answers is a secret too.
+import { type Store } from "./local.ts";
 import { call, unserved } from "./api.ts";
 
 export type Share = { repo: string; access: string };
@@ -148,10 +149,9 @@ export const gatewayLacksNetworks = (message: string | null | undefined): boolea
 // a grant key, in this browser, until Finish succeeds. Only the name is kept: the grant key and the grant are
 // secrets and never leave the card's state.
 const WAITING = "ahto.networks.waiting-for-grant";
-export type Store = Pick<Storage, "getItem" | "setItem">;
 
 /** The networks whose join is waiting for a grant, oldest first. A broken or missing store reads as none. */
-export function waitingForGrant(store: Store | undefined): string[] {
+export function waitingForGrant(store: Store | null | undefined): string[] {
   try {
     const v: unknown = JSON.parse(store?.getItem(WAITING) ?? "[]");
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
@@ -159,7 +159,7 @@ export function waitingForGrant(store: Store | undefined): string[] {
     return [];
   }
 }
-const keep = (store: Store | undefined, ids: string[]) => {
+const keep = (store: Store | null | undefined, ids: string[]) => {
   try {
     store?.setItem(WAITING, JSON.stringify(ids));
   } catch {
@@ -168,12 +168,12 @@ const keep = (store: Store | undefined, ids: string[]) => {
   return ids;
 };
 /** Remembers that `id` waits for a grant; the same name twice is one row. */
-export const markWaiting = (store: Store | undefined, id: string) => {
+export const markWaiting = (store: Store | null | undefined, id: string) => {
   const now = waitingForGrant(store);
   return now.includes(id) ? now : keep(store, [...now, id]);
 };
 /** Forgets `id` once its join is finished. */
-export const clearWaiting = (store: Store | undefined, id: string) => keep(store, waitingForGrant(store).filter((x) => x !== id));
+export const clearWaiting = (store: Store | null | undefined, id: string) => keep(store, waitingForGrant(store).filter((x) => x !== id));
 /** Finish shows only for a join that waits: the Join answer carried a grant key. */
 export const needsGrant = (joined: Pick<Joined, "grant_key">) => joined.grant_key !== "";
 

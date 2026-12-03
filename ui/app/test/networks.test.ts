@@ -68,17 +68,17 @@ test("Finish joining waits only for a join whose answer carried a grant key, and
   assert.equal(needsGrant({ grant_key: "GK" }), true);
   assert.equal(needsGrant({ grant_key: "" }), false);
   let v: string | null = null;
-  const store = { getItem: () => v, setItem: (_k: string, x: string) => void (v = x) };
+  const store = { getItem: () => v, removeItem: () => {}, setItem: (_k: string, x: string) => void (v = x) };
   assert.deepEqual(waitingForGrant(store), []);
   assert.deepEqual(markWaiting(store, "acme"), ["acme"]);
   assert.deepEqual(markWaiting(store, "acme"), ["acme"], "the same name is one row");
   assert.deepEqual(markWaiting(store, "home"), ["acme", "home"]);
   assert.deepEqual(clearWaiting(store, "acme"), ["home"]);
   assert.ok(!String(v).includes("GK"), "only names are kept");
-  assert.deepEqual(waitingForGrant({ getItem: () => "not json", setItem: () => {} }), []);
-  assert.deepEqual(waitingForGrant({ getItem: () => '{"a":1}', setItem: () => {} }), []);
+  assert.deepEqual(waitingForGrant({ getItem: () => "not json", removeItem: () => {}, setItem: () => {} }), []);
+  assert.deepEqual(waitingForGrant({ getItem: () => '{"a":1}', removeItem: () => {}, setItem: () => {} }), []);
   assert.deepEqual(waitingForGrant(undefined), []);
-  assert.deepEqual(markWaiting({ getItem: () => null, setItem: () => { throw new Error("full"); } }, "x"), ["x"]);
+  assert.deepEqual(markWaiting({ getItem: () => null, removeItem: () => {}, setItem: () => { throw new Error("full"); } }, "x"), ["x"]);
 });
 
 test("a card's state and peers read in a few words", () => {

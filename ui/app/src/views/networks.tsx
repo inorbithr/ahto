@@ -9,6 +9,7 @@
 // Secrets: the invite and the grant key are shown once in the card that minted them, with a copy button,
 // and live only in that card's state. They are never put in the address, localStorage or a log, and the
 // gateway keeps neither the arguments nor the answer of these two calls in its call log.
+import { localStore, type Store } from "../local.ts";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowLeft, Network as NetworkIcon, Plus, TriangleAlert, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -50,7 +51,6 @@ import {
   type Self,
   shortPeer,
   stateOf,
-  type Store,
   ttlSeconds,
   waitingForGrant,
 } from "../networks.ts";
@@ -82,7 +82,6 @@ export function NetworksPage({ rest }: { rest: string }) {
 }
 
 /** The browser's store, or nothing when there is none (the server render in the tests). */
-const browserStore = (): Store | undefined => (typeof localStorage === "undefined" ? undefined : localStorage);
 
 type Open = null | "create" | "join" | { finish: string };
 
@@ -98,13 +97,13 @@ export function NetworkListScreen({
   error,
   reload,
   open: start = null,
-  store = browserStore(),
+  store = localStore(),
 }: {
   nets: Network[] | null;
   error: string | null;
   reload?: () => void;
   open?: Open;
-  store?: Store;
+  store?: Store | null;
 }) {
   const list = nets ?? [];
   const [open, setOpen] = useState<Open>(start);

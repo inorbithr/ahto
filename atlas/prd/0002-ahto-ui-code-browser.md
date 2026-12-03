@@ -4788,7 +4788,7 @@ email scans of `dist`.
 
 ### Chunk 97: the Networks page lists networks first, forms on demand (2026-12-03)
 
-**Asked:** the owner called the Networks page of #481 "catastrophic" after running it against a gateway built
+**Asked:** redesign the Networks page of #481, which read badly when run against a gateway built
 before the networks routes: a raw router error ("no route matches the path") in the middle of the page, then
 three full-width forms (Create, Join, Finish joining) of empty textareas and flat grey buttons, and no list of
 the networks the machine is in.
