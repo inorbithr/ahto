@@ -54,6 +54,12 @@ func searchFixture(t *testing.T) string {
 // serveParsed serves w crawled, derived and parsed, as the server's sync leaves a lake.
 func serveParsed(t *testing.T, w string) *fixtureServer {
 	t.Helper()
+	return serveSettings(t, w, parsedLake(t, w))
+}
+
+// parsedLake is the settings of a lake crawled from w and parsed, with no server on it.
+func parsedLake(t *testing.T, w string) lake.Settings {
+	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -66,7 +72,7 @@ func serveParsed(t *testing.T, w string) *fixtureServer {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return serveSettings(t, w, s)
+	return s
 }
 
 // hitNames is each hit of a group as one short string.
