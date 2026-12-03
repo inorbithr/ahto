@@ -38,7 +38,11 @@ p2p:
 ```
 
 `voters` is read once, when the group starts in an empty folder. If it is left out, the group is
-this node alone. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
+this node alone. Only a voter holds a lease. A member that is in the log but not in `voters` signs and answers no
+lease renewals, so it never serves a remote call, however well it reaches the authority. Its
+remote calls answer "this node is not an authority voter" and name `authority.voters`; list its
+peer ID there when the network is founded, or call a voter. A voter that cannot reach the
+authority answers "the network authority is not reachable" instead. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
 keeps working as it is; v2 is what `authority.member` turns on.
 
 ### Checkpoints

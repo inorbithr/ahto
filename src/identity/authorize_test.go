@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -589,5 +590,38 @@ func TestScopedRoleMatchesResolvedRepo(t *testing.T) {
 	f.svc.Resolve = nil
 	if _, err := f.svc.Authorize(sc, rpc, &sourcev1.SyncRepositoryRequest{Repo: "github.com/acme/x"}); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("no resolver: %v, want a refusal", err)
+	}
+}
+
+// A node outside authority.voters never holds a lease; its remote calls say so and name the
+// voters, while a voter that cannot reach the authority keeps the lease text (issue 495).
+func TestAuthorizeNonVoter(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	ping, ok := g.Lookup("base.Ping")
+	if !ok {
+		t.Fatal("no rpc base.Ping")
+	}
+	l := f.svc.lease.(*testLease)
+	l.serving = false
+	for _, c := range []struct {
+		name     string
+		nonVoter bool
+		code     codes.Code
+		want     string
+	}{
+		{"voter without lease", false, codes.Unavailable, "remote calls wait for its lease"},
+		{"non-voter", true, codes.FailedPrecondition, "authority.voters"},
+	} {
+		l.nonVoter = c.nonVoter
+		_, err := f.svc.Authorize(&protocol.Caller{}, ping, nil)
+		if status.Code(err) != c.code || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %v containing %q", c.name, err, c.code, c.want)
+		}
+	}
+	l.nonVoter = true
+	// Loopback never waits on a lease: it is refused for its missing session, not its lease.
+	if _, err := f.svc.Authorize(&protocol.Caller{Loopback: true}, ping, nil); errors.Is(err, errNotVoter) || errors.Is(err, errLease) {
+		t.Errorf("loopback on a non-voter: %v", err)
 	}
 }

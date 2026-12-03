@@ -37,10 +37,13 @@ const (
 const nodeStats protoreflect.FullName = "ahto.debug.v1.DebugService.GetNodeStats"
 
 var (
-	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
-	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
-	errLocal  = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
-	errReauth = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
+	errLease = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
+	// errNotVoter is for a node outside authority.voters: only voters sign and answer lease
+	// renewals, so it never holds a lease, however well the authority is reachable.
+	errNotVoter = status.Error(codes.FailedPrecondition, "this node is not an authority voter, so it holds no lease and serves no remote calls; add its peer ID to authority.voters when the network is founded (p2p ca init), or call a voter")
+	errDenied   = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
+	errLocal    = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
+	errReauth   = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
 )
 
 // Local is the service as the gateway serves it in-process (protocol.Options.Local), under
@@ -58,6 +61,9 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return "", nil
 	}
 	if (c == nil || !c.Loopback) && (s.lease == nil || !s.lease.Serving()) {
+		if s.lease != nil && !s.lease.Voter() {
+			return "", errNotVoter
+		}
 		return "", errLease
 	}
 	m := rpc.Method
