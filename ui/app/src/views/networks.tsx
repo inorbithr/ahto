@@ -69,6 +69,8 @@ function NetworkList() {
 /** The list screen, from the loaded networks (null while loading). Exported for test/networks-screens.test.ts. */
 export function NetworkListScreen({ nets, error }: { nets: Network[] | null; error: string | null }) {
   const list = nets ?? [];
+  // The banner would contradict the Created card below it, so it hides while that card is open.
+  const [created, setCreated] = useState(false);
   const groups: ["personal" | "organization", string][] = [
     ["personal", "Personal"],
     ["organization", "Organization"],
@@ -81,7 +83,7 @@ export function NetworkListScreen({ nets, error }: { nets: Network[] | null; err
         lede="The networks this machine is in: your own, and the ones an organization admits you to. Open one to invite someone; join one with an invite."
       />
       {error ? <Note>The gateway did not answer: {error}</Note> : null}
-      {nets && list.length === 0 ? (
+      {nets && list.length === 0 && !created ? (
         <Card>
           <p className="text-muted-foreground text-[13px]">
             This machine is in no network yet. Create a Personal network below,
@@ -105,7 +107,7 @@ export function NetworkListScreen({ nets, error }: { nets: Network[] | null; err
           </section>
         );
       })}
-      <CreateCard />
+      <CreateCard onShown={setCreated} />
       <JoinCard />
     </>
   );
@@ -457,7 +459,7 @@ function Secret({ label, value }: { label: string; value: string }) {
 
 /** The CLI's `ahto p2p init --save`: names a Personal network, makes its key and adds it to the settings. It
  *  starts on the next `ahto serve`. */
-export function CreateCard() {
+export function CreateCard({ onShown }: { onShown?: (open: boolean) => void } = {}) {
   const [name, setName] = useState("");
   const [listen, setListen] = useState("");
   const [busy, setBusy] = useState(false);
@@ -469,6 +471,7 @@ export function CreateCard() {
     setErr("");
     try {
       setDone(await createNetwork(name, addrsOf(listen)));
+      onShown?.(true);
       setName("");
       setListen("");
     } catch (e) {
@@ -483,7 +486,10 @@ export function CreateCard() {
       description="A network of your own machines, admitted by a list of peers. It makes this machine's key and adds the network to its settings."
     >
       {done ? (
-        <CreatedShown done={done} onDone={() => setDone(null)} />
+        <CreatedShown done={done} onDone={() => {
+            setDone(null);
+            onShown?.(false);
+          }} />
       ) : (
         <form
           className="flex flex-col gap-3"

@@ -332,8 +332,8 @@ Decided:
   `cli/settings.go` by `p2pOps`) call the same two functions. REST, gRPC and MCP get
   `CreateInvite` (`POST /v1/p2p/networks/{network}/invites`) and `JoinNetwork`
   (`POST /v1/p2p/networks:join`), so an agent has what the UI has. `p2p` is admin only.
-- Secrets. The invite and the one-time code are never logged: `keepsNothing` in
-  `src/protocol/calllog.go` keeps neither arguments nor result for these two tools. The UI
+- Secrets. The invite and the one-time code are never logged: the `secret` tool hint
+  (`Secret` in `src/protocol/mcp.go`) makes the call log keep neither arguments nor result for these two tools. The UI
   keeps them in one card's state, shows them once with a copy button, and never writes them to
   the address or localStorage. The CA key is not a REST argument: the service reads the node's
   own key file.
@@ -363,12 +363,19 @@ Found: no command added a network to the saved settings (`p2p init` only made th
 REST and the Networks page's Create card are one path. It refuses an empty or taken id and
 answers `restart_required`. A Personal network has `admission: list` and no CA.
 
-`src/protocol/limit.go` `keyed()` now leaves out `CreateInvite` and `JoinNetwork` (`secretRPCs`),
-as it leaves out the session service: an Idempotency-Key replay store would otherwise keep the
-invite or code as its answer. `TestKeyedSkipsSecretRPCs` failed before the change. `createInvite`
-reads the CA key path through the one `caKeyOr` helper that `caKeyPath` also uses. The call log's
-`keepsNothing` (by tool name) and `secretRPCs` (by method) name the same two RPCs; they are keyed
-differently and stay two lists for now.
+The secret RPCs are one list now. `ToolHints` has a `secret` flag (`proto/ahto/base/v1/options.proto`),
+set on `CreateInvite` and `JoinNetwork` in `p2p.proto`. `Secret(rpc)` in `src/protocol/mcp.go`, next
+to `ReadOnly`, reads it, and the `identity_` prefix rule lives in that one function. `keyed()` in
+`limit.go` (no Idempotency-Key replay store, which would keep the invite as its answer) and the call
+log's `keepsNothing` (tool name mapped to its rpc through the catalog) both call it. Before, `secretRPCs`
+(by method) and `keepsNothing` (by tool name) were two lists of the same RPCs. `TestKeyedSkipsSecretRPCs`
+ranges over the catalog. `createInvite` reads the CA key path through the one `caKeyOr` helper that
+`caKeyPath` also uses.
+
+Round 2 also fixed: settings I/O failures reach the caller as FAILED_PRECONDITION, ALREADY_EXISTS or
+INTERNAL (`p2p.Coded`), not INVALID_ARGUMENT; `editNetworks` holds a process lock so parallel creates
+do not lose one; `createNetwork` makes the key before it saves the settings, so a key failure leaves no
+network naming a missing key; the Created card hides the empty-list banner while it is open.
 
 The invite's one-time Code is the pre-shared-key path and is isolated in `InviteShown`/`JoinCard`;
 the psk grant (issue 374, `admit --grant`, `join --grant`) replaces it when that lands.

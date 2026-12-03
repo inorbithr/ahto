@@ -31,7 +31,7 @@ test("the invite's hours become seconds, within a week", () => {
 });
 
 test("the listen field takes lines and commas", () => {
-  assert.deepEqual(addrsOf("/ip4/0.0.0.0/tcp/4001, \n /ip4/0.0.0.0/udp/4001/quic-v1\n\n"), ["/ip4/0.0.0.0/tcp/4001", "/ip4/0.0.0.0/udp/4001/quic-v1"]);
+  assert.deepEqual(addrsOf("/ip4/127.0.0.1/tcp/4001, \n /ip4/127.0.0.1/udp/4001/quic-v1\n\n"), ["/ip4/127.0.0.1/tcp/4001", "/ip4/127.0.0.1/udp/4001/quic-v1"]);
   assert.deepEqual(addrsOf(""), []);
 });
 

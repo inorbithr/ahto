@@ -52,7 +52,9 @@ type P2PServiceClient interface {
 	// network that admits from a peer list (no CA) to the saved settings and makes this
 	// node's key for it. The response carries the peer ID to give the other nodes. The
 	// network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
-	// empty or bad id, a network that exists already, or a settings file that cannot take it.
+	// empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+	// for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+	// when the key or the settings file cannot be written.
 	CreateNetwork(ctx context.Context, in *CreateNetworkRequest, opts ...grpc.CallOption) (*CreateNetworkResponse, error)
 	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
 	// invite` does. The response carries the invite, the fingerprint (send it apart from the
@@ -60,7 +62,7 @@ type P2PServiceClient interface {
 	// in the invite. Nothing is stored: the invite and the code are shown once, and the
 	// gateway does not log them. The invite grants nothing until an admin admits the joiner.
 	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
-	// no CA key here or no membership log yet.
+	// no CA key here or no membership log yet; INTERNAL for a failure reading local files.
 	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
 	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
 	// the expiry and the fingerprint, adds the network to the saved settings, writes the
@@ -68,7 +70,8 @@ type P2PServiceClient interface {
 	// the peer ID for the admin to admit. The network starts at the next restart of the
 	// gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
 	// for an invite that does not read, verify or match the fingerprint, an expired one, a
-	// missing code, or a settings file that cannot take the network.
+	// missing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+	// for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
 	JoinNetwork(ctx context.Context, in *JoinNetworkRequest, opts ...grpc.CallOption) (*JoinNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
@@ -223,7 +226,9 @@ type P2PServiceServer interface {
 	// network that admits from a peer list (no CA) to the saved settings and makes this
 	// node's key for it. The response carries the peer ID to give the other nodes. The
 	// network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
-	// empty or bad id, a network that exists already, or a settings file that cannot take it.
+	// empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+	// for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+	// when the key or the settings file cannot be written.
 	CreateNetwork(context.Context, *CreateNetworkRequest) (*CreateNetworkResponse, error)
 	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
 	// invite` does. The response carries the invite, the fingerprint (send it apart from the
@@ -231,7 +236,7 @@ type P2PServiceServer interface {
 	// in the invite. Nothing is stored: the invite and the code are shown once, and the
 	// gateway does not log them. The invite grants nothing until an admin admits the joiner.
 	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
-	// no CA key here or no membership log yet.
+	// no CA key here or no membership log yet; INTERNAL for a failure reading local files.
 	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
 	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
 	// the expiry and the fingerprint, adds the network to the saved settings, writes the
@@ -239,7 +244,8 @@ type P2PServiceServer interface {
 	// the peer ID for the admin to admit. The network starts at the next restart of the
 	// gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
 	// for an invite that does not read, verify or match the fingerprint, an expired one, a
-	// missing code, or a settings file that cannot take the network.
+	// missing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+	// for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
 	JoinNetwork(context.Context, *JoinNetworkRequest) (*JoinNetworkResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this

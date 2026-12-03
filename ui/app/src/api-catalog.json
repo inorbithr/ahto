@@ -507,14 +507,14 @@
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/p2p/networks/{network}/invites",
-    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and, for a network with a pre-shared key, the one-time code that opens the key\nin the invite. Nothing is stored: the invite and the code are shown once, and the\ngateway does not log them. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet."
+    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and, for a network with a pre-shared key, the one-time code that opens the key\nin the invite. Nothing is stored: the invite and the code are shown once, and the\ngateway does not log them. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet; INTERNAL for a failure reading local files."
   },
   {
     "tag": "p2p",
     "name": "CreateNetwork",
     "method": "POST",
     "path": "/v1/p2p/networks",
-    "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id, a network that exists already, or a settings file that cannot take it."
+    "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION\nfor a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL\nwhen the key or the settings file cannot be written."
   },
   {
     "tag": "p2p",
@@ -535,7 +535,7 @@
     "name": "JoinNetwork",
     "method": "POST",
     "path": "/v1/p2p/networks:join",
-    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one, a\nmissing code, or a settings file that cannot take the network."
+    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one, a\nmissing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION\nfor a settings file that cannot take it; INTERNAL when the key or the file cannot be written."
   },
   {
     "tag": "p2p",

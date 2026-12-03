@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -702,5 +703,54 @@ func TestP2PServiceCreateNetwork(t *testing.T) {
 	}
 	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("no id: %v", err)
+	}
+}
+
+// Settings and key failures are not the caller's bad argument: an existing id is
+// ALREADY_EXISTS, a saved file that cannot be read is FAILED_PRECONDITION, a key that cannot
+// be made is INTERNAL and leaves no network in the settings, and parallel creates all land.
+func TestP2PServiceCreateNetworkCodesAndLock(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.yaml")
+	writeConfig(t, cfgPath, fmt.Sprintf("p2p:\n  dir: %s\n", filepath.Join(dir, "p2p")))
+	saved := filepath.Join(dir, "saved.yaml")
+	writeConfig(t, saved, "protocol:\n  listen: 127.0.0.1:18099\n")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	node := p2p.NewServer(nil, nil).WithOps(p2pOps(ctxOf(t, cfgPath)))
+
+	// The key cannot be made (its path is a directory): INTERNAL, and nothing saved.
+	if err := os.MkdirAll(filepath.Join(dir, "p2p", "blocked.key"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "blocked"}); status.Code(err) != codes.Internal {
+		t.Errorf("a key that cannot be made: %v", err)
+	}
+	if b, _ := os.ReadFile(saved); strings.Contains(string(b), "blocked") {
+		t.Errorf("settings name a network with no key:\n%s", b)
+	}
+
+	// Parallel creates: every network is in the file.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: fmt.Sprintf("net%d", i), Listen: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d", 18330+i)}}); err != nil {
+				t.Errorf("create net%d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	b, _ := os.ReadFile(saved)
+	for i := range 8 {
+		if !strings.Contains(string(b), fmt.Sprintf("id: net%d\n", i)) {
+			t.Errorf("net%d lost from the saved file:\n%s", i, b)
+		}
+	}
+
+	// The saved file cannot be read as settings: FAILED_PRECONDITION.
+	writeConfig(t, saved, "protocol: [not, a, map\n")
+	if _, err := node.CreateNetwork(t.Context(), &p2pv1.CreateNetworkRequest{Network: "later"}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("an unreadable saved file: %v", err)
 	}
 }

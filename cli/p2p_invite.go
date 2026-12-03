@@ -17,9 +17,11 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/grpc/codes"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -125,7 +127,7 @@ It prints its peer ID; then here: ahto p2p admit <peer id> --network %s --name <
 }
 
 // inviteParams is what an invite is made from: the flags of `ahto p2p invite`, or the
-// fields of P2PService.CreateInvite. TTL is the default for a zero TTLSet.
+// fields of P2PService.CreateInvite. TTL counts only when TTLSet is true; otherwise the default applies.
 type inviteParams struct {
 	Network, CAKey string
 	TTL            time.Duration
@@ -530,7 +532,7 @@ func saveNetwork(ctx context.Context, entry map[string]any, enable bool) (string
 		// A running gateway holds the networks it started with: one joined since is in the file only.
 		for _, it := range list {
 			if m, ok := it.(map[string]any); ok && m["id"] == entry["id"] {
-				return nil, fmt.Errorf("p2p: network %v is in the saved settings already; restart ahto serve to start it", entry["id"])
+				return nil, p2p.Coded(codes.AlreadyExists, fmt.Errorf("p2p: network %v is in the saved settings already; restart ahto serve to start it", entry["id"]))
 			}
 		}
 		return append(list, entry), nil
@@ -555,14 +557,20 @@ func pinNetworkFingerprint(ctx context.Context, id, ca, fingerprint string) (str
 // editNetworks is the shared edit of the saved settings file: apply changes the saved
 // p2p.networks list, and entry is what the by-hand hint shows when a config file sets
 // p2p.networks.
+//
+// The edit is read, change, write: settingsMu keeps two of them in one process (two
+// gateway calls) from losing each other's network.
 func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply func([]any) ([]any, error)) (string, error) {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok || tracer.SavedFile == "" {
-		return "", errors.New("p2p: no saved settings file; set " + EnvPrefix + "SETTINGS_FILE, or add the network to your config by hand")
+		return "", p2p.Coded(codes.FailedPrecondition, errors.New("p2p: no saved settings file; set "+EnvPrefix+"SETTINGS_FILE, or add the network to your config by hand"))
 	}
 	traced, err := tracer.Trace(ctx, nil)
 	if err != nil {
-		return "", err
+		// The settings do not load as they stand: the saved file is the usual cause.
+		return "", p2p.Coded(codes.FailedPrecondition, err)
 	}
 	for _, t := range traced {
 		if k := t.Key(); (k == "p2p.networks" || enable && k == "p2p.enabled") && t.Layer != "" && t.Layer != tracer.SavedFile {
@@ -570,16 +578,16 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 			if err != nil {
 				return "", err
 			}
-			return "", fmt.Errorf("p2p: %s is set in %s; add the network there by hand:\n%s", k, t.Layer, hint)
+			return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: %s is set in %s; add the network there by hand:\n%s", k, t.Layer, hint))
 		}
 	}
 	old, err := os.ReadFile(tracer.SavedFile)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+		return "", p2p.Coded(codes.Internal, err)
 	}
 	var tree map[string]any
 	if err := config.LoadDocument(old, &tree); err != nil {
-		return "", fmt.Errorf("p2p: the saved file does not read: %w", err)
+		return "", p2p.Coded(codes.FailedPrecondition, fmt.Errorf("p2p: the saved file does not read: %w", err))
 	}
 	var list []any
 	if p, ok := tree["p2p"].(map[string]any); ok {
@@ -595,13 +603,19 @@ func editNetworks(ctx context.Context, entry map[string]any, enable bool, apply 
 	}
 	next, err := config.Edit(old, values, nil)
 	if err != nil {
-		return "", err
+		return "", p2p.Coded(codes.Internal, err)
 	}
 	if _, err := tracer.Trace(ctx, next); err != nil {
 		return "", fmt.Errorf("p2p: the settings with network %s do not hold: %w", entry["id"], err)
 	}
-	return tracer.SavedFile, settings.WriteFile(tracer.SavedFile, next)
+	if err := settings.WriteFile(tracer.SavedFile, next); err != nil {
+		return "", p2p.Coded(codes.Internal, err)
+	}
+	return tracer.SavedFile, nil
 }
+
+// settingsMu serializes the edits of the saved settings file in this process.
+var settingsMu sync.Mutex
 
 // withInvite is text when the invite has an id (older invites have none, and cannot be spent).
 func withInvite(id, text string) string {
@@ -623,7 +637,7 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 	}
 	cfg, _ := config.FromContext[Settings](ctx)
 	if _, err := cfg.P2P.Network(id); err == nil {
-		return createdNetwork{}, fmt.Errorf("p2p: network %s exists already", id)
+		return createdNetwork{}, p2p.Coded(codes.AlreadyExists, fmt.Errorf("p2p: network %s exists already", id))
 	}
 	s, n, err := networkByID(ctx, id)
 	if err != nil {
@@ -633,11 +647,12 @@ func createNetwork(ctx context.Context, id string, listen []string) (createdNetw
 	if len(listen) > 0 {
 		entry["listen"] = listen
 	}
-	saved, err := saveNetwork(ctx, entry, !cfg.P2P.Enabled)
-	if err != nil {
-		return createdNetwork{}, err
-	}
+	// The key first: settings that name a network with no key must not be left behind.
 	_, pid, err := p2p.LoadKey(s.KeyPath(n), true)
+	if err != nil {
+		return createdNetwork{}, p2p.Coded(codes.Internal, err)
+	}
+	saved, err := saveNetwork(ctx, entry, !cfg.P2P.Enabled)
 	if err != nil {
 		return createdNetwork{}, err
 	}

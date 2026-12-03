@@ -623,20 +623,26 @@ func TestIdempotencyMQTT(t *testing.T) {
 	}
 }
 
-// A keyed write whose answer holds a secret is not keyed: the gateway would keep the invite
-// and its code until the key expires.
+// A write that carries a secret is not keyed: the gateway would keep the invite and its
+// code until the key expires. The call log keeps nothing of the same calls.
 func TestKeyedSkipsSecretRPCs(t *testing.T) {
-	seen := 0
+	want := map[string]bool{"p2p_create_invite": false, "p2p_join_network": false}
 	for _, rpc := range catalogRpcs() {
-		switch name := string(rpc.Method.FullName()); name {
-		case "ahto.p2p.v1.P2PService.CreateInvite", "ahto.p2p.v1.P2PService.JoinNetwork":
-			seen++
+		if Secret(rpc) {
 			if keyed(rpc) {
-				t.Errorf("%s is keyed: its answer would be kept for a replay", name)
+				t.Errorf("%s is keyed: its answer would be kept for a replay", rpc.Method.FullName())
+			}
+			if !keepsNothing(rpc.Tool) {
+				t.Errorf("%s is secret but the call log keeps its arguments", rpc.Tool)
 			}
 		}
+		if _, ok := want[rpc.Tool]; ok {
+			want[rpc.Tool] = Secret(rpc)
+		}
 	}
-	if seen != 2 {
-		t.Errorf("catalog holds %d of the 2 secret RPCs", seen)
+	for tool, secret := range want {
+		if !secret {
+			t.Errorf("%s is not secret", tool)
+		}
 	}
 }

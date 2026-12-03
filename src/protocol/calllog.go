@@ -424,8 +424,17 @@ func newLogID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// keepsNothing reports whether a tool's arguments and result are kept in no form: the
-// identity tools, and the p2p tools that carry an invite, a fingerprint or a one-time code.
-func keepsNothing(tool string) bool {
-	return strings.HasPrefix(tool, "identity_") || tool == "p2p_create_invite" || tool == "p2p_join_network"
-}
+// secretTools are the tools whose rpc is Secret, from the catalog.
+var secretTools = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{}
+	for _, rpc := range catalogRpcs() {
+		if Secret(rpc) {
+			out[rpc.Tool] = true
+		}
+	}
+	return out
+})
+
+// keepsNothing reports whether a tool's arguments and result are kept in no form: a tool
+// whose rpc is Secret (the identity tools, an invite, a one-time code).
+func keepsNothing(tool string) bool { return secretTools()[tool] }

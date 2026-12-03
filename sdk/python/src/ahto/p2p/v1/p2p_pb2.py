@@ -22,11 +22,12 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from ahto.base.v1 import options_pb2 as ahto_dot_base_dot_v1_dot_options__pb2
 from google.api import annotations_pb2 as google_dot_api_dot_annotations__pb2
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15\x61hto/p2p/v1/p2p.proto\x12\x0b\x61hto.p2p.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n\x13ListNetworksRequest\"H\n\x14ListNetworksResponse\x12\x30\n\x08networks\x18\x01 \x03(\x0b\x32\x14.ahto.p2p.v1.NetworkR\x08networks\"\x9e\x02\n\x07Network\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n\tadmission\x18\x02 \x01(\tR\tadmission\x12\x0e\n\x02\x63\x61\x18\x03 \x01(\tR\x02\x63\x61\x12 \n\x0b\x66ingerprint\x18\x04 \x01(\tR\x0b\x66ingerprint\x12\x17\n\x07peer_id\x18\x05 \x01(\tR\x06peerId\x12\x12\n\x04mode\x18\x06 \x01(\tR\x04mode\x12\"\n\x0creachability\x18\x07 \x01(\tR\x0creachability\x12\x18\n\x07members\x18\x08 \x01(\rR\x07members\x12\x1c\n\tconnected\x18\t \x01(\rR\tconnected\x12*\n\x06shares\x18\n \x03(\x0b\x32\x12.ahto.p2p.v1.ShareR\x06shares\"3\n\x05Share\x12\x12\n\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n\x06\x61\x63\x63\x65ss\x18\x02 \x01(\tR\x06\x61\x63\x63\x65ss\"*\n\x0eGetSelfRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"\x9b\x02\n\x0fGetSelfResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n\x04mode\x18\x03 \x01(\tR\x04mode\x12\x16\n\x06listen\x18\x04 \x03(\tR\x06listen\x12\x14\n\x05\x61\x64\x64rs\x18\x05 \x03(\tR\x05\x61\x64\x64rs\x12\"\n\x0creachability\x18\x06 \x01(\tR\x0creachability\x12\x18\n\x07routing\x18\x07 \x01(\rR\x07routing\x12\x34\n\tbootstrap\x18\x08 \x03(\x0b\x32\x16.ahto.p2p.v1.BootstrapR\tbootstrap\x12\x1f\n\x0blog_entries\x18\t \x01(\x04R\nlogEntries\"B\n\tBootstrap\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x1c\n\tconnected\x18\x02 \x01(\x08R\tconnected\",\n\x10ListPeersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"<\n\x11ListPeersResponse\x12\'\n\x05peers\x18\x01 \x03(\x0b\x32\x11.ahto.p2p.v1.PeerR\x05peers\"\x86\x01\n\x04Peer\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05\x61\x64\x64rs\x18\x03 \x03(\tR\x05\x61\x64\x64rs\x12\x1c\n\tdirection\x18\x04 \x01(\tR\tdirection\x12\x1d\n\nlatency_ms\x18\x05 \x01(\rR\tlatencyMs\"-\n\x11WatchPeersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"=\n\x12WatchPeersResponse\x12\'\n\x05peers\x18\x01 \x03(\x0b\x32\x11.ahto.p2p.v1.PeerR\x05peers\".\n\x12ListMembersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"D\n\x13ListMembersResponse\x12-\n\x07members\x18\x01 \x03(\x0b\x32\x13.ahto.p2p.v1.MemberR\x07members\"\xcd\x01\n\x06Member\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05roles\x18\x03 \x03(\tR\x05roles\x12\x34\n\x07\x65xpires\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\x12\x18\n\x07revoked\x18\x05 \x01(\x08R\x07revoked\x12\x12\n\x04live\x18\x06 \x01(\x08R\x04live\x12\x1c\n\tconnected\x18\x07 \x01(\x08R\tconnected\"s\n\x12GetMemberAtRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12*\n\x02\x61t\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x02\x61t\"\xb9\x01\n\x13GetMemberAtResponse\x12\x14\n\x05\x66ound\x18\x01 \x01(\x08R\x05\x66ound\x12\x12\n\x04live\x18\x02 \x01(\x08R\x04live\x12\x18\n\x07revoked\x18\x03 \x01(\x08R\x07revoked\x12\x12\n\x04name\x18\x04 \x01(\tR\x04name\x12\x14\n\x05roles\x18\x05 \x03(\tR\x05roles\x12\x34\n\x07\x65xpires\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\"n\n\x13\x43reateInviteRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x1f\n\x0bttl_seconds\x18\x02 \x01(\x03R\nttlSeconds\x12\x1c\n\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xb4\x01\n\x14\x43reateInviteResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x16\n\x06invite\x18\x02 \x01(\tR\x06invite\x12 \n\x0b\x66ingerprint\x18\x03 \x01(\tR\x0b\x66ingerprint\x12\x12\n\x04\x63ode\x18\x04 \x01(\tR\x04\x63ode\x12\x34\n\x07\x65xpires\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\"z\n\x12JoinNetworkRequest\x12\x16\n\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n\x0b\x66ingerprint\x18\x02 \x01(\tR\x0b\x66ingerprint\x12\x12\n\x04\x63ode\x18\x03 \x01(\tR\x04\x63ode\x12\x16\n\x06listen\x18\x04 \x03(\tR\x06listen\"\xce\x01\n\x13JoinNetworkResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12 \n\x0b\x66ingerprint\x18\x02 \x01(\tR\x0b\x66ingerprint\x12\x17\n\x07peer_id\x18\x03 \x01(\tR\x06peerId\x12\x1b\n\tinvite_id\x18\x04 \x01(\tR\x08inviteId\x12\x1a\n\x08settings\x18\x05 \x01(\tR\x08settings\x12)\n\x10restart_required\x18\x06 \x01(\x08R\x0frestartRequired\"H\n\x14\x43reateNetworkRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x16\n\x06listen\x18\x02 \x03(\tR\x06listen\"\x91\x01\n\x15\x43reateNetworkResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n\x08settings\x18\x03 \x01(\tR\x08settings\x12)\n\x10restart_required\x18\x04 \x01(\x08R\x0frestartRequired2\xe8\x08\n\nP2PService\x12s\n\rCreateNetwork\x12!.ahto.p2p.v1.CreateNetworkRequest\x1a\".ahto.p2p.v1.CreateNetworkResponse\"\x1b\x82\xd3\xe4\x93\x02\x15\"\x10/v1/p2p/networks:\x01*\x12\x82\x01\n\x0c\x43reateInvite\x12 .ahto.p2p.v1.CreateInviteRequest\x1a!.ahto.p2p.v1.CreateInviteResponse\"-\x82\xd3\xe4\x93\x02\'\"\"/v1/p2p/networks/{network}/invites:\x01*\x12r\n\x0bJoinNetwork\x12\x1f.ahto.p2p.v1.JoinNetworkRequest\x1a .ahto.p2p.v1.JoinNetworkResponse\" \x82\xd3\xe4\x93\x02\x1a\"\x15/v1/p2p/networks:join:\x01*\x12p\n\x0cListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1b\x90\x02\x01\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x12p\n\x07GetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\"*\x90\x02\x01\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x12w\n\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"+\x90\x02\x01\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x12\x7f\n\nWatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\".\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x7f\n\x0bListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"-\x90\x02\x01\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x12\x8c\x01\n\x0bGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\":\x90\x02\x01\x82\xd3\xe4\x93\x02\x31\x12//v1/p2p/networks/{network}/members/{peer_id}/atB4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x15\x61hto/p2p/v1/p2p.proto\x12\x0b\x61hto.p2p.v1\x1a\x1a\x61hto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x15\n\x13ListNetworksRequest\"H\n\x14ListNetworksResponse\x12\x30\n\x08networks\x18\x01 \x03(\x0b\x32\x14.ahto.p2p.v1.NetworkR\x08networks\"\x9e\x02\n\x07Network\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1c\n\tadmission\x18\x02 \x01(\tR\tadmission\x12\x0e\n\x02\x63\x61\x18\x03 \x01(\tR\x02\x63\x61\x12 \n\x0b\x66ingerprint\x18\x04 \x01(\tR\x0b\x66ingerprint\x12\x17\n\x07peer_id\x18\x05 \x01(\tR\x06peerId\x12\x12\n\x04mode\x18\x06 \x01(\tR\x04mode\x12\"\n\x0creachability\x18\x07 \x01(\tR\x0creachability\x12\x18\n\x07members\x18\x08 \x01(\rR\x07members\x12\x1c\n\tconnected\x18\t \x01(\rR\tconnected\x12*\n\x06shares\x18\n \x03(\x0b\x32\x12.ahto.p2p.v1.ShareR\x06shares\"3\n\x05Share\x12\x12\n\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n\x06\x61\x63\x63\x65ss\x18\x02 \x01(\tR\x06\x61\x63\x63\x65ss\"*\n\x0eGetSelfRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"\x9b\x02\n\x0fGetSelfResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12\x12\n\x04mode\x18\x03 \x01(\tR\x04mode\x12\x16\n\x06listen\x18\x04 \x03(\tR\x06listen\x12\x14\n\x05\x61\x64\x64rs\x18\x05 \x03(\tR\x05\x61\x64\x64rs\x12\"\n\x0creachability\x18\x06 \x01(\tR\x0creachability\x12\x18\n\x07routing\x18\x07 \x01(\rR\x07routing\x12\x34\n\tbootstrap\x18\x08 \x03(\x0b\x32\x16.ahto.p2p.v1.BootstrapR\tbootstrap\x12\x1f\n\x0blog_entries\x18\t \x01(\x04R\nlogEntries\"B\n\tBootstrap\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x1c\n\tconnected\x18\x02 \x01(\x08R\tconnected\",\n\x10ListPeersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"<\n\x11ListPeersResponse\x12\'\n\x05peers\x18\x01 \x03(\x0b\x32\x11.ahto.p2p.v1.PeerR\x05peers\"\x86\x01\n\x04Peer\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05\x61\x64\x64rs\x18\x03 \x03(\tR\x05\x61\x64\x64rs\x12\x1c\n\tdirection\x18\x04 \x01(\tR\tdirection\x12\x1d\n\nlatency_ms\x18\x05 \x01(\rR\tlatencyMs\"-\n\x11WatchPeersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"=\n\x12WatchPeersResponse\x12\'\n\x05peers\x18\x01 \x03(\x0b\x32\x11.ahto.p2p.v1.PeerR\x05peers\".\n\x12ListMembersRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\"D\n\x13ListMembersResponse\x12-\n\x07members\x18\x01 \x03(\x0b\x32\x13.ahto.p2p.v1.MemberR\x07members\"\xcd\x01\n\x06Member\x12\x17\n\x07peer_id\x18\x01 \x01(\tR\x06peerId\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05roles\x18\x03 \x03(\tR\x05roles\x12\x34\n\x07\x65xpires\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\x12\x18\n\x07revoked\x18\x05 \x01(\x08R\x07revoked\x12\x12\n\x04live\x18\x06 \x01(\x08R\x04live\x12\x1c\n\tconnected\x18\x07 \x01(\x08R\tconnected\"s\n\x12GetMemberAtRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12*\n\x02\x61t\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x02\x61t\"\xb9\x01\n\x13GetMemberAtResponse\x12\x14\n\x05\x66ound\x18\x01 \x01(\x08R\x05\x66ound\x12\x12\n\x04live\x18\x02 \x01(\x08R\x04live\x12\x18\n\x07revoked\x18\x03 \x01(\x08R\x07revoked\x12\x12\n\x04name\x18\x04 \x01(\tR\x04name\x12\x14\n\x05roles\x18\x05 \x03(\tR\x05roles\x12\x34\n\x07\x65xpires\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\"n\n\x13\x43reateInviteRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x1f\n\x0bttl_seconds\x18\x02 \x01(\x03R\nttlSeconds\x12\x1c\n\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xb4\x01\n\x14\x43reateInviteResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x16\n\x06invite\x18\x02 \x01(\tR\x06invite\x12 \n\x0b\x66ingerprint\x18\x03 \x01(\tR\x0b\x66ingerprint\x12\x12\n\x04\x63ode\x18\x04 \x01(\tR\x04\x63ode\x12\x34\n\x07\x65xpires\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x07\x65xpires\"z\n\x12JoinNetworkRequest\x12\x16\n\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n\x0b\x66ingerprint\x18\x02 \x01(\tR\x0b\x66ingerprint\x12\x12\n\x04\x63ode\x18\x03 \x01(\tR\x04\x63ode\x12\x16\n\x06listen\x18\x04 \x03(\tR\x06listen\"\xce\x01\n\x13JoinNetworkResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12 \n\x0b\x66ingerprint\x18\x02 \x01(\tR\x0b\x66ingerprint\x12\x17\n\x07peer_id\x18\x03 \x01(\tR\x06peerId\x12\x1b\n\tinvite_id\x18\x04 \x01(\tR\x08inviteId\x12\x1a\n\x08settings\x18\x05 \x01(\tR\x08settings\x12)\n\x10restart_required\x18\x06 \x01(\x08R\x0frestartRequired\"H\n\x14\x43reateNetworkRequest\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x16\n\x06listen\x18\x02 \x03(\tR\x06listen\"\x91\x01\n\x15\x43reateNetworkResponse\x12\x18\n\x07network\x18\x01 \x01(\tR\x07network\x12\x17\n\x07peer_id\x18\x02 \x01(\tR\x06peerId\x12\x1a\n\x08settings\x18\x03 \x01(\tR\x08settings\x12)\n\x10restart_required\x18\x04 \x01(\x08R\x0frestartRequired2\xf4\x08\n\nP2PService\x12s\n\rCreateNetwork\x12!.ahto.p2p.v1.CreateNetworkRequest\x1a\".ahto.p2p.v1.CreateNetworkResponse\"\x1b\x82\xd3\xe4\x93\x02\x15\"\x10/v1/p2p/networks:\x01*\x12\x88\x01\n\x0c\x43reateInvite\x12 .ahto.p2p.v1.CreateInviteRequest\x1a!.ahto.p2p.v1.CreateInviteResponse\"3\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02\'\"\"/v1/p2p/networks/{network}/invites:\x01*\x12x\n\x0bJoinNetwork\x12\x1f.ahto.p2p.v1.JoinNetworkRequest\x1a .ahto.p2p.v1.JoinNetworkResponse\"&\xc2\xf3\x18\x02 \x01\x82\xd3\xe4\x93\x02\x1a\"\x15/v1/p2p/networks:join:\x01*\x12p\n\x0cListNetworks\x12 .ahto.p2p.v1.ListNetworksRequest\x1a!.ahto.p2p.v1.ListNetworksResponse\"\x1b\x90\x02\x01\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/p2p/networks\x12p\n\x07GetSelf\x12\x1b.ahto.p2p.v1.GetSelfRequest\x1a\x1c.ahto.p2p.v1.GetSelfResponse\"*\x90\x02\x01\x82\xd3\xe4\x93\x02!\x12\x1f/v1/p2p/networks/{network}/self\x12w\n\tListPeers\x12\x1d.ahto.p2p.v1.ListPeersRequest\x1a\x1e.ahto.p2p.v1.ListPeersResponse\"+\x90\x02\x01\x82\xd3\xe4\x93\x02\"\x12 /v1/p2p/networks/{network}/peers\x12\x7f\n\nWatchPeers\x12\x1e.ahto.p2p.v1.WatchPeersRequest\x1a\x1f.ahto.p2p.v1.WatchPeersResponse\".\x82\xd3\xe4\x93\x02(\x12&/v1/p2p/networks/{network}/peers/watch0\x01\x12\x7f\n\x0bListMembers\x12\x1f.ahto.p2p.v1.ListMembersRequest\x1a .ahto.p2p.v1.ListMembersResponse\"-\x90\x02\x01\x82\xd3\xe4\x93\x02$\x12\"/v1/p2p/networks/{network}/members\x12\x8c\x01\n\x0bGetMemberAt\x12\x1f.ahto.p2p.v1.GetMemberAtRequest\x1a .ahto.p2p.v1.GetMemberAtResponse\":\x90\x02\x01\x82\xd3\xe4\x93\x02\x31\x12//v1/p2p/networks/{network}/members/{peer_id}/atB4Z2github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1;p2pv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,9 +38,9 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_P2PSERVICE'].methods_by_name['CreateNetwork']._loaded_options = None
   _globals['_P2PSERVICE'].methods_by_name['CreateNetwork']._serialized_options = b'\202\323\344\223\002\025\"\020/v1/p2p/networks:\001*'
   _globals['_P2PSERVICE'].methods_by_name['CreateInvite']._loaded_options = None
-  _globals['_P2PSERVICE'].methods_by_name['CreateInvite']._serialized_options = b'\202\323\344\223\002\'\"\"/v1/p2p/networks/{network}/invites:\001*'
+  _globals['_P2PSERVICE'].methods_by_name['CreateInvite']._serialized_options = b'\302\363\030\002 \001\202\323\344\223\002\'\"\"/v1/p2p/networks/{network}/invites:\001*'
   _globals['_P2PSERVICE'].methods_by_name['JoinNetwork']._loaded_options = None
-  _globals['_P2PSERVICE'].methods_by_name['JoinNetwork']._serialized_options = b'\202\323\344\223\002\032\"\025/v1/p2p/networks:join:\001*'
+  _globals['_P2PSERVICE'].methods_by_name['JoinNetwork']._serialized_options = b'\302\363\030\002 \001\202\323\344\223\002\032\"\025/v1/p2p/networks:join:\001*'
   _globals['_P2PSERVICE'].methods_by_name['ListNetworks']._loaded_options = None
   _globals['_P2PSERVICE'].methods_by_name['ListNetworks']._serialized_options = b'\220\002\001\202\323\344\223\002\022\022\020/v1/p2p/networks'
   _globals['_P2PSERVICE'].methods_by_name['GetSelf']._loaded_options = None
@@ -52,52 +53,52 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_P2PSERVICE'].methods_by_name['ListMembers']._serialized_options = b'\220\002\001\202\323\344\223\002$\022\"/v1/p2p/networks/{network}/members'
   _globals['_P2PSERVICE'].methods_by_name['GetMemberAt']._loaded_options = None
   _globals['_P2PSERVICE'].methods_by_name['GetMemberAt']._serialized_options = b'\220\002\001\202\323\344\223\0021\022//v1/p2p/networks/{network}/members/{peer_id}/at'
-  _globals['_LISTNETWORKSREQUEST']._serialized_start=101
-  _globals['_LISTNETWORKSREQUEST']._serialized_end=122
-  _globals['_LISTNETWORKSRESPONSE']._serialized_start=124
-  _globals['_LISTNETWORKSRESPONSE']._serialized_end=196
-  _globals['_NETWORK']._serialized_start=199
-  _globals['_NETWORK']._serialized_end=485
-  _globals['_SHARE']._serialized_start=487
-  _globals['_SHARE']._serialized_end=538
-  _globals['_GETSELFREQUEST']._serialized_start=540
-  _globals['_GETSELFREQUEST']._serialized_end=582
-  _globals['_GETSELFRESPONSE']._serialized_start=585
-  _globals['_GETSELFRESPONSE']._serialized_end=868
-  _globals['_BOOTSTRAP']._serialized_start=870
-  _globals['_BOOTSTRAP']._serialized_end=936
-  _globals['_LISTPEERSREQUEST']._serialized_start=938
-  _globals['_LISTPEERSREQUEST']._serialized_end=982
-  _globals['_LISTPEERSRESPONSE']._serialized_start=984
-  _globals['_LISTPEERSRESPONSE']._serialized_end=1044
-  _globals['_PEER']._serialized_start=1047
-  _globals['_PEER']._serialized_end=1181
-  _globals['_WATCHPEERSREQUEST']._serialized_start=1183
-  _globals['_WATCHPEERSREQUEST']._serialized_end=1228
-  _globals['_WATCHPEERSRESPONSE']._serialized_start=1230
-  _globals['_WATCHPEERSRESPONSE']._serialized_end=1291
-  _globals['_LISTMEMBERSREQUEST']._serialized_start=1293
-  _globals['_LISTMEMBERSREQUEST']._serialized_end=1339
-  _globals['_LISTMEMBERSRESPONSE']._serialized_start=1341
-  _globals['_LISTMEMBERSRESPONSE']._serialized_end=1409
-  _globals['_MEMBER']._serialized_start=1412
-  _globals['_MEMBER']._serialized_end=1617
-  _globals['_GETMEMBERATREQUEST']._serialized_start=1619
-  _globals['_GETMEMBERATREQUEST']._serialized_end=1734
-  _globals['_GETMEMBERATRESPONSE']._serialized_start=1737
-  _globals['_GETMEMBERATRESPONSE']._serialized_end=1922
-  _globals['_CREATEINVITEREQUEST']._serialized_start=1924
-  _globals['_CREATEINVITEREQUEST']._serialized_end=2034
-  _globals['_CREATEINVITERESPONSE']._serialized_start=2037
-  _globals['_CREATEINVITERESPONSE']._serialized_end=2217
-  _globals['_JOINNETWORKREQUEST']._serialized_start=2219
-  _globals['_JOINNETWORKREQUEST']._serialized_end=2341
-  _globals['_JOINNETWORKRESPONSE']._serialized_start=2344
-  _globals['_JOINNETWORKRESPONSE']._serialized_end=2550
-  _globals['_CREATENETWORKREQUEST']._serialized_start=2552
-  _globals['_CREATENETWORKREQUEST']._serialized_end=2624
-  _globals['_CREATENETWORKRESPONSE']._serialized_start=2627
-  _globals['_CREATENETWORKRESPONSE']._serialized_end=2772
-  _globals['_P2PSERVICE']._serialized_start=2775
-  _globals['_P2PSERVICE']._serialized_end=3903
+  _globals['_LISTNETWORKSREQUEST']._serialized_start=129
+  _globals['_LISTNETWORKSREQUEST']._serialized_end=150
+  _globals['_LISTNETWORKSRESPONSE']._serialized_start=152
+  _globals['_LISTNETWORKSRESPONSE']._serialized_end=224
+  _globals['_NETWORK']._serialized_start=227
+  _globals['_NETWORK']._serialized_end=513
+  _globals['_SHARE']._serialized_start=515
+  _globals['_SHARE']._serialized_end=566
+  _globals['_GETSELFREQUEST']._serialized_start=568
+  _globals['_GETSELFREQUEST']._serialized_end=610
+  _globals['_GETSELFRESPONSE']._serialized_start=613
+  _globals['_GETSELFRESPONSE']._serialized_end=896
+  _globals['_BOOTSTRAP']._serialized_start=898
+  _globals['_BOOTSTRAP']._serialized_end=964
+  _globals['_LISTPEERSREQUEST']._serialized_start=966
+  _globals['_LISTPEERSREQUEST']._serialized_end=1010
+  _globals['_LISTPEERSRESPONSE']._serialized_start=1012
+  _globals['_LISTPEERSRESPONSE']._serialized_end=1072
+  _globals['_PEER']._serialized_start=1075
+  _globals['_PEER']._serialized_end=1209
+  _globals['_WATCHPEERSREQUEST']._serialized_start=1211
+  _globals['_WATCHPEERSREQUEST']._serialized_end=1256
+  _globals['_WATCHPEERSRESPONSE']._serialized_start=1258
+  _globals['_WATCHPEERSRESPONSE']._serialized_end=1319
+  _globals['_LISTMEMBERSREQUEST']._serialized_start=1321
+  _globals['_LISTMEMBERSREQUEST']._serialized_end=1367
+  _globals['_LISTMEMBERSRESPONSE']._serialized_start=1369
+  _globals['_LISTMEMBERSRESPONSE']._serialized_end=1437
+  _globals['_MEMBER']._serialized_start=1440
+  _globals['_MEMBER']._serialized_end=1645
+  _globals['_GETMEMBERATREQUEST']._serialized_start=1647
+  _globals['_GETMEMBERATREQUEST']._serialized_end=1762
+  _globals['_GETMEMBERATRESPONSE']._serialized_start=1765
+  _globals['_GETMEMBERATRESPONSE']._serialized_end=1950
+  _globals['_CREATEINVITEREQUEST']._serialized_start=1952
+  _globals['_CREATEINVITEREQUEST']._serialized_end=2062
+  _globals['_CREATEINVITERESPONSE']._serialized_start=2065
+  _globals['_CREATEINVITERESPONSE']._serialized_end=2245
+  _globals['_JOINNETWORKREQUEST']._serialized_start=2247
+  _globals['_JOINNETWORKREQUEST']._serialized_end=2369
+  _globals['_JOINNETWORKRESPONSE']._serialized_start=2372
+  _globals['_JOINNETWORKRESPONSE']._serialized_end=2578
+  _globals['_CREATENETWORKREQUEST']._serialized_start=2580
+  _globals['_CREATENETWORKREQUEST']._serialized_end=2652
+  _globals['_CREATENETWORKRESPONSE']._serialized_start=2655
+  _globals['_CREATENETWORKRESPONSE']._serialized_end=2800
+  _globals['_P2PSERVICE']._serialized_start=2803
+  _globals['_P2PSERVICE']._serialized_end=3943
 # @@protoc_insertion_point(module_scope)

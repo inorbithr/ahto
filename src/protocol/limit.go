@@ -324,19 +324,12 @@ func callVisit(client, key, name string) (*visit, error) {
 	return &visit{client: client, key: key}, nil
 }
 
-// secretRPCs are the writes whose request or answer holds a secret (an invite, its one-time
-// code): no Idempotency-Key keeps their answer for a replay.
-var secretRPCs = map[string]bool{
-	"ahto.p2p.v1.P2PService.CreateInvite": true,
-	"ahto.p2p.v1.P2PService.JoinNetwork":  true,
-}
-
 // keyed says whether an Idempotency-Key applies to a call: a unary write that is not a
-// sign-in or sign-out, nor one whose answer is a secret (secretRPCs). A request over REST, JSON-RPC, GraphQL, gRPC or MCP is one call
-// under its header; a WebSocket or MQTT call has the key of its own frame (callVisit).
+// sign-in or sign-out, nor one that carries a secret (Secret). A request over REST,
+// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call has the key of its own frame (callVisit).
 func keyed(rpc *transcode.Rpc) bool {
 	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
-		!secretRPCs[string(rpc.Method.FullName())]
+		!Secret(rpc)
 }
 
 // idempotency keeps the answers of keyed writes, by client, person and key.

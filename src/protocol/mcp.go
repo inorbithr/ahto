@@ -255,6 +255,16 @@ func ReadOnly(rpc *transcode.Rpc) bool {
 	return level(rpc) == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
 }
 
+// Secret says whether an rpc carries a secret in its request or answer: its
+// (ahto.base.v1.tool) secret, or any identity_ tool. No replay store keeps its answer
+// (keyed) and the call log keeps none of its arguments or result.
+func Secret(rpc *transcode.Rpc) bool {
+	if h := hints(rpc); h != nil && h.GetSecret() {
+		return true
+	}
+	return strings.HasPrefix(rpc.Tool, "identity_")
+}
+
 // mayDestroy is the destructive hint of a write: its (ahto.base.v1.tool) destructive
 // when set, else false for one that only adds (an Add or a Sync) and true for any other
 // (a Remove, an Update, a Call or an agent's Run, which may change what is there). A

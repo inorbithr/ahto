@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,28 @@ type Ops struct {
 	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
 }
 
+// codedError is an error from an Op that names its gRPC code.
+type codedError struct {
+	code codes.Code
+	err  error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+// Coded tags an Op's error with the gRPC code the service answers with. An error with no
+// tag is a request that does not hold (INVALID_ARGUMENT).
+func Coded(code codes.Code, err error) error { return &codedError{code, err} }
+
+// opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
+func opError(err error) error {
+	var c *codedError
+	if errors.As(err, &c) {
+		return status.Error(c.code, err.Error())
+	}
+	return status.Error(codes.InvalidArgument, err.Error())
+}
+
 // WithOps sets the invite and join functions and returns the server.
 func (s *Server) WithOps(o Ops) *Server { s.ops = o; return s }
 
@@ -57,7 +80,7 @@ func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequ
 	}
 	res, err := s.ops.Create(ctx, req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, opError(err)
 	}
 	return res, nil
 }
@@ -75,7 +98,7 @@ func (s *Server) CreateInvite(ctx context.Context, req *p2pv1.CreateInviteReques
 	}
 	res, err := s.ops.Invite(ctx, req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, opError(err)
 	}
 	return res, nil
 }
@@ -90,7 +113,7 @@ func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest)
 	}
 	res, err := s.ops.Join(ctx, req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, opError(err)
 	}
 	return res, nil
 }

@@ -12,6 +12,7 @@ syntax = "proto3";
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 package ahto.p2p.v1;
 
+import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -24,7 +25,9 @@ service P2PService {
   // network that admits from a peer list (no CA) to the saved settings and makes this
   // node's key for it. The response carries the peer ID to give the other nodes. The
   // network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
-  // empty or bad id, a network that exists already, or a settings file that cannot take it.
+  // empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+  // for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+  // when the key or the settings file cannot be written.
   rpc CreateNetwork(CreateNetworkRequest) returns (CreateNetworkResponse) {
     option (google.api.http) = {
       post: "/v1/p2p/networks"
@@ -37,8 +40,9 @@ service P2PService {
   // in the invite. Nothing is stored: the invite and the code are shown once, and the
   // gateway does not log them. The invite grants nothing until an admin admits the joiner.
   // Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
-  // no CA key here or no membership log yet.
+  // no CA key here or no membership log yet; INTERNAL for a failure reading local files.
   rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
     option (google.api.http) = {
       post: "/v1/p2p/networks/{network}/invites"
       body: "*"
@@ -50,8 +54,10 @@ service P2PService {
   // the peer ID for the admin to admit. The network starts at the next restart of the
   // gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
   // for an invite that does not read, verify or match the fingerprint, an expired one, a
-  // missing code, or a settings file that cannot take the network.
+  // missing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+  // for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
   rpc JoinNetwork(JoinNetworkRequest) returns (JoinNetworkResponse) {
+    option (ahto.base.v1.tool) = {secret: true};
     option (google.api.http) = {
       post: "/v1/p2p/networks:join"
       body: "*"
