@@ -489,15 +489,15 @@ func TestCoreNotes(t *testing.T) {
 	}
 }
 
-// A core view has no describe_tools, and what it says of its tools stays small: a client
-// sends the whole tool list with every turn of a conversation.
+// A core view lists describe_tools, which names the tools it leaves out, and what it says
+// of its tools stays small: a client sends the whole tool list with every turn of a
+// conversation. The bare /mcp is the core view.
 func TestMCPCoreList(t *testing.T) {
 	_, url := serve(t, Settings{})
-	if names := toolNames(t, connectTo(t, url+"/mcp?tools=core")); slices.Contains(names, DescribeTools) {
-		t.Errorf("core view lists %s: %v", DescribeTools, names)
-	}
-	if names := toolNames(t, connectTo(t, url+"/mcp")); !slices.Contains(names, DescribeTools) {
-		t.Errorf("brief view lacks %s: %v", DescribeTools, names)
+	for _, q := range []string{"/mcp?tools=core", "/mcp", "/mcp?tools=all"} {
+		if names := toolNames(t, connectTo(t, url+q)); !slices.Contains(names, DescribeTools) {
+			t.Errorf("%s lacks %s: %v", q, DescribeTools, names)
+		}
 	}
 	for _, name := range []string{"source_get_schema", "source_get_commit", "function_list"} {
 		if (view{core: true}).has(name) {

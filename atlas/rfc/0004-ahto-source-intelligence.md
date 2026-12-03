@@ -4461,3 +4461,9 @@ A sync the schedule queued that finds nothing new aborts its run: no `crawl_runs
 manifest, so a gateway does not open the lake again for it. The syncer keeps the time it
 checked, the schedule counts from it, and the repository answer shows it as the last sync.
 A sync a person or a push asked for still records its run.
+
+## The MCP lists core tools by default (2026-12-03, ADR 0059)
+
+A bare `/mcp` and stdio list the 9 core tools and `describe_tools`, about 6 KB where every
+tool was about 65 KB. `?tools=all`, or `protocol.mcp.default_tools: all`, lists every tool,
+and every tool the allow and deny settings keep is callable by name from any list.

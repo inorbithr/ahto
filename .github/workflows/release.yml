@@ -277,3 +277,121 @@ jobs:
           export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
           dist/ahto-linux-amd64 bundle publish --prefix ahto --name ahto \
             --source "https://github.com/$REPO" --source-commit "$SHA" --id "$TAG"
+
+  # Proposes the Homebrew formula to the tap as a pull request (scripts/tap.sh, the shape the
+  # iohr CLI uses, SDK ADR 0010). It runs after the release exists and reads that release's
+  # SHA256SUMS, so a tap problem never blocks the release. The token is the owner's to create
+  # (AHTO_TAP_TOKEN, in the `release` environment, a token for the tap repository only); until it exists the job warns,
+  # names the secret in the step summary and skips. The token is in the env of the one step
+  # that needs it, and is never printed.
+  tap:
+    name: homebrew tap
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read # the release's SHA256SUMS
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        env:
+          AHTO_TAP_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+        run: |
+          if [ -z "$AHTO_TAP_TOKEN" ]; then
+            echo "::warning::homebrew tap skipped: release environment secret not set: AHTO_TAP_TOKEN"
+            echo "homebrew tap skipped: release environment secret not set (name only): AHTO_TAP_TOKEN" >>"$GITHUB_STEP_SUMMARY"
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AHTO_TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: scripts/tap.sh "$TAG" "$RUNNER_TEMP/release/SHA256SUMS"
+
+  # Builds a .deb per Linux archive (scripts/deb.sh, from the static musl binary), the signed
+  # APT repository (scripts/apt.sh) and uploads it to the bucket of the lake bundles, under
+  # apt/, public at https://lake.ahto.dev/apt (atlas/adr/0008). The upload is `ahto bundle
+  # upload-apt`, which signs with the same short-lived R2 credentials as `ahto bundle publish`
+  # (the bundle job's secrets and variables, scoped here to apt/); the one new secret is
+  # AHTO_APT_KEY, a signing key for this repository only. All live in the `release`
+  # environment (the owner's to create); until they exist the job warns, names the missing ones
+  # and skips. AHTO_APT_KEY is in the env of the apt.sh step only and the R2 secrets in the
+  # upload step only. Package files go up first and InRelease last, so a client never sees an
+  # index that names a file not there yet.
+  apt:
+    name: apt repository
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahto-*
+          path: dist
+          merge-multiple: true
+      # Presence only: the values are tested for emptiness and never printed.
+      - id: gate
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
+        run: |
+          missing=""
+          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_R2_API_TOKEN \
+            AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_APT_KEY; do
+            if [ -z "${!n}" ]; then missing="$missing $n"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::apt publish skipped: release environment secrets not set:$missing"
+            echo "apt publish skipped: release environment secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
+          grep ' ahto-linux-' "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          command -v apt-ftparchive >/dev/null || { echo "apt-ftparchive is missing on this runner" >&2; exit 1; }
+          for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/ahto-linux-$a.tar.gz" dist; done
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
+        run: scripts/apt.sh dist/apt dist/ahto_*.deb
+      - if: steps.gate.outputs.run == 'true'
+        env:
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
+        run: |
+          chmod +x dist/ahto-linux-amd64
+          export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
+          dist/ahto-linux-amd64 bundle upload-apt --dir dist/apt
