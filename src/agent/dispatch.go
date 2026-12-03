@@ -43,7 +43,8 @@ const MaxEgressHosts = 16
 // DispatchOptions is what runs agents on other peers and for them (RFC 0030).
 type DispatchOptions struct {
 	// Providers are the sandbox providers this peer runs dispatched runs in, by name.
-	// None means it takes no dispatched run, whatever agents.dispatch.accept says.
+	// None means it takes no dispatched run, whatever agents.dispatch.accept says;
+	// accept on with none answers FAILED_PRECONDITION.
 	Providers map[string]sandbox.Provider
 	// SignIn signs in at the peer gateway behind cc, whose node id is peerID, and answers
 	// the session to send with Dispatch; nil sends none (a peer with identity off then
@@ -329,8 +330,10 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 	switch {
 	case s.public.Load():
 		return status.Error(codes.PermissionDenied, "this gateway is public and runs no agents")
-	case !d.Accept || len(s.dispatch.Providers) == 0:
+	case !d.Accept:
 		return status.Error(codes.PermissionDenied, "this peer takes no dispatched runs (agents.dispatch.accept)")
+	case len(s.dispatch.Providers) == 0:
+		return status.Error(codes.FailedPrecondition, "no sandbox provider is configured on this peer (agents.dispatch.accept is on)")
 	case protocol.FromGateway(ctx, protocol.MDPerson) == "":
 		return status.Error(codes.PermissionDenied, "Dispatch needs a signed-in admin of the network; turn identity on")
 	}
