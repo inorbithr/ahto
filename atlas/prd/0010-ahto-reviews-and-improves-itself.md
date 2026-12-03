@@ -92,4 +92,4 @@ turns that answer into tracked work. Improvement depends on someone remembering 
   1 to 3), not yet merged. Goals met in the code and its tests: one ranked, evidenced list;
   `--write-tasks` files it under one self-review task and retires tasks whose signal clears,
   but only when that signal's pass completed. Not done: the nightly schedule (issue 514) and the
-  live top-five check on ahto's own lake (Study 0044).
+  live top-five check on ahto's own lake (Study 0051).
