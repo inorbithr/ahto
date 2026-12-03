@@ -878,3 +878,34 @@ func TestLogSpendsAnInvite(t *testing.T) {
 		t.Errorf("after a reload: %v", err)
 	}
 }
+
+// The psk is not the revocation boundary: a node that holds the network's psk but is revoked
+// in the log is refused at the gater, so a grant that reaches a node the log has since
+// revoked (a stale copy of the log) gives it nothing that the revoke does not already block.
+// Revoke does not rotate the psk, so this check is what keeps the revoked node out.
+func TestRevokedNodeWithPSKIsRefused(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "revoked-b")
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	writePSK(t, sa, sb)
+	sa.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
+	net := Network{ID: "acme", CA: ca, PSKFile: "acme.psk"}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onB := net
+	onB.Bootstrap = []string{addr(t, na, "tcp")}
+	nb := start(t, sb, onB)
+	if err := nb.Start(t.Context()); err == nil {
+		t.Error("a revoked node with the right psk connected")
+	}
+	if connected(na, b) {
+		t.Error("a holds a connection to revoked b")
+	}
+}

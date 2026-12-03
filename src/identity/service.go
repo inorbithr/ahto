@@ -49,6 +49,8 @@ const (
 // Lease is what identity reads of the authority lease.
 type Lease interface {
 	Serving() bool
+	// Voter reports whether this node is in the authority's voter set; only voters hold a lease.
+	Voter() bool
 	Status() authority.Status
 }
 

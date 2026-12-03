@@ -346,6 +346,8 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
 			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
 			&ucli.StringFlag{Name: "invite", Usage: "the invite id `ahto p2p join` printed: it spends the invite, and the log refuses a second peer under it"},
+			&ucli.DurationFlag{Name: "grant-ttl", Value: inviteTTL, Usage: "how long the grant opens, at most 168h (with --grant)"},
+			&ucli.StringFlag{Name: "grant", Usage: "the grant key `ahto p2p join` printed on the node (psk networks): prints the pre-shared key sealed to that node"},
 			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -355,7 +357,7 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 			}
 			return p2pSign(ctx, cmd, p2p.Entry{
 				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires, Invite: cmd.String("invite"),
-			})
+			}, grantHook(cmd))
 		},
 	}
 }
@@ -368,7 +370,7 @@ func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
 		ArgsUsage:   "<peer id>",
 		Flags:       []ucli.Flag{network, caKeyFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke})
+			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke}, nil)
 		},
 	}
 }
@@ -537,7 +539,12 @@ func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log)
 }
 
 // p2pSign signs e for the peer in the first argument into the local log.
-func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry) error {
+// signHook runs in p2pSign after the CA key and log are loaded and before the entry is signed;
+// a failure stops the sign, and the text it returns is printed after the entry.
+// It returns a second step, run once the entry is added with its hash, whose text is printed.
+type signHook func(ca crypto.PrivKey, s p2p.Settings, n p2p.Network, id peer.ID) (func(added p2p.Entry, hash string) (string, error), error)
+
+func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry, hook signHook) error {
 	if cmd.Args().Len() != 1 {
 		return fmt.Errorf("p2p %s: give one peer id", cmd.Name)
 	}
@@ -568,9 +575,22 @@ func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry) error {
 			e.Name = m.Name
 		}
 	}
+	var after func(p2p.Entry, string) (string, error)
+	if hook != nil {
+		if after, err = hook(key, s, n, id); err != nil {
+			return err
+		}
+	}
 	added, err := l.Add(key, e)
 	if err != nil {
 		return err
+	}
+	var extra string
+	if after != nil {
+		_, head := l.Head()
+		if extra, err = after(added, head); err != nil {
+			return err
+		}
 	}
 	if err := l.Save(logPath); err != nil {
 		return err
@@ -584,7 +604,7 @@ func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry) error {
 		m, _ := l.Member(id)
 		fmt.Fprintf(&b, ", roles %s, expires %s", strings.Join(m.Roles, ","), expiresText(m.Expires))
 	}
-	fmt.Fprintf(&b, "\nlog: %s, %d entries\n\nSend it out with `ahto p2p publish`, or SIGHUP a node that uses this log file.\n", logPath, l.Len())
+	fmt.Fprintf(&b, "\nlog: %s, %d entries\n\nSend it out with `ahto p2p publish`, or SIGHUP a node that uses this log file.\n%s", logPath, l.Len(), extra)
 	_, err = fmt.Fprint(cmd.Root().Writer, b.String())
 	return err
 }

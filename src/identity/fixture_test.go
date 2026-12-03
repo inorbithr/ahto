@@ -158,9 +158,11 @@ func setSession(hdr metadata.MD) string {
 
 // testLease is a lease that serves or not, as a test sets it.
 type testLease struct {
-	serving bool
-	status  authority.Status
+	serving  bool
+	nonVoter bool // not in authority.voters
+	status   authority.Status
 }
 
+func (l *testLease) Voter() bool              { return !l.nonVoter }
 func (l *testLease) Serving() bool            { return l.serving }
 func (l *testLease) Status() authority.Status { return l.status }
