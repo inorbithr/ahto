@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct)."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7)."
 ---
 
 ## The question
@@ -417,6 +417,58 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   - lookup-solgo-04, one seed: `source_search` with `kinds: ["line"]`, which is not a
     search kind. The model searched again without it.
 
+### Public rerun on main (2026-12-03, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same eight kinds of question, one on golang/go (at `c58fec1c`) and one on tokio (at
+`d64421a1`) each, so every question and answer can be checked by anyone. A third arm,
+files, git and ahto, has the shell tools and the ahto MCP together. The gateway was built
+from main (`5e2c607a`); `ahto bench history run` with the write token, three seeds. Wall
+time 4 min 27 s, model spend 3.06 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 47/48 | 6.73 (2.12) | 6.30 | 2.15 | 0.0214 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.83 (2.56) | 6.01 | 2.17 | 0.0238 | 4 |
+| ahto alone | 48 | 47/48 | 8.46 (2.52) | 7.85 | 2.81 | 0.0185 | 15 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.5, 2.0 | 8.5, 2.0 | 8.3, 2.0 |
+| definition | 8.3, 3.0 | 6.3, 2.0 | 6.4, 2.0 |
+| dir author | 8.7, 2.7 | 9.0, 2.2 | 6.9, 2.2 |
+| first added | 5.7, 2.0 | 5.9, 2.7 | 6.9, 2.5 |
+| methods | 8.2, 3.5 | 6.0, 2.0 | 7.0, 2.0 |
+| package size | 11.2, 4.7 | 4.5, 2.0 | 4.6, 2.0 |
+| recent hot | 9.7, 2.7 | 7.3, 2.5 | 6.8, 2.5 |
+| requires | 7.4, 2.0 | 7.1, 2.0 | 6.9, 2.0 |
+
+- Files, git and ahto answers all 48. ahto alone is 14% cheaper a run than files and git
+  (0.0185 against 0.0214 USD) and 1.73 s slower in the mean; it makes 1.81 tool calls a
+  run, against 1.15 for files and git. Paired bootstrap intervals on right answers include
+  0 for every pair of arms.
+- The same questions ran at 12:28 the same day on an earlier build: files and git
+  47/48, 6.68 s, 0.0234 USD; files, git and ahto 48/48, 6.72 s, 0.0268 USD; ahto alone 48/48,
+  7.77 s, 0.0230 USD. Between the two runs ahto alone got 20% cheaper a run and 0.69 s
+  slower; files and git moved 9% on cost with no change to its tools, which is the noise
+  between runs.
+- ahto alone is fastest at `first added` (5.7 s, two turns, `oldest_first`). Its slowest is
+  `package size` (11.2 s, 4.7 turns): it writes SQL over `path_changes` instead of calling
+  `language_breakdown` with `args.path`, gets an empty answer on golang/go, then lists the
+  folder.
+- The misses:
+  - ahto alone, lookup-go-02, one seed: answered `src/go.mod` for the most changed file;
+    its first query was refused (below), and the second ran on the default branch head
+    instead of the asked commit.
+  - files and git, lookup-tokio-07, one seed: answered 15 call sites.
+- The 19 refused calls, each but the one above in a run that still answered right:
+  - 11 reads with no `repo` in a lake of ten repositories: `source_get_file` with a
+    commit (4; #603 fixes these, merged after this build), `source_get_file` with a path
+    only (3), and `source_list_history` with a path only (4, in files, git and ahto).
+    Resolving the repository from a path alone is a follow-up.
+  - 6 queries of `commits_of(repo, '<commit id>')`: the only mode is `head`. Taking a commit
+    there is a follow-up.
+  - 2 queries with an ambiguous column after a join.
+
 ### Requires replaced by a local folder (2026-12-03)
 
 - Cause of the peerd-08 miss: peerd's `go.mod` replaces three of its requires with local
@@ -744,6 +796,72 @@ source and function tests that touch the built-ins pass in 17 s.
 
 `ahto sync` skips the parse when the refs did not move, so a parser version bump still
 needs one `ahto parse`.
+
+## Rust exported_api counted pub(crate) (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on some public lookup questions of the
+2026-12-03 run.
+
+### Found
+
+On tokio "the public methods of `Notify`", ahto alone never called `exported_api`: it read
+`notify.rs` over 800-line ranges, 16,000 to 19,000 input tokens a run. `exported_api`
+answered 8 rows where the answer is 7: `pub(crate) fn lock_waiter_list` was counted as
+exported, because the parser took any visibility modifier for `pub`. golang/go's
+`strings.Builder` answered right (9 rows, 143 ms).
+
+### Decided and built
+
+ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersion` 5.
+
+### Proof
+
+- Test `TestRustExportsOnlyPlainPub`: a struct, an impl, constants and fields with every
+  visibility. On main the 7 `pub(...)` items come out exported; now it passes. `go
+  test ./src/parse` passes in 8.3 s.
+- `ahto parse --repo tokio-rs/tokio`: 16,788 blobs in 11.6 s. Then `exported_api`
+  container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
+  `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
+
+### Not done
+
+Whether the model now trusts `exported_api` shows in the next bench run on tokio.
+
+## A file read with a commit and no repository (2026-12-03)
+
+### Asked
+
+On the History bench, `source_get_file` for `src/strings/builder.go` on golang/go, with a
+commit id and no repository, answered `not_found`. The model then asked again with the
+repository named.
+
+### Found
+
+The tree step found the file through `repoAt` (the one repository holding the commit). The
+ranged text step then read the blob through `s.blob`, which looks the repository up by the
+request's name. The name was empty, and with more than one repository in the lake the
+answer was `NotFound` ("the lake has 2 repositories").
+
+### Decided and built
+
+ADR 0056: `GetFile` names the repository the commit picked (`Server.repoOf`) before any
+read, so every step reads the same one.
+
+### Proof
+
+Test `TestGetFileRangeRepoFromCommit` builds a lake of two repositories and reads lines 1 to
+4 of a file with a commit (full and 8-character) and no repository. On main it fails with
+"the lake has 2 repositories"; with the fix it answers the lines and `total_lines` 10 (3.7 s).
+With neither a repository nor a commit it still answers `NotFound`. The get_file, raw,
+search index, manifest, deps, agent tools and syntax tests in `./src/source` pass in
+77.6 s.
+
+### Not done
+
+A path with neither a repository nor a commit (the tokio lookup task asked one) is not
+resolved by the path.
 
 ## Not done
 

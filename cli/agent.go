@@ -428,5 +428,6 @@ func signInLocal(ctx context.Context, cfg Settings, cc grpc.ClientConnInterface,
 	case codes.FailedPrecondition, codes.Unimplemented:
 		return ctx, nil // identity is off
 	}
+	// Anything else, NOT_FOUND "no genesis yet" included, is shown: identity is on.
 	return ctx, err
 }

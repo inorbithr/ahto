@@ -483,8 +483,8 @@ request, and the R2 source fetches new credentials five minutes before expiry, s
 longer than one TTL keeps valid credentials. Source: Cloudflare API reference, R2 temporary
 credentials, https://developers.cloudflare.com/api/resources/r2/subresources/temporary_credentials/methods/create/
 (fetched 2026-12-03; the body field is `bucket`, one name). The old pair
-`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` stays only as the path for storage
-without that API (MinIO, S3), and is used only when none of the three R2 settings is set.
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` is gone (issue 562, owner's call
+2026-12-03): the three R2 settings are required, and there is no MinIO or S3 path.
 
 Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
 sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
@@ -687,6 +687,15 @@ moves a reused id to the end so `Prune` cannot delete the newest bundle, and `St
 syncs the temporary file and the folder before and after the rename. A failed-unit alert for
 `ahto-bundle.service` is a follow-up issue, not built.
 
+2026-12-03, publisher review leftovers (fix/bundle-review-leftovers, refs #535): `latest.sig`
+removed from the package doc (the signature is embedded in `latest.json`); `objstore` now uses
+a client with a 2 hour timeout instead of `http.DefaultClient`, and its retry wait ends when
+the context does (tested); `bundle.Build` tests for a size mismatch and for names that escape
+the bundle root; the missing-settings check moved to `checkPublishEnv` and is tested to name
+variables and never values; `Publisher.Now` kept, it is the same clock injection the repo uses
+elsewhere (`source`, `depwatch`, `task`), and is now commented as such. The download side
+(#535) must check `latest.json`'s `ManifestSHA256` against the manifest it fetches.
+
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
 checks signatures with the query string, signed body hashes and part checksums; the bundle
@@ -700,7 +709,7 @@ cannot vouch for; the upload listing is paged; the file read is bounded by the s
 transport errors no longer show the internal query marker; and two AWS documentation vectors
 check the signer. Not proven live (#551, #552).
 
-2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`.
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`. Superseded by the #562 entry below (now environment secrets, see #597).
 It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
 `ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
 release. Repository secrets it expects (the owner creates them, none exist yet):
@@ -731,6 +740,14 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 
 2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
 
+<<<<<<< ours
+2026-12-03, R2 settings only (#562): the release job's `bundle` steps pass `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and `AHTO_PUBLISH_R2_PARENT_KEY_ID` (to the publish step and the presence gate only; the crawl step has none) instead of the key pair, and the gate names them when unset. The key pair is removed from the code too: `publishSettings` in `cli/bundle.go` is the one reader (six names, one error that names the missing ones and no value), and `bundlePublish` always takes temporary credentials through the existing `objstore.TempSource` and `objstore.TempRequest` (r2temp.go, #545), so nothing was added to `src/objstore` and there is no second reader. Decided: a no-API storage path (MinIO, S3) is not a use case for the release or the demo timer, and two credential paths doubled the settings to test; a later need can come back as its own issue. The schedule test now runs through the `objstoretest` fake plus a small Cloudflare API fake and proves the session token signs every request. `docs/development.md`, `docs/commands.md`, `scripts/bundle-publish.sh` and the demo study name the new settings. The three R2 secrets already exist in the repository (checked by name, 2026-12-03). The same check found the endpoint and bucket are repository variables, not secrets, so the job now reads them as `vars.` (it read `secrets.` and would have skipped); `AHTO_PUBLISH_KEY` is not set yet. Not proven live: a tagged release.
+
+2026-12-03, release environment (#597, refs #590, #562): the bundle job in `release.yml` runs in the `release` environment (`environment: release`; nothing else in the workflow changed). The four secrets are the ones #590 introduced: `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` and `AHTO_PUBLISH_KEY`. The owner creates the environment with a tag rule `v*` and moves those four into it. The R2 endpoint and bucket stay repository variables (`vars.AHTO_PUBLISH_S3_ENDPOINT`, `vars.AHTO_PUBLISH_S3_BUCKET`), which still reach an environment job. Not proven live: the owner sets up the environment.
+
+2026-12-03, multipart lifecycle (#552, refs #527, #532): finding, R2 already has a default rule that expires incomplete multipart uploads 7 days after they start (Cloudflare "Object lifecycles", read 2026-12-03), so nothing leaks without ours; the explicit rule shortens it to 3 days. Decision: config is `scripts/r2-lifecycle.json` in the format of the R2 lifecycle API (`abortMultipartUploadsTransition`, `maxAge` in seconds, empty prefix = every key), applied by the owner with `wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json` (wrangler is how the company already manages Cloudflare; `set` replaces all rules, documented in `docs/development.md`). Rework after #590 removed the S3 key pair: the owner can also apply the same file with `curl -X PUT` on `/accounts/{account}/r2/buckets/{bucket}/lifecycle` (token from env, nothing printed). Check: `ahto doctor` gets a "bucket lifecycle" line, only when the publish API token, account id and bucket are set. It reads the rules with `GET` on that path through `objstore.AbortRule`, which shares one Cloudflare round trip (`cloudflareCall`) with `TempCredentials`, and `publishAPIBase` is the test seam; no second API client and no S3 read (the scoped temporary credentials cannot read bucket settings). It warns on none, on a rule over 7 days, or on a refused read. The API reference lists no token permission for the read (read 2026-12-03); setting needs Workers R2 Storage Write. No new command. Proven: httptest fake of the Cloudflare API (answer shape from the API reference), cases 3 days, rounding up, disabled, narrow prefix, no rules, other rule only, a refusal that does not leak the token, and the doctor levels. The earlier local RustFS run covered the S3 form of the rule and the removed S3 read, so it is not a proof of this check. Not proven live: the owner's bucket does not exist, neither the wrangler nor the curl apply has been run, and whether the publish token may read lifecycle is not known.
+||||||| base
+=======
 2026-12-03, setup offer (closes #557, stacked on PR #549): `ahto setup` now ends with an offer
 to download the crawl bundle. The manifest read is split out of `Fetch` (`resolve`) and
 exposed as `Fetcher.Preview`, which takes no lock, writes nothing and requests only
@@ -761,3 +778,4 @@ helper each. `lakeRig` was not folded onto `bundletest`: its 20 tests reach into
 fake bucket and request hooks, so moving them to an external test package is not small; it
 stays a follow-up.
 
+>>>>>>> theirs

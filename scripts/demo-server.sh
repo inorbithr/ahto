@@ -15,7 +15,7 @@ site=${DOMAIN:+https://$DOMAIN and }http://:80
 named=
 [[ -n ${DOMAIN:-} ]] && named=$(printf '%s {\n\timport demo\n}\n' "$DOMAIN")$'\n'
 
-apt-get install -y -qq caddy ufw git time python3 >/dev/null
+apt-get install -y -qq caddy ufw git time python3 jq >/dev/null
 
 id ahto >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto --create-home --shell /usr/sbin/nologin ahto
 install -d -o ahto -g ahto /var/lib/ahto/lake
@@ -83,12 +83,32 @@ ReadWritePaths=/var/lib/ahto
 WantedBy=multi-user.target
 EOF
 
+# One alert for every timer's service (#550): OnFailure= starts this, which logs at crit and,
+# when the owner made /etc/ahto/alert.env with AHTO_ALERT_WEBHOOK, posts to that webhook.
+# The file is optional (the leading - in EnvironmentFile); the repository holds no value.
+cat >/etc/systemd/system/ahto-failed@.service <<'EOF'
+[Unit]
+Description=alert that %i failed
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+EnvironmentFile=-/etc/ahto/alert.env
+ExecStart=/opt/ahto/src/scripts/unit-failed.sh %i
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EOF
+
 # The advisory feeds (OSV, KEV, EPSS) are refreshed by a timer through the CLI, which
 # waits for the lake lock like a crawl; the gateway picks up the new manifest itself.
 cat >/etc/systemd/system/ahto-advisories.service <<'EOF'
 [Unit]
 Description=ahto advisory feeds refresh
 After=network-online.target ahto.service
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
@@ -127,6 +147,7 @@ install -d -o ahto -g ahto -m 755 /srv/ahto-site/speed
 cat >/etc/systemd/system/ahto-speed.service <<'EOF'
 [Unit]
 Description=ahto speed pass for the site
+OnFailure=ahto-failed@%n.service
 After=network-online.target
 Wants=network-online.target
 
@@ -177,6 +198,7 @@ Description=ahto language bundles to S3-compatible storage
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/ahto/publish.env
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
@@ -205,6 +227,60 @@ Description=look for a moved language tip every night; the script decides if a b
 [Timer]
 OnCalendar=*-*-* 04:30:00 UTC
 RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# Nightly self-review (issue 514, atlas/rfc/0040 step 3): `ahto self-review --nightly` files
+# the top findings into the task tree. The unit and timer are installed but the timer is NOT
+# enabled below, and the command is a no-op until self_review.nightly is true in the config.
+# Both are the owner's, after the spot check in atlas/studies/0051 agrees on four of five.
+# To go live: point it at a non-public gateway (see the unit), then
+# systemctl enable --now ahto-self-review.timer  (and self_review.nightly: true).
+cat >/etc/systemd/system/ahto-self-review.service <<'EOF'
+[Unit]
+Description=ahto self-review nightly run (files the top findings as tasks)
+After=network-online.target ahto.service
+Wants=ahto.service
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+UMask=0027
+# The lake is read without a lock (lake.Read: the analysis, selectRepo and the function
+# service all open it that way), so it works while ahto serve runs; the task file is held by
+# serve, so the run writes through the gateway (--gateway).
+# NEEDS A NON-PUBLIC GATEWAY. The demo runs `public: true`, and a public gateway refuses the
+# whole task service, to a loopback caller with the write token as well (task.Server.store:
+# "tasks are the owner's own"; test TestTaskCommandGatewayPublic). With allow_remote there is
+# no write token either. So on this demo the run files nothing: keep the timer disabled
+# until it points at a private gateway (public: false, loopback only) that holds the tasks.
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly --gateway 127.0.0.1:8080
+TimeoutStartSec=2h
+MemoryMax=3G
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/ahto
+EOF
+
+cat >/etc/systemd/system/ahto-self-review.timer <<'EOF'
+[Unit]
+Description=run the ahto self-review every night (not enabled until the spot check agrees)
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+RandomizedDelaySec=15min
 
 [Install]
 WantedBy=timers.target

@@ -20,7 +20,7 @@ var noirPrimitive = set("Field", "bool", "str", "u1", "u8", "u16", "u32", "u64",
 	"i8", "i16", "i32", "i64", "i128", "Self")
 
 func noirVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
-	exported := n.kid("visibility_modifier") != nil
+	exported := t.rustPub(n)
 	switch n.kind {
 	case "import":
 		t.noirImport(n)

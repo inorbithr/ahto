@@ -155,6 +155,13 @@ func (s *Service) AdmitWorkload(ctx context.Context, req *identityv1.AdmitWorklo
 	if g, ok := s.log.Snapshot().Lookup(pid); ok && g.Live {
 		return nil, status.Error(codes.FailedPrecondition, "the peer is admitted already")
 	}
+	// The log refuses an admit of a live peer from reader 5 on (p2p apply), so the check
+	// above is only the better message and the log is the guard once the entry is written.
+	if s.log.Snapshot().Rotation().MinReader < p2p.AdmitReader {
+		if _, err := s.write(p2p.Draft{Kind: p2p.KindMinReader, Arg: p2p.AdmitReader}, cur.cred, "needed by the workload admit guard"); err != nil {
+			return nil, err
+		}
+	}
 	d := p2p.Draft{Kind: p2p.KindAdmit, Arg: 1 << (tr - 1), F: [][]byte{[]byte(pid), []byte(req.GetName()), nil}}
 	if _, err := s.write(d, cur.cred, ""); err != nil {
 		return nil, err
