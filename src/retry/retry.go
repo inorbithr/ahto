@@ -5,6 +5,8 @@ package retry
 import (
 	"context"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // Base is the pause before the second try; each later pause doubles.
@@ -70,12 +72,5 @@ func (p Policy) wait(ctx context.Context, d time.Duration) error {
 		p.Sleep(d)
 		return ctx.Err()
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return tick.Sleep(ctx, d)
 }

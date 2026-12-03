@@ -698,8 +698,8 @@ elsewhere), plus `src/sandbox/firecracker/jail_linux.go`, which asks Statfs for 
 and was left alone (Linux only, different question).
 Built:
 - #560: `src/retry` (`Policy.Do`: attempts, doubling pause from 250 ms, stops when the context
-  ends, the callback says whether an error is retryable). The wait is a timer in a select
-  with `ctx.Done`, so a cancel cuts a pause short; each pause is capped at 5 s and the shift
+  ends, the callback says whether an error is retryable). The wait is `tick.Sleep` (the one
+  cancellable timer, also used by `src/lake`), so a cancel cuts a pause short; each pause is capped at 5 s and the shift
   is guarded against overflow (review round 1). `objstore.Client.do` and the
   fetcher use it; both loops and the fetcher's `attempts` and `wait` are deleted. One change
   in behaviour: objstore pauses double (250, 500 ms) where they were linear (250, 500, 750).

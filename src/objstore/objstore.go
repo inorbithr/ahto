@@ -49,7 +49,7 @@ type Client struct {
 	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
-	// tried; 0 is 3 (see src/retry). Sleep waits between tries; nil is time.Sleep.
+	// tried; 0 is 3 (see src/retry). Sleep waits between tries; nil waits on a timer that ends with ctx.
 	Attempts int
 	Sleep    func(time.Duration)
 	// Now is the signing clock; nil is time.Now.

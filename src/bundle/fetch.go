@@ -55,7 +55,7 @@ type Fetcher struct {
 	// Attempts is how many times one request or file is tried; 0 is 3.
 	Attempts int
 	Client   *http.Client
-	// Sleep waits between attempts; nil is time.Sleep.
+	// Sleep waits between attempts; nil waits on a timer that ends with ctx (src/retry).
 	Sleep func(time.Duration)
 	// Free reports the bytes free on the volume that holds dir; nil asks the system. A
 	// system that does not say skips the disk check.
