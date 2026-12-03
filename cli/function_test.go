@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 )
 
 // function list finds the built-ins by category and words; function call runs one on
 // the only repository of the lake and prints its rows as csv and json; an unknown
 // function and an argument that is not key=value give a short error.
 func TestFunctionCommand(t *testing.T) {
-	needArrow(t)
+	duckdbtest.NeedArrow(t)
 	ahto, lakeDir, _ := lakeCLI(t)
 
 	sec := ahto("function", "list", "--category", "security", "-o", "json")

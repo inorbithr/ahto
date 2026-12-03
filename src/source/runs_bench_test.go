@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -16,9 +16,7 @@ import (
 // four people: an admin reads every run, a member only the 500 it started, through the
 // bound started_by filter (RFC 0042 chunk 5). The two must cost the same.
 func BenchmarkRunBuiltins(b *testing.B) {
-	if !duckdb.ArrowBuilt {
-		b.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(b)
 	w := gittest.Init(b)
 	gittest.Commit(b, w, "a.go", "package a\n", "add a")
 	gittest.Git(b, w, "tag", "v1")
