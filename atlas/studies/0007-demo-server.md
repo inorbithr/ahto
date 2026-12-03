@@ -1340,6 +1340,24 @@ ready pull request, then deploy.
   emails).
 - **MCP tools.** A bare `tools/list` at `https://demo.ahto.dev/api/mcp` lists 11 tools, about 6 KB.
 
+## Demo at 56bc1f03: head index built once per state, MCP core tools (2026-12-03)
+
+- **Shipped.** main 56bc1f03 (served version `v0.1.5-88-g56bc1f03`) after main CI passed on
+  that commit. It includes #654 (closes #655): the head file index is built once per state, by
+  whichever comes first of a read, `holdersOfPath` or the background step, so a cold read no
+  longer races the warm-up. It also includes #660 (`explain_symbol`, `explain_change`, `impact`
+  and `relevant_tests` as direct read-only core tools) and #659 (Windows MSI and winget
+  packaging, which needs no server change). Before the merges, #654 and #660 each had a
+  bench against main with no row slower and an MCP smoke run with answers identical to main's.
+- **Deployed.** `UI=1 scripts/deploy.sh` from a `git archive` export, started 22:55:52 UTC,
+  done 22:56:17 UTC.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/` answered
+  200. The server reported the version above after the restart.
+- **Public safety.** The check over the demo and ahto.dev found no hit; every finding was a
+  dismissed loopback, documentation address, placeholder path or masked email.
+- **MCP tools.** A bare `tools/list` at `https://demo.ahto.dev/api/mcp` is about 8.5 KB and now
+  names `explain_symbol`, `explain_change`, `impact` and `relevant_tests` beside the source tools.
+
 ## Bundle timer (2026-12-03, not deployed)
 
 Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
