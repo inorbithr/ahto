@@ -101,6 +101,61 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
   build cache already makes a second `mise install` quick.
 
+## Follow-up: probe of the published APT repository (#602, 2026-12-03)
+
+Asked: a skipped or failed apt job leaves the release run green (found in the review of
+#594), so a stale or broken `InRelease` would go unseen. Alert on a failed fetch, a bad
+signature, or an expired or old Release date.
+
+Found: the demo server already runs its checks as oneshot systemd units on timers, each with
+`OnFailure=ahto-failed@%n.service`, which `scripts/unit-failed.sh` turns into a crit journal
+line and an optional webhook post (#550, `scripts/demo-server.sh`). No monitor of a published
+artifact existed, so there was nothing to extend but that alert path. gpg is on the build
+server, not on every Mac, so the test skips without it.
+
+Decided: one shell script and one timer, on that existing path, no new service.
+- `scripts/apt-probe.sh [--base URL] [--key FILE] [--max-age-days N]` fetches
+  `dists/stable/InRelease` (default `https://lake.ahto.dev/apt`), verifies it with `gpgv`
+  against a key the owner pins at `/etc/ahto/apt/ahto.gpg`, and exits 1 with one line on a
+  fetch error, a bad or tampered signature, a missing `Date`, a `Valid-Until` in the past, or
+  a `Date` older than 35 days (a monthly release plus slack). Exit 0 when healthy.
+- The key is pinned on the server and never fetched from the repository it checks; otherwise
+  a hijacked bucket would vouch for itself.
+- `ahto-apt-probe.service` and `.timer` (daily, 06:00 UTC) are written by `demo-server.sh`
+  but not enabled: the endpoint, the key secret and a first publishing release run do not
+  exist yet. The unit skips while the key file is absent. Going live is placing the key and
+  `systemctl enable --now ahto-apt-probe.timer`; then #602 closes.
+- The unit keeps `DynamicUser=yes`, like `ahto-failed@.service`, the other small unit in
+  `demo-server.sh` that reads nothing of the lake, and gets `MemoryMax=256M`.
+  `ahto-bundle.service` uses the fixed user `ahto-publish` only because it needs the lake
+  group and a state dir; the probe needs neither. So the pinned key must be a public key,
+  mode 0644, in directories every user can traverse (`/etc/ahto` and `/etc/ahto/apt` mode
+  0755). Stated in the script header too.
+- An armored pinned key needs `gpg` to dearmor it; the probe checks `command -v gpg` and
+  fails with one line when it is missing. A binary key needs only `gpgv`.
+- A `Date` more than 1 day in the future fails (a wrong clock or a forged date); before, a
+  negative age passed.
+- The date parsing is GNU `date`. The BSD `date -j` fallback is best-effort and untested,
+  and the test script is Linux-only (it uses GNU `date -d`).
+- No `.github/` change.
+
+Built and proved: `mise run apt:probe:test` (`scripts/apt-probe-test.sh`) makes a
+throwaway key in a temp `GNUPGHOME`, signs small `InRelease` files, serves them on a free
+loopback port and checks the healthy case (binary and armored key) and eleven failures: 404,
+refused connection, wrong signer, tampered body, no `Date`, a `Date` 3 days ahead, expired
+`Valid-Until`, 40 days old (and passing with `--max-age-days 60`), missing key file. Run on
+the build server 2026-12-03: all 12 pass; the key, server and temp dir are removed at exit.
+
+Where the test runs (review finding, 2026-12-03): it was in no gate. It is now the
+`apt:probe:test` entry of `ci/checks.json` (inputs: the two scripts and `mise.toml`), run by
+`ahto-check run` in the CI image, not by `mise run check`. The image had no `gnupg` and
+`python3`, so `ci/Dockerfile` installs `gnupg`, `gpgv` and `python3` (a one-line package change
+beats a CI-only code path), and the test now fails, not skips, when `CI` is set and gpg is
+missing. The image is rebuilt on a push to main that touches `ci/Dockerfile`, so the entry
+passes in CI only once that image exists (PR #626 added the packages).
+
+Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the server.
+
 ## Follow-up: smaller release downloads and a Linux binary that runs anywhere (2026-12-03, issue #578)
 
 - **Asked.** Smaller release binaries, and an install on Linux and macOS that needs no Go or
@@ -221,7 +276,78 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   on one byte far past the pid line, sharing the retry loop in `lock.go` with Unix).
   Proof: the job's steps `version`, `doctor`, a crawl of the checkout and a `query sql`, the
   lake and upgrade Go tests, `get.ps1` install and bad-sum refusal, `ahto upgrade`.
-- **Follow-ups.** Homebrew tap, a Windows MSI/winget, APT.
+- **Follow-ups.** Homebrew tap and APT (next section, #584 and #586), a Windows MSI/winget.
+
+## Follow-up: Homebrew tap and APT repository (2026-12-03, issues #584 and #586)
+
+- **Asked.** Install without Go on Linux and macOS through `brew` and `apt`, built on the
+  archives and `SHA256SUMS` above, shipped the way the iohr CLI is (SDK ADR 0010, read
+  2026-12-03).
+- **Found.** The SDK does both: a formula written by `cli/release/formula.sh` and proposed to
+  `inorbithr/homebrew-tap` as a pull request through the GitHub API (`tap.sh`, a GitHub App
+  token for the tap only), and a static APT repository built by reprepro, signed by a
+  subkey, uploaded to Cloudflare R2 with the package files first and `InRelease` last
+  (`apt.sh`, `apt-sign.sh`). The tap repository already exists and holds `Formula/iohr.rb`.
+  Its Rust `.deb` is built by cargo-deb, which ahto has no counterpart for.
+- **Decided.**
+  1. **Homebrew: the same tap, one more file.** `scripts/ahto.rb.in` is the template and
+     `scripts/formula.sh <tag> SHA256SUMS` renders it; the four sums come from the release's
+     `SHA256SUMS`, and a missing one stops it. The formula installs the archive's `ahto`, so
+     the macOS and Linux (static musl) builds are the ones `get.sh` installs. The release job
+     `tap` runs `scripts/tap.sh`, which opens a pull request on `inorbithr/homebrew-tap`
+     (a person or the tap's CI merges it), as iohr does. It is skipped, with a warning that
+     names the secret, until `AHTO_TAP_TOKEN` exists.
+  2. **APT: dpkg-deb and apt-ftparchive, not nfpm, not reprepro.** The package is one file,
+     `/usr/bin/ahto`, so `scripts/deb.sh` writes the control file and calls `dpkg-deb`; there is
+     nothing for nfpm or cargo-deb to do. The static musl binary needs no dependencies, so the
+     same `.deb` installs on any Debian or Ubuntu. `scripts/apt.sh` builds `dists/stable` with
+     `apt-ftparchive` (apt-utils is on the runner) and signs `InRelease` and `Release.gpg` with a
+     key from `AHTO_APT_KEY`, exports the public key as `ahto.gpg`, and needs no database.
+     Each release indexes only its own debs (apt installs the newest anyway); older files stay
+     in the bucket's `pool/`.
+  3. **Hosting: R2, in the lake bucket, under `apt/`.** Public at `https://lake.ahto.dev/apt`
+     (RFC 0044, Part B: one bucket, a public custom domain, no egress charge). The `apt` job
+     runs `ahto bundle upload-apt`, which mints the same short-lived R2 credentials as
+     `ahto bundle publish` (RFC 0044; one code path, scoped to `apt/`; no long-lived S3 key pair),
+     under `environment: release` with the bundle job's variables and secrets, so the owner
+     creates one new secret, the signing key. `AHTO_APT_KEY` is passed to the `apt.sh` step only. GitHub Pages was rejected: a `.deb` is 55 MB and a Pages site is
+     limited to 1 GB with a soft 100 GB per month, and each release would have to commit or
+     rebuild the whole pool. A separate `packages.ahto.dev` domain stays possible later because
+     the apt line is the only place the host appears.
+  4. **No second set of names.** The release assets are named once, by `scripts/build.sh`
+     (`ahto-<os>-<arch>.tar.gz`); the formula template, `deb.sh` and the workflow take the
+     archive from there. #583 is moving the list into one shared file; `formula.sh` and `deb.sh`
+     should read it when it lands (follow-up).
+  5. **git is a dependency.** `crawl` runs git, so the formula has `depends_on "git"` and the
+     `.deb` has `Recommends: git` (not `Depends`, so a machine that only queries a lake it
+     already has still installs it; apt installs recommends by default).
+  6. **Immutable pool, reproducible `.deb`.** Pool files are cached for a year. `deb.sh` clamps
+     file times to `SOURCE_DATE_EPOCH` (the tag commit's time) so one tag builds one byte
+     sequence, and the upload keeps a pool file that already exists rather than replacing it.
+     The apt job checks the Linux archives against the release's `SHA256SUMS` before `deb.sh`.
+  7. **Monitoring is deferred.** A skipped job is green, so a stale or failed `InRelease` would
+     go unseen; a probe of the published `InRelease` is a follow-up (the endpoint does not exist
+     yet).
+- **Proof.** A local render for darwin/arm64 pointing at a locally built archive: `brew
+  install` from a scratch tap, `brew test` and `brew audit --formula` passed, then removed (a
+  path to a loose `.rb` file is refused by current Homebrew, so the scratch tap is how a local
+  formula is installed). A `.deb` built from the static linux/amd64 archive (built on an x86_64
+  server in the pinned Alpine image): `dpkg -i`, `ahto version`, `dpkg -r` in
+  `debian:bookworm-slim`, `ubuntu:22.04` and `ubuntu:24.04`; and `apt-get install ahto` from
+  a signed `file://` repository in `ubuntu:24.04`, checked against the exported key.
+- **Not proven.** A tag release run; a real pull request on the tap; the upload to R2 and the
+  public domain; arm64 (`deb.sh` takes the arm64 archive the same way, but none was built).
+- **Owner creates (names only).** Secret `AHTO_TAP_TOKEN` in the `release` environment (write on contents and pull
+  requests of `inorbithr/homebrew-tap`); secret `AHTO_APT_KEY` in the `release` environment (an armored
+  signing-only key, no passphrase); the bucket, `lake.ahto.dev`, the variables
+  `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and the secrets
+  `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` of RFC 0044.
+- **Duplicates.** `scripts/tap.sh` repeats the SDK's `tap.sh` and `apt.sh` its `apt.sh`, in
+  another language of the same shape; the SDK repo is not ours to change. The apt upload was
+  a second S3 path (AWS CLI, long-lived key pair); it is now `ahto bundle upload-apt`, sharing
+  the credential minting of `ahto bundle publish` (2026-12-03, workflow audit). Tag validation
+  is one script, `scripts/checktag.sh`, used by `tap.sh`, `formula.sh` and `deb.sh`. `ahto upgrade` replaces
+  a binary a package manager owns (follow-up).
 
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
 

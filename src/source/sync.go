@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/syncer"
@@ -211,6 +212,10 @@ func (s *Server) repository(ctx context.Context, st *state, row lake.RepositoryR
 			last = run
 			repo.LastSyncTime, repo.LastSyncStatus = micros(run.FinishedTS), run.Status
 		}
+	}
+	// A scheduled sync that found nothing new wrote no run; it is still the last sync.
+	if at, ok := s.sync.Checked(row.RepoID); ok && (repo.LastSyncTime == nil || at.After(repo.LastSyncTime.AsTime())) {
+		repo.LastSyncTime, repo.LastSyncStatus = timestamppb.New(at), crawl.StatusUnchanged
 	}
 	if next := s.sync.Next(row.RepoID, last); !next.IsZero() {
 		repo.NextSyncTime = timestamppb.New(next)

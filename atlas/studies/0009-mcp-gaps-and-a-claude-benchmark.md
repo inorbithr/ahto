@@ -904,6 +904,116 @@ skips the walk. A whole-file read is unchanged.
 The live bytes and seconds of the same golang/go read are measured again once the gateway
 runs the merged build. Expected: about 2,100 bytes, from 3,992.
 
+## Unchanged scheduled syncs publish no manifest (2026-12-03)
+
+### Asked
+
+A local gateway built from main spent several cores while nothing was asked of it.
+
+### Found
+
+- Over 3 minutes on a laptop, the gateway used 104.9 s of CPU (58% of a core on average,
+  peaks above 400%) and served 11 new lake manifests. Its log held about 6,500 "serving a
+  new manifest" lines.
+- Every one of those manifests came from a scheduled sync that ended `status=unchanged`: the
+  crawl still wrote a `crawl_runs` row and published.
+- A CPU profile of 120 s: 84% of samples in DuckDB, `Server.warm` 4.1 s and
+  `SearchIndexStamp` 3.3 s. Each manifest opens a new engine and warms all ten
+  repositories again.
+
+### Decided and built
+
+ADR 0058: a scheduled sync that finds nothing new aborts its run (`crawl.Options.SkipUnchanged`)
+and publishes nothing. The syncer keeps the time it checked, `Next` counts from it, and the
+repository answer shows it as the last sync. Manual and push syncs still record their run.
+
+### Proof
+
+| Gateway, 180 s idle after warm-up | main `5e2c607a` | this change |
+|---|---|---|
+| CPU | 104.9 s (58%) | 18.6 s (10%) |
+| New manifests | 11 | 1 (a sync that published new commits) |
+| Scheduled syncs that found nothing | about 11 | 11, none published |
+| RSS | 5.4 GB | 3.4 GB (just restarted) |
+
+`TestJobs` now checks that an unchanged scheduled sync answers an empty run id, leaves the
+manifest sequence as it was, sets `Checked`, and that the next one is due an hour after it.
+Without `SkipUnchanged` it fails ("scheduled sync with nothing new" with a run id). The
+crawl and syncer packages pass in 19.3 s and 17.2 s, and the sync and repository tests in
+`./src/source` in 13.8 s.
+
+### Not done
+
+- A gateway still reloads fully for a manifest that changes only `crawl_runs` (a manual sync
+  with nothing new). A lighter reload for it is open.
+- The gateway's resident memory (3.4 to 5.4 GB) is not studied here.
+
+## The MCP lists core tools by default (2026-12-03)
+
+### Asked
+
+A bare `/mcp` listed 114 tools. Should a session see far fewer by default, with the rest
+still reachable?
+
+### Found
+
+- On a local gateway built from main `67635030` with every backend loaded:
+
+| Request | Tools | `tools/list` bytes | Instructions bytes |
+|---|---|---|---|
+| bare `/mcp` (brief) | 114 | 60,411 | 4,646 |
+| `?tools=full` | 113 | 256,463 | |
+| `?tools=core` | 9 | 5,687 | 232 |
+
+- Published guidance (read 2026-12-03): Anthropic's tool search guide
+  (https://docs.claude.com/en/docs/agents-and-tools/tool-use/tool-search-tool) loads tools
+  on demand rather than all up front; GitHub reported better Copilot results (2 to 5
+  points) and about 400 ms less latency after cutting its default set from 40 tools to 13;
+  VS Code caps a chat session at 128 tools; selection accuracy is reported to drop past 30
+  to 50 tools.
+- On `?tools=core`, a tool outside the list answered "unknown tool", so a small list also
+  cut what a session could reach.
+
+### Decided and built
+
+ADR 0059: a bare `/mcp` and stdio list the 9 core tools and `describe_tools`
+(`protocol.mcp.default_tools: core`, the default). `describe_tools` with no names answers
+every tool's name. Every tool that `allow` and `deny` keep is callable by name from any
+list. `?tools=all` or `default_tools: all` lists every tool, as before.
+
+### Proof
+
+History bench, arm `ahto_only`, one seed, `claude-sonnet-5-5`, 11 tasks (lookup, ownership,
+blast radius, regression, security fix and hot spot, on golang/go and tokio), the same
+gateway, core list against every tool (`?tools=brief`, the same list as `?tools=all`):
+
+| | core (9 tools) | all (114 tools) |
+|---|---|---|
+| Pass | 11/11 | 11/11 |
+| Cost | $0.222 | $0.478 |
+| Mean cost per run | $0.020 | $0.043 |
+| Median seconds | 6.7 | 5.3 |
+| Total seconds | 74 | 81 |
+| Tool calls | 17 | 18 |
+| Input and cached tokens | 167,693 | 522,132 |
+
+- With every tool, `blast_radius-tokio-01` took 25.3 s and 8 calls (`source_get_schema`
+  twice, `source_list_repositories`, `source_run_query` five times); on core it took 6.3 s
+  and one call.
+- On core, `lookup-go-01` took 4 calls (8.2 s); with every tool, one `function_call` (5.1 s).
+  The lookups are where the core list costs a few calls.
+- The security tasks passed on core through `source_run_query`, without the `security_*`
+  tools.
+- `TestMCPCoreDefault` and `TestMCPBrief` pass; `go test ./src/protocol/...` (2.5 s) and
+  `./src/bench/history/...` (10.0 s) pass.
+
+### Not done
+
+- One seed and 11 tasks; more seeds and the `files_git_ahto` arm on the core default.
+- The bench ran main's `?tools=core`, which has no `describe_tools`; the core default adds
+  it.
+- Tiers between core and all, and folding the duplicate tools (gap 9).
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

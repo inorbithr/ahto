@@ -179,10 +179,25 @@ type MCP struct {
 	// every session that reads it, and describe_tools gives any tool in full. False lists
 	// them in full, and HTTP briefly with ?tools=brief.
 	Brief *bool `yaml:"brief"`
+	// DefaultTools is what a client that names no ?tools= lists (stdio, and HTTP /mcp):
+	// "core" (unset) is the core tools and describe_tools, "all" every tool. Either way
+	// every tool that Allow and Deny keep can be called by name, listed or not.
+	DefaultTools string `yaml:"default_tools"`
 }
 
 // brief is Brief, true when unset.
 func (m MCP) brief() bool { return m.Brief == nil || *m.Brief }
+
+// defaultView is the view of a client that names no ?tools=: DefaultTools, core when unset.
+func (m MCP) defaultView() view {
+	return view{brief: m.brief(), core: m.DefaultTools != DefaultToolsAll}
+}
+
+// The values of protocol.mcp.default_tools.
+const (
+	DefaultToolsCore = "core"
+	DefaultToolsAll  = "all"
+)
 
 // Tool overrides the listing of one MCP tool. Unset fields keep what the descriptors say.
 type Tool struct {
@@ -265,6 +280,9 @@ func (s Settings) Validate() error {
 	}
 	if s.MCP.StreamTimeout < 0 {
 		errs = append(errs, errors.New("protocol.mcp.stream_timeout is negative"))
+	}
+	if d := s.MCP.DefaultTools; d != "" && d != DefaultToolsCore && d != DefaultToolsAll {
+		errs = append(errs, fmt.Errorf("protocol.mcp.default_tools is %q, not core or all", d))
 	}
 	errs = append(errs, s.Rpcs.validate("protocol.rpcs")...)
 	errs = append(errs, Policy{Allow: s.MCP.Allow, Deny: s.MCP.Deny}.validate("protocol.mcp")...)

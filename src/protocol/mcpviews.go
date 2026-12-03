@@ -68,17 +68,24 @@ func (v view) has(name string) bool {
 }
 
 // requestView is the view a request asks for with ?tools=: a comma list of brief, full,
-// core, schema and group names, where the last of brief and full wins and no group keeps every
-// tool. brief is the default when neither is named. A group no tool has keeps nothing.
-func requestView(r *http.Request, brief bool) (view, error) {
-	v := view{brief: brief}
+// core, all, schema and group names, where the last of brief and full wins and no group
+// keeps every tool. A ?tools= that names nothing is def, the default view
+// (protocol.mcp.default_tools); one that names anything lists every tool of its groups
+// unless it says core, and is brief unless it says full or protocol.mcp.brief is false.
+// A group no tool has keeps nothing.
+func requestView(r *http.Request, def view) (view, error) {
 	if r == nil {
-		return v, nil
+		return def, nil
 	}
+	words := strings.Split(r.URL.Query().Get("tools"), ",")
+	if !slices.ContainsFunc(words, func(w string) bool { return strings.TrimSpace(w) != "" }) {
+		return def, nil
+	}
+	v := view{brief: def.brief}
 	var groups []string
-	for _, w := range strings.Split(r.URL.Query().Get("tools"), ",") {
+	for _, w := range words {
 		switch w = strings.ToLower(strings.TrimSpace(w)); {
-		case w == "":
+		case w == "", w == DefaultToolsAll:
 		case w == "brief":
 			v.brief = true
 		case w == "full":
@@ -90,7 +97,7 @@ func requestView(r *http.Request, brief bool) (view, error) {
 		case groupWord.MatchString(w):
 			groups = append(groups, w)
 		default:
-			return v, fmt.Errorf("tools: %q is not brief, full, core, schema or a tool group (the part of a tool name before the first _, such as source)", w)
+			return v, fmt.Errorf("tools: %q is not brief, full, core, all, schema or a tool group (the part of a tool name before the first _, such as source)", w)
 		}
 	}
 	v.schema = v.schema && v.brief // the full list has the outputSchemas already
@@ -129,10 +136,16 @@ func (g *Gateway) setEntries(entries []toolEntry) {
 }
 
 // fill puts the entries the view keeps on s, takes off those of old that are gone, and
-// lists the resources whose tools it keeps. The caller holds g.viewsMu.
+// lists the resources whose tools its groups keep: the core view lists few tools but can
+// call every one, so it keeps the schema and file resources. The caller holds g.viewsMu.
 func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
-	listed := map[string]*transcode.Rpc{}
+	listed, grouped := map[string]*transcode.Rpc{}, map[string]*transcode.Rpc{}
+	all := v
+	all.core = false
 	for _, e := range entries {
+		if all.has(e.full.Name) {
+			grouped[e.full.Name] = e.rpc
+		}
 		if !v.has(e.full.Name) {
 			continue
 		}
@@ -156,13 +169,13 @@ func (g *Gateway) fill(s *mcp.Server, v view, entries, old []toolEntry) {
 		}
 	}
 	s.RemoveTools(gone...)
-	g.addResources(s, listed)
+	g.addResources(s, grouped)
 }
 
 // viewHandler serves an MCP transport, refusing a ?tools= it cannot read with the reason.
 func (g *Gateway) viewHandler(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := requestView(r, g.settings.MCP.brief()); err != nil {
+		if _, err := requestView(r, g.settings.MCP.defaultView()); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -173,7 +186,7 @@ func (g *Gateway) viewHandler(h http.Handler) http.Handler {
 // requestServer is the server of the view a request asks for; nil when ?tools= cannot
 // be read, which viewHandler has refused.
 func (g *Gateway) requestServer(r *http.Request) *mcp.Server {
-	v, err := requestView(r, g.settings.MCP.brief())
+	v, err := requestView(r, g.settings.MCP.defaultView())
 	if err != nil {
 		return nil
 	}

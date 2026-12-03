@@ -5,7 +5,7 @@ sym 3 field y in=Point sig=-
 sym 4 interface Counter in=- exported sig=-
 sym 5 interface_method increment in=Counter exported sig=(amount: u64) -> u64
 sym 6 field count in=storage sig=-
-sym 7 method increment in=Contract sig=(amount: u64) -> u64
+sym 7 method increment in=Contract exported sig=(amount: u64) -> u64
 sym 8 function helper in=- sig=(v: u64) -> u64 lines=27..28 doc=helper doubles.
 imp std::hash::sha256 alias=- name=sha256
 imp ::utils::add alias=- name=add

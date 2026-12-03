@@ -232,6 +232,45 @@ RandomizedDelaySec=30min
 WantedBy=timers.target
 EOF
 
+# The published APT repository's probe (atlas/adr/0008, #602): once a day it fetches
+# dists/stable/InRelease, checks the signature against the public key the owner pinned in
+# /etc/ahto/apt/ahto.gpg, and fails on a bad signature, a missing or old Date or an expired
+# Valid-Until; OnFailure= raises the usual alert. Installed but NOT enabled below: the
+# repository (lake.ahto.dev/apt) does not exist yet. When it does, the owner places the key
+# and runs `systemctl enable --now ahto-apt-probe.timer`. The key is a public key,
+# mode 0644, in world-traversable directories (the unit is a DynamicUser). With no key file the unit skips.
+cat >/etc/systemd/system/ahto-apt-probe.service <<'EOF'
+[Unit]
+Description=probe the published ahto APT repository
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/apt/ahto.gpg
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/opt/ahto/src/scripts/apt-probe.sh
+TimeoutStartSec=2min
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EOF
+
+cat >/etc/systemd/system/ahto-apt-probe.timer <<'EOF'
+[Unit]
+Description=probe the published ahto APT repository every day
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # Nightly self-review (issue 514, atlas/rfc/0040 step 3): `ahto self-review --nightly` files
 # the top findings into the task tree. The unit and timer are installed but the timer is NOT
 # enabled below, and the command is a no-op until self_review.nightly is true in the config.
