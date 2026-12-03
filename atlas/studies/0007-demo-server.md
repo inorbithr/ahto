@@ -1258,6 +1258,30 @@ ready pull request, then deploy.
 - **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
   secret, token, home path, private marker, unmasked email or IPv4 address.
 
+## Release v0.1.5 at acb4047, and the demo on it (2026-12-03)
+
+- **Asked (owner, 2026-12-03):** build 0.1.5, first as a draft release to read, then
+  "go with 1.5".
+- **Built.** `ahto-release.sh v0.1.5` waited for main's CI at acb4047 (#516 highlights,
+  #515), tagged v0.1.5 there and waited for `release.yml`. Published at 08:37:01 UTC: not a
+  draft, and the repository's latest release. The reading draft was deleted first.
+- **Assets (6).** `ahto-darwin-amd64`, `ahto-darwin-arm64`, `ahto-linux-amd64`,
+  `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
+- **Highlights.** The release notes start with `docs/releases/v0.1.5.md` (#516), as decided
+  for v0.1.4: the Debugger's record probes, faster code search and MCP tools, peer networks
+  that start faster and are harder to misuse, work from other peers held to what you
+  allowed, and `ahto setup` for coding agents. `git rev-list v0.1.4..v0.1.5` counts 149
+  commits.
+- **Demo at acb4047, deployed at 08:41:01 UTC.** `UI=1 scripts/deploy.sh`, with the UI built
+  from a clean `git archive` of the tagged commit. The served version reports `v0.1.5`, and
+  the live entry script (`index-ChMXJ7T4.js`) is the one this build made. Since 1274f1b it
+  adds the network screens with invite and join (#481), the speed load wait that survives a
+  killed sleep (#511) and `go.mod` requires replaced by a local folder counted in deps (#515).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
+  secret, token, home path, private marker, unmasked email or IPv4 address.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
