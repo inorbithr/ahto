@@ -86,7 +86,12 @@ func (f *Fetcher) line(format string, a ...any) {
 
 // spaceMargin is the share of the download kept free on top of it: the staged lake is
 // opened and checked before it is installed.
-const spaceMargin = 10 // percent
+const spaceMargin = 10 // percent; see needed
+
+// needed is the free space a download of bytes wants: the bytes plus a tenth.
+func needed(bytes int64) uint64 {
+	return uint64(bytes) + uint64(bytes)/10 //nolint:gosec // callers pass a positive count
+}
 
 // checkSpace refuses early when the volume that holds the staging directory (and so the
 // installed lake) cannot take the bundle, instead of failing partway through the download.
@@ -99,7 +104,7 @@ func (f *Fetcher) checkSpace(dir string, bytes int64) error {
 	if !ok || bytes <= 0 {
 		return nil
 	}
-	need := uint64(bytes) + uint64(bytes)/100*spaceMargin //nolint:gosec // checked positive
+	need := needed(bytes)
 	if avail < need {
 		return fmt.Errorf("bundle: not enough free disk space in %s: the bundle needs %d bytes (with %d%% headroom), %d are free; free some space or use --dir on a larger volume", dir, need, spaceMargin, avail)
 	}

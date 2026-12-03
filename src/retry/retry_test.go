@@ -45,3 +45,40 @@ func TestDo(t *testing.T) {
 		t.Fatalf("default attempts: err=%v n=%d", err, n)
 	}
 }
+
+// The pause doubles, is capped at Max, and a huge try count does not overflow the shift.
+func TestPauseIsCapped(t *testing.T) {
+	for try, want := range map[int]time.Duration{
+		0: 0, 1: Base, 2: 2 * Base, 3: 4 * Base, 5: 16 * Base, 6: Max, 7: Max, 64: Max, 1 << 30: Max,
+	} {
+		if got := pause(try); got != want {
+			t.Errorf("pause(%d) = %v, want %v", try, got, want)
+		}
+	}
+	var slept []time.Duration
+	p := Policy{Attempts: 9, Sleep: func(d time.Duration) { slept = append(slept, d) }}
+	_ = p.Do(context.Background(), func() (bool, error) { return true, errors.New("x") })
+	for _, d := range slept {
+		if d > Max {
+			t.Fatalf("slept %v, over the cap %v", d, Max)
+		}
+	}
+	if slept[len(slept)-1] != Max {
+		t.Fatalf("slept = %v, want the last pause at the cap", slept)
+	}
+}
+
+// A context that ends during the pause stops the wait at once instead of sleeping it out.
+func TestDoStopsDuringThePause(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	n := 0
+	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+	start := time.Now()
+	err := Policy{Attempts: 3}.Do(ctx, func() (bool, error) { n++; return true, errors.New("boom") })
+	if !errors.Is(err, context.Canceled) || n != 1 {
+		t.Fatalf("err=%v n=%d, want context.Canceled after one try", err, n)
+	}
+	if time.Since(start) >= Base {
+		t.Fatalf("waited %v, the cancel should have cut the %v pause short", time.Since(start), Base)
+	}
+}

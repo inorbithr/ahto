@@ -255,6 +255,50 @@ func TestFetchRefusals(t *testing.T) {
 	}
 }
 
+// The free-space rule is bytes + bytes/10: free exactly at the total or 9 percent over is
+// refused, 10 percent over passes, and a zero or negative total skips the check.
+func TestCheckSpaceBoundaries(t *testing.T) {
+	const total = 1000
+	for _, tc := range []struct {
+		name  string
+		bytes int64
+		free  uint64
+		ok    bool // does the system report free space
+		fail  bool
+	}{
+		{"free exactly at total", total, 1000, true, true},
+		{"free at total plus 9 percent", total, 1090, true, true},
+		{"free one under total plus 10 percent", total, 1099, true, true},
+		{"free at total plus 10 percent", total, 1100, true, false},
+		{"free far above", total, 1 << 40, true, false},
+		{"zero total", 0, 0, true, false},
+		{"negative total", -5, 0, true, false},
+		{"free space not reported", total, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &Fetcher{Free: func(string) (uint64, bool) { return tc.free, tc.ok }}
+			err := f.checkSpace(t.TempDir(), tc.bytes)
+			if (err != nil) != tc.fail {
+				t.Fatalf("checkSpace(%d) with %d free = %v, want failure %v", tc.bytes, tc.free, err, tc.fail)
+			}
+		})
+	}
+}
+
+// A manifest signed by a key other than the trusted (build) key is refused, and nothing is
+// installed.
+func TestFetchRefusesAWronglySignedManifest(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t)
+	f := lr.fetcher()
+	f.Trusted = []ed25519.PublicKey{lr.pub2} // a build key that did not sign this bundle
+	_, err := f.Fetch(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "signature does not match") {
+		t.Fatalf("error = %v, want a refusal naming the signature", err)
+	}
+	lr.untouched(t)
+}
+
 // A volume with too little room is refused before the first object is requested; a system
 // that does not report free space goes on.
 func TestFetchChecksFreeSpace(t *testing.T) {

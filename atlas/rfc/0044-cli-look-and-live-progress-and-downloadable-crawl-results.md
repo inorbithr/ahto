@@ -607,8 +607,10 @@ signatures with `VerifyLatest` and `Verify` against trusted keys, checks the man
 schema, path safety, sizes, lake manifest present), downloads files in parallel into a staging
 directory next to the destination with a size and sha256 check and a retry, runs `Lake.Verify`
 on the staging directory, then swaps it in (see the review round below).
-Plain http is accepted only for loopback. `src/objstore` is untouched; a small reader lives in
-`src/bundle` (its client timeout is being changed on another branch). Keys come from `--key`,
+Plain http is accepted only for loopback. the fetch
+reader lives in `src/bundle` (its client timeout is being changed on another branch);
+`src/objstore` later shares its retry loop with it through `src/retry` (see the fetch
+follow-ups entry below). Keys come from `--key`,
 `AHTO_BUNDLE_TRUSTED_KEYS` or a compiled-in list that is empty until the publisher key exists
 (open question 2). Proven with a real crawled lake served by an HTTP test server: a good fetch
 opens and verifies; refused with the old directory unchanged and nothing left beside it: bad
@@ -696,12 +698,14 @@ elsewhere), plus `src/sandbox/firecracker/jail_linux.go`, which asks Statfs for 
 and was left alone (Linux only, different question).
 Built:
 - #560: `src/retry` (`Policy.Do`: attempts, doubling pause from 250 ms, stops when the context
-  ends, the callback says whether an error is retryable). `objstore.Client.do` and the
+  ends, the callback says whether an error is retryable). The wait is a timer in a select
+  with `ctx.Done`, so a cancel cuts a pause short; each pause is capped at 5 s and the shift
+  is guarded against overflow (review round 1). `objstore.Client.do` and the
   fetcher use it; both loops and the fetcher's `attempts` and `wait` are deleted. One change
   in behaviour: objstore pauses double (250, 500 ms) where they were linear (250, 500, 750).
 - #558: `src/internal/diskfree` (`Usage`: unix Statfs, Windows GetDiskFreeSpaceEx, nothing
   elsewhere). `nodestats` now calls it, so its private copy is gone. `Fetcher` checks the
-  volume of the staging directory against `BytesTotal` plus 10 percent before the first
+  volume of the staging directory against `BytesTotal + BytesTotal/10` before the first
   object and refuses with the numbers and a hint; a system that does not report space goes
   on. The old lake already sits on the volume, so only the staged copy is counted.
 - #559: `cli.publisherKey`, a string that is empty in the repository and is set at release

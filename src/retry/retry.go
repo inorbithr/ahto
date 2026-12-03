@@ -10,6 +10,9 @@ import (
 // Base is the pause before the second try; each later pause doubles.
 const Base = 250 * time.Millisecond
 
+// Max caps one pause, so a long run of tries never waits unreasonably.
+const Max = 5 * time.Second
+
 // DefaultAttempts is the number of tries when Policy.Attempts is not set.
 const DefaultAttempts = 3
 
@@ -17,7 +20,7 @@ const DefaultAttempts = 3
 type Policy struct {
 	// Attempts is the number of tries; 0 is DefaultAttempts.
 	Attempts int
-	// Sleep waits between tries; nil is time.Sleep.
+	// Sleep replaces the wait between tries (tests); nil waits on a timer that ends with ctx.
 	Sleep func(time.Duration)
 }
 
@@ -25,12 +28,9 @@ type Policy struct {
 // returns whether its error is worth another try. The last error is returned; a context
 // that ends between tries returns its own error.
 func (p Policy) Do(ctx context.Context, fn func() (retry bool, err error)) error {
-	attempts, sleep := p.Attempts, p.Sleep
+	attempts := p.Attempts
 	if attempts <= 0 {
 		attempts = DefaultAttempts
-	}
-	if sleep == nil {
-		sleep = time.Sleep
 	}
 	var last error
 	for try := 0; try < attempts; try++ {
@@ -38,7 +38,9 @@ func (p Policy) Do(ctx context.Context, fn func() (retry bool, err error)) error
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			sleep(Base << (try - 1))
+			if err := p.wait(ctx, pause(try)); err != nil {
+				return err
+			}
 		}
 		again, err := fn()
 		if err == nil {
@@ -49,4 +51,31 @@ func (p Policy) Do(ctx context.Context, fn func() (retry bool, err error)) error
 		}
 	}
 	return last
+}
+
+// pause is the wait before try number try (the second try is 1): Base doubled each time and
+// capped at Max, with the shift guarded so a large count cannot overflow.
+func pause(try int) time.Duration {
+	if try < 1 {
+		return 0
+	}
+	if try-1 >= 6 { // Base<<6 is already past Max
+		return Max
+	}
+	return min(Base<<(try-1), Max)
+}
+
+func (p Policy) wait(ctx context.Context, d time.Duration) error {
+	if p.Sleep != nil {
+		p.Sleep(d)
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
