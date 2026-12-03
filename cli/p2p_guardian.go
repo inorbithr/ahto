@@ -123,6 +123,7 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 		Signers []string `json:"signers"`
 		Needs   int32    `json:"needs"`
 		Expires string   `json:"expires"`
+		Payload []byte   `json:"payload"` // what a guardian signs; JSON shows it as base64
 	}
 	var gs []guardianRow
 	gt := newTable(len(l.GetGuardians()), "GUARDIAN", "LABEL", "LAST SIGNED")
@@ -139,7 +140,7 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 	for _, q := range l.GetOpenRequests() {
 		r := requestRow{
 			ID: q.GetId(), Kind: kindText(q), State: stateText(q), Signers: q.GetSigners(), Needs: q.GetThreshold(),
-			Expires: q.GetExpiresAt().AsTime().UTC().Format(time.RFC3339),
+			Expires: q.GetExpiresAt().AsTime().UTC().Format(time.RFC3339), Payload: q.GetPayload(),
 		}
 		rs = append(rs, r)
 		rt.Add(r.ID, r.Kind, r.State, fmt.Sprintf("%d of %d", len(r.Signers), r.Needs), r.Expires)
