@@ -35,6 +35,9 @@ type fakeS3 struct {
 	objects map[string][]byte
 	puts    []string
 	failKey func(key string) bool
+	// token, when set, is the session token every request must carry and sign.
+	token string
+	seen  int
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +81,15 @@ func (f *fakeS3) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	auth := r.Header.Get("Authorization")
+	if f.token != "" {
+		if r.Header.Get("X-Amz-Security-Token") != f.token || !strings.Contains(auth, "x-amz-security-token") {
+			f.t.Errorf("%s %s lacks the signed session token", r.Method, r.URL.Path)
+			return false
+		}
+		f.mu.Lock()
+		f.seen++
+		f.mu.Unlock()
+	}
 	_, rest, _ := strings.Cut(auth, "SignedHeaders=")
 	signed, _, _ := strings.Cut(rest, ",")
 	h := http.Header{}
@@ -91,7 +103,7 @@ func (f *fakeS3) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	u := &url.URL{Host: r.Host, Path: r.URL.Path}
-	want := objstore.Authorization(objstore.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret}, "auto", "s3", r.Method, u, h, hash, ts)
+	want := objstore.Authorization(objstore.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret, SessionToken: f.token}, "auto", "s3", r.Method, u, h, hash, ts)
 	return auth == want
 }
 
@@ -283,3 +295,19 @@ func TestSignVerify(t *testing.T) {
 }
 
 func latestBytes(r *rig) []byte { b, _ := r.obj("crawls/latest.json"); return b }
+
+func TestPublishSignsSessionToken(t *testing.T) {
+	r := newRig(t)
+	r.fs.token = "tmp-session-token"
+	p := r.publisher()
+	p.Client.Creds.SessionToken = "tmp-session-token"
+	if _, err := p.Publish(context.Background(), r.m); err != nil {
+		t.Fatal(err)
+	}
+	if r.fs.seen < 6 {
+		t.Errorf("only %d requests carried the session token", r.fs.seen)
+	}
+	if _, ok := r.obj("crawls/latest.json"); !ok {
+		t.Error("latest.json was not written")
+	}
+}

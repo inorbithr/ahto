@@ -473,12 +473,20 @@ Signing keeps the key format ahto already has: the publisher key is a libp2p ed2
 file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
 (`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
 a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
-pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
-environment variables, never from flags, and no output or error prints them.
+pair a new pointer with an old signature. Credentials come only from environment
+variables, never from flags, and no output or error prints them. For R2 (issue 533) the
+publisher takes a Cloudflare API token, the account id and the parent access key id
+(`AHTO_PUBLISH_R2_API_TOKEN`, `_ACCOUNT_ID`, `_PARENT_KEY_ID`) and calls `POST
+/accounts/{account}/r2/temp-access-credentials` for `object-read-write` credentials, one hour,
+limited to the bucket and the prefixes `objects/` and `<prefix>/`. It signs every request with
+the returned key and `x-amz-security-token`. Source: Cloudflare API reference, R2 temporary
+credentials, https://developers.cloudflare.com/api/resources/r2/subresources/temporary_credentials/methods/create/
+(fetched 2026-12-03; the body field is `bucket`, one name). The old pair
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` stays only as the path for storage
+without that API (MinIO, S3), and is used only when none of the three R2 settings is set.
 
 Known limits, recorded rather than hidden: one PUT holds at most 5 GiB (multipart upload is a
-follow-up; the kernel's biggest lake file is the case to check); R2 temporary scoped
-credentials would be better than a long-lived key pair and are a follow-up; the publisher
+follow-up; the kernel's biggest lake file is the case to check); the publisher
 has not been run against the live bucket.
 
 ### Theme scope (owner: "careful with introducing it")

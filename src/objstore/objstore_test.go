@@ -16,7 +16,7 @@ func TestAuthorizationAWSVector(t *testing.T) {
 	h.Set("Range", "bytes=0-9")
 	h.Set("X-Amz-Content-Sha256", emptySHA256)
 	h.Set("X-Amz-Date", "20130524T000000Z")
-	got := Authorization(Credentials{"AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
+	got := Authorization(Credentials{AccessKeyID: "AKIAIOSFODNN7EXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"},
 		"us-east-1", "s3", "GET", u, h, emptySHA256, time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC))
 	want := "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, " +
 		"SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, " +

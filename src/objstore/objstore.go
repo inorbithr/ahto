@@ -28,6 +28,9 @@ const MaxPut = 5 << 30
 type Credentials struct {
 	AccessKeyID     string
 	SecretAccessKey string
+	// SessionToken is set for temporary credentials (R2 temp-access-credentials). It is sent
+	// as x-amz-security-token and signed with the other headers.
+	SessionToken string
 }
 
 // Client talks to one bucket.
@@ -235,6 +238,9 @@ func (c *Client) sign(req *http.Request, payloadHash string) {
 	t := now().UTC()
 	req.Header.Set("X-Amz-Date", t.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
+	if c.Creds.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", c.Creds.SessionToken)
+	}
 	region := c.Region
 	if region == "" {
 		region = "auto"
