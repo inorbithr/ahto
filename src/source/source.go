@@ -166,7 +166,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
 		workers: make(chan struct{}, workerSlots(s.Limits))}
 	if n := s.Limits.SearchBytes(); n > 0 {
-		srv.codeIndexes, srv.codeIndexLimit = newLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
 	}
 	return srv, nil
 }
