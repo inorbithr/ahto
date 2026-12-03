@@ -29,10 +29,16 @@ type File struct {
 }
 
 // Create starts the file name in root. It is readable by its owner only.
-func Create(root *os.Root, name string) (*File, error) {
+func Create(root *os.Root, name string) (*File, error) { return create(root, name, 0o600) }
+
+// CreateShared is Create for a file its group may read (0640, less the process's umask): the
+// lake's files, which a second user reads through a group (the bundle timer, RFC 0044).
+func CreateShared(root *os.Root, name string) (*File, error) { return create(root, name, 0o640) }
+
+func create(root *os.Root, name string, mode os.FileMode) (*File, error) {
 	dir, base := filepath.Split(name)
 	tmp := dir + "." + base + "." + rand.Text() + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +61,19 @@ func WriteFunc(path string, write func(io.Writer) error) error {
 // WriteIn replaces name in root with b.
 func WriteIn(root *os.Root, name string, b []byte) error {
 	return writeFunc(root, name, bytesOf(b), (*File).Commit)
+}
+
+// WriteInShared is WriteIn for a file its group may read (see CreateShared).
+func WriteInShared(root *os.Root, name string, b []byte) error {
+	f, err := CreateShared(root, name)
+	if err != nil {
+		return err
+	}
+	if err := bytesOf(b)(f); err != nil {
+		_ = f.Abort()
+		return err
+	}
+	return f.Commit()
 }
 
 // WriteOnce is WriteIn that refuses a name already there, with fs.ErrExist.

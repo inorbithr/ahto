@@ -250,7 +250,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), after, limit, rg)
+		commits, next, err := r.History(ctx, commit, req.GetPath(), after, limit, rg, req.GetOldestFirst())
 		if err != nil {
 			return nil, err
 		}
