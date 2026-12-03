@@ -270,7 +270,7 @@ func rustUseMod(file, up string) string {
 	return `(CASE ` + pathHead(up) + `
       WHEN 'crate' THEN ` + modAt(srcRoot(file), up) + `
       WHEN 'self' THEN ` + modAt(modKey(file), up) + `
-      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey(file)+`, '/?[^/]*$', '')`, up) + `
+      WHEN 'super' THEN ` + modAt(dirOf(modKey(file)), up) + `
       ELSE ` + modKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
 }
 
@@ -278,37 +278,76 @@ func rustUseMod(file, up string) string {
 // record of an out-of-line mod x; (kind mod or pub_mod).
 const importRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
 
-// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid and rex, the cross-file module tree of the Rust
-// files of t. mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key
-// modKey/x. hid is the keys (mk) of the modules a private mod x; hides, and every module
-// below one, even by a pub mod. rex is the items that a plain pub use re-exports from a
-// module (mk): the item (name), or * for a glob, read by the path it is written with, so
-// other::imp::Foo does not name this imp. A pub use in a hidden module is not counted.
+// modTarget is the SQL of the module key that the out-of-line module row i (kind mod or
+// pub_mod) of the file at path col is the file of. Its path is self::a::x, the module x
+// below the key of the file (below the inline module a, when there is one), or the value of
+// a #[path = "f.rs"] attribute, read from the directory of the declaring file.
+func modTarget(i, col string) string {
+	rel := `replace(regexp_replace(` + i + `.path, '^self::', ''), '::', '/')`
+	file := `regexp_replace(regexp_replace(` + dirOf(col) + ` || '/' || ` + i + `.path, '(^|/)\./', '/'), '[^/]+/\.\./', '')`
+	return `(CASE WHEN starts_with(` + i + `.path, 'self::') THEN ` + modKey(col) + ` || '/' || ` + rel + ` ELSE ` + modKey(file) + ` END)`
+}
+
+// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid, rex and rty, the cross-file module tree of the Rust
+// files of t. mod x; in a file, or in an inline module of it, or with #[path], is the module
+// of the file it names (modTarget). hid is the keys (mk) of the modules a private mod x;
+// hides, and every module below one, even by a pub mod. rex is the items that a plain pub
+// use re-exports from a module (mk): the item (name), or * for a glob, read by the path it is
+// written with, so other::imp::Foo does not name this imp. A module is a file or an inline
+// module (the file's key, then the module path). A pub use in a hidden module counts only
+// for what that module itself exports, so a chain of pub use through hidden files holds.
+// rty is each type of a crate (root) with whether it is exported, for the members written
+// elsewhere (an impl of a crate-private type is not exported).
 var rustReexportsSQL = `WITH RECURSIVE mods AS (
-  SELECT ` + modKey("t.path") + ` AS pk, i.name, i.kind
+  SELECT ` + modKey("t.path") + ` AS pk, ` + modTarget("i", "t.path") + ` AS mk, i.kind
   FROM t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind IN ('mod', 'pub_mod') AND ` + extOf("t.path") + ` = '.rs'
 ), hid(mk) AS (
-  SELECT pk || '/' || name FROM mods WHERE kind = 'mod'
+  SELECT mk FROM mods WHERE kind = 'mod'
   UNION
-  SELECT m.pk || '/' || m.name FROM mods m JOIN hid h ON h.mk = m.pk
+  SELECT m.mk FROM mods m JOIN hid h ON h.mk = m.pk
 ), uses AS (
   SELECT t.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up,
-    CASE WHEN i.name = '*' THEN '*' ELSE regexp_extract(i.path, '[^:]*$') END AS item
+    CASE WHEN i.name = '*' THEN '*' ELSE regexp_extract(i.path, '[^:]*$') END AS item,
+    ` + modKey("t.path") + ` IN (SELECT mk FROM hid) AS hidden
   FROM t JOIN imports i ON i.blob_oid = t.oid
   WHERE i.kind = 'pub_use' AND ` + extOf("t.path") + ` = '.rs' AND (i.name = '*' OR i.path LIKE '%::%')
-    AND ` + modKey("t.path") + ` NOT IN (SELECT mk FROM hid)
-), rex AS (
-  SELECT ` + rustUseMod("path", "up") + ` AS mk, item FROM uses
+), rex(mk, item) AS (
+  SELECT ` + rustUseMod("path", "up") + `, item FROM uses WHERE NOT hidden
+  UNION
+  SELECT ` + rustUseMod("u.path", "u.up") + `, CASE WHEN u.item = '*' THEN r.item ELSE u.item END
+  FROM uses u JOIN rex r ON r.mk = ` + modKey("u.path") + ` AND (r.item = '*' OR u.item = '*' OR r.item = u.item)
+  WHERE u.hidden
+), rty AS (
+  SELECT ` + srcRoot("f.path") + ` AS root, s.name, ` + exportedSQL("s", "f") + ` AS ex
+  FROM t f JOIN symbols s ON s.blob_oid = f.oid
+  WHERE ` + extOf("f.path") + ` = '.rs' AND s.container IS NULL AND s.kind IN ('type', 'struct', 'interface')
 )`
 
-// exportedSQL is the SQL condition that the symbol s of the file at f is exported: the
+// exportedSQL is the SQL condition that the symbol s of the file f is exported: the
 // parser's exported, and for a Rust file not hidden by a private out-of-line module (hid),
 // or else re-exported by a pub use of another file (rex): the type itself, or the type a
-// member is of. Read with rustReexportsSQL.
-func exportedSQL() string {
-	return `(s.exported AND (` + modKey("f.path") + ` NOT IN (SELECT mk FROM hid)
-    OR EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + modKey("f.path") + ` AND (rex.item = '*' OR rex.item = ltrim(coalesce(s.container, s.name), '*')))))`
+// member is of; or the item of an inline module that a pub use of another file names (a
+// mod_item row, by its bytes). Read with rustReexportsSQL.
+func exportedSQL(s, f string) string {
+	item := `ltrim(coalesce(` + s + `.container, ` + s + `.name), '*')`
+	viaUse := func(mk string) string {
+		return `EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + mk + ` AND (rex.item = '*' OR rex.item = ` + item + `))`
+	}
+	return `((` + s + `.exported AND (` + modKey(f+".path") + ` NOT IN (SELECT mk FROM hid) OR ` + viaUse(modKey(f+".path")) + `))
+    OR EXISTS (SELECT 1 FROM imports mi WHERE mi.blob_oid = ` + s + `.blob_oid AND mi.kind = 'mod_item' AND mi.name = ` + item + `
+      AND mi.start_byte BETWEEN ` + s + `.start_byte AND ` + s + `.end_byte
+      AND ` + viaUse(modKey(f+".path")+` || '/' || replace(mi.path, '::', '/')`) + `))`
+}
+
+// memberExportedSQL adds to exportedSQL that a member of a Rust type written in another
+// file than the type is exported only when that type is: an impl of a crate-private type
+// in the crate (rty) is not exported, trait impl or not. A type not found in the crate (an
+// outside type) leaves the member as it was.
+func memberExportedSQL(s, f string) string {
+	return `(` + exportedSQL(s, f) + ` AND (` + s + `.container IS NULL OR ` + extOf(f+".path") + ` <> '.rs'
+    OR NOT EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + srcRoot(f+".path") + ` AND rty.name = ltrim(` + s + `.container, '*'))
+    OR EXISTS (SELECT 1 FROM rty WHERE rty.root = ` + srcRoot(f+".path") + ` AND rty.name = ltrim(` + s + `.container, '*') AND rty.ex)))`
 }
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
@@ -338,7 +377,7 @@ func isTest(col string) string {
 // symbolCols are the columns of a definition table, read from symbols s in the tree f;
 // addSymbols adds line, the line of the declaration itself (a function's func line),
 // since start_line counts from the doc comment.
-var symbolCols = `f.path, ` + `regexp_replace(f.path, '/?[^/]*$', '')` + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
+var symbolCols = `f.path, ` + dirOf("f.path") + ` AS dir, s.blob_oid, s.idx, s.kind, s.name, s.container,
   s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.signature, s.body_hash, s.doc`
 
 // addSymbols adds name, the definitions SELECT symbolCols from (a FROM, WHERE and QUALIFY
@@ -490,7 +529,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
     WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
-    WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
+    WHEN ` + dirOf("cf.path") + ` = d.dir THEN 1
     WHEN di.blob_oid IS NOT NULL THEN 2
     ELSE 3 END AS near0,
   CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
@@ -504,7 +543,7 @@ LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d W
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
-  OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
+  OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + dirOf("cf.path") + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR ` + rustOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')

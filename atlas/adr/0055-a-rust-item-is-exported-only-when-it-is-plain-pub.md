@@ -147,3 +147,50 @@ and a use whose last segment matches an unrelated item). They fail before the ch
 - A `pub use` of an inline private module from another file, and re-export chains
   through a hidden file.
 - `src/query` search ranking still reads the parser's `exported` alone.
+
+## Follow-up: module forms and private types (2026-12-03, issues #619, #620, #621)
+
+### Asked
+
+The three gaps #614 left in "Still not covered": an impl of a crate-private type in another
+file (#619), `#[path]` mods and `mod x;` inside an inline module (#620), and a `pub use` of an
+inline module of another file and chains of `pub use` through hidden files (#621).
+
+### Found
+
+- All three live in the same SQL as #614 (`rustReexportsSQL`, `exportedSQL`); no second
+  resolver is needed. `rustUseMod` already reads a use path, and an inline module is a module
+  key like a file: the file's key, then the module path.
+- `src/source/agenttools.go` had the directory expression `regexp_replace(x, '/?[^/]*$', '')`
+  written out four times next to the helper `dirOf`. They now call `dirOf`.
+
+### Decided
+
+- #620: `rustModDecl` also records `mod x;` inside an inline module (path `self::a::x`,
+  private when any module above is not plain pub) and `#[path = "f.rs"]` (the attribute value is
+  the path). `modTarget` turns a row into the module key it is the file of: below the file's
+  key, or the declaring file's directory plus the attribute value.
+- #621: the parser records an item that is or would be exported inside an inline module as a
+  `mod_item` import row (path the module, name the item or its type). `exportedSQL` exports a
+  symbol whose `mod_item` module a `pub use` names, even in a hidden file. `rex` is now
+  recursive: a `pub use` in a hidden module counts for what that module itself exports, so a
+  chain through hidden files holds.
+- #619: `rty` lists the crate's types with whether each is exported by the same rule, and
+  `memberExportedSQL` exports a member of a Rust type only when its type is, or no type of
+  that name is found in the crate (an outside type, as `impl Debug for Vec<T>`).
+- `TreeSitterVersion` goes to 8 (ADR 0047).
+
+### Built
+
+`rustModDecl`, `rustPathAttr`, `rustModItem`, `modTarget`, `rty`, `memberExportedSQL`.
+Tests: the parser (inline `mod x;`, `#[path]`, `mod_item` rows) and
+`TestExportedAPIRustModuleForms`; they fail before the change.
+
+### Still not covered
+
+- A `pub use ... as Alias` renames the item and is not followed.
+- Types are matched by name within a crate; two types of one name in a crate are exported
+  when either is. A `#[path]` file's own `mod x;` children are read from its key, not from
+  the attribute's directory.
+- `src/query` search ranking still reads the parser's `exported` alone.
+
