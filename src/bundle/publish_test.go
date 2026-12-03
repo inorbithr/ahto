@@ -39,7 +39,12 @@ type fakeS3 struct {
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimPrefix(r.URL.Path, "/bkt/")
-	body, _ := io.ReadAll(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		// The client cancelled mid-upload (fail-fast). A real bucket drops a torn request
+		// without storing it or judging its hash; so does this one.
+		return
+	}
 	if !f.verify(r, body) {
 		http.Error(w, "SignatureDoesNotMatch", http.StatusForbidden)
 		return
