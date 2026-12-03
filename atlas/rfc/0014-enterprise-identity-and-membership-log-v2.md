@@ -3204,7 +3204,11 @@ One open rekey at most, in its own slot outside `maxOpen` (`quorum.go:295`, `:56
   than n/2, so the dishonest ones spend their one open each and the honest ones hold the last
   open. The
   total number of replacements is bounded by n, so the guardians cannot be kept from a
-  completed request by replacement alone. An entry that would be a second open by the same
+  completed request by replacement alone.
+  This bound costs liveness only. A guardian whose own request expires after 7 days cannot
+  open another until a rotation completes. Starvation is not possible: guardian sets need
+  n/2 < k (`src/p2p/quorum.go:104`), so dishonest opens number at most n-k, fewer than the
+  honest k. An entry that would be a second open by the same
   guardian is refused, and a rekey opened by an admin does not use this set.
 
 ### Who signs the entries
@@ -3261,6 +3265,9 @@ read the log stops appending.
      version the code names (4 in this change). Without that, a leaked CA could write
      `KindMinReader` 99 and fence every node, guardians included. `maxReader` rises only in
      the release that reads the new version, and rule 6 applies to that release too.
+     A release that raises `maxReader` must follow rule 6: every node runs the new reader
+     before the higher `KindMinReader` is written, or nodes still on the older `maxReader`
+     refuse the entry and fork.
    - `Snapshot.blocked` (`snapshot.go:633`) is set by the same test, so the node authorizes
      nothing.
    - `readerVersion` is a field of the log that defaults to `ReaderVersion`, so a test can
@@ -3376,7 +3383,8 @@ let a replay change the meaning of entries already applied.
   fence removed (apply does not clear the old CA's admin flips), expecting `OldCAFenced`
   violated, so the property is shown to bite.
 - `Cancel(q)` in `GuardianQuorum.tla` (the model of `cancelQuorum`) gets a guard: it does not
-  apply to a rekey a guardian opened. The properties that follow stay as they are.
+  apply to a rekey a guardian opened. The spec does not model a rekey request yet, so the
+  build step must first add one before this guard can apply. The properties that follow stay as they are.
 - `ClassifiedByIndex` and `ForkAlwaysIncident` stay as they are; the rekey adds no new
   classification, only a new flip.
 
