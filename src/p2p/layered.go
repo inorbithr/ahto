@@ -25,7 +25,10 @@ type layered[K comparable, V any] struct {
 }
 
 // sorted is an empty layered map whose base is a sorted slice.
-func sorted[K ~string, V any]() layered[K, V] { return layered[K, V]{base: strStore[K, V](nil)} }
+func sorted[K ~string, V any]() layered[K, V] { return layered[K, V]{base: &strStore[K, V]{}} }
+
+// dense is an empty layered map by a number from 1, whose base is a slab.
+func dense[V any]() layered[uint32, V] { return layered[uint32, V]{base: &slab[V]{}} }
 
 // store is the base of a layered map: read only after it is made, replaced whole by fold.
 type store[K comparable, V any] interface {
@@ -51,96 +54,208 @@ func (m mapStore[K, V]) fold(top map[K]V) store[K, V] {
 	return n
 }
 
-// strRec is one key and value of a strStore.
-type strRec[K ~string, V any] struct {
-	k K
-	v V
+// strStore is a store in columns sorted by key, found by binary search: one arena holding
+// every key's bytes, the offsets of the keys in it (4 B each, not a 16 B string header), and
+// the values in the same order. Only a store's builder writes it, before it is shared (#505).
+type strStore[K ~string, V any] struct {
+	arena []byte
+	off   []uint32 // len(vals)+1 offsets into arena, once there is a key
+	vals  []V
 }
 
-// strStore is a store in a slice sorted by key, found by binary search.
-type strStore[K ~string, V any] []strRec[K, V]
+// strs is an empty strStore with room for n keys of about size bytes together.
+func strs[K ~string, V any](n, size int) *strStore[K, V] {
+	return &strStore[K, V]{arena: make([]byte, 0, size), off: make([]uint32, 1, n+1), vals: make([]V, 0, n)}
+}
 
-func cmpString(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
+// add puts k and v after the rest; k must come after every key already here.
+func (s *strStore[K, V]) add(k K, v V) {
+	if len(s.off) == 0 {
+		s.off = append(s.off, 0)
 	}
-	return 0
+	s.arena = append(s.arena, k...)
+	s.off = append(s.off, uint32(len(s.arena))) //nolint:gosec // a key table is under 4 GB
+	s.vals = append(s.vals, v)
 }
 
-// get is a lower-bound binary search with one string compare a step and no closure: it is
-// on the Authorize path, twice (the binding, then its person).
-func (s strStore[K, V]) get(k K) (v V, ok bool) {
-	lo, hi := 0, len(s)
+// seal is s with its arena cut to the keys in it, once all are added.
+func (s *strStore[K, V]) seal() *strStore[K, V] {
+	if cap(s.arena) > len(s.arena) {
+		s.arena = append(make([]byte, 0, len(s.arena)), s.arena...)
+	}
+	return s
+}
+
+// key is the i-th key, a string into the arena: it allocates nothing and is never written.
+func (s *strStore[K, V]) key(i int) K {
+	b := s.arena[s.off[i]:s.off[i+1]]
+	if len(b) == 0 {
+		return ""
+	}
+	return K(unsafe.String(&b[0], len(b))) //nolint:gosec // the arena is never written once shared
+}
+
+// index is the place of k, or where it would go. It is a lower-bound binary search with one
+// string compare a step and no closure: it is on the Authorize path.
+func (s *strStore[K, V]) index(k K) (int, bool) {
+	lo, hi := 0, len(s.vals)
 	for lo < hi {
 		h := int(uint(lo+hi) >> 1)
-		if s[h].k < k {
+		if string(s.arena[s.off[h]:s.off[h+1]]) < string(k) {
 			lo = h + 1
 		} else {
 			hi = h
 		}
 	}
-	if lo < len(s) && s[lo].k == k {
-		return s[lo].v, true
+	return lo, lo < len(s.vals) && string(s.arena[s.off[lo]:s.off[lo+1]]) == string(k)
+}
+
+func (s *strStore[K, V]) get(k K) (v V, ok bool) {
+	if i, ok := s.index(k); ok {
+		return s.vals[i], true
 	}
 	return v, false
 }
 
-func (s strStore[K, V]) all() iter.Seq2[K, V] {
+func (s *strStore[K, V]) all() iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
-		for _, r := range s {
-			if !yield(r.k, r.v) {
+		for i, v := range s.vals {
+			if !yield(s.key(i), v) {
 				return
 			}
 		}
 	}
 }
 
-func (s strStore[K, V]) size() int { return len(s) }
+func (s *strStore[K, V]) size() int { return len(s.vals) }
 
-func (s strStore[K, V]) fold(top map[K]V) store[K, V] {
-	n := make(strStore[K, V], 0, len(s)+len(top))
-	for k, v := range merge(s, top) {
-		n = append(n, strRec[K, V]{k, v})
+func (s *strStore[K, V]) fold(top map[K]V) store[K, V] {
+	n, size := len(s.vals), len(s.arena)
+	for k := range top {
+		if _, ok := s.index(k); !ok {
+			n, size = n+1, size+len(k)
+		}
 	}
-	return n
+	out := strs[K, V](n, size)
+	for k, v := range merge(s, top) {
+		out.add(k, v)
+	}
+	return out
 }
 
 // merge walks s and top by key, in order, top's value where both have a key.
-func merge[K ~string, V any](s strStore[K, V], top map[K]V) iter.Seq2[K, V] {
+func merge[K ~string, V any](s *strStore[K, V], top map[K]V) iter.Seq2[K, V] {
 	return func(yield func(K, V) bool) {
 		i := 0
 		for _, k := range slices.Sorted(maps.Keys(top)) {
-			for ; i < len(s) && s[i].k < k; i++ {
-				if !yield(s[i].k, s[i].v) {
+			for ; i < len(s.vals) && s.key(i) < k; i++ {
+				if !yield(s.key(i), s.vals[i]) {
 					return
 				}
 			}
-			if i < len(s) && s[i].k == k {
+			if i < len(s.vals) && s.key(i) == k {
 				i++
 			}
 			if !yield(k, top[k]) {
 				return
 			}
 		}
-		for ; i < len(s); i++ {
-			if !yield(s[i].k, s[i].v) {
+		for ; i < len(s.vals); i++ {
+			if !yield(s.key(i), s.vals[i]) {
 				return
 			}
 		}
 	}
 }
 
+// slabN is the records in one chunk of a slab: a power of two.
+const slabN = 256
+
+// slab is a store of fixed-size records by a dense number from 1, in chunks of slabN: no key
+// at all, a read is two index steps, and a fold copies the chunk table and the chunks it
+// changes, not the records (#505).
+type slab[V any] struct {
+	chunks [][]V
+	n      int
+}
+
+// slabOf is a slab of vs, numbered from 1 in order.
+func slabOf[V any](vs []V) *slab[V] {
+	s := &slab[V]{n: len(vs)}
+	for len(vs) > 0 {
+		c := make([]V, min(slabN, len(vs)), slabN)
+		copy(c, vs)
+		s.chunks, vs = append(s.chunks, c), vs[len(c):]
+	}
+	return s
+}
+
+func (s *slab[V]) get(k uint32) (v V, ok bool) {
+	i := int(k) - 1
+	if i < 0 || i >= s.n {
+		return v, false
+	}
+	return s.chunks[i/slabN][i%slabN], true
+}
+
+// at is the record of k in place, nil for none; the caller must not write it.
+func (s *slab[V]) at(k uint32) *V {
+	i := int(k) - 1
+	if i < 0 || i >= s.n {
+		return nil
+	}
+	return &s.chunks[i/slabN][i%slabN]
+}
+
+func (s *slab[V]) all() iter.Seq2[uint32, V] {
+	return func(yield func(uint32, V) bool) {
+		for i := range s.n {
+			if !yield(uint32(i+1), s.chunks[i/slabN][i%slabN]) { //nolint:gosec // a dense number
+				return
+			}
+		}
+	}
+}
+
+func (s *slab[V]) size() int { return s.n }
+
+// fold writes top into a new slab. A record past the end goes in the spare room of the last
+// chunk, which no reader of s looks at; one before it goes in a copy of its chunk.
+func (s *slab[V]) fold(top map[uint32]V) store[uint32, V] {
+	out := &slab[V]{chunks: slices.Clone(s.chunks), n: s.n}
+	copied := map[int]bool{}
+	for _, k := range slices.Sorted(maps.Keys(top)) {
+		i := int(k) - 1
+		for i >= out.n {
+			if out.n%slabN == 0 {
+				out.chunks = append(out.chunks, make([]V, 0, slabN))
+			}
+			c := len(out.chunks) - 1
+			out.chunks[c] = append(out.chunks[c], *new(V))
+			out.n++
+			copied[c] = true
+		}
+		c := i / slabN
+		if !copied[c] {
+			out.chunks[c], copied[c] = slices.Clone(out.chunks[c]), true
+			out.chunks[c] = slices.Grow(out.chunks[c], slabN-len(out.chunks[c]))
+		}
+		out.chunks[c][i%slabN] = top[k]
+	}
+	return out
+}
+
 // inOrder walks m by key, in order: the checkpoint writes its maps so.
 func inOrder[K ~string, V any](m layered[K, V]) iter.Seq2[K, V] {
-	base, ok := m.base.(strStore[K, V])
-	if !ok && m.base != nil { // not sorted: sort a copy
-		for k, v := range m.base.all() {
-			base = append(base, strRec[K, V]{k, v})
+	base, ok := m.base.(*strStore[K, V])
+	if !ok { // not sorted: sort a copy
+		base = &strStore[K, V]{}
+		if m.base != nil {
+			for _, k := range slices.Sorted(maps.Keys(maps.Collect(m.base.all()))) {
+				v, _ := m.base.get(k)
+				base.add(k, v)
+			}
 		}
-		slices.SortFunc(base, func(a, b strRec[K, V]) int { return cmpString(string(a.k), string(b.k)) })
 	}
 	return merge(base, m.top)
 }
@@ -251,3 +366,23 @@ func isqrt(n int) int {
 	}
 	return r
 }
+
+// grantArena hands out the grant lists of principals restored from a checkpoint out of
+// shared blocks, each list the exact size, so none takes a size class's spare bytes (#505).
+// A list is clipped, so appending to it copies it out of the block.
+type grantArena struct{ cur []roleGrant }
+
+func (a *grantArena) take(n int) []roleGrant {
+	if n > grantBlock/4 {
+		return make([]roleGrant, n)
+	}
+	if cap(a.cur)-len(a.cur) < n {
+		a.cur = make([]roleGrant, 0, grantBlock)
+	}
+	l := len(a.cur)
+	a.cur = a.cur[:l+n]
+	return a.cur[l : l+n : l+n]
+}
+
+// grantBlock is the grants in one block of a grantArena.
+const grantBlock = 1024
