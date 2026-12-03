@@ -143,7 +143,14 @@ tasks like `--write-tasks`.
 ```yaml
 self_review:
   nightly: false   # true, or AHTO_SELF_REVIEW_NIGHTLY=true, turns the nightly run on
+  repo: ""         # the repository the nightly run reviews when the lake holds several
 ```
+
+On the demo server `scripts/demo-server.sh` installs `ahto-self-review.service` and its timer but
+does not enable the timer. The unit needs a gateway that is not public: a public gateway (the
+demo) refuses the task service to every caller, the write token included, so the run could file
+nothing there. Point `--gateway` at a private loopback gateway, then turn the timer on with
+`systemctl enable --now ahto-self-review.timer`.
 
 ## Runs
 

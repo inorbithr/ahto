@@ -75,6 +75,13 @@ func selfReview(ctx context.Context, cmd *ucli.Command) error {
 			return nil
 		}
 		write = true
+		// The scheduled line carries no --repo: a lake with several repositories names the
+		// one to review in config (issue 600).
+		if cmd.String("repo") == "" && cfg.SelfReview.Repo != "" {
+			if err := cmd.Set("repo", cfg.SelfReview.Repo); err != nil {
+				return err
+			}
+		}
 	}
 	// Security findings come from the analysis, which opens the lake itself: read them first,
 	// so the lake is closed again before the function service opens it.
