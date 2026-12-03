@@ -178,6 +178,12 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
     glibc's. mimalloc's `operator new` clashes with libstdc++'s, so the link allows multiple
     definitions; its C `malloc` family is what DuckDB's allocations use either way. The
     plain-musl numbers stay here as the reason.
+    `--allow-multiple-definition` is global and the first definition wins without a warning,
+    so a missing library or a changed link order would still build, with musl's slow malloc.
+    The guard is in `build.sh`: with `AHTO_MALLOC_LIB` set it fails when the file is missing
+    and, after the build, when the binary holds no `MIMALLOC_` string (mimalloc's environment
+    variable names, which survive the strip). `apk add mimalloc-dev` is unversioned; the Alpine
+    release of the pinned image decides the version, and that guard catches a wrong one.
   - **The 8 MiB stack was not what the workload needed.** A 128 KiB build ran the same crawl
     (20 to 24 s) and queries without a crash. It stays as a cheap guard
     for deep recursion on worker threads (a parse of a deeply nested file, a wide query plan),
@@ -269,3 +275,35 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   `ahto bundle publish` (Go) and the `apt` job uploads with the AWS CLI. `ahto upgrade` replaces
   a binary a package manager owns (follow-up).
 
+## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
+
+- **Asked.** After `brew install` or `apt install` (#584, #586, PR #594), `ahto upgrade` would
+  replace a file the package manager owns.
+- **Found.** `cli/upgrade.go` resolved the running binary's path and installed over it, with
+  one guard, a build from source, overridden by `--force`. Nothing looked at who owns the path.
+- **Decided.** The same guard grows a second case, with the same override. `--force` already
+  means "replace what the command would leave alone", so no new flag. The check is
+  `upgrade.PackageManaged(exe, dpkgInfo)` in `src/upgrade/owner.go`: a `Cellar` directory in
+  the resolved path means Homebrew (`brew upgrade ahto`); a line equal to the path in
+  `/var/lib/dpkg/info/ahto.list` means apt (`sudo apt upgrade ahto`). The path is the one
+  after symlinks, so Homebrew's `bin/ahto` link resolves into the Cellar. `--check` does not
+  refuse; its note names the command. The dpkg directory is a parameter, so tests use a scratch
+  directory.
+- **Built.** The helper, a refusal in `runUpgrade` before any download, table tests for the
+  path cases and for the three outcomes (refuse, check note, no manager), and the line in
+  `docs/commands.md`.
+- **Not proven.** A real brew or apt install (the packages are not released yet).
+
+### Follow-up: tighter owner match (#606, 2026-12-03)
+
+- **Asked.** Review of #601 found two gaps in `PackageManaged`.
+- **Found.** Any path part named `Cellar` counted as Homebrew, so a script install below a
+  user directory called `Cellar` was refused. On a usrmerge system a package listing
+  `/bin/ahto` did not equal the resolved `/usr/bin/ahto`.
+- **Decided.** Homebrew needs `Cellar/ahto/<version>/<file>`. The dpkg lines and the binary
+  path are both compared after `filepath.EvalSymlinks` (a missing path stays as cleaned), in
+  the one existing function, with no second matcher.
+- **Built.** Table cases for a user `Cellar`, other formulae and a missing version part, and a
+  temp-dir symlink test for the usrmerge layout. The test is renamed `TestUpgradePackageManaged`
+  so `-run Upgrade` covers it.
+- **Not proven.** A real brew or apt install.

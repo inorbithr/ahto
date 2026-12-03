@@ -109,6 +109,7 @@ jobs:
         run: |
           docker run --rm --security-opt no-new-privileges -v "$PWD:/src" -w /src -e TARGET -e AHTO_STATIC=1 -e AHTO_MALLOC_LIB=/usr/lib/libmimalloc.a \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$BUILD_IMAGE" sh -ec '
+              # mimalloc-dev is unversioned (the Alpine release of the pinned image decides it); build.sh fails if it is not linked
               apk add --no-cache build-base git mimalloc-dev
               git config --global --add safe.directory /src
               scripts/build.sh "$TARGET"
@@ -204,8 +205,9 @@ jobs:
 
   # Crawls ahto at the release tag and publishes the lake as a signed bundle (atlas/rfc/0044,
   # Part B) by calling `ahto bundle publish`, the only publish path. It runs after the release
-  # exists, so a bundle problem never blocks the release. The secrets are the owner's to
-  # create; until they exist the job warns, names the missing secrets in the step summary
+  # exists, so a bundle problem never blocks the release. The secrets live in the `release`
+  # environment (the owner's to create); until they exist the job warns, names the missing
+  # secrets in the step summary
   # and skips. Each secret is in the env of the step that needs it only (the crawl sees
   # none), is never printed, and the key file is a 0600 temp file removed on exit.
   # The bucket prefix is `ahto`, the per-repository layout of the RFC; the demo timer
@@ -214,6 +216,7 @@ jobs:
     name: crawl bundle
     needs: publish
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
     timeout-minutes: 60
@@ -226,20 +229,21 @@ jobs:
       # Presence only: the values are tested for emptiness and never printed.
       - id: gate
         env:
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           AHTO_PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           missing=""
-          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET AHTO_PUBLISH_S3_ACCESS_KEY_ID \
-            AHTO_PUBLISH_S3_SECRET_ACCESS_KEY AHTO_PUBLISH_KEY; do
+          for n in AHTO_PUBLISH_S3_ENDPOINT AHTO_PUBLISH_S3_BUCKET \
+            AHTO_PUBLISH_R2_API_TOKEN AHTO_PUBLISH_R2_ACCOUNT_ID AHTO_PUBLISH_R2_PARENT_KEY_ID AHTO_PUBLISH_KEY; do
             if [ -z "${!n}" ]; then missing="$missing $n"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::warning::bundle publish skipped: repository secrets not set:$missing"
-            echo "bundle publish skipped: repository secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
+            echo "::warning::bundle publish skipped: release environment secrets not set:$missing"
+            echo "bundle publish skipped: release environment secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
             echo "run=true" >>"$GITHUB_OUTPUT"
@@ -257,10 +261,11 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          AHTO_PUBLISH_S3_ENDPOINT: ${{ secrets.AHTO_PUBLISH_S3_ENDPOINT }}
-          AHTO_PUBLISH_S3_BUCKET: ${{ secrets.AHTO_PUBLISH_S3_BUCKET }}
-          AHTO_PUBLISH_S3_ACCESS_KEY_ID: ${{ secrets.AHTO_PUBLISH_S3_ACCESS_KEY_ID }}
-          AHTO_PUBLISH_S3_SECRET_ACCESS_KEY: ${{ secrets.AHTO_PUBLISH_S3_SECRET_ACCESS_KEY }}
+          AHTO_PUBLISH_S3_ENDPOINT: ${{ vars.AHTO_PUBLISH_S3_ENDPOINT }}
+          AHTO_PUBLISH_S3_BUCKET: ${{ vars.AHTO_PUBLISH_S3_BUCKET }}
+          AHTO_PUBLISH_R2_API_TOKEN: ${{ secrets.AHTO_PUBLISH_R2_API_TOKEN }}
+          AHTO_PUBLISH_R2_ACCOUNT_ID: ${{ secrets.AHTO_PUBLISH_R2_ACCOUNT_ID }}
+          AHTO_PUBLISH_R2_PARENT_KEY_ID: ${{ secrets.AHTO_PUBLISH_R2_PARENT_KEY_ID }}
           PUBLISH_KEY: ${{ secrets.AHTO_PUBLISH_KEY }}
         run: |
           work="$(mktemp -d)"

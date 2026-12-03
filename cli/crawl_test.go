@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,5 +322,42 @@ func TestCrawlLocations(t *testing.T) {
 	}
 	if _, err := runCLI(t, config+"    - dir: "+def+"\n      repos: [nope]\n", "crawl", "--dry-run", work); err == nil || !strings.Contains(err.Error(), "lake.locations[2]") {
 		t.Errorf("a bad location: %v", err)
+	}
+}
+
+// With the publish API token, account id and bucket set, doctor reads the bucket's lifecycle
+// through the Cloudflare API and warns when no rule aborts incomplete multipart uploads; with
+// nothing set it stays quiet.
+func TestDoctorBucketLifecycle(t *testing.T) {
+	ctx := t.Context()
+	if _, ok := checkBucket(ctx, func(string) string { return "" }); ok {
+		t.Fatal("checkBucket ran with no publish settings")
+	}
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/accounts/acc/r2/buckets/lake/lifecycle" || r.Header.Get("Authorization") != "Bearer tok" {
+			t.Errorf("request %s auth %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	old := publishAPIBase
+	publishAPIBase = srv.URL
+	t.Cleanup(func() { publishAPIBase = old })
+	env := map[string]string{envPublishAPIToken: "tok", envPublishAccountID: "acc", envPublishBucket: "lake"}
+	get := func(k string) string { return env[k] }
+	rule := func(secs int) string {
+		return fmt.Sprintf(`{"success":true,"result":{"rules":[{"enabled":true,"conditions":{"prefix":""},`+
+			`"abortMultipartUploadsTransition":{"condition":{"maxAge":%d,"type":"Age"}}}]}}`, secs)
+	}
+	for b, want := range map[string]git.CheckLevel{
+		`{"success":true,"result":{"rules":[]}}`: git.CheckWarn, rule(3 * 86400): git.CheckOK, rule(30 * 86400): git.CheckWarn,
+		`{"success":false,"errors":[{"message":"denied"}]}`: git.CheckWarn,
+	} {
+		body = b
+		c, ok := checkBucket(ctx, get)
+		if !ok || c.Level != want {
+			t.Errorf("answer %q: %+v ok=%v, want %s", b, c, ok, want)
+		}
 	}
 }

@@ -21,6 +21,25 @@ lake:
       orgs: [github.com/rust-lang]         # and every repository under these
 ```
 
+## Starting from a downloaded lake
+
+A signed bundle gives you a crawled lake without crawling it:
+
+```sh
+ahto bundle fetch --key ed25519:<publisher key> --prefix ahto
+```
+
+The lake lands in `<data dir>/bundles/<prefix>`. The command checks the signature and every
+file's sha256, runs the lake's verify, and only then puts the directory in place, so a
+failed or interrupted download changes nothing. If the directory already exists it is
+swapped for the new one in a single step on Linux and macOS (elsewhere the old one is moved
+aside for a moment and put back if that fails). Two fetches into the same directory take
+turns: a lock file beside it (`.fetch-<name>.lock`, safe to leave) is held from the first
+request to the install. Redirects are held to the same rule as the URL: https, or http to
+this machine only. Add the directory under `lake.locations`
+for the repositories it holds. A bundle carries no git mirror, so the next crawl fetches the
+full history again but reads and writes only the commits that are new.
+
 ## Looking after it
 
 ```sh

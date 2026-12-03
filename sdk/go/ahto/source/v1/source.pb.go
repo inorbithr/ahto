@@ -3151,8 +3151,10 @@ type GetFileResponse struct {
 	// The file's entry, as GetTree lists it.
 	Entry *TreeEntry `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	// The authors who changed the file most along the first-parent history, at most 10.
+	// Unset on a read of a range of lines (start_line or end_line).
 	Owners []*Owner `protobuf:"bytes,3,rep,name=owners,proto3" json:"owners,omitempty"`
 	// The files changed most often in the same commits, at most 10.
+	// Unset on a read of a range of lines (start_line or end_line).
 	CoChanges []*CoChange `protobuf:"bytes,4,rep,name=co_changes,json=coChanges,proto3" json:"co_changes,omitempty"`
 	// Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
 	RawUrl string `protobuf:"bytes,5,opt,name=raw_url,json=rawUrl,proto3" json:"raw_url,omitempty"`
@@ -3815,7 +3817,10 @@ type ListHistoryRequest struct {
 	// since, the window is half-open, [since, until), and until must be after since.
 	Until *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=until,proto3" json:"until,omitempty"`
 	// The most commits in the page: 50 when 0, at most 1000.
-	PageSize      int32 `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize int32 `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// List the commits oldest first: the first commit of a file's history is the one that
+	// added it. next_page_token then pages towards the head.
+	OldestFirst   bool `protobuf:"varint,9,opt,name=oldest_first,json=oldestFirst,proto3" json:"oldest_first,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3906,10 +3911,17 @@ func (x *ListHistoryRequest) GetPageSize() int32 {
 	return 0
 }
 
+func (x *ListHistoryRequest) GetOldestFirst() bool {
+	if x != nil {
+		return x.OldestFirst
+	}
+	return false
+}
+
 // ListHistoryResponse is the output of ListHistory.
 type ListHistoryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The commits, newest first along the first-parent chain.
+	// The commits, newest first along the first-parent chain (oldest first with oldest_first).
 	Commits []*CommitSummary `protobuf:"bytes,1,rep,name=commits,proto3" json:"commits,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
@@ -9315,7 +9327,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05start\x18\x04 \x01(\x05R\x05start\x12\x10\n" +
 	"\x03end\x18\x05 \x01(\x05R\x03end\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12\x19\n" +
-	"\bname_raw\x18\a \x01(\fR\anameRaw\"\x8a\x02\n" +
+	"\bname_raw\x18\a \x01(\fR\anameRaw\"\xad\x02\n" +
 	"\x12ListHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
@@ -9325,7 +9337,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05limit\x18\x05 \x01(\x05R\x05limit\x120\n" +
 	"\x05since\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
 	"\x05until\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x1b\n" +
-	"\tpage_size\x18\b \x01(\x05R\bpageSize\"v\n" +
+	"\tpage_size\x18\b \x01(\x05R\bpageSize\x12!\n" +
+	"\foldest_first\x18\t \x01(\bR\voldestFirst\"v\n" +
 	"\x13ListHistoryResponse\x127\n" +
 	"\acommits\x18\x01 \x03(\v2\x1d.ahto.source.v1.CommitSummaryR\acommits\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe6\x01\n" +

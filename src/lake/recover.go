@@ -117,7 +117,7 @@ func recoverCurrent(root *os.Root, lakeID string) (Manifest, error) {
 		if merr != nil {
 			continue
 		}
-		if werr := atomicfile.WriteIn(root, currentFile, []byte(manifestName(m.Seq)+"\n")); werr != nil {
+		if werr := atomicfile.WriteInShared(root, currentFile, []byte(manifestName(m.Seq)+"\n")); werr != nil {
 			return Manifest{}, fmt.Errorf("lake: recovery: %w", werr)
 		}
 		return m, nil

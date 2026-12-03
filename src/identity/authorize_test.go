@@ -174,6 +174,7 @@ func TestAuthorize(t *testing.T) {
 		{"member revoke other", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: theirs}, "", codes.PermissionDenied},
 		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
 		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+		{"member list workloads", m, "identity.ListWorkloads", &identityv1.ListWorkloadsRequest{}, "", codes.PermissionDenied},
 		{"member sign out", m, "identity.SignOut", nil, "p1", codes.OK},
 		{"member grant role", m, "identity.GrantRole", &identityv1.GrantRoleRequest{PrincipalId: "p1"}, "", codes.PermissionDenied},
 		{"member revoke", m, "identity.Revoke", &identityv1.RevokeRequest{}, "", codes.PermissionDenied},
@@ -203,6 +204,7 @@ func TestAuthorize(t *testing.T) {
 		{"admin dispatch", a, "agent.Dispatch", nil, "p2", codes.OK},
 		// An admin calls everything; a grant with no role, only its own session.
 		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
+		{"admin list workloads", a, "identity.ListWorkloads", &identityv1.ListWorkloadsRequest{}, "p2", codes.OK},
 		{"admin grant role", a, "identity.GrantRole", &identityv1.GrantRoleRequest{}, "p2", codes.OK},
 		{"admin revoke", a, "identity.Revoke", &identityv1.RevokeRequest{}, "p2", codes.OK},
 		{"admin revoke role", a, "identity.RevokeRole", &identityv1.RevokeRoleRequest{}, "p2", codes.OK},

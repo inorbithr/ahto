@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct)."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7)."
 ---
 
 ## The question
@@ -417,6 +417,58 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   - lookup-solgo-04, one seed: `source_search` with `kinds: ["line"]`, which is not a
     search kind. The model searched again without it.
 
+### Public rerun on main (2026-12-03, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same eight kinds of question, one on golang/go (at `c58fec1c`) and one on tokio (at
+`d64421a1`) each, so every question and answer can be checked by anyone. A third arm,
+files, git and ahto, has the shell tools and the ahto MCP together. The gateway was built
+from main (`5e2c607a`); `ahto bench history run` with the write token, three seeds. Wall
+time 4 min 27 s, model spend 3.06 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 47/48 | 6.73 (2.12) | 6.30 | 2.15 | 0.0214 | 0 |
+| files, git and ahto | 48 | 48/48 | 6.83 (2.56) | 6.01 | 2.17 | 0.0238 | 4 |
+| ahto alone | 48 | 47/48 | 8.46 (2.52) | 7.85 | 2.81 | 0.0185 | 15 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.5, 2.0 | 8.5, 2.0 | 8.3, 2.0 |
+| definition | 8.3, 3.0 | 6.3, 2.0 | 6.4, 2.0 |
+| dir author | 8.7, 2.7 | 9.0, 2.2 | 6.9, 2.2 |
+| first added | 5.7, 2.0 | 5.9, 2.7 | 6.9, 2.5 |
+| methods | 8.2, 3.5 | 6.0, 2.0 | 7.0, 2.0 |
+| package size | 11.2, 4.7 | 4.5, 2.0 | 4.6, 2.0 |
+| recent hot | 9.7, 2.7 | 7.3, 2.5 | 6.8, 2.5 |
+| requires | 7.4, 2.0 | 7.1, 2.0 | 6.9, 2.0 |
+
+- Files, git and ahto answers all 48. ahto alone is 14% cheaper a run than files and git
+  (0.0185 against 0.0214 USD) and 1.73 s slower in the mean; it makes 1.81 tool calls a
+  run, against 1.15 for files and git. Paired bootstrap intervals on right answers include
+  0 for every pair of arms.
+- The same questions ran at 12:28 the same day on an earlier build: files and git
+  47/48, 6.68 s, 0.0234 USD; files, git and ahto 48/48, 6.72 s, 0.0268 USD; ahto alone 48/48,
+  7.77 s, 0.0230 USD. Between the two runs ahto alone got 20% cheaper a run and 0.69 s
+  slower; files and git moved 9% on cost with no change to its tools, which is the noise
+  between runs.
+- ahto alone is fastest at `first added` (5.7 s, two turns, `oldest_first`). Its slowest is
+  `package size` (11.2 s, 4.7 turns): it writes SQL over `path_changes` instead of calling
+  `language_breakdown` with `args.path`, gets an empty answer on golang/go, then lists the
+  folder.
+- The misses:
+  - ahto alone, lookup-go-02, one seed: answered `src/go.mod` for the most changed file;
+    its first query was refused (below), and the second ran on the default branch head
+    instead of the asked commit.
+  - files and git, lookup-tokio-07, one seed: answered 15 call sites.
+- The 19 refused calls, each but the one above in a run that still answered right:
+  - 11 reads with no `repo` in a lake of ten repositories: `source_get_file` with a
+    commit (4; #603 fixes these, merged after this build), `source_get_file` with a path
+    only (3), and `source_list_history` with a path only (4, in files, git and ahto).
+    Resolving the repository from a path alone is a follow-up.
+  - 6 queries of `commits_of(repo, '<commit id>')`: the only mode is `head`. Taking a commit
+    there is a follow-up.
+  - 2 queries with an ambiguous column after a join.
+
 ### Requires replaced by a local folder (2026-12-03)
 
 - Cause of the peerd-08 miss: peerd's `go.mod` replaces three of its requires with local
@@ -613,7 +665,102 @@ Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 mi
 callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
 sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
 
+### History oldest first and explain_symbol sections in the instructions (2026-12-03)
+
+### Asked
+
+On the public lookup bench, ahto alone cost more than files and git on the questions that
+ask which commit added a file, and on `explain_symbol` questions that need one kind of row.
+
+### Found
+
+- "The commit that added a file" was answered by paging `source_list_history` newest first
+  to its end. tokio `tokio/src/sync/watch.rs` has 78 commits; the default first page is
+  11,653 bytes, and the model read on to the last page.
+- `explain_symbol` has a `section` argument (ADR 0050), but the MCP instructions did not
+  name it, so the model asked for every section.
+- `hot_files` `since` takes an RFC 3339 time; the instructions did not say so, and a model
+  passed a date and got an error.
+
+### Decided and built
+
+ADR 0053: `ListHistory` takes `oldest_first`, the MCP instructions say the commit that added
+a file is the first of `source_list_history` with `path`, `oldest_first` and `page_size 1`,
+name `explain_symbol`'s `section` with two examples, and give `hot_files` its time form.
+
+### Proof
+
+| `source_list_history`, `page_size 1`, oldest first | Answer | Default first page | Commits touching the path |
+|---|---|---|---|
+| tokio `tokio/src/sync/watch.rs` at `d64421a1` | 290 bytes, `2b909d6805` (the gold) | 11,653 bytes | 78 |
+| golang/go `src/net/url/url.go` at `c58fec1c` | 297 bytes, `c007ce824d` | 10,865 bytes | 136 |
+
+The first call took 110 to 127 ms, a repeat 1 to 2 ms. `TestTreeHistoryMatchGit` pages the
+history oldest first, three at a time, and compares it with `git log --reverse`.
+
+A one-seed ahto-alone run of five public tasks on this branch was right on 5 of 5 at a mean
+$0.0189 a run (6.52 s), against $0.0570 on the same five in the three-seed run before. That
+model used neither `oldest_first` nor `section`, so the drop is not credited to this change:
+it is one seed with a different call mix.
+
 ### Not done
+
+The Python, Rust and TypeScript SDKs pick up `oldest_first` with the next
+`mise run proto:sdk`. Whether models use the new argument is for the next full bench run.
+
+### Two cold answers on golang/go (2026-12-03)
+
+### Asked
+
+Make the first call of two answers faster on golang/go (head c58fec1c): `source_get_blame`
+of src/net/http/server.go with authors_only (1738 ms cold, 1-2 ms repeated) and
+`function_call explain_symbol http.Server.Shutdown` (1427 ms cold, about 440 ms with
+section=definition; repeats cached, ADR 0052).
+
+### Found
+
+Blame: `git blame --porcelain` is the whole time. No copy or move detection is on, and
+`--incremental` is no faster (3.0 s against 3.2 s, same file, same mirror). The mirror has
+no commit-graph. Writing one with `--changed-paths` takes 3.7 s once and cuts the same blame
+from 1.43 s to 0.42 s (git 2.56, 201 packs, 5 MB graph).
+
+explain_symbol: one SQL with every section as a CTE. By section, on the CLI (process start
+and lake open included, about 800 ms): definition 834 ms, caller+test 1073, callee+reference
+909, owner 1033, co_change 1187, security 1237, history 1513, all 1905. The history sections
+cost most: `h` (`Repo.ChangesQuery`) is the whole first-parent change set joined to
+`symbols`, and `co_change` reads it again. The machine was shared and the numbers move by
+several hundred ms between runs.
+
+### Decided and built
+
+ADR 0054: the crawl writes the commit-graph (`Runner.WriteCommitGraph`) and the first blame
+of a mirror without one writes it (`Runner.EnsureCommitGraph`). No change to explain_symbol.
+
+### Proof
+
+Gateway of this branch against the gateway of main, same golang/go lake, first call after a
+start (ms):
+
+| call | before | after |
+|---|---|---|
+| source_get_blame server.go, cold | 1813 | 530 |
+| source_get_blame transport.go, cold | 1260 | 615 |
+| either, repeated | 2 | 1 |
+| first blame of a legacy mirror (writes the graph once) | 1813 | 5406 |
+
+`go test ./src/git/... ./src/crawl/...` passes (`TestEnsureCommitGraph` is new).
+
+### Not done
+
+explain_symbol is unchanged. I tried to cut `h` to the paths of the definition before the
+join (a filter on top of the `DISTINCT ON`): the filter is not pushed down and history got
+slower, so it was dropped. Running the history sections as a second query beside the rest
+would save at most the smaller part (about 25 %, the non-history sections take about 250 ms
+over the definition against about 700 for history) and needs not_found, matched and the
+per-section limit merged in Go. That is a larger change than one PR of this size; the
+better one is a path-keyed `changes` read that does not scan the whole chain.
+
+## Not done
 
 `self::` and `super::` call paths, relative 2018 `use` in call resolution, a crate whose
 folder is not named like it, a crate without `src/`. The crawl times are from different
@@ -650,6 +797,113 @@ source and function tests that touch the built-ins pass in 17 s.
 `ahto sync` skips the parse when the refs did not move, so a parser version bump still
 needs one `ahto parse`.
 
+## Rust exported_api counted pub(crate) (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on some public lookup questions of the
+2026-12-03 run.
+
+### Found
+
+On tokio "the public methods of `Notify`", ahto alone never called `exported_api`: it read
+`notify.rs` over 800-line ranges, 16,000 to 19,000 input tokens a run. `exported_api`
+answered 8 rows where the answer is 7: `pub(crate) fn lock_waiter_list` was counted as
+exported, because the parser took any visibility modifier for `pub`. golang/go's
+`strings.Builder` answered right (9 rows, 143 ms).
+
+### Decided and built
+
+ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersion` 5.
+
+### Proof
+
+- Test `TestRustExportsOnlyPlainPub`: a struct, an impl, constants and fields with every
+  visibility. On main the 7 `pub(...)` items come out exported; now it passes. `go
+  test ./src/parse` passes in 8.3 s.
+- `ahto parse --repo tokio-rs/tokio`: 16,788 blobs in 11.6 s. Then `exported_api`
+  container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
+  `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
+
+## Not done
+
+Whether the model now trusts `exported_api` shows in the next bench run on tokio.
+
+## A file read with a commit and no repository (2026-12-03)
+
+### Asked
+
+On the History bench, `source_get_file` for `src/strings/builder.go` on golang/go, with a
+commit id and no repository, answered `not_found`. The model then asked again with the
+repository named.
+
+### Found
+
+The tree step found the file through `repoAt` (the one repository holding the commit). The
+ranged text step then read the blob through `s.blob`, which looks the repository up by the
+request's name. The name was empty, and with more than one repository in the lake the
+answer was `NotFound` ("the lake has 2 repositories").
+
+### Decided and built
+
+ADR 0056: `GetFile` names the repository the commit picked (`Server.repoOf`) before any
+read, so every step reads the same one.
+
+### Proof
+
+Test `TestGetFileRangeRepoFromCommit` builds a lake of two repositories and reads lines 1 to
+4 of a file with a commit (full and 8-character) and no repository. On main it fails with
+"the lake has 2 repositories"; with the fix it answers the lines and `total_lines` 10 (3.7 s).
+With neither a repository nor a commit it still answers `NotFound`. The get_file, raw,
+search index, manifest, deps, agent tools and syntax tests in `./src/source` pass in
+77.6 s.
+
+### Not done
+
+A path with neither a repository nor a commit (the tokio lookup task asked one) is not
+resolved by the path.
+
+## A ranged file read without owners and co-changes (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on public lookup questions, when it read code
+with `source_get_file` and a line range.
+
+### Found
+
+Every ranged read answered the file's owners and co-changes. On the local gateway,
+golang/go `src/strings/builder.go` lines 20 to 40 answered 3,992 bytes in 0.505 s: `owners`
+1,396 bytes, `co_changes` 493, the text 954, the entry 406. Finding owners walks the commits
+that touched the path, once per file, on the first read.
+
+### Decided and built
+
+ADR 0057: a read with `start_line` or `end_line` answers no owners and no co-changes and
+skips the walk. A whole-file read is unchanged.
+
+### Proof
+
+- `BenchmarkGetFileRangeFirst` (new, in `src/source/getfile_bench_test.go`): lines 1 to 10
+  of a file no call has read, on the bench repository of 100 files and 1,500 commits,
+  `-benchtime 99x -count 3`:
+
+| | main | this change |
+|---|---|---|
+| ns per first ranged read | 13,505,152 / 12,971,708 / 12,738,149 | 8,487,908 / 10,981,876 / 8,580,543 |
+| median | 12.97 ms | 8.58 ms |
+
+- `TestGetFileRangeSkipsOwners`: a ranged read answers text, entry and raw URL with no
+  owners, and its trace spends no time on owners or co-changes; a whole read has owners.
+  `TestGetFileRangesShareOneAnswer` checks the ranged and whole answers are cached apart.
+- `go test ./src/source -run 'GetFile|File|Raw|Manifest|Deps|AgentTools|Syntax'` (61.3 s),
+  `./src/query/...` (45.7 s) and `./src/protocol/...` pass.
+
+### Not done
+
+The live bytes and seconds of the same golang/go read are measured again once the gateway
+runs the merged build. Expected: about 2,100 bytes, from 3,992.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -659,6 +913,7 @@ needs one `ahto parse`.
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
 - More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
-- The write-gate choice above, (a) or (b), and shorter `source_list_history` answers.
+- The write-gate choice above, (a) or (b). Shorter `source_list_history` answers for the
+  first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.

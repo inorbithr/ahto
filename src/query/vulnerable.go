@@ -91,6 +91,10 @@ type Finding struct {
 	CWE         string `json:"cwe,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// VEX is the record in the repository's security.vex.yaml that says this advisory
+	// does not apply or is accepted, with its evidence; nil when none. The finding is
+	// listed either way; see Graded.
+	VEX *VEXStatus `json:"vex,omitempty"`
 }
 
 // advisoryFacts are the advisories of ids, by id, without the withdrawn ones.
