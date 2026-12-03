@@ -1016,6 +1016,7 @@ lines.
 | container | VARCHAR | enclosing symbol names joined with `.`, else NULL |
 | start_byte, end_byte, start_line, end_line | INTEGER | |
 | name_start_byte | INTEGER | |
+| name_line | INTEGER | the line of `name_start_byte`: the declaration's own line, after its doc comment and any attribute, annotation or decorator (`#[track_caller]`, `@Override`, `@property`). NULL in rows parsed before it was added (2026-12-03); queries then fall back to the line after the doc comment |
 | body_hash | VARCHAR | FNV-1a 64 (`hash/fnv`) of the body with whitespace runs collapsed, hex |
 | doc | VARCHAR | `@doc` text, at most 4 KiB |
 

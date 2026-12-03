@@ -1,13 +1,13 @@
 sym 0 constant MAX in=- exported sig=-
 sym 1 function SQR in=- exported sig=(x)
-sym 2 struct node in=- exported sig=- doc=A node.
+sym 2 struct node in=- exported sig=- lines=7..8 doc=A node.
 sym 3 field value in=node exported sig=-
 sym 4 field next in=node exported sig=-
 sym 5 type point in=- exported sig=-
 sym 6 field x in=point exported sig=-
 sym 7 variable count in=- sig=-
 sym 8 function area in=- exported sig=(point *p)
-sym 9 function sum in=- exported sig=(struct node *n) doc=sum adds.
+sym 9 function sum in=- exported sig=(struct node *n) lines=15..16 doc=sum adds.
 imp stdio.h alias=- name=stdio
 imp util/list.h alias=- name=list
 call printf qual=- path=- predeclared target=- caller=9 args=2

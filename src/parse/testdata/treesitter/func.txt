@@ -1,6 +1,6 @@
 sym 0 constant MAX in=- exported sig=-
 sym 1 variable counter in=- exported sig=-
-sym 2 function load_data in=- exported sig=() inline doc=load_data reads the storage.
+sym 2 function load_data in=- exported sig=() inline lines=7..8 doc=load_data reads the storage.
 sym 3 function recv_internal in=- exported sig=(int balance, cell msg, slice body) impure
 sym 4 function helper in=- exported sig=(int v) method_id
 imp stdlib.fc alias=- name=stdlib
