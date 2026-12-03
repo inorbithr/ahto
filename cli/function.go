@@ -348,8 +348,6 @@ func owned(v any) any {
 	return v
 }
 
-// printReader prints every row of rr in the format of --output: text as aligned
-// columns with long cells clipped, csv and jsonl one row at a time, json as one array.
 // recordRow is row i of rec as a column-name map, values copied out of the record's buffers
 // (the next batch frees them). printReader's json formats and the self-review adapter share it.
 func recordRow(rec arrowgo.RecordBatch, i int) map[string]any {
@@ -361,6 +359,8 @@ func recordRow(rec arrowgo.RecordBatch, i int) map[string]any {
 	return row
 }
 
+// printReader prints every row of rr in the format of --output: text as aligned
+// columns with long cells clipped, csv and jsonl one row at a time, json as one array.
 func printReader(cmd *ucli.Command, rr array.RecordReader) error {
 	w := cmd.Root().Writer
 	fields := rr.Schema().Fields()

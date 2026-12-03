@@ -65,7 +65,7 @@ func File(ctx context.Context, tc Tasks, repo string, ranked []Ranked, complete 
 		return out, err
 	}
 	out.Epic = epic
-	existing, err := openTasks(ctx, tc, epic)
+	existing, err := openTasks(ctx, tc, epic, repo)
 	if err != nil {
 		return out, err
 	}
@@ -221,18 +221,24 @@ func ensureEpic(ctx context.Context, tc Tasks) (string, error) {
 	return resp.GetTask().GetId(), nil
 }
 
-// openTasks is every open self-review task under the epic, all pages.
-func openTasks(ctx context.Context, tc Tasks, epic string) ([]*taskv1.Task, error) {
+// openTasks is every open self-review task of repo under the epic, all pages. The epic is
+// shared by every repository, so the list is scoped to repo and a task of another repo is
+// skipped even if the service returned it: one repo's run never closes or updates another's.
+func openTasks(ctx context.Context, tc Tasks, epic, repo string) ([]*taskv1.Task, error) {
 	var all []*taskv1.Task
 	tok := ""
 	for {
 		got, err := tc.ListTasks(ctx, &taskv1.ListTasksRequest{
-			ParentId: epic, Label: LabelTask, States: openStates, PageSize: maxPage, PageToken: tok,
+			ParentId: epic, Label: LabelTask, States: openStates, RepositoryId: repo, PageSize: maxPage, PageToken: tok,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("list the open self-review tasks: %w", err)
 		}
-		all = append(all, got.GetTasks()...)
+		for _, t := range got.GetTasks() {
+			if t.GetRepositoryId() == repo {
+				all = append(all, t)
+			}
+		}
 		if tok = got.GetNextPageToken(); tok == "" {
 			return all, nil
 		}

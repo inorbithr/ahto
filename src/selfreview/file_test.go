@@ -45,7 +45,12 @@ var allDone = map[Signal]bool{Hotspot: true, Duplicate: true, WeakTest: true, Ri
 
 func open(t *testing.T, tc taskv1.TaskServiceClient, epic string) []*taskv1.Task {
 	t.Helper()
-	ts, err := openTasks(t.Context(), tc, epic)
+	return openIn(t, tc, epic, "repo")
+}
+
+func openIn(t *testing.T, tc taskv1.TaskServiceClient, epic, repo string) []*taskv1.Task {
+	t.Helper()
+	ts, err := openTasks(t.Context(), tc, epic, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,5 +256,35 @@ func TestFileIgnoresScoreOnlyChanges(t *testing.T) {
 	}
 	if len(res.Updated) != 1 { // only b.go's own detail changed
 		t.Fatalf("run = %+v, want exactly the grown hotspot updated", res)
+	}
+}
+
+// Two repositories share one epic and can share file paths: filing for B must leave A's open
+// tasks open and unchanged, and B gets its own task for the same key.
+func TestFileIsScopedToTheRepository(t *testing.T) {
+	tc := taskClient(t)
+	now := time.Now()
+	f := fixture()
+	a := sense(t, f)
+	fa, err := File(t.Context(), tc, "repo-a", a.Ranked, a.Complete, 0, now)
+	if err != nil || len(fa.Created) == 0 {
+		t.Fatalf("file A = %+v, %v", fa, err)
+	}
+	before := len(openIn(t, tc, fa.Epic, "repo-a"))
+	// Repo B has no findings at all: nothing of A may be closed, and B files nothing.
+	fb, err := File(t.Context(), tc, "repo-b", nil, allDone, 0, now)
+	if err != nil || len(fb.Closed) != 0 || len(fb.Created) != 0 {
+		t.Fatalf("file B (empty) = %+v, %v", fb, err)
+	}
+	if got := len(openIn(t, tc, fa.Epic, "repo-a")); got != before {
+		t.Fatalf("A has %d open tasks after B's run, want %d", got, before)
+	}
+	// Repo B with the same paths files its own tasks, not updates of A's.
+	fb, err = File(t.Context(), tc, "repo-b", a.Ranked, a.Complete, 0, now)
+	if err != nil || len(fb.Created) != len(fa.Created) || len(fb.Updated) != 0 {
+		t.Fatalf("file B = %+v, %v; want %d new tasks", fb, err, len(fa.Created))
+	}
+	if got := len(openIn(t, tc, fa.Epic, "repo-a")); got != before {
+		t.Fatalf("A has %d open tasks after B filed, want %d", got, before)
 	}
 }

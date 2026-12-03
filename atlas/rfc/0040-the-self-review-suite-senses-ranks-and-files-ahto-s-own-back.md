@@ -73,7 +73,11 @@ human can see *why* an item is where it is.
 A stable **key** per finding = `selfreview:<signal>:<file>:<symbol>`. Keys are unique: when two
 findings would share one (a rule id, a tag or `parse-error` repeating in a file, an overloaded
 name), only those get a salt, a short hash of their detail, then the line, then their position;
-`File` refuses a list with a duplicate key. On a `--write-tasks` run:
+`File` refuses a list with a duplicate key. Keys are unique within one repository, not across
+repositories: the epic is shared, so every list and reconcile is scoped to the run's repository
+id (the task service filters on it, and `File` also skips any task of another repository). A run
+for repo B therefore never closes or updates repo A's tasks, and two repos with the same path each
+get their own task. On a `--write-tasks` run:
 
 - ensure a `self-review` project/epic exists (created once);
 - for each top-N ranked item, **upsert** a task under it keyed by the stable key — create if
@@ -146,3 +150,8 @@ with zero new code on the read side.
   hit or an explain call failed, or the security source was absent or failed; `File` closes only
   tasks whose signal is complete. The score is no longer in the task body. Open: the nightly
   schedule (issue 514) and the owner's top-five spot check (Study 0044).
+- 2026-12-03: second review fix (PR 270). Reconcile was listing open tasks by epic and label
+  only, so a run for one repository saw another's tasks as absent and closed them. `openTasks`
+  now sets the repository id on the list request and skips any task of another repository; a
+  two-repository test files for A, runs B empty and then B with the same paths, and checks that
+  A's open tasks are unchanged.
