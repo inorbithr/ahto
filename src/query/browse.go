@@ -485,8 +485,9 @@ type CommitSummary struct {
 // The root ("", "/", "." or "./") is every commit of the chain, as `git log --first-parent head`.
 // after, when set, is the last commit of the previous page; limit 0 is every commit.
 // next is the last commit of this page when more follow. Only commits whose author time is
-// in rg are listed.
-func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int, rg Range) (commits []CommitSummary, next string, err error) {
+// in rg are listed. oldest lists them oldest first instead, so the first row of a file's
+// history is the commit that added it; after then pages towards the head.
+func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int, rg Range, oldest bool) (commits []CommitSummary, next string, err error) {
 	if err := rg.check(); err != nil {
 		return nil, "", err
 	}
@@ -495,22 +496,37 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		return nil, "", err
 	}
 	defer release()
-	from := start - 1
+	from, until := start-1, -1
 	if after != "" {
 		p, ok := ch.pos[after]
 		if !ok || p < start {
 			return nil, "", notFound("page token %s is not on the first-parent history of %s", after, head)
 		}
-		from = p
+		if oldest {
+			until = p
+		} else {
+			from = p
+		}
 	}
 	q, args := r.touchingIn(ch, from, path, rg)
+	order := "h.pos"
+	if oldest {
+		// The chain's positions grow towards the root, so the oldest commit has the largest.
+		order = "h.pos DESC"
+		q = `SELECT * FROM (` + q + `) o`
+		if until >= 0 {
+			q += ` WHERE o.pos < ?`
+			args = append(args, until)
+		}
+		q += ` ORDER BY o.pos DESC`
+	}
 	if limit > 0 {
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
 	// The committer time of each listed commit, from commits: path_changes copies only the
 	// author, and the page is at most limit+1 rows.
-	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY h.pos`
+	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY ` + order
 	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
 		return nil, "", err
@@ -901,7 +917,7 @@ const topN = 10
 // File is the entry at path of commit, a commit of the repository, with its owners and
 // co-changed files. path names a blob, a symlink or a gitlink, not a directory.
 func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo, error) {
-	return r.FileTimed(ctx, commit, path, nil, nil)
+	return r.FileTimed(ctx, commit, path, nil, nil, false)
 }
 
 // FileTimings is the time File spent in each of its phases. A nil *FileTimings asks for
@@ -925,8 +941,10 @@ func (ft *FileTimings) lap(t *time.Time, d func(*FileTimings) *time.Duration) {
 // not nil it is called with the entry as soon as the entry is known, before the owners and
 // the co-changes are read, and an error it returns ends the call: a caller that can refuse
 // a request from the entry (a line past the end of the file) does not pay for them. The
-// owners and the co-changes are read together, as they share only the chain.
-func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error) (FileInfo, error) {
+// owners and the co-changes are read together, as they share only the chain. With entryOnly
+// the answer is the entry alone: a read of some lines of a file does not pay for the
+// owners and the co-changes it does not show.
+func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error, entryOnly bool) (FileInfo, error) {
 	var t time.Time
 	if ft != nil {
 		t = time.Now()
@@ -966,6 +984,9 @@ func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *F
 		if err := gate(es[0]); err != nil {
 			return FileInfo{}, err
 		}
+	}
+	if entryOnly {
+		return info, nil
 	}
 	ch, start, release, err := r.chain(ctx, commit)
 	if err != nil {

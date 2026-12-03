@@ -83,6 +83,12 @@ new objects. A crawl that is stopped halfway leaves the lake as it was before th
 After it publishes, a crawl also derives the read models and parses the new source files
 ([parsing](parsing.md)), so the symbols and the call graph are there when it ends.
 
+Want a head start on a big repository? `ahto bundle fetch` downloads a signed, already
+crawled lake instead (see [the lake](lake.md#starting-from-a-downloaded-lake)).
+`ahto setup` offers the same download: on a terminal it reads the signed manifest, shows the
+size, and asks `[y/N]` (the default is no). Without a terminal it downloads nothing; pass
+`--bundle` to download without asking.
+
 ## Choosing what to crawl
 
 By default ahto crawls the default branch. Flags choose more:

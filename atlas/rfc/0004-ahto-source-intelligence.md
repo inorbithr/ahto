@@ -4419,3 +4419,38 @@ parser scans it for the same call and `use` shapes it reads in code, so `tokio::
 `select! { ... }` and `cfg_rt! { pub use a::f; }` give calls and imports. A call at item
 level inside a macro has no enclosing function.
 
+## History oldest first (2026-12-03, ADR 0053)
+
+`ListHistoryRequest.oldest_first` (field 9) pages a path's history from its first commit
+forward. `query.History` takes `oldest`: it keeps the same touching-commit query and orders
+the outer select by `pos DESC` (the chain's `pos` grows from the head towards the root), so
+`page_size 1` with `oldest_first` is the commit that added the path. The page token still
+carries the last `pos`; oldest first reads the rows below it. The streaming, repository
+and CLI callers keep newest first.
+
+## A commit-graph for blame (2026-12-03, ADR 0054)
+
+The crawl writes the mirror's commit-graph with changed-path filters, and the first
+`source_get_blame` of a mirror that has none writes it (seconds on a large history, once).
+Answers do not change; a cold blame of a 4500-line file on golang/go takes 0.5 s, not 1.8 s.
+
+## Rust visibility (2026-12-03, ADR 0055)
+
+`symbols.exported` for a Rust, Cairo or Noir item is true only when its visibility is
+exactly `pub`. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` are crate
+internal and false. `exported_api` on tokio's `Notify` answers its 7 public methods.
+`TreeSitterVersion` is 5.
+
+## A file read names its repository first (2026-12-03, ADR 0056)
+
+`GetFile` resolves the repository once, before any read: a request with a commit and no
+repository takes the repository that holds the commit (`repoAt`), and the tree, text,
+manifest and gate steps all read it. A request with neither still asks for a repository
+when the lake has more than one.
+
+## A ranged file read is lean (2026-12-03, ADR 0057)
+
+`source_get_file` with `start_line` or `end_line` answers the lines, the entry and the
+commit, without `owners` and `co_changes`; the whole-file read keeps them. The ranged read
+skips the commit walk that finds them, and its cached answer is kept apart from the whole
+read's, under `GetFileEntry`.

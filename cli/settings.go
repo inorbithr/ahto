@@ -269,8 +269,8 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 // captures stderr (a terminal, journald, a log file) would otherwise be able to write.
 func logWriteTokenMinted() {
 	where := "it lasts this run only (no data dir)"
-	if lake := lakedir.Default(); lake != "" {
-		where = "kept at " + lakedir.WriteToken(lake)
+	if path := lakedir.DefaultWriteToken(); path != "" {
+		where = "kept at " + path
 	}
 	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
@@ -297,14 +297,13 @@ func resolveWriteToken(cfg Settings, identity bool) (string, bool) {
 // minting and writing one (0600) the first time. With no data dir it mints an in-memory
 // token that lasts the run.
 func persistedWriteToken() (string, bool) {
-	lake := lakedir.Default()
-	if lake == "" {
+	path := lakedir.DefaultWriteToken()
+	if path == "" {
 		return mintToken(), true // no data dir: a fresh token each run
 	}
-	if t := lakedir.ReadWriteToken(lake); t != "" {
+	if t := lakedir.ReadToken(path); t != "" {
 		return t, false
 	}
-	path := lakedir.WriteToken(lake)
 	t := mintToken()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		if err := os.WriteFile(path, []byte(t+"\n"), 0o600); err != nil {

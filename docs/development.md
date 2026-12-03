@@ -55,17 +55,24 @@ install step for `dist/ahto`.
 Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
 on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
 binary reports the tag, and publishes a GitHub release with one `ahto-<os>-<arch>.tar.gz`
-archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), `SHA256SUMS`, `get.sh` and a
-build provenance attestation per archive.
+archive per target (it holds one file, `ahto-<os>-<arch>/ahto`), the raw `ahto-<os>-<arch>`
+binaries beside them for a transition, `SHA256SUMS` (all of them and `get.sh`), `get.sh` and a
+build provenance attestation per file. Asset names and the archive layout are one file,
+`scripts/assets.txt`; `build.sh` reads it, `get.sh` carries a copy and a test keeps both equal
+to `upgrade.Asset`.
 
 The Linux binaries are static: they build inside a pinned Alpine Go image with
 `AHTO_STATIC=1 scripts/build.sh` and link against musl, so one file runs on any Linux, old
 glibc and musl alike, with no minimum glibc. DuckDB's prebuilt libraries call four glibc-only
-functions; `scripts/musl-shim.c` supplies them ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
+functions; `scripts/musl-shim.c` supplies them. The link sets an 8 MiB thread stack
+(`AHTO_STACK_SIZE`, in bytes) as musl's 128 KiB default is small, and the release links
+mimalloc (`AHTO_MALLOC_LIB`, `apk add mimalloc-dev`) because musl's own malloc made a crawl 2.3
+times slower than glibc ([ADR 0008](../atlas/adr/0008-ahto-ships-as-one-binary.md)).
 Each build installs its own archive with `scripts/get.sh` in a clean machine and runs it: Alpine
 and Debian 12 for Linux, the macOS runner for macOS. A release published before this change
-(v0.1.5 and earlier) carries raw `ahto-<os>-<arch>` files, so `ahto upgrade` from those
-versions needs the new `get.sh` once.
+(v0.1.5 and earlier) carries only raw files. Those clients keep working because the raw files
+stay published; a new `ahto upgrade --version v0.1.5` (or any release before the archives)
+fails with "SHA256SUMS has no sum for ..." and a hint to use that release's `get.sh`.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
@@ -73,9 +80,47 @@ git tag v0.1.0 && git push origin v0.1.0
 
 After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
 publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
-It needs these repository secrets: `AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_BUCKET`,
-`AHTO_PUBLISH_S3_ACCESS_KEY_ID`, `AHTO_PUBLISH_S3_SECRET_ACCESS_KEY` and `AHTO_PUBLISH_KEY`
-(the signing key file's contents). Without them the job logs that it skipped and ends green.
+It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and these
+repository secrets:
+`AHTO_PUBLISH_R2_API_TOKEN` (a Cloudflare API token with Object Read & Write),
+`AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` (the R2 access key the one-hour
+credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file's contents). Without them the job logs that it skipped and ends green.
+
+### Expire incomplete multipart uploads
+
+A multipart upload that failed in transit is kept so the next run can resume it. One that is
+never resumed keeps its parts, and they cost storage. The bucket should abort them after a few
+days. Cloudflare R2 already does this after 7 days by default (Cloudflare docs, read
+2026-12-03); the rule in `scripts/r2-lifecycle.json` makes it 3 days for every key in the
+bucket. The owner applies it once, with a token that has the `Workers R2 Storage Write`
+permission (never the publisher's token), from the repository root:
+
+```sh
+npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+```
+
+`set` replaces all lifecycle rules of the bucket. If the bucket has others, run
+`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
+
+Without npx, the file is the body of the Cloudflare API call. The token and the account id
+come from the environment and are never printed:
+
+```sh
+curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+  --data @scripts/r2-lifecycle.json \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/<bucket>/lifecycle"
+```
+
+It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
+with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
+
+`ahto doctor` checks it. When `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and
+`AHTO_PUBLISH_S3_BUCKET` are set, it reads the rules with
+`GET /accounts/{account}/r2/buckets/{bucket}/lifecycle` and warns when no enabled bucket-wide
+rule aborts incomplete uploads within 7 days, or when the read is refused. The S3 API is not
+used: the one-hour credentials publish gets cannot read bucket settings. The API reference
+lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
+Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
 
 ### Release highlights
 
