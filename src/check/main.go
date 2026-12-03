@@ -78,6 +78,7 @@ func dispatch(ctx context.Context, sub string, args []string, stdout, stderr io.
 	if err != nil {
 		return err
 	}
+	r.Pass = f.Env
 	r.Store, err = cas.Open(*cacheDir, cas.Options{MaxBytes: 64 << 20})
 	if err != nil {
 		return err
