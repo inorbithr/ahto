@@ -4786,6 +4786,54 @@ in the existing "the lease line" test in `ui/app/test/identity.test.ts` (tone `w
 **Proof:** see the pull request for #501: `npx tsc --noEmit`, `npm test`, `npx vite build`, and the leak and
 email scans of `dist`.
 
+### Chunk 97: the Networks page lists networks first, forms on demand (2026-12-03)
+
+**Asked:** the owner called the Networks page of #481 "catastrophic" after running it against a gateway built
+before the networks routes: a raw router error ("no route matches the path") in the middle of the page, then
+three full-width forms (Create, Join, Finish joining) of empty textareas and flat grey buttons, and no list of
+the networks the machine is in.
+
+**Found:**
+- `NetworkListScreen` (`ui/app/src/views/networks.tsx`) printed `The gateway did not answer: <error>` and then
+  always rendered `CreateCard`, `JoinCard` and `FinishCard`, whatever the gateway said or the machine had.
+- The buttons used the app's `primaryButton`, which is `disabled:opacity-50`; the forms started disabled, so the
+  filled button looked grey and inert until a valid name was typed.
+- `unserved()` in `api.ts` already knows the gateway's "no route matches" answer; `ReadFailed` in `parts.tsx`
+  already words it. The page used neither.
+- The gateway does not say which joins wait for a grant: `ListNetworks` has no such field. Only the Join answer
+  carries `grant_key` (a pre-shared-key network). A network made by Create or Join is listed only after the next
+  `ahto serve` (`restart_required`), so a pending join has no row from the gateway.
+- Duplicates: no shared modal existed. `AddFunctionDialog` (`views/functions.tsx`) held the backdrop, card, title
+  and close button inline; `GuardDialog` (`views/tasks.tsx`), the add dialog in `views/lake.tsx` and
+  `views/search.tsx` carry their own overlay markup too.
+
+**Decided:**
+- The networks come first, as cards with name, kind (Personal or Organization), state, peers, what they admit,
+  shares and fingerprint (today's facts, kept). With none, an empty state with "Create a network" and "Join with
+  an invite"; with some, the same two buttons in the page head.
+- Create and Join open in a dialog only when asked for. Listen addresses (and the invite's bootstrap addresses on
+  a network's page) sit behind "Advanced". Buttons are disabled only while a request runs; an incomplete form says
+  what is missing when it is sent.
+- "Finish joining" shows only for a join that waits for a grant: as a step after Join when the answer carries a
+  grant key, and as a "Waiting for a grant" row on the list. The page remembers the network's name (never the
+  grant key or the grant) in this browser until Finish succeeds, because the gateway cannot say. A named network
+  that has since appeared in the list is not shown as waiting.
+- A gateway that does not serve networks (`no route matches`, an rpc it lacks, 404, unimplemented) gets one
+  sentence, "This gateway does not serve networks; update ahto to use them.", and no actions. Any other failure
+  uses the shared `ReadFailed` with Try again.
+- One dialog shell, `Dialog` in `parts.tsx`, taken from `AddFunctionDialog`, which now uses it; the others are
+  left for a later fold (reported, not done here). No protocol or copy meaning changed.
+
+**Built:** `Dialog` in `parts.tsx`; `networks.ts` helpers `gatewayLacksNetworks`, `waitingForGrant`,
+`markWaiting`, `clearWaiting`, `needsGrant`, `stateOf`, `peersText`; `views/networks.tsx` with `CreateDialog`
+and `CreateForm`, `JoinDialog` and `JoinForm`, `FinishDialog` and `FinishForm`, `Advanced`, `FormFoot`;
+tests in `test/networks.test.ts` and `test/networks-screens.test.ts`.
+
+**Proof:** see the pull request: `npm test`, `npx tsc --noEmit`, `npx vite build`, the leak and email scans of
+`dist`, and headless screenshots of the page on a gateway built from this branch (empty, one network, Create,
+Join, waiting row, Finish) and on a stub that answers 404 (unsupported), in light and dark and at 390 px. The
+Join answer with a grant key was not run live: it needs a second node's invite on a pre-shared-key network.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

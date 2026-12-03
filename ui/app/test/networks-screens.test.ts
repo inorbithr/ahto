@@ -43,23 +43,58 @@ async function withFetch(answer: unknown, fn: () => Promise<unknown>) {
   return seen;
 }
 
-test("list screen: Personal and Organization groups, and the create and join cards", () => {
-  const out = text(html(createElement(ui.NetworkListScreen, { nets: [personal, org], error: null })));
+const noStore = { getItem: () => null, setItem: () => {} };
+const memory = (init: string[] = []) => {
+  let v: string | null = init.length ? JSON.stringify(init) : null;
+  return { getItem: () => v, setItem: (_k: string, x: string) => void (v = x) };
+};
+
+test("list screen: the networks come first, each with its kind, peers and state, and the actions sit in the header", () => {
+  const raw = html(createElement(ui.NetworkListScreen, { nets: [personal, org], error: null, store: noStore }));
+  const out = text(raw);
   assert.match(out, /Personal/);
   assert.match(out, /Organization/);
   assert.match(out, /home/);
   assert.match(out, /acme/);
+  assert.match(out, /1 connected/);
+  assert.match(out, /0 connected of 2 members/);
+  assert.match(out, /Connected/);
+  assert.match(out, /No peers connected/);
   assert.match(out, /ahto \(read\)/);
-  assert.match(out, /Create a Personal network/);
-  assert.match(out, /Join a network/);
-  assert.match(html(createElement(ui.NetworkListScreen, { nets: [personal], error: null })), /href="#\/networks\/home"/);
+  assert.match(out, /Create a network/);
+  assert.match(out, /Join with an invite/);
+  assert.match(raw, /href="#\/networks\/home"/);
+  // The forms are not on the page until asked for.
+  assert.doesNotMatch(out, /Listen addresses/);
+  assert.doesNotMatch(out, /Finish joining/);
+  assert.doesNotMatch(out, /Fingerprint\s+Paste/);
 });
 
-test("list screen: with no network it points at Create, not at the CLI; a failure is said", () => {
-  const empty = text(html(createElement(ui.NetworkListScreen, { nets: [], error: null })));
+test("list screen: with no network it is an empty state with the two actions; a gateway without the route gets one sentence and no actions", () => {
+  const empty = text(html(createElement(ui.NetworkListScreen, { nets: [], error: null, store: noStore })));
   assert.match(empty, /in no network yet/);
+  assert.equal(empty.match(/Create a network/g)?.length, 1);
+  assert.equal(empty.match(/Join with an invite/g)?.length, 1);
   assert.doesNotMatch(empty, /ahto p2p ca init/);
-  assert.match(text(html(createElement(ui.NetworkListScreen, { nets: null, error: "boom" }))), /did not answer: boom/);
+  const old = text(html(createElement(ui.NetworkListScreen, { nets: null, error: "no route matches the path", store: noStore })));
+  assert.match(old, /This gateway does not serve networks; update ahto to use them\./);
+  assert.doesNotMatch(old, /no route matches/);
+  assert.doesNotMatch(old, /Create a network|Join with an invite/);
+  const boom = text(html(createElement(ui.NetworkListScreen, { nets: null, error: "boom", store: noStore })));
+  assert.match(boom, /did not load/);
+  assert.doesNotMatch(boom, /does not serve networks/);
+});
+
+test("list screen: Finish joining shows only on the row of a join that waits for a grant", () => {
+  const none = text(html(createElement(ui.NetworkListScreen, { nets: [personal], error: null, store: memory() })));
+  assert.doesNotMatch(none, /Finish joining|Waiting for/);
+  const waiting = text(html(createElement(ui.NetworkListScreen, { nets: [personal], error: null, store: memory(["acme"]) })));
+  assert.match(waiting, /Waiting for a grant/);
+  assert.match(waiting, /acme/);
+  assert.match(waiting, /Finish joining/);
+  // Once the network is in the list its key is in place: no row.
+  const listed = text(html(createElement(ui.NetworkListScreen, { nets: [org], error: null, store: memory(["acme"]) })));
+  assert.doesNotMatch(listed, /Waiting for a grant/);
 });
 
 test("detail screen: this machine, peers, shares and, for an organization, members", () => {
@@ -80,9 +115,10 @@ test("detail screen: this machine, peers, shares and, for an organization, membe
 });
 
 test("create screen: a form that posts the name and shows the peer ID and the restart note", async () => {
-  const form = html(createElement(ui.CreateCard));
-  assert.match(text(form), /Create a Personal network/);
-  assert.match(form, /disabled=""/);
+  const form = html(createElement(ui.CreateForm, { onClose: () => {}, onCreated: () => {} }));
+  assert.match(text(form), /Advanced/);
+  assert.match(text(form), /Create/);
+  assert.doesNotMatch(form, /disabled=""/, "Create looks enabled until a request runs");
   const { createNetwork } = await import("../src/networks.ts");
   const answer = { network: "home", peer_id: "12D3KooWnew", settings: "/x/settings.yaml", restart_required: true };
   const seen = await withFetch(answer, () => createNetwork(" home ", ["/ip4/127.0.0.1/udp/18323/quic-v1"]));
@@ -109,9 +145,9 @@ test("invite screen: the form posts hours and bootstrap; the card shows the secr
 });
 
 test("join screen: the form posts invite, fingerprint and listen; the card shows the peer ID", async () => {
-  const form = text(html(createElement(ui.JoinCard)));
-  assert.match(form, /Join a network/);
-  assert.match(form, /Paste the invite\./);
+  const form = text(html(createElement(ui.JoinForm, { onClose: () => {}, onJoined: () => {} })));
+  assert.match(form, /Paste the invite and/);
+  assert.match(form, /Advanced/);
   const { joinNetwork } = await import("../src/networks.ts");
   const joined = { network: "acme", fingerprint: "sha256:fp", peer_id: "12D3KooWjoin", invite_id: "i1", settings: "/x", restart_required: true, grant_key: "GRANT-KEY" };
   const seen = await withFetch(joined, () => joinNetwork(" INV ", " sha256:fp ", ["/ip4/127.0.0.1/udp/18324/quic-v1"]));
@@ -141,9 +177,9 @@ test("admit and finish screens: the admin admits with the grant key and publishe
   assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks/acme/log:publish", method: "POST", body: { to: [] } }]);
   seen = await withFetch({ network: "acme", psk_file: "/x/acme.psk", restart_required: true }, () => finishJoin(" GRANT-TEXT "));
   assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks:finish-join", method: "POST", body: { grant: "GRANT-TEXT" } }]);
-  const fin = text(html(createElement(ui.FinishCard)));
-  assert.match(fin, /Finish joining/);
-  assert.match(fin, /Paste the grant the admin sent back\./);
+  const fin = text(html(createElement(ui.FinishForm, {})));
+  assert.match(fin, /Grant/);
+  assert.match(fin, /Finish/);
   const joined = { network: "acme", fingerprint: "f", peer_id: "p", invite_id: "i", settings: "/x", restart_required: true, grant_key: "GK" };
   const j = text(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })));
   assert.doesNotMatch(j, /ahto p2p/);

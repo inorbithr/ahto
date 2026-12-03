@@ -45,7 +45,7 @@ import {
   type Param as FnParam,
 } from "../functions.ts";
 import { useNow } from "../pages.tsx";
-import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
+import { CopyButton, Dialog, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -1407,14 +1407,9 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && closeAddFunction();
-    addEventListener("keydown", esc);
     addEventListener("hashchange", closeAddFunction);
-    return () => {
-      removeEventListener("keydown", esc);
-      removeEventListener("hashchange", closeAddFunction);
-    };
-  }, [busy]);
+    return () => removeEventListener("hashchange", closeAddFunction);
+  }, []);
 
   const take = async (files: FileList | File[]) => {
     setErr(null);
@@ -1452,163 +1447,154 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
 
   const title = replace ? `Replace ${replace}` : "Add a function";
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4 pt-[10vh] pb-8"
-      onPointerDown={(e) => e.target === e.currentTarget && !busy && closeAddFunction()}
-    >
-      <div role="dialog" aria-modal aria-label={title} className="bg-card text-foreground w-full max-w-[560px] overflow-hidden rounded-[14px] border shadow-2xl">
-        <div className="flex items-center justify-between border-b px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold">{title}</h2>
-          <CloseButton onClick={closeAddFunction} disabled={busy} />
-        </div>
-        <div className="flex flex-col gap-5 px-5 py-5">
-          {folderOk ? (
-            <Seg
-              label="From where"
-              value={mode}
-              onChange={(m) => {
-                setMode(m);
-                setErr(null);
+    <Dialog title={title} onClose={closeAddFunction} busy={busy}>
+      <div className="flex flex-col gap-5 px-5 py-5">
+        {folderOk ? (
+          <Seg
+            label="From where"
+            value={mode}
+            onChange={(m) => {
+              setMode(m);
+              setErr(null);
+            }}
+            options={[
+              ["upload", "Upload the files"],
+              ["folder", "Folder on this Mac"],
+            ]}
+          />
+        ) : null}
+        {mode === "upload" ? (
+          <div className="flex flex-col gap-2">
+            <div
+              onDragOver={(e: DragEvent) => {
+                e.preventDefault();
+                setOver(true);
               }}
-              options={[
-                ["upload", "Upload the files"],
-                ["folder", "Folder on this Mac"],
-              ]}
-            />
-          ) : null}
-          {mode === "upload" ? (
-            <div className="flex flex-col gap-2">
-              <div
-                onDragOver={(e: DragEvent) => {
-                  e.preventDefault();
-                  setOver(true);
+              onDragLeave={() => setOver(false)}
+              onDrop={(e: DragEvent) => {
+                e.preventDefault();
+                setOver(false);
+                void take(e.dataTransfer.files);
+              }}
+              className={cn(
+                "flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition-colors",
+                over ? "border-foreground/50 bg-accent/60" : "bg-background",
+              )}
+            >
+              <Upload className="text-muted-foreground size-5" />
+              <div className="text-[13px]">Drop function.yaml and its .wasm module here</div>
+              <button type="button" onClick={() => input.current?.click()} className={BTN}>
+                Choose files…
+              </button>
+              <input
+                ref={input}
+                type="file"
+                multiple
+                accept=".yaml,.yml,.wasm,application/wasm"
+                className="hidden"
+                aria-label="function.yaml and module"
+                onChange={(e) => {
+                  if (e.target.files) void take(e.target.files);
+                  e.target.value = "";
                 }}
-                onDragLeave={() => setOver(false)}
-                onDrop={(e: DragEvent) => {
-                  e.preventDefault();
-                  setOver(false);
-                  void take(e.dataTransfer.files);
+              />
+            </div>
+            <FileSlot icon={<FileCode />} what="function.yaml" picked={manifest} onClear={() => setManifest(null)} note={name ? `names ${name}` : undefined} />
+            <FileSlot icon={<Package />} what="Module (.wasm)" picked={module} onClear={() => setModule(null)} />
+            {stray.length ? (
+              <p className="text-warning text-[12px]">
+                Left out {stray.join(", ")}: only a .yaml or .yml manifest and a .wasm module are taken.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <label htmlFor="function-folder" className="text-[13px] font-medium">
+              Folder on this Mac
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="function-folder"
+                ref={folderBox}
+                autoFocus
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+                placeholder="~/code/my-function"
+                spellCheck={false}
+                className={cn(FIELD_LG, "flex-1 font-mono text-[12.5px]")}
+              />
+              <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="function-folder-browser" />
+            </div>
+            {browsing ? (
+              <FolderBrowser
+                id="function-folder-browser"
+                start={folder}
+                onChoose={(p) => {
+                  setFolder(p);
+                  setBrowsing(false);
+                  folderBox.current?.focus();
                 }}
-                className={cn(
-                  "flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-5 text-center transition-colors",
-                  over ? "border-foreground/50 bg-accent/60" : "bg-background",
-                )}
-              >
-                <Upload className="text-muted-foreground size-5" />
-                <div className="text-[13px]">Drop function.yaml and its .wasm module here</div>
-                <button type="button" onClick={() => input.current?.click()} className={BTN}>
-                  Choose files…
-                </button>
-                <input
-                  ref={input}
-                  type="file"
-                  multiple
-                  accept=".yaml,.yml,.wasm,application/wasm"
-                  className="hidden"
-                  aria-label="function.yaml and module"
-                  onChange={(e) => {
-                    if (e.target.files) void take(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </div>
-              <FileSlot icon={<FileCode />} what="function.yaml" picked={manifest} onClear={() => setManifest(null)} note={name ? `names ${name}` : undefined} />
-              <FileSlot icon={<Package />} what="Module (.wasm)" picked={module} onClear={() => setModule(null)} />
-              {stray.length ? (
-                <p className="text-warning text-[12px]">
-                  Left out {stray.join(", ")}: only a .yaml or .yml manifest and a .wasm module are taken.
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <label htmlFor="function-folder" className="text-[13px] font-medium">
-                Folder on this Mac
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="function-folder"
-                  ref={folderBox}
-                  autoFocus
-                  value={folder}
-                  onChange={(e) => setFolder(e.target.value)}
-                  placeholder="~/code/my-function"
-                  spellCheck={false}
-                  className={cn(FIELD_LG, "flex-1 font-mono text-[12.5px]")}
-                />
-                <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="function-folder-browser" />
-              </div>
-              {browsing ? (
-                <FolderBrowser
-                  id="function-folder-browser"
-                  start={folder}
-                  onChoose={(p) => {
-                    setFolder(p);
-                    setBrowsing(false);
-                    folderBox.current?.focus();
-                  }}
-                  onClose={() => {
-                    setBrowsing(false);
-                    folderBox.current?.focus();
-                  }}
-                />
-              ) : null}
-              <span className="text-muted-foreground text-[12px] leading-5">
-                The folder holds function.yaml and the module it names. The server reads it itself, so this works only while it serves this Mac alone.
-              </span>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-4">
-            <span>
-              <span className="block text-[13px] font-medium">Replace one of the same name</span>
-              <span className="text-muted-foreground block text-[12px]">
-                {taken && !swap
-                  ? `A function named ${name} is already here: turn this on to replace it.`
-                  : "Off, adding a name that is taken is refused."}
-              </span>
+                onClose={() => {
+                  setBrowsing(false);
+                  folderBox.current?.focus();
+                }}
+              />
+            ) : null}
+            <span className="text-muted-foreground text-[12px] leading-5">
+              The folder holds function.yaml and the module it names. The server reads it itself, so this works only while it serves this Mac alone.
             </span>
-            <Switch on={swap} label="Replace one of the same name" onChange={setSwap} />
           </div>
-          {other ? (
-            <p className="text-warning text-[12.5px]">
-              This function.yaml names <span className="font-mono">{name}</span>, not <span className="font-mono">{replace}</span>: it adds or replaces{" "}
-              <span className="font-mono">{name}</span>, and {replace} stays as it is.
-            </p>
-          ) : null}
-          {err ? (
-            <div className="flex flex-col gap-2">
-              <Refusal error={err} />
-              {err instanceof ApiError && err.code === "already_exists" && !swap ? (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSwap(true);
-                      void send(true);
-                    }}
-                    className={BTN}
-                  >
-                    <Replace /> Replace it
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+        )}
+        <div className="flex items-center justify-between gap-4">
+          <span>
+            <span className="block text-[13px] font-medium">Replace one of the same name</span>
+            <span className="text-muted-foreground block text-[12px]">
+              {taken && !swap
+                ? `A function named ${name} is already here: turn this on to replace it.`
+                : "Off, adding a name that is taken is refused."}
+            </span>
+          </span>
+          <Switch on={swap} label="Replace one of the same name" onChange={setSwap} />
         </div>
-        <div className="flex items-center justify-between gap-2 border-t px-5 py-3.5">
-          <span className="text-muted-foreground text-[11.5px] max-sm:hidden">{canAdd ? "The server checks and compiles the module before it keeps it." : READ_ONLY}</span>
-          <div className="ml-auto flex gap-2">
-            <button type="button" onClick={closeAddFunction} disabled={busy} className={BTN}>
-              Cancel
-            </button>
-            <button type="button" onClick={() => void send()} disabled={!canAdd || !ready || busy} className={BTN_PRI}>
-              {busy ? <LoaderCircle className="animate-spin" /> : <Upload />}
-              {busy ? "Adding…" : swap && (taken || replace) ? "Replace" : "Add"}
-            </button>
+        {other ? (
+          <p className="text-warning text-[12.5px]">
+            This function.yaml names <span className="font-mono">{name}</span>, not <span className="font-mono">{replace}</span>: it adds or replaces{" "}
+            <span className="font-mono">{name}</span>, and {replace} stays as it is.
+          </p>
+        ) : null}
+        {err ? (
+          <div className="flex flex-col gap-2">
+            <Refusal error={err} />
+            {err instanceof ApiError && err.code === "already_exists" && !swap ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSwap(true);
+                    void send(true);
+                  }}
+                  className={BTN}
+                >
+                  <Replace /> Replace it
+                </button>
+              </div>
+            ) : null}
           </div>
+        ) : null}
+      </div>
+      <div className="flex items-center justify-between gap-2 border-t px-5 py-3.5">
+        <span className="text-muted-foreground text-[11.5px] max-sm:hidden">{canAdd ? "The server checks and compiles the module before it keeps it." : READ_ONLY}</span>
+        <div className="ml-auto flex gap-2">
+          <button type="button" onClick={closeAddFunction} disabled={busy} className={BTN}>
+            Cancel
+          </button>
+          <button type="button" onClick={() => void send()} disabled={!canAdd || !ready || busy} className={BTN_PRI}>
+            {busy ? <LoaderCircle className="animate-spin" /> : <Upload />}
+            {busy ? "Adding…" : swap && (taken || replace) ? "Replace" : "Add"}
+          </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 

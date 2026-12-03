@@ -11,6 +11,7 @@ import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { panelAt, type PanelAt } from "./hover-panel.ts";
 import { serverText, unserved } from "./api.ts";
+import { createPortal } from "react-dom";
 import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
@@ -217,6 +218,41 @@ export function CloseButton({ onClick, label = "Close", title, disabled }: { onC
     >
       <X className="size-4" />
     </button>
+  );
+}
+
+/** The modal every dialog shares: a dimmed backdrop, a card with a title and a close button, Escape and a press
+ *  on the backdrop close it (not while `busy`), and the card takes focus when it opens. The body is `children`.
+ *  The add-function dialog (views/functions.tsx) and the Networks page's Create, Join and Finish dialogs use it. */
+export function Dialog({ title, onClose, busy, wide, children }: { title: string; onClose: () => void; busy?: boolean; wide?: boolean; children: ReactNode }) {
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    card.current?.focus();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [busy, onClose]);
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4 pt-[10vh] pb-8 max-sm:pt-[4vh]"
+      onPointerDown={(e) => e.target === e.currentTarget && !busy && onClose()}
+    >
+      <div
+        ref={card}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal
+        aria-label={title}
+        className={cn("bg-card text-foreground w-full overflow-hidden rounded-[14px] border shadow-2xl outline-none", wide ? "max-w-[640px]" : "max-w-[560px]")}
+      >
+        <div className="flex items-center justify-between border-b px-5 py-3.5">
+          <h2 className="text-[15px] font-semibold">{title}</h2>
+          <CloseButton onClick={onClose} disabled={busy} />
+        </div>
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 

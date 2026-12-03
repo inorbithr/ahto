@@ -7,7 +7,7 @@
 // is never written to the address, localStorage or a log: `createInvite`, `joinNetwork`, `admitMember` and
 // `finishJoin` take or answer it in a body only, and the gateway keeps neither the arguments nor the answer
 // of the calls marked secret in its call log. The grant `admitMember` answers is a secret too.
-import { call } from "./api.ts";
+import { call, unserved } from "./api.ts";
 
 export type Share = { repo: string; access: string };
 export type Network = {
@@ -136,3 +136,49 @@ export const memberState = (m: Pick<Member, "revoked" | "live" | "connected">) =
 
 /** A peer ID cut for a row: the first and last characters. The whole one stays in the title. */
 export const shortPeer = (id: string) => (id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id);
+
+/** Whether a failed read means this gateway does not serve networks at all (an older build): the router's "no
+ *  route matches", an rpc it does not have, a 404 or an unimplemented answer. The page then says so in one
+ *  sentence and hides its actions; any other failure (a timeout, a refusal) is a different notice. */
+export const gatewayLacksNetworks = (message: string | null | undefined): boolean =>
+  !!message && (unserved(message) || /\b404\b|unimplemented|not implemented|method not allowed/i.test(message));
+
+// A join on a pre-shared-key network is not over until the admin's grant is pasted. The gateway does not say
+// which joins wait (the list has no such field), so the page remembers the NAME of each network whose join answered
+// a grant key, in this browser, until Finish succeeds. Only the name is kept: the grant key and the grant are
+// secrets and never leave the card's state.
+const WAITING = "ahto.networks.waiting-for-grant";
+export type Store = Pick<Storage, "getItem" | "setItem">;
+
+/** The networks whose join is waiting for a grant, oldest first. A broken or missing store reads as none. */
+export function waitingForGrant(store: Store | undefined): string[] {
+  try {
+    const v: unknown = JSON.parse(store?.getItem(WAITING) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
+  } catch {
+    return [];
+  }
+}
+const keep = (store: Store | undefined, ids: string[]) => {
+  try {
+    store?.setItem(WAITING, JSON.stringify(ids));
+  } catch {
+    // A full or blocked store only means the row is not remembered after a reload.
+  }
+  return ids;
+};
+/** Remembers that `id` waits for a grant; the same name twice is one row. */
+export const markWaiting = (store: Store | undefined, id: string) => {
+  const now = waitingForGrant(store);
+  return now.includes(id) ? now : keep(store, [...now, id]);
+};
+/** Forgets `id` once its join is finished. */
+export const clearWaiting = (store: Store | undefined, id: string) => keep(store, waitingForGrant(store).filter((x) => x !== id));
+/** Finish shows only for a join that waits: the Join answer carried a grant key. */
+export const needsGrant = (joined: Pick<Joined, "grant_key">) => joined.grant_key !== "";
+
+/** A network's state in one word for its card: connected when a peer is, else waiting for a peer. */
+export const stateOf = (n: Pick<Network, "connected">) => (n.connected > 0 ? "Connected" : "No peers connected");
+/** Peers in a sentence: "2 connected" for a Personal one, "2 connected, 5 members" when the log names members. */
+export const peersText = (n: Pick<Network, "admission" | "connected" | "members">) =>
+  n.admission === "members" ? `${n.connected} connected of ${n.members} member${n.members === 1 ? "" : "s"}` : `${n.connected} connected`;
