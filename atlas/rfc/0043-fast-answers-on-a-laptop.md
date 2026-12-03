@@ -266,3 +266,10 @@ tens of thousands of them.
   - Warm is not under 100 µs p50, so the target is not met. The direct hop was about 3% of
     a warm call. The rest is the MCP and HTTP layers and the JSON work, so they are the next
     thing to profile. The D4 gateway answer cache is the fallback.
+- 2026-12-03: code search from memory built (ADR 0045, study 0050).
+  - `source_search` reads the code kind from an in-memory index of each head's text,
+    bounded by `lake.limits.search_memory` (512MiB) and built in warm. A head with no index
+    yet still runs git grep.
+  - Benchmark repository, Apple M4 Pro: a new code search went from about 13 ms to about
+    7.6 µs, and a cached one is about 1.1 µs. A search over every kind went from about 64 ms
+    to about 35 ms. The rest is the DuckDB kinds, which issue 403 follows up.

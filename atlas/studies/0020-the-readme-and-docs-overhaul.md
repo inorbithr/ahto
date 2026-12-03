@@ -587,3 +587,38 @@ and `docs/commands.md` copied that order.
 104-column `write-token` line passed. The test now checks the root help the same way and
 asserts the seven groups in order with `setup` first; it failed on the old usage line and
 passes now. `go test ./cli/` passes, `scripts/docs-public.sh` passes.
+
+## Ninth pass: a shorter CLI section and a tidier top (2026-12-03)
+
+### Why
+
+The `### What the CLI covers` table repeated what Quick start shows and what
+`docs/commands.md` holds, the install-redirect note sat after it, the example was one dense
+line of JSON, and the top ended in a tagline, a link line, a picture and the status line in
+that order.
+
+### Changed
+
+- `README.md`: 214 to 177 lines. The CLI table is gone; Quick start keeps the short command
+  list (comments aligned) and one sentence sending readers to `docs/commands.md`. "Start with
+  `ahto setup`: without it your coding agents do not see ahto" is said once, there.
+- Before the table went, every group and command in it was checked against
+  `docs/commands.md`: all were there. The one note only the table had (agents are off by
+  default and a run on a peer needs Linux and Firecracker) moved into the `agent run` row of
+  `docs/commands.md`.
+- The install-redirect note (`ahto.dev/install.sh` redirects to the newest release's
+  `get.sh`) is dropped from the README: `docs/getting-started.md` already says it, inside a
+  private block, in its Install section.
+- "One call, not ten": the `function_call` JSON is pretty-printed (2 spaces, one key per
+  line) and the answer block has aligned columns. No number or text of the answer changed.
+- Order of the top: title, the two intro sentences, the one-liner and the demo and Quick
+  start links, the picture, "One call, not ten", the status line, then Quick start. The
+  level-2 headings are unchanged (ADR 0040); the in-app docs overview now holds the status
+  line after the example.
+- RFC 0001 named the removed table; that sentence now says it was removed.
+
+### Proof
+
+`scripts/docs-public.sh` passes; every relative link in `README.md` and `docs/commands.md`
+resolves; the README renders through GitHub's markdown API with its tables and code blocks
+intact.

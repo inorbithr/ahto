@@ -111,6 +111,17 @@ func (g *Group) Checkpoint(key crypto.Signer, timeout time.Duration) error {
 	return err
 }
 
+// CommitCheckpoint commits raw, a checkpoint entry the CA signed on another machine from
+// LogV2.CheckpointUnsigned (p2p.SignCheckpoint), through the group, on the leader: the key
+// never reaches this node. Any other kind of entry is refused. p2p.ErrFork or p2p.ErrGap
+// means another entry took its index and a new draft is needed.
+func (g *Group) CommitCheckpoint(raw []byte, timeout time.Duration) error {
+	if e, err := p2p.ParseV2(raw); err != nil || e.Kind != p2p.KindCheckpoint {
+		return fmt.Errorf("%w: not a checkpoint entry", p2p.ErrBadEntry)
+	}
+	return g.commit(raw, timeout)
+}
+
 // Genesis gives the group its founding log, what `ahto p2p ca init` wrote: while this node
 // leads and the group's log is a prefix of f, it commits f's entries the log lacks, so a
 // network founded on one node starts with no step by hand. A log that went another way is
