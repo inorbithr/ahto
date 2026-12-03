@@ -1031,9 +1031,14 @@ func (r *Repo) WarmChain(ctx context.Context) error {
 		return err
 	}
 	release()
-	// The .mailmap and the authors it maps, which the counts of a file's entry read first:
-	// about 20 ms of a first read (#644).
-	_, err = r.authorKey(ctx, "")
+	return nil
+}
+
+// WarmAuthors reads the .mailmap and the authors it maps, which the counts of a file's
+// entry read first: about 20 ms of a first read (#644). It is apart from WarmChain because
+// reading it inside the serial chain warm-up cost the warm-up wait about 190 ms (2026-12-03).
+func (r *Repo) WarmAuthors(ctx context.Context) error {
+	_, err := r.authorKey(ctx, "")
 	return err
 }
 

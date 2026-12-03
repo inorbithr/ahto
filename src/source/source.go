@@ -417,9 +417,6 @@ func (s *Server) warmHeads(st *state) {
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
 	}
-	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
-		s.logger.Warn().Err(err).Msg("source: head files warm-up")
-	}
 	for _, r := range repos {
 		if ctx.Err() != nil {
 			return
@@ -428,6 +425,16 @@ func (s *Server) warmHeads(st *state) {
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: chain warm-up")
 		}
 	}
+	// The head files are built once the rest of the warm-up is done, off the path the
+	// warm-up wait measures: a read never waits for them (it takes ResolveHeads and the
+	// batched walk until they are there), and building them inside the warm-up cost 189 ms
+	// more than before #652 (2026-12-03).
+	defer func() {
+		if ctx.Err() == nil {
+			st.users.Add(1)
+			go s.indexHeads(st, repos)
+		}
+	}()
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: chain warm-up")
 	start = time.Now()
 	if err := st.engine.WarmHeads(ctx); err != nil && ctx.Err() == nil {
@@ -435,6 +442,37 @@ func (s *Server) warmHeads(st *state) {
 		return
 	}
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
+}
+
+// indexHeads builds the head file index of the state's repositories (query.IndexHeads) and
+// stops when the state is replaced. It holds a user of the state, as warmHeads does.
+func (s *Server) indexHeads(st *state, repos []*query.Repo) {
+	defer st.users.Done()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-st.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	start := time.Now()
+	var wg sync.WaitGroup
+	for _, r := range repos {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.WarmAuthors(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: authors warm-up")
+			}
+		}()
+	}
+	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head files warm-up")
+	}
+	wg.Wait()
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head files warm-up")
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.

@@ -1238,6 +1238,45 @@ and both answers equal `Lookup` at the head. `go test ./src/query/... ./src/sour
 Left: what remains of a file read is `entries.stats` (`path_changes`, 14 to 31 ms) and the
 blob read.
 
+### The head index off the warm-up wait (2026-12-03)
+
+Asked: the merge of the head index (#652) slowed the warm-up wait and the first reads
+that race it, and the fix must keep the warm-read gains. This supersedes the line above
+that says the warm-up "builds it right after `ResolveHeads`".
+
+Found, on an APFS clone of the 10-repository lake, medians of 5, main before the merge
+against main after it:
+
+| Measure | Before #652 | After #652 |
+|---|---|---|
+| Warm-up wait | 1502 ms | 1691 ms |
+| Sync test, initial warm-up | 106 ms | 185 ms |
+| Cold first read racing the warm-up, `README.md` | 152 ms | 219 ms |
+| The same, `src/strings/builder.go` | 435 ms | 508 ms |
+
+Two changes of #652 sit in the serial part of the warm-up. `IndexHeads` ran right after
+`ResolveHeads`, and `WarmChain` read the `.mailmap` and the author key of each repository,
+one repository after the other. Moving only `IndexHeads` did not bring the wait back; the
+author key was the larger part.
+
+Decided and built:
+
+- `WarmChain` builds the commit graph and the chain again and nothing else.
+- `Repo.WarmAuthors` reads the `.mailmap` and the author key. The gateway runs it for every
+  repository in parallel, with `IndexHeads`, in one background step that starts when the
+  chain warm-up is done (`Server.indexHeads`). It holds a user of the state and stops when
+  the state is replaced.
+- A read never waits for either. Until the index exists a read takes `ResolveHeads` and the
+  batched walk of `HoldersOfPath`, the path from before #652. `KeepFrom` still carries the
+  index and the author key to the next state.
+
+Proof: `TestGetFileBeforeAndAfterHeadIndex` reads a path before and after the index exists
+and requires equal answers, with `file.lookup` spans only before.
+`BenchmarkGetFileColdRace` times a read that races the warm-up of a new gateway state.
+
+Cost of the choice: a read in the first moments after the warm-up wait takes the walk, as
+before #652, until the background step is done (about 35 ms for the index on this lake).
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
