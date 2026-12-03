@@ -16,23 +16,53 @@ import (
 type entries struct {
 	mem  [][]byte // memory mode
 	f    *os.File // file mode when not nil
-	offs []int64  // file mode: where each frame starts
+	offs offsets  // file mode: where each frame starts
 	size int64    // file mode: the end of the last frame
+}
+
+// offsets is the start of each frame in the entry file, kept as 4 bytes an entry: every
+// offsetBlock-th start is a full int64 and the rest are the distance from it. A block is
+// at most offsetBlock * (4 + maxEntry) bytes, far under 4 GiB, so a distance always fits.
+type offsets struct {
+	base  []int64
+	delta []uint32
+}
+
+const offsetBlock = 1024
+
+func (o *offsets) len() int { return len(o.delta) }
+
+func (o *offsets) at(i int) int64 { return o.base[i/offsetBlock] + int64(o.delta[i]) }
+
+func (o *offsets) push(v int64) {
+	i := len(o.delta)
+	if i%offsetBlock == 0 {
+		o.base = append(o.base, v)
+	}
+	o.delta = append(o.delta, uint32(v-o.base[i/offsetBlock]))
+}
+
+func (o *offsets) pop() {
+	i := len(o.delta) - 1
+	o.delta = o.delta[:i]
+	if i%offsetBlock == 0 {
+		o.base = o.base[:len(o.base)-1]
+	}
 }
 
 var errSpillRead = errors.New("p2p: the entry file is unreadable")
 
 func (s *entries) len() int {
 	if s.f != nil {
-		return len(s.offs)
+		return s.offs.len()
 	}
 	return len(s.mem)
 }
 
 // end is where entry i's frame ends.
 func (s *entries) end(i int) int64 {
-	if i+1 < len(s.offs) {
-		return s.offs[i+1]
+	if i+1 < s.offs.len() {
+		return s.offs.at(i + 1)
 	}
 	return s.size
 }
@@ -43,8 +73,9 @@ func (s *entries) at(i int) ([]byte, error) {
 	if s.f == nil {
 		return s.mem[i], nil
 	}
-	buf := make([]byte, s.end(i)-s.offs[i])
-	if _, err := s.f.ReadAt(buf, s.offs[i]); err != nil {
+	o := s.offs.at(i)
+	buf := make([]byte, s.end(i)-o)
+	if _, err := s.f.ReadAt(buf, o); err != nil {
 		return nil, fmt.Errorf("%w: entry %d: %w", errSpillRead, i, err)
 	}
 	return buf[4:len(buf):len(buf)], nil
@@ -58,11 +89,12 @@ func (s *entries) from(n int) ([][]byte, error) {
 	if s.f == nil {
 		return append([][]byte(nil), s.mem[n:]...), nil
 	}
-	buf := make([]byte, s.size-s.offs[n])
-	if _, err := s.f.ReadAt(buf, s.offs[n]); err != nil {
+	o := s.offs.at(n)
+	buf := make([]byte, s.size-o)
+	if _, err := s.f.ReadAt(buf, o); err != nil {
 		return nil, fmt.Errorf("%w: %w", errSpillRead, err)
 	}
-	out := make([][]byte, 0, len(s.offs)-n)
+	out := make([][]byte, 0, s.offs.len()-n)
 	for len(buf) > 0 {
 		rec, rest, err := NextFrame(buf, maxEntry)
 		if err != nil {
@@ -83,7 +115,7 @@ func (s *entries) add(raw []byte) error {
 	if _, err := s.f.WriteAt(fr, s.size); err != nil {
 		return err
 	}
-	s.offs = append(s.offs, s.size)
+	s.offs.push(s.size)
 	s.size += int64(len(fr))
 	return nil
 }
@@ -94,8 +126,8 @@ func (s *entries) pop() {
 		s.mem = s.mem[:len(s.mem)-1]
 		return
 	}
-	s.size = s.offs[len(s.offs)-1]
-	s.offs = s.offs[:len(s.offs)-1]
+	s.size = s.offs.at(s.offs.len() - 1)
+	s.offs.pop()
 }
 
 // framed is every entry in the log file form.
@@ -129,13 +161,13 @@ func (s *entries) replace(raws [][]byte, b []byte) error {
 		return err
 	}
 	if _, err := s.f.WriteAt(b, 0); err != nil {
-		s.offs, s.size = nil, 0
+		s.offs, s.size = offsets{}, 0
 		return err
 	}
-	s.offs, s.size = make([]int64, len(raws)), int64(len(b))
+	s.offs, s.size = offsets{base: make([]int64, 0, len(raws)/offsetBlock+1), delta: make([]uint32, 0, len(raws))}, int64(len(b))
 	var o int64
-	for i, r := range raws {
-		s.offs[i] = o
+	for _, r := range raws {
+		s.offs.push(o)
 		o += int64(4 + len(r))
 	}
 	return nil
@@ -172,6 +204,6 @@ func (s *entries) unspill() error {
 		return err
 	}
 	f := s.f
-	s.mem, s.f, s.offs, s.size = raws, nil, nil, 0
+	s.mem, s.f, s.offs, s.size = raws, nil, offsets{}, 0
 	return f.Close()
 }
