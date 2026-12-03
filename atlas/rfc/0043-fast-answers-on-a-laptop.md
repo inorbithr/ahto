@@ -244,7 +244,6 @@ tens of thousands of them.
   to 16500 on the cold fixture runs); get_file warm 3464 to 3024. Nothing was lost: the `matched` column when it is
   "name", null cells, false flags and unspecified enums are left out, and a real 0 is kept. ns/op was too noisy on the
   loaded laptop to compare (see study 0031, G27).
-||||||| 0ab08ce9
 - 2026-12-02: chunk 2 (D4) built.
   - What changed: `inproc.Direct` is a `grpc.ClientConnInterface` on the existing `Pipe`.
     It calls a local service's unary handler in the caller's goroutine. `Gateway.Invoke`
