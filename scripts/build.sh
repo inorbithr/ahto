@@ -71,6 +71,11 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 			exit 1
 		fi
 	else
+		# macOS: ld64 drops unreferenced C code only with -dead_strip (the Linux build's
+		# --gc-sections); it took 4 MB off the raw binary (atlas/adr/0008).
+		if [ "$(go env GOOS)" = darwin ]; then
+			ldflags="$ldflags -extldflags=-Wl,-dead_strip"
+		fi
 		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	fi
 	echo "built $1 (${version})"
