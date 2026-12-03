@@ -3042,6 +3042,63 @@ checks the incremental snapshot against a full rebuild after every entry).
 
 Not met: 10 MB. Still open as the slab-state issue, with the plan above.
 
+**Fourth pass, steps 1 and 2 (2026-12-03, issues 488 and 485).** Asked: the plan above, in
+three steps. (1) A binding names its person by key and generation, not by pointer. (2) `who`,
+`peers` and `creds` become `layered` maps the snapshot shares, copy on write. (3) Fixed-size
+slab records with one key table. Keep the wire and disk formats, the 32 B hashes, and the
+checkpoint bytes. Issue 485 asks for under 12 MB at 100,000 entries.
+
+Decided: steps 1 and 2 land together, because neither works alone (a shared map of
+pointers still sees the state's writes). Step 3 is its own follow-up issue.
+
+Built (`src/p2p/layered.go`, `snapshot.go`, `checkpoint.go`):
+
+- `layered` gets writers: `set` copies `top` first when the last snapshot holds it
+  (`shared`), and `share` hands the snapshot the same `top` and base, folding `top` into a
+  new base once it outgrows `max(64, √base)`. The old `next`, `layer` and `layerSorted`
+  builders and the `dirty` set are gone: one path builds every snapshot.
+- The state's maps hold values, not pointers: `who` is `layered[string, principal]`, `peers`
+  and `creds` are `layered[..., binding]`, all on sorted-slice bases. A `binding` holds the
+  person's key (the same interned string) and its `gen`. A principal replaced under its key
+  (a re-admit) moves to `old`, by `gen`, where only its old bindings still find it.
+- `held`, `view`, `peer0`, `cred0` and `extra` are gone. A `Grant` is built when it is read
+  (`Snapshot.grant`), from the binding and its principal, and allocates nothing.
+- `Authorize` and `AuthorizeCredential` do not build a `Grant`: `allows` reads the roles,
+  the live flags and the expiry straight off the two records, cheap checks first.
+- The checkpoint encoder walks the same maps in the same order (`inOrder`) and numbers the
+  principals by first sight, so its bytes are unchanged. The decoder builds the sorted bases
+  directly (keys must arrive in order, or it refuses), reads keys without a second copy
+  (`raw`), and shares one interned string between a person and the bindings that name it.
+
+Results (`BenchmarkRestoreV2_100k`, M4 Pro, `-count=3`, same machine before and after,
+2026-12-03):
+
+| mode | before | after |
+|---|---|---|
+| retained, store=file, full and marked | 15.42 MB | 11.42 MB |
+| retained, store=file, checkpoint | 15.41 MB | 11.03 MB |
+| retained, store=mem | 37.40 MB | 33.41 MB |
+| restore checkpoint, store=file | 32 to 36 ms, 293k allocs | 14 to 16 ms, 24k allocs |
+| restore full, store=file | 381 to 444 ms, 172k allocs | 351 to 416 ms, 53k allocs |
+| encode-state | 28 to 32 ms, 73k allocs | 23 to 24 ms, 261 allocs |
+| checkpoint size | 5,804,390 B | 5,804,390 B, same bytes |
+
+Costs: `Authorize` at 100,000 entries is two binary searches (the binding, then its person)
+where it was one: 82 ns before, 106 to 129 ns after, still 0 allocs. An append after a
+snapshot copies the small `top` (12.4 KB to 34.6 KB an append). A full replay allocates
+more in passing (25.3 MB to 44.6 MB), from the folds; none of it is retained.
+
+Proof: the state encoding and every `Lookup` and `Credential` of four random 2,500-entry logs
+hash the same on main and on this branch. `TestCheckpointBytesPinned` (new) keeps that
+in the suite: it pins the SHA-256 of the checkpoint of a fixed log
+(`src/p2p/testdata/checkpoint-pinned.v2`, every kind that changes the state), and the
+same test passes on main's code unchanged. `TestSnapshotIncremental` keeps every snapshot
+and checks at the end that none changed after later writes. `FuzzDecodeState` (new) checks
+that a decoded checkpoint encodes back to the same bytes.
+
+Met: issue 485 (under 12 MB). Not met: 10 MB. The last 1 to 1.4 MB is step 3, the
+slab records with one key table, open as its own issue.
+
 ## Signed checkpoint entry (2026-12-03, issue 405)
 
 Asked: a node with no marker of its own (a new member, a wiped disk) still replays and
