@@ -18,6 +18,7 @@ import (
 	lcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/p2p"
 )
@@ -262,5 +263,21 @@ func TestRekeyLandStopsWithCtx(t *testing.T) {
 	}
 	if d := time.Since(start); d >= 900*time.Millisecond {
 		t.Fatalf("rekeyLand took %v on a cancelled ctx, want far under its second", d)
+	}
+}
+
+// TestRekeyLandedSaysTheRekeyLanded proves a cancel during the wait after a landed rekey
+// names the rekey entry and that only the wait stopped, and still wraps the cancel error.
+func TestRekeyLandedSaysTheRekeyLanded(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := rekeyLanded(ctx, &identityv1.RekeyCAResponse{RekeyAt: 7})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want it to wrap context.Canceled", err)
+	}
+	for _, want := range []string{"rekeyed at entry 7", "only the wait"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to contain %q", err, want)
+		}
 	}
 }
