@@ -325,11 +325,87 @@ func TestPackageWithoutTypes(t *testing.T) {
 	}
 }
 
+const structSrc = `package shop
+
+import "errors"
+
+type inner struct {
+	hidden int
+	Name   string
+}
+
+type order struct {
+	ID    int
+	in    inner
+	Total float64
+}
+
+type linked struct{ next *linked }
+
+type withSlice struct{ xs []int }
+
+type failer interface{ Error() string }
+
+func Run(o order, l linked, w withSlice, err error, f failer, bad *order) error {
+	n := 1
+	_ = n
+	if err != nil {
+		return errors.New("x")
+	}
+	return nil
+}
+`
+
+func TestPackageCapturesErrorsAndStructs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("type-checks against the standard library source")
+	}
+	imp := importer.ForCompiler(token.NewFileSet(), "source", nil)
+	res, err := Package([]Source{{Name: "/b/shop/run.go", Src: []byte(structSrc)}}, Options{Path: "shop", Importer: imp})
+	if err != nil || res[0].Err != nil {
+		t.Fatalf("%v %v", err, res)
+	}
+	at := strings.Count(structSrc[:strings.Index(structSrc, "n := 1")], "\n") + 1
+	var vars []string
+	for _, s := range res[0].Sites {
+		if s.Line == at {
+			vars = s.Vars
+		}
+	}
+	if got := strings.Join(vars, ","); got != "err,f,o" {
+		t.Errorf("captures %q, want err,f,o (a pointer, a slice and a custom type with Error are checked below)", got)
+	}
+	out := string(res[0].Out)
+	for _, want := range []string{`_ahtoprobe.Any("o", o)`, `_ahtoprobe.Err("err", error(err))`, `_ahtoprobe.Err("f", error(f))`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in the output", want)
+		}
+	}
+	for _, no := range []string{`"l"`, `"w"`, `"bad"`} {
+		if strings.Contains(out, "_ahtoprobe.Any("+no) {
+			t.Errorf("%s is captured but holds a pointer or slice", no)
+		}
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "run.go", res[0].Out, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("shop", fset, []*ast.File{f}, nil); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 const escapeSrc = `package esc
 
 type T struct{ n int }
 
-func Sum(xs []int, label string, scale float64, t *T) (total int, s string) {
+type pair struct {
+	a int
+	b string
+}
+
+func Sum(xs []int, label string, scale float64, t *T, pr pair, err error) (total int, s string) {
 	buf := [4]int{}
 	for i, x := range xs {
 		buf[i%4] += x
@@ -338,6 +414,10 @@ func Sum(xs []int, label string, scale float64, t *T) (total int, s string) {
 	cnt := len(xs)
 	s = label
 	t.n = cnt
+	if err != nil {
+		cnt++
+	}
+	_ = pr
 	return total + buf[0], s
 }
 `
@@ -377,7 +457,7 @@ func TestSitesDoNotEscape(t *testing.T) {
 	if n := len(res[0].Sites); n < 8 {
 		t.Fatalf("only %d sites", n)
 	}
-	if !strings.Contains(string(res[0].Out), `_ahtoprobe.Int("xs.len"`) {
+	if !strings.Contains(string(res[0].Out), `_ahtoprobe.Int("xs.len"`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Any("pr", pr)`) || !strings.Contains(string(res[0].Out), `_ahtoprobe.Err("err", error(err))`) {
 		t.Fatal("no variables captured")
 	}
 	before, after := heap([]byte(escapeSrc), "esc_before"), heap(res[0].Out, "esc_after")
