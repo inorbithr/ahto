@@ -43,7 +43,7 @@ const (
 )
 
 // Caller is who sent a call, as the gateway's guard saw the request. A call with no
-// Caller (one the program makes itself, MQTT) has no session and is not loopback.
+// Caller (one the program makes itself) has no session and is not loopback.
 type Caller struct {
 	Session    [32]byte // SHA-256 of the session secret the caller sent
 	HasSession bool

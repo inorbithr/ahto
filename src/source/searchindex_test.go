@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 )
 
 // TestSearchIndexMatchesSQL: each in-memory kind returns the rows, order and total of its
@@ -85,5 +88,167 @@ func TestSearchIndexMatchesSQL(t *testing.T) {
 	}
 	if small, err := r.BuildSearchIndex(ctx, head, 100); err != nil || !small.TooBig {
 		t.Errorf("an index over its limit: %v too big %v", err, small != nil && small.TooBig)
+	}
+}
+
+// TestSearchIndexKeptAcrossOtherRepositoryWrites: a write to another repository changes the
+// lake's files and the state, not this repository's rows, so its search index stays ready (no
+// rebuild), and the cache holds one search index per repository (#482).
+func TestSearchIndexKeptAcrossOtherRepositoryWrites(t *testing.T) {
+	w := searchFixture(t)
+	f := serveParsed(t, w)
+	f.srv.warming.Store(false)
+	ctx := t.Context()
+	st1, release1, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release1()
+	var id string
+	for k := range st1.repos {
+		id = k
+	}
+	r1 := st1.repos[id]
+	head, err := r1.Head(ctx, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, err := f.srv.searchIndex(ctx, st1, r1, head, true); err != nil || x == nil {
+		t.Fatalf("first build: %v %v", x, err)
+	}
+
+	// Another repository is crawled and parsed into the same lake.
+	w2 := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(w2, "other.go"), []byte("package other\n\nfunc Other() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w2, "add", "-A")
+	gittest.Git(t, w2, "commit", "-q", "-m", "other: first")
+	gittest.Git(t, w2, "tag", "v1")
+	crawlParsed(t, f.s, w2)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st2, release2, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release2()
+	if st2 == st1 || len(st2.repos) != 2 {
+		t.Fatalf("no new state with two repositories: same %v, %d repositories", st2 == st1, len(st2.repos))
+	}
+	// Not waiting: a rebuild would answer nil here.
+	if x, err := f.srv.searchIndex(ctx, st2, st2.repos[id], head, false); err != nil || x == nil {
+		t.Fatalf("the index was dropped by another repository's write: %v %v", x, err)
+	}
+	// Build the new repository's index: the cache holds one search index per repository.
+	r2 := st2.repos[otherRepo(st2, id)]
+	head2, err := r2.Head(ctx, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x, err := f.srv.searchIndex(ctx, st2, r2, head2, true); err != nil || x == nil {
+		t.Fatalf("second build: %v %v", x, err)
+	}
+	if n := searchIndexEntries(f.srv); n != 2 {
+		t.Fatalf("%d search indexes in the cache, want one per repository (2)", n)
+	}
+
+	// A new commit replaces the repository's entry, not adds to it.
+	if err := os.WriteFile(filepath.Join(w, "next.go"), []byte("package net\n\nfunc Next() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "-A")
+	gittest.Git(t, w, "commit", "-q", "-m", "net: next")
+	gittest.Git(t, w, "tag", "v2")
+	crawlParsed(t, f.s, w)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st3, release3, err := f.srv.acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release3()
+	r3 := st3.repos[id]
+	head3, err := r3.Head(ctx, "commit")
+	if err != nil || head3 == head {
+		t.Fatalf("head did not move: %v", err)
+	}
+	// The other repository did not change: its index stays.
+	if x, err := f.srv.searchIndex(ctx, st3, st3.repos[otherRepo(st3, id)], head2, false); err != nil || x == nil {
+		t.Fatalf("the unchanged repository's index was dropped: %v %v", x, err)
+	}
+	if x, err := f.srv.searchIndex(ctx, st3, r3, head3, true); err != nil || x == nil {
+		t.Fatalf("rebuild: %v %v", x, err)
+	}
+	if n := searchIndexEntries(f.srv); n != 2 {
+		t.Fatalf("%d search indexes after a rebuild, want 2", n)
+	}
+}
+
+// otherRepo is the id in st that is not id.
+func otherRepo(st *state, id string) string {
+	for k := range st.repos {
+		if k != id {
+			return k
+		}
+	}
+	return ""
+}
+
+// searchIndexEntries is how many search indexes Server.codeIndexes holds.
+func searchIndexEntries(s *Server) int {
+	n := 0
+	s.codeIndexes.c.Oldest(func(k string, _ any) bool {
+		if strings.HasPrefix(k, "searchindex\x00") {
+			n++
+		}
+		return true
+	})
+	return n
+}
+
+// TestSearchIndexStampMovesWhenSymbolsLand: symbols arrive after a head is first searched,
+// with no new snapshot, and the repository's own key must change then (#482).
+func TestSearchIndexStampMovesWhenSymbolsLand(t *testing.T) {
+	w := searchFixture(t)
+	f := serve(t, w) // crawled and derived, not parsed
+	ctx := t.Context()
+	stamp := func() (string, string) {
+		st, release, err := f.srv.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for _, r := range st.repos {
+			head, err := r.Head(ctx, "commit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := st.searchStamp(ctx, r, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return searchIndexKey(r.Row.RepoID, head, r.Snapshot, s), s
+		}
+		return "", ""
+	}
+	before, _ := stamp()
+	l, err := lake.Open(ctx, f.s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := stamp(); after == before {
+		t.Fatal("the key did not change when the symbols landed")
 	}
 }
