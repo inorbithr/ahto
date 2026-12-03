@@ -165,10 +165,53 @@ the change from #604, 305 ms with the first version, 268 ms now; README.md 216 m
 278 ms with the first version, 224 ms now. Without start-up the Rust path is about 1.3x
 the old query, down from 1.9x. What is left is reading the crate's imports once.
 
+### Resolved once, after parse (2026-12-03, bench gate, second round)
+
+The merge rule for parse and query changes is no slower than main on the bench. The
+cheaper CTEs were still 1.3x main on Rust paths and README.md paid for the `HasFileExt`
+lookup, so the cross-file answer moved out of the query.
+
+Decided and built:
+
+- A parsed blob is shared by every tree that holds it and the module layout differs per
+  tree, so the answer is per tree. It is a derived read-model table, `rust_hidden`
+  (`tree_oid, path, item`), written once per root tree. A row with `item ''` says the
+  `.rs` file sits in a module hidden by a private `mod x;`. A row with an item name, or
+  `'*'`, says a plain `pub use` elsewhere re-exports that item (or a glob) from the file.
+  A row with an empty path and item marks the tree as done.
+- `query.DeriveRustHidden` writes it from the imports, with the same SQL helpers the call
+  resolver uses (`RustUseMod`, `ModKey`, `DirOf`, now in `src/query/rustmod.go` and
+  aliased by `src/source`), so there is one resolver. `parse.Run` calls it when it ends
+  (imports exist only after parse; `query.Derive` runs before it), also when nothing new
+  was parsed, so a lake parsed before gets the table on the next `ahto parse`. It skips a tree with a `.rs` blob that is not
+  parsed yet, so an unparsed tree is derived on a later run.
+- The readers use one expression, `exportedIn`: the parser's `exported`, unless the file
+  is hidden and no row re-exports the item. `exported_api`, symbol search and the search
+  index all use it, which closes the search duplicate (#622). A tree with no rows answers
+  as the parser's `exported`. `exported_api` is main's plain query again: no CTEs and no
+  `HasFileExt` (removed).
+
+Limit: a tree that is not in `tree_files` (a commit that is not a ref tip) has no rows
+and answers as the parser's `exported`.
+
+- A member written in another file than its type (#619) counts as exported only when its
+  type is: the derive writes a row `'!' || type` for the path of each such member, and
+  the reader tests it. The type is found by crate root and name.
+- The reader tests uncorrelated sets of the tree's rows (`path IN (...)`), not a correlated
+  `EXISTS` per symbol: the correlated form cost about 10 ms more on a path with no Rust.
+- Later rules (#[path] mods, inline modules, re-export chains, a type by module path) belong
+  in `rustHiddenSQL`, at derive time, not in the query.
+
+Numbers (server, tokio lake, one process per call with about 150 ms of start-up, p50 of 15
+runs, load 25 to 50, main against this branch): exported_api tokio/src/sync 247 against 257
+ms, tokio/src 257 against 262, README.md 216 against 223. Parse of the tokio lake, wall,
+3 runs: main 3.21 to 3.25 s, this branch 3.46 to 3.64 s (the derive of one tree, about
+0.25 s: the imports query and one parquet write). golang/go has no Rust tree, so the derive
+reads `tree_files` once and writes nothing; it was not timed.
+
 ### Still not covered
 
 - `impl Trait for X` where X is a crate-private type in another file.
 - `#[path = "..."]` mods, and `mod x;` inside an inline module.
 - A `pub use` of an inline private module from another file, and re-export chains
   through a hidden file.
-- `src/query` search ranking still reads the parser's `exported` alone.

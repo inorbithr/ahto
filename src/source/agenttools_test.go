@@ -736,7 +736,9 @@ func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
 func TestExportedAPIAcrossRustFiles(t *testing.T) {
 	w := gittest.Init(t)
 	for path, src := range map[string]string{
-		"c/src/lib.rs":         "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\n",
+		"c/src/lib.rs":         "mod hidden;\npub mod api;\nmod imp;\npub use imp::Kept;\npub use other::imp::Stray;\nmod glob;\npub use glob::*;\npub mod ext;\nmod ptype;\n",
+		"c/src/ptype.rs":       "pub struct Priv;\n",
+		"c/src/ext.rs":         "impl Priv { pub fn member(&self) {} }\npub fn free() {}\n",
 		"c/src/hidden.rs":      "pub fn leak() {}\npub mod deep;\n",
 		"c/src/hidden/deep.rs": "pub fn deeper() {}\n",
 		"c/src/api.rs":         "pub fn open() {}\nfn private() {}\n",
@@ -775,6 +777,9 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 		// pub use other::imp::Stray names c/src/other/imp.rs, not c/src/imp.rs.
 		{"c/src/imp.rs", "Stray", false},
 		{"c/src/other/imp.rs", "Stray", true},
+		// A member written in another file counts only when its type is exported.
+		{"c/src/ext.rs", "member", false},
+		{"c/src/ext.rs", "free", true},
 	} {
 		if got := has(rows, map[string]string{"path": c.path, "name": c.name}); got != c.want {
 			t.Errorf("exported_api %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
@@ -782,16 +787,15 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 	}
 }
 
-// TestExportedAPISkipsRustCTEsOutsideRust: the module tree reads the imports of the crates
-// of the .rs files under the path, so a path with none (Go, Markdown) reads none and answers
-// as the parser's exported says; a Rust crate beside it does not change that.
-func TestExportedAPISkipsRustCTEsOutsideRust(t *testing.T) {
+// TestExportedAPIIsAPlainQuery: the module tree is resolved once, when Derive writes
+// rust_hidden, so exported_api is main's plain query with one condition on that table: no
+// CTEs and no read of imports, whatever the path. A path with no Rust (Go, Markdown)
+// answers as the parser's exported says; a Rust crate beside it does not change that.
+func TestExportedAPIIsAPlainQuery(t *testing.T) {
 	call := function.BuiltinCall{Args: map[string]string{"limit": "5"}}
-	if q := exportedAPISQL(call, false); strings.Contains(q, "hid") || strings.Contains(q, "rex") || strings.Contains(q, "imports") {
-		t.Fatalf("a path with no .rs file still reads the Rust CTEs:\n%s", q)
-	}
-	if q := exportedAPISQL(call, true); !strings.Contains(q, "WITH RECURSIVE crates") {
-		t.Fatalf("a Rust path does not read the Rust CTEs:\n%s", q)
+	q := exportedAPISQL(call, "s.exported")
+	if strings.Contains(q, "WITH") || strings.Contains(q, "imports") || strings.Contains(q, "rust_hidden") {
+		t.Fatalf("exported_api is not the plain query:\n%s", q)
 	}
 	w := gittest.Init(t)
 	for path, src := range map[string]string{

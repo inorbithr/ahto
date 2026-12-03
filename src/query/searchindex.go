@@ -137,7 +137,11 @@ func (r *Repo) buildSymbols(ctx context.Context, x *SearchIndex, head git.OID, s
 	if err != nil {
 		return err
 	}
-	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, s.exported, ` + DeclLineSQL("s") + `
+	exp, err := r.ExportedSQL(ctx, head, "s", "f.path")
+	if err != nil {
+		return err
+	}
+	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + exp + `, ` + DeclLineSQL("s") + `
 FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IS NOT NULL`
 	return r.e.Each(ctx, q, args, func(row []any) error {
 		s := idxSymbol{name: row[0].(string), kind: row[1].(string), container: text(row[2]), path: row[3].(string), signature: text(row[5]), exported: 2}

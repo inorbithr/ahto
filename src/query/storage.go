@@ -48,6 +48,7 @@ var sortKeys = map[string]string{
 	lake.TableBlobContents:  "blob_oid",
 	lake.TableTreeFiles:     "tree_oid, path, path_raw",
 	lake.TablePathChanges:   "path, path_raw, commit_oid",
+	lake.TableRustHidden:    "tree_oid, path, item",
 	lake.TableAuthorLogins:  "repo_id, author_email",
 }
 
@@ -371,6 +372,7 @@ var gcKeep = map[string]string{
 	lake.TableTreeEntries:   "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
 	lake.TableTreeFiles:     "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
 	lake.TablePathChanges:   "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
+	lake.TableRustHidden:    "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
 	lake.TableBlobs:         "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
 	lake.TableBlobContents:  "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
 	lake.TableSubmodules:    "t.gitmodules_blob_oid NOT IN (SELECT oid FROM drop_blobs)",

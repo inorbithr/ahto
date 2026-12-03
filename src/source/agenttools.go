@@ -199,9 +199,6 @@ func files(ctx context.Context, r *query.Repo, c git.OID, p *parts, history bool
 	return nil
 }
 
-// dirOf is the SQL of the directory of a path column: ” at the root.
-func dirOf(col string) string { return `regexp_replace(` + col + `, '/?[^/]*$', '')` }
-
 // underDir is the SQL that says path expression x is the directory d (an expression, or
 // ?) or ends in it as a whole segment: an import path or a directory named like d.
 func underDir(x, d string) string {
@@ -216,31 +213,19 @@ func importOf(x, d string) string {
 	return `(` + underDir(x, d) + ` OR ` + d + ` = ('src/' || ` + x + `) OR ends_with(` + d + `, '/src/' || ` + x + `))`
 }
 
-// extOf is the SQL of the extension of a path column, so a match stays in one language.
-func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
+// The Rust module helpers are the query package's, the same the derive step of rust_hidden reads.
+var (
+	dirOf      = query.DirOf
+	extOf      = query.ExtOf
+	srcRoot    = query.SrcRoot
+	modKey     = query.ModKey
+	pathHead   = query.PathHead
+	pathRest   = query.PathRest
+	modAt      = query.ModAt
+	rustUseMod = query.RustUseMod
+)
 
-// Rust names a module by a path, crate::a::b, whose first segment is crate or the crate's
-// own name (tokio::task::coop). The module is the directory src/a/b of the crate, or its
-// file src/a/b.rs: modKey is that name for a file, so both are tokio/src/task/coop.
-// srcRoot is the crate's src directory of a path under one, '' elsewhere.
-
-// srcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
-func srcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
-
-// modKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
-// and main.rs the crate root.
-func modKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
-
-// pathHead and pathRest are the SQL of the first segment of a path::like::this and the
-// rest after it (without its ::).
-func pathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
-func pathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
-
-// modAt is the SQL of the module key that the path x names, written in the crate whose
-// src directory is root: the root, then the path without its head, as directories.
-func modAt(root, x string) string {
-	return `(` + root + ` || CASE WHEN ` + pathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + pathRest(x) + `, '::', '/') END)`
-}
+const importRow = query.ImportRow
 
 // rustExportsSQL is rx: for each definition of d that is a Rust item outside a type, the
 // modules that name it (mk): the module it is in, and each module that re-exports it
@@ -262,61 +247,6 @@ var rustExportsSQL = `WITH RECURSIVE ux AS (
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
   WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
 ) SELECT * FROM r`
-
-// rustUseMod is the SQL of the module key that the module path up names, written in the
-// file at path col as Rust reads it: from crate, from self or super, or relative to the
-// module the file is.
-func rustUseMod(file, up string) string {
-	return `(CASE ` + pathHead(up) + `
-      WHEN 'crate' THEN ` + modAt(srcRoot(file), up) + `
-      WHEN 'self' THEN ` + modAt(modKey(file), up) + `
-      WHEN 'super' THEN ` + modAt(dirOf(modKey(file)), up) + `
-      ELSE ` + modKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
-}
-
-// importRow is the SQL condition that the imports row i is an import or a pub use, not the
-// record of an out-of-line mod x; (kind mod or pub_mod).
-const importRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
-
-// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t
-// that add hid and rex, the cross-file module tree of the Rust files of t. Only the crates
-// (the src directories) of the Rust files in f are read, so a path with no .rs file reads
-// no imports at all. mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key
-// modKey/x. hid is the keys (mk) of the modules a private mod x; hides, and every module
-// below one, even by a pub mod. rex is the items that a plain pub use re-exports from a
-// module (mk): the item (name), or * for a glob, read by the path it is written with, so
-// other::imp::Foo does not name this imp. A pub use in a hidden module is not counted.
-var rustReexportsSQL = `WITH RECURSIVE crates AS MATERIALIZED (
-  SELECT DISTINCT coalesce(nullif(` + srcRoot("path") + `, ''), ` + dirOf("path") + `) AS r FROM f WHERE ` + extOf("path") + ` = '.rs'
-), ri AS MATERIALIZED (
-  SELECT t.path, i.name, i.kind, i.path AS ipath
-  FROM t JOIN crates c ON c.r = '' OR starts_with(t.path, c.r || '/')
-  JOIN imports i ON i.blob_oid = t.oid
-  WHERE ` + extOf("t.path") + ` = '.rs' AND i.kind IN ('mod', 'pub_mod', 'pub_use')
-), mods AS MATERIALIZED (
-  SELECT ` + modKey("path") + ` AS pk, name, kind FROM ri WHERE kind IN ('mod', 'pub_mod')
-), hid(mk) AS MATERIALIZED (
-  SELECT pk || '/' || name FROM mods WHERE kind = 'mod'
-  UNION
-  SELECT m.pk || '/' || m.name FROM mods m JOIN hid h ON h.mk = m.pk
-), uses AS MATERIALIZED (
-  SELECT path, CASE WHEN name = '*' THEN ipath ELSE regexp_replace(ipath, '::[^:]*$', '') END AS up,
-    CASE WHEN name = '*' THEN '*' ELSE regexp_extract(ipath, '[^:]*$') END AS item
-  FROM ri
-  WHERE kind = 'pub_use' AND (name = '*' OR ipath LIKE '%::%')
-    AND ` + modKey("path") + ` NOT IN (SELECT mk FROM hid)
-), rex AS MATERIALIZED (
-  SELECT ` + rustUseMod("path", "up") + ` AS mk, item FROM uses
-)`
-
-// exportedSQL is the SQL condition that the symbol s of the file at f is exported: the
-// parser's exported, and for a Rust file not hidden by a private out-of-line module (hid),
-// or else re-exported by a pub use of another file (rex): the type itself, or the type a
-// member is of. Read with rustReexportsSQL.
-func exportedSQL() string {
-	return `(s.exported AND (` + modKey("f.path") + ` NOT IN (SELECT mk FROM hid)
-    OR EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + modKey("f.path") + ` AND (rex.item = '*' OR rex.item = ltrim(coalesce(s.container, s.name), '*')))))`
-}
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole

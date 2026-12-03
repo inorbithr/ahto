@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -288,9 +287,7 @@ WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
 			Columns: []function.Col{pathCol, {Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "name", Type: function.Text, Description: "the symbol's name"},
 				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
 				{Name: "line", Type: function.Int, Description: "the line the name is declared on, after any doc comment"}, {Name: "documented", Type: function.Bool, Description: "whether a doc comment is attached"}},
-		}, overRust(func(c function.BuiltinCall, rust bool) (string, []any) {
-			return exportedAPISQL(c, rust), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
-		})),
+		}, exportedAPI),
 		s.lake(function.Builtin{
 			Name: "largest_functions", Title: "Longest functions", Category: function.CategoryQuality,
 			Description: "Functions and methods by their length in lines, longest first. Long functions are hard to review and test.",
@@ -467,9 +464,7 @@ func overStats(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 }
 
 // overFiles is a query over the files of the tree (path, kind, mode, oid) under the path
-// param, as the table f. The whole tree is also there as t, for a query that reads the
-// files around the path (the module tree of a Rust crate). A query that starts with
-// WITH RECURSIVE adds its own CTEs after them.
+// param, as the table f.
 func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
 		n, err := r.FindQuery(ctx, c, "", "")
@@ -477,39 +472,29 @@ func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
 			return query.Named{}, err
 		}
 		p := call.Args["path"]
+		n.SQL = `SELECT * FROM (` + n.SQL + `) WHERE ? = '' OR path = ? OR starts_with(path, ? || '/')`
+		n.Args = append(n.Args, p, p, p)
 		sql, args := sel(call)
-		head, tail := "WITH ", "\n"+sql
-		if after, ok := strings.CutPrefix(sql, "WITH RECURSIVE "); ok {
-			head, tail = "WITH RECURSIVE ", ",\n"+after
-		}
-		n.SQL = head + "t AS (" + n.SQL + "), f AS (SELECT * FROM t WHERE ? = '' OR path = ? OR starts_with(path, ? || '/'))" + tail
-		n.Args = append(append(n.Args, p, p, p), args...)
-		return n, nil
+		return with("f", n, sql, args), nil
 	}
 }
 
-// overRust is overFiles for a query that reads the Rust module tree around the path: rust is
-// whether the path has a .rs file at or under it, and a path with none gets the query
-// without the Rust CTEs, which cost the same on every path even when they read nothing.
-func overRust(sel func(c function.BuiltinCall, rust bool) (string, []any)) lakeQuery {
-	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-		rust, err := r.HasFileExt(ctx, c, call.Args["path"], ".rs")
-		if err != nil {
-			return query.Named{}, err
-		}
-		return overFiles(func(call function.BuiltinCall) (string, []any) { return sel(call, rust) })(ctx, r, c, call)
+// exportedAPI is the exported_api query: the symbols of the files under the path that are
+// exported, by the parser and, for Rust, by the module tree of the commit's tree
+// (Repo.ExportedSQL reads rust_hidden, which Derive writes). A field counts only when a
+// container is asked for: then it is a member of T.
+func exportedAPI(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+	exported, err := r.ExportedSQL(ctx, c, "s", "f.path")
+	if err != nil {
+		return query.Named{}, err
 	}
+	return overFiles(func(c function.BuiltinCall) (string, []any) {
+		return exportedAPISQL(c, exported), []any{c.Args["documented"], c.Args["documented"], c.Args["container"], c.Args["container"]}
+	})(ctx, r, c, call)
 }
 
-// exportedAPISQL is the exported_api query; rust adds the Rust CTEs (rustReexportsSQL) that
-// the exported test of a Rust file reads. A field counts only when a container is asked for:
-// then it is a member of T.
-func exportedAPISQL(c function.BuiltinCall, rust bool) string {
-	head, exported := "", "s.exported"
-	if rust {
-		head, exported = rustReexportsSQL+"\n", exportedSQL()
-	}
-	return head + `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
+func exportedAPISQL(c function.BuiltinCall, exported string) string {
+	return `SELECT f.path, s.kind, s.name, s.container, ` + query.DeclLineSQL("s") + ` AS line, s.doc IS NOT NULL AS documented
 FROM f JOIN symbols s ON s.blob_oid = f.oid
 WHERE ` + exported + ` AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
   AND (? = '' AND s.kind <> 'field' OR ltrim(coalesce(s.container, ''), '*') = ltrim(?, '*'))

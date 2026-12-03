@@ -157,6 +157,17 @@ func (b *budget) release(w int64) {
 // in the same run (query.Supersede), so each blob keeps its latest parse alone. The lake must be
 // open for writing. A crawl runs it after the derive stage; ahto parse runs it alone.
 func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
+	st, err := run(ctx, l, o)
+	if err != nil {
+		return st, err
+	}
+	// The module tree of a Rust crate reads the imports just parsed (issue 614).
+	d, err := query.DeriveRustHidden(ctx, l)
+	st.Rows[d.Table] += d.Rows
+	return st, err
+}
+
+func run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	t0 := time.Now()
 	set := l.Settings().Parse
 	st := Stats{Rows: map[string]int64{}, SyntaxNodes: set.SyntaxNodes && !o.NoSyntaxNodes}
