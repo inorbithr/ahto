@@ -419,16 +419,14 @@ for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint
   Only this ADR conflicted; both notes are kept. `release.yml`, `scripts/assets.txt` and
   `assets_test.go` merged cleanly, so there is still one asset list.
 
-## Follow-up: release.yml verifies sums in one script, and `$/` is reverted (2026-12-03)
+## Follow-up: release.yml verifies sums in one script (2026-12-03)
 
-- **Found.** The `uses: $/.github/workflows/windows.yml` line from #591 is not valid in
-  `jobs.<id>.uses` (actionlint 1.7.12 reports a workflow-call error), so the next tagged release
-  would fail in `build-windows`. The apt job's checksum step piped a `grep` into
-  `sha256sum -c` without pipefail, so an empty match could pass with nothing checked, and the
-  bundle job ran `dist/ahto-linux-amd64` with no check at all (issue #642 item 1).
-- **Decided.** `uses: ./.github/workflows/windows.yml` again, with an inline
-  `zizmor: ignore[self-repository]` (the audit is low severity and its fix breaks the call).
-  The earlier self-repository note above is superseded. One script, `scripts/verify-sums.sh
+- **Found.** The apt job's checksum step piped a `grep` into `sha256sum -c` without pipefail,
+  so an empty match could pass with nothing checked, and the bundle job ran
+  `dist/ahto-linux-amd64` with no check at all (issue #642 item 1). The `$/` form of the
+  windows.yml call stays as on main (see the self-repository note above); actionlint's complaint
+  about it is known and tracked in #641.
+- **Decided.** One script, `scripts/verify-sums.sh
   <dir> <SHA256SUMS> <pattern>`, takes the matching lines, fails when there are none, then runs
   `sha256sum -c` in the directory. The apt and bundle jobs call it with the prefix from
   `scripts/assets.txt`. The bundle job now checks out the repo and downloads SHA256SUMS.
