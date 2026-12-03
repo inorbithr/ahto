@@ -2,6 +2,7 @@ package upgrade
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -198,5 +199,102 @@ func TestLatestAndInstallHTTP(t *testing.T) {
 	defer none.Close()
 	if _, err := (Client{API: none.URL}).Latest(t.Context()); err == nil || !strings.Contains(err.Error(), "no ahto release") {
 		t.Errorf("no release: %v", err)
+	}
+}
+
+func TestAsset(t *testing.T) {
+	for _, c := range []struct{ os, arch, want string }{
+		{"linux", "amd64", "ahto-linux-amd64.tar.gz"},
+		{"darwin", "arm64", "ahto-darwin-arm64.tar.gz"},
+		{"windows", "amd64", "ahto-windows-amd64.zip"},
+	} {
+		if got := Asset(c.os, c.arch); got != c.want {
+			t.Errorf("Asset(%s, %s) = %s, want %s", c.os, c.arch, got, c.want)
+		}
+	}
+}
+
+// zipArchive packs files the way scripts/build.sh does for Windows: <name minus .zip>/ahto.exe.
+func zipArchive(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The .zip branch, which Windows uses: checked against SHA256SUMS, ahto.exe taken from the
+// archive by its base name, run with --version, and moved over the old file. The fake binary
+// is a shell script, so this runs where there is a sh; the Windows build job runs the real
+// thing (`ahto upgrade --from dist`).
+func TestInstallZip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake binary is a shell script")
+	}
+	name := Asset("windows", "amd64")
+	good := fakeBinary("v9.9.9")
+	write := func(t *testing.T, z []byte, sums string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, name), z, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if sums == "" {
+			h := sha256.Sum256(z)
+			sums = hex.EncodeToString(h[:]) + "  " + name + "\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	t.Run("installs", func(t *testing.T) {
+		dir := write(t, zipArchive(t, map[string][]byte{"ahto-windows-amd64/ahto.exe": good}), "")
+		p := target(t)
+		got, err := Client{}.Install(t.Context(), dir, name, p, "v9.9.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, _ := os.ReadFile(p)
+		if got != "v9.9.9" || string(now) != string(good) {
+			t.Errorf("got %q, file %q", got, now)
+		}
+		leftovers(t, p)
+	})
+	for _, c := range []struct {
+		what, sums, err string
+		entries         map[string][]byte
+	}{
+		{"sum differs", strings.Repeat("0", 64) + "  " + name + "\n", "does not match SHA256SUMS", map[string][]byte{"x/ahto.exe": good}},
+		{"no ahto.exe", "", "no ahto.exe file", map[string][]byte{"x/ahto": good, "x/readme.txt": []byte("hi")}},
+		{"not a zip", "", "zip", nil},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			z := []byte("not a zip")
+			if c.entries != nil {
+				z = zipArchive(t, c.entries)
+			}
+			dir := write(t, z, c.sums)
+			p := target(t)
+			_, err := Client{}.Install(t.Context(), dir, name, p, "")
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Fatalf("err = %v, want %q", err, c.err)
+			}
+			if now, _ := os.ReadFile(p); string(now) != string(fakeBinary("v0.1.1")) {
+				t.Error("the old binary was replaced after a failure")
+			}
+			leftovers(t, p)
+		})
 	}
 }

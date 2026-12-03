@@ -206,7 +206,8 @@ detect_target() {
 	case "$(uname -s)" in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
-	*) fail "$(uname -s) is not supported yet; ahto has releases for Linux and macOS" ;;
+	MINGW* | MSYS* | CYGWIN*) fail "this is Windows: use scripts/get.ps1 in PowerShell (ahto-windows-amd64.zip)" ;;
+	*) fail "$(uname -s) is not supported yet; ahto has releases for Linux, macOS and Windows" ;;
 	esac
 	case "$(uname -m)" in
 	x86_64 | amd64) arch=amd64 ;;

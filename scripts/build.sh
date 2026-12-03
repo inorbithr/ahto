@@ -6,6 +6,9 @@
 #                                             dist/ahto-<os>-<arch>.tar.gz (one file,
 #                                             ahto-<os>-<arch>/ahto), and dist/SHA256SUMS
 #                                             over the archives: the release assets
+#   scripts/build.sh windows/amd64            on a Windows machine (Git Bash, MinGW gcc on
+#                                             PATH): dist/ahto-windows-amd64.zip holding
+#                                             ahto-windows-amd64/ahto.exe, and dist/SHA256SUMS
 #
 # ahto is one binary (atlas/adr/0008). `mise install` runs this script after the tools.
 #
@@ -48,6 +51,22 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 	echo "built $1 (${version})"
 }
 
+# pack_zip <stage> <dir> <out.zip> zips <stage>/<dir> with whatever this machine has: zip, 7z
+# (on GitHub's Windows runners) or Python.
+pack_zip() {
+	rm -f "$3"
+	if command -v zip >/dev/null 2>&1; then
+		(cd "$1" && zip -qr "$3" "$2")
+	elif command -v 7z >/dev/null 2>&1; then
+		(cd "$1" && 7z a -tzip -bso0 "$3" "$2")
+	elif command -v python3 >/dev/null 2>&1; then
+		(cd "$1" && python3 -m zipfile -c "$3" "$2")
+	else
+		echo "packing a .zip needs zip, 7z or python3" >&2
+		exit 1
+	fi
+}
+
 mkdir -p dist
 
 # The web app to embed: only the placeholder stays when there is no build.
@@ -58,7 +77,7 @@ if [ -f ui/app/dist/index.html ]; then
 fi
 
 if [ "$#" -eq 0 ]; then
-	build dist/ahto
+	if [ "$(go env GOOS)" = windows ]; then build dist/ahto.exe; else build dist/ahto; fi
 	exit 0
 fi
 
@@ -71,16 +90,28 @@ for target in "$@"; do
 		echo "cross-building ${target} on ${host} needs CC, e.g. CC=\"zig cc -target x86_64-linux-gnu\"" >&2
 		exit 1
 	fi
-	GOOS="$os" GOARCH="$arch" build "dist/${name}"
-	# The release asset is an archive holding one file, <name>/ahto (scripts/get.sh and
-	# `ahto upgrade` read it); the raw binary stays in dist/ for smoke tests.
+	# Windows: ahto.exe, packed as a .zip (what Windows unpacks without more tools).
+	exe=""
+	ext=tar.gz
+	if [ "$os" = windows ]; then
+		exe=.exe
+		ext=zip
+	fi
+	GOOS="$os" GOARCH="$arch" build "dist/${name}${exe}"
+	# The release asset is an archive holding one file, <name>/ahto or <name>/ahto.exe
+	# (scripts/get.sh, scripts/get.ps1 and `ahto upgrade` read it); the raw binary stays in
+	# dist/ for smoke tests. upgrade.Asset (src/upgrade) names the archive the same way.
 	stage="$(mktemp -d)"
 	mkdir "${stage}/${name}"
-	cp "dist/${name}" "${stage}/${name}/ahto"
-	tar -C "$stage" -czf "dist/${name}.tar.gz" "$name"
+	cp "dist/${name}${exe}" "${stage}/${name}/ahto${exe}"
+	if [ "$os" = windows ]; then
+		pack_zip "$stage" "$name" "$PWD/dist/${name}.zip"
+	else
+		tar -C "$stage" -czf "dist/${name}.tar.gz" "$name"
+	fi
 	rm -rf "$stage"
-	echo "packed dist/${name}.tar.gz"
-	names="${names} ${name}.tar.gz"
+	echo "packed dist/${name}.${ext}"
+	names="${names} ${name}.${ext}"
 done
 
 cd dist
