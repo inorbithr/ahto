@@ -84,15 +84,27 @@ npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
 ```
 
 `set` replaces all lifecycle rules of the bucket. If the bucket has others, run
-`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file. The same rule
-through the S3 API is `AbortIncompleteMultipartUpload` with `DaysAfterInitiation` 3 and an empty
-prefix, for MinIO or S3.
+`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
 
-`ahto doctor` checks it. When `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID` and
-`_SECRET_ACCESS_KEY` are set, it reads the lifecycle (GetBucketLifecycleConfiguration) and warns
-when no enabled bucket-wide rule aborts incomplete uploads within 7 days. It needs an S3 key
-that may read bucket settings; the one-hour credentials publish gets for R2 cannot, so on R2
-the check runs only with the owner's own key pair.
+Without npx, the file is the body of the Cloudflare API call. The token and the account id
+come from the environment and are never printed:
+
+```sh
+curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+  --data @scripts/r2-lifecycle.json \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/<bucket>/lifecycle"
+```
+
+It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
+with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
+
+`ahto doctor` checks it. When `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and
+`AHTO_PUBLISH_S3_BUCKET` are set, it reads the rules with
+`GET /accounts/{account}/r2/buckets/{bucket}/lifecycle` and warns when no enabled bucket-wide
+rule aborts incomplete uploads within 7 days, or when the read is refused. The S3 API is not
+used: the one-hour credentials publish gets cannot read bucket settings. The API reference
+lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
+Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
 
 ### Release highlights
 

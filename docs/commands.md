@@ -67,7 +67,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 
 | Command | What it does |
 |---|---|
-| `doctor` | check Git, the lake and DuckDB; with the `AHTO_PUBLISH_S3_*` key pair set, also that the publish bucket aborts incomplete multipart uploads ([development](development.md#expire-incomplete-multipart-uploads)) |
+| `doctor` | check Git, the lake and DuckDB; with the `AHTO_PUBLISH_R2_API_TOKEN`, `_R2_ACCOUNT_ID` and `_S3_BUCKET` settings set, also that the publish bucket aborts incomplete multipart uploads ([development](development.md#expire-incomplete-multipart-uploads)) |
 | `self-review` | rank where a repository should improve next (hotspots, duplicates, weak tests, risk); `--write-tasks` files the top N as tasks and closes the ones whose signal cleared; `--nightly` is the scheduled form, a no-op until `self_review.nightly` is true |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
