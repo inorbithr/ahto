@@ -88,6 +88,9 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks` | every network the node runs, in config order: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
 | `GET /v1/p2p/networks/{network}/self` | this node in one network: peer ID, mode, listen addresses, the addresses it gives others, reachability from AutoNAT, routing table size, each bootstrap peer and whether it is connected, and the number of log entries |
 | `GET /v1/p2p/networks/{network}/peers` | the peers connected in one network: peer ID, name, addresses, direction and latency |
+| `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
+| `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
+| `GET /v1/p2p/networks/{network}/members/{peer_id}/at?at=<time>` | whether the peer was a live member of the network at that time, as the membership log stood then: found, live, revoked, name and expiry. A later revoke does not show. It is how `ahto node stats verify` checks a stats document's key |
 
 `members` counts live members (admitted, not revoked, not expired), not log entries.
 `reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty
@@ -151,11 +154,39 @@ It prints its peer ID; then here: ahto p2p admit <peer id> --network acme --name
 The invite holds the network id, the log's first entry with the CA key, the bootstrap
 addresses and an expiry. `--ttl` sets how long it is valid: 24h by default, 168h at most.
 `--bootstrap` replaces the network's bootstrap list and can repeat. `--ca-key` reads the CA key
-from another file. Invite refuses a network with a pre-shared key (copy the psk file by hand),
-a network with no bootstrap peers, a network with no membership log yet, and a CA key that
+from another file. Invite refuses a network with no bootstrap peers, a network with no membership log yet, and a CA key that
 does not match the log.
 
 Send the invite one way, and the fingerprint another: a chat message and a phone call, say.
+
+**A network with a pre-shared key.** The same command works. The invite then also holds the
+psk, sealed (AES-256-GCM) under a one-time code the command prints as `code:`. The code is 128
+random bits made for this invite; it is never inside the invite. A psk invite is valid for 1h
+unless you give `--ttl`, and its bootstrap addresses must be tcp. Send three things over
+separate channels: the invite, the fingerprint and the code. On the new node:
+
+```sh
+ahto p2p join <invite> --fingerprint <fingerprint> --code-file <file>
+```
+
+Give the code from a file, from stdin (`--code-file -`) or from the `AHTO_JOIN_CODE`
+environment variable. `--code <code>` also works, but it shows in `ps` and in shell history,
+so use it only on a machine you alone use.
+
+`join` opens the key with the code, writes it to `<p2p.dir>/<id>.psk` (mode 0600, never
+replacing a file) and saves `psk_file` in the settings. A missing or wrong code, a changed
+invite and a second join on the same node are refused with an error that names neither the
+key nor the code. Whoever holds the invite and the code can read the key, so do not send them
+together; an invite is not single use (it is signed and offline), so its short life is what
+limits a leaked pair.
+
+The code is not bound to the joiner. The joiner has no key when the invite is made, and it
+needs the psk before it can connect at all. So anyone who holds the invite and its code
+before it expires gets the psk. With the psk a node reaches the pnet layer even before the
+admin admits it, and the psk cannot be revoked for one node. If an invite and its code leak,
+rotate the psk. A design that wraps the psk to the joiner's own node key after the admin
+admits it is a follow-up.
+The key shows in no list, status or get response and in no log.
 
 **2. On the new node:**
 
@@ -177,7 +208,7 @@ Join checks the invite's version, the CA's signature, the expiry, and that the f
 matches (case and spaces do not matter). A changed byte, an expired invite or a different
 fingerprint is refused and nothing is written. Then it:
 
-- adds the network (`id`, `ca`, `bootstrap`, and `listen` from `--p2p-listen`) to
+- adds the network (`id`, `ca`, `fingerprint`, `bootstrap`, and `listen` from `--p2p-listen`) to
   `p2p.networks` in the saved settings file, with no `share`, and sets `p2p.enabled: true`;
 - writes the membership log's first entry and this node's key where `serve` finds them;
 - prints the peer ID.
@@ -187,6 +218,20 @@ directory; a first join creates it. Its other keys are kept, but not its comment
 file already sets `p2p.networks`, join refuses, since the saved file would hide those networks,
 and prints the YAML to add there by hand. Give `--p2p-listen` when the node is in server mode
 and already in another network.
+
+The saved `fingerprint` pins the network: every time the node loads its membership log,
+from the file or from a peer, it refuses a genesis entry that does not hash to it, even one
+the CA signed. A network added to the settings by hand may set `fingerprint` too (the value
+`ahto p2p network` prints); without it only the CA key is checked.
+
+If the join stops after the settings write (a crash, a full disk), the node has the network
+and no log or key. Run `ahto p2p join` again with the same invite (or a new one for the
+same network): it sees the network in the settings, checks the invite's CA and fingerprint
+against it, writes the missing log and key, and leaves the settings as they are. It keeps a
+log file that already holds entries. If the settings hold no `fingerprint` for the network (a
+half join from before the pin), join saves the invite's, after the CA check, so the node
+pins its genesis from then on. A network that has both a log and a key is joined, and
+join refuses it.
 
 **3. Back on the CA machine**, admit the peer ID and publish the log:
 
@@ -240,5 +285,3 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 
 - Enforcing `share` on the paths that move repositories and lake data over the network
   (RFC 0008 chunk 5). Dispatched runs are enforced.
-- `WatchPeers` and `ListMembers` from RFC 0008.
-- Invites for a network with a pre-shared key.

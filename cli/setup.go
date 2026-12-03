@@ -42,14 +42,13 @@ var skillRoot = map[string]string{
 func SetupCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "setup",
-		Usage:    "register ahto's MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code, and install its skill",
-		Category: "Serve",
+		Usage:    "connect your coding agents (Claude Code, Codex, Gemini CLI, Cursor, VS Code) to ahto",
+		Category: "Start here",
 		Description: "For each agent found (or each --agent): adds an MCP server named ahto at --mcp-url,\n" +
 			"with the write token a loopback gateway asks of every write (never printed), and\n" +
 			"copies the ahto-mcp skill to ~/.claude/skills (Claude Code), ~/.cursor/skills (Cursor)\n" +
 			"or ~/.agents/skills (Codex, Gemini CLI, VS Code). A server already named ahto is left\n" +
-			"as it is. Run it again after an upgrade\n" +
-			"to bring the skill up to date.",
+			"as it is. Run it again after an upgrade to bring the skill up to date.",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "mcp-url", Usage: "the gateway's MCP endpoint (default: http://<protocol.listen>/mcp)"},
 			&ucli.StringSliceFlag{Name: "agent", Usage: "set up only this agent: " + strings.Join(setupAgents, ", ") + " (repeat for more; default: every one found)"},
@@ -120,7 +119,7 @@ func (s *agentSetup) setup(only []string) error {
 	}
 	var errs []error
 	var roots []string // skill folders to fill, each once, in agent order
-	found := 0
+	found, added := 0, 0
 	for _, a := range setupAgents {
 		if len(only) > 0 && !slices.Contains(only, a) {
 			continue
@@ -132,9 +131,11 @@ func (s *agentSetup) setup(only []string) error {
 			continue
 		}
 		found++
-		if err := s.register(a); err != nil {
+		if ok, err := s.register(a); err != nil {
 			errs = append(errs, err)
 			s.say("%s: %v", a, err)
+		} else if ok {
+			added++
 		}
 		if r := skillRoot[a]; !slices.Contains(roots, r) {
 			roots = append(roots, r)
@@ -147,8 +148,13 @@ func (s *agentSetup) setup(only []string) error {
 		s.say("no agent found (%s); install one, or name it with --agent", strings.Join(setupAgents, ", "))
 		return nil
 	}
-	if !s.dry {
+	switch {
+	case s.dry:
+	case added > 0:
 		s.say("ahto answers them while `ahto serve` runs at %s", s.url)
+	default:
+		// Every agent kept the server it had, which may name another address than s.url.
+		s.say("ahto answers them while `ahto serve` runs at the address their ahto server names")
 	}
 	return errors.Join(errs...)
 }
@@ -166,19 +172,20 @@ func (s *agentSetup) present(agent string) bool {
 	return false
 }
 
-// register adds the MCP server to one agent unless it already has one named ahto.
-func (s *agentSetup) register(agent string) error {
+// register adds the MCP server to one agent unless it already has one named ahto, and
+// says whether it added it.
+func (s *agentSetup) register(agent string) (bool, error) {
 	has, err := s.has(agent)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if has {
 		s.say("%s: already has an MCP server named ahto; left it as it is (if its writes are refused, remove it there and run ahto setup again)", agent)
-		return nil
+		return false, nil
 	}
 	if s.dry {
 		s.say("%s: would add the MCP server ahto at %s with its write token", agent, s.url)
-		return nil
+		return false, nil
 	}
 	tok := s.writeToken()
 	header := "Ahto-Write: " + tok
@@ -188,17 +195,17 @@ func (s *agentSetup) register(agent string) error {
 	}
 	switch agent {
 	case "claude":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http"}
+		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
 		if tok != "" {
-			args = append(args, "--header", header)
+			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
 		}
-		err = s.run("claude", append(args, "ahto", s.url)...)
+		err = s.run("claude", args...)
 	case "gemini":
-		args := []string{"mcp", "add", "--scope", "user", "--transport", "http"}
+		args := []string{"mcp", "add", "--scope", "user", "--transport", "http", "ahto", s.url}
 		if tok != "" {
-			args = append(args, "--header", header)
+			args = append(args, "--header", header) // variadic: last, or it swallows the name and URL
 		}
-		err = s.run("gemini", append(args, "ahto", s.url)...)
+		err = s.run("gemini", args...)
 	case "vscode":
 		b, _ := json.Marshal(map[string]any{"name": "ahto", "type": "http", "url": s.url, "headers": headers})
 		err = s.run("code", "--add-mcp", string(b))
@@ -208,14 +215,14 @@ func (s *agentSetup) register(agent string) error {
 		err = editJSON(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers", map[string]any{"url": s.url, "headers": headers})
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if tok == "" {
 		s.say("%s: added the MCP server ahto without a write token (the gateway uses none, so writes follow its own rules)", agent)
 	} else {
 		s.say("%s: added the MCP server ahto with its write token", agent)
 	}
-	return nil
+	return true, nil
 }
 
 // has says whether an agent already has a server named ahto, from its own command or file.

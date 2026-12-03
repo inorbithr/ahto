@@ -1,0 +1,400 @@
+package p2p
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"maps"
+	"reflect"
+	"testing"
+)
+
+// restoreFrom restores raws into a new log with the given trust and checkpoint.
+func restoreFrom(t testing.TB, raws [][]byte, tr *Trust, cp *Checkpoint) (*LogV2, error) {
+	t.Helper()
+	l := NewLogV2("acme", nil, testMethods)
+	l.TrustNext(tr)
+	l.CheckpointNext(cp)
+	return l, l.Restore(frames(raws))
+}
+
+// sameState fails unless a and b hold the same state, byte for byte in its canonical form.
+func sameState(t testing.TB, what string, a, b *LogV2) {
+	t.Helper()
+	if !bytes.Equal(a.st.encode(), b.st.encode()) {
+		t.Fatalf("%s: the state differs from a full apply", what)
+	}
+	// The encoding is one function's view of the state; the snapshots are what a caller sees.
+	x, y := a.Snapshot(), b.Snapshot()
+	for name, eq := range map[string]bool{
+		"peers":   maps.EqualFunc(maps.Collect(x.peers.all()), maps.Collect(y.peers.all()), equalGrant),
+		"creds":   maps.EqualFunc(maps.Collect(x.creds.all()), maps.Collect(y.creds.all()), equalGrant),
+		"pass":    maps.Equal(maps.Collect(x.pass.all()), maps.Collect(y.pass.all())),
+		"inv":     maps.Equal(maps.Collect(x.inv.all()), maps.Collect(y.inv.all())),
+		"invites": reflect.DeepEqual(x.Invites(), y.Invites()),
+		"idle":    maps.Equal(x.idle, y.idle),
+		"guards":  bytes.Equal(x.guards, y.guards) && x.k == y.k && reflect.DeepEqual(x.rec, y.rec) && reflect.DeepEqual(x.cert, y.cert),
+	} {
+		if !eq {
+			t.Fatalf("%s: the snapshot's %s differ from a full apply", what, name)
+		}
+	}
+	if a.Head() != b.Head() || a.Len() != b.Len() {
+		t.Fatalf("%s: head or length differ", what)
+	}
+}
+
+// A restart from a state checkpoint applies only the entries after it and ends in the state
+// a full apply gives, over a random run of every kind that changes the state; entries
+// appended afterwards behave the same on both.
+func TestCheckpointSkipsApplying(t *testing.T) {
+	f := newV2(t)
+	var cp Checkpoint
+	var tr Trust
+	randomRun(t, f, 3, 1500, func(i int) {
+		if i >= 1000 && cp.N == 0 {
+			_, tr, cp, _ = f.log.EncodeAll()
+		}
+	})
+	if cp.N == 0 {
+		t.Fatal("no checkpoint was taken")
+	}
+	raws := f.log.raws()
+	full, err := restoreFrom(t, raws, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Started() != 0 {
+		t.Fatalf("a full restore started at %d", full.Started())
+	}
+	got, err := restoreFrom(t, raws, &tr, &cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int(cp.N); got.Started() != want || got.Trusted() < want {
+		t.Fatalf("started at %d, trusted %d, want %d", got.Started(), got.Trusted(), want)
+	}
+	applied := int(got.Len()) - got.Started()
+	if applied != len(raws)-int(cp.N) || applied >= len(raws)/2 {
+		t.Fatalf("applied %d entries of %d, the checkpoint covers %d", applied, len(raws), cp.N)
+	}
+	sameState(t, "checkpoint", got, full)
+	if !bytes.Equal(got.Encode(), full.Encode()) {
+		t.Fatal("the entries differ")
+	}
+	// The same entry appended to both is taken by both, or refused by both.
+	for _, d := range []Draft{
+		{Kind: KindPerson, F: [][]byte{[]byte("late"), []byte("Ada")}},
+		{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("late"), nil}},
+	} {
+		raw, err := f.log.Add(f.admin, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range []*LogV2{got, full} {
+			if _, err := l.Append(raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	sameState(t, "after appends", got, full)
+	if !bytes.Equal(got.st.encode(), f.log.st.encode()) {
+		t.Fatal("the restored log and the one that made the entries differ")
+	}
+}
+
+// A checkpoint that does not fit gets the answer a full apply gives: a flipped byte in the
+// body or the header, a head that entry N-1 does not hash to, a count past the trust, no
+// trust at all, another network, a cut-short body, and a body whose sum was fixed up over
+// a changed field are each ignored, and the restore applies every entry.
+func TestCheckpointFallsBack(t *testing.T) {
+	f := newV2(t)
+	var cp Checkpoint
+	var tr Trust
+	randomRun(t, f, 5, 800, func(i int) {
+		if i >= 600 && cp.N == 0 {
+			_, tr, cp, _ = f.log.EncodeAll()
+		}
+	})
+	raws := f.log.raws()
+	full, err := restoreFrom(t, raws, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restoreFrom(t, raws, &tr, &cp); err != nil || got.Started() == 0 {
+		t.Fatalf("the good checkpoint was not used: %v", err)
+	}
+	mutate := func(f func(b []byte) []byte) *Checkpoint {
+		c := cp
+		c.Raw = f(bytes.Clone(cp.Raw))
+		return &c
+	}
+	resum := func(b []byte) []byte { // a changed body with its sum made to match
+		o := checkpointHdr - sha256.Size
+		sum := sha256.Sum256(b[checkpointHdr:])
+		copy(b[o:], sum[:])
+		return b
+	}
+	badHead := cp
+	badHead.Head[0] ^= 1
+	badN := cp
+	badN.N = tr.N + 1
+	for name, c := range map[string]*Checkpoint{
+		"flipped body byte":     mutate(func(b []byte) []byte { b[len(b)-7] ^= 1; return b }),
+		"flipped header byte":   mutate(func(b []byte) []byte { b[len(checkpointTag)+3] ^= 1; return b }),
+		"truncated":             mutate(func(b []byte) []byte { return b[:len(b)-9] }),
+		"empty":                 mutate(func(b []byte) []byte { return nil }),
+		"wrong version":         mutate(func(b []byte) []byte { b[len(checkpointTag)] = 9; return b }),
+		"extra bytes":           mutate(func(b []byte) []byte { return resum(append(b, 7)) }),
+		"cut body, sum fixed":   mutate(func(b []byte) []byte { return resum(b[:len(b)-30]) }),
+		"changed field, sum ok": mutate(func(b []byte) []byte { b[checkpointHdr+2] ^= 0x7f; return resum(b) }),
+		"head not the log's":    &badHead,
+		"count past the trust":  &badN,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := restoreFrom(t, raws, &tr, c)
+			if err != nil {
+				t.Fatalf("a bad checkpoint failed the restore: %v", err)
+			}
+			if got.Started() != 0 || int(got.Len())-got.Started() != len(raws) {
+				t.Fatalf("started at %d: a bad checkpoint was used", got.Started())
+			}
+			sameState(t, name, got, full)
+		})
+	}
+	t.Run("no trust", func(t *testing.T) {
+		got, err := restoreFrom(t, raws, nil, &cp)
+		if err != nil || got.Started() != 0 {
+			t.Fatalf("a checkpoint without trust: started %d, %v", got.Started(), err)
+		}
+		sameState(t, "no trust", got, full)
+	})
+	t.Run("another log", func(t *testing.T) { // entries that differ before N: the head does not match
+		other := newV2(t)
+		randomRun(t, other, 6, 800, func(int) {})
+		got, err := restoreFrom(t, other.log.raws(), &tr, &cp)
+		if err != nil || got.Started() != 0 {
+			t.Fatalf("another log's: started %d, %v", got.Started(), err)
+		}
+	})
+	t.Run("another network", func(t *testing.T) {
+		_, body, err := ParseCheckpoint(cp.Raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeState(body, "other", nil); !errors.Is(err, ErrCheckpoint) {
+			t.Fatalf("got %v, want ErrCheckpoint", err)
+		}
+	})
+	t.Run("used once", func(t *testing.T) {
+		l := NewLogV2("acme", nil, testMethods)
+		l.TrustNext(&tr)
+		l.CheckpointNext(&cp)
+		if err := l.Restore(frames(raws)); err != nil || l.Started() == 0 {
+			t.Fatal(err)
+		}
+		if err := l.Restore(frames(raws)); err != nil || l.Started() != 0 {
+			t.Fatalf("a second restore used the checkpoint: %d, %v", l.Started(), err)
+		}
+	})
+}
+
+// signedLog is a log with a CA-signed checkpoint entry in the middle of random entries,
+// and the checkpoint its F0 commits to.
+func signedLog(t *testing.T, seed uint64) (f *v2Fixture, cp Checkpoint, ca []byte) {
+	t.Helper()
+	f = newV2(t)
+	ca, _ = KeyV2(f.ca)
+	randomRun(t, f, seed, 600, func(int) {})
+	var d Draft
+	d, cp = f.log.CheckpointDraft()
+	if raw := f.add(t, f.ca, d); len(raw) == 0 {
+		t.Fatal("no entry")
+	}
+	randomRun(t, f, seed+1, 300, func(int) {})
+	return f, cp, ca
+}
+
+func signedRestore(t *testing.T, raws [][]byte, ca []byte, cp *Checkpoint) (*LogV2, error) {
+	t.Helper()
+	l := NewLogV2("acme", ca, testMethods)
+	l.SignedNext(cp)
+	return l, l.Restore(frames(raws))
+}
+
+// A node with no marker starts from the state a CA-signed checkpoint entry commits to, and
+// ends in the state of a full replay.
+func TestSignedCheckpointStarts(t *testing.T) {
+	f, cp, ca := signedLog(t, 11)
+	raws := f.log.raws()
+	full, err := restoreFrom(t, raws, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := signedRestore(t, raws, ca, &cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Started() != int(cp.N) || got.Trusted() != 0 {
+		t.Fatalf("started at %d, trusted %d, want %d and 0", got.Started(), got.Trusted(), cp.N)
+	}
+	sameState(t, "signed checkpoint", got, full)
+	if !bytes.Equal(got.Encode(), full.Encode()) {
+		t.Fatal("the entries differ")
+	}
+}
+
+// Anything that does not bind the state to the log is ignored, and the answer is a full
+// replay's.
+func TestSignedCheckpointFallsBack(t *testing.T) {
+	f, cp, ca := signedLog(t, 12)
+	raws := f.log.raws()
+	full, _ := restoreFrom(t, raws, nil, nil)
+	_, body, _ := ParseCheckpoint(cp.Raw)
+	other := bytes.Clone(body)
+	other[len(other)-1] ^= 1
+	forged := sealCheckpoint(cp.N, cp.Head, other)
+	moved := sealCheckpoint(cp.N-1, cp.Head, body)
+	wrongHead := sealCheckpoint(cp.N, [32]byte{9}, body)
+	// The next entry after the checkpoint entry is not a checkpoint.
+	late := sealCheckpoint(cp.N+1, cp.Head, body)
+	for name, c := range map[string]*Checkpoint{
+		"a body the entry does not commit to": &forged,
+		"a number that is not the entry's":    &moved,
+		"a head that is not the entry's prev": &wrongHead,
+		"a number that is another entry":      &late,
+	} {
+		got, err := signedRestore(t, raws, ca, c)
+		if err != nil || got.Started() != 0 {
+			t.Fatalf("%s: started %d, %v", name, got.Started(), err)
+		}
+		sameState(t, name, got, full)
+	}
+	// No CA key to check the signer against.
+	if got, err := signedRestore(t, raws, nil, &cp); err != nil || got.Started() != 0 {
+		t.Fatalf("no CA: started %d, %v", got.Started(), err)
+	}
+	// Another CA key: the genesis itself names a different CA, so the log is refused in full.
+	_, otherCA, _ := ed25519.GenerateKey(rand.Reader)
+	otherKey, _ := KeyV2(otherCA)
+	if got, err := signedRestore(t, raws, otherKey, &cp); err == nil || got.Started() != 0 {
+		t.Fatalf("other CA: started %d, %v", got.Started(), err)
+	}
+}
+
+// A checkpoint entry signed by a delegated admin, not the CA, is ignored: the node cannot
+// tell without the state that the key is delegated.
+func TestSignedCheckpointNeedsTheCA(t *testing.T) {
+	f := newV2(t)
+	ca, _ := KeyV2(f.ca)
+	randomRun(t, f, 13, 300, func(int) {})
+	d, cp := f.log.CheckpointDraft()
+	f.add(t, f.admin, d)
+	raws := f.log.raws()
+	got, err := signedRestore(t, raws, ca, &cp)
+	if err != nil || got.Started() != 0 || got.Len() != uint64(len(raws)) {
+		t.Fatalf("started %d, len %d, %v", got.Started(), got.Len(), err)
+	}
+}
+
+// A broken chain before the checkpoint is not hidden by the signature after it.
+func TestSignedCheckpointChain(t *testing.T) {
+	f, cp, ca := signedLog(t, 14)
+	raws := f.log.raws()
+	swapped := append([][]byte(nil), raws...)
+	swapped[5], swapped[6] = swapped[6], swapped[5]
+	if _, err := signedRestore(t, swapped, ca, &cp); err == nil {
+		t.Fatal("a log with entries out of order was restored")
+	}
+	forked := append([][]byte(nil), raws...)
+	forked[3] = f.log.raws()[4]
+	if _, err := signedRestore(t, forked, ca, &cp); err == nil {
+		t.Fatal("a log with a replaced entry was restored")
+	}
+}
+
+// The log tells its owner of each CA-signed checkpoint it appends, once, with the state the
+// entry committed to, and of no other.
+func TestOnSigned(t *testing.T) {
+	f := newV2(t)
+	ca, _ := KeyV2(f.ca)
+	randomRun(t, f, 16, 200, func(int) {})
+	l := NewLogV2("acme", ca, testMethods)
+	var got []Checkpoint
+	l.OnSigned(func(c Checkpoint) { got = append(got, c) })
+	for _, raw := range f.log.raws() {
+		if ok, err := l.Append(raw); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("%d calls with no checkpoint entry", len(got))
+	}
+	d, want := l.CheckpointDraft()
+	raw, err := l.Seal(f.ca, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := l.Append(raw); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if len(got) != 1 || got[0].N != want.N || !bytes.Equal(got[0].Raw, want.Raw) {
+		t.Fatalf("got %d calls, want one with the state of entry %d", len(got), want.N)
+	}
+	// An entry that commits to another state is taken, and does not call.
+	raw, err = l.Seal(f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := l.Append(raw); !ok || err != nil || len(got) != 1 {
+		t.Fatalf("%v, %v, %d calls", ok, err, len(got))
+	}
+}
+
+// A checkpoint draft is signed on another machine from its bytes and the network id alone, and
+// the log takes the result like one it signed itself. It signs nothing else, and a draft that
+// another entry overtook is a fork.
+func TestOfflineCheckpoint(t *testing.T) {
+	f := newV2(t)
+	randomRun(t, f, 17, 40, func(int) {})
+	body, err := f.log.CheckpointUnsigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := SignCheckpoint(f.log.Network(), f.ca, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := f.log.Len()
+	if added, err := f.log.Append(raw); err != nil || !added || f.log.Len() != n+1 {
+		t.Fatalf("added %v, len %d, %v", added, f.log.Len(), err)
+	}
+	e, err := ParseV2(raw)
+	if err != nil || e.Kind != KindCheckpoint {
+		t.Fatalf("kind %d, %v", e.Kind, err)
+	}
+
+	stale, err := f.log.CheckpointUnsigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.ca, Draft{Kind: KindCheckpoint, F: [][]byte{make([]byte, 32)}})
+	raw, err = SignCheckpoint(f.log.Network(), f.ca, stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(raw); !errors.Is(err, ErrFork) {
+		t.Fatalf("stale draft: %v", err)
+	}
+
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	if _, err := SignCheckpoint(f.log.Network(), other, body); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("another key: %v", err)
+	}
+	body[1] = KindDelegate
+	if _, err := SignCheckpoint(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("another kind: %v", err)
+	}
+}

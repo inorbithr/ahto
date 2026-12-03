@@ -186,6 +186,10 @@ run = [
   "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
+[tasks."test:caps"]
+description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
+run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
+
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
@@ -230,6 +234,14 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 [tasks."bench:agent"]
 description = "The agent built-ins against git on one generated repository: cold query, cached answer and git (RFC 0042)"
 run = "go test -run '^$' -bench '^BenchmarkAgent' -benchmem -count 5 ./src/source"
+
+[tasks."bench:mcp"]
+description = "A whole tool call over MCP: gateway, Invoke, in-process gRPC, service and JSON back, warm and cold (RFC 0043 D3)"
+run = "go test -run '^$' -bench '^BenchmarkMCPCall' -benchmem -count 5 ./src/source"
+
+[tasks."bench:probe"]
+description = "What a live debug probe costs a busy service: a fixed request rate with zero, one and two probes armed; added latency and CPU (issue 276, PRD 0005)"
+run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3 -tags=duckdb_arrow ./src/debug"
 
 # ---- sandbox (RFC 0028) ----
 
@@ -306,7 +318,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

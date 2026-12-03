@@ -1,6 +1,8 @@
 // Package repoglob matches a repository, by its git.Normalized IdentityKey (host/path, such as
 // github.com/acme/app), against path.Match globs. agents.dispatch.repos and p2p shares use it,
-// so a glob means the same in both.
+// so a glob means the same in both. It is also the one place that calls path.Match: crawl ref
+// globs, function manifest paths, rpc policy globs and p2p grant scopes go through Match and
+// Syntax, so none of them has its own loop. None of them supports "**"; nor does path.Match.
 package repoglob
 
 import (
@@ -11,11 +13,15 @@ import (
 // Valid reports whether g is a host/path glob: not empty, accepted by path.Match, and with no
 // scheme. A glob with a scheme would never match an IdentityKey.
 func Valid(g string) bool {
-	if g == "" || strings.Contains(g, "://") {
-		return false
-	}
+	return g != "" && !strings.Contains(g, "://") && Syntax(g) == nil
+}
+
+// Syntax reports path.ErrBadPattern when g is not a well formed glob, and nil otherwise. It
+// does not apply Valid's host/path rules, so a caller whose globs are not repository keys
+// (ref names, file paths) can use it.
+func Syntax(g string) error {
 	_, err := path.Match(g, "")
-	return err == nil
+	return err
 }
 
 // Match reports whether key matches g. "*" does not cross a "/". An empty key matches nothing.

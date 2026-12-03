@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -312,6 +313,10 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		return nil, err
 	}
 	defer release()
+	var docs map[string]map[string]string
+	if s.columnDocs != nil {
+		docs = s.columnDocs()
+	}
 	for _, t := range st.engine.Derived() {
 		if req.GetTable() != "" && t != req.GetTable() {
 			continue
@@ -324,7 +329,11 @@ func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) 
 		for _, r := range cols.Rows {
 			name, _ := r[0].(string)
 			typ, _ := r[1].(string)
-			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: "written by a function of the lake"})
+			desc := docs[t][name]
+			if desc == "" {
+				desc = "written by a function of the lake"
+			}
+			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: desc})
 		}
 		out.Tables = append(out.Tables, table)
 	}
@@ -352,12 +361,18 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	release = sync.OnceFunc(release)
 	defer release()
+	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+		return nil, s.queryError(ctx, err)
+	} else if ok {
+		return s.runIsolated(ctx, engine, req.GetSql(), rows, reads)
+	}
 	res, truncated, err := engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
 		return nil, s.queryError(ctx, err)
 	}
-	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
+	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Types: res.Types, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
 		out.Rows = append(out.Rows, listValue(row))
 	}
@@ -385,11 +400,38 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 	if err != nil {
 		return err
 	}
+	release = sync.OnceFunc(release)
 	defer release()
+	if ok, reads, err := s.isolates(ctx, engine, req.GetSql()); err != nil {
+		return s.queryError(ctx, err)
+	} else if ok {
+		return s.streamIsolated(ctx, engine, req.GetSql(), rows, chunk, reads, stream.Send)
+	}
+	if err := streamSelect(ctx, engine, req.GetSql(), rows, chunk, stream.Send, s.ctx.Err); err != nil {
+		var sent sendError
+		if errors.As(err, &sent) {
+			return sent.err
+		}
+		return s.queryError(ctx, err)
+	}
+	return nil
+}
+
+// sendError is a failure of send in streamSelect, which is the caller's and not the query's.
+type sendError struct{ err error }
+
+func (e sendError) Error() string { return e.err.Error() }
+
+// streamSelect runs sql on engine as Select checks it and calls send with its rows, chunk
+// rows to a message, the last one with Done set. stop is asked after each message and
+// ends the query with its error. It is what StreamQuery runs in process and what a query
+// worker runs in its own process (isolate.go). An error from send is a sendError; any
+// other is the query's.
+func streamSelect(ctx context.Context, engine *query.Engine, sql string, rows, chunk int, send func(*sourcev1.StreamQueryResponse) error, stop func() error) error {
 	msg := &sourcev1.StreamQueryResponse{}
 	var sendErr error
-	truncated, err := engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
-		msg.Columns = cols
+	truncated, err := engine.SelectEach(ctx, sql, rows, func(cols, types []string) error {
+		msg.Columns, msg.Types = cols, types
 		return nil
 	}, func(row []any) error {
 		msg.Rows = append(msg.Rows, listValue(row))
@@ -397,20 +439,23 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 		if len(msg.Rows) < chunk {
 			return nil
 		}
-		if sendErr = stream.Send(msg); sendErr != nil {
+		if sendErr = send(msg); sendErr != nil {
 			return sendErr
 		}
 		msg = &sourcev1.StreamQueryResponse{Sent: msg.Sent}
-		return s.ctx.Err()
+		return stop()
 	})
 	switch {
 	case sendErr != nil:
-		return sendErr
+		return sendError{sendErr}
 	case err != nil:
-		return s.queryError(ctx, err)
+		return err
 	}
 	msg.Truncated, msg.Done = truncated, true
-	return stream.Send(msg)
+	if err := send(msg); err != nil {
+		return sendError{err}
+	}
+	return nil
 }
 
 // errBusy refuses a client's query in public mode while lake.limits.query_running others
@@ -433,7 +478,7 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 		return ctx, cancel, nil
 	}
 	l := s.settings.Limits
-	if err := s.takePlace(ctx, l.QueryWait); err != nil {
+	if err := s.takePlace(ctx, s.queries, l.QueryWait); err != nil {
 		return nil, nil, err
 	}
 	most := cmp.Or(l.QueryTime, lake.DefaultQueryTime)
@@ -444,10 +489,11 @@ func (s *Server) admitQuery(ctx context.Context, timeout time.Duration) (context
 	return ctx, func() { cancel(); <-s.queries }, nil
 }
 
-// takePlace takes one of the public-mode query places, waiting at most wait.
-func (s *Server) takePlace(ctx context.Context, wait time.Duration) error {
+// takePlace takes one of the places of the channel places (the public-mode query places,
+// or the worker slots), waiting at most wait.
+func (s *Server) takePlace(ctx context.Context, places chan struct{}, wait time.Duration) error {
 	select {
-	case s.queries <- struct{}{}:
+	case places <- struct{}{}:
 		return nil
 	default:
 	}
@@ -457,7 +503,7 @@ func (s *Server) takePlace(ctx context.Context, wait time.Duration) error {
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
-	case s.queries <- struct{}{}:
+	case places <- struct{}{}:
 		return nil
 	case <-t.C:
 		return errBusy
@@ -498,11 +544,19 @@ func listValue(row []any) *structpb.ListValue {
 // text and carries a QueryError detail with where it points; in public mode it says
 // only its kind.
 func (s *Server) queryError(ctx context.Context, err error) error {
+	return queryStatus(ctx, s.public.Load(), err)
+}
+
+// queryStatus is queryError for a gateway that is public or not; the query worker, which
+// has no Server, answers with it too.
+func queryStatus(ctx context.Context, public bool, err error) error {
 	var qe *query.QueryError
 	switch {
+	case isStatus(err):
+		return err // from a query worker, or the refusal of one
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
-	case errors.As(err, &qe) && s.public.Load():
+	case errors.As(err, &qe) && public:
 		if qe.Kind == "parser" {
 			return status.Error(codes.InvalidArgument, "the query does not parse (parser error)")
 		}
@@ -520,7 +574,7 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 		return st.Err()
 	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
 		return grpcError(err)
-	case s.public.Load():
+	case public:
 		return status.Error(codes.InvalidArgument, "the query failed")
 	}
 	return status.Error(codes.InvalidArgument, "the query failed: "+err.Error())
@@ -544,6 +598,7 @@ func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 
 // nameSources is the NameSource of each query.Owner NameFrom.
 var nameSources = map[string]sourcev1.NameSource{
+	query.NameCommitted:   sourcev1.NameSource_NAME_SOURCE_COMMIT,
 	query.NameMailmap:     sourcev1.NameSource_NAME_SOURCE_MAILMAP,
 	query.NameSignedOffBy: sourcev1.NameSource_NAME_SOURCE_SIGNED_OFF_BY,
 	query.NameEmail:       sourcev1.NameSource_NAME_SOURCE_EMAIL,
@@ -618,4 +673,10 @@ func jsonValue(v any) *structpb.Value {
 		return structpb.NewStructValue(st)
 	}
 	return structpb.NewStringValue(fmt.Sprint(v))
+}
+
+// isStatus is whether err is a gRPC status already.
+func isStatus(err error) bool {
+	_, ok := status.FromError(err)
+	return ok
 }

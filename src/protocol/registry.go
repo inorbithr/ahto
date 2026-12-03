@@ -94,9 +94,9 @@ type Local struct {
 type Gateway struct {
 	settings   Settings
 	opts       Options
-	writeToken string     // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
-	backends   []*backend // base first, then by name; the slice never changes
-	inproc     *grpc.Server
+	writeToken string       // required in the Ahto-Write header on writes when identity is off (atlas/studies/0036)
+	backends   []*backend   // base first, then by name; the slice never changes
+	pipe       *inproc.Pipe // the local services
 	passthru   *grpc.Server // the gRPC surface
 	broker     broker       // the MQTT surface
 	ctx        context.Context
@@ -119,6 +119,7 @@ type backend struct {
 	name, address, descriptors string
 	timeout                    time.Duration
 	conn                       *grpc.ClientConn
+	unary                      grpc.ClientConnInterface         // a Local's unary calls: inproc.Direct, in the caller's goroutine
 	local                      []protoreflect.ServiceDescriptor // set for a Local
 
 	services []protoreflect.ServiceDescriptor
@@ -178,15 +179,14 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		},
 		Files: files,
 	}}, opts.Local...)
-	pipe, err := inproc.New(grpc.MaxRecvMsgSize(MaxLocalMsgBytes))
+	pipe, err := inproc.New(inproc.MaxRecvMsgSize(MaxLocalMsgBytes))
 	if err != nil {
 		g.Close()
 		return nil, fmt.Errorf("protocol: local services: %w", err)
 	}
-	g.inproc = pipe.Server
-	conn := pipe.Conn
+	g.pipe = pipe
 	for i, l := range locals {
-		b, err := l.backend(conn)
+		b, err := l.backend(pipe)
 		_, configured := settings.Services[l.Name]
 		taken := configured || (i > 0 && slices.ContainsFunc(g.backends, func(o *backend) bool { return o.name == l.Name }))
 		if err == nil && taken {
@@ -195,16 +195,16 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		if err == nil {
 			// One in-process server holds every local service, and it takes a gRPC
 			// service name once.
-			if _, twice := g.inproc.GetServiceInfo()[l.Desc.ServiceName]; twice {
+			if _, twice := pipe.Server.GetServiceInfo()[l.Desc.ServiceName]; twice {
 				err = fmt.Errorf("another local service already serves %s", l.Desc.ServiceName)
 			}
 		}
 		if err != nil {
-			g.backends = append(g.backends, &backend{conn: conn})
+			g.backends = append(g.backends, &backend{conn: pipe.Conn})
 			g.Close()
 			return nil, fmt.Errorf("protocol: local service %q: %w", l.Name, err)
 		}
-		g.inproc.RegisterService(l.Desc, l.Impl)
+		pipe.RegisterService(l.Desc, l.Impl)
 		g.backends = append(g.backends, b)
 	}
 	pipe.Serve()
@@ -242,8 +242,8 @@ func (g *Gateway) Close() {
 	if g.passthru != nil {
 		g.passthru.Stop()
 	}
-	if g.inproc != nil {
-		g.inproc.Stop()
+	if g.pipe != nil {
+		g.pipe.Close()
 	}
 }
 
@@ -389,8 +389,8 @@ func (g *Gateway) Backends() []*basev1.Backend {
 // descriptorsLocal marks the backend of a Local: its descriptors are in the program.
 const descriptorsLocal = "local"
 
-// backend makes the backend of a local service on the in-process connection.
-func (l Local) backend(conn *grpc.ClientConn) (*backend, error) {
+// backend makes the backend of a local service on the in-process pipe.
+func (l Local) backend(pipe *inproc.Pipe) (*backend, error) {
 	if !serviceName.MatchString(l.Name) {
 		return nil, fmt.Errorf("the name must match %s", serviceName)
 	}
@@ -409,7 +409,7 @@ func (l Local) backend(conn *grpc.ClientConn) (*backend, error) {
 	if !ok {
 		return nil, errors.New(l.Desc.ServiceName + " is not a service")
 	}
-	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: conn, local: []protoreflect.ServiceDescriptor{sd}}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: pipe.Conn, unary: pipe.Direct, local: []protoreflect.ServiceDescriptor{sd}}
 	if b.timeout <= 0 {
 		b.timeout = DefaultTimeout
 	}

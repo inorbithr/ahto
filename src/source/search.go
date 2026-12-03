@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -96,11 +96,15 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		}
 		return out
 	}
+	tr := &callTrace{method: "Search", start: time.Now(), search: &searchTimings{Kind: map[sourcev1.SearchKind]time.Duration{}}}
+	defer tr.log(s)
 	st, release, err := s.acquire(ctx)
+	tr.acquire = time.Since(tr.start)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	tr.seq = st.seq
 	var repos []*query.Repo
 	if req.GetRepo() != "" {
 		r, err := st.repo(req.GetRepo())
@@ -108,6 +112,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 			return nil, err
 		}
 		repos = []*query.Repo{r}
+		tr.repo = r.Row.RepoID
 	} else {
 		for _, row := range st.live {
 			if r, ok := st.repos[row.RepoID]; ok {
@@ -124,9 +129,11 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	}
 	k := "Search\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
+		tr.hit = true
 		return v.(*sourcev1.SearchResponse), nil
 	}
-	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget)
+	tr.search.Repos = len(repos)
+	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget, tr.search)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +149,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		g.hits = append(g.hits, p.hits...)
 		if p.short {
 			cut = true
+			tr.search.Partial = true
 			g.partial = append(g.partial, repos[p.repo].Row.DisplayName)
 		}
 	}
@@ -176,13 +184,15 @@ type part struct {
 	more, short bool
 	hits        []found
 	err         error
+	took        time.Duration // how long searchPart ran, once it had a worker
 }
 
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
 // time. In a search of all repositories one that cannot answer is left out; with one
 // repository, or once ctx ends, its error is the answer.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration) ([]part, error) {
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration, tm *searchTimings) ([]part, error) {
 	m := newCodeMatcher(words)
+	t0 := time.Now()
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
 	failed := map[int]error{}
@@ -197,6 +207,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			parts = append(parts, part{kind: kind, repo: i})
 		}
 	}
+	tm.Head = time.Since(t0)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, searchWorkers)
 	for i := range parts {
@@ -204,11 +215,14 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			p := &parts[i]
+			t := time.Now()
+			defer func() { p.took = time.Since(t) }()
 			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, budget, p)
 		})
 	}
 	wg.Wait()
 	for _, p := range parts {
+		tm.Kind[p.kind] = max(tm.Kind[p.kind], p.took)
 		if p.err != nil && failed[p.repo] == nil {
 			failed[p.repo] = p.err
 		}
@@ -304,9 +318,19 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	return nil
 }
 
-// grep runs git grep on r's mirror within budget. more says there are more lines than
-// it returned; short says that is because the budget ran out.
+// grep finds the lines of r's head that hold every word: from the code index when it is
+// built (codeindex.go), else by git grep on r's mirror within budget, starting the index
+// for the next call. more says there are more lines than it returned; short says that is
+// because the budget ran out.
 func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
+	if x, _ := s.codeIndex(ctx, st, r, head, false); x != nil {
+		if lines, more, ok := x.grep(ctx, words, grepLines); ok {
+			if ctx.Err() != nil {
+				return nil, false, false, ctx.Err()
+			}
+			return lines, more, false, nil
+		}
+	}
 	dir, err := st.engine.MirrorDir(r.Row.RepoID)
 	if err != nil {
 		return nil, false, false, err
@@ -343,25 +367,74 @@ func budgetArg(d *durationpb.Duration) (time.Duration, error) {
 	return t, nil
 }
 
-// codeMatcher finds the words of a search in the lines git grep found, compiled once
-// per search.
+// codeMatcher finds the words of a search in the lines git grep found. It matches as
+// query.WordStart and (?i) on each word would, with Unicode simple case folding, without
+// compiling a regexp per search: two Unicode-class regexps per word took longer than the
+// whole search from the code index (ADR 0045).
 type codeMatcher struct {
-	starts, words []*regexp.Regexp
+	words [][][]rune // per word, per rune, the runes it matches ignoring case
+	upper []rune     // per word, the upper case of its first rune when that differs, else -1
 }
 
 func newCodeMatcher(words []string) *codeMatcher {
 	m := &codeMatcher{}
 	for _, w := range words {
-		m.starts = append(m.starts, regexp.MustCompile(query.WordStart(w)))
-		m.words = append(m.words, regexp.MustCompile(`(?i)`+regexp.QuoteMeta(w)))
+		var fw [][]rune
+		for _, r := range w {
+			orbit := []rune{r}
+			for c := unicode.SimpleFold(r); c != r; c = unicode.SimpleFold(c) {
+				orbit = append(orbit, c)
+			}
+			fw = append(fw, orbit)
+		}
+		up := rune(-1)
+		if r, _ := utf8.DecodeRuneInString(w); unicode.IsLetter(r) && unicode.ToUpper(r) != r {
+			up = unicode.ToUpper(r)
+		}
+		m.words = append(m.words, fw)
+		m.upper = append(m.upper, up)
 	}
 	return m
 }
 
+// foldAt is where w ends when it starts at byte p of text, ignoring case, or -1.
+func foldAt(text string, p int, w [][]rune) int {
+	for _, orbit := range w {
+		if p >= len(text) {
+			return -1
+		}
+		r, n := utf8.DecodeRuneInString(text[p:])
+		if !slices.Contains(orbit, r) {
+			return -1
+		}
+		p += n
+	}
+	return p
+}
+
+// startsWord says whether word i of m starts a word of text: after the start or a rune
+// that is not a letter or a digit, or as its upper case after a lower case letter or a
+// digit (the Conn of openConn).
+func (m *codeMatcher) startsWord(text string, i int) bool {
+	w, up := m.words[i], m.upper[i]
+	prev := rune(-1)
+	for p := 0; p < len(text); {
+		r, n := utf8.DecodeRuneInString(text[p:])
+		if (prev < 0 || !unicode.IsLetter(prev) && !unicode.IsNumber(prev)) && foldAt(text, p, w) >= 0 {
+			return true
+		}
+		if up >= 0 && prev >= 0 && (unicode.IsLower(prev) || unicode.IsNumber(prev)) && r == up && foldAt(text, p+n, w[1:]) >= 0 {
+			return true
+		}
+		prev, p = r, p+n
+	}
+	return false
+}
+
 // rank is RankWord when every word starts a word of text, RankAny otherwise.
 func (m *codeMatcher) rank(text string) int {
-	for _, re := range m.starts {
-		if !re.MatchString(text) {
+	for i := range m.words {
+		if !m.startsWord(text, i) {
 			return query.RankAny
 		}
 	}
@@ -373,9 +446,15 @@ func (m *codeMatcher) rank(text string) int {
 func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	text := strings.ToValidUTF8(l.Text, "\uFFFD")
 	var ranges [][2]int
-	for _, re := range m.words {
-		for _, x := range re.FindAllStringIndex(text, -1) {
-			ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:x[0]]), utf8.RuneCountInString(text[:x[1]])})
+	for _, w := range m.words {
+		for p := 0; p < len(text); {
+			if e := foldAt(text, p, w); e >= 0 {
+				ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:p]), utf8.RuneCountInString(text[:e])})
+				p = e
+				continue
+			}
+			_, n := utf8.DecodeRuneInString(text[p:])
+			p += n
 		}
 	}
 	ranges = mergeRanges(ranges)

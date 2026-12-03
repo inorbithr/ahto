@@ -903,6 +903,113 @@ func TestDispatchRecheck(t *testing.T) {
 	}
 }
 
+// TestDispatchRecheckBeforePatch: a caller removed after the run started but before the
+// next heartbeat gets no patch. Recheck passes until the agent ends and fails at the patch.
+func TestDispatchRecheckBeforePatch(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(context.Context, func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		if m.GetEvent().GetPatch() != nil {
+			t.Fatal("the patch went out to a caller that is no longer admitted")
+		}
+	}
+}
+
+// TestDispatchRecheckBeforeEvents: a caller removed mid-run gets no text or tool-call event
+// after that, not only no patch (issue 421). The agent revokes the caller, then speaks.
+func TestDispatchRecheckBeforeEvents(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"after-revoke-text"}]}}` + "\n")})
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"echo after-revoke-tool"}}]}}` + "\n")})
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		e := m.GetEvent()
+		if e == nil {
+			continue
+		}
+		if strings.Contains(e.GetText(), "after-revoke") || strings.Contains(e.GetTool().GetInputJson(), "after-revoke") {
+			t.Fatalf("an event went out to a caller that is no longer admitted: %v", e)
+		}
+	}
+}
+
+// TestDispatchShareRecheckAtFetch: a reload that removes the share after Dispatch took the
+// run and before the fetch stops the fetch; the run fails and fetches nothing.
+func TestDispatchShareRecheckAtFetch(t *testing.T) {
+	box := &fakeBox{}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var fetched atomic.Bool
+	srv.dispatch.Fetch = func(context.Context, string, string) ([]byte, error) {
+		fetched.Store(true)
+		return []byte("a tar"), nil
+	}
+	srv.afterAccept = func() { srv.dispatch.Shares.Set([]p2p.Network{{ID: testNetwork}}) }
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if fetched.Load() {
+		t.Error("the peer fetched a repository it no longer shares")
+	}
+	var failed bool
+	for _, m := range msgs {
+		if e := m.GetEvent(); e.GetKind() == EventError && strings.Contains(e.GetText(), "not shared") {
+			failed = true
+		}
+		if m.GetEvent().GetPatch() != nil {
+			t.Error("a patch came for an unshared repository")
+		}
+	}
+	if !failed {
+		t.Errorf("%v, messages %v: want an error event that the repository is not shared", err, msgs)
+	}
+}
+
 // A lease_until past the peer's own lease would space the rechecks of the caller as far
 // apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
 func TestDispatchLongLease(t *testing.T) {
@@ -1000,6 +1107,33 @@ func TestCapDisk(t *testing.T) {
 	})
 	if over || err != nil {
 		t.Fatalf("under the cap: over %v, err %v", over, err)
+	}
+}
+
+// TestCapDiskStopsFetch proves the over-limit path cancels the fetch's context, the fetch sees
+// it and stops, and the watcher does not keep running it afterwards.
+func TestCapDiskStopsFetch(t *testing.T) {
+	dir := t.TempDir()
+	var sawCancel atomic.Bool
+	var calls atomic.Int32
+	over, err := capDisk(context.Background(), dir, 1<<10, 5*time.Millisecond, func(ctx context.Context) error {
+		calls.Add(1)
+		if err := os.WriteFile(filepath.Join(dir, "pack"), make([]byte, 8<<10), 0o600); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			sawCancel.Store(true)
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return errors.New("never cancelled")
+		}
+	})
+	if !over || !sawCancel.Load() || !errors.Is(err, context.Canceled) {
+		t.Fatalf("over %v, fetch saw cancel %v, err %v; want over, seen and cancelled", over, sawCancel.Load(), err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("fetch ran %d times, want 1", n)
 	}
 }
 

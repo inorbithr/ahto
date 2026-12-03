@@ -337,6 +337,36 @@ func TestCertVoterSet(t *testing.T) {
 	}
 }
 
+// A stream a voter opened before a certificate removed it is reset on its next use, not
+// only at the lease's next cut: every lease is closed so no cut can run.
+func TestStreamEndsWithVoter(t *testing.T) {
+	fr, _ := frames(t)
+	net, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	in, out := others(l, ms)[0], others(l, ms)[1]
+	for _, m := range ms {
+		m.le.Close()
+	}
+	s, err := out.nd.Host().NewStream(context.Background(), l.nd.ID(), p2p.Proto(net.ID, "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Reset() }()
+	// The protocol is negotiated on first use: read once so the leader has accepted the stream.
+	_ = s.SetDeadline(time.Now().Add(testL / 8))
+	var timeout interface{ Timeout() bool }
+	if _, err := s.Read(make([]byte, 1)); !errors.As(err, &timeout) {
+		t.Fatalf("a voter's open stream: %v, want it open until the deadline", err)
+	}
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), []*member{l, in}, l, in)
+	_ = s.SetDeadline(time.Now().Add(testL / 8))
+	_, _ = s.Write([]byte{0})
+	if _, err := s.Read(make([]byte, 1)); !errors.Is(err, network.ErrReset) {
+		t.Fatalf("an open stream of a removed voter: %v, want a reset", err)
+	}
+}
+
 // A 3-node group renewed to a certificate that swaps one voter for a new node ends with
 // raft's configuration equal to the certificate's group, and the new node replicates.
 func TestCertConfig(t *testing.T) {

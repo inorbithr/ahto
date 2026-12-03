@@ -3,21 +3,21 @@
 Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 `ahto <command> --help` shows the options of each.
 
-## Lake
+## Start here
 
 | Command | What it does |
 |---|---|
+| `setup` | register ahto's MCP server and its write token with Claude Code, Codex, Gemini CLI, Cursor and VS Code, and copy the ahto-mcp skill to each; `--agent` picks one; run it again after an upgrade to bring the skill up to date ([connect a coding agent](getting-started.md#connect-a-coding-agent)) |
 | `crawl` | fetch repositories and add them to the lake, then derive the read models and parse the new source files ([getting started](getting-started.md#choosing-what-to-crawl)) |
-| `login` | show, check or keep the login for an https remote ([private repositories](private-repositories.md)) |
-| `repo list`, `repo show`, `repo rm` | the repositories in the lake |
-| `storage status`, `storage compact`, `storage gc`, `storage derive`, `storage verify` | the lake on disk and its read models ([the lake](lake.md)) |
-| `parse` | parse the source files a crawl has not parsed yet; `--rebuild` parses them all again ([parsing](parsing.md)) |
+| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off |
 
-## Query
+## Ask the lake
 
 | Command | What it does |
 |---|---|
-| `query sql`, `query file`, `query explain`, `query export` | SQL over the lake, a file of SQL, a query plan, and export to JSON, CSV, Parquet or Arrow ([querying](querying.md)) |
+| `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |
+| `function new`, `function test` | start a new function in a folder, and compile and call it once without adding it |
+| `query sql`, `query file`, `query explain`, `query export` | SQL over the lake, a file of SQL, a query plan, and export to JSON, CSV, Parquet or Arrow ([querying](querying.md)); `query sql` and `query file` take `--gateway` or `--remote` to run on a [running gateway](querying.md#query-a-running-gateway) |
 | `query tables`, `query schema` | the tables with their files, rows and bytes, and their columns with what each means |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
 | `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a source file |
@@ -27,45 +27,58 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `security scan <path...>` | check files on this machine for secrets, and with `--public` for what a public page must not show; each finding is `HIT` or `ok?` with the reason it was dismissed ([security](security.md#checking-files-before-they-are-published)) |
 | `deps sync`, `deps outdated` | read the versions the registries list for the packages, actions and mise tools a repository uses, and the updates ahto would propose past their cooldown ([security](security.md#keeping-dependencies-current)) |
 | `deps apply --dry-run` | apply those updates one commit each in a scratch export of the repository's head, run the checks whose inputs changed, and split a failing batch in halves to find the update that breaks it; nothing is pushed ([security](security.md#keeping-dependencies-current)) |
-| `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |
-| `function new`, `function test` | start a new function in a folder, and compile and call it once without adding it |
+
+## Look after the lake
+
+| Command | What it does |
+|---|---|
+| `repo list`, `repo show`, `repo rm` | the repositories in the lake |
+| `login` | show, check or keep the login for an https remote ([private repositories](private-repositories.md)) |
+| `parse` | parse the source files a crawl has not parsed yet; `--rebuild` parses them all again ([parsing](parsing.md)) |
+| `storage status`, `storage compact`, `storage gc`, `storage derive`, `storage verify` | the lake on disk and its read models ([the lake](lake.md)) |
+
+## Gateway
+
+| Command | What it does |
+|---|---|
+| `mcp-tools` | print the MCP tools the gateway would offer |
+| `write-token` | print the token a client sends in the `Ahto-Write` header to write to a loopback gateway without sign-in ([MCP](gateway.md#mcp)) |
+| `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
+| `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
+| `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
+
+## Agents and peers
+
+| Command | What it does |
+|---|---|
+| `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch; off by default, and a run on a peer needs Linux and Firecracker ([agents](agents.md#use-it)) |
+| `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
 | `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |
 | `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link |
 | `task ready`, `task plan`, `task chain`, `task late` | the tasks to start next, the open tasks fitted into days at `--hours-per-day` from `--start`, the longest chain of dependencies by hours, and what is late |
 | `task export`, `task import` | the whole task log in the `ahto.task.v1` format to a file or stdout, and adding the ops another node's export has that this one lacks |
-
-## Serve
-
-| Command | What it does |
-|---|---|
-| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself. On a port it also answers the built-in [web app](gateway.md#the-web-app) at `/`, with the API also below `/api`; `--no-ui` leaves it out. It also takes OpenTelemetry on `127.0.0.1:4318` for the [debugger](debugger.md); `--otlp-listen off` turns that off |
-| `mcp-tools` | print the MCP tools the gateway would offer |
-| `write-token` | print the token a client sends in the `Ahto-Write` header to write to a loopback gateway without sign-in ([MCP](gateway.md#mcp)) |
-| `ui` | print a one-time code that signs the web UI in as this node's owner, when the node is an authority member ([identity](identity.md)) |
-| `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
+| `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
 | `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
 | `p2p status` | each network's peer ID, shares and connected peers, from the running gateway ([organizations](p2p.md#status-on-the-command-line)) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
-| `node stats`, `node stats verify` | print one signed snapshot of the CPU, memory and disk the running node uses, and check a saved one ([debugger](debugger.md#node-stats)) |
 
-## Setup
+## Look after ahto
 
 | Command | What it does |
 |---|---|
 | `doctor` | check Git, the lake and DuckDB |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
-| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
+| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one |
 
 ## Tools
 
 | Command | What it does |
 |---|---|
 | `check run`, `check plan`, `check key`, `check mtime` | run a repository's checks and skip the ones whose inputs did not change since they last passed ([checks](checks.md)) |
-| `agent run` | run a coding agent on a task, in a folder here or with `--on` on a peer in a microVM, and print its steps and patch ([agents](agents.md#use-it)) |
-| `agent runs` | the run table of the gateway, or one run and its events ([agents](agents.md#runs)) |
-| `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
 | `cas gocacheprog` | a content-addressed store, served to `go build` as its `GOCACHEPROG` build cache ([checks](checks.md#a-go-build-cache)) |
+| `bench run`, `bench history` | the History bench: ask a coding agent questions about a repository's history with files and git, with ahto, or with both, and grade each answer against what git computes |
+| `sandbox host`, `sandbox stop` | the root sandbox host that runs a gateway's Firecracker sandboxes on Linux, and stopping it ([agents](agents.md#run-on-another-peer)) |
 
 ## Global flags
 

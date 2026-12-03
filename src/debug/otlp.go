@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/inorbithr/ahto/src/debug/rewrite"
 	"github.com/inorbithr/ahto/src/internal/loopback"
 )
 
@@ -43,6 +44,7 @@ func (st *Store) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/traces", o.traces)
 	mux.HandleFunc("POST /v1/logs", o.logs)
 	mux.HandleFunc("GET /v1/probes", o.probes)
+	mux.HandleFunc("POST /v1/sites", o.sites)
 	return mux
 }
 
@@ -566,4 +568,32 @@ func (o otlp) probes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// siteTable is the body of POST /v1/sites: the probe sites of one build, as the build
+// wrapper's publish command sends them. Reset drops the build's earlier table first.
+type siteTable struct {
+	Service string         `json:"service"`
+	Version string         `json:"version"`
+	Reset   bool           `json:"reset"`
+	Sites   []rewrite.Site `json:"sites"`
+}
+
+// sites takes a build's site table (atlas/prd/0005). JSON only, loopback only like the
+// rest of the receiver.
+func (o otlp) sites(w http.ResponseWriter, r *http.Request) {
+	b, isJSON, ok := read(w, r)
+	if !ok {
+		return
+	}
+	var t siteTable
+	if !isJSON || json.Unmarshal(b, &t) != nil || t.Service == "" || t.Version == "" {
+		http.Error(w, "the body must be JSON with service, version and sites", http.StatusBadRequest)
+		return
+	}
+	if err := o.st.putSites(r.Context(), t.Service, t.Version, t.Reset, t.Sites); err != nil {
+		http.Error(w, "the site table was not stored", http.StatusInternalServerError)
+		return
+	}
+	reply(w, true)
 }

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // The rate limits and idempotency keys of the protocol surfaces (atlas/rfc/0032).
@@ -273,14 +277,7 @@ func TestCallLimit(t *testing.T) {
 
 	t.Run("mcp", func(t *testing.T) {
 		url := gateway(t)
-		mc := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		tr := &mcp.StreamableClientTransport{Endpoint: url + "/mcp", DisableStandaloneSSE: true,
-			HTTPClient: &http.Client{Transport: headerTransport{http.Header{proxied: {"203.0.113.7"}}}}}
-		session, err := mc.Connect(t.Context(), tr, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = session.Close() }()
+		session := testmcp.Session(t, url+"/mcp", &http.Client{Transport: headerTransport{http.Header{proxied: {"203.0.113.7"}}}})
 		call := func() (string, bool) {
 			res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "echo_say", Arguments: map[string]any{"text": "x"}})
 			if err != nil {
@@ -424,8 +421,8 @@ func TestIdempotencyClaim(t *testing.T) {
 	if _, _, err := g.claim(v, SurfaceJSONRPC, "", rpc, req); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("second call of a request: %v", err)
 	}
-	if c, out, err := g.claim(&visit{client: "c", key: "ws"}, SurfaceWS, "", rpc, req); c != nil || out != nil || err != nil {
-		t.Errorf("a key on a WebSocket call: %v %v %v", c, out, err)
+	if c, _, err := g.claim(&visit{client: "c", key: "ws"}, SurfaceWS, "", rpc, req); c == nil || err != nil {
+		t.Errorf("a key on a WebSocket call: %v %v", c, err)
 	}
 
 	// Too large: an answer over max_bytes/16 is not kept.
@@ -459,5 +456,169 @@ func TestIdempotencyClaim(t *testing.T) {
 	g.idem.mu.Unlock()
 	if n > 2*live+1025 {
 		t.Errorf("%d entries in the order for %d live keys", n, live)
+	}
+}
+
+// A keyed write sent twice in WebSocket frames has one effect and the same answer; the
+// same key from another client is not shared; a bad key is refused.
+func TestIdempotencyWS(t *testing.T) {
+	var runs, runs2 atomic.Int32
+	gate := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	defer release()
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoGated(t, "echo", &runs, gate, ""), echoGated(t, "other", &runs2, nil, "other")}})
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	callRpc := func(c *websocket.Conn, rpc, id, key, body string) Frame {
+		t.Helper()
+		raw, _ := json.Marshal(Frame{Type: FrameCall, ID: id, Rpc: rpc, IdempotencyKey: key, Body: json.RawMessage(body)})
+		if err := c.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+		var first Frame
+		for {
+			_, raw, err := c.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var f Frame
+			if err := json.Unmarshal(raw, &f); err != nil {
+				t.Fatal(err)
+			}
+			if f.Type == FrameEnd {
+				return first
+			}
+			if first.Type == "" {
+				first = f
+			}
+			if f.Type == FrameError {
+				return f
+			}
+		}
+	}
+	say := func(c *websocket.Conn, id, key, text string) Frame {
+		t.Helper()
+		return callRpc(c, "echo.Say", id, key, `{"text":"`+text+`"}`)
+	}
+	a := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.7")
+	first := say(a, "1", "k1", "a")
+	if first.Type != FrameData || !strings.Contains(string(first.Body), "echo: a") {
+		t.Fatalf("first: %+v", first)
+	}
+	if again := say(a, "2", "k1", "a"); again.Type != FrameData || string(again.Body) != string(first.Body) {
+		t.Errorf("repeat: %+v", again)
+	}
+	// The repeat on another connection of the same client is the same call.
+	a2 := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.7")
+	if again := say(a2, "1", "k1", "a"); string(again.Body) != string(first.Body) {
+		t.Errorf("repeat on a second connection: %+v", again)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("effects of the same keyed write: %d, want 1", n)
+	}
+	if f := say(a, "3", "k1", "b"); f.Error == nil || !strings.Contains(f.Error.Message, "used for another request") {
+		t.Errorf("another request under the key: %+v", f)
+	}
+	b := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.8")
+	if f := say(b, "1", "k1", "a"); f.Type != FrameData || !strings.Contains(string(f.Body), "echo: a") || runs.Load() != 2 {
+		t.Errorf("the key of another client: %+v, effects %d", f, runs.Load())
+	}
+	// The same key and body on another rpc is another request.
+	if f := say(a, "3a", "k3", ""); f.Type != FrameData {
+		t.Fatalf("empty body: %+v", f)
+	}
+	if f := callRpc(a, "other.Say", "3b", "k3", `{"text":""}`); f.Error == nil || f.Error.Code != "invalid_argument" || runs2.Load() != 0 {
+		t.Errorf("same key and body, another rpc: %+v, effects %d", f, runs2.Load())
+	}
+	// A second frame with the key of a call that is still running is refused.
+	held := make(chan Frame, 1)
+	go func() { held <- say(a2, "7", "k2", "hold") }()
+	for runs.Load() != 4 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the held call never started")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if f := say(a, "8", "k2", "hold"); f.Error == nil || f.Error.Code != "aborted" || runs.Load() != 4 {
+		t.Errorf("key of a call still running: %+v, effects %d", f, runs.Load())
+	}
+	release()
+	if f := <-held; f.Type != FrameData {
+		t.Errorf("held call: %+v", f)
+	}
+	// A call without a key, or with the key in the upgrade request only, is not keyed.
+	say(a, "4", "", "a")
+	say(a, "5", "", "a")
+	if n := runs.Load(); n != 6 {
+		t.Errorf("effects after two calls without a key: %d, want 6", n)
+	}
+	// A key in the upgrade request covers no frame: two keyless calls on such a
+	// connection are two effects.
+	h := dial(ctx, t, url+"/ws", "", proxied, "203.0.113.9", HeaderIdempotencyKey, "upgrade-key")
+	say(h, "1", "", "a")
+	say(h, "2", "", "a")
+	if n := runs.Load(); n != 8 {
+		t.Errorf("effects after two calls without a key on a keyed upgrade: %d, want 8", n)
+	}
+	for name, key := range map[string]string{"not ASCII": "kä", "control": "k\tk", "too long": strings.Repeat("k", MaxIdempotencyKey+1)} {
+		if f := say(a, "6", key, "a"); f.Error == nil || f.Error.Code != "invalid_argument" {
+			t.Errorf("%s key: %+v", name, f)
+		}
+	}
+}
+
+// The same for MQTT: the key is the Idempotency-Key user property of the request.
+func TestIdempotencyMQTT(t *testing.T) {
+	var runs atomic.Int32
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echoCounting(t, "echo", &runs)}})
+	prop := HeaderIdempotencyKey
+	client := func(ip string) func(key, text string) packets.Packet {
+		write, read := mqttClient(t, url, "", proxied, ip)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "replies/" + ip}}})
+		read(packets.Suback)
+		return func(key, text string) packets.Packet {
+			t.Helper()
+			pk := packets.Packet{
+				FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: "rpc/echo.Say", Payload: []byte(`{"text":"` + text + `"}`),
+				Properties: packets.Properties{ResponseTopic: "replies/" + ip},
+			}
+			if key != "" {
+				pk.Properties.User = []packets.UserProperty{{Key: prop, Val: key}}
+			}
+			write(pk)
+			return read(packets.Publish)
+		}
+	}
+	a, b := client("203.0.113.7"), client("203.0.113.8")
+	first := a("k1", "a")
+	if !strings.Contains(string(first.Payload), "echo: a") {
+		t.Fatalf("first: %s", first.Payload)
+	}
+	if again := a("k1", "a"); string(again.Payload) != string(first.Payload) {
+		t.Errorf("repeat: %s", again.Payload)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("effects of the same keyed write: %d, want 1", n)
+	}
+	if pk := a("k1", "b"); !strings.Contains(string(pk.Payload), "used for another request") {
+		t.Errorf("another request under the key: %s", pk.Payload)
+	}
+	if pk := b("k1", "a"); !strings.Contains(string(pk.Payload), "echo: a") || runs.Load() != 2 {
+		t.Errorf("the key of another client: %s, effects %d", pk.Payload, runs.Load())
+	}
+	a("", "a")
+	if n := runs.Load(); n != 3 {
+		t.Errorf("effects of a call without a key: %d, want 3", n)
+	}
+	// The user property name is matched without case, as the header is.
+	prop = "idempotency-key"
+	if pk := a("k1", "a"); string(pk.Payload) != string(first.Payload) || runs.Load() != 3 {
+		t.Errorf("a lower-case property name: %s, effects %d, want the first answer and 3", pk.Payload, runs.Load())
+	}
+	prop = HeaderIdempotencyKey
+	if pk := a("kä", "a"); !strings.Contains(string(pk.Payload), "invalid_argument") {
+		t.Errorf("a bad key: %s", pk.Payload)
 	}
 }

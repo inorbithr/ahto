@@ -20,6 +20,7 @@ import (
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // serve starts a gateway with the settings and returns the URL of its router.
@@ -69,23 +70,24 @@ func connect(t *testing.T, url string) *mcp.ClientSession {
 // connectTo opens an MCP session on an endpoint, query included.
 func connectTo(t *testing.T, endpoint string) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
-	return session
+	return testmcp.Session(t, endpoint, nil)
 }
 
-func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+// listTools is the tools/list answer of a session: the one place the tests list the
+// tools, with their descriptions and schemas.
+func listTools(t *testing.T, session *mcp.ClientSession) []*mcp.Tool {
 	t.Helper()
 	list, err := session.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return list.Tools
+}
+
+func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
 	var names []string
-	for _, tool := range list.Tools {
+	for _, tool := range listTools(t, session) {
 		names = append(names, tool.Name)
 	}
 	return names
@@ -227,11 +229,7 @@ func TestMCP(t *testing.T) {
 		t.Error("a denied tool was callable")
 	}
 
-	list, err := session.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range list.Tools {
+	for _, tool := range listTools(t, session) {
 		// Watch is a POST, but its rpc says NO_SIDE_EFFECTS, so a client may call it freely.
 		if tool.Name == "base_watch" && (!tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint) {
 			t.Errorf("base_watch is not read-only: %+v", tool.Annotations)
@@ -259,8 +257,8 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("ping: %+v, %v", res, err)
 	}
 
-	// The answer is sent once, as text.
-	if res.StructuredContent != nil || len(res.Content) != 1 {
+	// In the full list the answer is text and, as the tool lists an outputSchema, structuredContent.
+	if res.StructuredContent == nil || len(res.Content) != 1 {
 		t.Errorf("ping sent %d parts and structured %v", len(res.Content), res.StructuredContent != nil)
 	}
 

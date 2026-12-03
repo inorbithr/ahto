@@ -18,6 +18,7 @@ package ahto.debug.v1;
 
 import "ahto/base/v1/options.proto";
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1;debugv1";
@@ -97,8 +98,9 @@ service DebugService {
   // as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
   // service, version, file (as the build reports code.file.path), line and kind.
   // INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
-  // a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
-  // pending or live.
+  // a snapshot or record with one, or a line the build has no probe site on (when the
+  // build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+  // already has 2 probes pending or live.
   rpc CreateProbe(CreateProbeRequest) returns (CreateProbeResponse) {
     option (google.api.http) = {
       post: "/v1/debug/probes"
@@ -125,6 +127,16 @@ service DebugService {
   rpc ListProbes(ListProbesRequest) returns (ListProbesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/debug/probes"};
+  }
+  // Says which lines of a file the build can probe: the probe sites its build put in the
+  // file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+  // false when the build sent no site table (an older build, or one made without the
+  // wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+  // path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+  // of it matches.
+  rpc GetProbeSites(GetProbeSitesRequest) returns (GetProbeSitesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/debug/probes/sites"};
   }
   // Ends a pending or live probe (state removed); the service drops it on its next
   // poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
@@ -326,7 +338,7 @@ message FindTracesResponse {
 // GetTraceRequest is the input of GetTrace.
 message GetTraceRequest {
   // The trace id, 32 hex digits.
-  string trace_id = 1;
+  string trace_id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetTraceResponse is the output of GetTrace.
@@ -452,11 +464,11 @@ message CrashSummary {
 // ReportCrashRequest is the input of ReportCrash.
 message ReportCrashRequest {
   // service.name of the service that crashed.
-  string service = 1;
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
   // The build: a commit or a service.version.
   string version = 2;
   // The panic output, at most 1 MiB.
-  string text = 3;
+  string text = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ReportCrashResponse is the output of ReportCrash.
@@ -488,7 +500,7 @@ message ListCrashesResponse {
 // GetCrashRequest is the input of GetCrash.
 message GetCrashRequest {
   // The id of a crash group, from ListCrashes or ReportCrash.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetCrashResponse is the output of GetCrash.
@@ -546,15 +558,15 @@ message Probe {
 // CreateProbeRequest is the input of CreateProbe.
 message CreateProbeRequest {
   // The service.name of the build, as ListTargets gives it.
-  string service = 1;
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
   // The service.version of the build.
   string version = 2;
   // The file as the build reports code.file.path.
-  string file = 3;
+  string file = 3 [(google.api.field_behavior) = REQUIRED];
   // The line, 1-based.
-  int32 line = 4;
+  int32 line = 4 [(google.api.field_behavior) = REQUIRED];
   // snapshot, logpoint or record.
-  string kind = 5;
+  string kind = 5 [(google.api.field_behavior) = REQUIRED];
   // A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
   string message = 6;
 }
@@ -568,7 +580,7 @@ message CreateProbeResponse {
 // ApproveProbeRequest is the input of ApproveProbe.
 message ApproveProbeRequest {
   // The id of a pending probe.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // ApproveProbeResponse is the output of ApproveProbe.
@@ -597,10 +609,40 @@ message ListProbesResponse {
   string next_page_token = 2;
 }
 
+// GetProbeSitesRequest is the input of GetProbeSites.
+message GetProbeSitesRequest {
+  // A service.name.
+  string service = 1 [(google.api.field_behavior) = REQUIRED];
+  // The build's service.version.
+  string version = 2 [(google.api.field_behavior) = REQUIRED];
+  // A file of the build, by path suffix, as the code view names it.
+  string file = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+// ProbeSite is a line a build can probe.
+message ProbeSite {
+  // The line, from 1.
+  int32 line = 1;
+  // The function the line is in, as the build names it; may be empty.
+  string function = 2;
+  // The variables a site there captures, by the names the debugger shows.
+  repeated string variables = 3;
+}
+
+// GetProbeSitesResponse is the output of GetProbeSites.
+message GetProbeSitesResponse {
+  // Whether the build sent a site table. When false, any line may be probed.
+  bool known = 1;
+  // The file as the build names it.
+  string file = 2;
+  // The lines with a site, in line order.
+  repeated ProbeSite sites = 3;
+}
+
 // RemoveProbeRequest is the input of RemoveProbe.
 message RemoveProbeRequest {
   // The probe's id.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // RemoveProbeResponse is the output of RemoveProbe.
@@ -688,7 +730,7 @@ message ListAgentSessionsResponse {
 // GetAgentSessionRequest is the input of GetAgentSession.
 message GetAgentSessionRequest {
   // The session's id from ListAgentSessions.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetAgentSessionResponse is the output of GetAgentSession.

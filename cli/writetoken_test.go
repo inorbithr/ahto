@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
@@ -40,5 +44,30 @@ func TestWriteTokenCommand(t *testing.T) {
 	}
 	if out, err := runCLI(t, "protocol:\n  allow_remote: true\n", "write-token"); err != nil || out != "" {
 		t.Fatalf("allow_remote: %q, %v", out, err)
+	}
+}
+
+// A minted write token is never logged: the log says one was created, where it is kept
+// and that `ahto write-token` prints it, but never the value (it gates writes, ADR 0027).
+func TestMintedWriteTokenIsNotLogged(t *testing.T) {
+	t.Setenv("AHTO_WRITE_TOKEN", "")
+	var logs bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = old })
+
+	token, minted := persistedWriteToken()
+	if !minted || token == "" {
+		t.Fatalf("persistedWriteToken() = %q, %v; want a fresh token", token, minted)
+	}
+	logWriteTokenMinted()
+	out := logs.String()
+	if strings.Contains(out, token) {
+		t.Fatalf("the log holds the token value: %s", out)
+	}
+	for _, want := range []string{"created a write token", lakedir.WriteToken(lakedir.Default()), "ahto write-token"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %q", out, want)
+		}
 	}
 }

@@ -468,12 +468,9 @@ func DomainDigest(domain string, msg []byte) [sha256.Size]byte {
 	return [sha256.Size]byte(h.Sum(nil))
 }
 
-// seal encodes d as entry index after prev, signed by k.
-func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
-	signer, err := KeyV2(k)
-	if err != nil {
-		return nil, err
-	}
+// body encodes d as entry index after prev, up to and with the signer's key: what the
+// signature covers.
+func (d *domainV2) body(signer []byte, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
 	if len(dr.F) > maxFields {
 		return nil, errors.New("p2p: too many fields")
 	}
@@ -496,7 +493,19 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 		b = binary.BigEndian.AppendUint16(b, uint16(len(f)))
 		b = append(b, f...)
 	}
-	b = append(b, signer...)
+	return append(b, signer...), nil
+}
+
+// seal encodes d as entry index after prev, signed by k.
+func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
+	signer, err := KeyV2(k)
+	if err != nil {
+		return nil, err
+	}
+	b, err := d.body(signer, index, prev, dr)
+	if err != nil {
+		return nil, err
+	}
 	sig, err := sign(k, signer[0], d.digest(b))
 	if err != nil {
 		return nil, err

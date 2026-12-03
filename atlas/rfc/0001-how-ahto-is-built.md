@@ -272,6 +272,25 @@ Every default the README states was checked against the code on 2026-11-23:
 exit code 75 (`src/lake/settings.go`, `cli/crawl.go`), the default branch as the default
 selection, and the git environment (`src/git/env.go`: no hooks, no global or system config).
 
+### Quick start for engineers and agents (2026-12-02)
+
+Quick start ended in an SQL author count and `ahto serve`, and the README had no map of the
+CLI, so it showed neither connecting a coding agent nor the questions ahto answers.
+
+Decided: Quick start is install, `ahto crawl`, `ahto setup` (connects the coding agents),
+three commands an engineer runs first (`explain_symbol`, `ahto security posture`,
+`ahto history <path>`), then `ahto serve`. SQL is one sentence below them. A level-3 table,
+"What the CLI covers", listed every command group from `ahto --help` (removed 2026-12-03:
+Quick start now links `docs/commands.md`, which stays the full list). "What you get" and "The API" became tables.
+The level-2 headings, and so the in-app docs addresses, are unchanged (ADR 0040). Details and
+timings: study 0020, seventh pass.
+
+Then `ahto -h` itself: urfave/cli sorts command groups by name, which put `setup` in "Serve"
+after `serve`. Decided: seven groups in workflow order (Start here, Ask the lake, Look after
+the lake, Gateway, Agents and peers, Look after ahto, Tools), printed in the order of their
+first command by ahto's help printer, with `setup` first; Quick start runs `ahto setup`
+before `ahto crawl`. Study 0020, eighth pass.
+
 ## CI cache refreshed on every run (fixed 2026-11-26)
 
 Asked: ahto-ui reported on 2026-11-26 that CI's Go cache was frozen.

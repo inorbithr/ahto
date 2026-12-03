@@ -147,15 +147,49 @@ happened so the calibration can be measured later.
 - The default threshold is one number for every question. A family of questions that needs a
   stricter bar sets `threshold` on the request.
 
-## Human provider (proposed)
+## Human provider (built 2026-12-02)
 
-Not built. A `human` provider would send the same typed questions to the owner through the
-approvals lane, which already reaches the phone, and return the answer through the same
-`Decide` with the same validation. The agent could ask the model first and escalate to the
-human only when the model abstains, so a person sees only the unsure questions. A human answer
-is also the true outcome for that state, so it would be recorded as an outcome and feed the
-calibration of the model's answers. Open before building: how long a call may wait for a
-person, and what a timed-out call answers (abstain is the safe default).
+Built. `decide.provider: human` (or `provider: human` on one call) sends the same typed
+questions to a person and returns their reply through the same `Settle`, so a reply that is
+not one of the options is an error like any provider's.
+
+The code has no other way to ask a person (the debug probe approval is a different thing: it
+approves a probe, it does not carry a question), so `src/decide/provider_human.go` adds a small
+`Approver` interface and one real implementation, `CommandApprover`: it runs
+`decide.human.command`, writes the request to stdin as JSON and reads
+`{"answers": {name: {"choice"|"score"|"value": ..., or "abstain": true}}}` from stdout. What a
+person answers with is whatever that command shows them. The provider is on only when a command
+is set.
+
+Decided: a call waits `decide.human.timeout` (default 10m, in place of `decide.timeout` for this
+provider) and then abstains every question; a cancelled call is an error; a declined or missing
+reply abstains. A reply has confidence 1 and `calibrated` is false, because a person's
+certainty is not a measured frequency. `Settle` now keeps an abstain a provider already made,
+so it holds under a threshold of 0. Public mode refuses the whole service, so it refuses this
+provider as it refuses the others, and the command is never run.
+
+The command runs with a short environment (`childenv.Base`, the allow list the agent runs use, so
+the gateway's own keys do not reach it) in a process group of its own, so a timeout kills it and
+everything it started. Settings that run a program (every `command` and `binary`, and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir`, such as `decide.human.command`,
+`agents.mcp.servers.<name>.command` and `agents.claude.binary`) follow the secret rule: they are not writable by remote
+callers (`Options.WriteSecrets` off), so they are set in the config file or their variable.
+
+### Escalation and the human outcome (built 2026-12-03, issue 379)
+
+Found: `Server.Decide` took one provider name, and `RecordOutcome` was the only way to store
+an outcome. Decided: a provider setting (`decide.provider` or `provider` on a call) may be an
+order, `agent,human`, with no proto change. The first provider answers all questions; each later
+one gets a request with only the questions the one before abstained on, so a person is asked
+only what the model could not decide. A name listed twice is refused, and a provider that is off
+fails the call as before.
+
+When the later provider is the human one, the person's replies are written as the outcome of
+the first provider's decision row, through the same `outcomesJSON` check and `SetOutcome` write
+`RecordOutcome` uses (`linkOutcome`). The row keeps the model's answers with their abstains, so
+how often the model abstained and what a person then chose can be measured. One row is logged
+per call; the response carries that row's `decision_id`, `provider: "agent,human"` and
+`calibrated: false`. Public mode and remote-without-a-person are refused first, for the whole
+order, so the command is never run.
 
 ## Open questions
 
@@ -164,7 +198,7 @@ person, and what a timed-out call answers (abstain is the safe default).
 
 ## Decision
 
-Draft. One service, one validator, three providers, a hash-only log, and the rule that a
+Draft. One service, one validator, four providers, a hash-only log, and the rule that a
 decision informs and never authorizes.
 
 ## Status log
@@ -183,4 +217,20 @@ decision informs and never authorizes.
   every provider when the request sets none. Added Limits and the proposed human provider.
   Tests: an agent bool at 0.55 abstains under the 0.6 default; p 0.75 with a stated 0.65 gives
   0.75; a request threshold of 0 answers. PRD 0009, ADR 0035, study 0043.
-- Not built: a batch call, a decision cache, any caller inside ahto, the human provider.
+- 2026-12-02: built the human provider: `Approver`, `CommandApprover`, `decide.human.command`
+  and `decide.human.timeout`, abstain on timeout, `Settle` keeps a provider's abstain. Tests:
+  a fake approver answering yes and no, a timeout that abstains under threshold 0, a cancel,
+  public mode refusing human like local, jev and agent, and the command approver end to end.
+  They fail before (the types do not exist) and pass after.
+- 2026-12-02: the command gets a short environment and its own process group; settings that
+  name a program to run are write-locked like secrets for remote callers. Tests: the
+  environment, a grandchild dead after the timeout, and the settings refusal. Later the lock also
+  covers `binary` settings and the firecracker block's program and image paths, and one `procgroup.Kill` serves the agent, the MCP servers and this command.
+- 2026-12-03: built the provider order (`agent,human`) and the human outcome link. Tests:
+  the person is asked only kind and risk when the agent is sure of urgent, the reply is the
+  outcome of the agent's row, a sure agent never asks, a duplicate is refused, public mode
+  refuses the order. They fail before (the order is an unknown provider) and pass after.
+- 2026-12-03: issue 416. The `provider` comments in decide.proto still listed one name; they
+  now state the order (first answers all, each later one gets what the one before abstained on)
+  and the generated Go and descriptor were regenerated. docs/configuration.md already said so.
+- Not built: a batch call, a decision cache, any caller inside ahto.

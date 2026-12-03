@@ -133,7 +133,7 @@ func P2PCommand() *ucli.Command {
 		Name:        "p2p",
 		Usage:       "set up a peer-to-peer node and its network's members",
 		Description: "The node's key and peer ID, the network's CA and the membership log it signs.",
-		Category:    "Serve",
+		Category:    "Agents and peers",
 		Commands: []*ucli.Command{
 			{
 				Name:        "init",

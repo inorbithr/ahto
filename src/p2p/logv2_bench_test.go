@@ -30,7 +30,7 @@ func v2File(tb testing.TB, n int) *fixtureV2 {
 	now := uint64(time.Now().Unix())
 	put := func(d Draft) []byte {
 		d.Time = now
-		raw, err := l.dom.seal(ca, uint64(len(l.raws)), l.head, d)
+		raw, err := l.dom.seal(ca, uint64(len(l.raws())), l.head, d)
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func v2File(tb testing.TB, n int) *fixtureV2 {
 	}
 	_, gpub := p2ptest.Guardians(4)
 	put(Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
-	for i := 0; len(l.raws) < n; i++ {
+	for i := 0; len(l.raws()) < n; i++ {
 		id := randomID(tb)
 		who := []byte{byte(i), byte(i >> 8), byte(i >> 16), 'p'}
 		put(Draft{Kind: KindPerson, F: [][]byte{who, []byte("person")}})
@@ -160,7 +160,7 @@ func BenchmarkAppendV2_100k(b *testing.B) {
 			b.Fatal(err)
 		}
 		raws = raws[:0]
-		head, at := l.head, uint64(len(l.raws))
+		head, at := l.head, uint64(len(l.raws()))
 		for i := range 256 {
 			who := []byte{byte(i), byte(i >> 8), 'b'}
 			raw, err := l.dom.seal(f.ca, at, head, Draft{Kind: KindPerson, Time: l.st.time, F: [][]byte{who, []byte("person")}})
@@ -244,7 +244,7 @@ func benchLoadV1(b *testing.B, n int) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := LoadLog(p, "acme", nil); err != nil {
+		if _, err := LoadLog(p, "acme", nil, ""); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -261,36 +261,55 @@ func benchRestoreV2(b *testing.B, n int) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	snap, t := l.EncodeTrust()
-	for _, marked := range []bool{false, true} {
-		b.Run(map[bool]string{false: "trust=full", true: "trust=marked"}[marked], func(b *testing.B) {
-			restore := func(snap []byte) *LogV2 {
-				r := NewLogV2("acme", nil, testMethods)
-				if marked {
-					r.TrustNext(&t)
+	snap, t, cp, _ := l.EncodeAll()
+	b.Run("encode-state", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _, _, _ = l.EncodeAll()
+		}
+		b.ReportMetric(float64(len(cp.Raw)), "checkpoint-B")
+	})
+	for _, mode := range []string{"full", "marked", "checkpoint"} {
+		for _, store := range []string{"mem", "file"} {
+			marked := mode != "full"
+			b.Run("trust="+mode+"/store="+store, func(b *testing.B) {
+				restore := func(snap []byte) *LogV2 {
+					r := NewLogV2("acme", nil, testMethods)
+					if store == "file" {
+						if err := r.Spill(filepath.Join(b.TempDir(), "entries")); err != nil {
+							b.Fatal(err)
+						}
+						b.Cleanup(func() { _ = r.Close() })
+					}
+					if marked {
+						r.TrustNext(&t)
+					}
+					if mode == "checkpoint" {
+						r.CheckpointNext(&cp)
+					}
+					if err := r.Restore(snap); err != nil {
+						b.Fatal(err)
+					}
+					return r
 				}
-				if err := r.Restore(snap); err != nil {
-					b.Fatal(err)
+				b.ReportAllocs()
+				for b.Loop() {
+					restore(snap)
 				}
-				return r
-			}
-			b.ReportAllocs()
-			for b.Loop() {
-				restore(snap)
-			}
-			// retained-B is the heap the restored log keeps after a GC: what a node holds
-			// for its membership, beside the allocations the restore made on the way. The
-			// log keeps its entries as slices of the snapshot it was restored from, so the
-			// restore reads a copy made inside the measurement, as a node reads its own.
-			var before, after runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&before)
-			r := restore(bytes.Clone(snap))
-			runtime.GC()
-			runtime.ReadMemStats(&after)
-			b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "retained-B")
-			runtime.KeepAlive(r)
-		})
+				// retained-B is the heap the restored log keeps after a GC: what a node holds
+				// for its membership, beside the allocations the restore made on the way. The
+				// log keeps its entries as slices of the snapshot it was restored from, so the
+				// restore reads a copy made inside the measurement, as a node reads its own.
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				r := restore(bytes.Clone(snap))
+				runtime.GC()
+				runtime.ReadMemStats(&after)
+				b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "retained-B")
+				runtime.KeepAlive(r)
+			})
+		}
 	}
 }
 

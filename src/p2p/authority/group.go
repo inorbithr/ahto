@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -29,6 +31,7 @@ type Group struct {
 	stop, done     chan struct{}
 	closed         sync.Once
 	renewing       atomic.Pointer[renewer]
+	checkpointing  atomic.Pointer[checkpointer]
 	founding       atomic.Pointer[p2p.LogV2]
 }
 
@@ -49,6 +52,10 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 		return nil, err
 	}
 	g := &Group{log: log}
+	// The log keeps its raw entries beside the group's files, not in the heap.
+	if err := log.Spill(filepath.Join(dir, "entries")); err != nil {
+		return nil, err
+	}
 	var err error
 	if g.root, err = os.OpenRoot(dir); err == nil {
 		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
@@ -72,6 +79,47 @@ func (g *Group) Renew(ly *Layer, local *Guardian) error {
 	}
 	g.renewing.Store(&renewer{ly: ly, key: key, local: local})
 	return nil
+}
+
+// checkpointer is what the leader issues signed checkpoints with: the CA's key, and how many
+// entries may pass between two checkpoints.
+type checkpointer struct {
+	key   crypto.Signer
+	every uint64
+}
+
+// Checkpoints makes this node, while it leads, append a CA-signed checkpoint entry once every
+// entries have passed since the last, signed with key, the CA's key (see Checkpoint). The
+// CA key is usually offline and a node's write key is a delegate, so only a process that
+// holds the CA key calls this; every other node never issues one. Zero entries turns it off.
+func (g *Group) Checkpoints(key crypto.Signer, every uint64) {
+	if key == nil || every == 0 {
+		g.checkpointing.Store(nil)
+		return
+	}
+	g.checkpointing.Store(&checkpointer{key: key, every: every})
+}
+
+// Checkpoint appends one CA-signed checkpoint entry, signed with key, to the group's log, on
+// the leader: the entry commits the group to the state now, so a node with no marker can
+// start from it (RFC 0014, "Signed checkpoint entry"). It is what an admin command that
+// holds the CA key calls, and what the schedule of Checkpoints calls. p2p.ErrFork means
+// another entry took its place and the caller asks again.
+func (g *Group) Checkpoint(key crypto.Signer, timeout time.Duration) error {
+	d, _ := g.log.CheckpointDraft()
+	_, err := g.Add(key, d, timeout)
+	return err
+}
+
+// CommitCheckpoint commits raw, a checkpoint entry the CA signed on another machine from
+// LogV2.CheckpointUnsigned (p2p.SignCheckpoint), through the group, on the leader: the key
+// never reaches this node. Any other kind of entry is refused. p2p.ErrFork or p2p.ErrGap
+// means another entry took its index and a new draft is needed.
+func (g *Group) CommitCheckpoint(raw []byte, timeout time.Duration) error {
+	if e, err := p2p.ParseV2(raw); err != nil || e.Kind != p2p.KindCheckpoint {
+		return fmt.Errorf("%w: not a checkpoint entry", p2p.ErrBadEntry)
+	}
+	return g.commit(raw, timeout)
 }
 
 // Genesis gives the group its founding log, what `ahto p2p ca init` wrote: while this node
@@ -101,18 +149,11 @@ func hostKey(h host.Host) (ed25519.PrivateKey, error) {
 }
 
 // run commits the founding log, brings raft's configuration to the certificate's group, one
-// change per heartbeat timeout, and renews the certificate when it is due, while this node
-// leads.
+// change per heartbeat timeout, and renews the certificate when it is due and issues a signed
+// checkpoint when one is due, while this node leads.
 func (g *Group) run(every time.Duration) {
 	defer close(g.done)
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-g.stop:
-			return
-		case <-t.C:
-		}
+	tick.Until(context.Background(), every, g.stop, func(context.Context) bool {
 		if g.State() == raft.Leader {
 			if f := g.founding.Load(); f != nil {
 				_ = g.found(f, cosignWait)
@@ -123,8 +164,12 @@ func (g *Group) run(every time.Duration) {
 			if r := g.renewing.Load(); r != nil {
 				_ = g.renew(r, c, snap.CertStale())
 			}
+			if cp := g.checkpointing.Load(); cp != nil && g.log.CheckpointAge() >= cp.every {
+				_ = g.Checkpoint(cp.key, cosignWait)
+			}
 		}
-	}
+		return true
+	})
 }
 
 // due says whether certificate c is renewed at now: at once when stale (the guardian set
@@ -208,10 +253,15 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	// trust. A snapshot installed from the leader later is checked in full.
 	t := mark.trust()
 	g.log.TrustNext(t)
-	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark}, g.store, g.store, snaps, trans)
+	g.log.CheckpointNext(mark.checkpoint(t))
+	g.log.SignedNext(readSigned(g.root, slog.Default()))
+	g.log.OnSigned(func(c p2p.Checkpoint) { writeSigned(g.root, c) })
+	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log, mark: mark, root: g.root}, g.store, g.store, snaps, trans)
 	g.log.TrustNext(nil)
+	g.log.CheckpointNext(nil)
+	g.log.SignedNext(nil)
 	if err == nil {
-		mark.started(t, g.log.Trusted())
+		mark.started(t, g.log.Trusted(), g.log.Started())
 	}
 	return err
 }
@@ -226,6 +276,7 @@ func (g *Group) Close() (err error) {
 			close(g.stop)
 			<-g.done
 		}
+		err = errors.Join(err, g.log.Close())
 		if g.store != nil {
 			err = errors.Join(err, g.store.Close())
 		}

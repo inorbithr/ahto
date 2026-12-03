@@ -35,7 +35,7 @@ func FunctionCommand() *ucli.Command {
 		Name:        "function",
 		Usage:       "list, call, test and start functions over the lake",
 		Description: "The built-in functions, and the WebAssembly functions in the functions folder.",
-		Category:    "Query",
+		Category:    "Ask the lake",
 		Commands: []*ucli.Command{{
 			Name:        "list",
 			Usage:       "list the functions, or search them",

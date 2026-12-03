@@ -33,15 +33,15 @@ func DecideCommand() *ucli.Command {
 			"decide.threshold) abstains, for every provider; the agent provider's confidence is not calibrated. To record what really " +
 			"happened for a decision, give --outcome <decision id> and name=value arguments (an option, a score's " +
 			"position, true or false) instead of a state.",
-		Category: "Tools",
+		Category: "Agents and peers",
 		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "gateway", Usage: "host:port of the gateway to call instead of the one at protocol.listen"},
+			gatewayFlag(""),
 			&ucli.StringSliceFlag{Name: "choice", Usage: "a question to pick one option, name=a|b|c; repeat for more"},
 			&ucli.StringSliceFlag{Name: "score", Usage: "a question to rate on levels, name=low|mid|high; repeat for more"},
 			&ucli.StringSliceFlag{Name: "bool", Usage: "a yes or no question by name; repeat for more"},
 			&ucli.StringSliceFlag{Name: "instructions", Usage: "what to weigh for a question, name=text; repeat for more"},
 			&ucli.StringFlag{Name: "outcome", Usage: "a decision id: record what really happened with name=value arguments, instead of deciding"},
-			&ucli.StringFlag{Name: "provider", Usage: "local, jev or agent; default decide.provider"},
+			&ucli.StringFlag{Name: "provider", Usage: "local, jev, agent or human, or an order such as agent,human (the person is asked only what the agent abstained on); default decide.provider"},
 			&ucli.FloatFlag{Name: "threshold", Usage: "abstain below this confidence, 0 to 1; default decide.threshold (none for the agent provider)"},
 			outputFlag(),
 		},

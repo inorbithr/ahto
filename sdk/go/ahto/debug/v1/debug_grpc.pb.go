@@ -45,6 +45,7 @@ const (
 	DebugService_CreateProbe_FullMethodName       = "/ahto.debug.v1.DebugService/CreateProbe"
 	DebugService_ApproveProbe_FullMethodName      = "/ahto.debug.v1.DebugService/ApproveProbe"
 	DebugService_ListProbes_FullMethodName        = "/ahto.debug.v1.DebugService/ListProbes"
+	DebugService_GetProbeSites_FullMethodName     = "/ahto.debug.v1.DebugService/GetProbeSites"
 	DebugService_RemoveProbe_FullMethodName       = "/ahto.debug.v1.DebugService/RemoveProbe"
 	DebugService_ListAgentSessions_FullMethodName = "/ahto.debug.v1.DebugService/ListAgentSessions"
 	DebugService_GetAgentSession_FullMethodName   = "/ahto.debug.v1.DebugService/GetAgentSession"
@@ -102,8 +103,9 @@ type DebugServiceClient interface {
 	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
 	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
-	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
-	// pending or live.
+	// a snapshot or record with one, or a line the build has no probe site on (when the
+	// build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+	// already has 2 probes pending or live.
 	CreateProbe(ctx context.Context, in *CreateProbeRequest, opts ...grpc.CallOption) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
@@ -116,6 +118,13 @@ type DebugServiceClient interface {
 	// next_page_token reads on. A probe's hits are the log records ListLogs returns for
 	// its probe_id.
 	ListProbes(ctx context.Context, in *ListProbesRequest, opts ...grpc.CallOption) (*ListProbesResponse, error)
+	// Says which lines of a file the build can probe: the probe sites its build put in the
+	// file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+	// false when the build sent no site table (an older build, or one made without the
+	// wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+	// path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+	// of it matches.
+	GetProbeSites(ctx context.Context, in *GetProbeSitesRequest, opts ...grpc.CallOption) (*GetProbeSitesResponse, error)
 	// Ends a pending or live probe (state removed); the service drops it on its next
 	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
 	// probe returns it unchanged.
@@ -250,6 +259,16 @@ func (c *debugServiceClient) ListProbes(ctx context.Context, in *ListProbesReque
 	return out, nil
 }
 
+func (c *debugServiceClient) GetProbeSites(ctx context.Context, in *GetProbeSitesRequest, opts ...grpc.CallOption) (*GetProbeSitesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetProbeSitesResponse)
+	err := c.cc.Invoke(ctx, DebugService_GetProbeSites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *debugServiceClient) RemoveProbe(ctx context.Context, in *RemoveProbeRequest, opts ...grpc.CallOption) (*RemoveProbeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RemoveProbeResponse)
@@ -332,8 +351,9 @@ type DebugServiceServer interface {
 	// as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
 	// service, version, file (as the build reports code.file.path), line and kind.
 	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
-	// a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
-	// pending or live.
+	// a snapshot or record with one, or a line the build has no probe site on (when the
+	// build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+	// already has 2 probes pending or live.
 	CreateProbe(context.Context, *CreateProbeRequest) (*CreateProbeResponse, error)
 	// Approves a pending probe, which makes it live: the service picks it up on its next
 	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
@@ -346,6 +366,13 @@ type DebugServiceServer interface {
 	// next_page_token reads on. A probe's hits are the log records ListLogs returns for
 	// its probe_id.
 	ListProbes(context.Context, *ListProbesRequest) (*ListProbesResponse, error)
+	// Says which lines of a file the build can probe: the probe sites its build put in the
+	// file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+	// false when the build sent no site table (an older build, or one made without the
+	// wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+	// path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+	// of it matches.
+	GetProbeSites(context.Context, *GetProbeSitesRequest) (*GetProbeSitesResponse, error)
 	// Ends a pending or live probe (state removed); the service drops it on its next
 	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
 	// probe returns it unchanged.
@@ -402,6 +429,9 @@ func (UnimplementedDebugServiceServer) ApproveProbe(context.Context, *ApprovePro
 }
 func (UnimplementedDebugServiceServer) ListProbes(context.Context, *ListProbesRequest) (*ListProbesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListProbes not implemented")
+}
+func (UnimplementedDebugServiceServer) GetProbeSites(context.Context, *GetProbeSitesRequest) (*GetProbeSitesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetProbeSites not implemented")
 }
 func (UnimplementedDebugServiceServer) RemoveProbe(context.Context, *RemoveProbeRequest) (*RemoveProbeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveProbe not implemented")
@@ -631,6 +661,24 @@ func _DebugService_ListProbes_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DebugService_GetProbeSites_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetProbeSitesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).GetProbeSites(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_GetProbeSites_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).GetProbeSites(ctx, req.(*GetProbeSitesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DebugService_RemoveProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RemoveProbeRequest)
 	if err := dec(in); err != nil {
@@ -735,6 +783,10 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListProbes",
 			Handler:    _DebugService_ListProbes_Handler,
+		},
+		{
+			MethodName: "GetProbeSites",
+			Handler:    _DebugService_GetProbeSites_Handler,
 		},
 		{
 			MethodName: "RemoveProbe",

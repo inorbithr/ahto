@@ -1,0 +1,73 @@
+---
+kind: adr
+number: 45
+title: Code search reads an in-memory index of the head before git grep
+status: accepted
+date: 2026-12-03
+public: true
+summary: "source_search answers its code kind from an in-memory copy of each repository head's text files with a trigram filter per file, bounded by lake.limits.search_memory (512MiB). It gives the lines git grep gives, in the same order. A head with no index yet, or a word outside ASCII, still runs git grep."
+---
+
+## Context
+
+`source_search` with the code kind ran one `git grep -I -n -i -F --and` per repository per
+call (`Runner.Grep`). On the generated benchmark repository (100 files, 800 functions,
+1,500 commits) a code search took about 13 ms. Most of that was starting git and reading
+the files again for every call. The answer cache (`st.cache`) only helps the same question
+asked twice. A grep that ran out of budget returned a partial group, and that group was
+not cached.
+
+Each call also compiled two Unicode-class regexps per word to rank and mark the hits.
+Once the lines came from memory, those compiles took longer than the lookup itself (about
+190 µs out of about 192 µs).
+
+## Decision
+
+- **An index per repository head.** It holds the text files of the head: each distinct
+  blob once, in git's path order, with a Bloom filter of each blob's ASCII-lowercased
+  trigrams (4 bits per distinct trigram, at least 64).
+  - Text means what `git grep -I` reads. It skips symlinks, submodules, and blobs with a
+    NUL in their first 8,000 bytes.
+  - A lookup checks each file's filter against the trigrams of the words. It searches the
+    files that pass for the longest word, then checks the line for the other words. The
+    result is the same lines, line numbers, order and "more" flag that git grep gives.
+- **Built once and shared.** The index is built through `Server.do`, which shares the
+  build the same way a code scan is shared. It is kept in `Server.codeIndexes`, an LRU
+  bounded in bytes, keyed by repository and head commit. `Server.warm` builds it after the
+  other warm steps.
+  - The LRU keeps an index as heavy as its whole bound (`newWholeLRU`, `lru.Options.MaxValue`).
+    The other LRUs refuse a value over an eighth of their bound. For this cache, that refused
+    every index over 64 MiB at the default, so a large repository rebuilt its index on every
+    search and never read it (issue 464, fixed 2026-12-03).
+  - A code search that finds no index yet starts the build and runs git grep for this
+    call. The next call reads the index.
+- **Bounded by a setting.** `lake.limits.search_memory` defaults to 512MiB. It takes a
+  size or a share of RAM, and `0MiB` turns the index off. A head whose text is larger than
+  three quarters of it is marked too big and keeps using git grep. The mark keeps later
+  calls from reading the head again.
+- **When the index does not answer.** A word with a byte outside ASCII or a line feed is
+  left to git grep, because git grep folds case on those differently. So is an empty word.
+- **No regexp per search.** The hit ranking and marking use `codeMatcher`. It folds case
+  with `unicode.SimpleFold` and finds word starts by hand, with the same rules as
+  `query.WordStart`: after a non-letter, or as the upper case in camelCase.
+
+## Consequences
+
+- On the benchmark repository (Apple M4 Pro): a new code search drops from about 13 ms
+  (git grep) to about 7.6 µs, and a repeated one is about 1 µs (the answer cache). A
+  lookup in the index alone takes about 1.8 µs, and a build takes about 30 ms.
+- A search over every kind drops from about 64 ms to about 35 ms. Most of the rest is the
+  DuckDB queries of the symbol, person, file and commit kinds (issue 447, part of issue 403).
+- Memory: up to `search_memory` stays resident while the server runs.
+- Limitation: the LRU is shared by all repositories. Several large repositories whose text
+  together passes the bound evict each other, and an evicted repository goes back to git
+  grep until its index is rebuilt.
+- On a laptop lake with nine repositories (2026-12-03, issue 464), before the MaxValue fix the
+  three indexes over 64 MiB (golang/go at 138 MB, solgo at 128 MB, captain-claw at 82 MB)
+  were rebuilt after every code search. Each search there was cut at the 150 ms git grep
+  budget and came back `partial` ("ReadFull" in golang/go: 177 of 376 hits, 156 ms). After
+  the fix, each index is built once, and the same searches answer in full in 10.7 to
+  15.7 ms, or about 0.07 ms when repeated. `TestCodeIndexCacheKeepsALargeIndex` covers it.
+- `TestCodeIndexGrepMatchesGitGrep` compares the index with git grep on a fixture with
+  CRLF lines, no final line feed, duplicate blobs, a binary file, a late NUL, a symlink,
+  `-diff` attributes and non-ASCII text.

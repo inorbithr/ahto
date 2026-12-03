@@ -33,6 +33,7 @@ import (
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 
@@ -41,6 +42,10 @@ const Name = "function"
 
 // MaxRuns is how many runs the server keeps per function, newest first.
 const MaxRuns = 50
+
+// builtinCacheEntries is how many answers the built-in cache keeps; its byte bound
+// (ServerOptions.BuiltinCacheBytes) is what usually decides.
+const builtinCacheEntries = 4096
 
 // MaxModuleBytes is the largest module Add takes.
 const MaxModuleBytes = 64 << 20
@@ -68,6 +73,10 @@ type ServerOptions struct {
 	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
 	// a two-minute timeout.
 	HTTPClient *http.Client
+	// BuiltinCacheBytes and WasmCacheBytes bound the memory of the built-in answer cache and
+	// the wasm result cache. 0 takes that cache's share of lake's default answer_memory;
+	// the entry bound of the built-in cache applies too. A negative number is no byte bound.
+	BuiltinCacheBytes, WasmCacheBytes int64
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
@@ -129,12 +138,19 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if opts.Dir == "" {
 		return nil, errors.New("function: the server needs a folder")
 	}
-	cache := NewMemoryCache()
+	def := lake.Limits{AnswerMemory: lake.DefaultAnswerMemory}.Answers()
+	if opts.BuiltinCacheBytes <= 0 {
+		opts.BuiltinCacheBytes = def.Builtin
+	}
+	if opts.WasmCacheBytes <= 0 {
+		opts.WasmCacheBytes = def.Wasm
+	}
+	cache := NewMemoryCacheBytes(opts.WasmCacheBytes)
 	rt, err := New(Options{Blobs: opts.Blobs, SQL: opts.SQL, Cache: cache, CompileDir: opts.CompileDir})
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}}
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(builtinCacheEntries, opts.BuiltinCacheBytes), fns: map[string]*entry{}}
 	for i := range opts.Builtins {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
@@ -206,6 +222,28 @@ func (s *Server) Start(ctx context.Context) {
 	if err != nil {
 		s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
 	}
+}
+
+// ColumnDocs are the column descriptions the loaded functions give, by output table then
+// column, for the query schema. A column with no description is left out.
+func (s *Server) ColumnDocs() map[string]map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]map[string]string{}
+	for _, e := range s.fns {
+		if e.fn == nil {
+			continue
+		}
+		m := e.fn.Manifest
+		docs := map[string]string{}
+		for _, c := range m.Output.Columns {
+			if c.Description != "" {
+				docs[c.Name] = c.Description
+			}
+		}
+		out[m.Output.Table] = docs
+	}
+	return out
 }
 
 // Close frees every function and the runtime.
@@ -457,12 +495,17 @@ func readFolder(raw string, roots []string) (manifest, module []byte, err error)
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "no folder %s", raw)
+	}
 	if err != nil {
-		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, nil, status.Errorf(codes.InvalidArgument, "cannot open the folder %s", raw)
 	}
 	defer func() { _ = root.Close() }()
-	if manifest, err = root.ReadFile(ManifestFile); err != nil {
-		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	if manifest, err = root.ReadFile(ManifestFile); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "no %s in %s", ManifestFile, raw)
+	} else if err != nil {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "cannot read %s in %s", ManifestFile, raw)
 	}
 	m, err := ParseManifest(manifest)
 	if err != nil {
@@ -470,7 +513,7 @@ func readFolder(raw string, roots []string) (manifest, module []byte, err error)
 	}
 	st, err := root.Stat(path.Clean(m.Module))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, dir)
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, raw)
 	}
 	if err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
@@ -555,6 +598,11 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	// A built-in reads no commit as HEAD, so it resolves HEAD here: the answer then has a
 	// full commit id and is cached like any other. Without it a call at HEAD ran every time,
 	// 0.7 to 1.5 s for explain_symbol against about 70 ms at an id (study 0031, G7).
+	if e.builtin != nil {
+		if err := e.builtin.refuseCommit(req.GetCommitOid()); err != nil {
+			return nil, err
+		}
+	}
 	rev := req.GetCommitOid()
 	if e.builtin != nil && rev == "" && req.GetRepository() != "" {
 		rev = "HEAD"
@@ -767,7 +815,7 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 func columnInfo(cs Columns) []*functionv1.OutputColumn {
 	out := make([]*functionv1.OutputColumn, len(cs))
 	for i, c := range cs {
-		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
+		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type), Description: c.Description}
 	}
 	return out
 }

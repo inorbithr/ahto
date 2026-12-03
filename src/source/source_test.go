@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,6 +38,7 @@ import (
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // fixturePaths are the 20 paths the fixture commits to, in a few directories, with a
@@ -180,7 +182,15 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 		more, moreSurfaces := with(srv)
 		locals, surfaces = append(locals, more...), append(surfaces, moreSurfaces...)
 	}
-	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(),
+	hs := gatewayURL(t, "test", locals, surfaces)
+	return &fixtureServer{w: w, s: s, srv: srv, url: hs}
+}
+
+// gatewayURL serves a gateway over the local services and surfaces and answers its URL.
+// It is the one place the source tests, and the MCP benchmark, build a gateway.
+func gatewayURL(t testing.TB, version string, locals []protocol.Local, surfaces []protocol.Surface) string {
+	t.Helper()
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: version, Logger: zerolog.Nop(),
 		Local: locals, Surfaces: surfaces})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +198,15 @@ func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]pr
 	t.Cleanup(g.Close)
 	hs := httptest.NewServer(g.Router())
 	t.Cleanup(hs.Close)
-	return &fixtureServer{w: w, s: s, srv: srv, url: hs.URL}
+	return hs.URL
+}
+
+// mcpSession opens an MCP session on a gateway's /mcp endpoint (query included, such as
+// "?tools=full"). A nil client is the default one. The gateway does not expose its
+// *mcp.Server, so the transport is streamable HTTP against the httptest server.
+func mcpSession(t testing.TB, base, query string, hc *http.Client) *mcp.ClientSession {
+	t.Helper()
+	return testmcp.Session(t, base+"/mcp"+query, hc)
 }
 
 // answer is the status and headers of an answer whose body was read and closed.
@@ -782,7 +800,7 @@ func TestContentTypeETagLRU(t *testing.T) {
 			t.Errorf("matchETag(%q) != %v", header, want)
 		}
 	}
-	c := newLRU(2)
+	c := newLRU(2, 0)
 	c.add("a", 1)
 	c.add("b", 2)
 	c.get("a")

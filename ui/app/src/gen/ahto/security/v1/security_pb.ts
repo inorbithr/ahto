@@ -25,7 +25,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ahto/security/v1/security.proto.
  */
 export const file_ahto_security_v1_security: GenFile = /*@__PURE__*/
-  fileDesc("Ch9haHRvL3NlY3VyaXR5L3YxL3NlY3VyaXR5LnByb3RvEhBhaHRvLnNlY3VyaXR5LnYxItEBCgZTb3VyY2USDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWVycm9yGAQgASgJEg8KB3JlY29yZHMYBSABKAMSDQoFYnl0ZXMYBiABKAMSKwoHZmV0Y2hlZBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKwoHY2hhbmdlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYCSABKAMiEwoRR2V0U291cmNlc1JlcXVlc3QiZAoSR2V0U291cmNlc1Jlc3BvbnNlEikKB3NvdXJjZXMYASADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZRIUCgxtYW5pZmVzdF9zZXEYAiABKAMSDQoFa25vd24YAyADKAkiNwoVU3luY0Fkdmlzb3JpZXNSZXF1ZXN0Eg0KBWZlZWRzGAEgAygJEg8KB29mZmxpbmUYAiABKAgikwEKFlN5bmNBZHZpc29yaWVzUmVzcG9uc2USDAoEZmVlZBgBIAEoCRINCgVwaGFzZRgCIAEoCRIPCgdyZWNvcmRzGAMgASgDEg4KBnN0YXR1cxgEIAEoCRINCgVlcnJvchgFIAEoCRIsCgZyZXBvcnQYBiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlN5bmNSZXBvcnQihgEKClN5bmNSZXBvcnQSEgoKYWR2aXNvcmllcxgBIAEoAxISCgpkdXBsaWNhdGVzGAIgASgDEg8KB3NraXBwZWQYAyABKAMSFAoMbWFuaWZlc3Rfc2VxGAQgASgDEikKB3NvdXJjZXMYBSADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZSKMAgoXU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSEQoJZWNvc3lzdGVtGAIgASgJEg8KB3BhY2thZ2UYAyABKAkSMAoMc2V2ZXJpdHlfbWluGAQgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgFIAEoCBIZChFpbmNsdWRlX3dpdGhkcmF3bhgGIAEoCBImCgVvcmRlchgHIAEoDjIXLmFodG8uc2VjdXJpdHkudjEuT3JkZXISEQoJcGFnZV9zaXplGAggASgFEhIKCnBhZ2VfdG9rZW4YCSABKAkSEAoIZXBzc19taW4YCiABKAEiygMKCEFkdmlzb3J5EgoKAmlkGAEgASgJEg8KB2FsaWFzZXMYAiADKAkSCwoDY3ZlGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSLAoIc2V2ZXJpdHkYBSABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EhIKBXNjb3JlGAYgASgBSACIAQESDgoGdmVjdG9yGAcgASgJEi0KCXB1Ymxpc2hlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIbW9kaWZpZWQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXdpdGhkcmF3bhgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCwoDa2V2GAsgASgIEhEKBGVwc3MYDCABKAFIAYgBARIcCg9lcHNzX3BlcmNlbnRpbGUYDSABKAFIAogBARISCgplY29zeXN0ZW1zGA4gAygJEhAKCHBhY2thZ2VzGA8gAygJEgwKBGN3ZXMYECADKAkSDAoEZmVlZBgRIAEoCUIICgZfc2NvcmVCBwoFX2Vwc3NCEgoQX2Vwc3NfcGVyY2VudGlsZSIlCgVGYWNldBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyKpAwoYU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlEi4KCmFkdmlzb3JpZXMYASADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg0KBXRvdGFsGAIgASgDEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCRIrCgplY29zeXN0ZW1zGAQgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgpzZXZlcml0aWVzGAUgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYBiABKAMSFAoMbWFuaWZlc3Rfc2VxGAcgASgDEjMKEnB1Ymxpc2hlZF9ieV9tb250aBgIIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSLQoMa2V2X2J5X21vbnRoGAkgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBItCgxlcHNzX2J1Y2tldHMYCiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EiUKBGN3ZXMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IiUKEkdldEFkdmlzb3J5UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIiQKBUV2ZW50EgwKBGtpbmQYASABKAkSDQoFdmFsdWUYAiABKAkiTAoFUmFuZ2USDAoEdHlwZRgBIAEoCRIMCgRyZXBvGAIgASgJEicKBmV2ZW50cxgDIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRXZlbnQidwoIQWZmZWN0ZWQSEQoJZWNvc3lzdGVtGAEgASgJEg8KB3BhY2thZ2UYAiABKAkSDAoEcHVybBgDIAEoCRInCgZyYW5nZXMYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLlJhbmdlEhAKCHZlcnNpb25zGAUgAygJIjYKCVJlZmVyZW5jZRIMCgR0eXBlGAEgASgJEgsKA3VybBgCIAEoCRIOCgZjb21taXQYAyABKAkinAEKA0tldhIOCgZ2ZW5kb3IYASABKAkSDwoHcHJvZHVjdBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhcKD3JlcXVpcmVkX2FjdGlvbhgFIAEoCRISCgpkYXRlX2FkZGVkGAYgASgJEhAKCGR1ZV9kYXRlGAcgASgJEhIKCnJhbnNvbXdhcmUYCCABKAkiOgoMQ29tbWl0SW5MYWtlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHJvbGUYAyABKAkinwIKE0dldEFkdmlzb3J5UmVzcG9uc2USLAoIYWR2aXNvcnkYASABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg8KB2RldGFpbHMYAiABKAkSLAoIYWZmZWN0ZWQYAyADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFmZmVjdGVkEi8KCnJlZmVyZW5jZXMYBCADKAsyGy5haHRvLnNlY3VyaXR5LnYxLlJlZmVyZW5jZRIPCgdyZWxhdGVkGAUgAygJEigKCWtldl9lbnRyeRgGIAEoCzIVLmFodG8uc2VjdXJpdHkudjEuS2V2Ei8KB2NvbW1pdHMYByADKAsyHi5haHRvLnNlY3VyaXR5LnYxLkNvbW1pdEluTGFrZSIxChFHZXRQb3N0dXJlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSJQCghNYW5pZmVzdBIMCgRwYXRoGAEgASgJEhEKCWVjb3N5c3RlbRgCIAEoCRIUCgxkZXBlbmRlbmNpZXMYAyABKAMSDQoFZXJyb3IYBCABKAkifgoIRXhwb3N1cmUSEQoJZWNvc3lzdGVtGAEgASgJEhAKCHBhY2thZ2VzGAIgASgDEhIKCmFkdmlzb3JpZXMYAyABKAMSLAoLYnlfc2V2ZXJpdHkYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EgsKA2tldhgFIAEoAyJgChBEZXBlbmRlbmN5Q291bnRzEg0KBXRvdGFsGAEgASgDEg4KBmRpcmVjdBgCIAEoAxItCgxieV9lY29zeXN0ZW0YAyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IrsEChJHZXRQb3N0dXJlUmVzcG9uc2USDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSJgoFZ3JhZGUYAyABKA4yFy5haHRvLnNlY3VyaXR5LnYxLkdyYWRlEhQKDGdyYWRlX3JlYXNvbhgEIAEoCRIQCghmaW5kaW5ncxgFIAEoAxIsCgtieV9zZXZlcml0eRgGIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSCwoDa2V2GAcgASgDEg8KB2ZpeGFibGUYCCABKAMSEgoKYWR2aXNvcmllcxgJIAEoAxI5ChVvbGRlc3Rfb3Blbl9wdWJsaXNoZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjgKDGRlcGVuZGVuY2llcxgLIAEoCzIiLmFodG8uc2VjdXJpdHkudjEuRGVwZW5kZW5jeUNvdW50cxIsCghleHBvc3VyZRgMIAMoCzIaLmFodG8uc2VjdXJpdHkudjEuRXhwb3N1cmUSLQoJbWFuaWZlc3RzGA0gAygLMhouYWh0by5zZWN1cml0eS52MS5NYW5pZmVzdBIbChNtYW5pZmVzdHNfdHJ1bmNhdGVkGA4gASgIEhQKDG1hbmlmZXN0X3NlcRgPIAEoAxIoCgdieV9raW5kGBAgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIoCgRjb2RlGBEgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbiJ6CghDb2RlU2NhbhINCgVmaWxlcxgBIAEoAxIPCgdza2lwcGVkGAIgASgDEg0KBWJ5dGVzGAMgASgDEhEKCXRydW5jYXRlZBgEIAEoCBIsCgdjb3VudGVkGAUgAygLMhsuYWh0by5zZWN1cml0eS52MS5Db2RlQ291bnQibQoJQ29kZUNvdW50Eg8KB3J1bGVfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSCwoDY3dlGAMgASgJEg0KBWNvdW50GAQgASgDEhIKCmRvY3VtZW50ZWQYBSABKAMSEAoIaW5fdGVzdHMYBiABKAMirgEKF0xpc3REZXBlbmRlbmNpZXNSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEhEKCWVjb3N5c3RlbRgDIAEoCRINCgVxdWVyeRgEIAEoCRITCgtkaXJlY3Rfb25seRgFIAEoCBIXCg92dWxuZXJhYmxlX29ubHkYBiABKAgSEQoJcGFnZV9zaXplGAcgASgFEhIKCnBhZ2VfdG9rZW4YCCABKAkirgEKCkRlcGVuZGVuY3kSEQoJZWNvc3lzdGVtGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIOCgZkaXJlY3QYBCABKAgSDQoFcGF0aHMYBSADKAkSEAoIZmluZGluZ3MYBiABKAMSMAoMbWF4X3NldmVyaXR5GAcgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRILCgNrZXYYCCABKAgiwQEKGExpc3REZXBlbmRlbmNpZXNSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIyCgxkZXBlbmRlbmNpZXMYAyADKAsyHC5haHRvLnNlY3VyaXR5LnYxLkRlcGVuZGVuY3kSDQoFdG90YWwYBCABKAMSFwoPbmV4dF9wYWdlX3Rva2VuGAUgASgJEisKCmVjb3N5c3RlbXMYBiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IqkCChNMaXN0RmluZGluZ3NSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEjAKDHNldmVyaXR5X21pbhgDIAEoDjIaLmFodG8uc2VjdXJpdHkudjEuU2V2ZXJpdHkSEAoIa2V2X29ubHkYBCABKAgSFAoMZml4YWJsZV9vbmx5GAUgASgIEhMKC2RpcmVjdF9vbmx5GAYgASgIEhEKCWVjb3N5c3RlbRgHIAEoCRINCgVxdWVyeRgIIAEoCRItCgVvcmRlchgJIAEoDjIeLmFodG8uc2VjdXJpdHkudjEuRmluZGluZ09yZGVyEhEKCXBhZ2Vfc2l6ZRgKIAEoBRISCgpwYWdlX3Rva2VuGAsgASgJEg0KBWtpbmRzGAwgAygJIqwDCgdGaW5kaW5nEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSLAoIYWR2aXNvcnkYAyABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5EgwKBGFsc28YBCADKAkSEQoJZWNvc3lzdGVtGAUgASgJEg8KB3BhY2thZ2UYBiABKAkSDwoHdmVyc2lvbhgHIAEoCRINCgVwYXRocxgIIAMoCRIOCgZkaXJlY3QYCSABKAgSFQoNZml4ZWRfdmVyc2lvbhgKIAEoCRIUCgxmaXhlZF9jb21taXQYCyABKAkSDAoEcnVsZRgMIAEoCRIZChFpbnRyb2R1Y2VkX2NvbW1pdBgNIAEoCRIVCg1maXhlZF9jb21taXRzGA4gAygJEiwKCHNldmVyaXR5GA8gASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIMCgRwYXRoGBAgASgJEgwKBGxpbmUYESABKAUSDwoHcnVsZV9pZBgSIAEoCRILCgNjd2UYEyABKAkSDQoFdGl0bGUYFCABKAkSEwoLZmluZ2VycHJpbnQYFSABKAki6QIKFExpc3RGaW5kaW5nc1Jlc3BvbnNlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEisKCGZpbmRpbmdzGAMgAygLMhkuYWh0by5zZWN1cml0eS52MS5GaW5kaW5nEg0KBXRvdGFsGAQgASgDEhcKD25leHRfcGFnZV90b2tlbhgFIAEoCRIrCgpzZXZlcml0aWVzGAYgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgplY29zeXN0ZW1zGAcgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYCCABKAMSDwoHZml4YWJsZRgJIAEoAxIUCgxtYW5pZmVzdF9zZXEYCiABKAMSJgoFa2luZHMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EigKB2ZvbGRlcnMYDCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0ItUBChVTdHJlYW1GaW5kaW5nc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSMAoMc2V2ZXJpdHlfbWluGAMgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgEIAEoCBIUCgxmaXhhYmxlX29ubHkYBSABKAgSEwoLZGlyZWN0X29ubHkYBiABKAgSEQoJZWNvc3lzdGVtGAcgASgJEg0KBXF1ZXJ5GAggASgJEg0KBWtpbmRzGAkgAygJIqkBChZTdHJlYW1GaW5kaW5nc1Jlc3BvbnNlEioKB2ZpbmRpbmcYASABKAsyGS5haHRvLnNlY3VyaXR5LnYxLkZpbmRpbmcSDQoFcGhhc2UYAiABKAkSDAoEc2VudBgDIAEoAxIMCgRyZXBvGAQgASgJEg4KBmNvbW1pdBgFIAEoCRIoCgRjb2RlGAYgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbiqeAQoIU2V2ZXJpdHkSGAoUU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIUChBTRVZFUklUWV9VTktOT1dOEAESEQoNU0VWRVJJVFlfTk9ORRACEhAKDFNFVkVSSVRZX0xPVxADEhMKD1NFVkVSSVRZX01FRElVTRAEEhEKDVNFVkVSSVRZX0hJR0gQBRIVChFTRVZFUklUWV9DUklUSUNBTBAGKmgKBU9yZGVyEhUKEU9SREVSX1VOU1BFQ0lGSUVEEAASEgoOT1JERVJfTU9ESUZJRUQQARIPCgtPUkRFUl9TQ09SRRACEg4KCk9SREVSX0VQU1MQAxITCg9PUkRFUl9QVUJMSVNIRUQQBCpsCgVHcmFkZRIVChFHUkFERV9VTlNQRUNJRklFRBAAEgsKB0dSQURFX0EQARILCgdHUkFERV9CEAISCwoHR1JBREVfQxADEgsKB0dSQURFX0QQBBILCgdHUkFERV9FEAUSCwoHR1JBREVfRhAGKn0KDEZpbmRpbmdPcmRlchIdChlGSU5ESU5HX09SREVSX1VOU1BFQ0lGSUVEEAASFgoSRklORElOR19PUkRFUl9FUFNTEAESGwoXRklORElOR19PUkRFUl9QVUJMSVNIRUQQAhIZChVGSU5ESU5HX09SREVSX1BBQ0tBR0UQAzKwCAoPU2VjdXJpdHlTZXJ2aWNlEnUKCkdldFNvdXJjZXMSIy5haHRvLnNlY3VyaXR5LnYxLkdldFNvdXJjZXNSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRTb3VyY2VzUmVzcG9uc2UiHILT5JMCFhIUL3YxL3NlY3VyaXR5L3NvdXJjZXMSgwEKDlN5bmNBZHZpc29yaWVzEicuYWh0by5zZWN1cml0eS52MS5TeW5jQWR2aXNvcmllc1JlcXVlc3QaKC5haHRvLnNlY3VyaXR5LnYxLlN5bmNBZHZpc29yaWVzUmVzcG9uc2UiHILT5JMCFjoBKiIRL3YxL3NlY3VyaXR5L3N5bmMwARKKAQoQU2VhcmNoQWR2aXNvcmllcxIpLmFodG8uc2VjdXJpdHkudjEuU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QaKi5haHRvLnNlY3VyaXR5LnYxLlNlYXJjaEFkdmlzb3JpZXNSZXNwb25zZSIfgtPkkwIZEhcvdjEvc2VjdXJpdHkvYWR2aXNvcmllcxKAAQoLR2V0QWR2aXNvcnkSJC5haHRvLnNlY3VyaXR5LnYxLkdldEFkdmlzb3J5UmVxdWVzdBolLmFodG8uc2VjdXJpdHkudjEuR2V0QWR2aXNvcnlSZXNwb25zZSIkgtPkkwIeEhwvdjEvc2VjdXJpdHkvYWR2aXNvcmllcy97aWR9EnUKCkdldFBvc3R1cmUSIy5haHRvLnNlY3VyaXR5LnYxLkdldFBvc3R1cmVSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRQb3N0dXJlUmVzcG9uc2UiHILT5JMCFhIUL3YxL3NlY3VyaXR5L3Bvc3R1cmUSjAEKEExpc3REZXBlbmRlbmNpZXMSKS5haHRvLnNlY3VyaXR5LnYxLkxpc3REZXBlbmRlbmNpZXNSZXF1ZXN0GiouYWh0by5zZWN1cml0eS52MS5MaXN0RGVwZW5kZW5jaWVzUmVzcG9uc2UiIYLT5JMCGxIZL3YxL3NlY3VyaXR5L2RlcGVuZGVuY2llcxJ8CgxMaXN0RmluZGluZ3MSJS5haHRvLnNlY3VyaXR5LnYxLkxpc3RGaW5kaW5nc1JlcXVlc3QaJi5haHRvLnNlY3VyaXR5LnYxLkxpc3RGaW5kaW5nc1Jlc3BvbnNlIh2C0+STAhcSFS92MS9zZWN1cml0eS9maW5kaW5ncxKLAQoOU3RyZWFtRmluZGluZ3MSJy5haHRvLnNlY3VyaXR5LnYxLlN0cmVhbUZpbmRpbmdzUmVxdWVzdBooLmFodG8uc2VjdXJpdHkudjEuU3RyZWFtRmluZGluZ3NSZXNwb25zZSIkgtPkkwIeEhwvdjEvc2VjdXJpdHkvZmluZGluZ3Mvc3RyZWFtMAFCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zcmMvcGIvYWh0by9zZWN1cml0eS92MTtzZWN1cml0eXYxYgZwcm90bzM", [file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
+  fileDesc("Ch9haHRvL3NlY3VyaXR5L3YxL3NlY3VyaXR5LnByb3RvEhBhaHRvLnNlY3VyaXR5LnYxItEBCgZTb3VyY2USDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWVycm9yGAQgASgJEg8KB3JlY29yZHMYBSABKAMSDQoFYnl0ZXMYBiABKAMSKwoHZmV0Y2hlZBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKwoHY2hhbmdlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYCSABKAMiEwoRR2V0U291cmNlc1JlcXVlc3QiZAoSR2V0U291cmNlc1Jlc3BvbnNlEikKB3NvdXJjZXMYASADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZRIUCgxtYW5pZmVzdF9zZXEYAiABKAMSDQoFa25vd24YAyADKAkiNwoVU3luY0Fkdmlzb3JpZXNSZXF1ZXN0Eg0KBWZlZWRzGAEgAygJEg8KB29mZmxpbmUYAiABKAgikwEKFlN5bmNBZHZpc29yaWVzUmVzcG9uc2USDAoEZmVlZBgBIAEoCRINCgVwaGFzZRgCIAEoCRIPCgdyZWNvcmRzGAMgASgDEg4KBnN0YXR1cxgEIAEoCRINCgVlcnJvchgFIAEoCRIsCgZyZXBvcnQYBiABKAsyHC5haHRvLnNlY3VyaXR5LnYxLlN5bmNSZXBvcnQihgEKClN5bmNSZXBvcnQSEgoKYWR2aXNvcmllcxgBIAEoAxISCgpkdXBsaWNhdGVzGAIgASgDEg8KB3NraXBwZWQYAyABKAMSFAoMbWFuaWZlc3Rfc2VxGAQgASgDEikKB3NvdXJjZXMYBSADKAsyGC5haHRvLnNlY3VyaXR5LnYxLlNvdXJjZSKMAgoXU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QSDQoFcXVlcnkYASABKAkSEQoJZWNvc3lzdGVtGAIgASgJEg8KB3BhY2thZ2UYAyABKAkSMAoMc2V2ZXJpdHlfbWluGAQgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgFIAEoCBIZChFpbmNsdWRlX3dpdGhkcmF3bhgGIAEoCBImCgVvcmRlchgHIAEoDjIXLmFodG8uc2VjdXJpdHkudjEuT3JkZXISEQoJcGFnZV9zaXplGAggASgFEhIKCnBhZ2VfdG9rZW4YCSABKAkSEAoIZXBzc19taW4YCiABKAEiygMKCEFkdmlzb3J5EgoKAmlkGAEgASgJEg8KB2FsaWFzZXMYAiADKAkSCwoDY3ZlGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSLAoIc2V2ZXJpdHkYBSABKA4yGi5haHRvLnNlY3VyaXR5LnYxLlNldmVyaXR5EhIKBXNjb3JlGAYgASgBSACIAQESDgoGdmVjdG9yGAcgASgJEi0KCXB1Ymxpc2hlZBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIbW9kaWZpZWQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCXdpdGhkcmF3bhgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASCwoDa2V2GAsgASgIEhEKBGVwc3MYDCABKAFIAYgBARIcCg9lcHNzX3BlcmNlbnRpbGUYDSABKAFIAogBARISCgplY29zeXN0ZW1zGA4gAygJEhAKCHBhY2thZ2VzGA8gAygJEgwKBGN3ZXMYECADKAkSDAoEZmVlZBgRIAEoCUIICgZfc2NvcmVCBwoFX2Vwc3NCEgoQX2Vwc3NfcGVyY2VudGlsZSIlCgVGYWNldBINCgV2YWx1ZRgBIAEoCRINCgVjb3VudBgCIAEoAyKpAwoYU2VhcmNoQWR2aXNvcmllc1Jlc3BvbnNlEi4KCmFkdmlzb3JpZXMYASADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg0KBXRvdGFsGAIgASgDEhcKD25leHRfcGFnZV90b2tlbhgDIAEoCRIrCgplY29zeXN0ZW1zGAQgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgpzZXZlcml0aWVzGAUgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYBiABKAMSFAoMbWFuaWZlc3Rfc2VxGAcgASgDEjMKEnB1Ymxpc2hlZF9ieV9tb250aBgIIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSLQoMa2V2X2J5X21vbnRoGAkgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBItCgxlcHNzX2J1Y2tldHMYCiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EiUKBGN3ZXMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IiUKEkdldEFkdmlzb3J5UmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIiQKBUV2ZW50EgwKBGtpbmQYASABKAkSDQoFdmFsdWUYAiABKAkiTAoFUmFuZ2USDAoEdHlwZRgBIAEoCRIMCgRyZXBvGAIgASgJEicKBmV2ZW50cxgDIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRXZlbnQidwoIQWZmZWN0ZWQSEQoJZWNvc3lzdGVtGAEgASgJEg8KB3BhY2thZ2UYAiABKAkSDAoEcHVybBgDIAEoCRInCgZyYW5nZXMYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLlJhbmdlEhAKCHZlcnNpb25zGAUgAygJIjYKCVJlZmVyZW5jZRIMCgR0eXBlGAEgASgJEgsKA3VybBgCIAEoCRIOCgZjb21taXQYAyABKAkinAEKA0tldhIOCgZ2ZW5kb3IYASABKAkSDwoHcHJvZHVjdBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhcKD3JlcXVpcmVkX2FjdGlvbhgFIAEoCRISCgpkYXRlX2FkZGVkGAYgASgJEhAKCGR1ZV9kYXRlGAcgASgJEhIKCnJhbnNvbXdhcmUYCCABKAkiOgoMQ29tbWl0SW5MYWtlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHJvbGUYAyABKAkinwIKE0dldEFkdmlzb3J5UmVzcG9uc2USLAoIYWR2aXNvcnkYASABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5Eg8KB2RldGFpbHMYAiABKAkSLAoIYWZmZWN0ZWQYAyADKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFmZmVjdGVkEi8KCnJlZmVyZW5jZXMYBCADKAsyGy5haHRvLnNlY3VyaXR5LnYxLlJlZmVyZW5jZRIPCgdyZWxhdGVkGAUgAygJEigKCWtldl9lbnRyeRgGIAEoCzIVLmFodG8uc2VjdXJpdHkudjEuS2V2Ei8KB2NvbW1pdHMYByADKAsyHi5haHRvLnNlY3VyaXR5LnYxLkNvbW1pdEluTGFrZSIxChFHZXRQb3N0dXJlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSJQCghNYW5pZmVzdBIMCgRwYXRoGAEgASgJEhEKCWVjb3N5c3RlbRgCIAEoCRIUCgxkZXBlbmRlbmNpZXMYAyABKAMSDQoFZXJyb3IYBCABKAkifgoIRXhwb3N1cmUSEQoJZWNvc3lzdGVtGAEgASgJEhAKCHBhY2thZ2VzGAIgASgDEhIKCmFkdmlzb3JpZXMYAyABKAMSLAoLYnlfc2V2ZXJpdHkYBCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EgsKA2tldhgFIAEoAyJgChBEZXBlbmRlbmN5Q291bnRzEg0KBXRvdGFsGAEgASgDEg4KBmRpcmVjdBgCIAEoAxItCgxieV9lY29zeXN0ZW0YAyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IrsEChJHZXRQb3N0dXJlUmVzcG9uc2USDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSJgoFZ3JhZGUYAyABKA4yFy5haHRvLnNlY3VyaXR5LnYxLkdyYWRlEhQKDGdyYWRlX3JlYXNvbhgEIAEoCRIQCghmaW5kaW5ncxgFIAEoAxIsCgtieV9zZXZlcml0eRgGIAMoCzIXLmFodG8uc2VjdXJpdHkudjEuRmFjZXQSCwoDa2V2GAcgASgDEg8KB2ZpeGFibGUYCCABKAMSEgoKYWR2aXNvcmllcxgJIAEoAxI5ChVvbGRlc3Rfb3Blbl9wdWJsaXNoZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjgKDGRlcGVuZGVuY2llcxgLIAEoCzIiLmFodG8uc2VjdXJpdHkudjEuRGVwZW5kZW5jeUNvdW50cxIsCghleHBvc3VyZRgMIAMoCzIaLmFodG8uc2VjdXJpdHkudjEuRXhwb3N1cmUSLQoJbWFuaWZlc3RzGA0gAygLMhouYWh0by5zZWN1cml0eS52MS5NYW5pZmVzdBIbChNtYW5pZmVzdHNfdHJ1bmNhdGVkGA4gASgIEhQKDG1hbmlmZXN0X3NlcRgPIAEoAxIoCgdieV9raW5kGBAgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIoCgRjb2RlGBEgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbiJ6CghDb2RlU2NhbhINCgVmaWxlcxgBIAEoAxIPCgdza2lwcGVkGAIgASgDEg0KBWJ5dGVzGAMgASgDEhEKCXRydW5jYXRlZBgEIAEoCBIsCgdjb3VudGVkGAUgAygLMhsuYWh0by5zZWN1cml0eS52MS5Db2RlQ291bnQibQoJQ29kZUNvdW50Eg8KB3J1bGVfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSCwoDY3dlGAMgASgJEg0KBWNvdW50GAQgASgDEhIKCmRvY3VtZW50ZWQYBSABKAMSEAoIaW5fdGVzdHMYBiABKAMirgEKF0xpc3REZXBlbmRlbmNpZXNSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEhEKCWVjb3N5c3RlbRgDIAEoCRINCgVxdWVyeRgEIAEoCRITCgtkaXJlY3Rfb25seRgFIAEoCBIXCg92dWxuZXJhYmxlX29ubHkYBiABKAgSEQoJcGFnZV9zaXplGAcgASgFEhIKCnBhZ2VfdG9rZW4YCCABKAkirgEKCkRlcGVuZGVuY3kSEQoJZWNvc3lzdGVtGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIOCgZkaXJlY3QYBCABKAgSDQoFcGF0aHMYBSADKAkSEAoIZmluZGluZ3MYBiABKAMSMAoMbWF4X3NldmVyaXR5GAcgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRILCgNrZXYYCCABKAgiwQEKGExpc3REZXBlbmRlbmNpZXNSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIyCgxkZXBlbmRlbmNpZXMYAyADKAsyHC5haHRvLnNlY3VyaXR5LnYxLkRlcGVuZGVuY3kSDQoFdG90YWwYBCABKAMSFwoPbmV4dF9wYWdlX3Rva2VuGAUgASgJEisKCmVjb3N5c3RlbXMYBiADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0IqkCChNMaXN0RmluZGluZ3NSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEjAKDHNldmVyaXR5X21pbhgDIAEoDjIaLmFodG8uc2VjdXJpdHkudjEuU2V2ZXJpdHkSEAoIa2V2X29ubHkYBCABKAgSFAoMZml4YWJsZV9vbmx5GAUgASgIEhMKC2RpcmVjdF9vbmx5GAYgASgIEhEKCWVjb3N5c3RlbRgHIAEoCRINCgVxdWVyeRgIIAEoCRItCgVvcmRlchgJIAEoDjIeLmFodG8uc2VjdXJpdHkudjEuRmluZGluZ09yZGVyEhEKCXBhZ2Vfc2l6ZRgKIAEoBRISCgpwYWdlX3Rva2VuGAsgASgJEg0KBWtpbmRzGAwgAygJIqwDCgdGaW5kaW5nEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSLAoIYWR2aXNvcnkYAyABKAsyGi5haHRvLnNlY3VyaXR5LnYxLkFkdmlzb3J5EgwKBGFsc28YBCADKAkSEQoJZWNvc3lzdGVtGAUgASgJEg8KB3BhY2thZ2UYBiABKAkSDwoHdmVyc2lvbhgHIAEoCRINCgVwYXRocxgIIAMoCRIOCgZkaXJlY3QYCSABKAgSFQoNZml4ZWRfdmVyc2lvbhgKIAEoCRIUCgxmaXhlZF9jb21taXQYCyABKAkSDAoEcnVsZRgMIAEoCRIZChFpbnRyb2R1Y2VkX2NvbW1pdBgNIAEoCRIVCg1maXhlZF9jb21taXRzGA4gAygJEiwKCHNldmVyaXR5GA8gASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIMCgRwYXRoGBAgASgJEgwKBGxpbmUYESABKAUSDwoHcnVsZV9pZBgSIAEoCRILCgNjd2UYEyABKAkSDQoFdGl0bGUYFCABKAkSEwoLZmluZ2VycHJpbnQYFSABKAki6QIKFExpc3RGaW5kaW5nc1Jlc3BvbnNlEgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEisKCGZpbmRpbmdzGAMgAygLMhkuYWh0by5zZWN1cml0eS52MS5GaW5kaW5nEg0KBXRvdGFsGAQgASgDEhcKD25leHRfcGFnZV90b2tlbhgFIAEoCRIrCgpzZXZlcml0aWVzGAYgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBIrCgplY29zeXN0ZW1zGAcgAygLMhcuYWh0by5zZWN1cml0eS52MS5GYWNldBILCgNrZXYYCCABKAMSDwoHZml4YWJsZRgJIAEoAxIUCgxtYW5pZmVzdF9zZXEYCiABKAMSJgoFa2luZHMYCyADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0EigKB2ZvbGRlcnMYDCADKAsyFy5haHRvLnNlY3VyaXR5LnYxLkZhY2V0ItUBChVTdHJlYW1GaW5kaW5nc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSMAoMc2V2ZXJpdHlfbWluGAMgASgOMhouYWh0by5zZWN1cml0eS52MS5TZXZlcml0eRIQCghrZXZfb25seRgEIAEoCBIUCgxmaXhhYmxlX29ubHkYBSABKAgSEwoLZGlyZWN0X29ubHkYBiABKAgSEQoJZWNvc3lzdGVtGAcgASgJEg0KBXF1ZXJ5GAggASgJEg0KBWtpbmRzGAkgAygJIqkBChZTdHJlYW1GaW5kaW5nc1Jlc3BvbnNlEioKB2ZpbmRpbmcYASABKAsyGS5haHRvLnNlY3VyaXR5LnYxLkZpbmRpbmcSDQoFcGhhc2UYAiABKAkSDAoEc2VudBgDIAEoAxIMCgRyZXBvGAQgASgJEg4KBmNvbW1pdBgFIAEoCRIoCgRjb2RlGAYgASgLMhouYWh0by5zZWN1cml0eS52MS5Db2RlU2NhbiqeAQoIU2V2ZXJpdHkSGAoUU0VWRVJJVFlfVU5TUEVDSUZJRUQQABIUChBTRVZFUklUWV9VTktOT1dOEAESEQoNU0VWRVJJVFlfTk9ORRACEhAKDFNFVkVSSVRZX0xPVxADEhMKD1NFVkVSSVRZX01FRElVTRAEEhEKDVNFVkVSSVRZX0hJR0gQBRIVChFTRVZFUklUWV9DUklUSUNBTBAGKmgKBU9yZGVyEhUKEU9SREVSX1VOU1BFQ0lGSUVEEAASEgoOT1JERVJfTU9ESUZJRUQQARIPCgtPUkRFUl9TQ09SRRACEg4KCk9SREVSX0VQU1MQAxITCg9PUkRFUl9QVUJMSVNIRUQQBCpsCgVHcmFkZRIVChFHUkFERV9VTlNQRUNJRklFRBAAEgsKB0dSQURFX0EQARILCgdHUkFERV9CEAISCwoHR1JBREVfQxADEgsKB0dSQURFX0QQBBILCgdHUkFERV9FEAUSCwoHR1JBREVfRhAGKn0KDEZpbmRpbmdPcmRlchIdChlGSU5ESU5HX09SREVSX1VOU1BFQ0lGSUVEEAASFgoSRklORElOR19PUkRFUl9FUFNTEAESGwoXRklORElOR19PUkRFUl9QVUJMSVNIRUQQAhIZChVGSU5ESU5HX09SREVSX1BBQ0tBR0UQAzKwCAoPU2VjdXJpdHlTZXJ2aWNlEnUKCkdldFNvdXJjZXMSIy5haHRvLnNlY3VyaXR5LnYxLkdldFNvdXJjZXNSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRTb3VyY2VzUmVzcG9uc2UiHILT5JMCFhIUL3YxL3NlY3VyaXR5L3NvdXJjZXMSgwEKDlN5bmNBZHZpc29yaWVzEicuYWh0by5zZWN1cml0eS52MS5TeW5jQWR2aXNvcmllc1JlcXVlc3QaKC5haHRvLnNlY3VyaXR5LnYxLlN5bmNBZHZpc29yaWVzUmVzcG9uc2UiHILT5JMCFjoBKiIRL3YxL3NlY3VyaXR5L3N5bmMwARKKAQoQU2VhcmNoQWR2aXNvcmllcxIpLmFodG8uc2VjdXJpdHkudjEuU2VhcmNoQWR2aXNvcmllc1JlcXVlc3QaKi5haHRvLnNlY3VyaXR5LnYxLlNlYXJjaEFkdmlzb3JpZXNSZXNwb25zZSIfgtPkkwIZEhcvdjEvc2VjdXJpdHkvYWR2aXNvcmllcxKAAQoLR2V0QWR2aXNvcnkSJC5haHRvLnNlY3VyaXR5LnYxLkdldEFkdmlzb3J5UmVxdWVzdBolLmFodG8uc2VjdXJpdHkudjEuR2V0QWR2aXNvcnlSZXNwb25zZSIkgtPkkwIeEhwvdjEvc2VjdXJpdHkvYWR2aXNvcmllcy97aWR9EnUKCkdldFBvc3R1cmUSIy5haHRvLnNlY3VyaXR5LnYxLkdldFBvc3R1cmVSZXF1ZXN0GiQuYWh0by5zZWN1cml0eS52MS5HZXRQb3N0dXJlUmVzcG9uc2UiHILT5JMCFhIUL3YxL3NlY3VyaXR5L3Bvc3R1cmUSjAEKEExpc3REZXBlbmRlbmNpZXMSKS5haHRvLnNlY3VyaXR5LnYxLkxpc3REZXBlbmRlbmNpZXNSZXF1ZXN0GiouYWh0by5zZWN1cml0eS52MS5MaXN0RGVwZW5kZW5jaWVzUmVzcG9uc2UiIYLT5JMCGxIZL3YxL3NlY3VyaXR5L2RlcGVuZGVuY2llcxJ8CgxMaXN0RmluZGluZ3MSJS5haHRvLnNlY3VyaXR5LnYxLkxpc3RGaW5kaW5nc1JlcXVlc3QaJi5haHRvLnNlY3VyaXR5LnYxLkxpc3RGaW5kaW5nc1Jlc3BvbnNlIh2C0+STAhcSFS92MS9zZWN1cml0eS9maW5kaW5ncxKLAQoOU3RyZWFtRmluZGluZ3MSJy5haHRvLnNlY3VyaXR5LnYxLlN0cmVhbUZpbmRpbmdzUmVxdWVzdBooLmFodG8uc2VjdXJpdHkudjEuU3RyZWFtRmluZGluZ3NSZXNwb25zZSIkgtPkkwIeEhwvdjEvc2VjdXJpdHkvZmluZGluZ3Mvc3RyZWFtMAFCPlo8Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9zZWN1cml0eS92MTtzZWN1cml0eXYxYgZwcm90bzM", [file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Source is one feed as the last sync left it.
@@ -105,6 +105,8 @@ export const SourceSchema: GenMessage<Source> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 0);
 
 /**
+ * GetSourcesRequest is the input of GetSources. It takes no fields.
+ *
  * @generated from message ahto.security.v1.GetSourcesRequest
  */
 export type GetSourcesRequest = Message<"ahto.security.v1.GetSourcesRequest"> & {
@@ -118,6 +120,8 @@ export const GetSourcesRequestSchema: GenMessage<GetSourcesRequest> = /*@__PURE_
   messageDesc(file_ahto_security_v1_security, 1);
 
 /**
+ * GetSourcesResponse is the output of GetSources.
+ *
  * @generated from message ahto.security.v1.GetSourcesResponse
  */
 export type GetSourcesResponse = Message<"ahto.security.v1.GetSourcesResponse"> & {
@@ -151,6 +155,8 @@ export const GetSourcesResponseSchema: GenMessage<GetSourcesResponse> = /*@__PUR
   messageDesc(file_ahto_security_v1_security, 2);
 
 /**
+ * SyncAdvisoriesRequest is the input of SyncAdvisories.
+ *
  * @generated from message ahto.security.v1.SyncAdvisoriesRequest
  */
 export type SyncAdvisoriesRequest = Message<"ahto.security.v1.SyncAdvisoriesRequest"> & {
@@ -178,6 +184,8 @@ export const SyncAdvisoriesRequestSchema: GenMessage<SyncAdvisoriesRequest> = /*
   messageDesc(file_ahto_security_v1_security, 3);
 
 /**
+ * SyncAdvisoriesResponse is one step of a sync; the last one carries the report.
+ *
  * @generated from message ahto.security.v1.SyncAdvisoriesResponse
  */
 export type SyncAdvisoriesResponse = Message<"ahto.security.v1.SyncAdvisoriesResponse"> & {
@@ -266,6 +274,8 @@ export type SyncReport = Message<"ahto.security.v1.SyncReport"> & {
   manifestSeq: bigint;
 
   /**
+   * The feeds as the sync left them.
+   *
    * @generated from field: repeated ahto.security.v1.Source sources = 5;
    */
   sources: Source[];
@@ -279,6 +289,8 @@ export const SyncReportSchema: GenMessage<SyncReport> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 5);
 
 /**
+ * SearchAdvisoriesRequest is the input of SearchAdvisories.
+ *
  * @generated from message ahto.security.v1.SearchAdvisoriesRequest
  */
 export type SearchAdvisoriesRequest = Message<"ahto.security.v1.SearchAdvisoriesRequest"> & {
@@ -333,14 +345,14 @@ export type SearchAdvisoriesRequest = Message<"ahto.security.v1.SearchAdvisories
   order: Order;
 
   /**
-   * At most this many, 1 to 200; 0 means 50.
+   * How many to return: 0 means 50, at most 200 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 8;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 9;
    */
@@ -389,11 +401,15 @@ export type Advisory = Message<"ahto.security.v1.Advisory"> & {
   cve: string;
 
   /**
+   * A one-line description.
+   *
    * @generated from field: string summary = 4;
    */
   summary: string;
 
   /**
+   * The rating: the feed's own, else from its CVSS v3 score.
+   *
    * @generated from field: ahto.security.v1.Severity severity = 5;
    */
   severity: Severity;
@@ -413,11 +429,15 @@ export type Advisory = Message<"ahto.security.v1.Advisory"> & {
   vector: string;
 
   /**
+   * When the feed first published it.
+   *
    * @generated from field: google.protobuf.Timestamp published = 8;
    */
   published?: Timestamp | undefined;
 
   /**
+   * When the feed last changed it.
+   *
    * @generated from field: google.protobuf.Timestamp modified = 9;
    */
   modified?: Timestamp | undefined;
@@ -451,16 +471,22 @@ export type Advisory = Message<"ahto.security.v1.Advisory"> & {
   epssPercentile?: number | undefined;
 
   /**
+   * The ecosystems of the packages it affects.
+   *
    * @generated from field: repeated string ecosystems = 14;
    */
   ecosystems: string[];
 
   /**
+   * The packages it affects.
+   *
    * @generated from field: repeated string packages = 15;
    */
   packages: string[];
 
   /**
+   * Weakness classes (CWE) it is filed under.
+   *
    * @generated from field: repeated string cwes = 16;
    */
   cwes: string[];
@@ -487,11 +513,15 @@ export const AdvisorySchema: GenMessage<Advisory> = /*@__PURE__*/
  */
 export type Facet = Message<"ahto.security.v1.Facet"> & {
   /**
+   * The value counted, such as an ecosystem or a severity.
+   *
    * @generated from field: string value = 1;
    */
   value: string;
 
   /**
+   * How many match it.
+   *
    * @generated from field: int64 count = 2;
    */
   count: bigint;
@@ -505,10 +535,14 @@ export const FacetSchema: GenMessage<Facet> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 8);
 
 /**
+ * SearchAdvisoriesResponse is the output of SearchAdvisories.
+ *
  * @generated from message ahto.security.v1.SearchAdvisoriesResponse
  */
 export type SearchAdvisoriesResponse = Message<"ahto.security.v1.SearchAdvisoriesResponse"> & {
   /**
+   * This page of the matches.
+   *
    * @generated from field: repeated ahto.security.v1.Advisory advisories = 1;
    */
   advisories: Advisory[];
@@ -536,11 +570,15 @@ export type SearchAdvisoriesResponse = Message<"ahto.security.v1.SearchAdvisorie
   ecosystems: Facet[];
 
   /**
+   * Matches per severity, over every page.
+   *
    * @generated from field: repeated ahto.security.v1.Facet severities = 5;
    */
   severities: Facet[];
 
   /**
+   * Matches whose CVE is in KEV, over every page.
+   *
    * @generated from field: int64 kev = 6;
    */
   kev: bigint;
@@ -591,6 +629,8 @@ export const SearchAdvisoriesResponseSchema: GenMessage<SearchAdvisoriesResponse
   messageDesc(file_ahto_security_v1_security, 9);
 
 /**
+ * GetAdvisoryRequest is the input of GetAdvisory.
+ *
  * @generated from message ahto.security.v1.GetAdvisoryRequest
  */
 export type GetAdvisoryRequest = Message<"ahto.security.v1.GetAdvisoryRequest"> & {
@@ -658,6 +698,8 @@ export type Range = Message<"ahto.security.v1.Range"> & {
   repo: string;
 
   /**
+   * The events that open and close the range, in order.
+   *
    * @generated from field: repeated ahto.security.v1.Event events = 3;
    */
   events: Event[];
@@ -684,16 +726,22 @@ export type Affected = Message<"ahto.security.v1.Affected"> & {
   ecosystem: string;
 
   /**
+   * The package name.
+   *
    * @generated from field: string package = 2;
    */
   package: string;
 
   /**
+   * The package URL, when the advisory gives one.
+   *
    * @generated from field: string purl = 3;
    */
   purl: string;
 
   /**
+   * The affected ranges.
+   *
    * @generated from field: repeated ahto.security.v1.Range ranges = 4;
    */
   ranges: Range[];
@@ -714,6 +762,8 @@ export const AffectedSchema: GenMessage<Affected> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 13);
 
 /**
+ * Reference is a link an advisory gives.
+ *
  * @generated from message ahto.security.v1.Reference
  */
 export type Reference = Message<"ahto.security.v1.Reference"> & {
@@ -725,6 +775,8 @@ export type Reference = Message<"ahto.security.v1.Reference"> & {
   type: string;
 
   /**
+   * The link.
+   *
    * @generated from field: string url = 2;
    */
   url: string;
@@ -751,26 +803,36 @@ export const ReferenceSchema: GenMessage<Reference> = /*@__PURE__*/
  */
 export type Kev = Message<"ahto.security.v1.Kev"> & {
   /**
+   * The vendor of the product.
+   *
    * @generated from field: string vendor = 1;
    */
   vendor: string;
 
   /**
+   * The affected product.
+   *
    * @generated from field: string product = 2;
    */
   product: string;
 
   /**
+   * The vulnerability's name.
+   *
    * @generated from field: string name = 3;
    */
   name: string;
 
   /**
+   * What the flaw is.
+   *
    * @generated from field: string description = 4;
    */
   description: string;
 
   /**
+   * What CISA says to do.
+   *
    * @generated from field: string required_action = 5;
    */
   requiredAction: string;
@@ -812,6 +874,8 @@ export const KevSchema: GenMessage<Kev> = /*@__PURE__*/
  */
 export type CommitInLake = Message<"ahto.security.v1.CommitInLake"> & {
   /**
+   * The lake repository that holds the commit.
+   *
    * @generated from field: string repo = 1;
    */
   repo: string;
@@ -839,10 +903,14 @@ export const CommitInLakeSchema: GenMessage<CommitInLake> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 16);
 
 /**
+ * GetAdvisoryResponse is the output of GetAdvisory.
+ *
  * @generated from message ahto.security.v1.GetAdvisoryResponse
  */
 export type GetAdvisoryResponse = Message<"ahto.security.v1.GetAdvisoryResponse"> & {
   /**
+   * The advisory as a search lists it.
+   *
    * @generated from field: ahto.security.v1.Advisory advisory = 1;
    */
   advisory?: Advisory | undefined;
@@ -855,11 +923,15 @@ export type GetAdvisoryResponse = Message<"ahto.security.v1.GetAdvisoryResponse"
   details: string;
 
   /**
+   * The packages and ranges it affects.
+   *
    * @generated from field: repeated ahto.security.v1.Affected affected = 3;
    */
   affected: Affected[];
 
   /**
+   * Links it gives.
+   *
    * @generated from field: repeated ahto.security.v1.Reference references = 4;
    */
   references: Reference[];
@@ -879,6 +951,8 @@ export type GetAdvisoryResponse = Message<"ahto.security.v1.GetAdvisoryResponse"
   kevEntry?: Kev | undefined;
 
   /**
+   * Commits it names that a lake repository holds.
+   *
    * @generated from field: repeated ahto.security.v1.CommitInLake commits = 7;
    */
   commits: CommitInLake[];
@@ -892,6 +966,8 @@ export const GetAdvisoryResponseSchema: GenMessage<GetAdvisoryResponse> = /*@__P
   messageDesc(file_ahto_security_v1_security, 17);
 
 /**
+ * GetPostureRequest is the input of GetPosture.
+ *
  * @generated from message ahto.security.v1.GetPostureRequest
  */
 export type GetPostureRequest = Message<"ahto.security.v1.GetPostureRequest"> & {
@@ -924,11 +1000,15 @@ export const GetPostureRequestSchema: GenMessage<GetPostureRequest> = /*@__PURE_
  */
 export type Manifest = Message<"ahto.security.v1.Manifest"> & {
   /**
+   * The file, from the repository root.
+   *
    * @generated from field: string path = 1;
    */
   path: string;
 
   /**
+   * The ecosystem it belongs to, such as Go or npm.
+   *
    * @generated from field: string ecosystem = 2;
    */
   ecosystem: string;
@@ -963,6 +1043,8 @@ export const ManifestSchema: GenMessage<Manifest> = /*@__PURE__*/
  */
 export type Exposure = Message<"ahto.security.v1.Exposure"> & {
   /**
+   * The ecosystem, such as Go or npm.
+   *
    * @generated from field: string ecosystem = 1;
    */
   ecosystem: string;
@@ -1010,6 +1092,8 @@ export const ExposureSchema: GenMessage<Exposure> = /*@__PURE__*/
  */
 export type DependencyCounts = Message<"ahto.security.v1.DependencyCounts"> & {
   /**
+   * Distinct packages.
+   *
    * @generated from field: int64 total = 1;
    */
   total: bigint;
@@ -1022,6 +1106,8 @@ export type DependencyCounts = Message<"ahto.security.v1.DependencyCounts"> & {
   direct: bigint;
 
   /**
+   * Packages per ecosystem.
+   *
    * @generated from field: repeated ahto.security.v1.Facet by_ecosystem = 3;
    */
   byEcosystem: Facet[];
@@ -1035,10 +1121,14 @@ export const DependencyCountsSchema: GenMessage<DependencyCounts> = /*@__PURE__*
   messageDesc(file_ahto_security_v1_security, 21);
 
 /**
+ * GetPostureResponse is the output of GetPosture.
+ *
  * @generated from message ahto.security.v1.GetPostureResponse
  */
 export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> & {
   /**
+   * The repository, as the source service names it.
+   *
    * @generated from field: string repo = 1;
    */
   repo: string;
@@ -1051,6 +1141,8 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
   commit: string;
 
   /**
+   * The safety level, A (no finding) to F (a known exploited flaw).
+   *
    * @generated from field: ahto.security.v1.Grade grade = 3;
    */
   grade: Grade;
@@ -1106,16 +1198,22 @@ export type GetPostureResponse = Message<"ahto.security.v1.GetPostureResponse"> 
   oldestOpenPublished?: Timestamp | undefined;
 
   /**
+   * How many packages it pins.
+   *
    * @generated from field: ahto.security.v1.DependencyCounts dependencies = 11;
    */
   dependencies?: DependencyCounts | undefined;
 
   /**
+   * What the advisories say of its packages, per ecosystem.
+   *
    * @generated from field: repeated ahto.security.v1.Exposure exposure = 12;
    */
   exposure: Exposure[];
 
   /**
+   * The manifests and lockfiles read.
+   *
    * @generated from field: repeated ahto.security.v1.Manifest manifests = 13;
    */
   manifests: Manifest[];
@@ -1219,21 +1317,29 @@ export const CodeScanSchema: GenMessage<CodeScan> = /*@__PURE__*/
  */
 export type CodeCount = Message<"ahto.security.v1.CodeCount"> & {
   /**
+   * The rule's id.
+   *
    * @generated from field: string rule_id = 1;
    */
   ruleId: string;
 
   /**
+   * What the rule looks for.
+   *
    * @generated from field: string title = 2;
    */
   title: string;
 
   /**
+   * The rule's CWE, such as CWE-798.
+   *
    * @generated from field: string cwe = 3;
    */
   cwe: string;
 
   /**
+   * How often it matched.
+   *
    * @generated from field: int64 count = 4;
    */
   count: bigint;
@@ -1262,6 +1368,8 @@ export const CodeCountSchema: GenMessage<CodeCount> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 24);
 
 /**
+ * ListDependenciesRequest is the input of ListDependencies.
+ *
  * @generated from message ahto.security.v1.ListDependenciesRequest
  */
 export type ListDependenciesRequest = Message<"ahto.security.v1.ListDependenciesRequest"> & {
@@ -1308,14 +1416,14 @@ export type ListDependenciesRequest = Message<"ahto.security.v1.ListDependencies
   vulnerableOnly: boolean;
 
   /**
-   * At most this many, 1 to 1000; 0 means 200.
+   * How many to return: 0 means 200, at most 1000 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 7;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 8;
    */
@@ -1336,21 +1444,29 @@ export const ListDependenciesRequestSchema: GenMessage<ListDependenciesRequest> 
  */
 export type Dependency = Message<"ahto.security.v1.Dependency"> & {
   /**
+   * The package's ecosystem, such as Go or npm.
+   *
    * @generated from field: string ecosystem = 1;
    */
   ecosystem: string;
 
   /**
+   * The package name.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
 
   /**
+   * The pinned version.
+   *
    * @generated from field: string version = 3;
    */
   version: string;
 
   /**
+   * Whether a manifest names it itself.
+   *
    * @generated from field: bool direct = 4;
    */
   direct: boolean;
@@ -1392,20 +1508,28 @@ export const DependencySchema: GenMessage<Dependency> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 26);
 
 /**
+ * ListDependenciesResponse is one page of dependencies.
+ *
  * @generated from message ahto.security.v1.ListDependenciesResponse
  */
 export type ListDependenciesResponse = Message<"ahto.security.v1.ListDependenciesResponse"> & {
   /**
+   * The repository, as the source service names it.
+   *
    * @generated from field: string repo = 1;
    */
   repo: string;
 
   /**
+   * The full commit id read.
+   *
    * @generated from field: string commit = 2;
    */
   commit: string;
 
   /**
+   * This page of the dependencies.
+   *
    * @generated from field: repeated ahto.security.v1.Dependency dependencies = 3;
    */
   dependencies: Dependency[];
@@ -1418,6 +1542,8 @@ export type ListDependenciesResponse = Message<"ahto.security.v1.ListDependencie
   total: bigint;
 
   /**
+   * Pass it as page_token for the next page; empty on the last page.
+   *
    * @generated from field: string next_page_token = 5;
    */
   nextPageToken: string;
@@ -1438,6 +1564,8 @@ export const ListDependenciesResponseSchema: GenMessage<ListDependenciesResponse
   messageDesc(file_ahto_security_v1_security, 27);
 
 /**
+ * ListFindingsRequest is the input of ListFindings.
+ *
  * @generated from message ahto.security.v1.ListFindingsRequest
  */
 export type ListFindingsRequest = Message<"ahto.security.v1.ListFindingsRequest"> & {
@@ -1505,14 +1633,14 @@ export type ListFindingsRequest = Message<"ahto.security.v1.ListFindingsRequest"
   order: FindingOrder;
 
   /**
-   * At most this many, 1 to 500; 0 means 100.
+   * How many to return: 0 means 100, at most 500 (more is INVALID_ARGUMENT).
    *
    * @generated from field: int32 page_size = 10;
    */
   pageSize: number;
 
   /**
-   * The next_page_token of the answer before.
+   * The next_page_token of the previous page. Empty for the first page.
    *
    * @generated from field: string page_token = 11;
    */
@@ -1581,11 +1709,15 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
   ecosystem: string;
 
   /**
+   * The package name.
+   *
    * @generated from field: string package = 6;
    */
   package: string;
 
   /**
+   * The pinned version.
+   *
    * @generated from field: string version = 7;
    */
   version: string;
@@ -1660,6 +1792,8 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
   path: string;
 
   /**
+   * The line, from 1.
+   *
    * @generated from field: int32 line = 17;
    */
   line: number;
@@ -1672,11 +1806,15 @@ export type Finding = Message<"ahto.security.v1.Finding"> & {
   ruleId: string;
 
   /**
+   * The rule's CWE, such as CWE-798.
+   *
    * @generated from field: string cwe = 19;
    */
   cwe: string;
 
   /**
+   * What the rule looks for.
+   *
    * @generated from field: string title = 20;
    */
   title: string;
@@ -1699,30 +1837,42 @@ export const FindingSchema: GenMessage<Finding> = /*@__PURE__*/
   messageDesc(file_ahto_security_v1_security, 29);
 
 /**
+ * ListFindingsResponse is one page of findings with counts for the whole result.
+ *
  * @generated from message ahto.security.v1.ListFindingsResponse
  */
 export type ListFindingsResponse = Message<"ahto.security.v1.ListFindingsResponse"> & {
   /**
+   * The repository, as the source service names it.
+   *
    * @generated from field: string repo = 1;
    */
   repo: string;
 
   /**
+   * The full commit id read.
+   *
    * @generated from field: string commit = 2;
    */
   commit: string;
 
   /**
+   * This page of the findings.
+   *
    * @generated from field: repeated ahto.security.v1.Finding findings = 3;
    */
   findings: Finding[];
 
   /**
+   * All findings that match, over every page.
+   *
    * @generated from field: int64 total = 4;
    */
   total: bigint;
 
   /**
+   * Pass it as page_token for the next page; empty on the last page.
+   *
    * @generated from field: string next_page_token = 5;
    */
   nextPageToken: string;
@@ -1736,21 +1886,29 @@ export type ListFindingsResponse = Message<"ahto.security.v1.ListFindingsRespons
   severities: Facet[];
 
   /**
+   * Matches per ecosystem.
+   *
    * @generated from field: repeated ahto.security.v1.Facet ecosystems = 7;
    */
   ecosystems: Facet[];
 
   /**
+   * Matches whose CVE is in KEV.
+   *
    * @generated from field: int64 kev = 8;
    */
   kev: bigint;
 
   /**
+   * Matches with a fix known.
+   *
    * @generated from field: int64 fixable = 9;
    */
   fixable: bigint;
 
   /**
+   * The lake manifest the advisories were read from.
+   *
    * @generated from field: int64 manifest_seq = 10;
    */
   manifestSeq: bigint;
@@ -1780,6 +1938,8 @@ export const ListFindingsResponseSchema: GenMessage<ListFindingsResponse> = /*@_
   messageDesc(file_ahto_security_v1_security, 30);
 
 /**
+ * StreamFindingsRequest is the input of StreamFindings.
+ *
  * @generated from message ahto.security.v1.StreamFindingsRequest
  */
 export type StreamFindingsRequest = Message<"ahto.security.v1.StreamFindingsRequest"> & {
@@ -1892,11 +2052,15 @@ export type StreamFindingsResponse = Message<"ahto.security.v1.StreamFindingsRes
   repo: string;
 
   /**
+   * The full commit id read; set on the last message.
+   *
    * @generated from field: string commit = 5;
    */
   commit: string;
 
   /**
+   * The code scan; set on the last message when a code kind was asked.
+   *
    * @generated from field: ahto.security.v1.CodeScan code = 6;
    */
   code?: CodeScan | undefined;
@@ -2157,7 +2321,9 @@ export const FindingOrderSchema: GenEnum<FindingOrder> = /*@__PURE__*/
  */
 export const SecurityService: GenService<{
   /**
-   * Lists the feeds of the last sync and how each went.
+   * Lists the advisory feeds as the last sync left them, with how each one went. Takes no
+   * arguments. The list is empty before the first sync. Fails with UNAVAILABLE while the
+   * lake is not open.
    *
    * @generated from rpc ahto.security.v1.SecurityService.GetSources
    */
@@ -2167,9 +2333,13 @@ export const SecurityService: GenService<{
     output: typeof GetSourcesResponseSchema;
   },
   /**
-   * Downloads the feeds and replaces the advisory tables, streaming progress as it goes.
-   * The last message has report set. Refused in public mode. Over REST it is a
-   * server-sent event stream.
+   * Downloads the advisory feeds and replaces the advisory tables of the lake in one run.
+   * Pass feeds to sync only some of them, or offline to read the kept copies without
+   * downloading. This writes the lake. It is a server stream: each message reports one
+   * step of one feed, and the last message has report set. A feed that fails keeps its
+   * earlier copy; the call fails only when no feed could be read. Fails with
+   * INVALID_ARGUMENT for an unknown feed name, and with PERMISSION_DENIED in public mode.
+   * Over REST it is a server-sent event stream.
    *
    * @generated from rpc ahto.security.v1.SecurityService.SyncAdvisories
    */
@@ -2179,7 +2349,11 @@ export const SecurityService: GenService<{
     output: typeof SyncAdvisoriesResponseSchema;
   },
   /**
-   * Searches the advisories: words, ids, packages, filters, facets and pages.
+   * Searches the advisories and returns one page of matches with facet counts for the
+   * whole result. Pass words, an ecosystem, a package, a minimum severity, KEV or EPSS
+   * filters, an order, and page_size and page_token (default 50, at most 200). Withdrawn
+   * advisories are left out unless asked for. Fails with INVALID_ARGUMENT for a bad page
+   * size or token, and with UNAVAILABLE while the lake is not open.
    *
    * @generated from rpc ahto.security.v1.SecurityService.SearchAdvisories
    */
@@ -2191,6 +2365,8 @@ export const SecurityService: GenService<{
   /**
    * Gets one advisory by its id or any alias, with its affected ranges, references, the
    * KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
+   * Fails with INVALID_ARGUMENT when id is empty and with NOT_FOUND when no advisory has
+   * that id or alias.
    *
    * @generated from rpc ahto.security.v1.SecurityService.GetAdvisory
    */
@@ -2200,8 +2376,11 @@ export const SecurityService: GenService<{
     output: typeof GetAdvisoryResponseSchema;
   },
   /**
-   * How safe a repository is at a commit: its findings by severity, a grade, its
-   * dependencies, its manifests, and what the advisories say of the packages it uses.
+   * Gets how safe a repository is at a commit: a grade from A to F, its findings by
+   * severity, its dependencies, its manifests, and what the advisories say of the
+   * packages it uses. Pass repo and, optionally, a commit or ref (the default branch head
+   * when empty). Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when
+   * the repository or commit is not in the lake.
    *
    * @generated from rpc ahto.security.v1.SecurityService.GetPosture
    */
@@ -2211,7 +2390,11 @@ export const SecurityService: GenService<{
     output: typeof GetPostureResponseSchema;
   },
   /**
-   * Lists the packages a repository's manifests and lockfiles pin at a commit.
+   * Lists the packages a repository's manifests and lockfiles pin at a commit, one entry
+   * per ecosystem, name and version. Filter by ecosystem, words in the name, direct only,
+   * or vulnerable only. Paged with page_size (default 200, at most 1000) and page_token.
+   * Fails with INVALID_ARGUMENT for a bad argument and with NOT_FOUND when the repository
+   * or commit is not in the lake.
    *
    * @generated from rpc ahto.security.v1.SecurityService.ListDependencies
    */
@@ -2221,9 +2404,12 @@ export const SecurityService: GenService<{
     output: typeof ListDependenciesResponseSchema;
   },
   /**
-   * Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
-   * a version an advisory says is affected (vulnerable_dependency), or the commit itself
-   * inside an advisory's GIT range (vulnerable_commit).
+   * Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned
+   * at an affected version (vulnerable_dependency), the commit inside an advisory's GIT
+   * range (vulnerable_commit), and, when asked for by kinds, secrets, dangerous calls and
+   * sensitive files found in the files. Filters, order and paging (page_size default 100,
+   * at most 500) are in the request. Fails with INVALID_ARGUMENT for a bad argument and
+   * with NOT_FOUND when the repository or commit is not in the lake.
    *
    * @generated from rpc ahto.security.v1.SecurityService.ListFindings
    */
@@ -2233,10 +2419,10 @@ export const SecurityService: GenService<{
     output: typeof ListFindingsResponseSchema;
   },
   /**
-   * Sends the findings of a repository at a commit as they are found, with the filters of
-   * ListFindings: the advisory findings first, then the code findings as the files are
-   * scanned, then a last message with phase done and the counts. Over REST it is a
-   * server-sent event stream.
+   * Streams the findings of a repository at a commit as they are found, with the filters
+   * of ListFindings but no paging: the advisory findings first, then the code findings as
+   * the files are scanned, then a last message with phase done and the counts. Fails like
+   * ListFindings. Over REST it is a server-sent event stream.
    *
    * @generated from rpc ahto.security.v1.SecurityService.StreamFindings
    */

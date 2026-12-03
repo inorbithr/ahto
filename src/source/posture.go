@@ -30,6 +30,36 @@ type analysis struct {
 	repo string
 }
 
+// cacheSize estimates the memory of an analysis for the kept cache: its manifests,
+// packages, findings and the paths they name, each with a rough fixed cost.
+func (a *analysis) cacheSize() int64 {
+	if a.Analysis == nil {
+		return unknownSize
+	}
+	n := int64(256 + len(a.repo) + 96*len(a.Manifests))
+	for _, p := range a.Packages {
+		n += 128 + int64(len(p.Name)+len(p.Version))
+		for _, path := range p.Paths {
+			n += int64(len(path)) + 16
+		}
+	}
+	findings := func(fs []query.Finding) int64 {
+		var m int64
+		for _, f := range fs {
+			m += 512 + int64(len(f.Package))
+			for _, path := range f.Paths {
+				m += int64(len(path)) + 16
+			}
+		}
+		return m
+	}
+	n += findings(a.Findings)
+	if a.Code != nil {
+		n += findings(a.Code.Findings)
+	}
+	return n
+}
+
 // analyse is the analysis of repo at rev (a full id, a ref, or empty for the default
 // branch head), read once per commit and lake manifest and shared by the calls that ask
 // at the same time (flight.go). seq is that manifest.
@@ -178,17 +208,55 @@ func (s *Server) warm(st *state) {
 		}
 		ev.Str("repo", row.DisplayName).Int64("manifest_seq", st.seq).Dur("took", time.Since(start)).Msg("source: security warmed")
 	}
+	// The code indexes last, one at a time: a code search finds its index ready instead
+	// of running git grep while the first one builds (ADR 0045).
+	for _, row := range st.live {
+		select {
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		r, ok := st.repos[row.RepoID]
+		if !ok || s.codeIndexes == nil {
+			continue
+		}
+		if !s.hold(st) {
+			return
+		}
+		head, err := r.Head(s.ctx, "commit")
+		if err == nil {
+			_, err = s.codeIndex(s.ctx, st, r, head, true)
+		}
+		st.users.Done()
+		if err != nil {
+			s.logger.Warn().Err(err).Str("repo", row.DisplayName).Msg("source: code index not warmed")
+		}
+	}
 }
 
 // feedsOf names the advisory, KEV and EPSS files of the manifests, the tables a security
 // analysis matches dependencies against: a hash of their paths, which change with every
 // write.
 func feedsOf(ms ...lake.Manifest) string {
+	return filesOf(func(t string) bool { return strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" }, ms...)
+}
+
+// loginsOf names the author_logins files of the manifests: the GitHub accounts a file's
+// owners and last change show, which a sync adds without a new snapshot (ResolveLogins).
+func loginsOf(ms ...lake.Manifest) string {
+	return filesOf(func(t string) bool { return t == lake.TableAuthorLogins }, ms...)
+}
+
+// filesOf is a hash of the paths of the files of the manifests' tables that keep selects. A
+// lake file is never rewritten, so the answers that read those tables change when it does.
+func filesOf(keep func(table string) bool, ms ...lake.Manifest) string {
 	h := sha256.New()
 	for _, m := range ms {
 		var names []string
 		for t := range m.Tables {
-			if strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" {
+			if keep(t) {
 				names = append(names, t)
 			}
 		}

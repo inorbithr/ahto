@@ -1955,7 +1955,7 @@ var File_ahto_function_v1_service_proto protoreflect.FileDescriptor
 
 const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
+	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
 	"\fFunctionInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x123\n" +
@@ -2005,10 +2005,10 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x05Facet\x12\x14\n" +
 	"\x05field\x18\x01 \x01(\tR\x05field\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x05R\x05count\" \n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\"%\n" +
 	"\n" +
-	"GetRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"I\n" +
+	"GetRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"I\n" +
 	"\vGetResponse\x12:\n" +
 	"\bfunction\x18\x01 \x01(\v2\x1e.ahto.function.v1.FunctionInfoR\bfunction\"<\n" +
 	"\x06Upload\x12\x1a\n" +
@@ -2028,12 +2028,12 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x06source\"e\n" +
 	"\vAddResponse\x12:\n" +
 	"\bfunction\x18\x01 \x01(\v2\x1e.ahto.function.v1.FunctionInfoR\bfunction\x12\x1a\n" +
-	"\breplaced\x18\x02 \x01(\bR\breplaced\"#\n" +
-	"\rRemoveRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x10\n" +
-	"\x0eRemoveResponse\"\xbd\x02\n" +
-	"\vCallRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
+	"\breplaced\x18\x02 \x01(\bR\breplaced\"(\n" +
+	"\rRemoveRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"\x10\n" +
+	"\x0eRemoveResponse\"\xc2\x02\n" +
+	"\vCallRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x02 \x01(\tR\n" +
 	"repository\x12\x1d\n" +
@@ -2091,19 +2091,19 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"durationMs\x12\x1e\n" +
 	"\n" +
 	"repository\x18\f \x01(\tR\n" +
-	"repository\"%\n" +
-	"\x0fListRunsRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"E\n" +
+	"repository\"*\n" +
+	"\x0fListRunsRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"E\n" +
 	"\x10ListRunsResponse\x121\n" +
-	"\x04runs\x18\x01 \x03(\v2\x1d.ahto.function.v1.FunctionRunR\x04runs\"&\n" +
-	"\x10WatchRunsRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\\\n" +
+	"\x04runs\x18\x01 \x03(\v2\x1d.ahto.function.v1.FunctionRunR\x04runs\"+\n" +
+	"\x10WatchRunsRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\"\\\n" +
 	"\x11WatchRunsResponse\x12\x14\n" +
 	"\x05reset\x18\x01 \x01(\bR\x05reset\x121\n" +
-	"\x04runs\x18\x02 \x03(\v2\x1d.ahto.function.v1.FunctionRunR\x04runs\"3\n" +
-	"\rGetRunRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\"A\n" +
+	"\x04runs\x18\x02 \x03(\v2\x1d.ahto.function.v1.FunctionRunR\x04runs\"=\n" +
+	"\rGetRunRequest\x12\x17\n" +
+	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\x12\x13\n" +
+	"\x02id\x18\x02 \x01(\tB\x03\xe0A\x02R\x02id\"A\n" +
 	"\x0eGetRunResponse\x12/\n" +
 	"\x03run\x18\x01 \x01(\v2\x1d.ahto.function.v1.FunctionRunR\x03run2\xdc\a\n" +
 	"\x0fFunctionService\x12\\\n" +

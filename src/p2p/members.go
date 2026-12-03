@@ -48,6 +48,8 @@ var (
 	ErrFork = errors.New("p2p: fork in the membership log")
 	// ErrGap is an entry past the next index.
 	ErrGap = errors.New("p2p: the membership entries skip an index")
+	// ErrInviteSpent is an admit that names an invite another peer was admitted under.
+	ErrInviteSpent = errors.New("p2p: the invite is spent")
 	// ErrBadEntry is an entry that does not check: signature, signer, chain or content.
 	ErrBadEntry = errors.New("p2p: bad membership entry")
 )
@@ -67,9 +69,12 @@ type Entry struct {
 	Name    string    `json:"name,omitempty"`
 	Roles   []string  `json:"roles,omitempty"`
 	Expires time.Time `json:"expires,omitzero"`
-	Key     string    `json:"key,omitempty"` // genesis: the CA; delegate, undelegate: the admin key
-	Signer  string    `json:"signer"`        // ed25519:<base64>
-	Sig     []byte    `json:"sig,omitempty"` // over signContext + the entry without Sig
+	// Invite is the id of the invite this admit spends (cli/p2p_invite.go). The log
+	// refuses a second peer under the same id, so an invite admits one node.
+	Invite string `json:"invite,omitempty"`
+	Key    string `json:"key,omitempty"` // genesis: the CA; delegate, undelegate: the admin key
+	Signer string `json:"signer"`        // ed25519:<base64>
+	Sig    []byte `json:"sig,omitempty"` // over signContext + the entry without Sig
 }
 
 func (e Entry) signed() []byte {
@@ -119,20 +124,31 @@ type Log struct {
 	mu      sync.RWMutex
 	network string
 	ca      string // ed25519:<base64>; from the config, else from the genesis
+	pin     string // the genesis hash the node saved at join; "": any genesis of ca
 	entries []Entry
 	hashes  []string
 	admins  map[string]bool
 	members map[peer.ID]*Member
+	spent   map[string]peer.ID // invite id -> the peer it admitted
 }
 
 // NewLog is an empty log of network. ca is the CA public key the genesis must carry; nil
 // takes the key of whatever genesis comes first, which only the admin tools do.
 func NewLog(network string, ca ed25519.PublicKey) *Log {
-	l := &Log{network: network, admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	l := &Log{network: network, admins: map[string]bool{}, members: map[peer.ID]*Member{}, spent: map[string]peer.ID{}}
 	if ca != nil {
 		l.ca = FormatCA(ca)
 	}
 	return l
+}
+
+// Pin makes the log refuse a genesis that does not hash to fingerprint (a log's
+// Fingerprint), the one the join saved. Empty takes any genesis the CA signed. Call it
+// before the first Merge.
+func (l *Log) Pin(fingerprint string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pin = fingerprint
 }
 
 // PublicCA is the "ed25519:<base64>" public key of a private key.
@@ -235,6 +251,28 @@ func (l *Log) Member(id peer.ID) (Member, bool) {
 	return c, true
 }
 
+// MemberAt is what the log held about id at time at: the entries stamped at or before at,
+// applied in index order by the same apply the live view uses, and no later one. Live(at)
+// on the answer says whether it could connect then. A later revoke, expiry change or
+// rename does not show; a log that never named id gives false.
+func (l *Log) MemberAt(id peer.ID, at time.Time) (Member, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	past := &Log{admins: map[string]bool{}, members: map[peer.ID]*Member{}, spent: map[string]peer.ID{}}
+	for _, e := range l.entries {
+		if e.Time.After(at) {
+			continue
+		}
+		past.apply(e)
+	}
+	m, ok := past.members[id]
+	if !ok {
+		return Member{}, false
+	}
+	m.Roles = slices.Clone(m.Roles)
+	return *m, true
+}
+
 // Members are every peer the log names, revoked ones too, by name then id.
 func (l *Log) Members() []Member {
 	l.mu.RLock()
@@ -319,6 +357,9 @@ func (l *Log) check(e Entry) error {
 		if l.ca != "" && e.Key != l.ca {
 			return errors.New("the genesis names another CA than this node's config")
 		}
+		if l.pin != "" && e.hash() != l.pin {
+			return fmt.Errorf("the genesis hashes to %s, not the fingerprint %s this node saved when it joined", short(e.hash()), short(l.pin))
+		}
 	case ActAdmit, ActRevoke:
 		if !l.admins[e.Signer] {
 			return errors.New("the signer is not the CA or a key it delegated")
@@ -329,6 +370,11 @@ func (l *Log) check(e Entry) error {
 		for _, r := range e.Roles {
 			if !slices.Contains(Roles, r) {
 				return fmt.Errorf("role %q is not one of %v", r, Roles)
+			}
+		}
+		if e.Action == ActAdmit && e.Invite != "" {
+			if by, ok := l.spent[e.Invite]; ok && by.String() != e.Peer {
+				return fmt.Errorf("%w: invite %s admitted %s already", ErrInviteSpent, short(e.Invite), by)
 			}
 		}
 	case ActDelegate, ActUndelegate:
@@ -364,6 +410,9 @@ func (l *Log) apply(e Entry) {
 			roles = []string{RoleMember}
 		}
 		l.members[id] = &Member{ID: id, Name: e.Name, Roles: roles, Expires: e.Expires, Since: e.Index}
+		if e.Invite != "" {
+			l.spent[e.Invite] = id
+		}
 	case ActRevoke:
 		id, _ := peer.Decode(e.Peer)
 		m, ok := l.members[id]
@@ -452,14 +501,15 @@ func ReadEntries(path string) ([]Entry, error) {
 	return out, sc.Err()
 }
 
-// LoadLog reads the log of network at path, checking every entry. A missing file is an
-// empty log.
-func LoadLog(path, network string, ca ed25519.PublicKey) (*Log, error) {
+// LoadLog reads the log of network at path, checking every entry, and the genesis against
+// fingerprint when it is not empty (Pin). A missing file is an empty log.
+func LoadLog(path, network string, ca ed25519.PublicKey, fingerprint string) (*Log, error) {
 	entries, err := ReadEntries(path)
 	if err != nil {
 		return nil, err
 	}
 	l := NewLog(network, ca)
+	l.Pin(fingerprint)
 	if _, err := l.Merge(entries); err != nil {
 		return nil, fmt.Errorf("p2p: %s: %w", path, err)
 	}

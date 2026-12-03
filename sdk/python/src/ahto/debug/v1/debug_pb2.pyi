@@ -2,6 +2,7 @@ import datetime
 
 from ahto.base.v1 import options_pb2 as _options_pb2
 from google.api import annotations_pb2 as _annotations_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -28,20 +29,28 @@ class CodeRef(_message.Message):
     def __init__(self, repository: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., line: _Optional[int] = ..., function: _Optional[str] = ..., modified: _Optional[bool] = ...) -> None: ...
 
 class Build(_message.Message):
-    __slots__ = ("version", "commit", "repository", "modified", "first_seen", "last_seen")
+    __slots__ = ("version", "commit", "repository", "modified", "first_seen", "last_seen", "traces", "errors", "logs", "crashes")
     VERSION_FIELD_NUMBER: _ClassVar[int]
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     MODIFIED_FIELD_NUMBER: _ClassVar[int]
     FIRST_SEEN_FIELD_NUMBER: _ClassVar[int]
     LAST_SEEN_FIELD_NUMBER: _ClassVar[int]
+    TRACES_FIELD_NUMBER: _ClassVar[int]
+    ERRORS_FIELD_NUMBER: _ClassVar[int]
+    LOGS_FIELD_NUMBER: _ClassVar[int]
+    CRASHES_FIELD_NUMBER: _ClassVar[int]
     version: str
     commit: str
     repository: str
     modified: bool
     first_seen: _timestamp_pb2.Timestamp
     last_seen: _timestamp_pb2.Timestamp
-    def __init__(self, version: _Optional[str] = ..., commit: _Optional[str] = ..., repository: _Optional[str] = ..., modified: _Optional[bool] = ..., first_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    traces: int
+    errors: int
+    logs: int
+    crashes: int
+    def __init__(self, version: _Optional[str] = ..., commit: _Optional[str] = ..., repository: _Optional[str] = ..., modified: _Optional[bool] = ..., first_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_seen: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., traces: _Optional[int] = ..., errors: _Optional[int] = ..., logs: _Optional[int] = ..., crashes: _Optional[int] = ...) -> None: ...
 
 class Target(_message.Message):
     __slots__ = ("service", "builds", "traces", "errors", "logs", "crashes", "last_seen")
@@ -188,7 +197,7 @@ class GetTraceResponse(_message.Message):
     def __init__(self, summary: _Optional[_Union[TraceSummary, _Mapping]] = ..., spans: _Optional[_Iterable[_Union[Span, _Mapping]]] = ..., logs: _Optional[_Iterable[_Union[LogRecord, _Mapping]]] = ...) -> None: ...
 
 class LogRecord(_message.Message):
-    __slots__ = ("time", "service", "severity", "body", "trace_id", "span_id", "attributes", "code")
+    __slots__ = ("time", "service", "severity", "body", "trace_id", "span_id", "attributes", "code", "probe_id")
     TIME_FIELD_NUMBER: _ClassVar[int]
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     SEVERITY_FIELD_NUMBER: _ClassVar[int]
@@ -197,6 +206,7 @@ class LogRecord(_message.Message):
     SPAN_ID_FIELD_NUMBER: _ClassVar[int]
     ATTRIBUTES_FIELD_NUMBER: _ClassVar[int]
     CODE_FIELD_NUMBER: _ClassVar[int]
+    PROBE_ID_FIELD_NUMBER: _ClassVar[int]
     time: _timestamp_pb2.Timestamp
     service: str
     severity: str
@@ -205,10 +215,11 @@ class LogRecord(_message.Message):
     span_id: str
     attributes: _containers.RepeatedCompositeFieldContainer[Attribute]
     code: CodeRef
-    def __init__(self, time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., service: _Optional[str] = ..., severity: _Optional[str] = ..., body: _Optional[str] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ...) -> None: ...
+    probe_id: str
+    def __init__(self, time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., service: _Optional[str] = ..., severity: _Optional[str] = ..., body: _Optional[str] = ..., trace_id: _Optional[str] = ..., span_id: _Optional[str] = ..., attributes: _Optional[_Iterable[_Union[Attribute, _Mapping]]] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ..., probe_id: _Optional[str] = ...) -> None: ...
 
 class ListLogsRequest(_message.Message):
-    __slots__ = ("service", "min_severity", "trace_id", "query", "since", "page_size", "page_token")
+    __slots__ = ("service", "min_severity", "trace_id", "query", "since", "page_size", "page_token", "probe_id")
     SERVICE_FIELD_NUMBER: _ClassVar[int]
     MIN_SEVERITY_FIELD_NUMBER: _ClassVar[int]
     TRACE_ID_FIELD_NUMBER: _ClassVar[int]
@@ -216,6 +227,7 @@ class ListLogsRequest(_message.Message):
     SINCE_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    PROBE_ID_FIELD_NUMBER: _ClassVar[int]
     service: str
     min_severity: str
     trace_id: str
@@ -223,7 +235,8 @@ class ListLogsRequest(_message.Message):
     since: _timestamp_pb2.Timestamp
     page_size: int
     page_token: str
-    def __init__(self, service: _Optional[str] = ..., min_severity: _Optional[str] = ..., trace_id: _Optional[str] = ..., query: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+    probe_id: str
+    def __init__(self, service: _Optional[str] = ..., min_severity: _Optional[str] = ..., trace_id: _Optional[str] = ..., query: _Optional[str] = ..., since: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., probe_id: _Optional[str] = ...) -> None: ...
 
 class ListLogsResponse(_message.Message):
     __slots__ = ("logs", "next_page_token")
@@ -348,3 +361,195 @@ class GetCrashResponse(_message.Message):
     trace_id: str
     raw: str
     def __init__(self, summary: _Optional[_Union[CrashSummary, _Mapping]] = ..., crashing: _Optional[_Union[Goroutine, _Mapping]] = ..., groups: _Optional[_Iterable[_Union[GoroutineGroup, _Mapping]]] = ..., trace_id: _Optional[str] = ..., raw: _Optional[str] = ...) -> None: ...
+
+class Probe(_message.Message):
+    __slots__ = ("id", "service", "version", "file", "line", "kind", "message", "state", "requested_by", "approved_by", "create_time", "approve_time", "end_time", "expire_time", "hits", "max_hits", "code")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REQUESTED_BY_FIELD_NUMBER: _ClassVar[int]
+    APPROVED_BY_FIELD_NUMBER: _ClassVar[int]
+    CREATE_TIME_FIELD_NUMBER: _ClassVar[int]
+    APPROVE_TIME_FIELD_NUMBER: _ClassVar[int]
+    END_TIME_FIELD_NUMBER: _ClassVar[int]
+    EXPIRE_TIME_FIELD_NUMBER: _ClassVar[int]
+    HITS_FIELD_NUMBER: _ClassVar[int]
+    MAX_HITS_FIELD_NUMBER: _ClassVar[int]
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    service: str
+    version: str
+    file: str
+    line: int
+    kind: str
+    message: str
+    state: str
+    requested_by: str
+    approved_by: str
+    create_time: _timestamp_pb2.Timestamp
+    approve_time: _timestamp_pb2.Timestamp
+    end_time: _timestamp_pb2.Timestamp
+    expire_time: _timestamp_pb2.Timestamp
+    hits: int
+    max_hits: int
+    code: CodeRef
+    def __init__(self, id: _Optional[str] = ..., service: _Optional[str] = ..., version: _Optional[str] = ..., file: _Optional[str] = ..., line: _Optional[int] = ..., kind: _Optional[str] = ..., message: _Optional[str] = ..., state: _Optional[str] = ..., requested_by: _Optional[str] = ..., approved_by: _Optional[str] = ..., create_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., approve_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., end_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., expire_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., hits: _Optional[int] = ..., max_hits: _Optional[int] = ..., code: _Optional[_Union[CodeRef, _Mapping]] = ...) -> None: ...
+
+class CreateProbeRequest(_message.Message):
+    __slots__ = ("service", "version", "file", "line", "kind", "message")
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    service: str
+    version: str
+    file: str
+    line: int
+    kind: str
+    message: str
+    def __init__(self, service: _Optional[str] = ..., version: _Optional[str] = ..., file: _Optional[str] = ..., line: _Optional[int] = ..., kind: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+
+class CreateProbeResponse(_message.Message):
+    __slots__ = ("probe",)
+    PROBE_FIELD_NUMBER: _ClassVar[int]
+    probe: Probe
+    def __init__(self, probe: _Optional[_Union[Probe, _Mapping]] = ...) -> None: ...
+
+class ApproveProbeRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class ApproveProbeResponse(_message.Message):
+    __slots__ = ("probe",)
+    PROBE_FIELD_NUMBER: _ClassVar[int]
+    probe: Probe
+    def __init__(self, probe: _Optional[_Union[Probe, _Mapping]] = ...) -> None: ...
+
+class ListProbesRequest(_message.Message):
+    __slots__ = ("service", "state", "page_size", "page_token")
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
+    PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    service: str
+    state: str
+    page_size: int
+    page_token: str
+    def __init__(self, service: _Optional[str] = ..., state: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
+
+class ListProbesResponse(_message.Message):
+    __slots__ = ("probes", "next_page_token")
+    PROBES_FIELD_NUMBER: _ClassVar[int]
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    probes: _containers.RepeatedCompositeFieldContainer[Probe]
+    next_page_token: str
+    def __init__(self, probes: _Optional[_Iterable[_Union[Probe, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+
+class RemoveProbeRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class RemoveProbeResponse(_message.Message):
+    __slots__ = ("probe",)
+    PROBE_FIELD_NUMBER: _ClassVar[int]
+    probe: Probe
+    def __init__(self, probe: _Optional[_Union[Probe, _Mapping]] = ...) -> None: ...
+
+class GetNodeStatsRequest(_message.Message):
+    __slots__ = ("window_seconds",)
+    WINDOW_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    window_seconds: int
+    def __init__(self, window_seconds: _Optional[int] = ...) -> None: ...
+
+class GetNodeStatsResponse(_message.Message):
+    __slots__ = ("schema", "body", "fingerprint", "key", "signature")
+    SCHEMA_FIELD_NUMBER: _ClassVar[int]
+    BODY_FIELD_NUMBER: _ClassVar[int]
+    FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
+    schema: str
+    body: str
+    fingerprint: str
+    key: str
+    signature: str
+    def __init__(self, schema: _Optional[str] = ..., body: _Optional[str] = ..., fingerprint: _Optional[str] = ..., key: _Optional[str] = ..., signature: _Optional[str] = ...) -> None: ...
+
+class AgentSession(_message.Message):
+    __slots__ = ("id", "transport", "client", "start_time", "last_time", "calls", "errors")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    TRANSPORT_FIELD_NUMBER: _ClassVar[int]
+    CLIENT_FIELD_NUMBER: _ClassVar[int]
+    START_TIME_FIELD_NUMBER: _ClassVar[int]
+    LAST_TIME_FIELD_NUMBER: _ClassVar[int]
+    CALLS_FIELD_NUMBER: _ClassVar[int]
+    ERRORS_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    transport: str
+    client: str
+    start_time: _timestamp_pb2.Timestamp
+    last_time: _timestamp_pb2.Timestamp
+    calls: int
+    errors: int
+    def __init__(self, id: _Optional[str] = ..., transport: _Optional[str] = ..., client: _Optional[str] = ..., start_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., last_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., calls: _Optional[int] = ..., errors: _Optional[int] = ...) -> None: ...
+
+class AgentCall(_message.Message):
+    __slots__ = ("seq", "time", "tool", "duration_ms", "error", "arguments", "arguments_cut", "result", "result_cut", "result_bytes")
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    TIME_FIELD_NUMBER: _ClassVar[int]
+    TOOL_FIELD_NUMBER: _ClassVar[int]
+    DURATION_MS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_FIELD_NUMBER: _ClassVar[int]
+    ARGUMENTS_CUT_FIELD_NUMBER: _ClassVar[int]
+    RESULT_FIELD_NUMBER: _ClassVar[int]
+    RESULT_CUT_FIELD_NUMBER: _ClassVar[int]
+    RESULT_BYTES_FIELD_NUMBER: _ClassVar[int]
+    seq: int
+    time: _timestamp_pb2.Timestamp
+    tool: str
+    duration_ms: int
+    error: str
+    arguments: str
+    arguments_cut: bool
+    result: str
+    result_cut: bool
+    result_bytes: int
+    def __init__(self, seq: _Optional[int] = ..., time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., tool: _Optional[str] = ..., duration_ms: _Optional[int] = ..., error: _Optional[str] = ..., arguments: _Optional[str] = ..., arguments_cut: _Optional[bool] = ..., result: _Optional[str] = ..., result_cut: _Optional[bool] = ..., result_bytes: _Optional[int] = ...) -> None: ...
+
+class ListAgentSessionsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ListAgentSessionsResponse(_message.Message):
+    __slots__ = ("sessions", "enabled")
+    SESSIONS_FIELD_NUMBER: _ClassVar[int]
+    ENABLED_FIELD_NUMBER: _ClassVar[int]
+    sessions: _containers.RepeatedCompositeFieldContainer[AgentSession]
+    enabled: bool
+    def __init__(self, sessions: _Optional[_Iterable[_Union[AgentSession, _Mapping]]] = ..., enabled: _Optional[bool] = ...) -> None: ...
+
+class GetAgentSessionRequest(_message.Message):
+    __slots__ = ("id",)
+    ID_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    def __init__(self, id: _Optional[str] = ...) -> None: ...
+
+class GetAgentSessionResponse(_message.Message):
+    __slots__ = ("session", "calls")
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    CALLS_FIELD_NUMBER: _ClassVar[int]
+    session: AgentSession
+    calls: _containers.RepeatedCompositeFieldContainer[AgentCall]
+    def __init__(self, session: _Optional[_Union[AgentSession, _Mapping]] = ..., calls: _Optional[_Iterable[_Union[AgentCall, _Mapping]]] = ...) -> None: ...

@@ -147,6 +147,12 @@ func Start(ctx context.Context, cfg Config) (*Agent, error) {
 		resource: &resourcepb.Resource{Attributes: attrs},
 		q:        make(chan *logspb.LogRecord, queueSize), flushc: make(chan flushReq), stop: stop, done: make(chan struct{}),
 	}
+	regMu.Lock()
+	current = a
+	for _, s := range registry {
+		a.adopt(s)
+	}
+	regMu.Unlock()
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); a.poll(ctx) }()
@@ -162,12 +168,43 @@ func (a *Agent) Site(file string, line int) *Site {
 	if a == nil {
 		return nil
 	}
-	s := &Site{a: a, file: file, line: int32(line)} //nolint:gosec // a line number fits
+	s := &Site{file: file, line: int32(line)} //nolint:gosec // a line number fits
+	s.a.Store(a)
 	a.mu.Lock()
 	a.sites = append(a.sites, s)
 	s.arm(a.live)
 	a.mu.Unlock()
 	return s
+}
+
+var (
+	regMu    sync.Mutex
+	registry []*Site // sites made with SiteAt, which the next Start adopts
+	current  *Agent  // the agent Start made last and Close has not stopped
+)
+
+// SiteAt is Site on the agent Start made last, for code the build rewriter placed sites
+// in (src/debug/rewrite): it runs at package start up, before the service starts its
+// agent. The site is off until an agent starts, and then follows it; a second Start
+// takes the sites over.
+func SiteAt(file string, line int) *Site {
+	s := &Site{file: file, line: int32(line)} //nolint:gosec // a line number fits
+	regMu.Lock()
+	defer regMu.Unlock()
+	registry = append(registry, s)
+	if current != nil {
+		current.adopt(s)
+	}
+	return s
+}
+
+// adopt makes s one of a's sites.
+func (a *Agent) adopt(s *Site) {
+	s.a.Store(a)
+	a.mu.Lock()
+	a.sites = append(a.sites, s)
+	s.arm(a.live)
+	a.mu.Unlock()
 }
 
 // Refresh asks the gateway for the build's probes now and arms the sites they name. On an
@@ -215,6 +252,11 @@ func (a *Agent) Close(ctx context.Context) error {
 		a.stop()
 		<-a.done
 		a.apply(nil)
+		regMu.Lock()
+		if current == a {
+			current = nil
+		}
+		regMu.Unlock()
 	})
 	return err
 }
@@ -363,7 +405,7 @@ func (a *Agent) post(ctx context.Context, recs []*logspb.LogRecord) error {
 
 // Site is one line of the service where a probe may be set. A nil *Site is always off.
 type Site struct {
-	a     *Agent
+	a     atomic.Pointer[Agent] // nil until an agent starts, for a site made with SiteAt
 	file  string
 	line  int32
 	armed atomic.Pointer[armed]
@@ -386,14 +428,15 @@ func (s *Site) On() bool {
 	if p := s.armed.Load(); p != nil && p.left.Load() > 0 {
 		return true
 	}
-	if s.a == nil {
+	a := s.a.Load()
+	if a == nil {
 		return false
 	}
-	if r := s.a.rec.Load(); r != nil {
+	if r := a.rec.Load(); r != nil {
 		if time.Now().Before(r.until) {
 			return true
 		}
-		s.a.rec.CompareAndSwap(r, nil)
+		a.rec.CompareAndSwap(r, nil)
 	}
 	return false
 }
@@ -406,7 +449,11 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 		return
 	}
 	defer func() { _ = recover() }()
-	if r := s.a.rec.Load(); r != nil && s.a.follow(ctx, s, r, vars) {
+	a := s.a.Load()
+	if a == nil {
+		return
+	}
+	if r := a.rec.Load(); r != nil && a.follow(ctx, s, r, vars) {
 		return
 	}
 	p := s.armed.Load()
@@ -419,15 +466,15 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 		return
 	}
 	if p.kind == "record" {
-		s.a.begin(ctx, s, p, now, vars)
+		a.begin(ctx, s, p, now, vars)
 		return
 	}
 	if p.left.Add(-1) < 0 {
 		return
 	}
-	rec := s.a.record(ctx, s, p, now, vars)
+	rec := a.record(ctx, s, p, now, vars)
 	rec.Attributes = append(rec.Attributes, at(userStack(), goid(), true)...)
-	s.a.send(rec)
+	a.send(rec)
 }
 
 // send queues a record without blocking; with the queue full it is dropped.

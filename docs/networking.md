@@ -154,7 +154,8 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
 from a file takes in a change on `SIGHUP`. A revoked peer's connections close as the entry
-arrives; the log keeps the revoke, since it is never trimmed.
+arrives, and a connection that was still being set up when the revoke landed closes the
+moment it registers; the log keeps the revoke, since it is never trimmed.
 
 ### A list network, with no CA
 
@@ -224,6 +225,7 @@ shows in `GET /v1/p2p/networks/{network}/self`.
 | `p2p init` | make this node's key for a network and print its peer ID |
 | `p2p id` | print this node's peer ID |
 | `p2p ca init` | make the CA key and the log's first entry; `--wait` waits for recovery to be ready |
+| `p2p ca checkpoint` | sign a log checkpoint now; the gateway must run with `authority.checkpoint_every` and hold the CA key (see [identity](identity.md)) |
 | `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`) |
 | `p2p revoke <peer id>` | sign a peer out |
 | `p2p network` | print the CA, its fingerprint and the members |
