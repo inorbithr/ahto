@@ -3151,8 +3151,10 @@ type GetFileResponse struct {
 	// The file's entry, as GetTree lists it.
 	Entry *TreeEntry `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	// The authors who changed the file most along the first-parent history, at most 10.
+	// Unset on a read of a range of lines (start_line or end_line).
 	Owners []*Owner `protobuf:"bytes,3,rep,name=owners,proto3" json:"owners,omitempty"`
 	// The files changed most often in the same commits, at most 10.
+	// Unset on a read of a range of lines (start_line or end_line).
 	CoChanges []*CoChange `protobuf:"bytes,4,rep,name=co_changes,json=coChanges,proto3" json:"co_changes,omitempty"`
 	// Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
 	RawUrl string `protobuf:"bytes,5,opt,name=raw_url,json=rawUrl,proto3" json:"raw_url,omitempty"`

@@ -91,7 +91,9 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 }
 
 // GetFile returns a file at a commit with its owners and co-changes, and with content set
-// its text, whole or a range of lines.
+// its text, whole or a range of lines. A range of lines answers the entry and the lines
+// without the owners and the co-changes: they were about half of such an answer, and an
+// agent reading lines asks who owns the file in a call of its own (Study 0009).
 func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
 	start, end := int(req.GetStartLine()), int(req.GetEndLine())
 	if start < 0 || end < 0 || (end > 0 && start > end) {
@@ -128,7 +130,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 			return nil
 		}
 	}
-	out, err := s.file(ctx, req, tr, gate)
+	out, err := s.file(ctx, req, tr, gate, start > 0 || end > 0)
 	// A range of lines asks for the text even without content: answering the entry alone
 	// gave an agent nothing and no reason (an MCP retest, 2026-11-27).
 	want := req.GetContent() || start > 0 || end > 0
@@ -181,7 +183,7 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 		return nil
 	}
 	sib := func(name string) []byte { // a lockfile reads its project file to tell direct packages
-		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil)
+		f, err := s.file(ctx, &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: commit, Path: path.Join(path.Dir(p), name)}, nil, nil, true)
 		if err != nil || f.GetRawUrl() == "" {
 			return nil
 		}
@@ -204,9 +206,15 @@ func (s *Server) manifestCounts(ctx context.Context, req *sourcev1.GetFileReques
 // of a file, and every refusal of one, reads the answer one call computed (RFC 0042).
 // tr, when not nil, collects the call's timings. gate, when not nil, may refuse the request
 // from the entry before the owners and co-changes are read; a refusal is not cached.
-func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *callTrace, gate func(query.Entry) error) (*sourcev1.GetFileResponse, error) {
+// entryOnly answers the entry without the owners and co-changes, under a key of its own;
+// a whole answer already kept serves it too.
+func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *callTrace, gate func(query.Entry) error, entryOnly bool) (*sourcev1.GetFileResponse, error) {
 	key := &sourcev1.GetFileRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: req.GetPath()}
-	return cachedTraced(ctx, s, "GetFile", req.GetRepo(), key, tr, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
+	method := "GetFile"
+	if entryOnly {
+		method = "GetFileEntry"
+	}
+	return cachedTraced(ctx, s, method, req.GetRepo(), key, tr, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
@@ -219,9 +227,20 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest, tr *cal
 		hide := s.public.Load()
 		ck := strings.Join([]string{"GetFile", st.lakeID, r.Row.RepoID, r.Snapshot, st.logins, strconv.FormatBool(hide), string(commit), req.GetPath()}, "\x00")
 		if v, ok := s.kept.get(ck); ok {
-			return v.(*sourcev1.GetFileResponse), nil
+			if !entryOnly {
+				return v.(*sourcev1.GetFileResponse), nil
+			}
+			out := proto.CloneOf(v.(*sourcev1.GetFileResponse))
+			out.Owners, out.CoChanges = nil, nil
+			return out, nil
 		}
-		f, err := r.FileTimed(ctx, commit, req.GetPath(), tr.fileTimings(), gate)
+		if entryOnly {
+			ck = "GetFileEntry" + ck[len("GetFile"):]
+			if v, ok := s.kept.get(ck); ok {
+				return v.(*sourcev1.GetFileResponse), nil
+			}
+		}
+		f, err := r.FileTimed(ctx, commit, req.GetPath(), tr.fileTimings(), gate, entryOnly)
 		if err != nil {
 			return nil, err
 		}

@@ -206,8 +206,11 @@ func isComment(n *tsn) bool { return strings.Contains(n.kind, "comment") }
 // the top-level symbol it is in.
 type tctx struct {
 	container string
-	class     bool // in a class, struct or impl body: functions are methods
-	iface     bool // in an interface or trait body
+	class     bool   // in a class, struct or impl body: functions are methods
+	iface     bool   // in an interface or trait body
+	hidden    bool   // in a Rust or Cairo module that is not plain pub: nothing inside is exported
+	mod       string // the innermost Rust or Cairo module, to match a pub use against
+	traitImpl bool   // in an impl of a trait: its items carry no visibility and take the trait's
 	fn        int32
 	top       int32
 }
@@ -243,6 +246,10 @@ type tsx struct {
 	declAt   []*tsn // the node each symbol was declared by
 	calls    []rawCall
 	refs     []rawRef
+	// pubUse and hiddenPub tie a Rust pub use back to an item in a private module
+	// (rustReexport).
+	pubUse    []lake.ImportRow
+	hiddenPub []hiddenItem
 }
 
 func treeSitter(lang string, src []byte, o Options) *Result {
@@ -636,6 +643,7 @@ var self = map[string]bool{"this": true, "self": true, "Self": true, "static": t
 // comments.
 func (t *tsx) finish() {
 	x := t.x
+	t.rustReexport()
 	for _, rc := range t.calls {
 		row := &t.res.Calls[rc.row]
 		if !rc.hasQual {

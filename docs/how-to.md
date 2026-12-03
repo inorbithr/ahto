@@ -57,6 +57,12 @@ same commands reach it through the gateway with `--gateway host:port`.
 Put the checks in `ci/checks.json`, then run `ahto check run` twice. The second run says
 `cached`. See [checks](checks.md).
 
+## Run only the tests your change reaches
+
+`ahto check affected -n` prints the test commands for the change since the merge base with
+the default branch; `ahto check affected` runs them. See
+[checks](checks.md#run-the-tests-a-change-reaches).
+
 ## Speed up a second Go build
 
 ```sh
