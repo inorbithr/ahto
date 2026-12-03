@@ -560,7 +560,6 @@ Chunk 1 is done when all of these hold:
     point to. They would need field-by-field slots from the rewriter (follow-up). A named pointer type is left out
     because `Ptr`'s `*T` cannot be inferred for it. `Ptr` reads shared memory when the site is on, so a concurrent
     writer shows up as a data race under `-race`; the same holds for any read of a shared value.
-||||||| ac5bf815
 - 2026-12-03: cost of an off site (issue 435, follow-up of 397).
   - **Asked:** a site at every statement cost 30 to 65 percent on tiny hot functions (Authorize, SessionGet, SeenHas
     above). Consider a site filter (skip small leaf functions, or a package allowlist).
