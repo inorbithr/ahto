@@ -76,11 +76,7 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	if path == "" {
 		return fmt.Errorf("set %s to the key file path", envPublishKeyFile)
 	}
-	k, _, err := p2p.LoadKey(path, true)
-	if err != nil {
-		return err
-	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(path, true)
 	if err != nil {
 		return err
 	}
@@ -130,11 +126,7 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if len(missing) > 0 {
 		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
 	}
-	k, _, err := p2p.LoadKey(os.Getenv(envPublishKeyFile), false)
-	if err != nil {
-		return err
-	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(os.Getenv(envPublishKeyFile), false)
 	if err != nil {
 		return err
 	}
