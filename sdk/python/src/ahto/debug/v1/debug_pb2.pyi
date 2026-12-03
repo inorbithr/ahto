@@ -454,6 +454,36 @@ class ListProbesResponse(_message.Message):
     next_page_token: str
     def __init__(self, probes: _Optional[_Iterable[_Union[Probe, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
 
+class GetProbeSitesRequest(_message.Message):
+    __slots__ = ("service", "version", "file")
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    service: str
+    version: str
+    file: str
+    def __init__(self, service: _Optional[str] = ..., version: _Optional[str] = ..., file: _Optional[str] = ...) -> None: ...
+
+class ProbeSite(_message.Message):
+    __slots__ = ("line", "function", "variables")
+    LINE_FIELD_NUMBER: _ClassVar[int]
+    FUNCTION_FIELD_NUMBER: _ClassVar[int]
+    VARIABLES_FIELD_NUMBER: _ClassVar[int]
+    line: int
+    function: str
+    variables: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, line: _Optional[int] = ..., function: _Optional[str] = ..., variables: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetProbeSitesResponse(_message.Message):
+    __slots__ = ("known", "file", "sites")
+    KNOWN_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    SITES_FIELD_NUMBER: _ClassVar[int]
+    known: bool
+    file: str
+    sites: _containers.RepeatedCompositeFieldContainer[ProbeSite]
+    def __init__(self, known: _Optional[bool] = ..., file: _Optional[str] = ..., sites: _Optional[_Iterable[_Union[ProbeSite, _Mapping]]] = ...) -> None: ...
+
 class RemoveProbeRequest(_message.Message):
     __slots__ = ("id",)
     ID_FIELD_NUMBER: _ClassVar[int]

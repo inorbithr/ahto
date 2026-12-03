@@ -15,7 +15,7 @@
       ":(exclude).env.example",
       ":(exclude,glob)*.md"
     ],
-    "proto": ["proto", "sdk/go", "mise.toml", "mise.lock"]
+    "proto": ["proto", "sdk", "mise.toml", "mise.lock"]
   },
   "checks": [
     {"name": "fmt:check", "run": "mise run fmt:check", "inputs": ["@go"]},
