@@ -22,6 +22,7 @@ class NameSource(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     NAME_SOURCE_EMAIL: _ClassVar[NameSource]
     NAME_SOURCE_COMMITTER: _ClassVar[NameSource]
     NAME_SOURCE_UNKNOWN: _ClassVar[NameSource]
+    NAME_SOURCE_COMMIT: _ClassVar[NameSource]
 
 class SearchKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -37,6 +38,7 @@ NAME_SOURCE_SIGNED_OFF_BY: NameSource
 NAME_SOURCE_EMAIL: NameSource
 NAME_SOURCE_COMMITTER: NameSource
 NAME_SOURCE_UNKNOWN: NameSource
+NAME_SOURCE_COMMIT: NameSource
 SEARCH_KIND_UNSPECIFIED: SearchKind
 SEARCH_KIND_FILE: SearchKind
 SEARCH_KIND_SYMBOL: SearchKind
@@ -543,7 +545,7 @@ class GetFileRequest(_message.Message):
     def __init__(self, repo: _Optional[str] = ..., commit: _Optional[str] = ..., path: _Optional[str] = ..., content: _Optional[bool] = ..., start_line: _Optional[int] = ..., end_line: _Optional[int] = ...) -> None: ...
 
 class GetFileResponse(_message.Message):
-    __slots__ = ("commit", "entry", "owners", "co_changes", "raw_url", "text", "binary", "total_lines", "truncated", "next_start_line")
+    __slots__ = ("commit", "entry", "owners", "co_changes", "raw_url", "text", "binary", "total_lines", "truncated", "next_start_line", "manifest")
     COMMIT_FIELD_NUMBER: _ClassVar[int]
     ENTRY_FIELD_NUMBER: _ClassVar[int]
     OWNERS_FIELD_NUMBER: _ClassVar[int]
@@ -554,6 +556,7 @@ class GetFileResponse(_message.Message):
     TOTAL_LINES_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     NEXT_START_LINE_FIELD_NUMBER: _ClassVar[int]
+    MANIFEST_FIELD_NUMBER: _ClassVar[int]
     commit: str
     entry: TreeEntry
     owners: _containers.RepeatedCompositeFieldContainer[Owner]
@@ -564,7 +567,18 @@ class GetFileResponse(_message.Message):
     total_lines: int
     truncated: bool
     next_start_line: int
-    def __init__(self, commit: _Optional[str] = ..., entry: _Optional[_Union[TreeEntry, _Mapping]] = ..., owners: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., co_changes: _Optional[_Iterable[_Union[CoChange, _Mapping]]] = ..., raw_url: _Optional[str] = ..., text: _Optional[str] = ..., binary: _Optional[bool] = ..., total_lines: _Optional[int] = ..., truncated: _Optional[bool] = ..., next_start_line: _Optional[int] = ...) -> None: ...
+    manifest: ManifestCounts
+    def __init__(self, commit: _Optional[str] = ..., entry: _Optional[_Union[TreeEntry, _Mapping]] = ..., owners: _Optional[_Iterable[_Union[Owner, _Mapping]]] = ..., co_changes: _Optional[_Iterable[_Union[CoChange, _Mapping]]] = ..., raw_url: _Optional[str] = ..., text: _Optional[str] = ..., binary: _Optional[bool] = ..., total_lines: _Optional[int] = ..., truncated: _Optional[bool] = ..., next_start_line: _Optional[int] = ..., manifest: _Optional[_Union[ManifestCounts, _Mapping]] = ...) -> None: ...
+
+class ManifestCounts(_message.Message):
+    __slots__ = ("ecosystem", "direct", "indirect")
+    ECOSYSTEM_FIELD_NUMBER: _ClassVar[int]
+    DIRECT_FIELD_NUMBER: _ClassVar[int]
+    INDIRECT_FIELD_NUMBER: _ClassVar[int]
+    ecosystem: str
+    direct: int
+    indirect: int
+    def __init__(self, ecosystem: _Optional[str] = ..., direct: _Optional[int] = ..., indirect: _Optional[int] = ...) -> None: ...
 
 class Owner(_message.Message):
     __slots__ = ("name", "email", "commits", "first_time", "last_time", "profile", "name_source")
@@ -1329,14 +1343,16 @@ class RunQueryRequest(_message.Message):
     def __init__(self, sql: _Optional[str] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ...) -> None: ...
 
 class RunQueryResponse(_message.Message):
-    __slots__ = ("columns", "rows", "truncated")
+    __slots__ = ("columns", "rows", "truncated", "types")
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
     ROWS_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    TYPES_FIELD_NUMBER: _ClassVar[int]
     columns: _containers.RepeatedScalarFieldContainer[str]
     rows: _containers.RepeatedCompositeFieldContainer[_struct_pb2.ListValue]
     truncated: bool
-    def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ..., truncated: _Optional[bool] = ...) -> None: ...
+    types: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ..., truncated: _Optional[bool] = ..., types: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class GetSchemaRequest(_message.Message):
     __slots__ = ("table",)
@@ -1381,18 +1397,20 @@ class StreamQueryRequest(_message.Message):
     def __init__(self, sql: _Optional[str] = ..., limit: _Optional[int] = ..., timeout: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., chunk: _Optional[int] = ...) -> None: ...
 
 class StreamQueryResponse(_message.Message):
-    __slots__ = ("columns", "rows", "sent", "truncated", "done")
+    __slots__ = ("columns", "rows", "sent", "truncated", "done", "types")
     COLUMNS_FIELD_NUMBER: _ClassVar[int]
     ROWS_FIELD_NUMBER: _ClassVar[int]
     SENT_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     DONE_FIELD_NUMBER: _ClassVar[int]
+    TYPES_FIELD_NUMBER: _ClassVar[int]
     columns: _containers.RepeatedScalarFieldContainer[str]
     rows: _containers.RepeatedCompositeFieldContainer[_struct_pb2.ListValue]
     sent: int
     truncated: bool
     done: bool
-    def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ..., sent: _Optional[int] = ..., truncated: _Optional[bool] = ..., done: _Optional[bool] = ...) -> None: ...
+    types: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, columns: _Optional[_Iterable[str]] = ..., rows: _Optional[_Iterable[_Union[_struct_pb2.ListValue, _Mapping]]] = ..., sent: _Optional[int] = ..., truncated: _Optional[bool] = ..., done: _Optional[bool] = ..., types: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class QueryError(_message.Message):
     __slots__ = ("kind", "message", "position", "length")

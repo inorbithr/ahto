@@ -509,6 +509,11 @@ pub struct CallRequest {
     /// The input rows as an Arrow IPC stream.
     #[prost(bytes="vec", tag="6")]
     pub input: ::prost::alloc::vec::Vec<u8>,
+    /// Run a built-in once per repository, each at its head, and answer one table with the
+    /// repository first: a column named repository holding the text given here. Give
+    /// repositories or repository and commit_oid, not both. At most 50.
+    #[prost(string, repeated, tag="7")]
+    pub repositories: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// TestRequest is the input of Test: a function as Add takes it, and a call as Call
 /// takes it.

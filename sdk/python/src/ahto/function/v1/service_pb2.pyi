@@ -2,6 +2,7 @@ import datetime
 
 from ahto.function.v1 import function_pb2 as _function_pb2
 from google.api import annotations_pb2 as _annotations_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf import descriptor as _descriptor
@@ -176,7 +177,7 @@ class RemoveResponse(_message.Message):
     def __init__(self) -> None: ...
 
 class CallRequest(_message.Message):
-    __slots__ = ("name", "repository", "commit_oid", "args", "rows", "input")
+    __slots__ = ("name", "repository", "commit_oid", "args", "rows", "input", "repositories")
     class ArgsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -190,13 +191,15 @@ class CallRequest(_message.Message):
     ARGS_FIELD_NUMBER: _ClassVar[int]
     ROWS_FIELD_NUMBER: _ClassVar[int]
     INPUT_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORIES_FIELD_NUMBER: _ClassVar[int]
     name: str
     repository: str
     commit_oid: str
     args: _containers.ScalarMap[str, str]
     rows: _function_pb2.Batch
     input: bytes
-    def __init__(self, name: _Optional[str] = ..., repository: _Optional[str] = ..., commit_oid: _Optional[str] = ..., args: _Optional[_Mapping[str, str]] = ..., rows: _Optional[_Union[_function_pb2.Batch, _Mapping]] = ..., input: _Optional[bytes] = ...) -> None: ...
+    repositories: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, name: _Optional[str] = ..., repository: _Optional[str] = ..., commit_oid: _Optional[str] = ..., args: _Optional[_Mapping[str, str]] = ..., rows: _Optional[_Union[_function_pb2.Batch, _Mapping]] = ..., input: _Optional[bytes] = ..., repositories: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class TestRequest(_message.Message):
     __slots__ = ("folder", "upload", "fetch", "repository", "commit_oid", "args", "rows", "input")

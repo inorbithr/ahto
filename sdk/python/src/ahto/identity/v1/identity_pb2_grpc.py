@@ -140,6 +140,11 @@ class IdentityServiceStub:
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalRequest.SerializeToString,
                 response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalResponse.FromString,
                 _registered_method=True)
+        self.CheckpointLog = channel.unary_unary(
+                '/ahto.identity.v1.IdentityService/CheckpointLog',
+                request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogRequest.SerializeToString,
+                response_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogResponse.FromString,
+                _registered_method=True)
         self.SignQuorumRequest = channel.unary_unary(
                 '/ahto.identity.v1.IdentityService/SignQuorumRequest',
                 request_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.SignQuorumRequestRequest.SerializeToString,
@@ -406,6 +411,16 @@ class IdentityServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def CheckpointLog(self, request, context):
+        """Appends one CA-signed checkpoint entry to the membership log now, so a node with no
+        marker can start from it instead of replaying the log. Admins only. It works only on
+        a node that holds the network's CA key (the run mode that sets authority.checkpoint_every
+        loads it); any other node answers FailedPrecondition. Takes no input.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def SignQuorumRequest(self, request, context):
         """Adds one guardian's signature to an open quorum request (a guardian change or a
         rehearsal) and returns the request. Pass the request's id, the guardian's fingerprint
@@ -572,6 +587,11 @@ def add_IdentityServiceServicer_to_server(servicer, server):
                     servicer.StartRecoveryRehearsal,
                     request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalRequest.FromString,
                     response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalResponse.SerializeToString,
+            ),
+            'CheckpointLog': grpc.unary_unary_rpc_method_handler(
+                    servicer.CheckpointLog,
+                    request_deserializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogRequest.FromString,
+                    response_serializer=ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogResponse.SerializeToString,
             ),
             'SignQuorumRequest': grpc.unary_unary_rpc_method_handler(
                     servicer.SignQuorumRequest,
@@ -1270,6 +1290,33 @@ class IdentityService:
             '/ahto.identity.v1.IdentityService/StartRecoveryRehearsal',
             ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalRequest.SerializeToString,
             ahto_dot_identity_dot_v1_dot_identity__pb2.StartRecoveryRehearsalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CheckpointLog(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.identity.v1.IdentityService/CheckpointLog',
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogRequest.SerializeToString,
+            ahto_dot_identity_dot_v1_dot_identity__pb2.CheckpointLogResponse.FromString,
             options,
             channel_credentials,
             insecure,
