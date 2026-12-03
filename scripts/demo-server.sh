@@ -83,12 +83,32 @@ ReadWritePaths=/var/lib/ahto
 WantedBy=multi-user.target
 EOF
 
+# One alert for every timer's service (#550): OnFailure= starts this, which logs at crit and,
+# when the owner made /etc/ahto/alert.env with AHTO_ALERT_WEBHOOK, posts to that webhook.
+# The file is optional (the leading - in EnvironmentFile); the repository holds no value.
+cat >/etc/systemd/system/ahto-failed@.service <<'EOF'
+[Unit]
+Description=alert that %i failed
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+EnvironmentFile=-/etc/ahto/alert.env
+ExecStart=/opt/ahto/src/scripts/unit-failed.sh %i
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EOF
+
 # The advisory feeds (OSV, KEV, EPSS) are refreshed by a timer through the CLI, which
 # waits for the lake lock like a crawl; the gateway picks up the new manifest itself.
 cat >/etc/systemd/system/ahto-advisories.service <<'EOF'
 [Unit]
 Description=ahto advisory feeds refresh
 After=network-online.target ahto.service
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
@@ -127,6 +147,7 @@ install -d -o ahto -g ahto -m 755 /srv/ahto-site/speed
 cat >/etc/systemd/system/ahto-speed.service <<'EOF'
 [Unit]
 Description=ahto speed pass for the site
+OnFailure=ahto-failed@%n.service
 After=network-online.target
 Wants=network-online.target
 
@@ -177,6 +198,7 @@ Description=ahto language bundles to S3-compatible storage
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/ahto/publish.env
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
