@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -384,11 +386,14 @@ func TestFetchRefusesARedirectToRemoteHTTP(t *testing.T) {
 	lr.untouched(t)
 }
 
-// While another fetch holds the destination's lock, a second fetch waits and, when its
-// context ends, gives up without touching the destination.
+// While another fetch holds the destination's lock, a second fetch asks for nothing and
+// waits; when its context ends it says another fetch is running and leaves the
+// destination alone. Once the lock is released it goes on and installs.
 func TestFetchWaitsForTheDestinationLock(t *testing.T) {
 	lr := newLakeRig(t)
 	lr.sentinel(t)
+	var hits atomic.Int64
+	lr.mutate = func(_ string, body []byte) []byte { hits.Add(1); return body }
 	lf, err := os.OpenFile(filepath.Join(filepath.Dir(lr.dest), ".fetch-"+filepath.Base(lr.dest)+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -397,13 +402,98 @@ func TestFetchWaitsForTheDestinationLock(t *testing.T) {
 	if err := lake.LockFile(t.Context(), lf, time.Second); err != nil {
 		t.Fatal(err)
 	}
+
+	// Gives up while the lock is held: the error names the lock, nothing was requested.
+	f := lr.fetcher()
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	_, err = lr.fetcher().Fetch(ctx)
-	if err == nil {
-		t.Fatal("a fetch ran while the destination was locked")
+	_, err = f.Fetch(ctx)
+	if err == nil || !strings.Contains(err.Error(), "another fetch into") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want one saying another fetch is running, caused by the deadline", err)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d requests were made while the destination was locked", n)
 	}
 	lr.untouched(t)
+
+	// Waits while the lock is held, goes on when it is released.
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.Fetch(t.Context())
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d requests were made while the destination was locked", n)
+	}
+	if err := lf.Close(); err != nil { // closing releases the lock
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(lr.dest, "mine")); err == nil {
+		t.Fatal("the old lake is still in place after the fetch")
+	}
+}
+
+// With the one-step swap unavailable, install moves the old lake aside, puts the new one
+// in place and removes the old one.
+func TestInstallFallbackMovesTheOldLakeAside(t *testing.T) {
+	stage, dest := installRig(t)
+	old := swapDirs
+	swapDirs = func(string, string) error { return errors.New("no swap here") }
+	t.Cleanup(func() { swapDirs = old })
+	if err := install(stage, dest); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "f")); err != nil || string(b) != "new" {
+		t.Fatalf("dest holds %q, %v; want the new lake", b, err)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(dest)); len(ents) != 1 {
+		t.Fatalf("leftovers beside the lake: %v", ents)
+	}
+}
+
+// If the second rename fails, the old lake is put back whole and the staged one stays.
+func TestInstallFallbackRestoresTheOldLake(t *testing.T) {
+	stage, dest := installRig(t)
+	oldSwap, oldRename := swapDirs, rename
+	swapDirs = func(string, string) error { return errors.New("no swap here") }
+	rename = func(from, to string) error {
+		if from == stage {
+			return errors.New("disk said no")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { swapDirs, rename = oldSwap, oldRename })
+	if err := install(stage, dest); err == nil || !strings.Contains(err.Error(), "disk said no") {
+		t.Fatalf("error = %v, want the rename failure", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "f")); err != nil || string(b) != "old" {
+		t.Fatalf("dest holds %q, %v; want the old lake back", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "f")); err != nil {
+		t.Fatalf("the staged lake is gone: %v", err)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(dest)); len(ents) != 2 { // dest and stage only
+		t.Fatalf("leftovers beside the lake: %v", ents)
+	}
+}
+
+func installRig(t *testing.T) (stage, dest string) {
+	t.Helper()
+	parent := t.TempDir()
+	stage, dest = filepath.Join(parent, "stage"), filepath.Join(parent, "demo")
+	for dir, body := range map[string]string{stage: "new", dest: "old"} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "f"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return stage, dest
 }
 
 // Two fetches into one destination run one after the other: both succeed, and the

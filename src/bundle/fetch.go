@@ -477,6 +477,13 @@ func verifyStaged(ctx context.Context, dir string) error {
 	return nil
 }
 
+// swapDirs and rename are the system calls install uses; tests replace them to take the
+// fallback path.
+var (
+	swapDirs = exchangeDirs
+	rename   = os.Rename
+)
+
 // install puts the staged directory at dest. When dest exists the two are swapped in one
 // step where the system can (so a reader never finds dest missing), else dest is moved
 // aside and put back if the rename fails. The caller holds the destination's lock, so no
@@ -491,18 +498,18 @@ func install(stage, dest string) error {
 		var b [4]byte
 		_, _ = rand.Read(b[:])
 		old := dest + ".old-" + hex.EncodeToString(b[:])
-		if err := os.Rename(dest, old); err != nil {
+		if err := rename(dest, old); err != nil {
 			return err
 		}
-		if err := os.Rename(stage, dest); err != nil {
-			_ = os.Rename(old, dest)
+		if err := rename(stage, dest); err != nil {
+			_ = rename(old, dest)
 			return err
 		}
 		_ = os.RemoveAll(old)
 		syncParent(dest)
 		return nil
 	}
-	if err := os.Rename(stage, dest); err != nil {
+	if err := rename(stage, dest); err != nil {
 		return err
 	}
 	syncParent(dest)

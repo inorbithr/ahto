@@ -600,6 +600,20 @@ window without the directory (the lock still stops other fetches, not other prog
 lock file is left in place on purpose (removing it would reopen a race). Not guaranteed: a
 program that reads or writes the destination while a fetch replaces it is not locked out.
 Data dir: one derivation in `lakedir` (`Bundles`, `DefaultWriteToken`) on `datadir.Join`.
+
+2026-12-03, second review round (PR #549). Windows: the lake lock was a stub there that always
+failed, so a fetch on Windows died with a misleading "another fetch is running". The lock is now
+one wait loop in `src/lake/lock.go` with a per-system `tryLock`: `flock` on unix, `LockFileEx`
+(exclusive, fail immediately, one byte far past any data so the holder note stays readable) on
+Windows, and on any other system an error that says file locking is not supported there. The
+lake writer takes the same lock (`layout.go`), so it had the same Windows gap and is fixed by
+the same change; other Windows gaps in the writer were not checked. Tests: the install fallback
+(the one-step swap forced to fail) is tested both ways: the old lake is moved aside and
+removed, and when the second rename fails the old lake is back whole. The lock proof is
+`TestFetchWaitsForTheDestinationLock`, which now fails if the lock is skipped or its error
+ignored (it checks the error names the running fetch and that no request was made while the
+lock was held); the concurrent-fetch test passes without the lock and proves only that two
+fetches end in a whole lake.
 No key: the error names `--key` and `AHTO_BUNDLE_TRUSTED_KEYS`. Follow-ups filed: #557 setup
 prompt, #558 free-disk check, #559 compile in the publisher key, #560 one retry helper.
 
