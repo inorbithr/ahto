@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,30 @@ func TestP2PGuardianCommands(t *testing.T) {
 		cid := id(must(set...))
 		if out := must("list"); !strings.Contains(out, cid) || !strings.Contains(out, "guardian_change") {
 			t.Fatalf("open change not listed:\n%s", out)
+		}
+		// -o json carries each open request's payload (base64), the bytes `sign` signs.
+		var doc struct {
+			Open []struct {
+				ID      string `json:"id"`
+				Payload []byte `json:"payload"`
+			} `json:"open_requests"`
+		}
+		if err := json.Unmarshal([]byte(must("list", "--output", "json")), &doc); err != nil {
+			t.Fatalf("list --output json: %v", err)
+		}
+		found := false
+		for _, r := range doc.Open {
+			if r.ID != cid {
+				continue
+			}
+			found = true
+			q, _, err := p2p.ParseQuorum(r.Payload)
+			if err != nil || hex.EncodeToString(q.ID[:]) != cid {
+				t.Fatalf("json payload of %s does not parse back to it: %v", cid, err)
+			}
+		}
+		if !found {
+			t.Fatalf("request %s missing from json open_requests", cid)
 		}
 		if out := must("cancel", cid); !strings.Contains(out, "state: cancelled") {
 			t.Fatalf("cancel:\n%s", out)

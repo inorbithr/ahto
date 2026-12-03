@@ -20,8 +20,9 @@ import (
 	"time"
 )
 
-// MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Larger
-// files need a multipart upload, which this client does not do yet; Put refuses them.
+// MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Put
+// sends anything above Client.MultipartThreshold (64 MiB by default) as a multipart upload
+// instead, so MaxPut is only the ceiling of the single-request path.
 const MaxPut = 5 << 30
 
 // Credentials are an access key pair. The zero value is not usable.
@@ -51,6 +52,10 @@ type Client struct {
 	Sleep    func(time.Duration)
 	// Now is the signing clock; nil is time.Now.
 	Now func() time.Time
+	// PartSize is the multipart part size; 0 is 64 MiB. MultipartThreshold is the size above
+	// which Put goes multipart; 0 is one part. See multipart.go.
+	PartSize           int64
+	MultipartThreshold int64
 }
 
 // PutOptions are the headers of a PUT.
@@ -74,7 +79,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("objstore: %s %s: status %d %s", e.Op, e.Key, e.Status, e.Body)
+	return fmt.Sprintf("objstore: %s %s: status %d %s", e.Op, strings.ReplaceAll(e.Key, querySep, "?"), e.Status, e.Body)
 }
 
 func (c *Client) validate() error {
@@ -113,8 +118,8 @@ func (c *Client) Put(ctx context.Context, key string, size int64, sha256hex stri
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if size > MaxPut {
-		return fmt.Errorf("objstore: %s is %d bytes; one PUT holds at most %d (multipart is not built yet)", key, size, int64(MaxPut))
+	if size > c.multipartThreshold() {
+		return c.putMultipart(ctx, key, size, sha256hex, open, o)
 	}
 	h := http.Header{}
 	if o.ContentType != "" {
@@ -206,7 +211,15 @@ func (c *Client) do(ctx context.Context, method, key string, h http.Header, payl
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 func (c *Client) objectURL(key string) string {
-	return strings.TrimRight(c.Endpoint, "/") + "/" + escape(c.Bucket) + "/" + escapePath(key)
+	key, q, hasQ := strings.Cut(key, querySep)
+	u := strings.TrimRight(c.Endpoint, "/") + "/" + escape(c.Bucket)
+	if key != "" {
+		u += "/" + escapePath(key)
+	}
+	if hasQ && q != "" {
+		u += "?" + q
+	}
+	return u
 }
 
 // escape percent-encodes everything but the RFC 3986 unreserved characters, as S3 signing wants.

@@ -486,9 +486,32 @@ credentials, https://developers.cloudflare.com/api/resources/r2/subresources/tem
 `AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` stays only as the path for storage
 without that API (MinIO, S3), and is used only when none of the three R2 settings is set.
 
-Known limits, recorded rather than hidden: one PUT holds at most 5 GiB (multipart upload is a
-follow-up; the kernel's biggest lake file is the case to check); the publisher
-has not been run against the live bucket.
+Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
+sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
+`x-amz-checksum-algorithm: SHA256`), one UploadPart per part, CompleteMultipartUpload, and
+AbortMultipartUpload when the data is wrong or the server refuses a request. Sizes to plan for:
+a lake built from a large repository is about 33 GB (2026-11-24), and the lake rolls
+a table to a new file only after `lake.parquet.max_file_rows` (10,000,000, `src/lake/settings.go`)
+rows. Such a repository has about 3.2 million blobs, under that cap, so its blobs table is one
+file per run and the largest object is bounded by the 33 GB lake, well above 5 GiB. Part size: 64 MiB by default.
+S3 and R2 allow 5 MiB to 5 GiB per part and at most 10,000 parts; 64 MiB gives about 500 parts
+for 33 GB, reaches 625 GiB before the cap, resends at most 64 MiB after a lost part, and costs
+64 MiB of memory per object in flight. A file that would need over 10,000 parts gets bigger
+parts (whole MiB), up to the 5 TiB object limit. Every part is signed with its own sha256
+(`X-Amz-Content-Sha256`) and sent with `x-amz-checksum-sha256`; the file is also hashed as it
+is read and must equal the manifest sha256 and size before Complete, so a file that changed
+after it was hashed is never stored. Resume: the client lists open uploads of the key
+(ListMultipartUploads), takes the newest, lists its parts, and skips each part whose size and
+sha256 match; an interrupted run is simply run again. An upload that failed in transit is kept
+for that resume (a bucket lifecycle rule should expire old ones); one that failed on bad data or
+a 4xx is aborted; a 200 answer to Complete that carries an error of InternalError,
+ServiceUnavailable or SlowDown counts as a 5xx and keeps the upload. The listings of uploads
+and of parts are read page by page, and the read of the file stops at one byte over the signed
+size. The publisher has not been run against the live bucket. Not proven live:
+that R2 returns ChecksumSHA256 in ListParts (without it every part is sent again, which is
+safe) and that R2 honours If-None-Match on CompleteMultipartUpload (without it an IfAbsent
+publish of a large object could overwrite); both are in #551, and the lifecycle rule for old
+incomplete uploads is #552.
 
 ### Theme scope (owner: "careful with introducing it")
 
@@ -575,8 +598,39 @@ scope (section above). Docs only.
 HEAD skip, fail-fast, dry run). Proven with a fake S3 that verifies every signature and body
 hash: objects before the manifest, `latest.json` last; a failed object means no manifest; a
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
-separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
+separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
+abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
+checks signatures with the query string, signed body hashes and part checksums; the bundle
+tests now use it instead of their own copy). Proven against that fake: parts and order,
+resume skipping a matching part and resending a wrong one, abort on a changed file and on a
+refused part, `If-None-Match` on Complete, a publish of a multi-part object and its re-run
+skip. Review round: the fake now refuses parts under 5 MiB except the last, requires the
+SHA256 checksum declaration and a checksum on every part, and can omit ChecksumSHA256 in
+ListParts, page its listings and fail Complete inside a 200; resume resends parts the listing
+cannot vouch for; the upload listing is paged; the file read is bounded by the signed size;
+transport errors no longer show the internal query marker; and two AWS documentation vectors
+check the signer. Not proven live (#551, #552).
+
+2026-12-03, release job (#531, refs #527): `release.yml` has a job `bundle` after `publish`.
+It crawls ahto at the tag into a temp data dir with the linux/amd64 release binary and runs
+`ahto bundle publish` (the only publish path), id = the tag. A failure never blocks the
+release. Repository secrets it expects (the owner creates them, none exist yet):
+`AHTO_PUBLISH_S3_ENDPOINT`, `AHTO_PUBLISH_S3_BUCKET`, `AHTO_PUBLISH_S3_ACCESS_KEY_ID`,
+`AHTO_PUBLISH_S3_SECRET_ACCESS_KEY`, and `AHTO_PUBLISH_KEY` (the publisher key file's
+contents; the job writes it to a 0600 temp file as `AHTO_PUBLISH_KEY_FILE` and deletes it).
+`AHTO_PUBLISH_S3_REGION` stays at its default. With any secret absent the step logs the
+missing names and skips. Checked with actionlint and zizmor (no findings). Not proven live.
+
+2026-12-03, release job review fixes (#544): the release bundle publishes under `--prefix
+ahto` (the per-repository layout, `ahto/latest.json`), so it never shares a pointer with the
+demo timer (#546, `languages/<name>`). The binary is picked by name (`ahto-linux-amd64`) from
+a pattern download, not by matrix index. A gate step checks the secrets and, when any is
+missing, writes `::warning::` and a step-summary line naming them (never values); the crawl
+step gets no secrets, and only the publish step has them. Skip path run in an empty env:
+output in the PR. Not proven live.
 
 2026-12-03, renderer (PR #530, closes #525): `src/ui` is the one renderer: the colour rule
 (`Colors`: terminal, NO_COLOR unset, TERM not dumb), `Renderer` with one live line (spinner,
@@ -586,3 +640,6 @@ progress event with a `Tracker`. `--progress=auto|plain|json` (env `AHTO_PROGRES
 its colour from the renderer's mode, so plain and json never colour log lines. Theme kept to
 the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui` and
 `src/logger` tests and the cli crawl view tests; not run in other terminal emulators or on Windows. Not folded (follow-ups): `cli/bench.go` `confirmRun`, `cli/setup.go` (#526).
+
+
+2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
