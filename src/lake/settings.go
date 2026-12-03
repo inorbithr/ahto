@@ -172,12 +172,14 @@ type Limits struct {
 	// SearchMemory is the most memory the code indexes of Search take together: the text
 	// of each repository's head, read once so a code search is answered from memory
 	// instead of a git grep per call (ADR 0045). A size or a share of the machine's memory
-	// as for AnswerMemory; "0MiB" turns the indexes off. Default 512MiB.
+	// as for AnswerMemory; "0MiB" turns the indexes off. The code indexes and the search
+	// indexes of every repository share it. Default 1GiB: nine repositories, one of them
+	// golang/go, take about 578 MiB together (#482).
 	SearchMemory string `yaml:"search_memory"`
 }
 
 // DefaultSearchMemory is the search_memory a lake starts with.
-const DefaultSearchMemory = "512MiB"
+const DefaultSearchMemory = "1GiB"
 
 // SearchBytes is SearchMemory in bytes: 0 when the code indexes are off. An empty or
 // invalid setting is the default.

@@ -34,7 +34,7 @@ the commit and code phases of `source_search`. This study covers the code phase.
 
 ADR 0045:
 - Keep an in-memory index of each head's text files, with a trigram Bloom filter per file.
-- Bound it with `lake.limits.search_memory` (default 512MiB) and build it in warm.
+- Bound it with `lake.limits.search_memory` (default 1GiB since 2026-12-03, issue 482) and build it in warm.
 - Fall back to git grep when the index is missing, too big, or the words are outside ASCII.
 - Replace the per-search regexps with a hand-written case-folding matcher.
 
@@ -124,3 +124,27 @@ come with the crawl, so the snapshot covers them. A store also drops the entry i
 repository's write dropped the index) and passes after, and holds one search index per
 repository after two rebuilds. `TestSearchIndexStampMovesWhenSymbolsLand` holds the other
 direction. The budget sizing of issue 482 is not part of this change.
+
+## Update 2026-12-03: one budget for both kinds (issue 482)
+
+Asked: on a lake of nine repositories the code indexes (about 416 MiB) and the search
+indexes (about 162 MiB) are 578 MiB together, over the 512MiB default, so one all-repositories
+`source_search` evicted an index it needed on every call and answered `partial`. The issue
+offered two options: a separate budget for search indexes, or one default sized for both.
+
+Decided: keep the one cache (`Server.codeIndexes`) and raise `lake.limits.search_memory` to
+1GiB. A second cache would split a bound the owner sets once and would need its own eviction
+rule, while the issue's own measurement shows 1GiB holds every index of the nine-repository
+lake with no rebuild (34 ms warm, 0.15 ms cached, against 155 to 1,278 ms and `partial`).
+Memory is only taken as indexes are built, so a lake of small repositories does not use it.
+The setting stays a size or a share of RAM, and the ADR 0045 and RFC 0043 text now says 1GiB.
+
+Built: `Server.index` notes the key each slot held. When the cache has dropped that very
+key and a search needs it again, it logs one warning, "source: the code and search indexes
+do not fit in search_memory ...", with the index, the bytes held and the bound. A new
+commit replaces the slot's key and logs nothing. `TestIndexesThatDoNotFitLogOneLine` covers
+both cases. The other two parts of the issue (the per-repository key and dropping the
+replaced entry) were done in the earlier change of this study.
+
+Not measured here: a nine-repository gateway with the new default (the numbers above are
+from the issue's run).

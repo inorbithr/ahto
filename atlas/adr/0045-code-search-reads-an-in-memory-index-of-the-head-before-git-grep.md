@@ -5,7 +5,7 @@ title: Code search reads an in-memory index of the head before git grep
 status: accepted
 date: 2026-12-03
 public: true
-summary: "source_search answers its code kind from an in-memory copy of each repository head's text files with a trigram filter per file, bounded by lake.limits.search_memory (512MiB). It gives the lines git grep gives, in the same order. A head with no index yet, or a word outside ASCII, still runs git grep."
+summary: "source_search answers its code kind from an in-memory copy of each repository head's text files with a trigram filter per file, bounded by lake.limits.search_memory (1GiB). It gives the lines git grep gives, in the same order. A head with no index yet, or a word outside ASCII, still runs git grep."
 ---
 
 ## Context
@@ -41,7 +41,7 @@ Once the lines came from memory, those compiles took longer than the lookup itse
     search and never read it (issue 464, fixed 2026-12-03).
   - A code search that finds no index yet starts the build and runs git grep for this
     call. The next call reads the index.
-- **Bounded by a setting.** `lake.limits.search_memory` defaults to 512MiB. It takes a
+- **Bounded by a setting.** `lake.limits.search_memory` defaults to 1GiB. It takes a
   size or a share of RAM, and `0MiB` turns the index off. A head whose text is larger than
   three quarters of it is marked too big and keeps using git grep. The mark keeps later
   calls from reading the head again.

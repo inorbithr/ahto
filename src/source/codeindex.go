@@ -315,6 +315,9 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	if v, ok := s.codeIndexes.get(key); ok {
 		return v, nil
 	}
+	s.slotMu.Lock()
+	evicted := s.slots[slot] == key // this slot held this very key once and the cache let it go
+	s.slotMu.Unlock()
 	st.users.Add(1)
 	f, started := s.do(key, func(ctx context.Context, _ *flight) (any, error) {
 		defer st.users.Done()
@@ -334,6 +337,12 @@ func (s *Server) index(ctx context.Context, st *state, key, slot, what string, w
 	})
 	if !started {
 		st.users.Done()
+	} else if evicted {
+		// The indexes a search needs do not all fit: the cache dropped this one and the next
+		// answer waits for, or falls back from, a rebuild (#482).
+		st := s.codeIndexes.c.Stats()
+		s.logger.Warn().Str("index", what).Int64("held_bytes", st.Bytes).Int64("search_memory", s.settings.Limits.SearchBytes()).
+			Msg("source: the code and search indexes do not fit in search_memory, one was evicted and is built again; raise lake.limits.search_memory")
 	}
 	if !wait {
 		return nil, nil
