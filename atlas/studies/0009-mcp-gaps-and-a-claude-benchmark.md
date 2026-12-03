@@ -1014,6 +1014,51 @@ gateway, core list against every tool (`?tools=brief`, the same list as `?tools=
   it.
 - Tiers between core and all, and folding the duplicate tools (gap 9).
 
+## A file read with a path and no repository (2026-12-03)
+
+### Asked
+
+Why the ahto-only arm answered 97.9% of tries right and took 8.5 s a task, against 6.7 s
+for files and git, on a gateway that was not built from the newest main.
+
+### Found
+
+- The bench gateway ran a binary older than #603 and #607, so its file reads still carried
+  owners and co-changes and a read with a commit and no repository failed.
+- On main `bb91cd76`, `source_get_file` with a path and neither a repository nor a commit
+  still answered `not_found` ("the lake has 10 repositories; name one with repo"), the gap
+  this study left open above. A third of the model's reads left the repository out.
+
+### Decided and built
+
+ADR 0056, amendment: `Server.repoOf` resolves the path through `Engine.HoldersOfPath` when
+the request has no repository and no commit (or `HEAD`). One holder: the read takes it.
+Several: `InvalidArgument` naming them. None: `NotFound` as before. The answer is kept per
+path for the life of the state.
+
+### Proof
+
+Median of 5 calls to a local gateway on a lake of ten repositories (golang/go, tokio and
+eight others), the first call included in the max:
+
+| Read | Before | Lookup per repository | One query per part | With the cache (first call) |
+|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs`, no repo | `not_found` | 211 ms | 176 ms | 0.8 ms (296 ms) |
+| golang/go `src/strings/builder.go`, no repo | `not_found` | 221 ms | 116 ms | 0.8 ms (333 ms) |
+| `README.md`, in 10 repositories | `not_found` | 122 ms (`invalid_argument`) | 62 ms | 0.3 ms (51 ms) |
+| a missing path | `not_found` | 132 ms | 31 ms | 0.4 ms (22 ms) |
+| tokio, repo named | not timed | 1.6 ms | 3.0 ms | 0.5 ms |
+
+The first call with the cache ran on a fresh state, so it includes the file's own first
+read. `TestGetFileRangeRepoFromCommit` reads a file with no repository and no commit, and
+with `HEAD`, in a lake of two repositories; a path both hold answers `InvalidArgument` with
+"2 repositories", a missing one `NotFound`.
+
+### Not done
+
+- `ListHistory` and `GetBlame` with a path and no repository.
+- The public bench on a gateway built from this branch.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

@@ -104,7 +104,13 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	// The blob reads below look the repository up by name: one a commit picked (repoAt) is
 	// named here, or a ranged read with a commit and no repository found the entry and then
 	// answered not_found for the text (the History bench, 2026-12-03).
-	if repo := s.repoOf(ctx, req.GetRepo(), req.GetCommit()); repo != req.GetRepo() {
+	// A read with neither a repository nor a commit reads the one repository whose head has
+	// the path (repoOf): the bench's agents left the repository out of a third of their reads.
+	repo, err := s.repoOf(ctx, req.GetRepo(), req.GetCommit(), req.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	if repo != req.GetRepo() {
 		req = proto.CloneOf(req)
 		req.Repo = repo
 	}
@@ -156,21 +162,41 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	return out, nil
 }
 
-// repoOf is the id of the repository a request with no repository but a commit reads
-// (repoAt), else name as it is.
-func (s *Server) repoOf(ctx context.Context, name, commit string) string {
-	if name != "" || commit == "" {
-		return name
+// repoOf is the id of the repository a request that names none reads, else name as it is: with
+// a commit id, the one repository holding that commit (repoAt); with no commit or HEAD, the
+// one repository whose head has path. A path in several repositories is refused with their
+// names; a path in none, or a lake with one repository, keeps name and repo's answer.
+func (s *Server) repoOf(ctx context.Context, name, commit, path string) (string, error) {
+	if name != "" || (commit == "" && path == "") {
+		return name, nil
 	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
-		return name
+		return name, nil
 	}
 	defer release()
-	if r, err := st.repoAt(ctx, name, commit); err == nil {
-		return r.Row.RepoID
+	if commit != "" && commit != "HEAD" {
+		if r, err := st.repoAt(ctx, name, commit); err == nil {
+			return r.Row.RepoID, nil
+		}
+		return name, nil
 	}
-	return name
+	if _, err := st.repo(name); err == nil || path == "" {
+		return name, nil // the lake's only repository
+	}
+	ids, err := st.holdersOfPath(ctx, path)
+	switch {
+	case err != nil || len(ids) == 0:
+		return name, nil
+	case len(ids) == 1:
+		return ids[0], nil
+	}
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		names[i] = st.repos[id].Row.DisplayName
+	}
+	return "", status.Errorf(codes.InvalidArgument, "%s is in %d repositories (%s); name one with repo",
+		path, len(ids), strings.Join(names, ", "))
 }
 
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies
