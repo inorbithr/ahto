@@ -125,7 +125,7 @@ Decided: one shell script and one timer, on that existing path, no new service.
   but not enabled: the endpoint, the key secret and a first publishing release run do not
   exist yet. The unit skips while the key file is absent. Going live is placing the key and
   `systemctl enable --now ahto-apt-probe.timer`; then #602 closes.
-- The unit keeps `DynamicUser=yes`, like the other check unit in `demo-server.sh` that reads
+- The unit keeps `DynamicUser=yes`, like `ahto-failed@.service`, the other small unit in `demo-server.sh` that reads
   nothing of the lake, and gets `MemoryMax=256M`. `ahto-bundle.service` uses the fixed user
   `ahto-publish` only because it needs the lake group and a state dir; the probe needs
   neither. So the pinned key must be a public key, mode 0644, in directories every user can
