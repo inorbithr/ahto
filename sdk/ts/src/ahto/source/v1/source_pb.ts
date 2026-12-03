@@ -1839,6 +1839,7 @@ export type GetFileResponse = Message<"ahto.source.v1.GetFileResponse"> & {
 
   /**
    * The authors who changed the file most along the first-parent history, at most 10.
+   * Unset on a read of a range of lines (start_line or end_line).
    *
    * @generated from field: repeated ahto.source.v1.Owner owners = 3;
    */
@@ -1846,6 +1847,7 @@ export type GetFileResponse = Message<"ahto.source.v1.GetFileResponse"> & {
 
   /**
    * The files changed most often in the same commits, at most 10.
+   * Unset on a read of a range of lines (start_line or end_line).
    *
    * @generated from field: repeated ahto.source.v1.CoChange co_changes = 4;
    */

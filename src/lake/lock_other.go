@@ -3,17 +3,14 @@
 package lake
 
 import (
-	"context"
 	"errors"
 	"os"
-	"time"
+	"runtime"
 )
 
-// lock is not built for this system: ahto's release targets are unix and Windows.
-func lock(context.Context, *os.File, time.Duration) error {
-	return errors.New("lake: writing a lake needs flock, which this system lacks")
+// tryLock fails with the real cause: this system has no file locking built in.
+func tryLock(*os.File) (bool, error) {
+	return false, errors.New("lake: file locking is not supported on " + runtime.GOOS)
 }
 
 func unlock(*os.File) error { return nil }
-
-func markHolder(*os.File) {}

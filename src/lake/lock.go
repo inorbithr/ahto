@@ -1,5 +1,3 @@
-//go:build unix || windows
-
 package lake
 
 import (
@@ -20,23 +18,23 @@ const lockPoll = 100 * time.Millisecond
 // lockNote is how often a waiting writer says it is still waiting.
 const lockNote = 5 * time.Minute
 
-// lock takes an exclusive lock on f (tryLock: flock on unix, LockFileEx on Windows). It
-// fails with ErrLocked at once when wait is 0, else after wait. A writer that waits says so in the log when it starts waiting and
+// lock takes an exclusive lock on f (tryLock: flock on unix, LockFileEx on Windows). It fails with ErrLocked at once when wait is 0,
+// else after wait. A writer that waits says so in the log when it starts waiting and
 // every lockNote after, naming the process that holds the lock (holder).
 func lock(ctx context.Context, f *os.File, wait time.Duration) error {
 	start := time.Now()
 	deadline := start.Add(wait)
 	var note time.Time
 	for {
-		got, err := tryLock(f)
-		if err != nil {
-			return err
-		}
-		if got {
+		busy, err := tryLock(f)
+		if err == nil {
 			if !note.IsZero() {
 				zerolog.Ctx(ctx).Info().Dur("waited", time.Since(start)).Msg("lake: took the write lock")
 			}
 			return nil
+		}
+		if !busy {
+			return err
 		}
 		if !time.Now().Before(deadline) {
 			if pid := holder(f); pid != "" {
@@ -76,3 +74,7 @@ func holder(f *os.File) string {
 	}
 	return string(b[:n])
 }
+
+// LockFile takes an exclusive lock on f for another package that needs one (a bundle
+// fetch takes it on a lock file beside its destination). Closing f releases it.
+func LockFile(ctx context.Context, f *os.File, wait time.Duration) error { return lock(ctx, f, wait) }

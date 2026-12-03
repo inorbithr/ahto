@@ -241,3 +241,17 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   path cases and for the three outcomes (refuse, check note, no manager), and the line in
   `docs/commands.md`.
 - **Not proven.** A real brew or apt install (the packages are not released yet).
+
+### Follow-up: tighter owner match (#606, 2026-12-03)
+
+- **Asked.** Review of #601 found two gaps in `PackageManaged`.
+- **Found.** Any path part named `Cellar` counted as Homebrew, so a script install below a
+  user directory called `Cellar` was refused. On a usrmerge system a package listing
+  `/bin/ahto` did not equal the resolved `/usr/bin/ahto`.
+- **Decided.** Homebrew needs `Cellar/ahto/<version>/<file>`. The dpkg lines and the binary
+  path are both compared after `filepath.EvalSymlinks` (a missing path stays as cleaned), in
+  the one existing function, with no second matcher.
+- **Built.** Table cases for a user `Cellar`, other formulae and a missing version part, and a
+  temp-dir symlink test for the usrmerge layout. The test is renamed `TestUpgradePackageManaged`
+  so `-run Upgrade` covers it.
+- **Not proven.** A real brew or apt install.

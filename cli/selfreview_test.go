@@ -131,4 +131,8 @@ func TestSelfReviewNightly(t *testing.T) {
 	if again := run(tasks+"self_review:\n  nightly: true\n", "self-review", "--nightly", "--top", "0"); !strings.Contains(again, "tasks: 0 added, 0 updated, 0 closed") {
 		t.Errorf("second nightly run is not idempotent:\n%s", again)
 	}
+	// A repo named in config is the one reviewed; a name the lake lacks is refused.
+	if _, err := runCLI(t, tasks+"self_review:\n  nightly: true\n  repo: no-such-repo\n", "--lake", lakeDir, "self-review", "--nightly"); err == nil {
+		t.Errorf("self_review.repo naming a missing repository was accepted")
+	}
 }
