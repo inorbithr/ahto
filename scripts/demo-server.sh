@@ -154,6 +154,55 @@ RandomizedDelaySec=15min
 WantedBy=timers.target
 EOF
 
+# Language bundles (atlas/rfc/0044, chunk 6): a timer publishes go, rust and kernel as signed
+# bundles when a tip moved and a week has passed. It runs as its own user, so the signing
+# key and the bucket credentials in /etc/ahto/publish.env (0640 root:ahto-publish, made by
+# the owner, never by this script) are not readable by ahto, which serves the web. The user
+# reads the lake through the ahto group, read-only: ReadOnlyPaths, no lock, no write. With
+# no env file the unit is skipped cleanly (ConditionPathExists); with an env file and no
+# AHTO_PUBLISH_BUNDLES the script exits 0.
+id ahto-publish >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto-publish --create-home --shell /usr/sbin/nologin --groups ahto ahto-publish
+install -d -o ahto-publish -g ahto-publish -m 700 /var/lib/ahto-publish
+chmod g+rx /var/lib/ahto
+cat >/etc/systemd/system/ahto-bundle.service <<'EOF'
+[Unit]
+Description=ahto language bundles to S3-compatible storage
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/publish.env
+
+[Service]
+Type=oneshot
+User=ahto-publish
+Group=ahto-publish
+SupplementaryGroups=ahto
+EnvironmentFile=/etc/ahto/publish.env
+Environment=AHTO_ENV=production
+ExecStart=/opt/ahto/src/scripts/bundle-publish.sh
+TimeoutStartSec=12h
+MemoryMax=3G
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/ahto
+ReadWritePaths=/var/lib/ahto-publish
+EOF
+
+cat >/etc/systemd/system/ahto-bundle.timer <<'EOF'
+[Unit]
+Description=look for a moved language tip every night; the script decides if a bundle is due
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
 # answering for the address and any other name, so the demo stays reachable by IP.
 cat >/etc/caddy/Caddyfile <<EOF
@@ -261,6 +310,7 @@ systemctl enable --now ahto >/dev/null
 systemctl restart ahto
 systemctl enable --now ahto-advisories.timer >/dev/null
 systemctl enable --now ahto-speed.timer >/dev/null
+systemctl enable --now ahto-bundle.timer >/dev/null
 caddy validate --config /etc/caddy/Caddyfile >/dev/null
 systemctl enable caddy >/dev/null
 systemctl reload-or-restart caddy

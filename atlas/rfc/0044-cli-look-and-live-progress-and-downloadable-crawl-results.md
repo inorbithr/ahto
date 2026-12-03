@@ -568,3 +568,25 @@ hash: objects before the manifest, `latest.json` last; a failed object means no 
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
 separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, demo timer (chunk 6, #534, closes it): `ahto bundle publish` was missing the
+three things a timer needs, so they are in the command, in Go, tested, not in shell.
+`--state-file` remembers the last publish (a digest of every live repository's complete tips,
+the time, the ids). A run publishes only when that digest moved (`TipsOf`) and
+`--min-interval` has passed (`State.Due`), checked from the lake manifest before any file is
+hashed, so a skip on the kernel lake costs nothing. `--keep N` deletes the manifest and
+signature of the oldest ids (`objstore.Client.Delete`, `Publisher.Prune`); the shared objects
+stay, because a reference count across `ahto/` and `languages/` is needed to remove them (a
+follow-up). The lake opens in `lake.Read`: no lock, no write. `scripts/bundle-publish.sh`
+loops over `AHTO_PUBLISH_BUNDLES` (`go=<lake dir> ...`, prefix `languages/<name>`), and
+`scripts/demo-server.sh` adds `ahto-bundle.service` and `.timer` (nightly, one run at a
+time, 168h minimum). The unit runs as the `ahto-publish` user, which reads the lake through
+the `ahto` group on read-only paths; the key and the bucket credentials live in
+`/etc/ahto/publish.env` (0640 root:ahto-publish, made by the owner), so the web process's
+user cannot read them. With no env file the unit is skipped (`ConditionPathExists`); with
+one and no `AHTO_PUBLISH_BUNDLES` the script exits 0. Proven: tip digest ignores order and
+removed repositories, schedule table (first, unchanged, too soon, due), state round trip,
+prune against a fake bucket, and a CLI run through crawl, publish, skip, skip too soon,
+publish and prune. Not proven live: the owner's bucket and key do not exist, and the demo
+holds one lake, so the per-language lake directories in `AHTO_PUBLISH_BUNDLES` must exist
+first.

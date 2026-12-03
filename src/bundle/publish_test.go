@@ -54,6 +54,9 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Length", itoa(len(b)))
+	case http.MethodDelete:
+		delete(f.objects, key)
+		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPut:
 		if f.failKey != nil && f.failKey(key) {
 			http.Error(w, "boom", http.StatusForbidden)
