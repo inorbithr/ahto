@@ -81,6 +81,24 @@ func TestHoldersOfPathMatchesLookup(t *testing.T) {
 		t.Fatal("the repository without a snapshot must fail to resolve a head")
 	}
 	repos = append(repos, ghost)
+	// The same paths twice: walked, then from the head file index (#644), which must agree.
+	for pass := range 2 {
+		if pass == 1 {
+			if err := e.IndexHeads(t.Context(), repos); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range repos[:4] {
+				if r.hf.Load() == nil {
+					t.Fatalf("%s: no head file index", r.Row.DisplayName)
+				}
+			}
+		}
+		checkHolders(t, e, repos)
+	}
+}
+
+func checkHolders(t *testing.T, e *Engine, repos []*Repo) {
+	t.Helper()
 	for _, path := range []string{"a.txt", "d/b.txt", "d", "deep/x/y/z.txt", "deep/x", "c.txt", "e.txt", "d/b.txt/x", "d/missing", "nope", "/d/", "deep/x/y/z.txt/"} {
 		got, err := e.HoldersOfPath(t.Context(), repos, path)
 		if err != nil {

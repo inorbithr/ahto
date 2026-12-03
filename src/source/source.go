@@ -406,8 +406,9 @@ func (s *Server) warmHeads(st *state) {
 		case <-ctx.Done():
 		}
 	}()
-	// The heads, commit graphs and default branch chains first: a read with no repository
-	// needs them all (#644), and together they cost less than head_reach.
+	// The heads, the files of each head, commit graphs and default branch chains first: a
+	// read with no repository needs them all (#644), and together they cost less than
+	// head_reach.
 	start := time.Now()
 	repos := make([]*query.Repo, 0, len(st.repos))
 	for _, r := range st.repos {
@@ -415,6 +416,9 @@ func (s *Server) warmHeads(st *state) {
 	}
 	if err := st.engine.ResolveHeads(ctx, repos); err != nil && ctx.Err() == nil {
 		s.logger.Warn().Err(err).Msg("source: heads warm-up")
+	}
+	if err := st.engine.IndexHeads(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: head files warm-up")
 	}
 	for _, r := range repos {
 		if ctx.Err() != nil {
@@ -431,6 +435,14 @@ func (s *Server) warmHeads(st *state) {
 		return
 	}
 	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: head_reach warm-up")
+	// The Rust rows of each head tree last, so head_reach is not delayed: a query that comes
+	// first derives the same rows itself and this finds them (query.WarmRust).
+	start = time.Now()
+	if err := st.engine.WarmRust(ctx, repos); err != nil && ctx.Err() == nil {
+		s.logger.Warn().Err(err).Msg("source: rust warm-up")
+		return
+	}
+	s.logger.Debug().Dur("took", time.Since(start)).Msg("source: rust warm-up")
 }
 
 // retire waits for the calls on the state, then closes its engine and lake.

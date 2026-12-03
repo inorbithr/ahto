@@ -297,6 +297,42 @@ func (r *Repo) rustAll(ctx context.Context, tree string) ([][2]string, bool, err
 	return all, true, nil
 }
 
+// WarmRust derives the Rust rows of the default branch head's tree of each repository in repos,
+// so the first exported_api call on a head finds them (the lazy derive cost +110 ms on the first
+// call on tokio, 2026-12-03). The tree is the one IndexHeads read (its files say at once whether
+// there is a .rs file); a repository IndexHeads skipped (a lake of one repository resolves its
+// head the plain way) gets Head and commitTree, then one count query for a tree with no Rust.
+// It goes through rustAll, so a query that arrives first and this share one derive: whichever
+// comes second waits for the first. A tree that is not a head, or whose Rust is not parsed yet,
+// is left to the lazy path.
+func (e *Engine) WarmRust(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "rust.warm")()
+	for _, r := range repos {
+		if ctx.Err() != nil {
+			break
+		}
+		var tree string
+		if hf := r.hf.Load(); hf != nil {
+			if !hf.hasExt(".rs") {
+				continue
+			}
+			tree = hf.tree
+		} else {
+			c, err := r.Head(ctx, "commit")
+			if err != nil {
+				continue // a read of the head says why
+			}
+			if tree, err = r.commitTree(ctx, c); err != nil {
+				continue
+			}
+		}
+		if _, _, err := r.rustAll(ctx, tree); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
 // rustKeySep joins a path and an item in a key; a path holds no unit separator.
 const rustKeySep = "\x1f"
 
