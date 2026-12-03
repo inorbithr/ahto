@@ -100,3 +100,38 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
 - **Decided.** `scripts/build.sh` prints a "building" line before `go build`, and the line
   says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
   build cache already makes a second `mise install` quick.
+
+## Follow-up: probe of the published APT repository (#602, 2026-12-03)
+
+Asked: a skipped or failed apt job leaves the release run green (found in the review of
+#594), so a stale or broken `InRelease` would go unseen. Alert on a failed fetch, a bad
+signature, or an expired or old Release date.
+
+Found: the demo server already runs its checks as oneshot systemd units on timers, each with
+`OnFailure=ahto-failed@%n.service`, which `scripts/unit-failed.sh` turns into a crit journal
+line and an optional webhook post (#550, `scripts/demo-server.sh`). No monitor of a published
+artifact existed, so there was nothing to extend but that alert path. gpg is on the build
+server, not on every Mac, so the test skips without it.
+
+Decided: one shell script and one timer, on that existing path, no new service.
+- `scripts/apt-probe.sh [--base URL] [--key FILE] [--max-age-days N]` fetches
+  `dists/stable/InRelease` (default `https://lake.ahto.dev/apt`), verifies it with `gpgv`
+  against a key the owner pins at `/etc/ahto/apt/ahto.gpg`, and exits 1 with one line on a
+  fetch error, a bad or tampered signature, a missing `Date`, a `Valid-Until` in the past, or
+  a `Date` older than 35 days (a monthly release plus slack). Exit 0 when healthy.
+- The key is pinned on the server and never fetched from the repository it checks; otherwise
+  a hijacked bucket would vouch for itself.
+- `ahto-apt-probe.service` and `.timer` (daily, 06:00 UTC) are written by `demo-server.sh`
+  but not enabled: the endpoint, the key secret and a first publishing release run do not
+  exist yet. The unit skips while the key file is absent. Going live is placing the key and
+  `systemctl enable --now ahto-apt-probe.timer`; then #602 closes.
+- No `.github/` change.
+
+Built and proved: `mise run apt:probe:test` (`scripts/apt-probe-test.sh`) makes a throwaway
+key in a temp `GNUPGHOME`, signs small `InRelease` files, serves them on a free loopback
+port and checks the healthy case (binary and armored key) and ten failures: 404, refused
+connection, wrong signer, tampered body, no `Date`, expired `Valid-Until`, 40 days old (and
+passing with `--max-age-days 60`), missing key file. Run on the build server 2026-12-03: all
+pass; the key, server and temp dir are removed at exit.
+
+Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the server.

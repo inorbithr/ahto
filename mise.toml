@@ -259,6 +259,12 @@ run = "scripts/sandbox-image.sh"
 description = "Model-check the TLA+ specs in atlas/specs with TLC: every cfg, or one spec by name (docs/specs.md)"
 run = "scripts/spec-check.sh"
 
+# Proves scripts/apt-probe.sh (#602) against signed InRelease files served on a free loopback port;
+# needs gpg and gpgv, skips without them.
+[tasks."apt:probe:test"]
+description = "Prove the APT InRelease probe: healthy case and every failure, with a throwaway key"
+run = "scripts/apt-probe-test.sh"
+
 # Opt-in: no gate runs it. It starts three ahto gateways on loopback (ports 18327 to 18329 and
 # 18337 to 18339, REKEY_PORT and REKEY_P2P move them) and stops them all at the end.
 [tasks."rekey:live"]
