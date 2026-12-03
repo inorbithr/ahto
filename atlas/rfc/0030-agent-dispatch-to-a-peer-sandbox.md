@@ -725,8 +725,8 @@ Built: `src/agent/dispatch.go`; tests `TestDispatchRecheckBeforePatch` and
 unexported `afterAccept` seam to reload the shares between accept and fetch). The spec
 `Dispatch.tla` guards `Fetch` with `shared` and `Patch` with `admitted`; the two windows are
 now invariants in `Dispatch.cfg` and `Dispatch.unshare.cfg` and `Dispatch.revoke.cfg` are gone.
-Not covered: other events (tool calls, text) still go out between beats; only the patch, the
-result, is gated.
+Covered by the issue 421 section below: the other events (tool calls, text) are gated too,
+before every event, not only the patch and the result.
 
 ### Every event after a revoke (2026-12-03, issue 421)
 
