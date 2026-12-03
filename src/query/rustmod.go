@@ -68,8 +68,10 @@ var RustReexportsSQL = `WITH RECURSIVE mods AS (
 // ExportedSQL is the SQL condition that the symbol s of the file at f is exported: the
 // parser's exported, and for a Rust file not hidden by a private out-of-line module (hid),
 // or else re-exported by a pub use of another file (rex): the type itself, or the type a
-// member is of. Read with RustReexportsSQL. Search ranking (SearchSymbols, the search index) and exported_api read it, so they agree.
+// member is of. Read with RustReexportsSQL. Search ranking (SearchSymbols, the search index)
+// and exported_api read it, so they agree. The extension test comes first so that a file
+// that is not Rust pays for no module lookup.
 func ExportedSQL() string {
-	return `(s.exported AND (` + ModKey("f.path") + ` NOT IN (SELECT mk FROM hid)
+	return `(s.exported AND (` + ExtOf("f.path") + ` <> '.rs' OR ` + ModKey("f.path") + ` NOT IN (SELECT mk FROM hid)
     OR EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + ModKey("f.path") + ` AND (rex.item = '*' OR rex.item = ltrim(coalesce(s.container, s.name), '*')))))`
 }
