@@ -160,11 +160,14 @@ func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, 
 	// narrow it (650 ms against 260 ms on golang/go, 2026-12-02). The doc-comment line is read
 	// for the limit rows only.
 	lim := a.add(limit)
-	q := `WITH m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, s.exported, ` + rank + ` AS rank
-  FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
-  WHERE f.path IS NOT NULL AND ` + cond + `),
-t AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)
-SELECT name, kind, container, path, ` + DeclLineSQL("t") + `, signature, rank, total FROM t
+	// exported is the cross-file rule exported_api reads (ExportedSQL), not the parser flag
+	// alone: a Rust item a private mod x; hides ranks as not exported (issue 622).
+	q := `WITH RECURSIVE t AS (SELECT * FROM (SELECT DISTINCT path, oid FROM ` + from + `) WHERE path IS NOT NULL), ` + strings.TrimPrefix(RustReexportsSQL, "WITH RECURSIVE ") + `,
+m AS MATERIALIZED (SELECT s.blob_oid, s.idx, s.name, s.kind, s.container, f.path, s.start_line, s.name_line, s.signature, ` + ExportedSQL() + ` AS exported, ` + rank + ` AS rank
+  FROM t f JOIN symbols s ON s.blob_oid = f.oid
+  WHERE ` + cond + `),
+top AS (SELECT *, count(*) OVER () AS total FROM m ORDER BY rank, NOT exported, name, path, start_line LIMIT ` + lim + `)
+SELECT name, kind, container, path, ` + DeclLineSQL("top") + `, signature, rank, total FROM top
 ORDER BY rank, NOT exported, name, path, start_line`
 	res, err := r.e.SQL(ctx, q, a.list...)
 	if err != nil {

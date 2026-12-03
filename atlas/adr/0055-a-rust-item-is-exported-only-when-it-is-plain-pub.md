@@ -146,4 +146,22 @@ and a use whose last segment matches an unrelated item). They fail before the ch
 - `#[path = "..."]` mods, and `mod x;` inside an inline module.
 - A `pub use` of an inline private module from another file, and re-export chains
   through a hidden file.
-- `src/query` search ranking still reads the parser's `exported` alone.
+
+### Search ranking (issue 622, 2026-12-03)
+
+Found: `SearchSymbols` (`src/query/search.go`) and the in-memory `buildSymbols`
+(`src/query/searchindex.go`) ordered by `NOT s.exported`, the parser flag alone, so an item
+behind a private `mod x;` ranked as exported in search while `exported_api` said it was not
+(two `probe` functions, one hidden: the hidden one sorted first by path).
+
+Decided: one rule, not a second ranking path. The module-tree SQL moved from `src/source`
+to `src/query/rustmod.go` (`RustReexportsSQL`, `ExportedSQL`, `RustUseMod`, `ImportRow` and
+the path helpers, exported) and both `exported_api` and the two search readers use it.
+The rank signal is the same (`exported` before not); only its value is now the cross-file
+one. The SQL path and the index path share the one fragment, so they still agree
+(`TestSearchIndexMatchesSQL`).
+
+Built: the move, the two readers, and `TestSearchRanksRustExportedAcrossFiles`, which
+fails before (hidden `probe` first in both the SQL and the index) and passes after.
+Cost: search now evaluates the module tree CTEs over the head tree; they filter on `.rs`
+files first. Not measured on a large crawl (tokio, golang/go).

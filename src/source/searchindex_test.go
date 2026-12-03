@@ -13,10 +13,12 @@ import (
 	"google.golang.org/grpc/status"
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/testwait"
 )
 
@@ -337,5 +339,50 @@ func TestGetFileRangeRepoFromCommit(t *testing.T) {
 	// Without a commit the lake of two still asks for the repository.
 	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/openConn.go", StartLine: 1}); status.Code(err) != codes.NotFound {
 		t.Fatalf("no repository and no commit: %v, want not_found", err)
+	}
+}
+
+// TestSearchRanksRustExportedAcrossFiles: a symbol search ranks by the same exported rule as
+// exported_api (issue 622). Two items named probe are plain pub in their files; the one in
+// a_hidden.rs sits behind a private mod x; and sorts first by path, so ranking by the parser
+// flag alone puts it first. The SQL and the in-memory index must both put z_api.rs first.
+func TestSearchRanksRustExportedAcrossFiles(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("run with -tags=duckdb_arrow")
+	}
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"c/src/lib.rs":      "mod a_hidden;\npub mod z_api;\n",
+		"c/src/a_hidden.rs": "pub fn probe() {}\n",
+		"c/src/z_api.rs":    "pub fn probe() {}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var r *query.Repo
+	for _, v := range st.repos {
+		r = v
+	}
+	head := git.OID(gittest.Git(t, w, "rev-parse", "HEAD"))
+	hits, _, err := r.SearchSymbols(t.Context(), head, []string{"probe"}, 10)
+	if err != nil || len(hits) != 2 || hits[0].Path != "c/src/z_api.rs" {
+		t.Errorf("SearchSymbols probe = %v, %v; want c/src/z_api.rs first", hits, err)
+	}
+	x, err := r.BuildSearchIndex(t.Context(), head, 0)
+	if err != nil || x.TooBig {
+		t.Fatalf("build: %v", err)
+	}
+	if got, _ := x.Symbols([]string{"probe"}, 10); len(got) != 2 || got[0].Path != "c/src/z_api.rs" {
+		t.Errorf("index probe = %v; want c/src/z_api.rs first", got)
 	}
 }

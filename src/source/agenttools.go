@@ -216,32 +216,6 @@ func importOf(x, d string) string {
 	return `(` + underDir(x, d) + ` OR ` + d + ` = ('src/' || ` + x + `) OR ends_with(` + d + `, '/src/' || ` + x + `))`
 }
 
-// extOf is the SQL of the extension of a path column, so a match stays in one language.
-func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
-
-// Rust names a module by a path, crate::a::b, whose first segment is crate or the crate's
-// own name (tokio::task::coop). The module is the directory src/a/b of the crate, or its
-// file src/a/b.rs: modKey is that name for a file, so both are tokio/src/task/coop.
-// srcRoot is the crate's src directory of a path under one, '' elsewhere.
-
-// srcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
-func srcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
-
-// modKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
-// and main.rs the crate root.
-func modKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
-
-// pathHead and pathRest are the SQL of the first segment of a path::like::this and the
-// rest after it (without its ::).
-func pathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
-func pathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
-
-// modAt is the SQL of the module key that the path x names, written in the crate whose
-// src directory is root: the root, then the path without its head, as directories.
-func modAt(root, x string) string {
-	return `(` + root + ` || CASE WHEN ` + pathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + pathRest(x) + `, '::', '/') END)`
-}
-
 // rustExportsSQL is rx: for each definition of d that is a Rust item outside a type, the
 // modules that name it (mk): the module it is in, and each module that re-exports it
 // with a use of it (pub use coop::consume_budget in task/mod.rs), through any chain of
@@ -253,63 +227,15 @@ func modAt(root, x string) string {
 var rustExportsSQL = `WITH RECURSIVE ux AS (
   SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
   FROM imports i JOIN f fi ON fi.oid = i.blob_oid
-  WHERE ` + extOf("fi.path") + ` = '.rs' AND ` + importRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
+  WHERE ` + query.ExtOf("fi.path") + ` = '.rs' AND ` + query.ImportRow + ` AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
 ), r(blob_oid, idx, mk) AS (
-  SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
-  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` = '.rs'
+  SELECT d.blob_oid, d.idx, ` + query.ModKey("d.path") + `
+  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + query.ExtOf("d.path") + ` = '.rs'
   UNION
-  SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
+  SELECT r.blob_oid, r.idx, ` + query.ModKey("u.path") + `
   FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
-  WHERE ` + rustUseMod("u.path", "u.up") + ` = r.mk
+  WHERE ` + query.RustUseMod("u.path", "u.up") + ` = r.mk
 ) SELECT * FROM r`
-
-// rustUseMod is the SQL of the module key that the module path up names, written in the
-// file at path col as Rust reads it: from crate, from self or super, or relative to the
-// module the file is.
-func rustUseMod(file, up string) string {
-	return `(CASE ` + pathHead(up) + `
-      WHEN 'crate' THEN ` + modAt(srcRoot(file), up) + `
-      WHEN 'self' THEN ` + modAt(modKey(file), up) + `
-      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey(file)+`, '/?[^/]*$', '')`, up) + `
-      ELSE ` + modKey(file) + ` || '/' || replace(` + up + `, '::', '/') END)`
-}
-
-// importRow is the SQL condition that the imports row i is an import or a pub use, not the
-// record of an out-of-line mod x; (kind mod or pub_mod).
-const importRow = `(i.kind IS NULL OR i.kind = 'pub_use')`
-
-// rustReexportsSQL is the CTEs (it starts with WITH RECURSIVE, for overFiles) over the tree t that add hid and rex, the cross-file module tree of the Rust
-// files of t. mod x; in a file is the module x of it: the file a.rs or a/mod.rs, key
-// modKey/x. hid is the keys (mk) of the modules a private mod x; hides, and every module
-// below one, even by a pub mod. rex is the items that a plain pub use re-exports from a
-// module (mk): the item (name), or * for a glob, read by the path it is written with, so
-// other::imp::Foo does not name this imp. A pub use in a hidden module is not counted.
-var rustReexportsSQL = `WITH RECURSIVE mods AS (
-  SELECT ` + modKey("t.path") + ` AS pk, i.name, i.kind
-  FROM t JOIN imports i ON i.blob_oid = t.oid
-  WHERE i.kind IN ('mod', 'pub_mod') AND ` + extOf("t.path") + ` = '.rs'
-), hid(mk) AS (
-  SELECT pk || '/' || name FROM mods WHERE kind = 'mod'
-  UNION
-  SELECT m.pk || '/' || m.name FROM mods m JOIN hid h ON h.mk = m.pk
-), uses AS (
-  SELECT t.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up,
-    CASE WHEN i.name = '*' THEN '*' ELSE regexp_extract(i.path, '[^:]*$') END AS item
-  FROM t JOIN imports i ON i.blob_oid = t.oid
-  WHERE i.kind = 'pub_use' AND ` + extOf("t.path") + ` = '.rs' AND (i.name = '*' OR i.path LIKE '%::%')
-    AND ` + modKey("t.path") + ` NOT IN (SELECT mk FROM hid)
-), rex AS (
-  SELECT ` + rustUseMod("path", "up") + ` AS mk, item FROM uses
-)`
-
-// exportedSQL is the SQL condition that the symbol s of the file at f is exported: the
-// parser's exported, and for a Rust file not hidden by a private out-of-line module (hid),
-// or else re-exported by a pub use of another file (rex): the type itself, or the type a
-// member is of. Read with rustReexportsSQL.
-func exportedSQL() string {
-	return `(s.exported AND (` + modKey("f.path") + ` NOT IN (SELECT mk FROM hid)
-    OR EXISTS (SELECT 1 FROM rex WHERE rex.mk = ` + modKey("f.path") + ` AND (rex.item = '*' OR rex.item = ltrim(coalesce(s.container, s.name), '*')))))`
-}
 
 // rustOf is the SQL that says the call or reference row x, in the file at path col, names
 // the definition d (a Rust item outside a type) through a module path: written whole
@@ -320,14 +246,14 @@ func exportedSQL() string {
 // names d, or re-exports it (rx).
 func rustOf(x, col string) string {
 	mod := `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL THEN regexp_replace(` + x + `.import_path, '::[^:]*$', '')
-      WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
+      WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + query.PathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + query.PathRest(x+".qualifier") + ` END
       WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
-	root := srcRoot("d.path")
-	return `(d.container IS NULL AND ` + extOf(col) + ` = '.rs' AND ` + extOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
+	root := query.SrcRoot("d.path")
+	return `(d.container IS NULL AND ` + query.ExtOf(col) + ` = '.rs' AND ` + query.ExtOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
     AND ` + mod + ` IS NOT NULL
-    AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
-      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1))
-    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+    AND (` + query.PathHead(mod) + ` = 'crate' AND ` + query.SrcRoot(col) + ` = ` + root + `
+      OR replace(` + query.PathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1))
+    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + query.ModAt(root, mod) + `))`
 }
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
@@ -500,7 +426,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 LEFT JOIN (SELECT DISTINCT i.blob_oid, dd.dir FROM (SELECT DISTINCT dir FROM d WHERE dir <> '') dd
-  JOIN imports i ON ` + importRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
+  JOIN imports i ON ` + query.ImportRow + ` AND ` + importOf("i.path", "dd.dir") + ` JOIN f fi ON fi.oid = i.blob_oid) di ON di.blob_oid = c.blob_oid AND di.dir = d.dir
 WHERE d.kind <> 'field' AND (
   (c.resolution = 'same_file' AND c.blob_oid = d.blob_oid AND c.target_symbol_idx = d.idx)
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
@@ -760,7 +686,7 @@ QUALIFY row_number() OVER (ORDER BY `+isTest("f.path")+`, f.path, s.start_line) 
 	p.sql("tc", `SELECT DISTINCT coalesce(c.qualifier || '.', '') || c.callee AS k FROM t JOIN calls c ON c.blob_oid = t.blob_oid AND c.caller_idx = t.idx WHERE c.callee <> ''`)
 	p.sql("o", `SELECT f.path, s.blob_oid, s.idx, s.name, s.container, s.start_line::BIGINT AS start_line, s.name_line, s.end_line::BIGINT AS end_line, s.body_hash, s.signature
 FROM f JOIN symbols s ON s.blob_oid = f.oid, t
-WHERE s.kind IN ('function', 'method') AND `+extOf("f.path")+` = `+extOf("t.path")+` AND NOT (s.blob_oid = t.blob_oid AND s.idx = t.idx)`)
+WHERE s.kind IN ('function', 'method') AND `+query.ExtOf("f.path")+` = `+query.ExtOf("t.path")+` AND NOT (s.blob_oid = t.blob_oid AND s.idx = t.idx)`)
 	// shared is the candidates that call at least one of the names, with their own count.
 	p.sql("shared", `SELECT o.blob_oid, o.idx, count(DISTINCT tc.k) AS shared FROM o
 JOIN calls c ON c.blob_oid = o.blob_oid AND c.caller_idx = o.idx JOIN tc ON tc.k = coalesce(c.qualifier || '.', '') || c.callee
