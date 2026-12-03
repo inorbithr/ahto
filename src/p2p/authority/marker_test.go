@@ -2,6 +2,8 @@ package authority
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -379,5 +381,84 @@ func TestCheckpointRestart(t *testing.T) {
 	}
 	if _, n := start(); n != 0 {
 		t.Fatalf("no checkpoint: %d entries taken from it", n)
+	}
+}
+
+// A node with no marker, and none of its own checkpoint, starts from the state a CA-signed
+// KindCheckpoint entry committed to: the log is the same as a full replay's, and a signed
+// file that is changed or cut costs only applying the entries.
+func TestSignedCheckpointRestart(t *testing.T) {
+	logs := logTo(t)
+	_, ca, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, _ := p2p.KeyV2(ca)
+	src := founded(t, ca, guardianKeys, 3)
+	add := func(d p2p.Draft) {
+		t.Helper()
+		if _, err := src.Add(ca, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"ana", "bob", "cy"} {
+		add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(p), []byte("person")}})
+	}
+	d, cp := src.CheckpointDraft()
+	add(d)
+	add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("dee"), []byte("person")}})
+
+	dir := t.TempDir()
+	g := openGroup(t, dir, p2p.NewLogV2("acme", caKey, methods))
+	for _, f := range src.Since(0) {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Snapshot().Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := openRoot(t, dir)
+	good, err := root.ReadFile(signedFile)
+	if err != nil {
+		t.Fatalf("a signed checkpoint entry left no file: %v", err)
+	}
+	// This node has no marker and no checkpoint of its own.
+	for _, f := range []string{markerFile, checkpointFile} {
+		if err := root.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() int {
+		t.Helper()
+		logs.Reset()
+		got := p2p.NewLogV2("acme", caKey, methods)
+		g := openGroup(t, dir, got)
+		if err := g.Barrier(time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+		n := got.Started()
+		sameLog(t, got, src)
+		if err := g.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := start(); n != int(cp.N) {
+		t.Fatalf("a restart took %d entries from the signed checkpoint, want %d", n, cp.N)
+	}
+	for name, bad := range map[string][]byte{
+		"body": func() []byte { b := bytes.Clone(good); b[len(b)-1] ^= 1; return b }(),
+		"cut":  good[:len(good)-7],
+	} {
+		if err := root.WriteFile(signedFile, bad, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := start(); n != 0 {
+			t.Fatalf("%s: a bad signed checkpoint took %d entries", name, n)
+		}
 	}
 }
