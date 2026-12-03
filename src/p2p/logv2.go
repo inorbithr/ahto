@@ -62,6 +62,8 @@ const (
 	KindQuorumCancel     = 22 // F0 an open quorum request's id, which is dropped; an admin writes it, no guardian signs
 	KindAuthenticators   = 23 // F0 the 16-byte AAGUIDs a passkey may come from, "" any; arg RefuseSynced or 0
 	KindAttestation      = 24 // F0..F4 the DER public keys of the roots a passkey's attestation must chain to, "" skipped, none not required
+	KindRekey            = 25 // F0 a new CA's tagged key; opens the one rekey request, needs minReader 4; expires required; never non-critical
+	KindRekeyProof       = 26 // F0 the rekey request's id, F1 the new key's signature of its payload; never non-critical
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -84,22 +86,42 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = 3
+const ReaderVersion = admitReader
 
 // VerifyVersion names the log format and the rules a load checks each entry by. Bump it
 // whenever either changes: a verified marker written under another version is ignored, so
 // the first start after such an upgrade checks every entry again.
-const VerifyVersion = 1
+const VerifyVersion = 3
 
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
+
+// rekeyReader is the reader version that knows the CA rekey kinds; apply refuses them
+// before the log's KindMinReader is this high. maxReader is the newest version the code
+// names: a KindMinReader above it is refused, so a leaked CA cannot fence every node.
+// RekeyReader is rekeyReader, for the service that writes the entry which requires it.
+const RekeyReader = rekeyReader
+
+const (
+	rekeyReader = 4
+	maxReader   = ReaderVersion
+)
+
+// admitReader is the reader version from which apply refuses an admit with no person for a
+// peer that is live already (#571). Logs written before it hold such admits, so the rule
+// applies only once the log's KindMinReader is this high, and a replay of an older log
+// decides as it did. AdmitReader is admitReader, for the service that writes the entry.
+const (
+	admitReader = 5
+	AdmitReader = admitReader
+)
 
 const (
 	signContextV2 = "ahto/members/v2\x00"
 	hdrLen        = 68
 	sigLen        = 64    // Ed25519 and P-256
 	maxFields     = 5 + 2 // the most a kind carries, then the actor and the note
-	maxField      = 2048  // fits a tagged ML-DSA-65 key
+	maxField      = 4096  // fits an ML-DSA-65 signature, 3309 bytes, and a tagged key
 	maxFieldV2    = 1024  // what a reader before mldsaReader takes
 	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + mldsa.MLDSA65PublicKeySize + mldsa.MLDSA65SignatureSize
 )
@@ -112,6 +134,7 @@ var fieldCount = [...]int{
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
 	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1, KindAttestation: 5,
+	KindRekey: 1, KindRekeyProof: 2,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it
@@ -135,6 +158,10 @@ func Text(v string, limit int) bool {
 func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }
 
 var errCritical = errors.New("p2p: unknown critical entry kind")
+
+// errStale is the refusal of an entry the log's minimum reader is above this node's reading
+// of: the node authorizes nothing and appends nothing until it is upgraded.
+var errStale = errors.New("p2p: the log needs a newer reader than this node")
 
 // EntryV2 is a parsed entry: a view whose byte fields are subslices of Raw.
 type EntryV2 struct {
@@ -389,12 +416,15 @@ type Draft struct {
 	F       [][]byte
 }
 
+// TagEd25519 is a raw Ed25519 public key with its type tag, the form the log keeps it in.
+func TagEd25519(pub []byte) []byte { return append([]byte{KeyEd25519}, pub...) }
+
 // KeyV2 is a signer's public key with its type tag: 1 for ed25519, 2 for ECDSA on P-256, 3
 // for ML-DSA-65.
 func KeyV2(k crypto.Signer) ([]byte, error) {
 	switch pub := k.Public().(type) {
 	case ed25519.PublicKey:
-		return append([]byte{KeyEd25519}, pub...), nil
+		return TagEd25519(pub), nil
 	case *ecdsa.PublicKey:
 		if pub.Curve == elliptic.P256() {
 			b, err := pub.Bytes()

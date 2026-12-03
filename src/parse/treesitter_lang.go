@@ -160,19 +160,19 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		c2.container, c2.class, c2.iface = t.text(name), true, false
 		return c2, true
 	case "trait_item":
-		idx := t.sym("interface", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("interface", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), true), true
 	case "struct_item", "union_item":
-		idx := t.sym("struct", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("struct", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return member(c, idx, t.text(n.f("name")), false), true
 	case "enum_item":
-		idx := t.sym("type", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		idx := t.sym("type", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
 		return enter(c, idx, false), true
 	case "type_item":
 		if c.fn >= 0 {
 			return c, true
 		}
-		idx := t.sym("type", n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("type"))
+		idx := t.sym("type", n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("type"))
 		return enter(c, idx, false), true
 	case "const_item", "static_item":
 		if c.fn >= 0 {
@@ -182,11 +182,11 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if n.kind == "static_item" {
 			kind = "variable"
 		}
-		idx := t.sym(kind, n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("value"))
+		idx := t.sym(kind, n.f("name"), n, memberContainer(c), t.rustPub(n) || c.iface, nil, nil, n.f("value"))
 		return enter(c, idx, false), true
 	case "field_declaration":
 		if c.class {
-			t.sym("field", n.f("name"), n, c.container, n.kid("visibility_modifier") != nil, nil, nil, n.f("type"))
+			t.sym("field", n.f("name"), n, c.container, t.rustPub(n), nil, nil, n.f("type"))
 		}
 		return c, true
 	case "use_declaration":
@@ -225,7 +225,8 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		} else {
 			t.call(n, t.text(m), "", 0, c)
 		}
-		return c, true
+		t.rustTokens(n.kid("token_tree"), c)
+		return c, false
 	case "type_identifier":
 		if n.field != "name" || n.parent.kind == "scoped_type_identifier" {
 			t.typeRef(n, c)
@@ -249,9 +250,193 @@ func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
 	case c.class || c.iface:
 		kind = "method"
 	}
-	exported := n.kid("visibility_modifier") != nil || c.iface
+	exported := t.rustPub(n) || c.iface
 	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
 	return inFn(c, idx)
+}
+
+// rustTokens reads the token tree tt of a macro invocation. tree-sitter does not parse a
+// macro's arguments: it leaves a flat list of tokens, with each (...), [...] or {...} a
+// token_tree of its own. So it is read by shape. A name, optionally written through
+// path:: segments (and a ::<T> turbofish), directly followed by a parenthesised token tree
+// is a call, with the path as its qualifier; a name before ! and a token tree is a macro
+// call; `use` up to its ; is an import (cfg_rt! { pub use a::b; } is how tokio re-exports);
+// every token tree inside is read the same way. The calls are those of the function the
+// macro is in (c), none at an item. A name after fn, struct, enum or trait declares, not calls.
+func (t *tsx) rustTokens(tt *tsn, c tctx) {
+	if tt == nil {
+		return
+	}
+	ks := tt.kids
+	for i := 0; i < len(ks); i++ {
+		k := ks[i]
+		switch {
+		case k.kind == "token_tree":
+			t.rustTokens(k, c)
+		case k.kind == "use":
+			j := i + 1
+			for j < len(ks) && ks[j].kind != ";" {
+				j++
+			}
+			if j > i+1 {
+				t.rustUseTokens(&tsn{start: k.start, end: ks[j-1].end}, ks[i+1:j], "")
+			}
+			i = j
+		case rustWord(k):
+			i = t.rustTokenCall(ks, i, c)
+		}
+	}
+}
+
+// rustWord is whether the token k is a name, or crate, self, super.
+func rustWord(k *tsn) bool {
+	switch k.kind {
+	case "identifier", "crate", "self", "super":
+		return true
+	}
+	return false
+}
+
+// rustTokenCall reads the path of names that starts at ks[i] and adds the call it is the
+// callee of, if a token tree follows. It reads the token trees on the way, and gives the
+// index of the last token it used.
+func (t *tsx) rustTokenCall(ks []*tsn, i int, c tctx) int {
+	segs := []string{t.text(ks[i])}
+	j := i
+	for j+2 < len(ks) && ks[j+1].kind == "::" {
+		if ks[j+2].kind == "<" {
+			depth, e := 0, j+2
+			for ; e < len(ks); e++ {
+				switch ks[e].kind {
+				case "<":
+					depth++
+				case ">":
+					depth--
+				}
+				if depth == 0 {
+					break
+				}
+			}
+			if e >= len(ks) {
+				break
+			}
+			j = e
+			continue
+		}
+		if !rustWord(ks[j+2]) {
+			break
+		}
+		segs = append(segs, t.text(ks[j+2]))
+		j += 2
+	}
+	if i > 0 {
+		switch ks[i-1].kind {
+		case "fn", "struct", "enum", "trait", "$", "mod", "type":
+			return j
+		}
+	}
+	callee, qual := segs[len(segs)-1], strings.Join(segs[:len(segs)-1], "::")
+	if i >= 2 && ks[i-1].kind == "." && rustWord(ks[i-2]) && (i < 3 || (ks[i-3].kind != "." && ks[i-3].kind != "::")) {
+		qual = t.text(ks[i-2])
+	}
+	if j+1 >= len(ks) {
+		return j
+	}
+	nx := ks[j+1]
+	switch {
+	case nx.kind == "!" && j+2 < len(ks) && ks[j+2].kind == "token_tree":
+		t.call(&tsn{start: ks[i].start, end: ks[j+2].end}, callee, qual, 0, c)
+		t.rustTokens(ks[j+2], c)
+		return j + 2
+	case nx.kind == "token_tree" && strings.HasPrefix(t.text(nx), "("):
+		t.call(&tsn{start: ks[i].start, end: nx.end}, callee, qual, tokenArgs(nx), c)
+		t.rustTokens(nx, c)
+		return j + 1
+	}
+	return j
+}
+
+// tokenArgs is how many arguments the parenthesised token tree tt holds: its top level
+// tokens split by commas, a trailing comma not counted.
+func tokenArgs(tt *tsn) int32 {
+	var n int32
+	open := false
+	for _, k := range tt.kids {
+		switch k.kind {
+		case "(", ")":
+		case ",":
+			open = false
+		default:
+			if !open {
+				n++
+			}
+			open = true
+		}
+	}
+	return n
+}
+
+// rustUseTokens adds the imports of one use tree, written as the tokens ks of a macro's
+// token tree, under prefix; at gives their position. It is rustUse for tokens.
+func (t *tsx) rustUseTokens(at *tsn, ks []*tsn, prefix string) {
+	join := func(a, b string) string {
+		switch {
+		case a == "":
+			return b
+		case b == "":
+			return a
+		}
+		return a + "::" + b
+	}
+	path, alias, star := "", "", false
+	for i := 0; i < len(ks); i++ {
+		k := ks[i]
+		switch {
+		case k.kind == "*":
+			star = true
+		case k.kind == "as":
+			if i+1 < len(ks) {
+				alias = t.text(ks[i+1])
+				i++
+			}
+		case k.kind == "token_tree":
+			p := join(prefix, path)
+			var group []*tsn
+			flush := func() {
+				if len(group) > 0 {
+					t.rustUseTokens(at, group, p)
+				}
+				group = nil
+			}
+			for _, g := range k.kids {
+				switch g.kind {
+				case "{", "}":
+				case ",":
+					flush()
+				default:
+					group = append(group, g)
+				}
+			}
+			flush()
+			return
+		case rustWord(k):
+			path = join(path, t.text(k))
+		}
+	}
+	p := join(prefix, path)
+	switch {
+	case star:
+		t.imp(at, p, "", "*")
+	case alias != "":
+		t.imp(at, p, alias, alias)
+	default:
+		name := lastSegment(p, "::")
+		if name == "self" {
+			p = prefix
+			name = lastSegment(prefix, "::")
+		}
+		t.imp(at, p, "", name)
+	}
 }
 
 // rustUse adds the imports of one use tree under prefix.
@@ -926,6 +1111,14 @@ func javaVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 }
 
 // ---- PHP ----
+
+// rustPub says whether a Rust, Cairo, Sway or Noir item is public outside its crate: its
+// visibility_modifier is exactly pub. pub(crate), pub(super), pub(self) and pub(in path)
+// are visible only inside the crate, so they are not exported.
+func (t *tsx) rustPub(n *tsn) bool {
+	k := n.kid("visibility_modifier")
+	return k != nil && strings.TrimSpace(t.text(k)) == "pub"
+}
 
 func (t *tsx) phpPrivate(n *tsn) bool {
 	for _, k := range n.kids {

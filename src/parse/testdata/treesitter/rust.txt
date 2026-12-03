@@ -1,4 +1,4 @@
-sym 0 struct Point in=- exported sig=- doc=A point.
+sym 0 struct Point in=- exported sig=- lines=5..7 doc=A point.
 sym 1 field x in=Point exported sig=-
 sym 2 field y in=Point sig=-
 sym 3 interface Shape in=- exported sig=-
@@ -6,17 +6,29 @@ sym 4 interface_method area in=Shape exported sig=(&self) -> f64
 sym 5 method name in=Shape exported sig=(&self) -> String
 sym 6 method area in=Point sig=(&self) -> f64
 sym 7 constant MAX in=- sig=-
-sym 8 function helper in=- sig=(v: i32) -> i32 doc=helper doubles.
+sym 8 function helper in=- sig=(v: i32) -> i32 lines=20..21 doc=helper doubles.
+sym 9 function twice in=- exported sig=(v: i32) -> i32 lines=28..31 doc=Twice the value.
+sym 10 function waits in=- sig=()
 imp std::collections::HashMap alias=- name=HashMap
 imp crate::db alias=- name=db
 imp crate::db::Pool alias=P name=P
 imp crate::db::query alias=- name=*
 imp serde alias=- name=serde
+imp coop::yield_now alias=- name=yield_now
+imp coop::budget::consume alias=spend name=spend
 call new qual=String path=- none target=- caller=5 args=0
 call helper qual=- path=- same_file target=8 caller=6 args=1
 call new qual=HashMap path=std::collections::HashMap import target=- caller=8 args=0
 call println qual=- path=- predeclared target=- caller=8 args=0
 call open qual=db path=crate::db import target=- caller=8 args=1
+call helper qual=- path=- same_file target=8 caller=9 args=1
+call cfg_rt qual=- path=- none target=- caller=- args=0
+call join qual=tokio path=- none target=- caller=10 args=0
+call open qual=db path=crate::db import target=- caller=10 args=1
+call consume_budget qual=tokio::task::coop path=- none target=- caller=10 args=0
+call run qual=x path=- none target=- caller=10 args=2
+call rt_test qual=- path=- none target=- caller=10 args=0
+call new qual=Box path=- none target=- caller=10 args=1
 ref String qual=- path=- none target=- in=3
 ref Shape qual=- path=- same_file target=3 in=-
 ref Point qual=- path=- same_file target=0 in=-
@@ -25,3 +37,4 @@ ref String qual=- path=- none target=- in=8
 ref Point qual=- path=- same_file target=0 in=8
 comment line line 5 owner=0
 comment line line 20 owner=8
+comment line line 28 owner=9

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
-	"golang.org/x/term"
 
 	"github.com/inorbithr/ahto/src/agent"
 	bench "github.com/inorbithr/ahto/src/bench/history"
@@ -27,6 +25,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/ui"
 )
 
 // BenchCommand is ahto bench: the History bench of atlas/rfc/0031 on any repository.
@@ -279,9 +278,6 @@ func benchRun(ctx context.Context, cmd *ucli.Command) error {
 	return nil
 }
 
-// stdinTerminal is whether a person can answer on stdin; tests replace it.
-var stdinTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) } //nolint:gosec // a file descriptor fits an int
-
 // count says n things, in the singular for one.
 func count(n int, thing string) string {
 	if n == 1 {
@@ -297,12 +293,11 @@ func confirmRun(cmd *ucli.Command) error {
 	if cmd.Bool("yes") {
 		return nil
 	}
-	if !stdinTerminal() {
+	ok, err := ui.Confirm(os.Stdin, cmd.Root().ErrWriter, "Run?")
+	if errors.Is(err, ui.ErrNoTerminal) {
 		return errors.New("not a terminal to ask on; pass --yes to run")
 	}
-	_, _ = fmt.Fprint(cmd.Root().ErrWriter, "Run? [y/N] ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+	if !ok {
 		return errors.New("not run")
 	}
 	return nil

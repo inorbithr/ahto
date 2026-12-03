@@ -9,7 +9,10 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
@@ -300,5 +303,39 @@ func TestIndexesThatDoNotFitLogOneLine(t *testing.T) {
 	get("b1", "b", 600) // b1 was evicted by a2: needed again
 	if lines() != 1 {
 		t.Fatalf("want one line for the evicted index, got %d: %s", lines(), buf.String())
+	}
+}
+
+// A ranged file read that names a commit and no repository reads the text from the one
+// repository holding the commit, as the entry already did (repoAt).
+func TestGetFileRangeRepoFromCommit(t *testing.T) {
+	w := searchFixture(t)
+	f := serveParsed(t, w)
+	f.srv.warming.Store(false)
+	ctx := t.Context()
+	head := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
+	w2 := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(w2, "other.go"), []byte("package other\n\nfunc Other() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w2, "add", "-A")
+	gittest.Git(t, w2, "commit", "-q", "-m", "other: first")
+	gittest.Git(t, w2, "tag", "v1")
+	crawlParsed(t, f.s, w2)
+	if err := f.srv.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{head, head[:8]} {
+		out, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: c, Path: "net/openConn.go", StartLine: 1, EndLine: 4})
+		if err != nil {
+			t.Fatalf("commit %s, no repository: %v", c, err)
+		}
+		if !strings.HasPrefix(out.GetText(), "package net") || out.GetTotalLines() != 10 {
+			t.Fatalf("commit %s: text %q, %d lines", c, out.GetText(), out.GetTotalLines())
+		}
+	}
+	// Without a commit the lake of two still asks for the repository.
+	if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Path: "net/openConn.go", StartLine: 1}); status.Code(err) != codes.NotFound {
+		t.Fatalf("no repository and no commit: %v, want not_found", err)
 	}
 }

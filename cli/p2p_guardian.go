@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -122,6 +123,7 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 		Signers []string `json:"signers"`
 		Needs   int32    `json:"needs"`
 		Expires string   `json:"expires"`
+		Payload []byte   `json:"payload"` // what a guardian signs; JSON shows it as base64
 	}
 	var gs []guardianRow
 	gt := newTable(len(l.GetGuardians()), "GUARDIAN", "LABEL", "LAST SIGNED")
@@ -138,7 +140,7 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 	for _, q := range l.GetOpenRequests() {
 		r := requestRow{
 			ID: q.GetId(), Kind: kindText(q), State: stateText(q), Signers: q.GetSigners(), Needs: q.GetThreshold(),
-			Expires: q.GetExpiresAt().AsTime().UTC().Format(time.RFC3339),
+			Expires: q.GetExpiresAt().AsTime().UTC().Format(time.RFC3339), Payload: q.GetPayload(),
 		}
 		rs = append(rs, r)
 		rt.Add(r.ID, r.Kind, r.State, fmt.Sprintf("%d of %d", len(r.Signers), r.Needs), r.Expires)
@@ -303,7 +305,7 @@ func p2pGuardianSign(ctx context.Context, cmd *ucli.Command) error {
 	}
 	var res identityv1.SignQuorumRequestResponse
 	err = gw.call(ctx, http.MethodPost, "/v1/identity/quorum/"+id+"/sign",
-		&identityv1.SignQuorumRequestRequest{Id: id, Fingerprint: hex.EncodeToString(append([]byte{p2p.KeyEd25519}, key...)), Signature: sig}, &res)
+		&identityv1.SignQuorumRequestRequest{Id: id, Fingerprint: hex.EncodeToString(p2p.TagEd25519(key)), Signature: sig}, &res)
 	if err != nil {
 		return err
 	}
@@ -350,11 +352,7 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 	if err != nil {
 		return nil, nil, err
 	}
-	pk, _, err := p2p.LoadKey(s.KeyPath(n), false)
-	if err != nil {
-		return nil, nil, err
-	}
-	nk, err := p2p.Ed25519(pk)
+	nk, _, err := p2p.LoadEd25519(s.KeyPath(n), false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -370,9 +368,13 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 // describeQuorum says what a guardian is about to sign: the request, its network, the
 // threshold and every key it names, with its label.
 func describeQuorum(w io.Writer, q p2p.Quorum, network string) error {
-	kind := "guardian change"
-	if q.Kind == p2p.KindRehearsal {
-		kind = "rehearsal"
+	kind := p2p.QuorumKindName(q.Kind)
+	if q.Kind == p2p.KindRekey {
+		// One tagged key, not a set: say it, and what it ends, before a guardian signs.
+		_, err := fmt.Fprintf(w, "signing %s %x for network %q: the new CA key is ed25519:%s, expires %s\n"+
+			"  it replaces the CA key in force, ends every delegation and every admin signing key, and voids every session opened before it completes\n",
+			kind, q.ID, network, base64.StdEncoding.EncodeToString(q.Keys[1:]), time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
+		return err
 	}
 	n := len(q.Keys) / ed25519.PublicKeySize
 	_, err := fmt.Fprintf(w, "signing %s %x for network %q: %d of %d guardians, expires %s\n",

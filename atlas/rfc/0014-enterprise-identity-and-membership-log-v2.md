@@ -169,7 +169,7 @@ u8    key_type    1 ed25519, 2 P-256
     migration certificate.
   - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
   - `guardians`: a new guardian set, signed by the current quorum.
-  - `rekey`: a new CA key, signed by the guardian quorum (designed, not built: see "A guardian-quorum CA rekey" below).
+  - `rekey`: a new CA key, signed by the guardian quorum (built 2026-12-03: see "A guardian-quorum CA rekey" below).
   - `person`: a person ID, optional name hash, the invite it came from.
   - `credential`: person, kind, key type, public key, transport role (device keys only),
     AAGUID (passkeys).
@@ -3574,6 +3574,174 @@ to 2.
 - Retroactive removal of entries the leaked key made before the rekey (see above).
 - A `--from` index that would start distrust earlier than `r`.
 
+### What was built (2026-12-03, issue 441)
+
+Built: the log rule, the checkpoint fields, the audit names, the specs, the RPC, the CLI
+(`ahto p2p ca rekey`, `--prove`, `--redelegate`) and the session void. Live run 2026-12-03
+on loopback ports 18321 to 18330 only, never the shared gateway.
+
+- `KindRekey` (25) and `KindRekeyProof` (26), `ReaderVersion` 4 (`rekeyReader`), `maxReader`.
+  `apply` refuses both kinds below `minReader` 4 and with `FlagNonCritical`, and refuses
+  `KindMinReader` above `maxReader`. A node that reads less than `minReader` refuses every
+  append with `errStale`. There is no `halted` flag.
+- `stepRekey` fences every admin off at the rekey index and sets the new CA. A key the log
+  has had as CA is refused. An admin cannot cancel a guardian-opened rekey. A guardian key
+  opens one rekey per rotation. All of it is decided from log content alone.
+- The checkpoint carries the CA in force, the earlier CAs, the rekey index and the open
+  rekey. `LogV2.ca` stays the genesis pin. `VerifyVersion` is 2.
+- Audit names `ca.rekey` and `ca.rekey_proof` (`src/identity/audit.go`).
+- Tests in `src/p2p/rekey_test.go`: `TestRekeyQuorum`, `TestRekeyNeedsAll`,
+  `TestRekeyGuardianAuthored`, `TestRekeyOneOpen`, `TestRekeyNonCritical`,
+  `TestRekeyReaderGate`, `TestRekeyCheckpointAndPin`, `TestRekeyProof`, `TestRekeyForkClass`
+  and `TestRekeyUnknownCriticalNoHalt`.
+- Specs: `LogV2.tla` has `rekey` entries, `ca[n]`, `quorum`, `Rekey(n,newCA)`, `leaked` and
+  the invariants `OldCAFenced`, `RekeyNeedsQuorum` and `RekeyConverges`. `LogV2.carekey.cfg`
+  passes and `LogV2.rekeyearly.cfg` expects `OldCAFenced` violated. `GuardianQuorum.tla`
+  models the rekey request and the Cancel guard, with `GuardianQuorum.admincancel.cfg`
+  expecting `AdminCannotCancelRekey` violated. `scripts/spec-check.sh` also reads a violated
+  action property. All 28 spec runs pass (2026-12-03).
+
+Deviations and edges, decided while building:
+
+- `maxField` goes from 2048 to 4096, so a P-256 or ML-DSA-65 proof fits in an entry.
+- A guardian-signed entry that competes with another is classified `ErrBadEntry`, not
+  `ErrFork`, because the code classifies by admin timelines only. The spec models this.
+- The spec's `quorum` names the key the quorum agreed on (or none), not a bare flag, so
+  `RekeyConverges` is meaningful. A rekey in the spec may take the slot past `MaxLen`.
+
+Second half (RPC, CLI, session void), same issue:
+
+- One RPC, `RekeyCA` (`identity.v1`), reusing the quorum flow: status, open, cancel, prove and
+  redelegate are fields of one request. It uses the guardian code paths (`openReq`,
+  `SignQuorumRequest`, `CancelQuorumRequest`) and the offline-signing path that the
+  checkpoint already had. `SignCheckpoint` and `CommitCheckpoint` became `SignOffline` and
+  `Group.CommitSigned`, for the kinds in `OfflineKinds` (checkpoint, delegate, rekey proof);
+  `CheckpointUnsigned` is folded into `Unsigned(signer, draft)`, which builds the body of any
+  offline kind. The CLI `describeQuorum` takes the kind names from one table in `p2p`
+  (`QuorumKindName`, over `quorumKinds`), with one block for the rekey's own detail, and the
+  service `apiKinds` is a table too.
+- `Snapshot.Rotation()` returns the CA in force, the entry index and time of the rekey, the
+  minimum reader and the fence. `Quorum.CheckKeys` is the one key check; `SignQuorum` calls it.
+- The rekey opens only after `minReader` is 4. The service's `openRekey` (`src/identity`)
+  writes the `KindMinReader` entry itself when it is lower, on an admin's open; the CLI does
+  not write it. A guardian cannot write that kind, so a guardian's open needs an admin's first
+  open (or a `KindMinReader` write) to have come first, at upgrade time.
+- Session void: `Service.session()` refuses any session created at or before the rekey
+  entry's time (unix seconds), as Unauthenticated. The CLI waits one second after the rekey
+  completes so a new sign-in is later than the entry. Admin identity grants survive a rekey,
+  so an admin signs in again by one-time code.
+- After the rekey the new CA signs delegates offline: `--redelegate` takes the signed
+  delegate entries through the `signed` field of the request. The old admin keys are fenced
+  and listed by the CLI.
+- Bug found while building: `Quorum.Payload` tagged a rekey payload with the guardians tag,
+  so `ParseQuorum` refused it ("not a quorum payload: label"). It now uses the rekey tag.
+- Guardian open path (hold 1 of the review, 2026-12-03). The gateway checks the guardians'
+  own proofs, not an admin session, for `RekeyCA` with `signer` and `signature` set
+  (`rekeyByKey`, a sessionless predicate in `Authorize` that reads the log). A guardian drafts
+  (`signer` set), signs offline with its own key and submits the signed entry; the new key
+  proves itself the same way. `Group.CommitSigned` takes only the listed kinds
+  (`OfflineKinds`: checkpoint, delegate, rekey proof, rekey, quorum sign). The admin open and
+  the delegation stay admin-session only. `RekeyCA` and `CheckpointLog` are in `adminRead`, so a
+  non-admin session is refused for draft and status. Over HTTP the gateway hands `Authorize` a
+  dynamic message, so `rekeyRequest` converts it before reading. An admin cannot cancel a
+  guardian-opened rekey (`TestRekeyByGuardians`); a guardian may replace another's open.
+  The CLI: `ahto p2p ca rekey --guardian-key FILE --new-key FILE` opens, `--guardian-key FILE`
+  alone signs, `--new-key FILE --prove` proves, all with no admin session.
+- Members the leaked CA admitted before the rekey stay in the log: the rekey fences the old
+  CA's later entries and delegations, not the earlier members. The existing revoke removes
+  them, one by one.
+- Tests added for the holds: `TestRekeyByGuardians`, `TestRekeyAdminGate`,
+  `TestAuthorizeOldSessionAfterRekey` (`src/identity`; it fails with the `session()` call in
+  `Authorize` reverted: the old session is accepted), `TestRekeyPayloadRoundTrip`
+  (`src/p2p`; fails with the guardians tag) and the guardian flow at the end of `TestRekeyCLI`.
+- Tests: `TestRekeyRotation` (`src/p2p`), `TestRekeyCA`, `TestRekeyCancel`,
+  `TestRekeyRedelegate`, `TestRekeyVoidsSessions` (`src/identity`; the last fails without the
+  `session()` check: got nil, want Unauthenticated) and `TestRekeyCLI` (`cli`: flag errors,
+  status, open, guardian list and sign, `--prove`, rotation, `--redelegate`, wrong key).
+- Live run, guardian path (2026-12-03, loopback port 18326, isolated dirs, never the shared
+  gateway): 3 of 4 guardians; an admin's first open wrote minimum reader 4; guardian one then
+  opened its own rekey (replacing it) with `--guardian-key`; an admin's cancel was refused
+  ("a guardian opened this rekey; only the guardians' set ends it"); guardians one, two and
+  three signed (3 of 3); the new key's `--prove` changed the CA (rekeyed at entry 18). No
+  admin session was used after the first open. Open files under the user data directory: 0.
+- Live run, admin path: a 3 of 4 guardian set, rekey opened by an admin (0 of 3), signed by three
+  guardians, `--prove` printed "ca in force ... (rekeyed at entry 17)"; the old session
+  went from 200 to 401 "sign in first"; the old admin key was refused a write; after
+  `--redelegate` a new admin session and write worked. Open files under the user data
+  directory: 0.
+- Live run, three nodes (2026-12-03; issue 539; `mise run rekey:live`, `scripts/rekey-live.sh`):
+  three real gateways on loopback formed one authority group (voters a, b and c, each with its
+  own home and data dirs). A 3 of 4 guardian set was made, an admin on node a wrote an invite
+  (nodes b and c showed it), node a opened the rekey, the three guardians signed with no
+  session, node c was killed while the rekey was open, and `--prove` changed the CA (rekeyed at
+  entry 20). Result: on nodes a, b and c the same CA at the same entry 20 and 23 entries; the
+  old sessions on a, b and c all got 401; node a's old admin key signed in but its write was
+  refused with a 400 ("the membership log refused the entry"), and on node b, which does not
+  lead the log, the same write was a 503 ("this node may not lead it"; node c is down at that
+  point by design, so it is not asked); after `--redelegate` the admin wrote
+  again and node b and, after its restart, node c held the same two invites; node c came back
+  from the stopped state to the same CA and entry. A guardian-signed entry dated ten minutes
+  ahead was refused with a 400 on nodes a, b and c ("time ... is past now and 5m0s") and left each log
+  as it was. After stopping the nodes, no listener on the test ports remained and the work
+  dir (a `mktemp -d` dir; `REKEY_KEEP=1` keeps it and the nodes) was gone. The status and
+  message checks were made exact after a review; a wrong expected status fails the run at that
+  check (shown on 2026-12-03 by expecting 401 for the 400 and getting FAIL). Not proven live: the passkey path and a node on another machine
+  (all three share one clock, so a clock skew between nodes is only covered by unit tests).
+  The `AdmitWorkload` REST method answers 501 on this build (issue 564), so the admin write in
+  the run is an invite. The sign-in on nodes b and c needs a small signer
+  (`scripts/rekey-live`), because `ahto ui` signs only for its own gateway; it now calls the
+  new `identity.SignInHTTP` (the HTTP form of `identity.SignIn`) and `p2p.LoadEd25519`, which
+  `nodeKey` in `cli/ui.go` and `guardian sign` use as well. `ownerSession` and `mintCode` keep
+  the one-time-code route. `guardian list -o json` drops the request payload (issue 565).
+  After a second review (2026-12-03): a `REKEY_WORK` dir must be new or empty and the script
+  never removes it (only the `mktemp -d` dir is removed; a refusal on a non-empty scratch dir
+  left its file in place). `caHolder` now uses `p2p.LoadEd25519` and `p2p.FormatCA`, the same
+  check as `p2p.PublicCA` without the second key derivation. `cli`'s `callProto` and
+  `identity.postJSON` are one `identity.CallJSON` (1 MiB limit, session cookie, a typed
+  `*identity.StatusError` that `cli` reads with `errors.As`), with a unit test; `cli` keeps a
+  three-line `callProto` only to add the "is `ahto serve` running?" hint to a refused
+  connection. The windows build of `./cli` already fails on main inside the duckdb bindings
+  (`undefined: IdxT`), so only src/identity, src/p2p and scripts/rekey-live were built for
+  windows and linux.
+
+- Flake check (2026-12-03): `go test -race -count=100 -timeout 90m -run TestLeaseFailover ./src/p2p/authority/` passed 100 of 100 on main (origin/main at 00abed1b, 3848 s) and 100 of 100 on this branch (head 971f53cf, 3845 s), 0 failures each; a first run of 30 on this branch had one failure that no later run reproduced. The default 10 minute test timeout is too short for 100 runs under -race, so the first attempt timed out and was rerun with a longer one.
+- Hold on a stalled rekey (2026-12-03): a leaked CA could date an entry two days ahead and
+  the log, which takes no entry dated before the last, would then see a guardian's open rekey
+  as expired and, since each guardian opens once per rotation, stall recovery. The wall
+  clock bound (a time past now and `p2p.WallSkew` is refused) used to sit only in
+  `Group.Add`; it now sits in `Group.commit`, which `Add`, `CommitSigned` and the founding
+  log all pass, so no commit path skips it. `Group.commit` is the only way a v2 entry
+  reaches the log: the one `raft.Apply` proposal is there, `FSM.Apply` only applies what the
+  leader committed, and the peer sync (`exchange`, `Node.handleSync`) carries the v1
+  `Log`, not `LogV2`, so it has no v2 ingress to bound. The check is deliberately not in
+  `FSM.Apply`, `Restore` or file reload: those must apply what was already accepted the
+  same way on every node, and an old log must still load. `Unsigned` stamps the time itself, so only a
+  hand-sealed entry (the CA key holder) could carry a future time. Expiry of a guardian's
+  rekey still reads the entry time, which is now at most `WallSkew` ahead of the wall clock
+  at commit, so a CA entry can cut a request short by five minutes at most. `opened` is not
+  reset when a rekey expires: the one-open-per-rotation rule is what stops one guardian
+  from replacing the others' progress again and again, and any other guardian can open a
+  new request. Test: `TestFutureEntryCannotExpireGuardianRekey` (fails when the check is
+  removed from `commit`: the offline entry two days ahead is committed).
+- `TestRekeyPayloadReplay`: a guardian's signature fails for another new key, another
+  network, another request id (in the payload and in the entry) and after the expiry.
+- `TestCheckpointV1FallsBackToReplay` with `testdata/checkpoint-pinned.v1`, the format 1
+  bytes of the same pinned log (taken from main before the rekey fields; the body hashes to
+  the old pin): a format 1 checkpoint is refused by `ParseCheckpoint`, and a restore with it
+  applies every entry, loses none and ends in the full-apply state.
+- Key files: `p2p.LoadKey` writes through `atomicfile.WriteOnce`; the file mode is 0600
+  (`TestLoadKeyCreatesOwnerOnly`, `TestWriteOnce`), and a key readable by others is refused.
+- `adminRead` also lists `RekeyCA` and `CheckpointLog`, which write; its comment says so.
+- The checkpoint state bytes changed with the rekey fields (`checkpointVersion` 2), so the pin in `TestCheckpointBytesPinned` was retaken after merging the layered-state work.
+
+Follow-ups:
+
+- A multi-node cluster run.
+- The python, rust and ts SDK packages (BSR regeneration).
+
+Sources: this section, `src/p2p/snapshot.go` and `quorum.go` on origin/main 58c91b0c (read
+2026-12-03), TLC 1.7.4 through `scripts/spec-check.sh`.
+
 ## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
 
 Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
@@ -3592,7 +3760,7 @@ Decided and built:
   `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
   and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
   set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
-- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.Unsigned`
   returns the body for the log's own state, with the CA from the genesis as signer.
   `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
   checkpoint made for that key, so the offline tool signs nothing else.
@@ -3673,3 +3841,82 @@ Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=check
 | checkpoint bytes | pinned | same (`TestCheckpointBytesPinned`) |
 
 Both targets are met. `go test -race ./src/p2p/...` passes.
+
+### Log: AdmitWorkload and ListWorkloads implemented (2026-12-03, issue 564)
+
+Asked: the identity service advertised `AdmitWorkload` and `ListWorkloads` but nothing
+implemented them, so REST answered 501 (seen on a local three-node run, 2026-12-03).
+
+Found: this RFC specifies both (API table, "`AdmitWorkload` writes a `workload` entry:
+admins only, default deny", and the test plan). The proto, the admit entry kind
+(`KindAdmit` with no person), the audit action `workload.admit`, `Revoke` of a workload
+and the authorize tests already existed. Only the two handlers were missing.
+
+Decided: implement, do not remove the RPCs, because the RFC names them and the rest of
+the stack depends on them. No second store or signer: `AdmitWorkload` writes through
+`Service.write` (the same call as `Revoke` and `CreateInvite`) and reads through the
+audit `netIndex`, which already folds persons, so workloads are one more map there.
+`ListWorkloads` joins `adminRead` (admin session only), as `ListInvites` does, because a
+workload list shows peer ids and who admitted them; ListPersons shows a non-admin only
+themselves and a workload has no such self view.
+
+Built: `src/identity/workloads.go`; `netIndex` tracks workload admits, grants, ungrants
+and node revokes; a peer that is active cannot be admitted again (FAILED_PRECONDITION),
+a revoked one can. The owner is the person behind the signing credential. Test:
+`TestAdmitListWorkloads` (`src/identity`).
+
+Review follow-up (2026-12-03, PR 570): an admit with no person rebinds a peer that is live
+as a person's device (p2p apply, `KindAdmit`), so `AdmitWorkload` now also refuses
+FAILED_PRECONDITION when the snapshot has the peer live. Tests: the person-peer case in
+`TestAdmitListWorkloads` (fails with the guard removed) and the member-denied and
+admin-allowed `ListWorkloads` rows in `TestAuthorize` (`authorize_test.go`). The check and
+the write are not atomic: neither `Service.write` nor the snapshot offers a check under
+the log's lock, so a person's admit committed between them could still be rebound. The
+window is one admin call wide; closing it needs a precondition in p2p apply, which is
+later work. Duplicates folded: `addGrant`, `dropGrant`, `grantsPB` and `stateOf` in
+`persons.go` serve both persons and workloads; the two row types stay separate.
+
+### Log: the workload admit precondition moves into p2p apply (2026-12-03, issue 571)
+
+Asked: the `AdmitWorkload` check (peer already a workload, or live as a person's device)
+read the snapshot in the handler and wrote through `Service.write`, so two admins admitting
+one peer at once could both land, and the log itself accepted a second admit of a live peer.
+
+Found: p2p apply (`state.apply`, `KindAdmit` with no person) rebinds any peer it is given.
+The pinned checkpoint log (`testdata/checkpoint-pinned.v2`) holds re-admits of live
+workloads, written before this rule, so a plain precondition made `TestCheckpointBytesPinned`
+and `TestCheckpointV1FallsBackToReplay` fail with "bad membership entry 326": the same
+change would have made older logs unreadable.
+
+Decided: add the precondition to the existing apply switch, gated by a new reader version
+(`admitReader` 5, the same mechanism as `rekeyReader` 4): apply refuses an admit with no
+person for a peer whose binding is usable only once the log's `KindMinReader` is 5, so a
+replay of an older log decides as it was written. `AdmitWorkload` writes `KindMinReader` 5
+first when the log lacks it (the pattern of `openRekey`), so any log that admits a
+workload from now on is guarded by the log. A revoked peer can be admitted again.
+`VerifyVersion` is 3, so a verified marker from before is ignored once. The handler check
+stays, only for its better error message and for the log below reader 5. Cost: the first
+workload admit raises the minimum reader, so a node on older code stops authorizing from
+that log until it is upgraded, as it does for the CA rekey. `LogV2.tla` does not model
+admit, so no spec change.
+
+Built: `src/p2p/snapshot.go`, `src/p2p/logv2.go`, `src/identity/workloads.go`. Test:
+`TestApplyRefusesWorkloadAdmitOfLivePeer` (`src/p2p`): a double admit replays below reader
+5; at reader 5 a second admit of a live workload and an admit of a person's device are
+refused, the device stays bound, and an admit after a revoke is taken. It failed before the
+change.
+
+## guardian list -o json carries the request payload (issue 565, 2026-12-03)
+
+Asked: `ahto p2p guardian list -o json` left out the payload of each open request, so a
+script could not see what a request asks guardians to sign.
+
+Found (origin/main 334ab696): `requestRow` in `cli/p2p_guardian.go` had no payload field,
+although `guardian sign` reads `GetOpenRequests()[i].GetPayload()` from the same answer.
+No helper for bytes in `-o json` rows exists in `cli/`; `encoding/json` writes a `[]byte`
+as base64, which is what the issue asked for.
+
+Decided: add `Payload []byte` (`json:"payload"`) to `requestRow`. The text table is unchanged.
+
+Built: the field, and a check in `TestP2PGuardianCommands` that the JSON payload of an open
+change parses back (`p2p.ParseQuorum`) to the request id. It failed before the field existed.

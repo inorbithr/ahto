@@ -20,13 +20,19 @@ import (
 // Environment names for `ahto bundle publish`. They are read with os.Getenv, not flags, so
 // the secret values never show in help, in a process list or in a flag dump.
 const (
-	envPublishEndpoint  = EnvPrefix + "PUBLISH_S3_ENDPOINT"
-	envPublishBucket    = EnvPrefix + "PUBLISH_S3_BUCKET"
-	envPublishAccessKey = EnvPrefix + "PUBLISH_S3_ACCESS_KEY_ID"
-	envPublishSecretKey = EnvPrefix + "PUBLISH_S3_SECRET_ACCESS_KEY"
-	envPublishRegion    = EnvPrefix + "PUBLISH_S3_REGION"
+	envPublishEndpoint = EnvPrefix + "PUBLISH_S3_ENDPOINT"
+	envPublishBucket   = EnvPrefix + "PUBLISH_S3_BUCKET"
+	envPublishRegion   = EnvPrefix + "PUBLISH_S3_REGION"
+	// The R2 trio: publish swaps the parent key for temporary credentials scoped to the
+	// bucket and the bundle prefix (atlas/rfc/0044). There is no long-lived key pair.
+	envPublishAPIToken  = EnvPrefix + "PUBLISH_R2_API_TOKEN"
+	envPublishAccountID = EnvPrefix + "PUBLISH_R2_ACCOUNT_ID"
+	envPublishParentKey = EnvPrefix + "PUBLISH_R2_PARENT_KEY_ID"
 	envPublishKeyFile   = EnvPrefix + "PUBLISH_KEY_FILE"
 )
+
+// publishTempTTL is how long one set of temporary credentials lives; the source renews it.
+const publishTempTTL = time.Hour
 
 // BundleCommand is `ahto bundle`: publish a crawl as a signed, downloadable bundle
 // (atlas/rfc/0044, Part B).
@@ -44,10 +50,13 @@ func BundleCommand() *ucli.Command {
 					"is resumed by running it again. Settings come from the environment, never from flags:\n\n" +
 					"  " + envPublishEndpoint + "   https://<account>.r2.cloudflarestorage.com\n" +
 					"  " + envPublishBucket + "     bucket name\n" +
-					"  " + envPublishAccessKey + "  access key id\n" +
-					"  " + envPublishSecretKey + "  secret access key\n" +
+					"  " + envPublishAPIToken + "     Cloudflare API token (creates temporary credentials)\n" +
+					"  " + envPublishAccountID + "   Cloudflare account id\n" +
+					"  " + envPublishParentKey + "   parent R2 access key id\n" +
 					"  " + envPublishRegion + "     default auto\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
+					"Publish asks Cloudflare for credentials that last " +
+					"one hour (renewed during a long upload), allow only the object reads, writes and multipart calls publishing needs, reach only the bucket's objects/ and <prefix>/ keys, and signs with their session token.\n\n" +
 					"--dry-run needs none of them.",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "prefix", Value: "crawls", Usage: "key prefix in the bucket"},
@@ -57,6 +66,9 @@ func BundleCommand() *ucli.Command {
 					&ucli.StringFlag{Name: "source-commit", Usage: "the commit that was crawled"},
 					&ucli.StringFlag{Name: "ahto-version", Usage: "version that crawled it (default: this one)"},
 					&ucli.IntFlag{Name: "jobs", Value: 4, Usage: "objects uploaded at once"},
+					&ucli.StringFlag{Name: "state-file", Usage: "remember the last publish here; with it, publish only when a tip moved and --min-interval has passed (for a timer)"},
+					&ucli.DurationFlag{Name: "min-interval", Usage: "with --state-file: least time between two publishes (0 is none)"},
+					&ucli.IntFlag{Name: "keep", Value: 3, Usage: "with --state-file: bundles kept; older manifests are deleted (shared objects stay)"},
 					&ucli.BoolFlag{Name: "dry-run", Usage: "print what would be uploaded and send nothing"},
 				},
 				Action: bundlePublish,
@@ -76,11 +88,7 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	if path == "" {
 		return fmt.Errorf("set %s to the key file path", envPublishKeyFile)
 	}
-	k, _, err := p2p.LoadKey(path, true)
-	if err != nil {
-		return err
-	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(path, true)
 	if err != nil {
 		return err
 	}
@@ -88,6 +96,26 @@ func bundleKey(_ context.Context, cmd *ucli.Command) error {
 	return err
 }
 
+// publishAPIBase is the Cloudflare API URL; empty is the real one. Tests point it at a fake.
+var publishAPIBase string
+
+// publishSettings checks the environment of a real publish: the one place that reads the
+// publish settings. The error names the missing variables and never a value.
+func publishSettings(getenv func(string) string) error {
+	var missing []string
+	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishKeyFile,
+		envPublishAPIToken, envPublishAccountID, envPublishParentKey} {
+		if getenv(n) == "" {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
+	}
+	return nil
+}
+
+// bundlePublish builds the manifest, then uploads it with R2 temporary credentials.
 func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	out := cmd.Root().Writer
 	if out == nil {
@@ -101,6 +129,17 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	version := cmd.String("ahto-version")
 	if version == "" {
 		version = cmd.Root().Version
+	}
+	var state bundle.State
+	statePath := cmd.String("state-file")
+	if statePath != "" {
+		if state, err = bundle.LoadState(statePath); err != nil {
+			return err
+		}
+		if due, why := state.Due(bundle.TipsOf(l.Current()), time.Now().UTC(), cmd.Duration("min-interval")); !due {
+			_, err = fmt.Fprintln(out, "skipped: "+why)
+			return err
+		}
 	}
 	m, err := bundle.Build(l.Dir(), l.Current(), bundle.Meta{
 		Name: cmd.String("name"), Source: cmd.String("source"), SourceCommit: cmd.String("source-commit"),
@@ -121,20 +160,10 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		bundle.Describe(out, m, prefix, id)
 		return nil
 	}
-	var missing []string
-	for _, n := range []string{envPublishEndpoint, envPublishBucket, envPublishAccessKey, envPublishSecretKey, envPublishKeyFile} {
-		if os.Getenv(n) == "" {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		return errors.New("set " + strings.Join(missing, ", ") + " (names only; see ahto bundle publish --help)")
-	}
-	k, _, err := p2p.LoadKey(os.Getenv(envPublishKeyFile), false)
-	if err != nil {
+	if err := publishSettings(os.Getenv); err != nil {
 		return err
 	}
-	priv, err := p2p.Ed25519(k)
+	priv, _, err := p2p.LoadEd25519(os.Getenv(envPublishKeyFile), false)
 	if err != nil {
 		return err
 	}
@@ -142,13 +171,35 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 	if region == "" {
 		region = "auto"
 	}
+	client := &objstore.Client{
+		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
+	}
+	src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+		APIBase: publishAPIBase, APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
+		ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
+		Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
+	}}
+	// Fetch once now so a refused exchange stops the publish before any upload.
+	if err := src.Start(); err != nil {
+		return err
+	}
+	client.Source = src.Get
 	p := &bundle.Publisher{
-		Client: &objstore.Client{
-			Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
-			Creds: objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)},
-		},
-		Key: priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
+		Client: client,
+		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
 	}
 	_, err = p.Publish(ctx, m)
-	return err
+	err = src.Wrap(err)
+	if err != nil || statePath == "" {
+		return err
+	}
+	state = bundle.State{Tips: bundle.TipsOf(l.Current()), PublishedAt: time.Now().UTC(), IDs: state.Add(id)}
+	if err := state.Save(statePath); err != nil {
+		return err
+	}
+	// A prune that fails is reported, not fatal: the bundle is published and the next run retries.
+	if state.IDs, err = p.Prune(ctx, state.IDs, cmd.Int("keep")); err != nil {
+		_, _ = fmt.Fprintln(out, "prune failed, will retry next run: "+err.Error())
+	}
+	return state.Save(statePath)
 }

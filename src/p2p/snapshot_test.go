@@ -86,7 +86,7 @@ func TestSnapshotCredential(t *testing.T) {
 func TestPasskeyBinding(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(2)
-	key, other := append([]byte{KeyEd25519}, gpub[:32]...), append([]byte{KeyEd25519}, gpub[32:]...)
+	key, other := TagEd25519(gpub[:32]), TagEd25519(gpub[32:])
 	id, aaguid := []byte("raw-id"), bytes.Repeat([]byte{0xaa}, 16)
 	for name, d := range map[string]Draft{
 		"a device key with an AAGUID": {F: [][]byte{[]byte("p1"), key, nil, aaguid}},
@@ -139,7 +139,7 @@ func TestPasskeyBinding(t *testing.T) {
 func TestAuthenticators(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
 	for name, d := range map[string]Draft{
 		"a short AAGUID":   {F: [][]byte{listed[:15]}},
@@ -199,7 +199,7 @@ func TestAuthenticators(t *testing.T) {
 func TestAuthenticatorsReachBound(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
 	synced := uint64(PasskeyBackupEligible | PasskeyBackedUp)
 	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), nil}})
@@ -256,7 +256,7 @@ func TestAuthenticatorsReachBound(t *testing.T) {
 func TestAttestationRoots(t *testing.T) {
 	f, _, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(3)
-	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	key := func(i int) []byte { return TagEd25519(gpub[32*i : 32*(i+1)]) }
 	ck, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -397,7 +397,7 @@ func TestRevokeSwapsSnapshot(t *testing.T) {
 func TestRevokePersonEndsNodes(t *testing.T) {
 	f, id, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(1)
-	cred := append([]byte{KeyEd25519}, gpub...)
+	cred := TagEd25519(gpub)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred, nil, nil}})
 	p := f.log.raws()[2] // the person entry
 	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})
@@ -458,11 +458,12 @@ func TestUngrantAndExpiry(t *testing.T) {
 
 func TestMinReaderBlocks(t *testing.T) {
 	f, id, _ := admitted(t)
-	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
+	f.log.pretend(ReaderVersion-1, 0) // a node one reader behind
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion - 1})
 	if !f.log.Authorize(id, "read") {
 		t.Fatal("a min reader this code meets blocks")
 	}
-	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion + 1})
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
 	if f.log.Authorize(id, "read") {
 		t.Fatal("a log needing a newer reader still authorizes")
 	}
@@ -855,7 +856,7 @@ func TestInviteJoin(t *testing.T) {
 		t.Fatalf("the used invite: %+v %v", i, ok)
 	}
 	_, gk := p2ptest.Guardians(1)
-	k2 := append([]byte{KeyEd25519}, gk...)
+	k2 := TagEd25519(gk)
 	if join(h[:], "p3", k2, 0) == nil {
 		t.Error("a used invite admitted again")
 	}
@@ -1024,5 +1025,40 @@ func TestSnapshotAt(t *testing.T) {
 	}
 	if live, _ := f.log.Snapshot().Admits(gone); live {
 		t.Error("the current snapshot changed by the replay")
+	}
+}
+
+// An admit with no person makes the peer a workload and rebinds the peer if it is bound
+// already, so the log refuses one for a peer that is live as a workload or as a person's
+// device, and takes it again once the peer is revoked (#571).
+func TestApplyRefusesWorkloadAdmitOfLivePeer(t *testing.T) {
+	f, device, _ := admitted(t)
+	workload := randomID(t)
+	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(workload), []byte("svc"), nil}})
+	old, err := f.log.Add(f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(workload), []byte("svc"), nil}})
+	if err != nil {
+		t.Fatalf("a log below reader %d replays an older double admit: %v", admitReader, err)
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(workload), hashOf(old)}})
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: admitReader})
+	admit := func(id peer.ID) ([]byte, error) {
+		return f.log.Add(f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("svc"), nil}})
+	}
+	first, err := admit(workload)
+	if err != nil {
+		t.Fatalf("first admit: %v", err)
+	}
+	if _, err := admit(workload); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("second admit of a live workload = %v, want ErrBadEntry", err)
+	}
+	if _, err := admit(device); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("admit of a person's live device = %v, want ErrBadEntry", err)
+	}
+	if g, ok := f.log.Snapshot().Lookup(device); !ok || g.Person != "p1" {
+		t.Fatalf("the device was rebound: %+v", g)
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(workload), hashOf(first)}})
+	if _, err := admit(workload); err != nil {
+		t.Fatalf("admit after a revoke: %v", err)
 	}
 }

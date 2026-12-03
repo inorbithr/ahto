@@ -18,16 +18,22 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
-// MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Larger
-// files need a multipart upload, which this client does not do yet; Put refuses them.
+// MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Put
+// sends anything above Client.MultipartThreshold (64 MiB by default) as a multipart upload
+// instead, so MaxPut is only the ceiling of the single-request path.
 const MaxPut = 5 << 30
 
 // Credentials are an access key pair. The zero value is not usable.
 type Credentials struct {
 	AccessKeyID     string
 	SecretAccessKey string
+	// SessionToken is set for temporary credentials (R2 temp-access-credentials). It is sent
+	// as x-amz-security-token and signed with the other headers.
+	SessionToken string
 }
 
 // Client talks to one bucket.
@@ -38,6 +44,9 @@ type Client struct {
 	// Region is "auto" for R2.
 	Region string
 	Creds  Credentials
+	// Source, when set, is asked for the credentials of every request, so short-lived ones
+	// can be renewed during a long upload; Creds is then ignored. It must not block long.
+	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
 	// tried; 0 is 3. Sleep waits between tries; nil is time.Sleep.
@@ -45,6 +54,10 @@ type Client struct {
 	Sleep    func(time.Duration)
 	// Now is the signing clock; nil is time.Now.
 	Now func() time.Time
+	// PartSize is the multipart part size; 0 is 64 MiB. MultipartThreshold is the size above
+	// which Put goes multipart; 0 is one part. See multipart.go.
+	PartSize           int64
+	MultipartThreshold int64
 }
 
 // PutOptions are the headers of a PUT.
@@ -68,14 +81,14 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("objstore: %s %s: status %d %s", e.Op, e.Key, e.Status, e.Body)
+	return fmt.Sprintf("objstore: %s %s: status %d %s", e.Op, strings.ReplaceAll(e.Key, querySep, "?"), e.Status, e.Body)
 }
 
 func (c *Client) validate() error {
 	switch {
 	case c.Endpoint == "" || c.Bucket == "":
 		return errors.New("objstore: endpoint and bucket are required")
-	case c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == "":
+	case c.Source == nil && (c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == ""):
 		return errors.New("objstore: access key id and secret are required")
 	}
 	return nil
@@ -100,6 +113,22 @@ func (c *Client) Head(ctx context.Context, key string) (exists bool, size int64,
 	return false, 0, &Error{Op: "HEAD", Key: key, Status: resp.StatusCode}
 }
 
+// Delete removes the object. A key that is not there is not an error (S3 answers 204).
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	resp, err := c.do(ctx, "DELETE", key, nil, "", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return &Error{Op: "DELETE", Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
+}
+
 // Put uploads size bytes from open(), which is called again for every try. sha256hex is the
 // hex sha256 of those bytes: it is signed into the request, and the server refuses a body
 // that does not match, so a file that changed after it was hashed is never stored.
@@ -107,8 +136,8 @@ func (c *Client) Put(ctx context.Context, key string, size int64, sha256hex stri
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if size > MaxPut {
-		return fmt.Errorf("objstore: %s is %d bytes; one PUT holds at most %d (multipart is not built yet)", key, size, int64(MaxPut))
+	if size > c.multipartThreshold() {
+		return c.putMultipart(ctx, key, size, sha256hex, open, o)
 	}
 	h := http.Header{}
 	if o.ContentType != "" {
@@ -139,17 +168,18 @@ func snippet(r io.Reader) string {
 	return strings.Join(strings.Fields(string(b)), " ")
 }
 
+// defaultHTTP is the client when Client.HTTP is nil. The timeout bounds one whole request,
+// body included, so a stalled connection cannot hang a publish; 5 GiB at 1 MiB/s fits.
+var defaultHTTP = &http.Client{Timeout: 2 * time.Hour}
+
 // do sends one signed request, trying again on a transport error, 5xx or 429.
 func (c *Client) do(ctx context.Context, method, key string, h http.Header, payloadHash string, open func() (io.ReadCloser, error), size ...int64) (*http.Response, error) {
 	attempts, sleep, hc := c.Attempts, c.Sleep, c.HTTP
 	if attempts <= 0 {
 		attempts = 3
 	}
-	if sleep == nil {
-		sleep = time.Sleep
-	}
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = defaultHTTP
 	}
 	if payloadHash == "" {
 		payloadHash = emptySHA256
@@ -157,7 +187,12 @@ func (c *Client) do(ctx context.Context, method, key string, h http.Header, payl
 	var last error
 	for try := 1; try <= attempts; try++ {
 		if try > 1 {
-			sleep(time.Duration(try-1) * 250 * time.Millisecond)
+			d := time.Duration(try-1) * 250 * time.Millisecond
+			if sleep != nil {
+				sleep(d)
+			} else if err := tick.Sleep(ctx, d); err != nil {
+				return nil, err
+			}
 		}
 		var body io.ReadCloser
 		if open != nil {
@@ -200,7 +235,15 @@ func (c *Client) do(ctx context.Context, method, key string, h http.Header, payl
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 func (c *Client) objectURL(key string) string {
-	return strings.TrimRight(c.Endpoint, "/") + "/" + escape(c.Bucket) + "/" + escapePath(key)
+	key, q, hasQ := strings.Cut(key, querySep)
+	u := strings.TrimRight(c.Endpoint, "/") + "/" + escape(c.Bucket)
+	if key != "" {
+		u += "/" + escapePath(key)
+	}
+	if hasQ && q != "" {
+		u += "?" + q
+	}
+	return u
 }
 
 // escape percent-encodes everything but the RFC 3986 unreserved characters, as S3 signing wants.
@@ -235,11 +278,18 @@ func (c *Client) sign(req *http.Request, payloadHash string) {
 	t := now().UTC()
 	req.Header.Set("X-Amz-Date", t.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
+	creds := c.Creds
+	if c.Source != nil {
+		creds = c.Source()
+	}
+	if creds.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", creds.SessionToken)
+	}
 	region := c.Region
 	if region == "" {
 		region = "auto"
 	}
-	req.Header.Set("Authorization", Authorization(c.Creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
+	req.Header.Set("Authorization", Authorization(creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
 }
 
 // Authorization is the Authorization header of a Signature V4 request. Every header in h

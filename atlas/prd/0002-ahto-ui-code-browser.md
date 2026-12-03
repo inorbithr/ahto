@@ -4744,15 +4744,47 @@ order, before the log of events.
 - Not proven: a run still open (the "shows here when the run ends" copy), and the "Show the last failure" link
   was not clicked (the failing run already opens on its failure, so the link is hidden there).
 
-**Merge with main (2026-12-03):** main was merged into #333 and that branch into this one. Four files
-conflicted in #333: `sdk/go/probe/probe.go` (main already holds the same `Hit` change, so main's text was taken
-and the merge result has no Go diff against main), the imports at the top of `debug.ts` (both kept: `hideEmails`
-and `oneLine` from this branch, `escapeRe` from main), `format.ts` (`oneLine` and `escapeRe` both kept, they sit
-side by side) and this document (the Chunk 94 text kept, main added none there). Merging into this branch was
-clean. Duplicates: none found in `debug.ts`, `debugger.tsx` or `format.ts` (no name defined twice, and `oneLine`
-is still the one whitespace helper in `format.ts`). Main's run row now carries tool-call counts on the server
-(#437), but this UI's generated types do not have those fields yet; `toolTally` still counts from the events.
-Reading the counts from the row is a follow-up once the proto is regenerated.
+**Merge with main (2026-12-03):** #333 was squash-merged into main as 9099650e, and main was then merged into
+this branch (719625a) before #334 was squash-merged in batch 22. The conflicts met while merging were in
+`sdk/go/probe/probe.go` (main already held the same `Hit` change, so main's text was taken), the imports at the
+top of `debug.ts` (both kept: `hideEmails` and `oneLine` from this branch, `escapeRe` from main), `format.ts`
+(`oneLine` and `escapeRe` both kept) and this document (the Chunk 94 text kept). Duplicates: none found in
+`debug.ts`, `debugger.tsx` or `format.ts`; `oneLine` is still the one whitespace helper in `format.ts`. Main's
+run row now carries tool-call counts on the server (#437), but this UI's generated types did not have those
+fields yet; `toolTally` still counts from the events. Reading the counts from the row is a follow-up once the
+proto is regenerated.
+
+**Shipped (2026-12-03):** the demo was deployed from main f7fa413 at 2026-12-03T03:33:59Z, which includes #334,
+#476, #473 and #475. `demo.ahto.dev` `/`, `/docs` and `/api/healthz`, and `ahto.dev`, answered 200. The served
+version is `v0.1.4-123-gf7fa4134` and the live entry script is `index-CsqB1ExP.js`. The public-safety checks
+were clean on both sites. The deploy is logged in the demo-server study.
+
+### Chunk 96: label LEASE_STATE_NOT_VOTER in the authority status (2026-12-03)
+
+**Asked:** issue #501: the authority status in the UI has no words for the new lease state that #500 added to
+`identity.proto`.
+
+**Found:**
+- `leaseText` in `ui/app/src/identity.ts` has cases for RECONNECTING, SERVING_LAST_VERIFIED and OFF, and
+  returns nothing for anything else. A node outside `authority.voters` therefore showed no lease line at all.
+  Its one caller is the sign-in screen (`views/signin.tsx`).
+- The UI's generated types (`ui/app/src/gen/ahto/identity/v1/identity_pb.ts`) already hold
+  `LEASE_STATE_NOT_VOTER = 5`, so no regeneration was needed.
+- The proto comment says the node never holds a lease and will not reconnect; the fix is to add its peer ID to
+  `authority.voters`, or to call a voter.
+- Duplicates: none. `leaseText` in `debug.ts` is a different thing (the countdown of a debugger lease).
+
+**Decided:** one new case in the existing switch, with the `warn` tone: the node is not broken, it is not a
+voter, and the lines for RECONNECTING and SERVING_LAST_VERIFIED are `warn` too. `bad` stays for OFF. The text
+says what is true and does not say "reconnecting".
+
+**Built:** the `LEASE_STATE_NOT_VOTER` case in `leaseText`: "This node is not one of the authority's voters, so
+it never holds a lease. It is not in authority.voters; add it there, or call a voter." One assertion block
+in the existing "the lease line" test in `ui/app/test/identity.test.ts` (tone `warn`, the words, and no
+"reconnect").
+
+**Proof:** see the pull request for #501: `npx tsc --noEmit`, `npm test`, `npx vite build`, and the leak and
+email scans of `dist`.
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 

@@ -18,6 +18,7 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 )
 
 // agentFixture is a Go module of one package with a function called from another file
@@ -301,6 +302,32 @@ func TestAgentTools(t *testing.T) {
 	}
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
+	}
+	// section answers only the sections named, with the rows the full answer has; empty answers all of them.
+	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": ""})); !reflect.DeepEqual(got, all) {
+		t.Errorf("explain_symbol section= changed the answer: %v, want %v", got, all)
+	}
+	for _, sections := range []string{"caller,test", "definition", "history, owner", "co_change,security"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": sections}))
+		var want []map[string]string
+		for _, r := range all {
+			if slices.Contains(listItems(sections), r["section"]) {
+				want = append(want, r)
+			}
+		}
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("explain_symbol section=%s = %v, want %v", sections, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,test"})); !has(got, map[string]string{"section": "test", "name": "TestOpen", "detail": "1 use(s)"}) {
+		t.Errorf("explain_symbol section=caller,test = %v, want TestOpen with its uses", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope", "section": "test"})); len(got) != 1 || got[0]["section"] != "not_found" {
+		t.Errorf("explain_symbol Nope section=test = %v, want the not_found row", got)
+	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
+		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
 	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
@@ -612,4 +639,163 @@ func plain(rows []map[string]string) []map[string]string {
 		}
 	}
 	return out
+}
+
+// TestImportCallersUnderASourceRoot: in a tree laid out as GOROOT, import "net/url" is
+// the directory src/net/url, and its callers are listed. A directory that only ends in
+// the import path (src/cmd/internal/net/url) is not the package imported.
+func TestImportCallersUnderASourceRoot(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "src/go.mod", "module std\n\ngo 1.24\n", "module")
+	gittest.Commit(t, w, "src/net/url/url.go", "package url\n\n// Parse parses.\nfunc Parse() {}\n", "url")
+	gittest.Commit(t, w, "src/cmd/internal/net/url/url.go", "package url\n\nfunc Parse() {}\n", "a look-alike")
+	gittest.Commit(t, w, "src/net/http/h.go", "package http\n\nimport \"net/url\"\n\nfunc Get() { url.Parse() }\n", "http")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	for _, c := range []struct {
+		name, path string
+		want       bool
+	}{
+		{"Parse", "src/net/url", true},
+		{"Parse", "src/cmd/internal/net/url", false},
+	} {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": c.name, "path": c.path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := has(rows, map[string]string{"section": "caller", "path": "src/net/http/h.go", "name": "Get"}); got != c.want {
+			t.Errorf("explain_symbol %s under %s: caller Get in src/net/http = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestRustCallersThroughPathsReExportsAndMacros: in a tree laid out as tokio, a function in a
+// private module re-exported twice (coop::consume_budget, then task::consume_budget) has a
+// caller when it is called by a path written whole, through a module or the name imported,
+// and from inside a macro's token tree. A function of another module, with the same name,
+// that nothing re-exports is not the one called.
+func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"tokio/src/lib.rs":                      "pub mod task;\npub mod sync;\n",
+		"tokio/src/task/mod.rs":                 "cfg_rt! {\n    pub mod coop;\n    pub use coop::consume_budget;\n}\n",
+		"tokio/src/task/coop/mod.rs":            "cfg_rt! {\n    mod consume_budget;\n    pub use consume_budget::consume_budget;\n}\n",
+		"tokio/src/task/coop/consume_budget.rs": "/// Yields.\npub async fn consume_budget() {}\n",
+		"tokio/src/sync/mod.rs":                 "pub async fn consume_budget() {}\n",
+		"tokio-util/src/task/join_map.rs":       "async fn join() {\n    tokio::task::coop::consume_budget().await;\n}\n",
+		"tokio/tests/imports_coop.rs":           "use tokio::task::coop::{consume_budget, other};\n\nasync fn a() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/imports_task.rs":           "use tokio::task::consume_budget;\n\nasync fn b() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/whole_path.rs":             "async fn c() {\n    tokio::task::consume_budget().await;\n}\n",
+		"tokio/tests/macros.rs":                 "use tokio::task;\n\nasync fn d() {\n    tokio::join!(tokio::task::coop::consume_budget(), other());\n}\nrt_test! {\n    fn e() { task::consume_budget(); }\n}\n",
+		"tokio/tests/sync_path.rs":              "async fn f() {\n    tokio::sync::consume_budget().await;\n}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "consume_budget", "path": "tokio/src/task/coop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"tokio-util/src/task/join_map.rs", "join", true},
+		{"tokio/tests/imports_coop.rs", "a", true},
+		{"tokio/tests/imports_task.rs", "b", true},
+		{"tokio/tests/whole_path.rs", "c", true},
+		{"tokio/tests/macros.rs", "d", true},
+		{"tokio/tests/macros.rs", "", true},
+		{"tokio/tests/sync_path.rs", "f", false},
+	} {
+		if got := has(rows, map[string]string{"section": "caller", "path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("caller %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestAnswerVersionMovesWithTheLake: a built-in's cached answer is keyed on the lake
+// snapshot. An explain_symbol answered before the parse (no definition) must not be the
+// answer after it at the same commit, so the parse must change every lake built-in's
+// Version, explain_symbol's (which also names the advisory files) among them.
+func TestAnswerVersionMovesWithTheLake(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow")
+	}
+	w := agentFixture(t)
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, true)
+	f := serveSettings(t, w, s)
+	definitions := func() int {
+		rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range rows {
+			if r["section"] == "definition" {
+				n++
+			}
+		}
+		return n
+	}
+	versions := func() map[string]string {
+		out := map[string]string{}
+		for _, b := range f.srv.Builtins() {
+			if b.Pure && b.Version != nil {
+				out[b.Name] = b.Version()
+			}
+		}
+		return out
+	}
+	if n := definitions(); n != 0 {
+		t.Fatalf("before the parse: %d definitions of Open", n)
+	}
+	before := versions()
+
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true}); err != nil {
+		_ = l.Close()
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := definitions(); n == 0 {
+		t.Fatal("after the parse: no definition of Open")
+	}
+	after := versions()
+	for _, b := range f.srv.Builtins() {
+		if !b.Pure {
+			continue
+		}
+		if b.Version == nil {
+			t.Errorf("%s is cached with no Version: its answer outlives a parse", b.Name)
+		} else if before[b.Name] == after[b.Name] {
+			t.Errorf("%s: Version %q did not change with the parse", b.Name, after[b.Name])
+		}
+	}
 }

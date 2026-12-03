@@ -233,7 +233,8 @@ Where ahto alone spent its turns, by kind:
 ### What changed
 
 - One line for a symbol. `query.DeclLineSQL` (`src/query/search.go`) gives the line after
-  the symbol's last doc comment line, else `start_line`. `source_search`,
+  the symbol's last doc comment line, else `start_line` (since 2026-12-03 it reads the parser's
+  `name_line` first; see "An attribute moved the declared line"). `source_search`,
   `explain_symbol` (definition, callers, references) and `exported_api` all use it, where
   each read `start_line` before. The proto says what `SymbolHit.start_line` is now.
 - `hot_files` takes `last`: the newest N non-merge commits by commit time, as
@@ -434,6 +435,53 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   finding).
 - Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
 
+### A vendored copy hid a file from the parser (2026-12-03)
+
+- Found on golang/go: `explain_symbol url.ParseRequestURI` at `c58fec1c` listed five callers
+  where the tree has six. The missing one is in
+  `src/net/http/internal/httpcommon/request.go`.
+- Cause: golang/go holds that file's blob twice, at the package's own path and at
+  `src/vendor/golang.org/x/net/internal/httpcommon/request.go`. go-enry's vendor rule marks the
+  second path generated. The parser's candidates took a blob as generated when *any* of its
+  paths was (`bool_or`), so the shared blob was `skipped_generated`: no symbols, calls or
+  imports for either path.
+- Fix (`src/parse/run.go`): a blob is generated only when *every* path that holds it is
+  (`bool_and`). A blob already `skipped_generated` that a non-generated path now holds is
+  stale, so the next `ahto parse` parses it without `--rebuild`.
+- Size in the local lake on 2026-12-03: 14,376 Go blobs were `skipped_generated`; 174 of them
+  also sit at a path that is not generated, and are parsed after this change.
+- Test: `TestRunSharedGeneratedBlob` (`src/parse/run_test.go`) fails on main (no blob is
+  parsed again) and passes with the fix. `go test ./src/parse/...` passes in 11.2 s.
+
+### Callers through a Go import under src/ (2026-12-03)
+
+- Found while moving the History bench to golang/go: `explain_symbol` named no caller of
+  `url.ParseRequestURI` from another package. Its callers import `"net/url"`, and in
+  golang/go that package is the directory `src/net/url`, not `net/url`.
+- Cause: the callers and references joins matched an import path to a directory only when
+  the directory was the import path or ended in `/` and the path (`underDir`). A GOROOT
+  layout puts every package under `src/`, so no import resolved.
+- Fix: `importOf(x, d)` in `src/source/agenttools.go` also takes `d` = `src/` + `x`, or a
+  `d` that ends in `/src/` + `x`. It replaces `underDir` in the imports join, the callers'
+  `import_path` and the references' `import_path`. A bare suffix is not taken: import
+  `"net/url"` must not name `src/cmd/internal/net/url`.
+- golang/go at `c58fec1c`, `explain_symbol url.ParseRequestURI`, the same lake and query:
+
+| Binary | Rows | Bytes | Seconds (two runs) | Callers | Tests |
+|---|---|---|---|---|---|
+| before | 69 | 17,271 | 2.87, 2.53 | 0 | 1 |
+| with `importOf` | 75 | 18,130 | 3.28, 2.82 | 5 | 2 |
+
+  The five, all under `src/`: `cmd/go/internal/auth/gitauth.go:105`,
+  `cmd/go/internal/auth/userauth.go:68`, `net/http/cgi/child.go:116`,
+  `net/http/cgi/host.go:366` and `net/http/request.go:1146`. A sixth, in
+  `net/http/internal/httpcommon/request.go`, is the parser fix in
+  "A vendored copy hid a file from the parser"; it shows after one `ahto parse` with both.
+- Tests: `TestImportCallersUnderASourceRoot` (a GOROOT-shaped repository: `Get` in
+  `src/net/http` is a caller of `Parse` in `src/net/url`, and not of the look-alike in
+  `src/cmd/internal/net/url`) passes in 1.08 s;
+  `go test ./src/source/...` passes in 332.5 s.
+
 ### The write gate and real users
 
 Until 2026-12-01, `scripts/get.sh` registered ahto with `claude mcp add --transport http` and no header.
@@ -489,6 +537,280 @@ clients (`ws`, and mqtt.js with `wsOptions.headers`) that send the header, since
 Checked live: MQTT without the header gave `permission_denied`, with it the call reached the handler,
 and a WebSocket call from Node with the header did too.
 
+## An attribute moved the declared line (2026-12-03)
+
+Found by the first History bench run on tokio (lookup task tokio-01): `explain_symbol` put
+`interval_at` in `tokio/src/time/interval.rs` at line 107. The file declares it at 108; 107
+is `#[track_caller]`. `DeclLineSQL` took the line after the doc comment, and in Rust, Java
+and Python an attribute, annotation or decorator can sit between the two.
+
+Fixed with the line the parser already had: `symbols.name_line` is the line of
+`name_start_byte`, and `DeclLineSQL` reads it first (ADR 0047, RFC 0004). Tree-sitter
+languages got their own parser version, so the change re-parses them and leaves Go alone.
+
+| | Before (main `fd65a3a9`) | After |
+|---|---|---|
+| `explain_symbol interval_at`, definition line | 107 | 108 |
+| The same call, run time | 1245 ms | 1083 ms |
+| `ahto parse` of tokio after the upgrade | | 16,788 blobs, 325,959 symbols, 5.7 s |
+
+New parser samples: a Rust `#[track_caller] #[inline] pub fn` and a Java `@Override`
+method; the existing Python `@property` golden moved to the `def` line.
+
+## explain_symbol answers only the sections asked for (2026-12-03)
+
+A call-count question paid for the whole `explain_symbol` answer: the commit history,
+owners, co-change and security came back with the two sections it needed. `section`
+(ADR 0050, RFC 0004) builds only the sections named; empty answers all of them as before.
+
+The CLI (`ahto function call ... explain_symbol`), at golang/go `c58fec1c` and tokio
+`d64421a1`, two runs each, main against the branch, on one machine:
+
+| Call | main, full | branch, full | branch, `section=caller,test` |
+|---|---|---|---|
+| `url.ParseRequestURI` `limit=500` | 133,154 B, 594 rows, 9.85 / 9.97 s | same bytes and rows, 7.16 / 5.38 s | 1,488 B, 8 rows, 2.81 / 2.29 s |
+| `url.ParseRequestURI` | 21,481 B, 76 rows, 4.49 / 3.94 s | same, 3.92 / 4.47 s | 1,488 B, 8 rows, 3.11 / 3.12 s |
+| `time.ParseDuration` | 25,313 B, 98 rows, 11.32 / 9.29 s | same, 7.14 / 6.66 s | 4,674 B, 26 rows, 3.51 / 3.58 s |
+| tokio `consume_budget` | 7,124 B, 35 rows, 3.55 / 3.38 s | same, 5.98 / 6.99 s | 3 B, 0 rows, 2.65 / 1.82 s |
+
+- The full answers are the same bytes on both builds. Their run times moved both ways
+  because the machine was running a test suite at the same time; only the drop to the
+  section answer is the change.
+- tokio `consume_budget` has no caller rows on either build: its 14 calls are path
+  qualified (`coop::consume_budget`), re-exported or inside macros, which the Rust callers
+  do not resolve yet. That is a separate fix.
+
+## Rust callers through paths, re-exports and macros (2026-12-03)
+
+### Asked
+
+`explain_symbol consume_budget` at tokio `d64421a1` lists no caller; a grep finds 14 (the
+separate fix the section above names).
+
+### Found
+
+8 sites were in `calls` but dropped by the callers query (a whole module path, a path through
+the `task` re-export, and two imports), and 6 were not in `calls` at all because they sit in
+macro token trees (`tokio::join!`, `tokio::select!`, `rt_test!`, `async_assert_fn!`). The
+`pub use` that re-exports the function sit inside `cfg_rt!`, so `imports` had no row either.
+
+### Decided and built
+
+ADR 0051: the parser reads calls and `use` declarations in a macro's token tree
+(`TreeSitterVersion` 4), and the callers and references joins follow a Rust module path to
+the directory or file and through `pub use`. `addUses` folds the two duplicated
+callers/refs pairs into one.
+
+### Proof
+
+| Measure, tokio `d64421a1`, isolated lake | Before | After |
+|---|---|---|
+| `explain_symbol consume_budget`, callers | 0 | 14 |
+| The same call, run time | 3.0 to 3.1 s | 2.4 to 3.3 s |
+| `ahto crawl` of tokio, with parse | 45.7 s (first, cold) | 17.8 s (warm) |
+
+Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 missing
+callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
+sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
+
+### History oldest first and explain_symbol sections in the instructions (2026-12-03)
+
+### Asked
+
+On the public lookup bench, ahto alone cost more than files and git on the questions that
+ask which commit added a file, and on `explain_symbol` questions that need one kind of row.
+
+### Found
+
+- "The commit that added a file" was answered by paging `source_list_history` newest first
+  to its end. tokio `tokio/src/sync/watch.rs` has 78 commits; the default first page is
+  11,653 bytes, and the model read on to the last page.
+- `explain_symbol` has a `section` argument (ADR 0050), but the MCP instructions did not
+  name it, so the model asked for every section.
+- `hot_files` `since` takes an RFC 3339 time; the instructions did not say so, and a model
+  passed a date and got an error.
+
+### Decided and built
+
+ADR 0053: `ListHistory` takes `oldest_first`, the MCP instructions say the commit that added
+a file is the first of `source_list_history` with `path`, `oldest_first` and `page_size 1`,
+name `explain_symbol`'s `section` with two examples, and give `hot_files` its time form.
+
+### Proof
+
+| `source_list_history`, `page_size 1`, oldest first | Answer | Default first page | Commits touching the path |
+|---|---|---|---|
+| tokio `tokio/src/sync/watch.rs` at `d64421a1` | 290 bytes, `2b909d6805` (the gold) | 11,653 bytes | 78 |
+| golang/go `src/net/url/url.go` at `c58fec1c` | 297 bytes, `c007ce824d` | 10,865 bytes | 136 |
+
+The first call took 110 to 127 ms, a repeat 1 to 2 ms. `TestTreeHistoryMatchGit` pages the
+history oldest first, three at a time, and compares it with `git log --reverse`.
+
+A one-seed ahto-alone run of five public tasks on this branch was right on 5 of 5 at a mean
+$0.0189 a run (6.52 s), against $0.0570 on the same five in the three-seed run before. That
+model used neither `oldest_first` nor `section`, so the drop is not credited to this change:
+it is one seed with a different call mix.
+
+### Not done
+
+The Python, Rust and TypeScript SDKs pick up `oldest_first` with the next
+`mise run proto:sdk`. Whether models use the new argument is for the next full bench run.
+
+### Two cold answers on golang/go (2026-12-03)
+
+### Asked
+
+Make the first call of two answers faster on golang/go (head c58fec1c): `source_get_blame`
+of src/net/http/server.go with authors_only (1738 ms cold, 1-2 ms repeated) and
+`function_call explain_symbol http.Server.Shutdown` (1427 ms cold, about 440 ms with
+section=definition; repeats cached, ADR 0052).
+
+### Found
+
+Blame: `git blame --porcelain` is the whole time. No copy or move detection is on, and
+`--incremental` is no faster (3.0 s against 3.2 s, same file, same mirror). The mirror has
+no commit-graph. Writing one with `--changed-paths` takes 3.7 s once and cuts the same blame
+from 1.43 s to 0.42 s (git 2.56, 201 packs, 5 MB graph).
+
+explain_symbol: one SQL with every section as a CTE. By section, on the CLI (process start
+and lake open included, about 800 ms): definition 834 ms, caller+test 1073, callee+reference
+909, owner 1033, co_change 1187, security 1237, history 1513, all 1905. The history sections
+cost most: `h` (`Repo.ChangesQuery`) is the whole first-parent change set joined to
+`symbols`, and `co_change` reads it again. The machine was shared and the numbers move by
+several hundred ms between runs.
+
+### Decided and built
+
+ADR 0054: the crawl writes the commit-graph (`Runner.WriteCommitGraph`) and the first blame
+of a mirror without one writes it (`Runner.EnsureCommitGraph`). No change to explain_symbol.
+
+### Proof
+
+Gateway of this branch against the gateway of main, same golang/go lake, first call after a
+start (ms):
+
+| call | before | after |
+|---|---|---|
+| source_get_blame server.go, cold | 1813 | 530 |
+| source_get_blame transport.go, cold | 1260 | 615 |
+| either, repeated | 2 | 1 |
+| first blame of a legacy mirror (writes the graph once) | 1813 | 5406 |
+
+`go test ./src/git/... ./src/crawl/...` passes (`TestEnsureCommitGraph` is new).
+
+### Not done
+
+explain_symbol is unchanged. I tried to cut `h` to the paths of the definition before the
+join (a filter on top of the `DISTINCT ON`): the filter is not pushed down and history got
+slower, so it was dropped. Running the history sections as a second query beside the rest
+would save at most the smaller part (about 25 %, the non-history sections take about 250 ms
+over the definition against about 700 for history) and needs not_found, matched and the
+per-section limit merged in Go. That is a larger change than one PR of this size; the
+better one is a path-keyed `changes` read that does not scan the whole chain.
+
+## Not done
+
+`self::` and `super::` call paths, relative 2018 `use` in call resolution, a crate whose
+folder is not named like it, a crate without `src/`. The crawl times are from different
+runs and caches; they do not compare the two builds.
+
+## A cached answer outlived a parse (2026-12-03)
+
+### Asked
+
+After the Rust callers fix, the gateway still answered no caller for `explain_symbol
+consume_budget` on tokio.
+
+### Found
+
+The answer was the cached one from before the re-parse: `cached: true`, 0 ms. A built-in's
+cache key has the full commit id but nothing that moves when a parse or a read model
+rewrites that commit's rows. 17 lake built-ins were affected, `explain_symbol`,
+`explain_change`, `impact`, `relevant_tests` and `symbol_history` among them.
+
+### Decided and built
+
+ADR 0052: every lake built-in's Version is the lake snapshot, joined with what else it reads.
+Set once in `Server.lake`.
+
+### Proof
+
+Test `TestAnswerVersionMovesWithTheLake` crawls a fixture without parsing, asks
+`explain_symbol Open` (no definition), parses, and checks the definition is answered and
+every Pure built-in's Version moved. Old code: 17 failures. Now: passes in 1.5 s. The
+source and function tests that touch the built-ins pass in 17 s.
+
+### Not done
+
+`ahto sync` skips the parse when the refs did not move, so a parser version bump still
+needs one `ahto parse`.
+
+## Rust exported_api counted pub(crate) (2026-12-03)
+
+### Asked
+
+Why ahto alone cost more than files and git on some public lookup questions of the
+2026-12-03 run.
+
+### Found
+
+On tokio "the public methods of `Notify`", ahto alone never called `exported_api`: it read
+`notify.rs` over 800-line ranges, 16,000 to 19,000 input tokens a run. `exported_api`
+answered 8 rows where the answer is 7: `pub(crate) fn lock_waiter_list` was counted as
+exported, because the parser took any visibility modifier for `pub`. golang/go's
+`strings.Builder` answered right (9 rows, 143 ms).
+
+### Decided and built
+
+ADR 0055: only plain `pub` exports a Rust, Cairo or Noir item. `TreeSitterVersion` 5.
+
+### Proof
+
+- Test `TestRustExportsOnlyPlainPub`: a struct, an impl, constants and fields with every
+  visibility. On main the 7 `pub(...)` items come out exported; now it passes. `go
+  test ./src/parse` passes in 8.3 s.
+- `ahto parse --repo tokio-rs/tokio`: 16,788 blobs in 11.6 s. Then `exported_api`
+  container `Notify`, path `tokio/src/sync`: 7 rows (`new`, `const_new`, `notified`,
+  `notified_owned`, `notify_one`, `notify_last`, `notify_waiters`), 328 ms. Before: 8.
+
+### Not done
+
+Whether the model now trusts `exported_api` shows in the next bench run on tokio.
+
+## A file read with a commit and no repository (2026-12-03)
+
+### Asked
+
+On the History bench, `source_get_file` for `src/strings/builder.go` on golang/go, with a
+commit id and no repository, answered `not_found`. The model then asked again with the
+repository named.
+
+### Found
+
+The tree step found the file through `repoAt` (the one repository holding the commit). The
+ranged text step then read the blob through `s.blob`, which looks the repository up by the
+request's name. The name was empty, and with more than one repository in the lake the
+answer was `NotFound` ("the lake has 2 repositories").
+
+### Decided and built
+
+ADR 0056: `GetFile` names the repository the commit picked (`Server.repoOf`) before any
+read, so every step reads the same one.
+
+### Proof
+
+Test `TestGetFileRangeRepoFromCommit` builds a lake of two repositories and reads lines 1 to
+4 of a file with a commit (full and 8-character) and no repository. On main it fails with
+"the lake has 2 repositories"; with the fix it answers the lines and `total_lines` 10 (3.7 s).
+With neither a repository nor a commit it still answers `NotFound`. The get_file, raw,
+search index, manifest, deps, agent tools and syntax tests in `./src/source` pass in
+77.6 s.
+
+### Not done
+
+A path with neither a repository nor a commit (the tokio lookup task asked one) is not
+resolved by the path.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of
@@ -498,6 +820,7 @@ and a WebSocket call from Node with the header did too.
   permission layer does. A server-side note in the MCP instructions ("everything is here,
   do not clone") is a cheap try for the next chunk.
 - More than one run per task and arm: done on the History bench, three seeds (2026-12-01).
-- The write-gate choice above, (a) or (b), and shorter `source_list_history` answers.
+- The write-gate choice above, (a) or (b). Shorter `source_list_history` answers for the
+  first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.

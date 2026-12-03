@@ -206,6 +206,8 @@ export function leaseText(a: Pick<Authority, "lease_state" | "serve_last_verifie
     }
     case "LEASE_STATE_OFF":
       return { tone: "bad", text: "This node has no lease from the network's authority. Sign-ins and calls to other nodes are refused." };
+    case "LEASE_STATE_NOT_VOTER":
+      return { tone: "warn", text: "This node is not one of the authority's voters, so it never holds a lease. It is not in authority.voters; add it there, or call a voter." };
     default:
       return null;
   }

@@ -1,6 +1,6 @@
 [
   {
-    "id": "cross_repo-go-example-01",
+    "id": "cross_repo-go-tokio-01",
     "family": "cross_repo",
     "kind": "shared_top",
     "repo": "golang/go",
@@ -10,16 +10,16 @@
     "no_mailmap": true,
     "with": [
       {
-        "repo": "golang/example",
-        "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
-        "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
-        "date": "2025-09-15T13:10:37-07:00",
+        "repo": "tokio-rs/tokio",
+        "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+        "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+        "date": "2026-12-02T12:30:24Z",
         "no_mailmap": true
       }
     ]
   },
   {
-    "id": "cross_repo-go-example-02",
+    "id": "cross_repo-go-tokio-02",
     "family": "cross_repo",
     "kind": "shared_people",
     "repo": "golang/go",
@@ -29,48 +29,10 @@
     "no_mailmap": true,
     "with": [
       {
-        "repo": "golang/example",
-        "repo_id": "01a20db1-69b9-7328-9fc7-0c1ca1730d48",
-        "commit": "7f05d217867b2af52b0a28c6d1c91df97e1b5b39",
-        "date": "2025-09-15T13:10:37-07:00",
-        "no_mailmap": true
-      }
-    ]
-  },
-  {
-    "id": "cross_repo-solgo-peerd-01",
-    "family": "cross_repo",
-    "kind": "shared_top",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "no_mailmap": true,
-    "with": [
-      {
-        "repo": "peerdns/peerd",
-        "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-        "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-        "date": "2024-11-15T18:33:03+01:00",
-        "no_mailmap": true
-      }
-    ]
-  },
-  {
-    "id": "cross_repo-solgo-peerd-02",
-    "family": "cross_repo",
-    "kind": "shared_people",
-    "repo": "unpackdev/solgo",
-    "repo_id": "01a20d99-c535-725d-b736-7cd07316fd6c",
-    "commit": "b65433229109d6bbdfe1a92d2935ed58915852af",
-    "date": "2024-05-24T18:50:41+02:00",
-    "no_mailmap": true,
-    "with": [
-      {
-        "repo": "peerdns/peerd",
-        "repo_id": "01a20e04-2d63-759d-a99b-4290e5dd7470",
-        "commit": "dc788603dbe302abd8b158f6e0073c662d2a045b",
-        "date": "2024-11-15T18:33:03+01:00",
+        "repo": "tokio-rs/tokio",
+        "repo_id": "01a23b22-1595-7aa6-8caa-4f22ef81fcc4",
+        "commit": "d64421a1fcd56d17b6a6347935246fbd22052b74",
+        "date": "2026-12-02T12:30:24Z",
         "no_mailmap": true
       }
     ]

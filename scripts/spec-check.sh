@@ -71,6 +71,7 @@ for cfg in "$specs"/*.cfg; do
   secs=$((SECONDS - start))
   states=$(grep -E '^[0-9]+ states generated' "$out" | tail -1 | sed -E 's/^([0-9]+) states generated, ([0-9]+) distinct states found.*/\1 states, \2 distinct/' || true)
   violated=$(sed -n 's/^Error: Invariant \([A-Za-z0-9_]*\) is violated.*/\1/p' "$out" | head -1 || true)
+  [[ -n $violated ]] || violated=$(sed -n 's/^Error: Action property \([A-Za-z0-9_]*\) is violated.*/\1/p' "$out" | head -1 || true)
   if grep -q '^Error: Temporal properties were violated' "$out"; then violated=${violated:-a temporal property}; fi
 
   if [[ -z $expect && $code -eq 0 ]] && grep -q '^Model checking completed. No error has been found.' "$out"; then

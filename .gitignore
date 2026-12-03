@@ -25,3 +25,6 @@ coverage.out
 /sdk/rust/Cargo.lock
 /sdk/ts/node_modules/
 __pycache__/
+
+# Local only: the InOrbit tooling memory and space link (2026-12-03).
+/.inorbit/

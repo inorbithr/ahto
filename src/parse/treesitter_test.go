@@ -62,6 +62,21 @@ fn helper(v: i32) -> i32 {
     db::open(v);
     v * 2
 }
+
+/// Twice the value.
+#[track_caller]
+#[inline]
+pub fn twice(v: i32) -> i32 { helper(v) }
+
+cfg_rt! {
+    mod coop;
+    pub use coop::{yield_now, budget::consume as spend};
+}
+
+async fn waits() {
+    tokio::join!(db::open(1), tokio::task::coop::consume_budget(), x.run(2, 3));
+    rt_test! { fn nested() { Box::<u8>::new(1); } }
+}
 `},
 	{"C", `#include <stdio.h>
 #include "util/list.h"
@@ -173,6 +188,8 @@ public class Store implements Saver {
 
     public Store() { this.items = new ArrayList<>(); }
 
+    /** The count. */
+    @Override
     public int size() { return items.size() + helper(1); }
 
     private static int helper(int v) { return Math.abs(v); }
@@ -423,7 +440,13 @@ func summarize(r *Result) []string {
 		if s.Doc != nil {
 			doc = " doc=" + strings.ReplaceAll(*s.Doc, "\n", `\n`)
 		}
-		out = append(out, fmt.Sprintf("sym %d %s %s in=%s%s sig=%s%s", s.Idx, s.Kind, s.Name, ptr(s.Container), exp, ptr(s.Signature), doc))
+		// The name's own line, where a doc comment, an attribute or a decorator puts it below
+		// start_line.
+		at := ""
+		if s.NameLine != s.StartLine {
+			at = fmt.Sprintf(" lines=%d..%d", s.StartLine, s.NameLine)
+		}
+		out = append(out, fmt.Sprintf("sym %d %s %s in=%s%s sig=%s%s%s", s.Idx, s.Kind, s.Name, ptr(s.Container), exp, ptr(s.Signature), at, doc))
 	}
 	for _, i := range r.Imports {
 		out = append(out, fmt.Sprintf("imp %s alias=%s name=%s", i.Path, ptr(i.Alias), i.Name))
@@ -485,5 +508,44 @@ func TestTreeSitterLanguages(t *testing.T) {
 	}
 	if LanguageOf("a/b.HPP") != "C++" || LanguageOf("x.tsx") != "TSX" || LanguageOf("x.md") != "" {
 		t.Error("LanguageOf maps extensions wrong")
+	}
+}
+
+// TestRustExportsOnlyPlainPub: pub(crate), pub(super) and pub(in path) are visible only
+// inside the crate, so exported_api must not list them. tokio's Notify has
+// `pub(crate) fn lock_waiter_list` next to its seven pub methods.
+func TestRustExportsOnlyPlainPub(t *testing.T) {
+	src := `pub struct Notify { pub(crate) state: u8, pub waiters: u8 }
+
+impl Notify {
+    pub fn notify_one(&self) {}
+    pub(crate) fn lock_waiter_list(&self) {}
+    pub(super) fn up(&self) {}
+    pub(in crate::sync) fn scoped(&self) {}
+    pub(self) fn own(&self) {}
+    fn private(&self) {}
+}
+
+pub(crate) struct Inner;
+pub(crate) const LIMIT: u8 = 1;
+pub const MAX: u8 = 2;
+`
+	r := Parse("Rust", []byte(src), Options{Tables: true})
+	if r.Status != lake.ParseOK {
+		t.Fatalf("status %s: %s", r.Status, r.Error)
+	}
+	got := map[string]bool{}
+	for _, s := range r.Symbols {
+		got[s.Name] = s.Exported
+	}
+	want := map[string]bool{
+		"Notify": true, "waiters": true, "notify_one": true, "MAX": true,
+		"state": false, "lock_waiter_list": false, "up": false, "scoped": false, "own": false,
+		"private": false, "Inner": false, "LIMIT": false,
+	}
+	for name, exp := range want {
+		if e, ok := got[name]; !ok || e != exp {
+			t.Errorf("%s: exported %v (found %v), want %v", name, e, ok, exp)
+		}
 	}
 }

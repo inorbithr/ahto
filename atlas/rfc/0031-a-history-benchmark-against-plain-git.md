@@ -24,7 +24,7 @@ The benchmark is `bench history`, with five steps: make, check, grade, run and r
 
 ### Tasks
 
-There are 60 tasks in five families, 12 per family. Each task has one answer:
+There are 44 tasks in five families (the table below). Each task has one answer:
 
 | Family | Question | Answer |
 | --- | --- | --- |
@@ -34,15 +34,16 @@ There are 60 tasks in five families, 12 per family. Each task has one answer:
 | security_fix | Which commit fixed this CVE? | a commit |
 | hot_spot | Which file changed in the most commits in this time window? | a path |
 
-The repositories are golang/go and the four repositories of the ahto demo: golang/example, unpackdev/solgo, peerdns/peerd and 0x19/goesl. Each is pinned at the head the lake had mirrored on 2026-11-30.
+The repositories are golang/go and tokio-rs/tokio, two large public projects in two languages. Each is pinned at a head the lake mirrored (golang/go `c58fec1c`, 2026-11-28; tokio `d64421a1`, 2026-12-02). Until 2026-12-03 the bench also used the four repositories of the ahto demo; see "Public repositories only (2026-12-03)".
 
-Each family has 4 tasks on golang/go and 2 on each demo repository. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs.
+Each family has 4 tasks on golang/go and 4 on tokio, 8 a family. security_fix is the exception: all 12 of its tasks are on golang/go, because only its commit messages name CVEs. That makes 44 tasks.
 
 A sixth family, `lookup`, holds Study 0009's first test: eight kinds of question (a function's file and line, the
 most changed file in the last N commits, a directory's top author, a type's exported methods, the commit that
 added a file, a package's files and lines, a function's call sites, go.mod's direct requirements). Its 16 tasks
-are picked by hand in `lookup.json`, not by `make`, on the demo repositories, and checked with plain git like
-the others. Run it alone with `-only lookup`.
+are picked by hand in `lookup.json`, not by `make`, eight on golang/go and eight on tokio (Rust: a `fn` for a
+function, an inherent `impl` block's `pub fn` for a type's methods, `Cargo.toml` for the requirements), and
+checked with plain git like the others. Run it alone with `-only lookup`.
 
 ### Selection rules (`make`)
 
@@ -108,7 +109,7 @@ The first smoke run used an allow-list of read-only git and text commands instea
   - The run resumes from its output file.
   - It stops after three runs in a row fail before the model answers.
 - **`report` shows:**
-  - Per arm: pass@1 (the mean over tasks of each task's pass rate), pass^k (the unbiased chance that k runs of a task all pass) and mean tokens, calls, tool errors, seconds and dollars.
+  - Per arm: pass@1 (the mean over tasks of each task's pass rate), pass^k (the unbiased chance that k runs of a task all pass; tasks with fewer than k runs are left out, and the table prints `n/a` when that leaves none, as on a 3-seed run with the default k of 5) and mean tokens, calls, tool errors, seconds and dollars.
   - pass@1 by family.
   - For each pair of arms, the paired difference in pass@1 with a 95 % percentile bootstrap interval that resamples tasks, since one task's seeds are not independent.
 - **Index time:** how long ahto took to index the five repositories goes on its own line. It is paid once, so it stays out of the per-run numbers.
@@ -119,7 +120,7 @@ The first smoke run used an allow-list of read-only git and text commands instea
 
 - **Top level:** `schema`, `measured_at` (the newest run's start, UTC, to the second), `model`, `runs`, `tasks`, `seeds`.
 - **`arms`:** in the order `files_git`, `files_git_ahto`, `ahto_only`, skipping an arm with no runs. Each has runs, tasks, pass@1, dollars per run, mean and median seconds, mean calls and mean tokens in, out and cached.
-- **`families`:** per family, then per arm: pass@1, dollars per run and mean seconds.
+- **`families`:** per family that has runs in some arm, in the families' order, then per arm: pass@1, dollars per run and mean seconds. A family nobody ran is left out, so a lookup-only run lists only `lookup` (the text table does the same).
 - **`questions`:** one per task that has runs, in the task file's order, with its id, family, repository, the commit to 12 hex digits and the question sentence. Per arm: passed, runs, dollars per run and mean seconds. A run whose task is not in the task file (`-tasks`, the embedded set by default) still counts in `arms` and `families` and is left out of `questions`.
 - **Rounding:** pass@1 and dollars to 4 places, seconds to 1, calls to 2, tokens to whole numbers.
 - **The question sentence** is `Task.Question`, the same sentence the agent's prompt asks, so the site shows exactly what was asked. With it, the regression prompt now asks its question first, with the line quoted, and gives the line verbatim after it; the other families' prompts are unchanged.
@@ -218,6 +219,48 @@ Index time for the ahto arms was not measured in this run. The repositories were
 - 2026-12-01: `report -json` writes the site's `bench/latest.json` (schema `ahto.bench.history/v1`), replacing a one-off conversion script; `report` takes `-tasks`. Checked against the full run: arms and families equal the file the site already had.
 - 2026-12-01: the `lookup` family (Study 0009's first test) joins the embedded tasks; results in Study 0009. `bench run --repo` and `make` pick every family but lookup (`PickedFamilies`), since its questions are hand-picked.
 - 2026-12-01: `ahto bench run --repo` runs the bench on any repository: questions picked at run time, ahto served in process, an estimate and a confirmation before spending (ADR 0023).
+- 2026-12-03: the bench runs on public repositories only, golang/go and tokio-rs/tokio; see "Public repositories only (2026-12-03)".
+- 2026-12-03: `report` prints pass^k as `n/a` when no task has k runs (a 3-seed run printed pass^5 = 0.000), and the text table and `-json` list only the families that ran (a lookup-only run listed six empty families, as 0.000 in the text).
+
+## Public repositories only (2026-12-03)
+
+The bench's own repositories were golang/go plus the four of the ahto demo, three of which are small projects of
+one owner. A result on them says little to a reader who does not know them, and one of them decided the last run
+(its `go.mod` miss, "Requires replaced by a local folder" in Study 0009). The bench now uses two large public
+projects in two languages:
+
+| Repository | Pin | Files | Why |
+| --- | --- | --- | --- |
+| golang/go | `c58fec1c` (2026-11-28) | Go | the largest Go history; the only one whose commit messages name CVEs |
+| tokio-rs/tokio | `d64421a1` (2026-12-02) | Rust | a large Rust workspace; shares 100+ authors with golang/go, so `cross_repo` has real answers |
+
+What changed:
+
+- `make.go`: the pins are golang/go (4 a family, 12 security_fix, a floor of 15 candidates) and tokio (4 a family).
+  The `cross_repo` pair is golang/go and tokio. `tasks.json` (44 tasks) and `cross.json` (2) are regenerated with
+  `ahto bench history make`, seed 20261130.
+- `lookup.json`: 16 new hand-picked questions, the same eight kinds, one per kind on each repository.
+- `lookup.go`: a task has `lang`; `rust` reads Rust. `definition` and `call_sites` match `fn name`; `methods`
+  counts the `pub fn` of a type's inherent `impl` blocks (not `impl Trait for T`, not `pub(crate)`); `package_size`
+  counts `.rs` files; `requires` reads `Cargo.toml`'s `[dependencies]` and `[dependencies.name]` tables and accepts
+  the version as written or without its `^`, `~` or `=`.
+- `lookup_test.go`: a Rust fixture (a workspace crate with a trait impl, a `where` clause, a `pub(crate)` method,
+  a dependency table and target and dev dependencies) and five cases, one per Rust reader.
+- `call_sites` reads code only: a name inside a string, a raw string or a rune literal is not a call, and a `//`
+  inside a string no longer cuts the line (`codeOnly`). Before, golang/go's `url.ParseRequestURI` counted 11, two of
+  them inside test strings; git and a reading of the 9 lines say 9. The fixture has a Go file with the name in a
+  string, a raw string and after `"https://…"`, and a Rust `fn` with lifetimes and the name in a string; both cases
+  fail on the old grader (5 for 4, 4 for 3).
+- `lookup-tokio-02` asks for the most changed file in the last 40 commits, not 20: in the last 20 the top file led
+  by one commit, too close to grade fairly; in 40, `.github/workflows/ci.yml` leads with 7 against 5.
+
+Checked: `ahto bench history check` gives every one of the 62 tasks one answer or a named tie, with no empty
+truth. The tokio lookups were checked by hand against `git show` at the pin: `watch.rs` was added by `2b909d68`,
+`Notify` has 7 `pub fn` in its `impl Notify` block, and `consume_budget` has 14 call sites (17 lines name it; its
+definition, a test helper's definition and a doc comment are not calls).
+
+Results on these repositories are in Study 0009, "Public repositories (2026-12-03)". Results before this date are on
+the old set and stay as they were.
 
 ## Several repositories (2026-12-01)
 

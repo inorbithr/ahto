@@ -1016,6 +1016,7 @@ lines.
 | container | VARCHAR | enclosing symbol names joined with `.`, else NULL |
 | start_byte, end_byte, start_line, end_line | INTEGER | |
 | name_start_byte | INTEGER | |
+| name_line | INTEGER | the line of `name_start_byte`: the declaration's own line, after its doc comment and any attribute, annotation or decorator (`#[track_caller]`, `@Override`, `@property`). NULL in rows parsed before it was added (2026-12-03); queries then fall back to the line after the doc comment |
 | body_hash | VARCHAR | FNV-1a 64 (`hash/fnv`) of the body with whitespace runs collapsed, hex |
 | doc | VARCHAR | `@doc` text, at most 4 KiB |
 
@@ -2418,7 +2419,9 @@ Decided:
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
     every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
     `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
-    `predeclared` (calls only) or `none`. Local variables, fields, predeclared names and
+    `predeclared` (calls only) or `none`. Callers and references take an `import_path` to
+    name the directory that is that path, ends in `/` and it, is `src/` and it (GOROOT), or
+    ends in `/src/` and it (ADR 0049). Local variables, fields, predeclared names and
     names that a call already holds are not in `symbol_refs`.
   - `imports` gains `name` (the name the file uses: the alias, else the last path element
     without a `/vN` suffix, a `.vN` suffix, a `go-` prefix or a `-go` suffix), `end_byte` and
@@ -2452,7 +2455,10 @@ Decided:
 - The root `File` node spans the blob, from 0 to its size.
 - Candidates are the blobs of `file_versions` with `language = 'Go'` and a regular file mode.
   Blobs larger than `lake.parse.max_bytes` (default 4 MiB, at most 1 GiB so every offset fits int32) are `skipped_size`; blobs go-enry
-  marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false.
+  marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false. A blob
+  is generated only when every path that holds it is (ADR 0048): one held at a vendor path and
+  at the package's own path is parsed. A blob skipped as generated is parsed again once a path
+  that is not generated holds it.
 - `GetSyntax` reads syntax_tree when parse_status says the blob was parsed with nodes,
   and parses the blob on demand otherwise; the answer says which (`stored`).
 
@@ -3798,6 +3804,12 @@ when the crawl found nothing new.
   job is done within the wait, the server refreshes before it answers.
 - Composite agent tools, as built-ins (`src/source/agenttools.go`):
   - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+    - The optional `section` param (comma-separated; definition, doc, caller, callee,
+      reference, test, history, owner, co_change, security) answers only those sections.
+      An unknown name is refused with the valid names; empty answers all. A section left
+      out is not built: no history table for the four history sections, no callers or
+      references table when no section reads them (ADR 0050). A test row says its calls
+      apart from references, so `section=caller,test` counts call sites.
   - `impact`;
   - `similar_code`, matched by body hash;
   - `symbol_history`.
@@ -4393,3 +4405,45 @@ it; the task commands keep their no-sign-in behaviour and their own error wordin
 and `callProto` (`cli/ui.go`) stay: they are REST with `http.DefaultClient`, a session cookie
 and the `gatewayError` status type, and their error text ("ui: is `ahto serve` running?")
 is user visible.
+
+## Rust module paths and macro bodies (2026-12-03, ADR 0051)
+
+A Rust path `crate::a::b::f()` or `<crate>::a::b::f()` names the module `a::b`: the
+directory `src/a/b` (with `mod.rs`) or the file `src/a/b.rs`. The callers and references
+joins take the module the path names, then the definition's file when the module declares
+it or re-exports it with `pub use` (followed up to any depth). The head is `crate` or the
+crate's name, which is its directory name with `_` read as `-`.
+
+Macro invocations are not code to tree-sitter: their arguments are a flat token tree. The
+parser scans it for the same call and `use` shapes it reads in code, so `tokio::join!(f())`,
+`select! { ... }` and `cfg_rt! { pub use a::f; }` give calls and imports. A call at item
+level inside a macro has no enclosing function.
+
+## History oldest first (2026-12-03, ADR 0053)
+
+`ListHistoryRequest.oldest_first` (field 9) pages a path's history from its first commit
+forward. `query.History` takes `oldest`: it keeps the same touching-commit query and orders
+the outer select by `pos DESC` (the chain's `pos` grows from the head towards the root), so
+`page_size 1` with `oldest_first` is the commit that added the path. The page token still
+carries the last `pos`; oldest first reads the rows below it. The streaming, repository
+and CLI callers keep newest first.
+
+## A commit-graph for blame (2026-12-03, ADR 0054)
+
+The crawl writes the mirror's commit-graph with changed-path filters, and the first
+`source_get_blame` of a mirror that has none writes it (seconds on a large history, once).
+Answers do not change; a cold blame of a 4500-line file on golang/go takes 0.5 s, not 1.8 s.
+
+## Rust visibility (2026-12-03, ADR 0055)
+
+`symbols.exported` for a Rust, Cairo or Noir item is true only when its visibility is
+exactly `pub`. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` are crate
+internal and false. `exported_api` on tokio's `Notify` answers its 7 public methods.
+`TreeSitterVersion` is 5.
+
+## A file read names its repository first (2026-12-03, ADR 0056)
+
+`GetFile` resolves the repository once, before any read: a request with a commit and no
+repository takes the repository that holds the commit (`repoAt`), and the tree, text,
+manifest and gate steps all read it. A request with neither still asks for a repository
+when the lake has more than one.

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/inorbithr/ahto/src/config"
@@ -101,6 +103,30 @@ func TestP2PGuardianCommands(t *testing.T) {
 		cid := id(must(set...))
 		if out := must("list"); !strings.Contains(out, cid) || !strings.Contains(out, "guardian_change") {
 			t.Fatalf("open change not listed:\n%s", out)
+		}
+		// -o json carries each open request's payload (base64), the bytes `sign` signs.
+		var doc struct {
+			Open []struct {
+				ID      string `json:"id"`
+				Payload []byte `json:"payload"`
+			} `json:"open_requests"`
+		}
+		if err := json.Unmarshal([]byte(must("list", "--output", "json")), &doc); err != nil {
+			t.Fatalf("list --output json: %v", err)
+		}
+		found := false
+		for _, r := range doc.Open {
+			if r.ID != cid {
+				continue
+			}
+			found = true
+			q, _, err := p2p.ParseQuorum(r.Payload)
+			if err != nil || hex.EncodeToString(q.ID[:]) != cid {
+				t.Fatalf("json payload of %s does not parse back to it: %v", cid, err)
+			}
+		}
+		if !found {
+			t.Fatalf("request %s missing from json open_requests", cid)
 		}
 		if out := must("cancel", cid); !strings.Contains(out, "state: cancelled") {
 			t.Fatalf("cancel:\n%s", out)
@@ -287,5 +313,107 @@ func TestP2PCACheckpoint(t *testing.T) {
 				t.Fatal("two modes at once were accepted")
 			}
 		})
+	})
+}
+
+// `ahto p2p ca rekey` replaces the CA by quorum: it opens the request for a new key, the
+// guardian signs it, --prove has the new key sign its own proof, and --redelegate has it
+// delegate this node's key again, offline. Each step is read back from the status.
+func TestRekeyCLI(t *testing.T) {
+	serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
+		srv := httptest.NewServer(h)
+		defer srv.Close()
+		listen := strings.TrimPrefix(srv.URL, "http://")
+		network := &ucli.StringFlag{Name: "network"}
+		run := func(args ...string) (string, error) {
+			var out bytes.Buffer
+			root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: io.Discard,
+				Commands: []*ucli.Command{p2pCACommand(network), p2pGuardianCommand(network)}}
+			err := root.Run(ctx, append([]string{"ahto"}, append(args, "--listen", listen)...))
+			return out.String(), err
+		}
+		must := func(args ...string) string {
+			t.Helper()
+			out, err := run(args...)
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+			return out
+		}
+		keyFile := filepath.Join(t.TempDir(), "new-ca.key")
+		for _, bad := range [][]string{
+			{"ca", "rekey", "--prove"},
+			{"ca", "rekey", "--new-key", keyFile, "--prove", "--redelegate"},
+			{"ca", "rekey", "--new-key", keyFile, "--admin", "x"},
+		} {
+			if out, err := run(bad...); err == nil {
+				t.Fatalf("%v was accepted:\n%s", bad, out)
+			}
+		}
+		if out := must("ca", "rekey"); strings.Contains(out, "rekey request") || strings.Contains(out, "ended admin") {
+			t.Fatalf("status before:\n%s", out)
+		}
+
+		out := must("ca", "rekey", "--new-key", keyFile)
+		id := regexp.MustCompile(`rekey request ([0-9a-f]{64}): open, 0 of 1 guardians signed, new key proved: false`).FindStringSubmatch(out)
+		if id == nil {
+			t.Fatalf("open request:\n%s", out)
+		}
+		if out := must("guardian", "list"); !strings.Contains(out, id[1]) || !strings.Contains(out, "ca_rekey") {
+			t.Fatalf("list:\n%s", out)
+		}
+		if out := must("guardian", "sign", id[1]); !strings.Contains(out, "state: done") && !strings.Contains(out, "state: open") {
+			t.Fatalf("sign:\n%s", out)
+		}
+		if out := must("ca", "rekey"); !strings.Contains(out, "1 of 1 guardians signed") {
+			t.Fatalf("after the guardian signed:\n%s", out)
+		}
+
+		out = must("ca", "rekey", "--new-key", keyFile, "--prove")
+		if strings.Contains(out, "rekey request") || !strings.Contains(out, "rekeyed at entry") || !strings.Contains(out, "ended admin key") {
+			t.Fatalf("prove:\n%s", out)
+		}
+		_, want, _ := loadSigner(keyFile, false)
+		if got := m.log.Snapshot().Rotation(); !bytes.Equal(got.CA, want) || got.At == 0 {
+			t.Fatalf("rotation %+v, want CA %x", got, want)
+		}
+
+		before := m.log.Len()
+		out = must("ca", "rekey", "--new-key", keyFile, "--redelegate")
+		if m.log.Len() != before+1 || !strings.Contains(out, "log: ") {
+			t.Fatalf("redelegate: log %d -> %d\n%s", before, m.log.Len(), out)
+		}
+		if _, err := run("ca", "rekey", "--new-key", filepath.Join(t.TempDir(), "other.key"), "--prove"); err == nil {
+			t.Fatal("a proof by a key the request does not name was accepted")
+		}
+
+		// A guardian opens, signs and has the new key prove a second rekey with no admin
+		// session: only the guardian's own key and the new key's proof, each a signed entry.
+		lk, err := crypto.UnmarshalEd25519PrivateKey(m.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := crypto.MarshalPrivateKey(lk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gkey := filepath.Join(t.TempDir(), "guardian.key")
+		if err := os.WriteFile(gkey, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		next := filepath.Join(t.TempDir(), "next-ca.key")
+		out = must("ca", "rekey", "--guardian-key", gkey, "--new-key", next)
+		if !strings.Contains(out, "rekey request") {
+			t.Fatalf("guardian open:\n%s", out)
+		}
+		out = must("ca", "rekey", "--guardian-key", gkey)
+		if !strings.Contains(out, "1 of 1 guardians signed") {
+			t.Fatalf("guardian sign:\n%s", out)
+		}
+		out = must("ca", "rekey", "--new-key", next, "--prove")
+		_, want, _ = loadSigner(next, false)
+		if got := m.log.Snapshot().Rotation(); !bytes.Equal(got.CA, want) || !strings.Contains(out, "rekeyed at entry") {
+			t.Fatalf("guardian rekey: CA %x, want %x\n%s", got.CA, want, out)
+		}
 	})
 }

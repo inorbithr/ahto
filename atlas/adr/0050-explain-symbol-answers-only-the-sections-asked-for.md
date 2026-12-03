@@ -1,0 +1,55 @@
+---
+kind: adr
+number: 50
+title: explain_symbol answers only the sections asked for
+status: accepted
+date: 2026-12-03
+public: true
+summary: "explain_symbol takes an optional section list and builds only those sections; empty answers every section as before. A test row says its calls apart from references."
+---
+
+## Context
+
+`explain_symbol` answered all ten sections (definition, doc, caller, callee, reference,
+test, history, owner, co_change, security) on every call. An agent counting the calls to
+one function needs the caller and test sections only, and one asking where a symbol is
+defined needs definition only, yet each paid for the commit history, the co-change count
+and the security scan too. In a benchmark on golang/go the call-count question cost about
+25k input tokens with `explain_symbol` against about 4k with plain grep (study 0009).
+The measured change is in study 0009, "explain_symbol answers only the sections asked
+for (2026-12-03)": `url.ParseRequestURI` with `limit=500` went from 133,154 bytes to
+1,488 with `section=caller,test`.
+
+The `test` section groups uses by test function and wrote `N use(s)`, which mixes calls
+and references, so a call count could not be read from it.
+
+## Decision
+
+- `explain_symbol` gets `section`: a comma or space separated list of section names.
+  Empty answers every section, unchanged. A name that is not a section is refused with
+  the list of valid names (`sectionsOf` in `src/source/agenttools.go`).
+- Skipping is in the SQL, not only on the rows: `u` is built from the branches asked for,
+  and the tables only unasked sections read are not added. The first-parent change history
+  (`h`, `v`, `w`, `x`, `sc`) is built only for history, owner, co_change and security; the
+  commit bodies only for history; the all-history changes (`ha`) only for co_change with a
+  path; `callers` only for caller and test; `refs` only for reference and test.
+- `not_found` and `more` rows still appear when relevant.
+- A test row keeps `N use(s)` and, only when some of the uses are references, appends
+  ` (M call(s))`. A row with no reference reads as before, so `section=caller,test`
+  gives the call count: the caller rows plus the calls of each test row.
+- `explain_change` does not take `section`: its sections for a diff differ, and for a name
+  alone its description points at `explain_symbol`.
+- `listItems` is the one splitter of a comma or space list; `addChange`'s `paths` uses it
+  too.
+
+## Consequences
+
+- An answer to `section=caller,test` skips the history, which is the costly part of the
+  query on a large history, and has at most the rows of those two sections.
+- The default answer is unchanged except that a test row with references gains the
+  ` (M call(s))` suffix.
+- The call count is: callers (non-test) plus, per test row, the calls it says, or its
+  `N use(s)` when it says none.
+- Tested in `TestAgentTools`: a section list returns exactly the rows the full answer has
+  for those sections, an empty list equals the full answer, an unknown name is refused,
+  and not_found stays.

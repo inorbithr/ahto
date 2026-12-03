@@ -52,3 +52,13 @@ Four more loops have the same ticker shape and stay, each for its own reason:
 - `sdk/go/probe/probe.go` `Agent.poll` calls `Refresh` before the first tick, and it lives in
   the sdk tree, which does not import `src/internal`.
 - `sdk/go/probe/probe.go` `Agent.export` batches log records from a queue, and also waits on a flush channel and the queue, so it waits on more than a stop channel. It lives in the sdk tree too.
+
+## Update 2026-12-03: one context-aware sleep
+
+`tick.Sleep(ctx, d)` waits d or until ctx ends and returns `ctx.Err()` when ctx ended first.
+`nodestats` used its own copy of the same select; it now calls `tick.Sleep`. `cli/p2p_members.go`
+`rekeyLand` (the one-second wait after a rekey lands, issue #556) cannot import
+`src/internal/tick` because `cli` is outside `src/` and Go's internal rule blocks the import, so it keeps a
+six-line copy of the same select. The other waits that already select on `ctx.Done`
+and `time.After` (`base.WatchStatus`, `firecracker` egress poll, `syncer` lock poll) return
+gRPC status errors or do more than wait, so they stay.

@@ -62,6 +62,50 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
+After the release exists, the job `bundle` crawls ahto at the tag and runs `ahto bundle
+publish` ([RFC 0044](../atlas/rfc/0044-cli-look-and-live-progress-and-downloadable-crawl-results.md)).
+It needs the repository variables `AHTO_PUBLISH_S3_ENDPOINT` and `AHTO_PUBLISH_S3_BUCKET` and these
+repository secrets:
+`AHTO_PUBLISH_R2_API_TOKEN` (a Cloudflare API token with Object Read & Write),
+`AHTO_PUBLISH_R2_ACCOUNT_ID`, `AHTO_PUBLISH_R2_PARENT_KEY_ID` (the R2 access key the one-hour
+credentials derive from) and `AHTO_PUBLISH_KEY` (the signing key file's contents). Without them the job logs that it skipped and ends green.
+
+### Expire incomplete multipart uploads
+
+A multipart upload that failed in transit is kept so the next run can resume it. One that is
+never resumed keeps its parts, and they cost storage. The bucket should abort them after a few
+days. Cloudflare R2 already does this after 7 days by default (Cloudflare docs, read
+2026-12-03); the rule in `scripts/r2-lifecycle.json` makes it 3 days for every key in the
+bucket. The owner applies it once, with a token that has the `Workers R2 Storage Write`
+permission (never the publisher's token), from the repository root:
+
+```sh
+npx wrangler r2 bucket lifecycle set <bucket> --file scripts/r2-lifecycle.json
+```
+
+`set` replaces all lifecycle rules of the bucket. If the bucket has others, run
+`npx wrangler r2 bucket lifecycle list <bucket>` first and add them to the file.
+
+Without npx, the file is the body of the Cloudflare API call. The token and the account id
+come from the environment and are never printed:
+
+```sh
+curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+  --data @scripts/r2-lifecycle.json \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/<bucket>/lifecycle"
+```
+
+It replaces all rules too. The same rule through the S3 API is `AbortIncompleteMultipartUpload`
+with `DaysAfterInitiation` 3 and an empty prefix, for MinIO or S3.
+
+`ahto doctor` checks it. When `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and
+`AHTO_PUBLISH_S3_BUCKET` are set, it reads the rules with
+`GET /accounts/{account}/r2/buckets/{bucket}/lifecycle` and warns when no enabled bucket-wide
+rule aborts incomplete uploads within 7 days, or when the read is refused. The S3 API is not
+used: the one-hour credentials publish gets cannot read bucket settings. The API reference
+lists no permission for the read (read 2026-12-03). Setting rules needs `Workers R2 Storage
+Write`, so give the publish token that, or accept the warning "cannot read the lifecycle".
+
 ### Release highlights
 
 The notes of a release start with the highlights you write by hand and go on with the notes
