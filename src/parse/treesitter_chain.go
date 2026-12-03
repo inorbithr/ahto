@@ -198,14 +198,12 @@ func cairoVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		if name == nil {
 			return rustVisit(t, n, c)
 		}
-		idx := t.sym("type", name, n, "", t.rustPub(n), nil, nil, n.f("body"))
-		return member(c, idx, t.text(name), false), true
+		idx := t.sym("type", name, n, "", t.rustExported(n, c), nil, nil, n.f("body"))
+		c = member(c, idx, t.text(name), false)
+		c.traitImpl = true
+		return c, true
 	case "mod_item":
-		if c.fn >= 0 {
-			return c, true
-		}
-		idx := t.sym("type", n.f("name"), n, "", t.rustPub(n), nil, nil, n.f("body"))
-		return enter(c, idx, false), true
+		return t.rustMod(n, c, true), true
 	case "type_identifier":
 		if n.kid("primitive_type") != nil {
 			return c, false

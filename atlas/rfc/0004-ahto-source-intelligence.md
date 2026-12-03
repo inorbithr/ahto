@@ -4439,7 +4439,7 @@ Answers do not change; a cold blame of a 4500-line file on golang/go takes 0.5 s
 `symbols.exported` for a Rust, Cairo or Noir item is true only when its visibility is
 exactly `pub`. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` are crate
 internal and false. `exported_api` on tokio's `Notify` answers its 7 public methods.
-`TreeSitterVersion` is 5.
+`TreeSitterVersion` is 6. Nothing inside a module that is not plain pub is exported, and the items of an `impl Trait for X` are (ADR 0055, follow-up #593).
 
 ## A file read names its repository first (2026-12-03, ADR 0056)
 
