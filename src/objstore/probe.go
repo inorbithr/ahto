@@ -41,6 +41,11 @@ const (
 // probe sends about 20 MiB in all (5 MiB for the list test, 5 MiB for the failed Complete, two objects of 5 MiB + 1 KiB).
 const probeSize = MinPartSize
 
+// ProbeKeyPrefix starts the key every Probe object gets, after the caller's prefix. The rule
+// "expire-bundle-probe-objects" in scripts/r2-lifecycle.json expires "objects/"+ProbeKeyPrefix
+// (a test keeps them equal), because the temporary credentials cannot delete what Probe leaves.
+const ProbeKeyPrefix = "probe-"
+
 // Probe asks a real bucket the three open questions of the multipart upload (issue #551),
 // with a small object under prefix + "probe-<random>/". It aborts the uploads it opened and
 // tries to delete what it stored; temporary publish credentials have no delete right, so
@@ -55,7 +60,7 @@ const probeSize = MinPartSize
 func Probe(ctx context.Context, c *Client, prefix string) []ProbeResult {
 	var rnd [6]byte
 	_, _ = rand.Read(rnd[:])
-	base := prefix + "probe-" + hex.EncodeToString(rnd[:]) + "/"
+	base := prefix + ProbeKeyPrefix + hex.EncodeToString(rnd[:]) + "/"
 	pc := *c
 	pc.PartSize, pc.MultipartThreshold = probeSize, probeSize/2
 	var stored []string // keys that may exist after the run

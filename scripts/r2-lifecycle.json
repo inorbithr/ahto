@@ -7,6 +7,14 @@
       "abortMultipartUploadsTransition": {
         "condition": { "maxAge": 259200, "type": "Age" }
       }
+    },
+    {
+      "id": "expire-bundle-probe-objects",
+      "enabled": true,
+      "conditions": { "prefix": "objects/probe-" },
+      "deleteObjectsTransition": {
+        "condition": { "maxAge": 86400, "type": "Age" }
+      }
     }
   ]
 }
