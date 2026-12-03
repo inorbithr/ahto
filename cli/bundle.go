@@ -177,8 +177,9 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		Endpoint: os.Getenv(envPublishEndpoint), Bucket: os.Getenv(envPublishBucket), Region: region,
 		Creds: objstore.Credentials{AccessKeyID: os.Getenv(envPublishAccessKey), SecretAccessKey: os.Getenv(envPublishSecretKey)},
 	}
+	var src *objstore.TempSource
 	if temp {
-		src := &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
+		src = &objstore.TempSource{Ctx: ctx, Request: objstore.TempRequest{
 			APIToken: os.Getenv(envPublishAPIToken), AccountID: os.Getenv(envPublishAccountID),
 			ParentAccessKeyID: os.Getenv(envPublishParentKey), Bucket: os.Getenv(envPublishBucket),
 			Prefixes: []string{"objects/", prefix + "/"}, TTL: publishTempTTL,
@@ -194,5 +195,8 @@ func bundlePublish(ctx context.Context, cmd *ucli.Command) error {
 		Key:    priv, Dir: l.Dir(), Prefix: prefix, ID: id, Jobs: cmd.Int("jobs"), Out: out,
 	}
 	_, err = p.Publish(ctx, m)
+	if src != nil {
+		err = src.Wrap(err)
+	}
 	return err
 }

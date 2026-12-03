@@ -110,8 +110,9 @@ func TempCredentials(ctx context.Context, r TempRequest) (Credentials, error) {
 
 // TempSource hands out temporary credentials and fetches new ones a few minutes before the
 // old ones expire, so an upload that outlives one TTL keeps signing with valid credentials.
-// If a renewal fails it keeps the old credentials, and the request that uses them is refused
-// by the server like any other. It is safe for concurrent use.
+// If a renewal fails it keeps the old credentials, remembers the error (Err) and waits
+// Backoff before it asks again, so a failing exchange does not hold up every request. It is
+// safe for concurrent use.
 type TempSource struct {
 	Request TempRequest
 	// Ctx bounds each fetch; nil is context.Background.
@@ -120,10 +121,32 @@ type TempSource struct {
 	Now func() time.Time
 	// Margin is how long before expiry to renew; 0 is 5 minutes.
 	Margin time.Duration
+	// Backoff is how long to wait after a failed renewal; 0 is 30 seconds.
+	Backoff time.Duration
 
 	mu      sync.Mutex
 	creds   Credentials
 	expires time.Time
+	err     error
+	retryAt time.Time
+}
+
+// Err is the error of the last renewal, or nil when it worked.
+func (s *TempSource) Err() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err
+}
+
+// Wrap adds the renewal failure, if any, to err, so a refused request says why.
+func (s *TempSource) Wrap(err error) error {
+	if err == nil {
+		return nil
+	}
+	if re := s.Err(); re != nil {
+		return fmt.Errorf("%w (credential renewal failed: %v)", err, re)
+	}
+	return err
 }
 
 func (s *TempSource) clock() time.Time {
@@ -141,7 +164,13 @@ func (s *TempSource) refresh() error {
 	}
 	at := s.clock()
 	c, err := TempCredentials(ctx, s.Request)
+	s.err = err
 	if err != nil {
+		b := s.Backoff
+		if b == 0 {
+			b = 30 * time.Second
+		}
+		s.retryAt = at.Add(b)
 		return err
 	}
 	s.creds, s.expires = c, at.Add(s.Request.TTL)
@@ -163,8 +192,9 @@ func (s *TempSource) Get() Credentials {
 	if margin == 0 {
 		margin = 5 * time.Minute
 	}
-	if s.creds.SessionToken == "" || !s.clock().Add(margin).Before(s.expires) {
-		_ = s.refresh()
+	now := s.clock()
+	if (s.creds.SessionToken == "" || !now.Add(margin).Before(s.expires)) && (s.err == nil || !now.Before(s.retryAt)) {
+		_ = s.refresh() // the error is kept in s.err for Err and Wrap
 	}
 	return s.creds
 }
