@@ -463,8 +463,10 @@ real improvement is a **VEX-style "not affected / accepted" record** so the grad
 (`src/query/analysis.go:157-210`, which already excludes `KindDangerous`) can exclude a
 justified, evidence-backed finding from the worst-severity roll-up and move ahto C -> A
 truthfully. That is a feature and goes through `prd-intake`, so it was filed as
-**issue 572** rather than built blind. No VEX/accept/waiver/suppress mechanism exists today
-(confirmed by reading the grader and the finding model).
+**issue 572** rather than built blind. It was then built: #581 "feat(security): justified VEX
+records leave a finding out of the grade" merged on 2026-12-03 and closed issue 572 the same
+day. Before #581, no VEX/accept/waiver/suppress mechanism existed (confirmed by reading the
+grader and the finding model).
 
 Also noted for a separate precision pass (not filed as its own issue): the secscan `raw:true`
 rules match their own quoted import strings, giving 3 permanent self-inflicted false positives
