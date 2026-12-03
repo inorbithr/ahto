@@ -99,6 +99,13 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	}
 	tr := &callTrace{method: "GetFile", start: time.Now(), file: &query.FileTimings{}}
 	defer tr.log(s)
+	// The blob reads below look the repository up by name: one a commit picked (repoAt) is
+	// named here, or a ranged read with a commit and no repository found the entry and then
+	// answered not_found for the text (the History bench, 2026-12-03).
+	if repo := s.repoOf(ctx, req.GetRepo(), req.GetCommit()); repo != req.GetRepo() {
+		req = proto.CloneOf(req)
+		req.Repo = repo
+	}
 	// A start_line past the end is refused as soon as the entry is known, before the owners and
 	// the co-changes are read (issue 348): the gate reads the blob, which the text needs after.
 	var data []byte
@@ -145,6 +152,23 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		out.Manifest = s.manifestCounts(ctx, req, out.GetCommit(), data)
 	}
 	return out, nil
+}
+
+// repoOf is the id of the repository a request with no repository but a commit reads
+// (repoAt), else name as it is.
+func (s *Server) repoOf(ctx context.Context, name, commit string) string {
+	if name != "" || commit == "" {
+		return name
+	}
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return name
+	}
+	defer release()
+	if r, err := st.repoAt(ctx, name, commit); err == nil {
+		return r.Row.RepoID
+	}
+	return name
 }
 
 // manifestCounts counts the packages a manifest pins, with the parser ListDependencies

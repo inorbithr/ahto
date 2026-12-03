@@ -54,58 +54,72 @@ func TempCredentials(ctx context.Context, r TempRequest) (Credentials, error) {
 	if ttl < 1 || ttl > 604800 {
 		return Credentials{}, errors.New("objstore: ttl must be 1 second to 7 days")
 	}
-	base := r.APIBase
-	if base == "" {
-		base = CloudflareAPI
-	}
 	body, _ := json.Marshal(map[string]any{
 		"bucket": r.Bucket, "parentAccessKeyId": r.ParentAccessKeyID,
 		"actions": publishActions, "ttlSeconds": ttl, "prefixes": r.Prefixes,
 	})
-	u := base + "/accounts/" + url.PathEscape(r.AccountID) + "/r2/temp-access-credentials"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
-	if err != nil {
-		return Credentials{}, errors.New("objstore: bad temporary credentials request")
+	var out struct {
+		AccessKeyID     string `json:"accessKeyId"`
+		SecretAccessKey string `json:"secretAccessKey"`
+		SessionToken    string `json:"sessionToken"`
 	}
-	req.Header.Set("Authorization", "Bearer "+r.APIToken)
-	req.Header.Set("Content-Type", "application/json")
-	hc := r.HTTP
+	if err := cloudflareCall(ctx, r.HTTP, http.MethodPost, r.APIBase, r.APIToken,
+		"/accounts/"+url.PathEscape(r.AccountID)+"/r2/temp-access-credentials", body, &out); err != nil {
+		return Credentials{}, fmt.Errorf("objstore: temporary credentials: %w", err)
+	}
+	c := Credentials{AccessKeyID: out.AccessKeyID, SecretAccessKey: out.SecretAccessKey, SessionToken: out.SessionToken}
+	if c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
+		return Credentials{}, errors.New("objstore: temporary credentials answer was incomplete")
+	}
+	return c, nil
+}
+
+// cloudflareCall is the one Cloudflare API round trip: it sends the bearer token, reads the
+// {success, errors, result} envelope and decodes result into out. An empty base is
+// CloudflareAPI and a nil hc is http.DefaultClient. The token never appears in an error.
+func cloudflareCall(ctx context.Context, hc *http.Client, method, base, token, path string, body []byte, out any) error {
+	if base == "" {
+		base = CloudflareAPI
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("bad request")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if hc == nil {
 		hc = http.DefaultClient
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return Credentials{}, ctx.Err()
+			return ctx.Err()
 		}
-		return Credentials{}, fmt.Errorf("objstore: temporary credentials: %w", errors.Unwrap(err))
+		return errors.Unwrap(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	var out struct {
+	var env struct {
 		Success bool `json:"success"`
 		Errors  []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
-		Result struct {
-			AccessKeyID     string `json:"accessKeyId"`
-			SecretAccessKey string `json:"secretAccessKey"`
-			SessionToken    string `json:"sessionToken"`
-		} `json:"result"`
+		Result json.RawMessage `json:"result"`
 	}
-	badJSON := json.Unmarshal(raw, &out) != nil
-	if resp.StatusCode/100 != 2 || badJSON || !out.Success {
+	badJSON := json.Unmarshal(raw, &env) != nil
+	if resp.StatusCode/100 != 2 || badJSON || !env.Success {
 		msg := ""
-		if len(out.Errors) > 0 {
-			msg = " " + out.Errors[0].Message
+		if len(env.Errors) > 0 {
+			msg = " " + env.Errors[0].Message
 		}
-		return Credentials{}, fmt.Errorf("objstore: temporary credentials refused: status %d%s", resp.StatusCode, msg)
+		return fmt.Errorf("refused: status %d%s", resp.StatusCode, msg)
 	}
-	c := Credentials{AccessKeyID: out.Result.AccessKeyID, SecretAccessKey: out.Result.SecretAccessKey, SessionToken: out.Result.SessionToken}
-	if c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
-		return Credentials{}, errors.New("objstore: temporary credentials answer was incomplete")
+	if err := json.Unmarshal(env.Result, out); err != nil {
+		return errors.New("answer was not understood")
 	}
-	return c, nil
+	return nil
 }
 
 // TempSource hands out temporary credentials and fetches new ones a few minutes before the

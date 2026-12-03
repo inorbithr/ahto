@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,10 +13,14 @@ import (
 	"testing"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/prototext"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // fakeAgents is an agent service that answers Run with a fixed run and keeps the
@@ -232,5 +238,30 @@ func TestAgentRunPatchChecks(t *testing.T) {
 	}
 	if !strings.Contains(out, "[2Jexe.txt") {
 		t.Errorf("the text itself is gone: %q", out)
+	}
+}
+
+// stubConn answers every call with err.
+type stubConn struct{ err error }
+
+func (c stubConn) Invoke(context.Context, string, any, any, ...grpc.CallOption) error { return c.err }
+func (stubConn) NewStream(context.Context, *grpc.StreamDesc, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+	return nil, errors.New("no streams")
+}
+
+// signInLocal reads FAILED_PRECONDITION as identity off (no session, no error) but shows a
+// member's "no genesis yet" answer, which names `ahto p2p ca init`.
+func TestSignInLocalNoGenesis(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	if _, _, err := p2p.LoadKey(filepath.Join(dir, "acme.key"), true); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Settings{P2P: p2p.Settings{Dir: dir, Networks: []p2p.Network{{ID: "acme"}}}}
+	if _, err := signInLocal(t.Context(), cfg, stubConn{identity.ErrNoGenesis}, "127.0.0.1:1"); err == nil || !strings.Contains(err.Error(), "ahto p2p ca init") {
+		t.Errorf("no genesis was read as identity off: %v", err)
+	}
+	if _, err := signInLocal(t.Context(), cfg, stubConn{status.Error(codes.FailedPrecondition, "identity is off on this node")}, "127.0.0.1:1"); err != nil {
+		t.Errorf("identity off is an error: %v", err)
 	}
 }
