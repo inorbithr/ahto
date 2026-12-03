@@ -1,5 +1,6 @@
 // Package upgrade finds ahto's newest release and puts it in place of a binary, the same
-// steps scripts/get.sh takes: one archive per target named ahto-<os>-<arch>.tar.gz, checked
+// steps scripts/get.sh takes: one archive per target named ahto-<os>-<arch>.tar.gz (a .zip
+// for Windows, as scripts/get.ps1 reads it), checked
 // against the release's SHA256SUMS before it is opened, and its binary moved over the old
 // file so an ahto that is running keeps its file. `ahto upgrade` and the base service's CheckUpdate
 // use it.
@@ -7,6 +8,7 @@ package upgrade
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -16,12 +18,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -56,22 +61,42 @@ func Newer(current, latest string) bool {
 	return IsRelease(current) && IsRelease(latest) && semver.Compare(latest, current) > 0
 }
 
-// Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz. It
-// holds one file, ahto-darwin-arm64/ahto (scripts/build.sh writes it, scripts/get.sh reads it).
-func Asset(goos, goarch string) string { return assetPrefix + "-" + goos + "-" + goarch + ArchiveExt }
+// Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz, and
+// ahto-windows-amd64.zip for Windows. It holds one file, ahto-darwin-arm64/ahto (ahto.exe
+// on Windows); scripts/build.sh writes it, scripts/get.sh and scripts/get.ps1 read it.
+func Asset(goos, goarch string) string {
+	ext := ArchiveExt
+	if goos == "windows" {
+		ext = WindowsArchiveExt
+	}
+	return assetPrefix + "-" + goos + "-" + goarch + ext
+}
 
 // The release layout. scripts/assets.txt is the one written copy: build.sh reads it, get.sh
-// carries a checked copy, and a test fails when these differ from it.
+// carries a checked copy, get.ps1 names the Windows pair, and a test fails when these differ.
 const (
 	assetPrefix = "ahto"
-	// ArchiveExt ends every archive name.
+	// ArchiveExt ends every Unix archive name.
 	ArchiveExt = ".tar.gz"
-	// ArchiveEntry is the file inside an archive, in a folder named like the archive.
+	// ArchiveEntry is the file inside a Unix archive, in a folder named like the archive.
 	ArchiveEntry = "ahto"
+	// WindowsArchiveExt and WindowsArchiveEntry are the same for the Windows .zip.
+	WindowsArchiveExt   = ".zip"
+	WindowsArchiveEntry = "ahto.exe"
 )
 
+// binaryName is the file an archive holds: ahto, or ahto.exe in a .zip.
+func binaryName(archive string) string {
+	if strings.HasSuffix(archive, WindowsArchiveExt) {
+		return WindowsArchiveEntry
+	}
+	return ArchiveEntry
+}
+
 // Entry is the path of the binary inside the named archive: ahto-linux-amd64/ahto.
-func Entry(asset string) string { return strings.TrimSuffix(asset, ArchiveExt) + "/" + ArchiveEntry }
+func Entry(asset string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(asset, ArchiveExt), WindowsArchiveExt) + "/" + binaryName(asset)
+}
 
 // Release is one published release.
 type Release struct {
@@ -173,7 +198,7 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
-	tmp, err := unpack(arc.Name(), dir)
+	tmp, err := unpack(arc.Name(), dir, binaryName(name))
 	if err != nil {
 		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
 	}
@@ -193,17 +218,20 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if want != "" && got != want {
 		return "", fmt.Errorf("the downloaded %s says it is %s, not %s; nothing was replaced", name, got, want)
 	}
-	if err := os.Rename(tmp, target); err != nil {
+	if err := replace(tmp, target); err != nil {
 		return "", err
 	}
 	done = true
 	return got, nil
 }
 
-// unpack writes the file named ahto of the .tar.gz at archive to a new file in dir and
-// returns its path. Only the entry's base name is looked at, so a crafted path in the
-// archive cannot write anywhere else.
-func unpack(archive, dir string) (string, error) {
+// unpack writes the file named bin (ahto, or ahto.exe) of the archive, a .tar.gz or a .zip,
+// to a new file in dir and returns its path. Only the entry's base name is looked at, so a
+// crafted path in the archive cannot write anywhere else.
+func unpack(archive, dir, bin string) (string, error) {
+	if bin == "ahto.exe" {
+		return unpackZip(archive, dir, bin)
+	}
 	in, err := os.Open(archive)
 	if err != nil {
 		return "", err
@@ -218,28 +246,83 @@ func unpack(archive, dir string) (string, error) {
 	for {
 		hd, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return "", errors.New("the archive has no ahto file")
+			return "", fmt.Errorf("the archive has no %s file", bin)
 		}
 		if err != nil {
 			return "", err
 		}
-		if hd.Typeflag != tar.TypeReg || filepath.Base(hd.Name) != ArchiveEntry {
+		if hd.Typeflag != tar.TypeReg || filepath.Base(hd.Name) != bin {
 			continue
 		}
-		f, err := os.CreateTemp(dir, ".ahto-upgrade-*")
-		if err != nil {
-			return "", err
-		}
-		err = limited(f, tr, maxBinary, hd.Name)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			_ = os.Remove(f.Name())
-			return "", err
-		}
-		return f.Name(), nil
+		return writeTemp(dir, bin, tr, hd.Name)
 	}
+}
+
+// unpackZip is unpack for a .zip.
+func unpackZip(archive, dir, bin string) (string, error) {
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = zr.Close() }()
+	for _, zf := range zr.File {
+		if !zf.Mode().IsRegular() || path.Base(strings.ReplaceAll(zf.Name, `\`, "/")) != bin {
+			continue
+		}
+		if zf.UncompressedSize64 > maxBinary {
+			return "", fmt.Errorf("%s is larger than %d bytes", zf.Name, maxBinary)
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return "", err
+		}
+		p, err := writeTemp(dir, bin, rc, zf.Name)
+		_ = rc.Close()
+		return p, err
+	}
+	return "", fmt.Errorf("the archive has no %s file", bin)
+}
+
+// writeTemp copies r (one archive entry, at most maxBinary) to a new file in dir. The name
+// of a new ahto.exe ends in .exe, so Windows runs it.
+func writeTemp(dir, bin string, r io.Reader, name string) (string, error) {
+	pattern := ".ahto-upgrade-*"
+	if strings.HasSuffix(bin, ".exe") {
+		pattern += ".exe"
+	}
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	err = limited(f, r, maxBinary, name)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// replace moves tmp over target. Windows will not overwrite or delete a running .exe but
+// lets it be renamed, so the old file is moved aside first (and removed at once when it
+// can be, else it stays as target.old until the next upgrade).
+func replace(tmp, target string) error {
+	if runtime.GOOS != "windows" {
+		return os.Rename(tmp, target)
+	}
+	old := target + ".old"
+	_ = os.Remove(old)
+	if err := os.Rename(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Rename(old, target)
+		return err
+	}
+	_ = os.Remove(old)
+	return nil
 }
 
 // version runs bin --version and returns the version it prints ("ahto version v0.1.2").

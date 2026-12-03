@@ -40,6 +40,22 @@ func TestAssetLayoutMatchesAssetsFile(t *testing.T) {
 			t.Errorf("Entry = %q, assets.txt says %q", got, want)
 		}
 	}
+	// Windows: a .zip holding ahto.exe, named in assets.txt too.
+	wname := kv["asset_prefix"] + "-windows-amd64"
+	if got, want := Asset("windows", "amd64"), wname+kv["windows_archive_ext"]; got != want {
+		t.Errorf("Asset(windows, amd64) = %q, assets.txt says %q", got, want)
+	}
+	if got, want := Entry(Asset("windows", "amd64")), wname+"/"+kv["windows_archive_entry"]; got != want {
+		t.Errorf("Entry(windows) = %q, assets.txt says %q", got, want)
+	}
+	if WindowsArchiveExt != kv["windows_archive_ext"] || WindowsArchiveEntry != kv["windows_archive_entry"] {
+		t.Errorf("windows constants differ from assets.txt: %v", kv)
+	}
+	if ps, err := os.ReadFile(filepath.Join("..", "..", "scripts", "get.ps1")); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(ps), "'"+wname+kv["windows_archive_ext"]+"'") || !strings.Contains(string(ps), wname+`\`+kv["windows_archive_entry"]) {
+		t.Errorf("scripts/get.ps1 does not name the Windows asset layout of assets.txt")
+	}
 	if ArchiveExt != kv["archive_ext"] || ArchiveEntry != kv["archive_entry"] || assetPrefix != kv["asset_prefix"] {
 		t.Errorf("constants differ from assets.txt: %v", kv)
 	}

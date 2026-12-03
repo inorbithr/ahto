@@ -1,7 +1,8 @@
 # Publishes a release when a tag v* is pushed: ahto for linux and darwin on amd64 and arm64
 # as ahto-<os>-<arch>.tar.gz archives (and, for old clients, the raw ahto-<os>-<arch> binaries;
-# ADR 0018), SHA256SUMS, scripts/get.sh (the installer) and a build provenance attestation for
-# each file, on the GitHub release of that tag. The installer's default source is the newest
+# ADR 0018), ahto-windows-amd64.zip (windows.yml), SHA256SUMS, scripts/get.sh and scripts/get.ps1
+# (the installers) and a build provenance attestation for each file, on the GitHub release of
+# that tag. The installer's default source is the newest
 # release (releases/latest/download), so publishing one is all the install needs.
 #
 # The release notes start with docs/releases/<tag>.md when it exists (docs/development.md),
@@ -165,9 +166,20 @@ jobs:
           path: dist/ahto-*-* # the archives and, for the transition, the raw binaries (ADR 0018)
           if-no-files-found: error
 
+  # Windows is built and proven in windows.yml (one definition, also run for pull requests):
+  # it uploads ahto-windows, the zip, which publish adds to the release.
+  build-windows:
+    name: build windows
+    needs: web-app
+    permissions:
+      contents: read
+    uses: $/.github/workflows/windows.yml
+    with:
+      web-app: true
+
   publish:
     name: publish
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the release
@@ -183,15 +195,16 @@ jobs:
           path: dist
           merge-multiple: true
       - run: |
-          cp scripts/get.sh dist/get.sh
+          cp scripts/get.sh scripts/get.ps1 dist/
           cd dist
-          sha256sum ahto-*-* get.sh >SHA256SUMS
+          sha256sum ahto-*-* get.sh get.ps1 >SHA256SUMS
           cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/ahto-*-*
             dist/get.sh
+            dist/get.ps1
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
