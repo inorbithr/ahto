@@ -205,8 +205,9 @@ jobs:
 
   # Crawls ahto at the release tag and publishes the lake as a signed bundle (atlas/rfc/0044,
   # Part B) by calling `ahto bundle publish`, the only publish path. It runs after the release
-  # exists, so a bundle problem never blocks the release. The secrets are the owner's to
-  # create; until they exist the job warns, names the missing secrets in the step summary
+  # exists, so a bundle problem never blocks the release. The secrets live in the `release`
+  # environment (the owner's to create); until they exist the job warns, names the missing
+  # secrets in the step summary
   # and skips. Each secret is in the env of the step that needs it only (the crawl sees
   # none), is never printed, and the key file is a 0600 temp file removed on exit.
   # The bucket prefix is `ahto`, the per-repository layout of the RFC; the demo timer
@@ -215,6 +216,7 @@ jobs:
     name: crawl bundle
     needs: publish
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
     timeout-minutes: 60
@@ -240,8 +242,8 @@ jobs:
             if [ -z "${!n}" ]; then missing="$missing $n"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::warning::bundle publish skipped: repository secrets not set:$missing"
-            echo "bundle publish skipped: repository secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
+            echo "::warning::bundle publish skipped: release environment secrets not set:$missing"
+            echo "bundle publish skipped: release environment secrets not set (names only):$missing" >>"$GITHUB_STEP_SUMMARY"
             echo "run=false" >>"$GITHUB_OUTPUT"
           else
             echo "run=true" >>"$GITHUB_OUTPUT"
