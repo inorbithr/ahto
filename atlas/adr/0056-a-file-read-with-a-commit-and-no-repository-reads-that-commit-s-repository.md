@@ -61,20 +61,21 @@ one cost a second call with it named.
   answers `InvalidArgument`, "PATH is in N repositories (NAMES); name one with repo". None
   answer: the read keeps the old `NotFound`.
 - A lake of one repository reads it, as before, without the lookup.
-- `HoldersOfPath` resolves every head side by side (8 at a time), then walks every head's
-  tree at once, one query per part of the path (the shape of `dirsOf`). A `Repo.Lookup`
-  per repository run side by side measured slower (221 ms against 116 ms on golang/go,
-  `src/strings/builder.go`). Resolving the heads one after another cost 300 ms of the
-  first call on a ten-repository lake (issue #644); eight at a time costs 80 ms. A
-  recursive walk and a chained join per part were both measured and are slower (study
-  0009).
-- The answer is kept per path for the life of the gateway's state (`state.holders`); a
-  write to the lake makes a new state, so the cache never outlives the heads it read.
+- `HoldersOfPath` walks every head's tree at once, one query per part of the path (the
+  shape of `dirsOf`). A `Repo.Lookup` per repository run side by side measured slower
+  (221 ms against 116 ms on golang/go, `src/strings/builder.go`).
+- The answer is kept per path in the gateway's kept cache, keyed by every repository's
+  snapshot id and the path. A write that moves a head changes the key, so the answer never
+  outlives the heads it read; a reload that moves no head keeps it (#644).
+- The heads are resolved for every cold repository at once (`Engine.ResolveHeads`, two
+  queries), and a new state keeps the heads of a repository whose snapshot did not change
+  (`Repo.KeepFrom`). On a new process this took the first read from 898 to 363 ms for
+  tokio `tokio/src/sync/notify.rs` (study 0009, "The first read on a fresh process").
 
 ### Consequences
 
 - A read that left the repository out answers at once instead of costing a second call.
-- The first such read of a path costs the walk (about 110 to 150 ms on a lake of ten
-  repositories, 350 to 380 ms before #644); a repeat read of the same path costs under 1 ms.
+- The first such read of a path costs the walk (about 120 to 180 ms on a local lake of ten
+  repositories); a repeat read of the same path costs under 1 ms.
 - A path that several repositories hold still needs `repo`, and the error names them.
 - `ListHistory` and `GetBlame` do not resolve a path yet (study 0009).

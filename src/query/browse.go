@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/filelist"
 	"github.com/inorbithr/ahto/src/filerole"
@@ -132,7 +130,9 @@ func (r *Repo) Ref(ctx context.Context, name string, peeled bool) (git.OID, bool
 		col = "coalesce(peeled_oid, target_oid)"
 	}
 	for _, full := range []string{name, "refs/heads/" + name, "refs/tags/" + name} {
+		end := perf.Span(ctx, "head.ref")
 		res, err := r.e.SQL(ctx, "SELECT "+col+" FROM refs WHERE snapshot_id = ? AND name = ?", r.Snapshot, full)
+		end()
 		if err != nil {
 			return "", false, err
 		}
@@ -188,9 +188,11 @@ func (r *Repo) Refs(ctx context.Context, kind string) ([]RefInfo, error) {
 // object of kind to, "commit" or "tree".
 func (r *Repo) Peel(ctx context.Context, o git.OID, to string) (git.OID, error) {
 	for range 16 {
+		end := perf.Span(ctx, "head.peel")
 		res, err := r.e.SQL(ctx, `SELECT 'commit', tree_oid FROM commits WHERE commit_oid = $1
 UNION ALL SELECT 'tag', target_oid FROM tags WHERE tag_oid = $1
 UNION ALL SELECT 'tree', tree_oid FROM trees WHERE tree_oid = $1 LIMIT 1`, string(o))
+		end()
 		if err != nil {
 			return "", err
 		}
@@ -298,42 +300,35 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	return out, nil
 }
 
-// headWorkers is how many repositories HoldersOfPath resolves the head of at once.
-const headWorkers = 8
-
 // HoldersOfPath is the ids of the repositories whose default branch head has a file or a
 // directory at path, sorted: a read that names a path but no repository reads the one
-// repository that has it. The heads resolve side by side, then every head's tree is
-// walked at once, one query per part of the path, like dirsOf. A recursive or chained-join
-// walk was measured slower (the chained join 290 ms against 160 ms for a three-part path
-// on a ten-repository lake, a recursive one scanned all of tree_entries), 2026-12-03. A
+// repository that has it. It walks every head's tree at once, one query per part of the
+// path, like dirsOf: 116 ms for a three-part path over the ten repositories of a local
+// lake, against 221 ms for a Lookup per repository run side by side (2026-12-03). A
 // repository without a head is left out.
 func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) ([]string, error) {
 	path, err := cleanPath(path)
 	if err != nil || path == "" {
 		return nil, err
 	}
-	// at is each tree reached so far and the repositories that reach it. The heads
-	// resolve side by side: each is a few queries, and a state's first call has none of
-	// them cached.
-	heads := make([]string, len(repos))
-	var g errgroup.Group
-	g.SetLimit(headWorkers)
-	for i, r := range repos {
-		g.Go(func() error {
-			if head, err := r.Head(ctx, "commit"); err == nil {
-				heads[i], _ = r.commitTree(ctx, head)
-			}
-			return nil
-		})
-	}
-	_ = g.Wait()
+	// at is each tree reached so far and the repositories that reach it.
 	at := map[string][]string{}
-	for i, tree := range heads {
-		if tree != "" {
-			at[tree] = append(at[tree], repos[i].Row.RepoID)
-		}
+	endHeads := perf.Span(ctx, "holders.heads")
+	if err := e.ResolveHeads(ctx, repos); err != nil {
+		return nil, err
 	}
+	for _, r := range repos {
+		head, err := r.Head(ctx, "commit")
+		if err != nil {
+			continue
+		}
+		tree, err := r.commitTree(ctx, head)
+		if err != nil {
+			continue
+		}
+		at[tree] = append(at[tree], r.Row.RepoID)
+	}
+	endHeads()
 	for part := range strings.SplitSeq(path, "/") {
 		if len(at) == 0 {
 			break
@@ -342,10 +337,12 @@ func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) 
 		for t := range at {
 			trees = append(trees, t)
 		}
+		endPart := perf.Span(ctx, "holders.part")
 		res, err := e.SQL(ctx, `SELECT e.tree_oid, e.kind, e.target_oid
 FROM (SELECT unnest(?::VARCHAR[]) AS tree_oid) d
 JOIN tree_entries e ON e.tree_oid = d.tree_oid
 WHERE e.name = ?`, trees, part)
+		endPart()
 		if err != nil {
 			return nil, err
 		}
@@ -366,6 +363,107 @@ WHERE e.name = ?`, trees, part)
 	}
 	slices.Sort(out)
 	return slices.Compact(out), ctx.Err()
+}
+
+// KeepFrom takes old's default branch, heads and commit trees when old is the same
+// repository at the same snapshot, as on a new manifest of a sync that found nothing new:
+// all three are fixed by the snapshot, and reading them again on a fresh engine costs
+// about five queries of 10 to 25 ms each (#644). hasFiles is not taken: tree_files can
+// gain a root tree after the snapshot.
+func (r *Repo) KeepFrom(old *Repo) {
+	if old == nil || old == r || old.Row.RepoID != r.Row.RepoID || old.Snapshot != r.Snapshot {
+		return
+	}
+	r.heads, r.trees = old.heads, old.trees
+	old.branchMu.Lock()
+	b := old.branch
+	old.branchMu.Unlock()
+	r.branchMu.Lock()
+	if r.branch == nil {
+		r.branch = b
+	}
+	r.branchMu.Unlock()
+}
+
+// ResolveHeads reads the default branch head of every repository in repos and its tree in
+// two queries for all of them, and keeps them as Head and commitTree would. One at a time,
+// Head and commitTree are about five queries of 10 to 25 ms each a repository on a fresh
+// engine: 612 to 807 ms for the ten repositories of a local lake before a read with no
+// repository could start (#644, 2026-12-03). A repository already resolved is skipped; one
+// the two queries cannot resolve (a detached HEAD, a default branch that is not a full ref
+// name or that leads to a commit the lake lacks) is left to Head, which answers it or says
+// why not.
+func (e *Engine) ResolveHeads(ctx context.Context, repos []*Repo) error {
+	defer perf.Span(ctx, "heads.resolve")()
+	bySnap := map[string][]*Repo{}
+	var snaps []string
+	for _, r := range repos {
+		if _, ok := r.heads.Get("commit"); ok {
+			continue
+		}
+		if _, ok := bySnap[r.Snapshot]; !ok {
+			snaps = append(snaps, r.Snapshot)
+		}
+		bySnap[r.Snapshot] = append(bySnap[r.Snapshot], r)
+	}
+	if len(snaps) < 2 {
+		return nil // one repository is as fast through Head
+	}
+	res, err := e.SQL(ctx, `SELECT s.snapshot_id, s.head_target, coalesce(f.peeled_oid, f.target_oid)
+FROM (SELECT snapshot_id, head_target FROM snapshots WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) s
+LEFT JOIN (SELECT snapshot_id, name, peeled_oid, target_oid FROM refs WHERE snapshot_id IN (SELECT unnest($1::VARCHAR[]))) f
+ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target`, snaps)
+	if err != nil {
+		return err
+	}
+	// want is each repository whose branch leads to a commit, by that commit.
+	want := map[string][]*Repo{}
+	var oids, ids []string
+	for _, row := range res.Rows {
+		var branch string
+		if row[1] != nil {
+			branch = row[1].(string)
+		}
+		for _, r := range bySnap[row[0].(string)] {
+			r.branchMu.Lock()
+			if r.branch == nil {
+				r.branch = &branch
+			}
+			r.branchMu.Unlock()
+			if row[2] == nil {
+				continue
+			}
+			o := row[2].(string)
+			if _, ok := want[o]; !ok {
+				oids = append(oids, o)
+			}
+			want[o] = append(want[o], r)
+			ids = append(ids, r.Row.RepoID)
+		}
+	}
+	if len(oids) == 0 {
+		return nil
+	}
+	// The filter is on both tables, as in commitOfRepo, so DuckDB never joins all of them.
+	res, err = e.SQL(ctx, `SELECT rc.repo_id, c.commit_oid, c.tree_oid
+FROM (SELECT commit_oid, tree_oid FROM commits WHERE commit_oid IN (SELECT unnest($1::VARCHAR[]))) c
+JOIN (SELECT repo_id, commit_oid FROM repo_commits WHERE commit_oid IN (SELECT unnest($1::VARCHAR[])) AND repo_id IN (SELECT unnest($2::VARCHAR[]))) rc
+ON rc.commit_oid = c.commit_oid`, oids, ids)
+	if err != nil {
+		return err
+	}
+	for _, row := range res.Rows {
+		id, o, tree := row[0].(string), row[1].(string), row[2].(string)
+		for _, r := range want[o] {
+			if r.Row.RepoID != id {
+				continue
+			}
+			r.heads.Add("commit", git.OID(o))
+			r.heads.Add("tree", git.OID(tree))
+			r.trees.Add(o, tree)
+		}
+	}
+	return ctx.Err()
 }
 
 // Head is the snapshot's default branch peeled to to. The snapshot records every ref the
@@ -420,7 +518,9 @@ func (r *Repo) DefaultBranch(ctx context.Context) (string, error) {
 	if r.branch != nil {
 		return *r.branch, nil
 	}
+	end := perf.Span(ctx, "head.branch")
 	res, err := r.e.SQL(ctx, "SELECT head_target FROM snapshots WHERE snapshot_id = ?", r.Snapshot)
+	end()
 	if err != nil {
 		return "", err
 	}
@@ -797,6 +897,23 @@ func (r *Repo) chain(ctx context.Context, head git.OID) (*chain, int, func(), er
 	return c, 0, r.releaser(c), nil
 }
 
+// WarmChain builds the commit graph and the first-parent chain of the default branch head
+// and keeps them, so the first read of a file's last change on a new state does not pay
+// for them: 41 to 77 ms of a 300 ms first read with a path and no repository on a local
+// lake (#644, 2026-12-03). A repository with no head is left alone.
+func (r *Repo) WarmChain(ctx context.Context) error {
+	head, err := r.Head(ctx, "commit")
+	if err != nil {
+		return nil //nolint:nilerr // no head: nothing to warm, and a read says why
+	}
+	_, _, release, err := r.chain(ctx, head)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
 func (r *Repo) releaser(c *chain) func() {
 	var once sync.Once
 	return func() {
@@ -839,7 +956,9 @@ func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
 	if t, ok := r.trees.Get(string(commit)); ok {
 		return t, nil
 	}
+	end := perf.Span(ctx, "head.tree")
 	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits c WHERE "+commitOfRepo, r.Row.RepoID, string(commit))
+	end()
 	if err != nil {
 		return "", err
 	}
@@ -1120,7 +1239,9 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 			q += " AND name = $2"
 			args = append(args, only)
 		}
+		endTree := perf.Span(ctx, "entries.tree")
 		res, err := r.e.SQL(ctx, q, args...)
+		endTree()
 		if err != nil {
 			return nil, err
 		}
@@ -1148,7 +1269,10 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 	if len(out) == 0 {
 		return out, nil
 	}
-	if err := r.stats(ctx, commit, prefix, only, out); err != nil || !r.e.derived {
+	endStats := perf.Span(ctx, "entries.stats")
+	err := r.stats(ctx, commit, prefix, only, out)
+	endStats()
+	if err != nil || !r.e.derived {
 		return out, err
 	}
 	// The blob entries path_changes has no facts for: their last change is out of the lake.
@@ -1163,7 +1287,9 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 	if len(rest) == 0 {
 		return out, nil
 	}
+	endFacts := perf.Span(ctx, "entries.facts")
 	fs, err := r.facts(ctx, o.OID, prefix, only, rest)
+	endFacts()
 	for _, f := range fs {
 		if i, ok := byName[f.Name]; ok {
 			f.Commits, f.Authors, f.Last = out[i].Commits, out[i].Authors, out[i].Last
@@ -1233,7 +1359,9 @@ WHERE e.tree_oid = $1 AND e.name IS NOT NULL`
 // along the first-parent chain up to commit. From path_changes it fills the facts of a
 // blob entry too, from the entry's last change when that change wrote the entry's blob.
 func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, out []Entry) error {
+	endChain := perf.Span(ctx, "stats.chain")
 	ch, start, release, err := r.chain(ctx, commit)
+	endChain()
 	if err != nil {
 		return err
 	}
@@ -1272,7 +1400,9 @@ SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` +
     is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f
 FROM x GROUP BY 1`
 	}
+	endSQL := perf.Span(ctx, "stats.sql")
 	res, err := r.e.SQL(ctx, q, args...)
+	endSQL()
 	if err != nil {
 		return err
 	}

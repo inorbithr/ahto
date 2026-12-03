@@ -7,22 +7,22 @@ class Ahto < Formula
 
   on_macos do
     on_arm do
-      url "@BASE@/ahto-darwin-arm64.tar.gz"
+      url "@BASE@/@PREFIX@-darwin-arm64@EXT@"
       sha256 "@SHA_DARWIN_ARM64@"
     end
     on_intel do
-      url "@BASE@/ahto-darwin-amd64.tar.gz"
+      url "@BASE@/@PREFIX@-darwin-amd64@EXT@"
       sha256 "@SHA_DARWIN_AMD64@"
     end
   end
 
   on_linux do
     on_arm do
-      url "@BASE@/ahto-linux-arm64.tar.gz"
+      url "@BASE@/@PREFIX@-linux-arm64@EXT@"
       sha256 "@SHA_LINUX_ARM64@"
     end
     on_intel do
-      url "@BASE@/ahto-linux-amd64.tar.gz"
+      url "@BASE@/@PREFIX@-linux-amd64@EXT@"
       sha256 "@SHA_LINUX_AMD64@"
     end
   end
@@ -30,7 +30,7 @@ class Ahto < Formula
   depends_on "git" # crawl runs git
 
   def install
-    bin.install "ahto"
+    bin.install "@ENTRY@"
   end
 
   test do

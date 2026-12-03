@@ -39,7 +39,8 @@ func (r *Repo) ownRows(ctx context.Context, t string) (string, error) {
 func (e *Engine) filesWith(ctx context.Context, t, cond string, args ...any) (string, error) {
 	if len(e.others) > 0 {
 		// Over several lakes the view already picks each row's lake (OpenLakes).
-		return "(" + e.views[t] + ")", nil
+		sel, err := e.views[t].get()
+		return "(" + sel + ")", err
 	}
 	files := e.m.Files(t)
 	if len(files) == 0 {

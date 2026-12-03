@@ -24,6 +24,7 @@ import (
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb/duckdbtest"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/query"
 )
@@ -414,9 +415,7 @@ func checkArrowEncodings(t *testing.T, f *fixtureServer, route string, want []st
 // commit across a day, and a commit on the hour is in that hour, one a second before in
 // the one before.
 func TestCommitHeatmapZones(t *testing.T) {
-	if !duckdb.ArrowBuilt {
-		t.Skip("built-ins answer Arrow: needs -tags=duckdb_arrow")
-	}
+	duckdbtest.NeedArrow(t)
 	w := gittest.Init(t)
 	for i, date := range []string{
 		"2026-01-01T00:00:00+14:00", // Thursday 00h there, Wednesday 10h UTC
