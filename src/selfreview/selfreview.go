@@ -22,6 +22,9 @@ type Settings struct {
 	// default: RFC 0040 turns it on only after the owner's top-five spot check (Study 0051)
 	// agrees on four of five. AHTO_SELF_REVIEW_NIGHTLY=true turns it on as well.
 	Nightly bool `yaml:"nightly"`
+	// Repo names the repository the nightly run reviews when the lake holds several and no
+	// --repo is given (issue 600). Empty keeps the single-repository default.
+	Repo string `yaml:"repo"`
 }
 
 // Row is one row of a built-in's answer, column name to value, as the function service

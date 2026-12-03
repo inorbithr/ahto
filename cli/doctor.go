@@ -13,6 +13,7 @@ import (
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/objstore"
 )
 
 // check is one line of `ahto doctor`.
@@ -55,7 +56,37 @@ func DoctorCommand() *ucli.Command {
 
 // doctor runs every check.
 func doctor(ctx context.Context, s lake.Settings) []check {
-	return []check{checkGit(ctx, s.Git), checkLake(s.Dir), checkDuckDB(ctx)}
+	checks := []check{checkGit(ctx, s.Git), checkLake(s.Dir), checkDuckDB(ctx)}
+	if c, ok := checkBucket(ctx, os.Getenv); ok {
+		checks = append(checks, c)
+	}
+	return checks
+}
+
+// checkBucket reads the publish bucket's lifecycle through the Cloudflare API and warns when no
+// enabled, bucket-wide rule aborts incomplete multipart uploads (scripts/r2-lifecycle.json,
+// atlas/rfc/0044). It runs only when the API token, account id and bucket that `ahto bundle
+// publish` uses are set, so doctor stays quiet for everyone who does not publish.
+func checkBucket(ctx context.Context, getenv func(string) string) (check, bool) {
+	if getenv(envPublishAPIToken) == "" || getenv(envPublishAccountID) == "" || getenv(envPublishBucket) == "" {
+		return check{}, false
+	}
+	out := check{Name: "bucket lifecycle"}
+	days, err := objstore.AbortRule(ctx, objstore.LifecycleRequest{
+		APIBase: publishAPIBase, APIToken: getenv(envPublishAPIToken),
+		AccountID: getenv(envPublishAccountID), Bucket: getenv(envPublishBucket),
+	})
+	switch {
+	case err != nil:
+		out.Level, out.Message = git.CheckWarn, "cannot read the lifecycle: "+err.Error()
+	case days == 0:
+		out.Level, out.Message = git.CheckWarn, "no rule aborts incomplete multipart uploads; apply scripts/r2-lifecycle.json (docs/development.md)"
+	case days > objstore.MaxAbortDays:
+		out.Level, out.Message = git.CheckWarn, fmt.Sprintf("incomplete multipart uploads are aborted after %d days; more than %d", days, objstore.MaxAbortDays)
+	default:
+		out.Level, out.Message = git.CheckOK, fmt.Sprintf("incomplete multipart uploads are aborted after %d days", days)
+	}
+	return out, true
 }
 
 func checkGit(ctx context.Context, s git.Settings) check {
