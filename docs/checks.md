@@ -56,6 +56,15 @@ How a check is kept:
 | `after` | checks that start first when both run, because they share a cache |
 | `needs` | the caches the check uses; `plan` reports them for CI |
 
+A checks file may also hold a top-level `env` list of variable names, such as
+`"env": ["DEPLOY_TOKEN"]`. A check runs with a cleaned environment: the path, home, locale, temp,
+proxy, certificate, Go and mise variables, and nothing whose name reads as a token, secret,
+password, key or login (see [Security](security.md)). The names in `env` are passed on from
+your own environment as well, so the file states what its checks need. Give names only; a
+value (`A=1`) or a pattern is refused. A variable whose value is a URL with a user name or
+password in it (`http://user:pass@proxy/`) is never passed, listed or not. The `env` list is not
+part of a check's key.
+
 Flags go before the names: `-f FILE` for another checks file, `-cache DIR`, `-j N` for how many
 run at once (default the number of CPUs). In CI, `ahto check plan` with `GITHUB_OUTPUT` set writes
 the misses and the caches they need there, so a job can skip setting up what nothing uses.

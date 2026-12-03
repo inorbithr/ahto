@@ -3,7 +3,6 @@ package git
 import (
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/internal/childenv"
@@ -28,12 +27,6 @@ type Target struct {
 // needs lake.git.allow_local.
 var Schemes = []string{"https", "ssh", "git", "http", "file"}
 
-// keptEnv are the parent variables a git process gets; every other one is dropped.
-var keptEnv = slices.Concat([]string{
-	"PATH", "HOME", "SSH_AUTH_SOCK", "TMPDIR",
-	"SYSTEMROOT", // Windows needs it to start any program.
-}, childenv.Proxy)
-
 // buildEnv returns the environment of a git process: the kept variables of the parent
 // and ahto's own settings. extra holds variables the caller adds.
 func buildEnv(parent []string, s Settings, t Target, extra ...string) []string {
@@ -52,7 +45,7 @@ func buildEnv(parent []string, s Settings, t Target, extra ...string) []string {
 		"GIT_NO_LAZY_FETCH=1",
 		"GIT_SSH_COMMAND=" + ssh,
 	}
-	return childenv.Build(parent, keptEnv, append(env, extra...)...)
+	return childenv.Build(parent, childenv.Base, append(env, extra...)...)
 }
 
 // allowedProtocols is the protocol allowlist for a target.

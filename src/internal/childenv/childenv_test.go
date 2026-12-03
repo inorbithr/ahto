@@ -40,3 +40,27 @@ func TestTools(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+func TestLoginInValueIsDropped(t *testing.T) {
+	parent := []string{
+		"HTTPS_PROXY=http://u:p@proxy:3128", "HTTP_PROXY=http://proxy:3128", "NO_PROXY=localhost",
+		"GOPROXY=https://goproxy.io,https://user:pass@corp.example/go|direct", "GOFLAGS=-mod=readonly",
+		"HOME=/h", "ALL_PROXY=http://tok@proxy",
+	}
+	want := []string{"HTTP_PROXY=http://proxy:3128", "NO_PROXY=localhost", "GOFLAGS=-mod=readonly", "HOME=/h"}
+	if got := Tools(parent); !slices.Equal(got, want) {
+		t.Errorf("Tools got %q\nwant %q", got, want)
+	}
+	if got := Build(parent, Base); slices.Contains(got, "HTTPS_PROXY=http://u:p@proxy:3128") || slices.Contains(got, "ALL_PROXY=http://tok@proxy") {
+		t.Errorf("Build kept a proxy login: %q", got)
+	}
+}
+
+func TestToolsPass(t *testing.T) {
+	parent := []string{"PATH=/bin", "DEPLOY_TOKEN=t", "OTHER_TOKEN=o", "MISE_GITHUB_TOKEN=g"}
+	got := Tools(parent, "DEPLOY_TOKEN", "MISE_GITHUB_TOKEN", "ABSENT")
+	want := []string{"PATH=/bin", "DEPLOY_TOKEN=t", "MISE_GITHUB_TOKEN=g"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}

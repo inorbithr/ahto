@@ -29,7 +29,20 @@ Left on the full environment on purpose: the `gh` and `glab` token lookups and t
 git credential helpers in `src/git/login.go` (they read the user's own login variables),
 and test helpers and the debug toolexec build, which run only in development.
 
+Review follow-up (2026-12-03):
+
+- `childenv.Build` drops any kept variable whose value is a URL with a login in it
+  (`HTTPS_PROXY=http://u:p@h`, a `GOPROXY` list with one entry like that), so every user of
+  `Base` gets it, not only `Tools`. A name filter alone missed these.
+- A checks file has an `env` list of names (`File.Env`); `ahto check` passes them from the
+  caller's environment through `childenv.Tools(parent, names...)`. Names only, no values. A
+  named variable is kept even when it reads as a secret, but not when its value has a login.
+- `Repo.git` (ls-files, status, rev-parse) runs with `childenv.Tools` too, since a
+  `.git/config` fsmonitor setting runs code.
+- `src/git/env.go` no longer has its own `keptEnv`; it uses `childenv.Base`. Git now also
+  keeps USER, SHELL, LANG, XDG_* and the certificate paths, none of which carry secrets.
+
 ## Consequences
 
-A check that needs a token must have its Env set by its caller. Tests:
-`TestRunOneHidesSecrets`, `TestRunHidesSecrets`, `TestTools`.
+A check that needs a token lists its name in `env` of ci/checks.json. Tests:
+`TestRunOneHidesSecrets`, `TestRunHidesSecrets`, `TestTools`, `TestLoginInValueIsDropped`, `TestToolsPass`, `TestEnvListPassesNamedVariables`, `TestGitDoesNotInheritSecrets`.

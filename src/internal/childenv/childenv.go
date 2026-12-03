@@ -4,6 +4,7 @@
 package childenv
 
 import (
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -36,17 +37,42 @@ var secretNames = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"
 // Tools returns of parent what a build or a package tool needs: Base without the ssh
 // agent, and Toolchain, minus any name that reads as a secret (MISE_GITHUB_TOKEN,
 // GOAUTH). Use it for programs that run a repository's own commands.
-func Tools(parent []string) []string {
+//
+// pass names more variables to keep: a name given on purpose (the repository's checks file
+// lists them) is kept even when it reads as a secret. Its value is still dropped when it
+// carries a login (see Build).
+func Tools(parent []string, pass ...string) []string {
 	keep := slices.DeleteFunc(slices.Concat(Base, Toolchain), func(n string) bool { return n == "SSH_AUTH_SOCK" })
-	return slices.DeleteFunc(Build(parent, keep), func(kv string) bool {
+	env := slices.DeleteFunc(Build(parent, keep), func(kv string) bool {
 		up := strings.ToUpper(name(kv))
 		return slices.ContainsFunc(secretNames, func(s string) bool { return strings.Contains(up, s) })
 	})
+	for _, kv := range Build(parent, pass) {
+		if !slices.ContainsFunc(env, func(e string) bool { return name(e) == name(kv) }) {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// hasLogin is true when a value holds a URL with a user name or a password in it
+// (https://user:pass@host/), alone or in a list of URLs split by "," or "|" (GOPROXY).
+func hasLogin(v string) bool {
+	for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' || r == ' ' }) {
+		if !strings.Contains(p, "://") {
+			continue
+		}
+		if u, err := url.Parse(p); err != nil || u.User != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Build returns the variables of parent whose name is in keep, followed by set, a list
 // of NAME=value pairs. A name in keep that ends in "*" keeps every variable with that
-// prefix (LC_*). A variable in set replaces one of the same name from parent.
+// prefix (LC_*). A variable in set replaces one of the same name from parent. A variable
+// of parent whose value is a URL with a login in it (a proxy with a password) is dropped.
 func Build(parent, keep []string, set ...string) []string {
 	given := make(map[string]bool, len(set))
 	for _, kv := range set {
@@ -54,8 +80,8 @@ func Build(parent, keep []string, set ...string) []string {
 	}
 	env := make([]string, 0, len(keep)+len(set))
 	for _, kv := range parent {
-		k, _, ok := strings.Cut(kv, "=")
-		if ok && !given[name(kv)] && kept(keep, k) {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && !given[name(kv)] && kept(keep, k) && !hasLogin(v) {
 			env = append(env, kv)
 		}
 	}
