@@ -21,6 +21,7 @@ import (
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
+	"github.com/inorbithr/ahto/src/identity"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/perf"
@@ -139,7 +140,7 @@ func fetchNodeStats(ctx context.Context, cmd *ucli.Command, window int) (*nodest
 // which a gateway without sign-in answers, then as the owner if it asks for one.
 func getAsOwner(ctx context.Context, base, path string, out proto.Message) error {
 	_, err := callProto(ctx, http.MethodGet, base+path, "", nil, out)
-	if ge := (*gatewayError)(nil); errors.As(err, &ge) && ge.status == http.StatusUnauthorized {
+	if ge := (*identity.StatusError)(nil); errors.As(err, &ge) && ge.Status == http.StatusUnauthorized {
 		session, serr := ownerSession(ctx, base)
 		if serr != nil {
 			return serr
@@ -171,8 +172,8 @@ func checkMembership(ctx context.Context, cmd *ucli.Command, d *nodestats.Docume
 	defer cancel()
 	var nets p2pv1.ListNetworksResponse
 	if err := getAsOwner(ctx, base, "/v1/p2p/networks", &nets); err != nil {
-		if ge := (*gatewayError)(nil); errors.As(err, &ge) {
-			return notChecked("the node answered: " + ge.msg)
+		if ge := (*identity.StatusError)(nil); errors.As(err, &ge) {
+			return notChecked("the node answered: " + ge.Message)
 		}
 		return notChecked("no node reachable at " + strings.TrimPrefix(base, "http://"))
 	}
