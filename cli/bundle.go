@@ -52,10 +52,10 @@ func BundleCommand() *ucli.Command {
 					"is resumed by running it again. Settings come from the environment, never from flags:\n\n" +
 					"  " + envPublishEndpoint + "   https://<account>.r2.cloudflarestorage.com\n" +
 					"  " + envPublishBucket + "     bucket name\n" +
-					"  " + envPublishAPIToken + "     Cloudflare API token that may create temporary R2 credentials\n" +
+					"  " + envPublishAPIToken + "     Cloudflare API token (creates temporary credentials)\n" +
 					"  " + envPublishAccountID + "   Cloudflare account id\n" +
-					"  " + envPublishParentKey + "   access key id of the R2 token the credentials derive from\n" +
-					"  " + envPublishAccessKey + "  access key id (non-R2 storage only, used when the three above are unset)\n" +
+					"  " + envPublishParentKey + "   parent R2 access key id\n" +
+					"  " + envPublishAccessKey + "  access key id (MinIO, S3; unused with the R2 trio)\n" +
 					"  " + envPublishSecretKey + "  secret access key (same)\n" +
 					"  " + envPublishRegion + "     default auto\n" +
 					"  " + envPublishKeyFile + "    signing key file (see `ahto bundle key`)\n\n" +
