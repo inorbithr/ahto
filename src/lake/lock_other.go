@@ -17,3 +17,6 @@ func lock(context.Context, *os.File, time.Duration) error {
 func unlock(*os.File) error { return nil }
 
 func markHolder(*os.File) {}
+
+// LockFile is not built for this system.
+func LockFile(ctx context.Context, f *os.File, wait time.Duration) error { return lock(ctx, f, wait) }

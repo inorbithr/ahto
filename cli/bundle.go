@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -196,6 +195,9 @@ func bundleKeys(flag []string) ([]ed25519.PublicKey, error) {
 		}
 		keys = append(keys, pub)
 	}
+	if len(keys) == 0 {
+		return nil, errors.New("no trusted publisher key: pass --key ed25519:<base64> (repeat for more) or set " + envBundleKeys)
+	}
 	return keys, nil
 }
 
@@ -214,11 +216,9 @@ func bundleFetch(ctx context.Context, cmd *ucli.Command) error {
 	}
 	dir := cmd.String("dir")
 	if dir == "" {
-		lakeDir := lakedir.Default()
-		if lakeDir == "" {
+		if dir = lakedir.Bundles(prefix); dir == "" {
 			return errors.New("neither XDG_DATA_HOME nor HOME is set; name the directory with --dir")
 		}
-		dir = filepath.Join(filepath.Dir(lakeDir), "bundles", filepath.FromSlash(prefix))
 	}
 	f := &bundle.Fetcher{Base: cmd.String("url"), Prefix: prefix, Trusted: keys, Dest: dir, Jobs: cmd.Int("jobs"), Out: out}
 	res, err := f.Fetch(ctx)

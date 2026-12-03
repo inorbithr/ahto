@@ -83,3 +83,7 @@ func holder(f *os.File) string {
 	}
 	return string(b[:n])
 }
+
+// LockFile takes an exclusive flock on f for another package that needs one (a bundle
+// fetch takes it on a lock file beside its destination). Closing f releases it.
+func LockFile(ctx context.Context, f *os.File, wait time.Duration) error { return lock(ctx, f, wait) }

@@ -29,6 +29,9 @@ const (
 	maxDocument = 256 << 20 // manifest.json; a lake of millions of files still fits
 	maxLatest   = 1 << 20
 	maxSig      = 1 << 16
+
+	// lockWait is how long a fetch waits for another fetch into the same directory.
+	lockWait = 30 * time.Minute
 )
 
 // Fetcher is the reader side of a bundle: it reads latest.json, checks it and the manifest
@@ -84,10 +87,25 @@ func (f *Fetcher) attempts() int {
 }
 
 func (f *Fetcher) client() *http.Client {
+	c := &http.Client{Timeout: 10 * time.Minute}
 	if f.Client != nil {
-		return f.Client
+		cp := *f.Client
+		c = &cp
 	}
-	return &http.Client{Timeout: 10 * time.Minute}
+	prev := c.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkScheme(req.URL); err != nil {
+			return fmt.Errorf("bundle: refusing a redirect: %w", err)
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("bundle: stopped after 10 redirects")
+		}
+		return nil
+	}
+	return c
 }
 
 func (f *Fetcher) wait(try int) {
@@ -105,10 +123,19 @@ func (f *Fetcher) keyURL(key string) (string, error) {
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("bundle: %q is not a base URL", f.Base)
 	}
-	if (u.Scheme != "https" && u.Scheme != "http") || (u.Scheme == "http" && !isLoopback(u.Hostname())) {
-		return "", fmt.Errorf("bundle: the base URL must be https (http is only for 127.0.0.1), got %q", u.Scheme)
+	if err := checkScheme(u); err != nil {
+		return "", err
 	}
 	return u.String() + "/" + key, nil
+}
+
+// checkScheme is the one rule for every URL a fetch touches, the base and each redirect:
+// https, or http to this machine only.
+func checkScheme(u *url.URL) error {
+	if (u.Scheme != "https" && u.Scheme != "http") || (u.Scheme == "http" && !isLoopback(u.Hostname())) {
+		return fmt.Errorf("bundle: the base URL must be https (http is only for 127.0.0.1), got %q", u.Scheme)
+	}
+	return nil
 }
 
 func isLoopback(host string) bool {
@@ -199,6 +226,19 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 		return res, err
 	}
 	res.Dest = dest
+	parent := filepath.Dir(dest)
+	if err = os.MkdirAll(parent, 0o750); err != nil {
+		return res, err
+	}
+	// One fetch per destination at a time, from the first request to the install.
+	lockf, err := os.OpenFile(filepath.Join(parent, ".fetch-"+filepath.Base(dest)+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = lockf.Close() }() // closing releases the lock
+	if err = lake.LockFile(ctx, lockf, lockWait); err != nil {
+		return res, fmt.Errorf("bundle: another fetch into %s is running: %w", dest, err)
+	}
 	raw, err := f.get(ctx, prefix+"/latest.json", maxLatest)
 	if err != nil {
 		return res, err
@@ -219,10 +259,6 @@ func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
 	res.Manifest = m
 	f.line("bundle %s (%s): %d files, %d bytes", m.Name, latest.ID, len(m.Files), m.BytesTotal)
 
-	parent := filepath.Dir(dest)
-	if err := os.MkdirAll(parent, 0o750); err != nil {
-		return res, err
-	}
 	stage, err := os.MkdirTemp(parent, ".fetch-"+filepath.Base(dest)+"-")
 	if err != nil {
 		return res, err
@@ -441,30 +477,41 @@ func verifyStaged(ctx context.Context, dir string) error {
 	return nil
 }
 
-// install renames the staged directory to dest. An existing dest is moved aside first and
-// put back if the rename fails, so dest is always either the old lake or the new one.
+// install puts the staged directory at dest. When dest exists the two are swapped in one
+// step where the system can (so a reader never finds dest missing), else dest is moved
+// aside and put back if the rename fails. The caller holds the destination's lock, so no
+// other fetch changes dest meanwhile.
 func install(stage, dest string) error {
-	var old string
 	if _, err := os.Lstat(dest); err == nil {
+		if swapDirs(stage, dest) == nil {
+			_ = os.RemoveAll(stage) // it now holds the old lake
+			syncParent(dest)
+			return nil
+		}
 		var b [4]byte
 		_, _ = rand.Read(b[:])
-		old = dest + ".old-" + hex.EncodeToString(b[:])
+		old := dest + ".old-" + hex.EncodeToString(b[:])
 		if err := os.Rename(dest, old); err != nil {
 			return err
 		}
+		if err := os.Rename(stage, dest); err != nil {
+			_ = os.Rename(old, dest)
+			return err
+		}
+		_ = os.RemoveAll(old)
+		syncParent(dest)
+		return nil
 	}
 	if err := os.Rename(stage, dest); err != nil {
-		if old != "" {
-			_ = os.Rename(old, dest)
-		}
 		return err
 	}
-	if old != "" {
-		_ = os.RemoveAll(old)
-	}
+	syncParent(dest)
+	return nil
+}
+
+func syncParent(dest string) {
 	if root, err := os.OpenRoot(filepath.Dir(dest)); err == nil {
 		_ = atomicfile.SyncDir(root, ".")
 		_ = root.Close()
 	}
-	return nil
 }

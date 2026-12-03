@@ -126,11 +126,13 @@ func (lr *lakeRig) untouched(t *testing.T) {
 		t.Fatalf("the existing lake changed: %q %v", b, err)
 	}
 	ents, _ := os.ReadDir(filepath.Dir(lr.dest))
-	if len(ents) != 1 {
-		var names []string
-		for _, e := range ents {
+	var names []string
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".lock") { // the lock file stays, empty
 			names = append(names, e.Name())
 		}
+	}
+	if len(names) != 1 {
 		t.Fatalf("a refused fetch left files beside the lake: %v", names)
 	}
 }
@@ -160,7 +162,7 @@ func TestFetchInstallsAVerifiedLake(t *testing.T) {
 		t.Fatalf("installed lake check = %+v", c)
 	}
 	ents, _ := os.ReadDir(filepath.Dir(lr.dest))
-	if len(ents) != 1 {
+	if len(ents) != 2 { // the lake and the empty lock file
 		t.Fatalf("staging or backup left behind: %v", ents)
 	}
 }
@@ -358,3 +360,84 @@ func sha(s string) string {
 }
 
 func digestHex(b []byte) string { return digest.Hex(digest.Full, b) }
+
+// A redirect to plain http on a remote host would bypass the loopback-only http rule, so
+// the client refuses it.
+func TestFetchRefusesARedirectToRemoteHTTP(t *testing.T) {
+	lr := newLakeRig(t)
+	hops := 0
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops++
+		http.Redirect(w, r, "http://example.com/"+strings.TrimPrefix(r.URL.Path, "/"), http.StatusFound)
+	}))
+	defer redir.Close()
+	f := lr.fetcher()
+	f.Base = redir.URL
+	lr.sentinel(t)
+	_, err := f.Fetch(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "refusing a redirect") {
+		t.Fatalf("error = %v, want a refused redirect", err)
+	}
+	if hops == 0 {
+		t.Fatal("the redirecting server was never asked")
+	}
+	lr.untouched(t)
+}
+
+// While another fetch holds the destination's lock, a second fetch waits and, when its
+// context ends, gives up without touching the destination.
+func TestFetchWaitsForTheDestinationLock(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t)
+	lf, err := os.OpenFile(filepath.Join(filepath.Dir(lr.dest), ".fetch-"+filepath.Base(lr.dest)+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lf.Close() }()
+	if err := lake.LockFile(t.Context(), lf, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	_, err = lr.fetcher().Fetch(ctx)
+	if err == nil {
+		t.Fatal("a fetch ran while the destination was locked")
+	}
+	lr.untouched(t)
+}
+
+// Two fetches into one destination run one after the other: both succeed, and the
+// destination is a whole, verified lake at the end and never a mix.
+func TestConcurrentFetchesDoNotInterleave(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := lr.fetcher().Fetch(t.Context())
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ents, _ := os.ReadDir(filepath.Dir(lr.dest))
+	for _, e := range ents {
+		if e.Name() != filepath.Base(lr.dest) && !strings.HasSuffix(e.Name(), ".lock") {
+			t.Fatalf("leftover beside the lake: %s", e.Name())
+		}
+	}
+	s := lake.Settings{}
+	s.SetDefaults()
+	s.Dir = lr.dest
+	l, err := lake.Open(t.Context(), s, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	if c := l.Verify(); len(c.Problems) > 0 {
+		t.Fatalf("the lake does not verify: %v", c.Problems)
+	}
+}
