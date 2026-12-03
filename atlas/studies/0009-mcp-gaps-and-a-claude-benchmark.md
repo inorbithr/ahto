@@ -1334,3 +1334,17 @@ nothing on this lake (the spill directory stayed empty); there is no setting for
   first commit: oldest first (2026-12-03).
 - A nightly run of the lookup family. The bench needs a Claude login and a lake, which CI
   does not have; it runs by hand for now.
+
+### Round four: where the head index step runs (2026-12-03)
+
+The gate was no read slower than main. Cold `notify.rs` (about 616 against 475 ms) and the named
+fresh `builder.go` (478 against 361 ms) stayed over main when a read races the warm-up. Variants,
+6 alternating runs each against main f5cd0969 (cold notify.rs / cold builder.go, medians in ms):
+index after WarmRust (the PR) 616 / 367; before WarmRust 673 / 318; before WarmHeads 712 / 474;
+synchronous before WarmHeads 839 / 524; synchronous before WarmRust 711 / 382; authors serial or
+off 627 to 685; no index step 750 against main 589 / 469. The no-index row shows the cause: on
+main the index exists right after ResolveHeads, so a racing read finds it; here the read walks the
+tree until the background step is done, about 100 ms, inside main's own spread (330 to 780 ms).
+Moving the step back costs the warm-up wait 190 ms. `IndexHeads` is a single DuckDB query, so
+the GOMAXPROCS/2 limit has nothing to cut. No variant beats main on all four rows; the PR keeps
+the position that wins the wait and the cold builder.go, and #655 holds the rest.
