@@ -29,6 +29,9 @@ const MaxPut = 5 << 30
 type Credentials struct {
 	AccessKeyID     string
 	SecretAccessKey string
+	// SessionToken is set for temporary credentials (R2 temp-access-credentials). It is sent
+	// as x-amz-security-token and signed with the other headers.
+	SessionToken string
 }
 
 // Client talks to one bucket.
@@ -39,6 +42,9 @@ type Client struct {
 	// Region is "auto" for R2.
 	Region string
 	Creds  Credentials
+	// Source, when set, is asked for the credentials of every request, so short-lived ones
+	// can be renewed during a long upload; Creds is then ignored. It must not block long.
+	Source func() Credentials
 	HTTP   *http.Client
 	// Attempts is how many times a request that failed in transit or with a 5xx or 429 is
 	// tried; 0 is 3. Sleep waits between tries; nil is time.Sleep.
@@ -80,7 +86,7 @@ func (c *Client) validate() error {
 	switch {
 	case c.Endpoint == "" || c.Bucket == "":
 		return errors.New("objstore: endpoint and bucket are required")
-	case c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == "":
+	case c.Source == nil && (c.Creds.AccessKeyID == "" || c.Creds.SecretAccessKey == ""):
 		return errors.New("objstore: access key id and secret are required")
 	}
 	return nil
@@ -103,6 +109,22 @@ func (c *Client) Head(ctx context.Context, key string) (exists bool, size int64,
 		return true, resp.ContentLength, nil
 	}
 	return false, 0, &Error{Op: "HEAD", Key: key, Status: resp.StatusCode}
+}
+
+// Delete removes the object. A key that is not there is not an error (S3 answers 204).
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	resp, err := c.do(ctx, "DELETE", key, nil, "", nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return &Error{Op: "DELETE", Key: key, Status: resp.StatusCode, Body: snippet(resp.Body)}
 }
 
 // Put uploads size bytes from open(), which is called again for every try. sha256hex is the
@@ -248,11 +270,18 @@ func (c *Client) sign(req *http.Request, payloadHash string) {
 	t := now().UTC()
 	req.Header.Set("X-Amz-Date", t.Format("20060102T150405Z"))
 	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
+	creds := c.Creds
+	if c.Source != nil {
+		creds = c.Source()
+	}
+	if creds.SessionToken != "" {
+		req.Header.Set("X-Amz-Security-Token", creds.SessionToken)
+	}
 	region := c.Region
 	if region == "" {
 		region = "auto"
 	}
-	req.Header.Set("Authorization", Authorization(c.Creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
+	req.Header.Set("Authorization", Authorization(creds, region, "s3", req.Method, req.URL, req.Header, payloadHash, t))
 }
 
 // Authorization is the Authorization header of a Signature V4 request. Every header in h

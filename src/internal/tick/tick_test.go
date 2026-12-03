@@ -2,6 +2,7 @@ package tick
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,5 +148,28 @@ func TestUntilNoCallAfterStop(t *testing.T) {
 		if calls != 1 {
 			t.Fatalf("run %d: %d calls after stop closed, want 1", i, calls)
 		}
+	}
+}
+
+// TestSleep proves the wait ends with the context, returning its error, and otherwise waits.
+func TestSleep(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep on a cancelled ctx = %v, want context.Canceled", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Sleep took %v on a cancelled ctx", d)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep cancelled mid-wait = %v, want context.Canceled", err)
+	}
+
+	if err := Sleep(t.Context(), time.Millisecond); err != nil {
+		t.Fatalf("Sleep to the end = %v, want nil", err)
 	}
 }

@@ -65,6 +65,37 @@ type Fake struct {
 	completeCode string
 	// PartSizes records, per key, the sizes of the parts of the last completed upload.
 	partSizes map[string][]int
+	// token, when set, is the session token every request must carry and sign.
+	token string
+	// tokens counts the session tokens requests carried; seen the requests that matched token.
+	tokens map[string]int
+	seen   int
+}
+
+// RequireToken makes the fake refuse any request that lacks this signed x-amz-security-token.
+func (f *Fake) RequireToken(tok string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token = tok
+}
+
+// Tokens counts the session tokens the requests carried, and Seen the requests that carried
+// the required one.
+func (f *Fake) Tokens() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]int{}
+	for k, v := range f.tokens {
+		out[k] = v
+	}
+	return out
+}
+
+// Seen is how many requests carried and signed the required session token.
+func (f *Fake) Seen() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seen
 }
 
 // New returns an empty bucket that reports signature and checksum faults on t.
@@ -247,6 +278,9 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	case r.Method == http.MethodDelete:
+		delete(f.objects, key)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut:
 		if _, ok := f.objects[key]; ok && r.Header.Get("If-None-Match") == "*" {
 			w.WriteHeader(http.StatusPreconditionFailed)
@@ -429,6 +463,25 @@ func (f *Fake) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	auth := r.Header.Get("Authorization")
+	tok := r.Header.Get("X-Amz-Security-Token")
+	f.mu.Lock()
+	if tok != "" {
+		if f.tokens == nil {
+			f.tokens = map[string]int{}
+		}
+		f.tokens[tok]++
+	}
+	need := f.token
+	f.mu.Unlock()
+	if need != "" {
+		if tok != need || !strings.Contains(auth, "x-amz-security-token") {
+			f.t.Errorf("%s %s lacks the signed session token", r.Method, r.URL.Path)
+			return false
+		}
+		f.mu.Lock()
+		f.seen++
+		f.mu.Unlock()
+	}
 	_, rest, _ := strings.Cut(auth, "SignedHeaders=")
 	signed, _, _ := strings.Cut(rest, ",")
 	h := http.Header{}
@@ -442,5 +495,7 @@ func (f *Fake) verify(r *http.Request, body []byte) bool {
 		return false
 	}
 	u := &url.URL{Host: r.Host, Path: r.URL.Path, RawQuery: r.URL.RawQuery}
-	return auth == objstore.Authorization(Creds(), "auto", "s3", r.Method, u, h, hash, ts)
+	c := Creds()
+	c.SessionToken = tok
+	return auth == objstore.Authorization(c, "auto", "s3", r.Method, u, h, hash, ts)
 }

@@ -154,6 +154,9 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if err := c.git.Keep(ctx, c.mirror, tips); err != nil {
 		return res, err
 	}
+	// The commit-graph makes git blame of the mirror fast. It is not needed to sync, so a
+	// failure to write it is not one.
+	_ = c.git.WriteCommitGraph(ctx, c.mirror)
 	snap := makeSnapshot(c.plan.Advertised, c.format, c.plan.Selected, fetched)
 	res.SnapshotID, res.Status = snap.id, StatusPublished
 

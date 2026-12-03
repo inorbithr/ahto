@@ -472,8 +472,19 @@ Signing keeps the key format ahto already has: the publisher key is a libp2p ed2
 file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
 (`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
 a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
-pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
-environment variables, never from flags, and no output or error prints them.
+pair a new pointer with an old signature. Credentials come only from environment
+variables, never from flags, and no output or error prints them. For R2 (issue 533) the
+publisher takes a Cloudflare API token, the account id and the parent access key id
+(`AHTO_PUBLISH_R2_API_TOKEN`, `_ACCOUNT_ID`, `_PARENT_KEY_ID`) and calls `POST
+/accounts/{account}/r2/temp-access-credentials` for credentials with an `actions` list (HeadObject, GetObject, PutObject and the six multipart actions; no delete, so not `object-read-write`), one hour,
+limited to the bucket and the prefixes `objects/` and `<prefix>/`. It signs every request with
+the returned key and `x-amz-security-token`. The Client asks a credentials source on every
+request, and the R2 source fetches new credentials five minutes before expiry, so an upload
+longer than one TTL keeps valid credentials. Source: Cloudflare API reference, R2 temporary
+credentials, https://developers.cloudflare.com/api/resources/r2/subresources/temporary_credentials/methods/create/
+(fetched 2026-12-03; the body field is `bucket`, one name). The old pair
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` stays only as the path for storage
+without that API (MinIO, S3), and is used only when none of the three R2 settings is set.
 
 Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
 sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
@@ -496,8 +507,7 @@ for that resume (a bucket lifecycle rule should expire old ones); one that faile
 a 4xx is aborted; a 200 answer to Complete that carries an error of InternalError,
 ServiceUnavailable or SlowDown counts as a 5xx and keeps the upload. The listings of uploads
 and of parts are read page by page, and the read of the file stops at one byte over the signed
-size. R2 temporary scoped credentials would be better than a long-lived key pair and
-are a follow-up; the publisher has not been run against the live bucket. Not proven live:
+size. The publisher has not been run against the live bucket. Not proven live:
 that R2 returns ChecksumSHA256 in ListParts (without it every part is sent again, which is
 safe) and that R2 honours If-None-Match on CompleteMultipartUpload (without it an IfAbsent
 publish of a large object could overwrite); both are in #551, and the lifecycle rule for old
@@ -590,6 +600,43 @@ hash: objects before the manifest, `latest.json` last; a failed object means no 
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
 separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, demo timer (chunk 6, #534, closes it): `ahto bundle publish` was missing the
+three things a timer needs, so they are in the command, in Go, tested, not in shell.
+`--state-file` remembers the last publish (a digest of every live repository's complete tips,
+the time, the ids). A run publishes only when that digest moved (`TipsOf`) and
+`--min-interval` has passed (`State.Due`), checked from the lake manifest before any file is
+hashed, so a skip on the kernel lake costs nothing. `--keep N` deletes the manifest and
+signature of the oldest ids (`objstore.Client.Delete`, `Publisher.Prune`); the shared objects
+stay, because a reference count across `ahto/` and `languages/` is needed to remove them (a
+follow-up). The lake opens in `lake.Read`: no lock, no write. `scripts/bundle-publish.sh`
+loops over `AHTO_PUBLISH_BUNDLES` (`go=<lake dir> ...`, prefix `languages/<name>`), and
+`scripts/demo-server.sh` adds `ahto-bundle.service` and `.timer` (nightly, one run at a
+time, 168h minimum). The unit runs as the `ahto-publish` user, which reads the lake through
+the `ahto` group on read-only paths; the key and the bucket credentials live in
+`/etc/ahto/publish.env` (0640 root:ahto-publish, made by the owner), so the web process's
+user cannot read them. With no env file the unit is skipped (`ConditionPathExists`); with
+one and no `AHTO_PUBLISH_BUNDLES` the script exits 0. Proven: tip digest ignores order and
+removed repositories, schedule table (first, unchanged, too soon, due), state round trip,
+prune against a fake bucket, and a CLI run through crawl, publish, skip, skip too soon,
+publish and prune. Not proven live: the owner's bucket and key do not exist, and the demo
+holds one lake, so the per-language lake directories in `AHTO_PUBLISH_BUNDLES` must exist
+first.
+
+2026-12-03, demo timer review fixes (#546): the review found the group read of the lake was
+not real. The lake's folders were 0750 but every file went through `atomicfile.Create`, which
+is 0600, so the `ahto-publish` user could not read a parquet file, a manifest or a seen
+index. Decision: `atomicfile.CreateShared` and `WriteInShared` (0640 less the umask) for the
+lake's own files (parquet writer, manifests, `current`, marker, seen indexes); the lock file
+and every other durable file (keys, sessions, caches) stay 0600. `UMask=0027` on `ahto.service`
+and `ahto-advisories.service` covers files DuckDB's COPY writes, and `demo-server.sh` runs
+`chmod -R g+rX` on `/var/lib/ahto/lake` only (not the identity files beside it) once before the
+timer is enabled. Proven by `TestLakeIsGroupReadable` (a crawl under umask 027: every folder
+group-enterable, every file but the lock group-readable) and `TestSharedModeIsGroupReadable`.
+Also: an empty lake is never due (`TipsOf` returns "" and `Due` refuses it), `State.Add`
+moves a reused id to the end so `Prune` cannot delete the newest bundle, and `State.Save`
+syncs the temporary file and the folder before and after the rename. A failed-unit alert for
+`ahto-bundle.service` is a follow-up issue, not built.
 
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that

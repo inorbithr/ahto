@@ -15,6 +15,23 @@ func Every(ctx context.Context, every time.Duration, fn func(context.Context)) {
 	Until(ctx, every, nil, func(ctx context.Context) bool { fn(ctx); return true })
 }
 
+// Sleep waits d, or until ctx ends, whichever comes first. It returns nil after the full wait
+// and ctx.Err() when ctx ended first, so a cancelled caller never sits out the wait. A ctx
+// already ended returns its error at once.
+func Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Until is Every that also ends when stop is closed (a nil stop never ends it) or when fn
 // returns false. The first call comes one interval after the start, never at once.
 func Until(ctx context.Context, every time.Duration, stop <-chan struct{}, fn func(context.Context) bool) {

@@ -242,14 +242,14 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
-	if err := atomicfile.WriteIn(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
+	if err := atomicfile.WriteInShared(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 
 	if err := step(stepCurrent); err != nil {
 		return err
 	}
-	if err := atomicfile.WriteIn(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
+	if err := atomicfile.WriteInShared(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 	next.Checksum, _ = next.sum()
