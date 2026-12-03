@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -21,9 +22,10 @@ func (s *Server) Builtins() []function.Builtin {
 	return append([]function.Builtin{
 		// Observability: the files of the tree and their history, from StatsQuery.
 		s.lake(function.Builtin{
-			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
+			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true, Version: s.atVersion,
 			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster. " +
 				"With since or until, every commit reachable from the commit counts, side branches too, merges not, by commit time in [since, until), as git log --no-merges --since --until counts them; a file deleted since still shows, with no language or lines. " +
+				"A since that is not a time is a commit, tag or branch: only the commits reachable from the commit and not from it count, as git log --no-merges since..HEAD (a number is always Unix seconds). " +
 				"With last, only the newest last of those commits count, as git log --no-merges -n last: the file most of the last 50 commits change is last=50 limit=1.",
 			Tags: []string{"churn", "hotspot", "risk"},
 			Params: []function.Param{pathParam, sinceParam, untilParam,
@@ -40,11 +42,11 @@ func (s *Server) Builtins() []function.Builtin {
 ORDER BY commits DESC, path LIMIT ` + limit(c), nil
 				})(ctx, r, c, call)
 			}
-			rg, err := window(call)
+			rg, not, err := windowOrRev(ctx, r, call)
 			if err != nil {
 				return query.Named{}, err
 			}
-			h, err := r.HotWindowQuery(ctx, c, call.Args["path"], rg, call.Int("last"))
+			h, err := r.HotWindowQuery(ctx, c, not, call.Args["path"], rg, call.Int("last"))
 			if err != nil {
 				return query.Named{}, err
 			}
@@ -364,6 +366,7 @@ WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
 		s.repoSummary(),
 		s.sharedAuthors(),
+		s.changesSince(),
 	}, s.agentTools()...)
 }
 
@@ -379,6 +382,32 @@ var (
 // window is the since and until params as a range.
 func window(c function.BuiltinCall) (query.Range, error) {
 	return rangeParams(url.Values{"since": {c.Args["since"]}, "until": {c.Args["until"]}})
+}
+
+// windowOrRev is window, except that a since that is no time (not RFC 3339, not Unix
+// seconds) is a commit, tag or branch, resolved to the commit that the window leaves
+// out the history of (git log rev..HEAD). A number is a time, never a short commit id.
+func windowOrRev(ctx context.Context, r *query.Repo, c function.BuiltinCall) (query.Range, git.OID, error) {
+	v := c.Args["since"]
+	if v == "" || isTime(v) {
+		rg, err := window(c)
+		return rg, "", err
+	}
+	not, err := r.At(ctx, v, "commit")
+	if err != nil {
+		return query.Range{}, "", grpcError(err)
+	}
+	rg, err := rangeParams(url.Values{"until": {c.Args["until"]}})
+	return rg, not, err
+}
+
+// isTime is whether v is RFC 3339 or Unix seconds, as rangeParams reads a time.
+func isTime(v string) bool {
+	if _, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return true
+	}
+	_, err := time.Parse(time.RFC3339Nano, v)
+	return err == nil
 }
 
 // limitParam is the most rows a built-in answers, def by default.

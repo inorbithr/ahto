@@ -7,6 +7,8 @@ import (
 	"iter"
 	"math/bits"
 	"os"
+	"slices"
+	"strconv"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
@@ -41,6 +43,23 @@ func (r *Repo) walked(ctx context.Context, head git.OID, path string) (*graph, [
 		}
 	}
 	return g, out, nil
+}
+
+// walkedSince is walked less the commits reachable from not, as git log --no-merges
+// not..head -- path walks them; not "" keeps all. A not the lake does not have is an error.
+func (r *Repo) walkedSince(ctx context.Context, head, not git.OID, path string) (*graph, []int32, error) {
+	g, ids, err := r.walked(ctx, head, path)
+	if err != nil || not == "" {
+		return g, ids, err
+	}
+	_, ex, err := r.reach(ctx, not)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ex == nil {
+		return nil, nil, notFound("commit %s is not in the lake of %s", not, r.Row.DisplayName)
+	}
+	return g, slices.DeleteFunc(ids, ex.has), nil
 }
 
 // oidsOf is the commit ids of ids in g.
@@ -94,8 +113,9 @@ GROUP BY path ORDER BY commits DESC, path`
 // <head> counts them: one row per path with commits, authors (distinct emails, or names
 // when the email is empty) and last_time (the newest author time of those commits, Unix
 // seconds), in no order. A path deleted since is counted too. last > 0 keeps only the
-// newest last of those commits by commit time, as git log --no-merges -n last does.
-func (r *Repo) HotWindowQuery(ctx context.Context, head git.OID, path string, rg Range, last int) (Named, error) {
+// newest last of those commits by commit time, as git log --no-merges -n last does. A
+// not (a commit id) leaves out the commits reachable from it, as git log not..head does.
+func (r *Repo) HotWindowQuery(ctx context.Context, head, not git.OID, path string, rg Range, last int) (Named, error) {
 	if err := rg.check(); err != nil {
 		return Named{}, err
 	}
@@ -103,7 +123,7 @@ func (r *Repo) HotWindowQuery(ctx context.Context, head git.OID, path string, rg
 	if err != nil {
 		return Named{}, err
 	}
-	g, ids, err := r.walked(ctx, head, path)
+	g, ids, err := r.walkedSince(ctx, head, not, path)
 	if err != nil {
 		return Named{}, err
 	}
@@ -147,6 +167,79 @@ JOIN (SELECT DISTINCT commit_oid, author_email, author_name, author_ts FROM ` + 
   WHERE commit_oid IN (SELECT unnest(?::VARCHAR[]))) c ON c.commit_oid = ch.commit_oid
 GROUP BY ch.path`
 	args := append(append([]any{in}, cargs...), in)
+	return Named{SQL: q, Args: args, Release: nothing}, nil
+}
+
+// BodyCap is the most characters of a commit body the agent tools answer; a longer body
+// ends with BodyCut.
+const (
+	BodyCap = 2048
+	BodyCut = "…"
+)
+
+// BodySQL is the SQL of a commits query that answers each commit's body (bodies and
+// commit_oid columns) for the commits in whereIn, a SQL list of commit ids: the message
+// after the subject line, trimmed, emails hidden, at most n characters (BodyCut marks a
+// cut). A commit with no body answers the empty text. A commit the lake holds twice
+// answers once.
+func BodySQL(whereIn string, n int) string {
+	return `SELECT commit_oid, CASE WHEN length(t) > ` + strconv.Itoa(n) + ` THEN left(t, ` + strconv.Itoa(n) + `) || '` + BodyCut + `' ELSE t END AS body
+FROM (SELECT DISTINCT ON (commit_oid) commit_oid, ` + HideEmailsSQL(`CASE WHEN strpos(coalesce(message, ''), chr(10)) = 0 THEN '' ELSE
+  trim(substr(message, strpos(message, chr(10)) + 1), chr(10) || chr(13) || chr(9) || ' ') END`) + ` AS t
+  FROM commits WHERE commit_oid IN (` + whereIn + `) ORDER BY commit_oid)`
+}
+
+// sinceCols is the columns of SinceQuery, for the empty answer.
+const sinceEmpty = `SELECT NULL::VARCHAR AS commit_oid, NULL::BIGINT AS time, NULL::VARCHAR AS author, NULL::VARCHAR AS subject,
+  NULL::VARCHAR AS body, NULL::BIGINT AS files, NULL::VARCHAR AS paths WHERE false`
+
+// sinceMaxPaths is how many changed paths a SinceQuery row lists; files counts them all.
+const sinceMaxPaths = 20
+
+// SinceQuery is what changed from not up to head, as git log --no-merges not..head --
+// path lists it: the non-merge commits reachable from head and not from not, newest
+// commit time first, at most limit (0 is all). One row per commit: commit_oid, time and
+// author (the author's name, emails hidden), subject, body (BodySQL), files (how many
+// files under path it changed) and paths (the first of them, comma separated).
+func (r *Repo) SinceQuery(ctx context.Context, head, not git.OID, path string, limit int) (Named, error) {
+	path, err := cleanPath(path)
+	if err != nil {
+		return Named{}, err
+	}
+	g, ids, err := r.walkedSince(ctx, head, not, path)
+	if err != nil {
+		return Named{}, err
+	}
+	if len(ids) == 0 {
+		return Named{SQL: sinceEmpty, Release: nothing}, nil
+	}
+	changes, err := r.ownRows(ctx, lake.TableChanges)
+	if err != nil {
+		return Named{}, err
+	}
+	commits, err := r.ownRows(ctx, lake.TableCommits)
+	if err != nil {
+		return Named{}, err
+	}
+	cond, cargs := pathFilter("path", path)
+	lim := ""
+	args := []any{oidsOf(g, ids)}
+	if limit > 0 {
+		lim = ` LIMIT ?`
+		args = append(args, int64(limit))
+	}
+	args = append(args, cargs...)
+	q := `WITH top AS (SELECT DISTINCT ON (commit_oid) commit_oid, author_name, author_ts, committer_ts, message FROM ` + commits + ` c
+  WHERE commit_oid IN (SELECT unnest(?::VARCHAR[])) ORDER BY committer_ts DESC, commit_oid` + lim + `),
+f AS (SELECT commit_oid, count(*)::BIGINT AS files, array_to_string((list(path ORDER BY path))[1:` + strconv.Itoa(sinceMaxPaths) + `], ', ') AS paths
+  FROM (SELECT DISTINCT commit_oid, path FROM ` + changes + ` ch WHERE commit_oid IN (SELECT commit_oid FROM top)
+    AND coalesce(parent_idx, 0) = 0 AND path IS NOT NULL AND ` + cond + `) GROUP BY commit_oid),
+b AS (` + BodySQL("SELECT commit_oid FROM top", BodyCap) + `)
+SELECT t.commit_oid, t.author_ts::BIGINT AS time, ` + HideEmailsSQL("t.author_name") + ` AS author,
+  left(` + HideEmailsSQL("split_part(t.message, chr(10), 1)") + `, 200) AS subject, coalesce(b.body, '') AS body,
+  coalesce(f.files, 0)::BIGINT AS files, coalesce(f.paths, '') AS paths
+FROM top t LEFT JOIN f USING (commit_oid) LEFT JOIN b USING (commit_oid)
+ORDER BY t.committer_ts DESC, t.commit_oid`
 	return Named{SQL: q, Args: args, Release: nothing}, nil
 }
 

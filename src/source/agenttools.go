@@ -59,7 +59,9 @@ func (s *Server) agentTools() []function.Builtin {
 				function.Param{Name: "changes", Type: function.ParamChoice, Default: "changed", Choices: []string{"changed", "all"}, Description: "only the commits that changed the symbol, or every commit of its file"},
 				limitParam(100)),
 			Columns: []function.Col{{Name: "commit_oid", Type: function.Text, Description: "the commit's full id"}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
-				authorCol, {Name: "subject", Type: function.Text, Description: "the commit's subject line"}, {Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
+				authorCol, {Name: "subject", Type: function.Text, Description: "the commit's subject line"},
+				{Name: "body", Type: function.Text, Description: "the commit message after the subject line, trimmed, cut at 2048 characters (a cut body ends with …); empty when there is none"},
+				{Name: "path", Type: function.Text, Description: "the file the symbol was in at the commit"},
 				{Name: "kind", Type: function.Text, Description: "the kind of symbol, such as function, method, type, constant, variable or field"}, {Name: "container", Type: function.Text, Description: "the receiver type or class of a method"},
 				{Name: "change", Type: function.Text, Description: "added, removed, signature, body, moved or touched; not_found when a pkg prefix matches nothing (the hint is in subject)"},
 				{Name: "signature", Type: function.Text, Description: "the symbol's signature at the commit"}, {Name: "line", Type: function.Int, Description: "the line the name was declared on at the commit"}, {Name: "lines", Type: function.Int, Description: "lines of the symbol at the commit"}, matchedCol},
@@ -432,6 +434,25 @@ FROM (SELECT *, lead(present) OVER o AS was, lead(signature) OVER o AS old_signa
   FROM w WINDOW o AS (PARTITION BY path, kind, container ORDER BY pos))`)
 }
 
+// bodyAt is how many characters of a commit body a history row of a section carries,
+// flattened onto the row's line; symbol_history and changes_since answer it whole (up to
+// query.BodyCap).
+const bodyAt = 300
+
+// addBodies puts the bodies of the commits of the rows of the table from (its commit_oid
+// column, kept by where) as the table bd.
+func addBodies(p *parts, from, where string, n int) {
+	p.sql("bd", query.BodySQL("SELECT commit_oid FROM "+from+" WHERE "+where, n))
+}
+
+// withBody is the text of a history row, the subject, followed by the body flattened to
+// one line and cut at bodyAt (the cut marked), when the commit has one.
+func withBody(subject string) string {
+	flat := `regexp_replace(bd.body, '\s+', ' ', 'g')`
+	return `left(` + query.HideEmailsSQL(subject) + `, 120) || CASE WHEN coalesce(bd.body, '') = '' THEN '' ELSE ' | ' || left(` + flat + `, ` + strconv.Itoa(bodyAt) +
+		`) || CASE WHEN length(` + flat + `) > ` + strconv.Itoa(bodyAt) + ` THEN '` + query.BodyCut + `' ELSE '' END END`
+}
+
 // symbolHistory is symbol_history.
 func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
 	if err := files(ctx, r, c, p, true, call.Args["path"]); err != nil {
@@ -439,14 +460,15 @@ func symbolHistory(ctx context.Context, r *query.Repo, c git.OID, call function.
 	}
 	addRule(p, call)
 	addHistory(p, call, false)
+	addBodies(p, "x", "change IS NOT NULL", query.BodyCap)
 	// A name whose pkg prefix is neither a type nor a directory answers one not_found row
 	// (change not_found, the hint in subject), as explain_symbol and similar_code do.
-	return `SELECT commit_oid, time, author, subject, path, kind, container, change, signature, line, lines, matched FROM (
+	return `SELECT commit_oid, time, author, subject, body, path, kind, container, change, signature, line, lines, matched FROM (
 SELECT pos, commit_oid, author_ts::BIGINT AS time, ` + query.HideEmailsSQL("author_name") + ` AS author, left(` + query.HideEmailsSQL("subject") + `, 200) AS subject,
-  path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, ` + matchedSQL + ` AS matched
-FROM x WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
+  coalesce(bd.body, '') AS body, path, kind, container, change, signature, line, (end_line - start_line + 1)::BIGINT AS lines, ` + matchedSQL + ` AS matched
+FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND (? = 'all' OR change <> 'touched')
 UNION ALL
-SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
+SELECT -1, NULL::VARCHAR, NULL::BIGINT, NULL::VARCHAR, ?, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, NULL::VARCHAR, 'not_found', NULL::VARCHAR, NULL::BIGINT, NULL::BIGINT, rule
 FROM rule WHERE rule = 'none'
 ) ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
 }
@@ -459,6 +481,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	addRule(p, call)
 	addDefinitions(p, call, 10)
 	addHistory(p, call, true)
+	addBodies(p, "h", "true", query.BodyCap)
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
 	// sc is the commits that changed the symbol; its co-changes are counted over the
@@ -503,8 +526,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   WHERE `+isTest("path")+` GROUP BY path, test
   UNION ALL
   SELECT 7, 'history', path, line, `+query.HideEmailsSQL("author_name")+`,
-    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
-    row_number() OVER (ORDER BY pos, path) FROM x WHERE change IS NOT NULL AND change <> 'touched'
+    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || `+withBody("subject")+`,
+    row_number() OVER (ORDER BY pos, path) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'
   UNION ALL
   SELECT 8, 'owner', NULL, NULL, `+query.HideEmailsSQL("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
@@ -810,11 +833,12 @@ func changeSections(c git.OID, call function.BuiltinCall, p *parts, target int, 
     row_number() OVER (ORDER BY n DESC, path)
   FROM (` + query.CoChangeSQL("h", "touched", "SELECT path FROM chg") + `)`
 	if explain {
+		addBodies(p, "h", "path IN (SELECT path FROM chg)", query.BodyCap)
 		sql += `
   UNION ALL
   SELECT 5, 'history', min(path), NULL, ` + query.HideEmailsSQL("author_name") + `,
-    left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
-    row_number() OVER (ORDER BY pos) FROM h WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject
+    left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
+    row_number() OVER (ORDER BY pos) FROM h LEFT JOIN bd USING (commit_oid) WHERE path IN (SELECT path FROM chg) GROUP BY commit_oid, pos, author_name, author_ts, subject, bd.body
   UNION ALL
   SELECT 6, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `,
     count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d') ||

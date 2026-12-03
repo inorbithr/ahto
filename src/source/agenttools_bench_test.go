@@ -230,7 +230,11 @@ func benchGit(b *testing.B, w string, args ...string) int {
 // "warm" calls it through the function server's cache, and "git" runs git doing the
 // same work. The straight call must answer at least minRows rows.
 func benchArms(b *testing.B, name string, args map[string]string, minRows int64, git func(b *testing.B, w string)) {
-	w := benchRepo(b)
+	benchArmsAt(b, benchRepo(b), name, args, minRows, git)
+}
+
+// benchArmsAt is benchArms on the generated repository w.
+func benchArmsAt(b *testing.B, w, name string, args map[string]string, minRows int64, git func(b *testing.B, w string)) {
 	srv, repo := benchServer(b, w)
 	bs := srv.Builtins()
 	b.Run("ahto", func(b *testing.B) {
@@ -290,5 +294,15 @@ func BenchmarkAgentChange(b *testing.B) {
 	benchArms(b, "explain_change", map[string]string{"name": benchTarget}, 2, func(b *testing.B, w string) {
 		benchGit(b, w, "log", "--no-merges", "-s", "--format=%H %an %at %s", "-L", ":"+benchTarget+":"+benchTargetPath)
 		benchGit(b, w, "blame", "--porcelain", "-L", ":"+benchTarget, benchTargetPath)
+	})
+}
+
+// BenchmarkAgentSince is changes_since from the commit 300 before HEAD against git: the
+// commits since it with author, time, subject and body, and the files each changed.
+func BenchmarkAgentSince(b *testing.B) {
+	w := benchRepo(b)
+	rev := gittest.Git(b, w, "rev-parse", "HEAD~300")
+	benchArmsAt(b, w, "changes_since", map[string]string{"rev": rev, "limit": "1000"}, 100, func(b *testing.B, w string) {
+		benchGit(b, w, "log", "--no-merges", "--name-only", "--format=%H%x00%an%x00%at%x00%B", rev+"..HEAD")
 	})
 }
