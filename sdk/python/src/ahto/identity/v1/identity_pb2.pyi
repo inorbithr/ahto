@@ -789,18 +789,22 @@ class CheckpointLogResponse(_message.Message):
     def __init__(self, entries: _Optional[int] = ..., draft: _Optional[bytes] = ...) -> None: ...
 
 class RekeyCARequest(_message.Message):
-    __slots__ = ("new_ca", "proof", "delegate", "draft", "signed")
+    __slots__ = ("new_ca", "proof", "delegate", "draft", "signed", "signer", "signature")
     NEW_CA_FIELD_NUMBER: _ClassVar[int]
     PROOF_FIELD_NUMBER: _ClassVar[int]
     DELEGATE_FIELD_NUMBER: _ClassVar[int]
     DRAFT_FIELD_NUMBER: _ClassVar[int]
     SIGNED_FIELD_NUMBER: _ClassVar[int]
+    SIGNER_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_FIELD_NUMBER: _ClassVar[int]
     new_ca: bytes
     proof: bytes
     delegate: bytes
     draft: bool
     signed: bytes
-    def __init__(self, new_ca: _Optional[bytes] = ..., proof: _Optional[bytes] = ..., delegate: _Optional[bytes] = ..., draft: _Optional[bool] = ..., signed: _Optional[bytes] = ...) -> None: ...
+    signer: bytes
+    signature: bytes
+    def __init__(self, new_ca: _Optional[bytes] = ..., proof: _Optional[bytes] = ..., delegate: _Optional[bytes] = ..., draft: _Optional[bool] = ..., signed: _Optional[bytes] = ..., signer: _Optional[bytes] = ..., signature: _Optional[bytes] = ...) -> None: ...
 
 class RekeyCAResponse(_message.Message):
     __slots__ = ("request", "draft", "entries", "ca", "min_reader", "rekey_at", "former_admins")

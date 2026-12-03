@@ -1138,8 +1138,8 @@ pub struct CheckpointLogResponse {
     #[prost(bytes="vec", tag="2")]
     pub draft: ::prost::alloc::vec::Vec<u8>,
 }
-/// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate and
-/// signed; none asks for the status.
+/// RekeyCARequest is the input of RekeyCA. Set at most one of new_ca, proof, delegate,
+/// signature and signed; none asks for the status. signer says whose key a draft is for.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RekeyCaRequest {
     /// The new CA's tagged public key: opens the rekey request.
@@ -1156,10 +1156,20 @@ pub struct RekeyCaRequest {
     /// Answer the unsigned entry that proof or delegate names instead of appending anything.
     #[prost(bool, tag="4")]
     pub draft: bool,
-    /// A proof or delegation entry the new CA signed offline from a draft; the node commits
-    /// it.
+    /// A proof, delegation, rekey or guardian signature entry that its key signed offline from
+    /// a draft; the node commits it.
     #[prost(bytes="vec", tag="5")]
     pub signed: ::prost::alloc::vec::Vec<u8>,
+    /// The tagged public key that signs the entry offline: a guardian of the set in force, or
+    /// the open rekey's new CA key. With draft set and new_ca it answers the unsigned entry
+    /// that opens the rekey, with signature the unsigned entry that adds that guardian's
+    /// signature to the open rekey, with proof the new key's proof, and alone the open rekey's
+    /// status. The signed entry is the proof of who it is, so such a call needs no session.
+    #[prost(bytes="vec", tag="6")]
+    pub signer: ::prost::alloc::vec::Vec<u8>,
+    /// The guardian's signature over the open rekey request's payload, made with `signer`.
+    #[prost(bytes="vec", tag="7")]
+    pub signature: ::prost::alloc::vec::Vec<u8>,
 }
 /// RekeyCAResponse is the output of RekeyCA.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
