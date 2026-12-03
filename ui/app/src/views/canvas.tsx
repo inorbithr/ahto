@@ -138,7 +138,7 @@ import {
   type View,
 } from "../code-graph.ts";
 import { getInfo, useLoad } from "../api.ts";
-import { boardKeys } from "../format.ts";
+import { boardKeys, oneLine } from "../format.ts";
 import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
 import { CodeText } from "../code.tsx";
@@ -2218,7 +2218,7 @@ function Signature({ sig, className }: { sig: string; className?: string }) {
   if (!parts || !parts.params.length)
     return (
       <pre className={cn(frame, "whitespace-pre-wrap [overflow-wrap:anywhere]")} title={sig} data-signature="line">
-        {sig.replace(/\s+/g, " ").trim()}
+        {oneLine(sig)}
       </pre>
     );
   return (

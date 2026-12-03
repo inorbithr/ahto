@@ -9,10 +9,13 @@
 (*     the signer must be an admin at the entry's index. Delegate and      *)
 (*     Undelegate (snapshot.go:695-708) are the CA's alone and never name  *)
 (*     the CA's own key.                                                   *)
-(*   - LogV2.append (snapshot.go:1167): an entry at a held index that      *)
-(*     differs is ErrFork when its signer is an admin at that index in     *)
-(*     this log, ErrBadEntry when not. ErrGap (an entry past the next      *)
-(*     index) is not modelled; an entry at the next index must chain.      *)
+(*   - LogV2.append (snapshot.go:1297): an entry at a held index that      *)
+(*     differs is ErrFork, ErrBadEntry or ErrDiverged (not modelled: ErrGap,  *)
+(*     an entry past the next index; one at the next index must chain).    *)
+(*     Where it chains on our entry before it, ErrFork when its signer was *)
+(*     an admin at that index in this log, else ErrBadEntry. Where it      *)
+(*     chains on another entry it is ErrDiverged, not judged (classify in  *)
+(*     members.go, shared with the v1 log).                                *)
 (*   - CheckGuardians is all the log asks of a guardian set (openQuorum,   *)
 (*     in apply and replay, the same on every version). RecoverableSet,    *)
 (*     the rule RecoveryReady holds, is asked where one node chooses: the  *)
@@ -127,11 +130,16 @@ Offer(a, b, i) ==
     /\ \/ \* below the head and the same: already held
           /\ i <= h /\ log[b][i] = e
           /\ UNCHANGED vars
-       \/ \* below the head and different: a fork when the signer was an admin there, else bad
+       \/ \* below the head and different: where the entry chains on ours a fork when the signer
+          \* was an admin there, else bad; where it chains elsewhere it is only diverged
+          \* (ErrDiverged), and the caller's walk back finds the entry where the branches part
           /\ i <= h /\ log[b][i] # e
-          /\ LET fork == AdminAt(fl[b], e.by, i) IN
-             /\ quiet' = (quiet \/ ~fork)
-             /\ misclass' = (misclass \/ (fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
+          \* same: the entry chains on the entry b holds before it (the code compares Prev)
+          /\ LET same == IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
+                 fork == AdminAt(fl[b], e.by, i)
+             IN
+             /\ quiet' = (quiet \/ (same /\ ~fork /\ (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
+             /\ misclass' = (misclass \/ (same /\ fork # (e.by = CA \/ DelegatedAt(log[b], e.by, i))))
           /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
        \/ \* the next index: it must chain on the head and pass apply
           /\ i = h + 1 /\ i <= MaxLen
@@ -213,6 +221,7 @@ GenesisFirst ==
 
 \* A differing entry is a fork exactly when its signer was an admin at its index in this
 \* log, not when it is one now: a key demoted since still counts for the index it signed at.
+\* An entry that chains elsewhere is not judged: it is diverged.
 ClassifiedByIndex == ~misclass
 
 \* A new guardian set clears the rehearsal, which proved the old set.
@@ -226,9 +235,11 @@ NewSetRecoverable == ~weak
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
-\* Every fork is reported as a fork (ErrFork). The receiver classifies an entry at a held
-\* index by whether its signer is an admin at that index in its own log (snapshot.go:1182).
-\* The model checks the case of a signer delegated only on the other branch (the v1 window, kept).
+\* A fork signed by a key this log names is reported as a fork (ErrFork, snapshot.go:1325).
+\* The receiver asks whether the signer was an admin at that index in its own log, where
+\* the entry chains on ours; elsewhere it is diverged, so a stranger cannot make a node log
+\* an incident. The v1 log has the same rule, and its sync walks back to the parting entry
+\* (MembershipLog.forkclass, MembershipLog.nowalk).
 ForkAlwaysIncident == ~quiet
 
 \* A compromised CA is replaced in the log. No kind sets the CA after the genesis

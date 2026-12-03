@@ -150,7 +150,7 @@ remove the tick's fairness, and TLC reports a counterexample within seconds.
 
 ### What the first spec found
 
-Four windows, each a property with a cfg that expects it violated. Whether to close one is
+Four windows when it was built (`forkclass` was closed on 2026-12-03, and a fifth cfg, `nowalk`, now shows why its fix needs the walk back), each a property with a cfg that expects it violated. Whether to close one is
 a protocol decision for its own RFC; this RFC changes no protocol code.
 
 | Window cfg | Property TLC breaks |
@@ -158,7 +158,8 @@ a protocol decision for its own RFC; this RFC changes no protocol code.
 | `MembershipLog.stale.cfg` | `RevokedEverywhereAtOnce`: a node that has not synced still serves a peer another node revoked. |
 | `MembershipLog.fork.cfg` | `NoFork`: two admins signing into different copies fork the log, and nothing merges it. |
 | `MembershipLog.file.cfg` | `NoSilentFileDrop`: an entry signed into a node's file can be replaced when the node saves after a sync. |
-| `MembershipLog.forkclass.cfg` | `ForksAlwaysIncident`: some forks are reported as a bad entry rather than a fork. |
+| `MembershipLog.forkclass.cfg` | `ForksAlwaysIncident`: kept since 2026-12-03, no longer a window (known window 4). |
+| `MembershipLog.nowalk.cfg` | `ForksAlwaysIncident`: the forkclass model without the walk back. A kept window, expected violated: it proves the fix needs the walk back. |
 
 The counterexample to the mutated gater (Sign a revoke, Reload, Enforce, Connect) is the case
 `TestPolicyLogDecides` already asserts. `SignedByAdmin` had no Go test for a delegated key:
@@ -430,7 +431,24 @@ not describe an attack):
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
 3. `NoAuthAfterRemoval` (`DataOut.voter`): closed on 2026-12-03 (#446). The authority stream
    uses the same wrapper with `voter` as the check; the cfg expects the property to hold.
-4. `ForkAlwaysIncident` (`LogV2.forkclass`): tracked as a follow-up fix.
+4. `ForkAlwaysIncident` (`LogV2.forkclass`, `MembershipLog.forkclass`): fixed on 2026-12-03,
+   no longer a window, in both logs through one rule, `classify` and `sameBranch`
+   (`src/p2p/members.go`), with one timeline type, `flips`, for the admin of a key at an index.
+   A differing entry is judged only when its signature verifies and it chains on the entry we
+   hold before it (`sameBranch`, which compares `Prev`): the signer must have been an admin at
+   that index in our own log, otherwise it is a bad entry. An entry that chains elsewhere is
+   neither: it is `ErrDiverged`, "cannot tell", logged at debug and not an accusation, so a key
+   we never named cannot make a node log an incident. The v1 sync then walks back (`walkBack`
+   in `src/p2p/node.go`): it syncs again announcing a shorter length and head (1, 2, 4 entries
+   back), the sender sends from the entry before the announced length, as an old peer already
+   does, and the first divergent entry chains on ours and is classified. Without the walk the
+   longer side's first entry could be signed by a key delegated only on its own branch and the
+   fork would stay hidden; `TestSyncFindsHiddenFork` fails on the earlier code, and
+   `MembershipLog.nowalk` (`Walk <- NoWalk`) is expected violated while `MembershipLog.forkclass`
+   holds. One walk runs per peer at a time (a trigger that finds one running is dropped), so a
+   peer that keeps sending diverged syncs cannot make a node open streams without bound. v2 has no
+   network sync in the tree, so it only classifies. An honest peer is never
+   called malicious: a mixed-version pair gets the same walk.
 5. `NewSetRecoverable` (`LogV2.recovery`): was a window; kept since #442 (see below): honest guardians do not complete a weak set.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA
    after the genesis; tracked in #441.
