@@ -4441,6 +4441,13 @@ exactly `pub`. `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` are cr
 internal and false. `exported_api` on tokio's `Notify` answers its 7 public methods.
 `TreeSitterVersion` is 5.
 
+## A file read names its repository first (2026-12-03, ADR 0056)
+
+`GetFile` resolves the repository once, before any read: a request with a commit and no
+repository takes the repository that holds the commit (`repoAt`), and the tree, text,
+manifest and gate steps all read it. A request with neither still asks for a repository
+when the lake has more than one.
+
 ## A ranged file read is lean (2026-12-03, ADR 0057)
 
 `source_get_file` with `start_line` or `end_line` answers the lines, the entry and the
