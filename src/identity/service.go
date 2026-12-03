@@ -173,7 +173,7 @@ func (s *Service) limits() (idle, life time.Duration) {
 func (s *Service) Fingerprint() (string, error) {
 	fp := s.log.Fingerprint()
 	if fp == "" {
-		return "", status.Error(codes.FailedPrecondition, "the network has no genesis yet")
+		return "", ErrNoGenesis
 	}
 	return fp, nil
 }
@@ -274,6 +274,11 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 		AttestationRequired: len(pol.Roots) > 0, Audience: s.Self,
 	}, nil
 }
+
+// ErrNoGenesis is the answer of a member whose network has no genesis entry: identity is on,
+// but the founding log is missing (never made, or its authority folder was deleted). It is
+// NOT_FOUND, not FAILED_PRECONDITION, so a caller never reads it as identity off.
+var ErrNoGenesis = status.Error(codes.NotFound, "the network has no genesis yet: run `ahto p2p ca init` on the node that founds it, or restore its <network>.authority/genesis")
 
 var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
 

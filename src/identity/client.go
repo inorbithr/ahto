@@ -35,7 +35,7 @@ var ErrOtherPeer = status.Error(codes.PermissionDenied, "the challenge is for an
 // that relays another node's challenge never gets a signature to sign in there with. With
 // network set, a gateway whose challenge names another network fingerprint is refused the
 // same way. A gateway with identity off answers FAILED_PRECONDITION, which SignIn returns
-// as is.
+// as is. A member with no genesis answers ErrNoGenesis (NOT_FOUND).
 func SignIn(ctx context.Context, cc grpc.ClientConnInterface, k crypto.Signer, network, peer string) (string, error) {
 	c := identityv1.NewIdentityServiceClient(cc)
 	ch, err := c.CreateSignInChallenge(ctx, &identityv1.CreateSignInChallengeRequest{})
