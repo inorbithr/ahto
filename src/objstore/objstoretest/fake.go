@@ -55,13 +55,21 @@ type Fake struct {
 	calls   []string
 	nextID  int
 	fail    func(key string) bool
+	// failStatus is the status a failing PUT answers (403 unless SetFailStatus says otherwise).
+	failStatus int
+	// omitListSums leaves ChecksumSHA256 out of ListParts, as a server that does not keep them.
+	omitListSums bool
+	// partPage and uploadPage cap one page of ListParts and ListMultipartUploads (0: the request's own).
+	partPage, uploadPage int
+	// completeCode, when set, makes Complete answer 200 with an <Error> of this code.
+	completeCode string
 	// PartSizes records, per key, the sizes of the parts of the last completed upload.
 	partSizes map[string][]int
 }
 
 // New returns an empty bucket that reports signature and checksum faults on t.
 func New(t *testing.T) *Fake {
-	return &Fake{t: t, objects: map[string][]byte{}, uploads: map[string]*upload{}, partSizes: map[string][]int{}}
+	return &Fake{t: t, failStatus: http.StatusForbidden, objects: map[string][]byte{}, uploads: map[string]*upload{}, partSizes: map[string][]int{}}
 }
 
 // Creds are the credentials the fake accepts.
@@ -70,10 +78,54 @@ func Creds() objstore.Credentials {
 }
 
 // SetFail makes every PUT of a key (or a part of it) for which fn is true answer 403.
-func (f *Fake) SetFail(fn func(key string) bool) {
+func (f *Fake) SetFail(fn func(key string) bool) { f.SetFailStatus(http.StatusForbidden, fn) }
+
+// SetFailStatus is SetFail with the status to answer; nil fn clears it.
+func (f *Fake) SetFailStatus(status int, fn func(key string) bool) {
 	f.mu.Lock()
-	f.fail = fn
+	f.fail, f.failStatus = fn, status
 	f.mu.Unlock()
+}
+
+// OmitListChecksums leaves ChecksumSHA256 out of every ListParts answer.
+func (f *Fake) OmitListChecksums(v bool) {
+	f.mu.Lock()
+	f.omitListSums = v
+	f.mu.Unlock()
+}
+
+// SetPageSizes caps the parts of one ListParts page and the uploads of one
+// ListMultipartUploads page, so a caller must follow the markers (0: no cap).
+func (f *Fake) SetPageSizes(parts, uploads int) {
+	f.mu.Lock()
+	f.partPage, f.uploadPage = parts, uploads
+	f.mu.Unlock()
+}
+
+// FailComplete makes CompleteMultipartUpload answer 200 with an <Error> body of this code
+// (S3 does this for a failure after it started the answer); "" clears it.
+func (f *Fake) FailComplete(code string) {
+	f.mu.Lock()
+	f.completeCode = code
+	f.mu.Unlock()
+}
+
+// NewUpload opens an upload of an object name with no parts and returns its id; an upload
+// opened later counts as newer.
+func (f *Fake) NewUpload(name string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	id := "seed" + strconv.Itoa(f.nextID)
+	f.uploads[id] = &upload{key: name, started: f.nextID, parts: map[int]part{}}
+	return id
+}
+
+// SeedPartIn plants a part in a given upload.
+func (f *Fake) SeedPartIn(id string, n int, data []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploads[id].parts[n] = mkPart(data)
 }
 
 // Obj returns a stored object.
@@ -165,14 +217,18 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil && r.Method == http.MethodPut && f.fail(key) {
-		http.Error(w, "boom", http.StatusForbidden)
+		http.Error(w, "boom", f.failStatus)
 		return
 	}
 	_, hasUploads := q["uploads"]
 	switch {
 	case r.Method == http.MethodGet && hasUploads:
-		f.listUploads(w, q.Get("prefix"))
+		f.listUploads(w, q)
 	case r.Method == http.MethodPost && hasUploads:
+		if r.Header.Get("X-Amz-Checksum-Algorithm") != "SHA256" {
+			http.Error(w, "<Error><Code>InvalidRequest</Code><Message>declare x-amz-checksum-algorithm SHA256</Message></Error>", http.StatusBadRequest)
+			return
+		}
 		f.nextID++
 		id := "up" + strconv.Itoa(f.nextID)
 		f.uploads[id] = &upload{key: key, started: f.nextID, parts: map[int]part{}}
@@ -199,19 +255,54 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *Fake) listUploads(w http.ResponseWriter, prefix string) {
+func (f *Fake) listUploads(w http.ResponseWriter, q url.Values) {
+	prefix := q.Get("prefix")
+	type entry struct {
+		id string
+		u  *upload
+	}
+	var list []entry
+	for id, u := range f.uploads {
+		if strings.HasPrefix(u.key, prefix) {
+			list = append(list, entry{id, u})
+		}
+	}
+	// S3 lists by object name, then by start time.
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].u.key != list[j].u.key {
+			return list[i].u.key < list[j].u.key
+		}
+		return list[i].u.started < list[j].u.started
+	})
+	if km := q.Get("key-marker"); km != "" {
+		after := 0
+		for i, e := range list {
+			switch {
+			case e.u.key < km:
+				after = i + 1
+			case e.u.key == km && q.Get("upload-id-marker") != "":
+				if e.id == q.Get("upload-id-marker") {
+					after = i + 1
+				}
+			case e.u.key == km:
+				after = i + 1
+			}
+		}
+		list = list[after:]
+	}
+	trunc := f.uploadPage > 0 && len(list) > f.uploadPage
+	if trunc {
+		list = list[:f.uploadPage]
+	}
 	var b strings.Builder
 	b.WriteString("<ListMultipartUploadsResult>")
-	ids := make([]string, 0, len(f.uploads))
-	for id := range f.uploads {
-		ids = append(ids, id)
+	for _, e := range list {
+		fmt.Fprintf(&b, "<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%010d</Initiated></Upload>", e.u.key, e.id, e.u.started)
 	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		u := f.uploads[id]
-		if strings.HasPrefix(u.key, prefix) {
-			fmt.Fprintf(&b, "<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%010d</Initiated></Upload>", u.key, id, u.started)
-		}
+	fmt.Fprintf(&b, "<IsTruncated>%v</IsTruncated>", trunc)
+	if trunc {
+		last := list[len(list)-1]
+		fmt.Fprintf(&b, "<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>", last.u.key, last.id)
 	}
 	b.WriteString("</ListMultipartUploadsResult>")
 	_, _ = io.WriteString(w, b.String())
@@ -231,6 +322,10 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 			http.Error(w, "InvalidArgument", http.StatusBadRequest)
 			return
 		}
+		if r.Header.Get("X-Amz-Checksum-Sha256") == "" {
+			http.Error(w, "<Error><Code>InvalidRequest</Code><Message>the upload declared a checksum, send it with every part</Message></Error>", http.StatusBadRequest)
+			return
+		}
 		p := mkPart(body)
 		u.parts[n] = p
 		f.calls = append(f.calls, fmt.Sprintf("part %s %d", key, n))
@@ -239,6 +334,9 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 		f.calls = append(f.calls, "list "+key)
 		marker, _ := strconv.Atoi(q.Get("part-number-marker"))
 		max, _ := strconv.Atoi(q.Get("max-parts"))
+		if f.partPage > 0 && (max <= 0 || f.partPage < max) {
+			max = f.partPage
+		}
 		var nums []int
 		for n := range u.parts {
 			if n > marker {
@@ -254,7 +352,11 @@ func (f *Fake) upload(w http.ResponseWriter, r *http.Request, key string, q url.
 		b.WriteString("<ListPartsResult>")
 		for _, n := range nums {
 			p := u.parts[n]
-			fmt.Fprintf(&b, "<Part><PartNumber>%d</PartNumber><Size>%d</Size><ETag>%s</ETag><ChecksumSHA256>%s</ChecksumSHA256></Part>", n, p.size, p.etag, p.sum)
+			sum := ""
+			if !f.omitListSums {
+				sum = "<ChecksumSHA256>" + p.sum + "</ChecksumSHA256>"
+			}
+			fmt.Fprintf(&b, "<Part><PartNumber>%d</PartNumber><Size>%d</Size><ETag>%s</ETag>%s</Part>", n, p.size, p.etag, sum)
 		}
 		fmt.Fprintf(&b, "<IsTruncated>%v</IsTruncated>", trunc)
 		if trunc {
@@ -287,12 +389,20 @@ func (f *Fake) complete(w http.ResponseWriter, r *http.Request, key, id string, 
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
+	if f.completeCode != "" {
+		_, _ = io.WriteString(w, "<Error><Code>"+f.completeCode+"</Code></Error>")
+		return
+	}
 	var all []byte
 	var sizes []int
 	for i, p := range c.Parts {
 		have, ok := u.parts[p.PartNumber]
 		if !ok || have.etag != p.ETag || have.sum != p.ChecksumSHA256 || p.PartNumber != i+1 {
 			http.Error(w, "<Error><Code>InvalidPart</Code></Error>", http.StatusBadRequest)
+			return
+		}
+		if have.size < 5<<20 && i != len(c.Parts)-1 {
+			http.Error(w, "<Error><Code>EntityTooSmall</Code></Error>", http.StatusBadRequest)
 			return
 		}
 		all = append(all, have.data...)

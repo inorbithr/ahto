@@ -480,10 +480,10 @@ Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objs
 sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
 `x-amz-checksum-algorithm: SHA256`), one UploadPart per part, CompleteMultipartUpload, and
 AbortMultipartUpload when the data is wrong or the server refuses a request. Sizes to plan for:
-the kernel lake is 33 GB (`atlas/studies/0007-demo-server.md`, 2026-11-24), and the lake rolls
+a lake built from a large repository is about 33 GB (2026-11-24), and the lake rolls
 a table to a new file only after `lake.parquet.max_file_rows` (10,000,000, `src/lake/settings.go`)
-rows. The kernel has 3,244,667 blobs, under that cap, so its blobs table is one file per run and
-the largest object is bounded by the 33 GB lake, well above 5 GiB. Part size: 64 MiB by default.
+rows. Such a repository has about 3.2 million blobs, under that cap, so its blobs table is one
+file per run and the largest object is bounded by the 33 GB lake, well above 5 GiB. Part size: 64 MiB by default.
 S3 and R2 allow 5 MiB to 5 GiB per part and at most 10,000 parts; 64 MiB gives about 500 parts
 for 33 GB, reaches 625 GiB before the cap, resends at most 64 MiB after a lost part, and costs
 64 MiB of memory per object in flight. A file that would need over 10,000 parts gets bigger
@@ -494,8 +494,15 @@ after it was hashed is never stored. Resume: the client lists open uploads of th
 (ListMultipartUploads), takes the newest, lists its parts, and skips each part whose size and
 sha256 match; an interrupted run is simply run again. An upload that failed in transit is kept
 for that resume (a bucket lifecycle rule should expire old ones); one that failed on bad data or
-a 4xx is aborted. R2 temporary scoped credentials would be better than a long-lived key pair and
-are a follow-up; the publisher has not been run against the live bucket.
+a 4xx is aborted; a 200 answer to Complete that carries an error of InternalError,
+ServiceUnavailable or SlowDown counts as a 5xx and keeps the upload. The listings of uploads
+and of parts are read page by page, and the read of the file stops at one byte over the signed
+size. R2 temporary scoped credentials would be better than a long-lived key pair and
+are a follow-up; the publisher has not been run against the live bucket. Not proven live:
+that R2 returns ChecksumSHA256 in ListParts (without it every part is sent again, which is
+safe) and that R2 honours If-None-Match on CompleteMultipartUpload (without it an IfAbsent
+publish of a large object could overwrite); both are in #551, and the lifecycle rule for old
+incomplete uploads is #552.
 
 ### Theme scope (owner: "careful with introducing it")
 
@@ -591,4 +598,9 @@ checks signatures with the query string, signed body hashes and part checksums; 
 tests now use it instead of their own copy). Proven against that fake: parts and order,
 resume skipping a matching part and resending a wrong one, abort on a changed file and on a
 refused part, `If-None-Match` on Complete, a publish of a multi-part object and its re-run
-skip. Not proven live.
+skip. Review round: the fake now refuses parts under 5 MiB except the last, requires the
+SHA256 checksum declaration and a checksum on every part, and can omit ChecksumSHA256 in
+ListParts, page its listings and fail Complete inside a 200; resume resends parts the listing
+cannot vouch for; the upload listing is paged; the file read is bounded by the signed size;
+transport errors no longer show the internal query marker; and two AWS documentation vectors
+check the signer. Not proven live (#551, #552).

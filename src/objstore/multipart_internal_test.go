@@ -11,7 +11,7 @@ func TestPartSize(t *testing.T) {
 		want    int64 // 0: only check the limits
 		wantErr bool
 	}{
-		{"kernel lake, 33 GB", 33 * gib, DefaultPartSize, false},
+		{"a 33 GB lake", 33 * gib, DefaultPartSize, false},
 		{"625 GiB is the 64 MiB cap", 625 * gib, DefaultPartSize, false},
 		{"2 TiB grows the part", 2048 * gib, 0, false},
 		{"5 TiB, the object limit", MaxObject, 0, false},

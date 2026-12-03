@@ -23,7 +23,7 @@ const (
 	MaxPartSize = 5 << 30
 	MaxParts    = 10000
 	MaxObject   = 5 << 40
-	// DefaultPartSize is 64 MiB. A 33 GB file (the kernel lake, RFC 0044) is then about 500
+	// DefaultPartSize is 64 MiB. A 33 GB file (a lake built from a large repository) is then about 500
 	// parts, far from the 10,000 cap; a lost part costs at most 64 MiB of resend; and a part
 	// is held in memory once per object in flight (Jobs x 64 MiB), which a small host can
 	// afford. The 10,000 part cap would reach 625 GiB at this size; past that the part
@@ -97,12 +97,30 @@ func (c *Client) call(ctx context.Context, method, key, q string, h http.Header,
 	}
 	resp, err := c.do(ctx, method, key+querySep+q, h, hash, open, size...)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, cleanErr(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	return resp.StatusCode, b, nil
 }
+
+// cleanErr hides the query separator that do leaves in a transport error's text (do is not
+// changed here), showing "?" as the URL does. The error is still the same one for errors.Is
+// and errors.As.
+func cleanErr(err error) error {
+	if err == nil || !strings.Contains(err.Error(), querySep) {
+		return err
+	}
+	return &cleanedError{strings.ReplaceAll(err.Error(), querySep, "?"), err}
+}
+
+type cleanedError struct {
+	msg string
+	err error
+}
+
+func (e *cleanedError) Error() string { return e.msg }
+func (e *cleanedError) Unwrap() error { return e.err }
 
 func refused(op, key string, status int, body []byte) *Error {
 	return &Error{Op: op, Key: key, Status: status, Body: snippet(bytes.NewReader(body))}
@@ -153,32 +171,49 @@ func (c *Client) ListParts(ctx context.Context, key, uploadID string) ([]partInf
 	}
 }
 
-// findUpload returns the newest open upload of key, or "".
+// findUpload returns the newest open upload of key, or "". It reads every page of the
+// listing; the listing is by prefix, so uploads of other keys that start with key are skipped.
 func (c *Client) findUpload(ctx context.Context, key string) (string, error) {
-	st, b, err := c.call(ctx, "GET", "", query("uploads", "", "prefix", key), nil, nil)
-	if err != nil {
-		return "", err
-	}
-	if st/100 != 2 {
-		return "", refused("ListMultipartUploads", key, st, b)
-	}
-	var r struct {
-		Uploads []struct {
-			Key       string `xml:"Key"`
-			UploadID  string `xml:"UploadId"`
-			Initiated string `xml:"Initiated"`
-		} `xml:"Upload"`
-	}
-	if err := xml.Unmarshal(b, &r); err != nil {
-		return "", fmt.Errorf("objstore: ListMultipartUploads %s: bad answer", key)
-	}
 	id, when := "", ""
-	for _, u := range r.Uploads {
-		if u.Key == key && u.Initiated >= when {
-			id, when = u.UploadID, u.Initiated
+	keyMarker, idMarker := "", ""
+	for {
+		kv := []string{"uploads", "", "prefix", key}
+		if keyMarker != "" {
+			kv = append(kv, "key-marker", keyMarker)
 		}
+		if idMarker != "" {
+			kv = append(kv, "upload-id-marker", idMarker)
+		}
+		st, b, err := c.call(ctx, "GET", "", query(kv...), nil, nil)
+		if err != nil {
+			return "", err
+		}
+		if st/100 != 2 {
+			return "", refused("ListMultipartUploads", key, st, b)
+		}
+		var r struct {
+			Uploads []struct {
+				Key       string `xml:"Key"`
+				UploadID  string `xml:"UploadId"`
+				Initiated string `xml:"Initiated"`
+			} `xml:"Upload"`
+			IsTruncated    bool   `xml:"IsTruncated"`
+			NextKeyMarker  string `xml:"NextKeyMarker"`
+			NextUploadMark string `xml:"NextUploadIdMarker"`
+		}
+		if err := xml.Unmarshal(b, &r); err != nil {
+			return "", fmt.Errorf("objstore: ListMultipartUploads %s: bad answer", key)
+		}
+		for _, u := range r.Uploads {
+			if u.Key == key && u.Initiated >= when {
+				id, when = u.UploadID, u.Initiated
+			}
+		}
+		if !r.IsTruncated || (r.NextKeyMarker == keyMarker && r.NextUploadMark == idMarker) {
+			return id, nil
+		}
+		keyMarker, idMarker = r.NextKeyMarker, r.NextUploadMark
 	}
-	return id, nil
 }
 
 func (c *Client) createUpload(ctx context.Context, key string, o PutOptions) (string, error) {
@@ -256,11 +291,14 @@ func (c *Client) putMultipart(ctx context.Context, key string, size int64, sha25
 	}
 	defer func() { _ = rc.Close() }()
 	whole := sha256.New()
+	// Read at most size+1 bytes: a file that grew after it was hashed stops at the first
+	// byte over, before that byte is sent.
+	src := io.LimitReader(rc, size+1)
 	buf := make([]byte, ps)
 	var done []partInfo
 	var read int64
 	for n := 1; ; n++ {
-		m, rerr := io.ReadFull(rc, buf)
+		m, rerr := io.ReadFull(src, buf)
 		if rerr == io.EOF {
 			break
 		}
@@ -269,6 +307,9 @@ func (c *Client) putMultipart(ctx context.Context, key string, size int64, sha25
 		}
 		chunk := buf[:m]
 		read += int64(m)
+		if read > size {
+			return fmt.Errorf("%w: %s has more than the %d bytes signed", errBadData, key, size)
+		}
 		whole.Write(chunk)
 		sum := sha256.Sum256(chunk)
 		b64 := base64.StdEncoding.EncodeToString(sum[:])
@@ -300,7 +341,7 @@ func (c *Client) uploadPart(ctx context.Context, key, id string, n int, chunk, s
 	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(chunk)), nil }
 	resp, err := c.do(ctx, "PUT", key+querySep+q, h, hex.EncodeToString(sum), open, int64(len(chunk)))
 	if err != nil {
-		return "", err
+		return "", cleanErr(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
@@ -344,8 +385,19 @@ func (c *Client) complete(ctx context.Context, key, id string, parts []partInfo,
 	case st/100 != 2:
 		return refused("CompleteMultipartUpload", key, st, b)
 	case bytes.Contains(b, []byte("<Error>")):
-		// S3 may answer 200 and put the error in the body.
-		return refused("CompleteMultipartUpload", key, http.StatusBadRequest, b)
+		// S3 may answer 200 and put the error in the body. A server-side failure (the codes
+		// below) counts as a 5xx, so the upload is kept for the next run; any other code is
+		// a refusal and the upload is aborted.
+		st := http.StatusBadRequest
+		var e struct {
+			Code string `xml:"Code"`
+		}
+		_ = xml.Unmarshal(b, &e)
+		switch e.Code {
+		case "InternalError", "ServiceUnavailable", "SlowDown":
+			st = http.StatusServiceUnavailable
+		}
+		return refused("CompleteMultipartUpload", key, st, b)
 	}
 	return nil
 }

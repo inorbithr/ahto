@@ -8,7 +8,9 @@ import (
 	"errors"
 	"io"
 	"math/rand"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -152,5 +154,185 @@ func TestMultipartIfAbsent(t *testing.T) {
 	}
 	if f.OpenUploads() != 0 {
 		t.Error("the losing upload was left open")
+	}
+}
+
+// A part the server lists without a checksum cannot be trusted: it is sent again.
+func TestMultipartResumeResendsWhenListHasNoChecksum(t *testing.T) {
+	f, c := rig(t)
+	b, sum := data(11 * mib)
+	key := "objects/cc/nosum"
+	f.SeedPart(key, 1, b[:5*mib]) // right bytes, but the listing will not say so
+	f.OmitListChecksums(true)
+	if err := put(c, key, b, sum, objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !has(f.Calls(), "part "+key+" 1") {
+		t.Errorf("part 1 was skipped without a checksum to prove it: %v", f.Calls())
+	}
+	if got, _ := f.Obj(key); !bytes.Equal(got, b) {
+		t.Fatal("object differs")
+	}
+}
+
+// ListParts is read page by page: all three seeded parts are found with a page of two.
+func TestMultipartListPartsPages(t *testing.T) {
+	f, c := rig(t)
+	b, sum := data(16 * mib)
+	key := "objects/dd/pages"
+	for n := 1; n <= 3; n++ {
+		f.SeedPart(key, n, b[(n-1)*5*mib:n*5*mib])
+	}
+	f.SetPageSizes(2, 0)
+	if err := put(c, key, b, sum, objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.Calls()
+	for n := 1; n <= 3; n++ {
+		if has(calls, "part "+key+" "+string(rune('0'+n))) {
+			t.Errorf("part %d is on the second page of the listing and was sent again", n)
+		}
+	}
+	if !has(calls, "part "+key+" 4") {
+		t.Errorf("part 4 was not sent: %v", calls)
+	}
+}
+
+// The newest upload of the right key is chosen, among older ones and a longer key that
+// starts with it, over several pages of the listing.
+func TestMultipartFindsNewestUploadOfTheKey(t *testing.T) {
+	f, c := rig(t)
+	b, sum := data(11 * mib)
+	key := "objects/ee/pick"
+	decoy := f.NewUpload(key + "2") // starts with key, newest of all but is another object
+	f.SeedPartIn(decoy, 1, b[:5*mib])
+	older := f.NewUpload(key)
+	_ = older // holds nothing
+	newer := f.NewUpload(key)
+	f.SeedPartIn(newer, 1, b[:5*mib])
+	f.SeedPartIn(newer, 2, b[5*mib:10*mib])
+	f.NewUpload(key + "3")
+	f.SetPageSizes(0, 1) // one upload per page: the newest is on a later page
+	if err := put(c, key, b, sum, objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.Calls()
+	if has(calls, "create "+key) || has(calls, "part "+key+" 1") || has(calls, "part "+key+" 2") {
+		t.Errorf("the newest upload was not resumed: %v", calls)
+	}
+	if got, _ := f.Obj(key); !bytes.Equal(got, b) {
+		t.Fatal("object differs")
+	}
+	if n := f.OpenUploads(); n != 3 { // the decoy, the older upload and the other decoy stay
+		t.Errorf("open uploads = %d, want 3", n)
+	}
+}
+
+// After a 5xx the upload is kept, and the next run resumes it instead of starting over.
+func TestMultipartKeepsUploadAfterServerError(t *testing.T) {
+	f, c := rig(t)
+	b, sum := data(11 * mib)
+	key := "objects/ff/kept"
+	f.SetFailStatus(503, func(string) bool { return true })
+	err := put(c, key, b, sum, objstore.PutOptions{})
+	var he *objstore.Error
+	if !errors.As(err, &he) || he.Status != 503 {
+		t.Fatalf("err = %v", err)
+	}
+	if has(f.Calls(), "abort "+key) || f.OpenUploads() != 1 {
+		t.Fatalf("the upload was not kept: %v", f.Calls())
+	}
+	f.SetFailStatus(0, nil)
+	if err := put(c, key, b, sum, objstore.PutOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(f.Calls(), ","), "create "+key); n != 1 {
+		t.Errorf("created %d uploads, want 1 (the second run resumes)", n)
+	}
+}
+
+// A 200 whose body is an <Error>: a server-side code keeps the upload, another aborts it.
+func TestMultipartCompleteErrorInBody(t *testing.T) {
+	for _, tc := range []struct {
+		code      string
+		wantAbort bool
+	}{{"InternalError", false}, {"SlowDown", false}, {"ServiceUnavailable", false}, {"InvalidPart", true}} {
+		f, c := rig(t)
+		b, sum := data(11 * mib)
+		key := "objects/gg/" + tc.code
+		f.FailComplete(tc.code)
+		err := put(c, key, b, sum, objstore.PutOptions{})
+		var he *objstore.Error
+		if !errors.As(err, &he) {
+			t.Fatalf("%s: err = %v", tc.code, err)
+		}
+		if got := he.Status/100 == 5; got == tc.wantAbort {
+			t.Errorf("%s: status %d", tc.code, he.Status)
+		}
+		if aborted := has(f.Calls(), "abort "+key); aborted != tc.wantAbort || (f.OpenUploads() == 0) != tc.wantAbort {
+			t.Errorf("%s: aborted = %v, calls %v", tc.code, aborted, f.Calls())
+		}
+	}
+}
+
+// A file that grew after it was hashed stops at the first byte over: the extra data is not
+// uploaded and the upload is aborted.
+func TestMultipartStopsWhenFileGrows(t *testing.T) {
+	f, c := rig(t)
+	b, sum := data(11 * mib)
+	grown := append(append([]byte{}, b...), make([]byte, 20*mib)...)
+	key := "objects/hh/grown"
+	err := c.Put(context.Background(), key, int64(len(b)), sum, func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(grown)), nil
+	}, objstore.PutOptions{})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	calls := f.Calls()
+	if has(calls, "part "+key+" 3") {
+		t.Errorf("the part holding bytes over the size was sent: %v", calls)
+	}
+	if !has(calls, "abort "+key) || f.OpenUploads() != 0 {
+		t.Errorf("upload not aborted: %v", calls)
+	}
+	if _, ok := f.Obj(key); ok {
+		t.Error("a grown file was stored")
+	}
+}
+
+// A transport error does not show the internal query separator.
+func TestMultipartTransportErrorIsClean(t *testing.T) {
+	_, c := rig(t)
+	srv := httptest.NewServer(nil)
+	c.Endpoint = srv.URL
+	srv.Close()
+	b, sum := data(11 * mib)
+	err := put(c, "objects/ii/down", b, sum, objstore.PutOptions{})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), "\x00") || !strings.Contains(err.Error(), "GET ?prefix=") {
+		t.Errorf("error text = %q", err)
+	}
+}
+
+// Signature V4 against the AWS documentation's own vectors, with a query string, so the
+// signer is checked by something other than the fake that reuses it.
+func TestAuthorizationAWSVector(t *testing.T) {
+	cr := objstore.Credentials{AccessKeyID: "AKIAIOSFODNN7EXAMPLE", SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
+	ts := time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC)
+	const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	for _, tc := range []struct{ path, rawQuery, sig string }{
+		{"/", "lifecycle=", "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"},
+		{"/", "max-keys=2&prefix=J", "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"},
+	} {
+		u := &url.URL{Host: "examplebucket.s3.amazonaws.com", Path: tc.path, RawQuery: tc.rawQuery}
+		h := http.Header{}
+		h.Set("X-Amz-Content-Sha256", empty)
+		h.Set("X-Amz-Date", "20130524T000000Z")
+		got := objstore.Authorization(cr, "us-east-1", "s3", "GET", u, h, empty, ts)
+		if !strings.HasSuffix(got, "Signature="+tc.sig) {
+			t.Errorf("?%s: %s", tc.rawQuery, got)
+		}
 	}
 }
