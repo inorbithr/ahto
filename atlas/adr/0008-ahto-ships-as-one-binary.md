@@ -146,6 +146,14 @@ refused connection, wrong signer, tampered body, no `Date`, a `Date` 3 days ahea
 `Valid-Until`, 40 days old (and passing with `--max-age-days 60`), missing key file. Run on
 the build server 2026-12-03: all 12 pass; the key, server and temp dir are removed at exit.
 
+Where the test runs (review finding, 2026-12-03): it was in no gate. It is now the
+`apt:probe:test` entry of `ci/checks.json` (inputs: the two scripts and `mise.toml`), run by
+`ahto-check run` in the CI image, not by `mise run check`. The image had no `gnupg` and
+`python3`, so `ci/Dockerfile` installs `gnupg`, `gpgv` and `python3` (a one-line package change
+beats a CI-only code path), and the test now fails, not skips, when `CI` is set and gpg is
+missing. The image is rebuilt on a push to main that touches `ci/Dockerfile`, so the entry
+passes in CI only once that image exists.
+
 Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the server.
 
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)

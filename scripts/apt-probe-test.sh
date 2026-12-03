@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # apt-probe-test.sh proves scripts/apt-probe.sh (#602) with a throwaway key: it signs small
 # InRelease files, serves them on a free loopback port and checks the healthy case and each
-# failure. Needs gpg, gpgv, python3 and curl; with no gpg it says so and exits 0 (CI runners
-# have it). The key, the server and the temp dir are gone when it ends.
+# failure. Needs gpg, gpgv, python3 and curl. Where it runs: the `apt:probe:test` check in
+# ci/checks.json (run by .cache/bin/ahto-check in the CI image, which installs them, see
+# ci/Dockerfile) and `mise run apt:probe:test` by hand. With CI set and no gpg it fails; on a
+# dev machine with no gpg it says so and exits 0. The key, the server and the temp dir are gone when it ends.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-command -v gpg >/dev/null && command -v gpgv >/dev/null || { echo "apt-probe-test: no gpg, skipped"; exit 0; }
+command -v gpg >/dev/null && command -v gpgv >/dev/null || {
+	[[ -n ${CI:-} ]] && { echo "apt-probe-test: FAIL: no gpg or gpgv in CI" >&2; exit 1; }
+	echo "apt-probe-test: no gpg, skipped"; exit 0
+}
 w=$(mktemp -d); chmod 700 "$w"
 srv=
 cleanup() { [[ -n $srv ]] && { kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null; }; gpgconf --homedir "$w/gh" --kill all 2>/dev/null; rm -rf "$w"; }
