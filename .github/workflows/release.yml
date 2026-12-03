@@ -360,14 +360,16 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
-          grep ' ahto-linux-' "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
+          . scripts/assets.txt
+          grep " $asset_prefix-linux-.*$archive_ext\$" "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}
         run: |
           command -v apt-ftparchive >/dev/null || { echo "apt-ftparchive is missing on this runner" >&2; exit 1; }
-          for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/ahto-linux-$a.tar.gz" dist; done
+          . scripts/assets.txt
+          for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/$asset_prefix-linux-$a$archive_ext" dist; done
           scripts/apt.sh dist/apt dist/ahto_*.deb
       - if: steps.gate.outputs.run == 'true'
         env:

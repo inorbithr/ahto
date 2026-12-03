@@ -237,10 +237,11 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
      limited to 1 GB with a soft 100 GB per month, and each release would have to commit or
      rebuild the whole pool. A separate `packages.ahto.dev` domain stays possible later because
      the apt line is the only place the host appears.
-  4. **No second set of names.** The release assets are named once, by `scripts/build.sh`
-     (`ahto-<os>-<arch>.tar.gz`); the formula template, `deb.sh` and the workflow take the
-     archive from there. #583 is moving the list into one shared file; `formula.sh` and `deb.sh`
-     should read it when it lands (follow-up).
+  4. **No second set of names.** The release assets are named once, in `scripts/assets.txt`
+     (`asset_prefix`, `archive_ext`, `archive_entry`; #583). `formula.sh` (and so the formula
+     template, through `@PREFIX@`, `@EXT@` and `@ENTRY@`), `deb.sh` and the apt job's checksum
+     and build steps read that file (#595); none spells `ahto-<os>-<arch>.tar.gz` any more. A
+     rendered formula is byte-identical to the one rendered before the change.
   5. **git is a dependency.** `crawl` runs git, so the formula has `depends_on "git"` and the
      `.deb` has `Recommends: git` (not `Depends`, so a machine that only queries a lake it
      already has still installs it; apt installs recommends by default).

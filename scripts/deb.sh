@@ -10,14 +10,16 @@
 # times are clamped to SOURCE_DATE_EPOCH, default the commit time of HEAD (the tag's commit in
 # the release run), so a rerun of one tag builds the same bytes.
 set -eu
+# shellcheck source=assets.txt
+. "$(dirname "$0")/assets.txt"
 tag="${1:?usage: deb.sh <tag> <ahto-linux-<arch>.tar.gz> <out-dir>}"
 archive="${2:?usage: deb.sh <tag> <archive> <out-dir>}"
 out="${3:?usage: deb.sh <tag> <archive> <out-dir>}"
 
-name="$(basename "$archive" .tar.gz)" # ahto-linux-amd64
+name="$(basename "$archive" "$archive_ext")" # ahto-linux-amd64
 case "$name" in
-ahto-linux-amd64) arch=amd64 ;;
-ahto-linux-arm64) arch=arm64 ;;
+"$asset_prefix"-linux-amd64) arch=amd64 ;;
+"$asset_prefix"-linux-arm64) arch=arm64 ;;
 *) echo "deb.sh: $archive is not a Linux release archive" >&2; exit 1 ;;
 esac
 # Debian versions start with a digit; a pre-release sorts before its release with a tilde.
@@ -29,8 +31,8 @@ export SOURCE_DATE_EPOCH
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/pkg/usr/bin" "$stage/pkg/DEBIAN" "$out"
-tar -xzf "$archive" -C "$stage" "$name/ahto"
-install -m 0755 "$stage/$name/ahto" "$stage/pkg/usr/bin/ahto"
+tar -xzf "$archive" -C "$stage" "$name/$archive_entry"
+install -m 0755 "$stage/$name/$archive_entry" "$stage/pkg/usr/bin/ahto"
 find "$stage/pkg" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 size="$(du -sk "$stage/pkg/usr" | cut -f1)"
 cat >"$stage/pkg/DEBIAN/control" <<CTL
