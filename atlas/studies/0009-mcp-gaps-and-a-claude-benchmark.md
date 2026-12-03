@@ -434,6 +434,35 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   finding).
 - Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
 
+### Callers through a Go import under src/ (2026-12-03)
+
+- Found while moving the History bench to golang/go: `explain_symbol` named no caller of
+  `url.ParseRequestURI` from another package. Its callers import `"net/url"`, and in
+  golang/go that package is the directory `src/net/url`, not `net/url`.
+- Cause: the callers and references joins matched an import path to a directory only when
+  the directory was the import path or ended in `/` and the path (`underDir`). A GOROOT
+  layout puts every package under `src/`, so no import resolved.
+- Fix: `importOf(x, d)` in `src/source/agenttools.go` also takes `d` = `src/` + `x`, or a
+  `d` that ends in `/src/` + `x`. It replaces `underDir` in the imports join, the callers'
+  `import_path` and the references' `import_path`. A bare suffix is not taken: import
+  `"net/url"` must not name `src/cmd/internal/net/url`.
+- golang/go at `c58fec1c`, `explain_symbol url.ParseRequestURI`, the same lake and query:
+
+| Binary | Rows | Bytes | Seconds (two runs) | Callers | Tests |
+|---|---|---|---|---|---|
+| before | 69 | 17,271 | 2.87, 2.53 | 0 | 1 |
+| with `importOf` | 75 | 18,130 | 3.28, 2.82 | 5 | 2 |
+
+  The five, all under `src/`: `cmd/go/internal/auth/gitauth.go:105`,
+  `cmd/go/internal/auth/userauth.go:68`, `net/http/cgi/child.go:116`,
+  `net/http/cgi/host.go:366` and `net/http/request.go:1146`. A sixth, in
+  `net/http/internal/httpcommon/request.go`, waits on the parser fix in
+  "A vendored copy hid a file from the parser".
+- Tests: `TestImportCallersUnderASourceRoot` (a GOROOT-shaped repository: `Get` in
+  `src/net/http` is a caller of `Parse` in `src/net/url`, and not of the look-alike in
+  `src/cmd/internal/net/url`) passes in 1.08 s;
+  `go test ./src/source/...` passes in 332.5 s.
+
 ### The write gate and real users
 
 Until 2026-12-01, `scripts/get.sh` registered ahto with `claude mcp add --transport http` and no header.
