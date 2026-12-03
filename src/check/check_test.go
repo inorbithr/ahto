@@ -311,3 +311,34 @@ func TestGitDoesNotInheritSecrets(t *testing.T) {
 		t.Error("fsmonitor did not run")
 	}
 }
+
+// TestRunJobs runs argument lists, never through a shell, in their own directories with
+// the check environment, and keeps the results in the order given.
+func TestRunJobs(t *testing.T) {
+	t.Setenv("AHTO_TEST_API_TOKEN", "s3cret")
+	r, _ := fixture(t, basic)
+	var out bytes.Buffer
+	res := r.RunJobs(t.Context(), []Job{
+		{Name: "dir", Dir: "docs", Args: []string{"pwd"}},
+		{Name: "lit", Args: []string{"echo", "$HOME;x"}},
+		{Name: "env", Args: []string{"env"}},
+		{Name: "bad", Args: []string{"sh", "-c", "echo broken; exit 3"}},
+		{Name: "none"},
+	}, 2, &out)
+	got := make([]string, len(res))
+	for i, x := range res {
+		got[i] = x.Name + "=" + x.Outcome
+	}
+	if want := "dir=pass lit=pass env=pass bad=fail none=fail"; strings.Join(got, " ") != want {
+		t.Fatalf("results %v, want %s\n%s", got, want, out.String())
+	}
+	s := out.String()
+	for _, want := range []string{"/repo/docs\n", "lit | $HOME;x", "bad | broken", "bad | FAIL after", "none | FAIL: the job has no command", "dir | pass in"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "s3cret") || !strings.Contains(s, "env | PATH=") {
+		t.Errorf("the job's environment is not the check environment:\n%s", s)
+	}
+}

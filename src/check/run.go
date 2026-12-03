@@ -82,19 +82,11 @@ func (r *Repo) runOne(ctx context.Context, st State, w *prefixed) Result {
 	}
 	start := r.now()
 	cmd := exec.CommandContext(ctx, "sh", "-c", st.Check.Run) //nolint:gosec // G204: the command a check names in the repository's own checks file
-	cmd.Dir = r.Dir
-	cmd.Env = r.environ()
-	pw := w.writer(name)
-	cmd.Stdout, cmd.Stderr = pw, pw
-	err := cmd.Run()
-	pw.flush()
-	took := r.now().Sub(start)
-	res := Result{Name: name, Outcome: "pass", Took: took}
-	if err != nil {
-		res.Outcome, res.Err = "fail", err
-		w.line(name, fmt.Sprintf("FAIL after %s: %v", took.Round(time.Millisecond), err))
+	res := r.execute(w, name, r.Dir, cmd, start)
+	if res.Err != nil {
 		return res
 	}
+	took := res.Took
 	if err := r.Record(ctx, st, start, took); err != nil {
 		w.line(name, fmt.Sprintf("passed, but the verdict was not stored: %v", err))
 	} else {

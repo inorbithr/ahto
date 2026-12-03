@@ -19,6 +19,7 @@ func CheckCommand() *ucli.Command {
 		Description:     "The checks are in ci/checks.json. A check whose inputs did not change since its last pass is skipped.",
 		Category:        "Tools",
 		SkipFlagParsing: true,
+		Commands:        []*ucli.Command{checkAffectedCommand()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if code := checkrun.Main(ctx, cmd.Args().Slice(), cmd.Root().Writer, cmd.Root().ErrWriter); code != 0 {
 				return ucli.Exit(fmt.Sprintf("ahto check: exit %d", code), code)
