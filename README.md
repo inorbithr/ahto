@@ -11,30 +11,6 @@ Your coding agent stops running `git log` and `grep` itself.
 ahto keeps every commit, file, author and symbol of your repositories as tables on your
 disk. Your agent asks, and gets the answer fast. Nothing is uploaded.
 
-### One call, not ten
-
-To learn what `cleanListing` is, who calls it, who owns it and how it got here, an agent
-used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
-
-```json
-{"name": "function_call",
- "arguments": {"name": "explain_symbol", "repository": "<id>", "args": {"name": "cleanListing"}}}
-```
-
-One answer, 22 rows in 7 sections (shortened here), measured at 55 to 88 ms on a first call:
-
-```text
-definition  internal/cmd/weave/weave.go:243  function (text string) string (33 lines)
-caller      internal/cmd/weave/weave.go:186  main
-callee      internal/cmd/weave/weave.go:252  leadingTabs
-history     7f05d217867b  2025-09-15  internal/cmd/weave: print two levels of headings in TOC
-owner       Rob Findley  3 changes, last 2025-09-15
-co_change   gotypes/weave.go  1 of 7 commits that changed it
-```
-
-Tests come as `test` rows; this symbol has none. Measured on `golang/example` (76 commits),
-loopback, an Apple M4 Pro, with ahto v0.1.4-31-gc1e364c ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
-
 No account, no cloud, one binary, a local lake.
 
 **[Try the live demo](https://demo.ahto.dev)** or go to [Quick start](#quick-start).
@@ -46,76 +22,63 @@ No account, no cloud, one binary, a local lake.
 </picture>
 <!-- private:end -->
 
+### One call, not ten
+
+To learn what `cleanListing` is, who calls it, who owns it and how it got here, an agent
+used to chain `grep`, `git log` and `git blame`. With ahto it is one MCP call:
+
+```json
+{
+  "name": "function_call",
+  "arguments": {
+    "name": "explain_symbol",
+    "repository": "<id>",
+    "args": {
+      "name": "cleanListing"
+    }
+  }
+}
+```
+
+One answer, 22 rows in 7 sections (shortened here), measured at 55 to 88 ms on a first call:
+
+```text
+definition  internal/cmd/weave/weave.go:243  function (text string) string (33 lines)
+caller      internal/cmd/weave/weave.go:186  main
+callee      internal/cmd/weave/weave.go:252  leadingTabs
+history     7f05d217867b                     2025-09-15  internal/cmd/weave: print two levels of headings in TOC
+owner       Rob Findley                      3 changes, last 2025-09-15
+co_change   gotypes/weave.go                 1 of 7 commits that changed it
+```
+
+Tests come as `test` rows; this symbol has none. Measured on `golang/example` (76 commits),
+loopback, an Apple M4 Pro, with ahto v0.1.4-31-gc1e364c ([how](atlas/studies/0020-the-readme-and-docs-overhaul.md)).
+
 Status: open source and in active development. Commands, tables and settings can still
 change between releases.
 
 ## Quick start
 
 ```sh
-curl -fsSL https://ahto.dev/install.sh | sh       # Linux and macOS, amd64 and arm64; no sudo
-ahto setup                                        # connect your coding agents: do this first
-ahto crawl https://github.com/golang/example      # copy the history to your disk and parse it
-ahto function call explain_symbol name=cleanListing   # what a symbol is, who calls it, who owns it
-ahto security posture                             # grade the repository's safety at its head
-ahto history gotypes/weave.go                     # the commits that changed a path
-ahto serve      # then open http://127.0.0.1:8080: the web app, with the API also below /api
+curl -fsSL https://ahto.dev/install.sh | sh          # Linux and macOS, amd64 and arm64; no sudo
+ahto setup                                           # connect your coding agents
+ahto crawl https://github.com/golang/example         # copy the history to your disk and parse it
+ahto function call explain_symbol name=cleanListing  # what a symbol is, who calls it, who owns it
+ahto security posture                                # grade the repository's safety at its head
+ahto history gotypes/weave.go                        # the commits that changed a path
+ahto serve                                           # the web app at http://127.0.0.1:8080, API below /api
 ```
 
-`ahto setup` registers the MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS
-Code and installs the `ahto-mcp` skill (`--dry-run` changes nothing). Agents reach it while
-`ahto serve` runs. SQL stays one command away: `ahto query sql "select count(*) from
-commits"` ([querying](docs/querying.md)).
+Start with `ahto setup`: without it your coding agents do not see ahto. It registers the
+MCP server with Claude Code, Codex, Gemini CLI, Cursor and VS Code and installs the
+`ahto-mcp` skill (`--dry-run` changes nothing). Agents reach it while `ahto serve` runs.
+SQL stays one command away: `ahto query sql "select count(*) from commits"`
+([querying](docs/querying.md)). Every command of the CLI is in [commands](docs/commands.md).
 
 The install checks the binary against the release's `SHA256SUMS` and puts it in
 `~/.local/bin`. [Getting started](docs/getting-started.md) has the rest: prerequisites,
 building from source, upgrading and the write token. [Development](docs/development.md)
 covers building and testing.
-
-### What the CLI covers
-
-Start with `ahto setup`: it connects your coding agents, and without it they do not see
-ahto. The groups and their order are the ones `ahto --help` prints;
-[commands](docs/commands.md) has every subcommand.
-
-| Command | What it does | Docs |
-|---|---|---|
-| **Start here** | | |
-| **`setup`** | connect your coding agents to ahto: the MCP server and its skill | [set up coding agents](docs/gateway.md#set-up-coding-agents) |
-| `crawl` | fetch repositories into the lake and index them | [getting started](docs/getting-started.md#choosing-what-to-crawl) |
-| `serve` | run the gateway: every API and the MCP tools on one port | [the gateway](docs/gateway.md) |
-| **Ask the lake** | | |
-| `function` | list, call, test and start functions over the lake | [querying](docs/querying.md#functions) |
-| `query` | run SQL over the lake and list its tables | [querying](docs/querying.md) |
-| `files`, `history`, `inspect` | files at a ref, commits that change a path, one commit, tree, blob or tag | [commands](docs/commands.md#ask-the-lake) |
-| `security` | check repositories against vulnerability advisories, and files for secrets | [security](docs/security.md) |
-| `deps` | plan dependency updates from the versions the registries list | [security](docs/security.md#keeping-dependencies-current) |
-| **Look after the lake** | | |
-| `repo` | list, show and remove the repositories in the lake | [commands](docs/commands.md#look-after-the-lake) |
-| `login` | show, check or keep the login for an https remote | [private repositories](docs/private-repositories.md) |
-| `parse` | parse the source files a crawl has not parsed yet | [parsing](docs/parsing.md) |
-| `storage` | look after the lake on disk | [the lake](docs/lake.md) |
-| **Gateway** | | |
-| `mcp-tools`, `write-token`, `ui` | the MCP tool list, the write token, a web sign-in code | [commands](docs/commands.md#gateway) |
-| `node`, `migrate` | what this node reports; schema migrations | [commands](docs/commands.md#gateway) |
-| **Agents and peers** | | |
-| `agent` | run a coding agent here or on a peer, and read its runs; off by default, and a run on a peer needs Linux and Firecracker | [agents](docs/agents.md) |
-| `task` | list, add, change and plan the tasks of this node | [the task service](docs/gateway.md#the-task-service) |
-| `decide` | typed questions about a state, answered with probabilities | [configuration](docs/configuration.md#decisions) |
-| `p2p` | a peer-to-peer node and its network's members | [networking](docs/networking.md) |
-| **Look after ahto** | | |
-| `doctor`, `version`, `config` | check Git, the lake and DuckDB; versions; settings in effect | [configuration](docs/configuration.md) |
-| `upgrade` | replace this ahto with the newest release | [getting started](docs/getting-started.md) |
-| **Tools** | | |
-| `check`, `cas` | run checks, skipping the unchanged ones; a content-addressed store and Go build cache | [checks](docs/checks.md) |
-| `bench`, `sandbox` | measure what ahto saves an agent on a history; the root sandbox host | [commands](docs/commands.md#tools) |
-
-<!-- private:start -->
-`ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
-
-```sh
-curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
-```
-<!-- private:end -->
 
 ## What you get
 
