@@ -55,11 +55,11 @@ func TestSizeArg(t *testing.T) {
 		n       int32
 		want    int
 		invalid bool
-	}{{0, 50, false}, {1, 1, false}, {200, 200, false}, {201, 0, true}, {-1, 0, true}}
+	}{{0, 50, false}, {1, 1, false}, {200, 200, false}, {201, 200, false}, {1 << 30, 200, false}, {-1, 0, true}}
 	for _, c := range cases {
 		got, err := Size("limit", c.n, 50, 200)
 		if c.invalid {
-			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != fmt.Sprintf("limit %d is not 0 to 200", c.n) {
+			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != fmt.Sprintf("limit %d is not 0 or more", c.n) {
 				t.Errorf("Size(%d) = %v", c.n, err)
 			}
 			continue

@@ -77,6 +77,21 @@ func Kind(p string) (string, bool) {
 	return "", false
 }
 
+// Counts is how many direct and indirect dependencies the manifest at p names, as its
+// reader counts its lines. A go.mod require a replace points at a local folder counts too:
+// Parse keeps it, marked Local.
+func Counts(p string, data []byte, sib Sibling) (direct, indirect int, err error) {
+	ds, err := Parse(p, data, sib)
+	for _, d := range ds {
+		if d.Direct {
+			direct++
+		} else {
+			indirect++
+		}
+	}
+	return direct, indirect, err
+}
+
 // skipped are directories whose manifests are not the project's own and that filerole's
 // vendor rule does not name: test fixtures, Python installs and git's own folder. Vendored
 // copies (vendor, node_modules, bower_components, third_party) are filerole.VendorDir (not

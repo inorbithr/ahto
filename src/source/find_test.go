@@ -295,7 +295,7 @@ func TestFindActivityMatchGit(t *testing.T) {
 				"/arrow/v1/" + repo + "/activity?since=1764547200&until=1764540000&commit=" + chain[0],
 				"/arrow/v1/" + repo + "/activity?until=yesterday&commit=" + chain[0],
 				"/v1/source/activity?path=../x&commit=" + chain[0],
-				"/v1/source/files/find?limit=1001&commit=" + chain[0],
+				"/v1/source/files/find?limit=-1&commit=" + chain[0],
 				"/v1/source/files/find?commit=" + strings.Repeat("0", 40),
 				"/arrow/v1/" + repo + "/activity?bucket=minute&commit=" + chain[0],
 				"/arrow/v1/nope/files?commit=" + chain[0],

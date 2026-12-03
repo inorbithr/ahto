@@ -21,14 +21,18 @@ const (
 // ErrToken is the one answer to a page token this server did not give.
 var ErrToken = status.Error(codes.InvalidArgument, "page_token is not one this server gave")
 
-// Size reads a page size or a cap: 0 is def, 1 to max is taken, anything else is an error
-// that names the field.
+// Size reads a page size or a cap: 0 is def, 1 to max is taken, more than max is max
+// (AIP-158: a size over the maximum is coerced, not refused, so a caller asking for
+// everything gets a page and a next_page_token instead of a turn spent on an error), and
+// a negative size is an error that names the field.
 func Size(field string, n int32, def, max int) (int, error) {
 	switch {
 	case n == 0:
 		return def, nil
-	case n < 0 || int(n) > max:
-		return 0, status.Errorf(codes.InvalidArgument, "%s %d is not 0 to %d", field, n, max)
+	case n < 0:
+		return 0, status.Errorf(codes.InvalidArgument, "%s %d is not 0 or more", field, n)
+	case int(n) > max:
+		return max, nil
 	}
 	return int(n), nil
 }

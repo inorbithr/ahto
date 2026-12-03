@@ -361,9 +361,9 @@ class SourceServiceServicer:
 
     def GetSchema(self, request, context):
         """Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
-        what it holds; set table to read one, since all of them run to tens of kilobytes. It
-        prints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and
-        blobs are shared by every repository; repo_commits, refs and snapshots say which
+        what it holds; set table to the ones a query needs, comma separated, since all of
+        them run to tens of kilobytes. It prints what `ahto query schema` prints. Read it
+        before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits, refs and snapshots say which
         repository has them. The tables the lake's functions
         wrote (fn_<name>) come last, with the columns their manifests gave them.
         """

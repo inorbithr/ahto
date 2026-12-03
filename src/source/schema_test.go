@@ -82,6 +82,13 @@ func TestGetSchemaFunctionTables(t *testing.T) {
 	if cols["blob_oid"] != "VARCHAR" || cols["todos"] == "" || cols["fixmes"] == "" {
 		t.Errorf("fn_todo_count columns: %v", cols)
 	}
+	mixed, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "commits,fn_todo_count"})
+	if err != nil || len(mixed.GetTables()) != 2 {
+		t.Fatalf("GetSchema commits,fn_todo_count: %v %v", mixed, err)
+	}
+	if _, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "fn_todo_count,fn_nope"}); err == nil {
+		t.Error("GetSchema of a written and an unwritten fn_ table: no error")
+	}
 	if _, err := f.srv.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "fn_nope"}); err == nil {
 		t.Error("GetSchema of an fn_ table no function wrote: no error")
 	}

@@ -29,7 +29,11 @@ func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit 
 		defer release()
 		row, err := st.catalog.Select(name, "repo")
 		if err != nil {
-			return "", "", status.Error(codes.NotFound, err.Error())
+			r, rerr := st.repoAt(ctx, name, commit)
+			if rerr != nil {
+				return "", "", rerr
+			}
+			row = r.Row
 		}
 		if row.RemovedRun != nil {
 			return "", "", status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
