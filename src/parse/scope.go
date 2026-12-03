@@ -40,7 +40,7 @@ func (s *scope) declare(f *ast.File) {
 		x.res.Symbols = append(x.res.Symbols, lake.SymbolRow{
 			Idx: idx, Kind: kind, Name: name, Container: container,
 			StartByte: a, EndByte: b, StartLine: x.line(a), EndLine: x.line(max(a, b-1)),
-			NameStartByte: x.off(nameAt), Exported: unicode.IsUpper(r),
+			NameStartByte: x.off(nameAt), NameLine: x.line(x.off(nameAt)), Exported: unicode.IsUpper(r),
 			BodyHash: x.bodyHash(body), Doc: docText(doc),
 		})
 		if doc != nil {

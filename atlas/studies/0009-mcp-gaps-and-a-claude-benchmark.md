@@ -233,7 +233,8 @@ Where ahto alone spent its turns, by kind:
 ### What changed
 
 - One line for a symbol. `query.DeclLineSQL` (`src/query/search.go`) gives the line after
-  the symbol's last doc comment line, else `start_line`. `source_search`,
+  the symbol's last doc comment line, else `start_line` (since 2026-12-03 it reads the parser's
+  `name_line` first; see "An attribute moved the declared line"). `source_search`,
   `explain_symbol` (definition, callers, references) and `exported_api` all use it, where
   each read `start_line` before. The proto says what `SymbolHit.start_line` is now.
 - `hot_files` takes `last`: the newest N non-merge commits by commit time, as
@@ -434,6 +435,24 @@ lookup questions, three seeds, `ahto bench history` with the write token. Wall t
   finding).
 - Not measured live yet: peerd-08 reruns once the fix is merged and the gateway rebuilt.
 
+### A vendored copy hid a file from the parser (2026-12-03)
+
+- Found on golang/go: `explain_symbol url.ParseRequestURI` at `c58fec1c` listed five callers
+  where the tree has six. The missing one is in
+  `src/net/http/internal/httpcommon/request.go`.
+- Cause: golang/go holds that file's blob twice, at the package's own path and at
+  `src/vendor/golang.org/x/net/internal/httpcommon/request.go`. go-enry's vendor rule marks the
+  second path generated. The parser's candidates took a blob as generated when *any* of its
+  paths was (`bool_or`), so the shared blob was `skipped_generated`: no symbols, calls or
+  imports for either path.
+- Fix (`src/parse/run.go`): a blob is generated only when *every* path that holds it is
+  (`bool_and`). A blob already `skipped_generated` that a non-generated path now holds is
+  stale, so the next `ahto parse` parses it without `--rebuild`.
+- Size in the local lake on 2026-12-03: 14,376 Go blobs were `skipped_generated`; 174 of them
+  also sit at a path that is not generated, and are parsed after this change.
+- Test: `TestRunSharedGeneratedBlob` (`src/parse/run_test.go`) fails on main (no blob is
+  parsed again) and passes with the fix. `go test ./src/parse/...` passes in 11.2 s.
+
 ### The write gate and real users
 
 Until 2026-12-01, `scripts/get.sh` registered ahto with `claude mcp add --transport http` and no header.
@@ -488,6 +507,26 @@ wrong one and with the right one, and a read. The WebSocket and MQTT samples for
 clients (`ws`, and mqtt.js with `wsOptions.headers`) that send the header, since a browser cannot set it.
 Checked live: MQTT without the header gave `permission_denied`, with it the call reached the handler,
 and a WebSocket call from Node with the header did too.
+
+## An attribute moved the declared line (2026-12-03)
+
+Found by the first History bench run on tokio (lookup task tokio-01): `explain_symbol` put
+`interval_at` in `tokio/src/time/interval.rs` at line 107. The file declares it at 108; 107
+is `#[track_caller]`. `DeclLineSQL` took the line after the doc comment, and in Rust, Java
+and Python an attribute, annotation or decorator can sit between the two.
+
+Fixed with the line the parser already had: `symbols.name_line` is the line of
+`name_start_byte`, and `DeclLineSQL` reads it first (ADR 0047, RFC 0004). Tree-sitter
+languages got their own parser version, so the change re-parses them and leaves Go alone.
+
+| | Before (main `fd65a3a9`) | After |
+|---|---|---|
+| `explain_symbol interval_at`, definition line | 107 | 108 |
+| The same call, run time | 1245 ms | 1083 ms |
+| `ahto parse` of tokio after the upgrade | | 16,788 blobs, 325,959 symbols, 5.7 s |
+
+New parser samples: a Rust `#[track_caller] #[inline] pub fn` and a Java `@Override`
+method; the existing Python `@property` golden moved to the `def` line.
 
 ## Not done
 

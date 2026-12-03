@@ -40,10 +40,11 @@ type Writer interface {
 }
 
 // Checkpointer appends a CA-signed checkpoint entry through the authority group
-// (authority.Group.Checkpoint).
+// (authority.Group.Checkpoint), and commits an entry a key kept off the gateway signed
+// (authority.Group.CommitSigned): a checkpoint, or a delegation or rekey proof for a rekey.
 type Checkpointer interface {
 	Checkpoint(key crypto.Signer, timeout time.Duration) error
-	CommitCheckpoint(raw []byte, timeout time.Duration) error
+	CommitSigned(raw []byte, timeout time.Duration, kinds ...byte) error
 }
 
 var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used, revoked or expired")

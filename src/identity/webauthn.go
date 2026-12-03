@@ -135,7 +135,7 @@ func coseKey(b []byte) (key, rest []byte, err error) {
 	case ec && k.Kty == 2 && bytes.Equal(k.Crv, []byte{1}) && len(k.X) == 32 && len(k.Y) == 32:
 		key = append(append([]byte{p2p.KeyP256, 4}, k.X...), k.Y...)
 	case ed && k.Kty == 1 && bytes.Equal(k.Crv, []byte{6}) && len(k.X) == 32 && k.Y == nil:
-		key = append([]byte{p2p.KeyEd25519}, k.X...)
+		key = p2p.TagEd25519(k.X)
 	case ec || ed:
 		return nil, nil, status.Error(codes.InvalidArgument, "the COSE key does not fit its algorithm")
 	default:

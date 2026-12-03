@@ -60,6 +60,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `decide` | ask typed questions (`--choice`, `--score`, `--bool`) about a state and print each answer with its confidence; an unsure answer abstains and a provider that is not calibrated says so; `--outcome <decision id> name=value` records what happened ([configuration](configuration.md#decisions)) |
 | `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([networking](networking.md)) |
 | `p2p status` | each network's peer ID, shares and connected peers, from the running gateway ([organizations](p2p.md#status-on-the-command-line)) |
+| `p2p ca rekey` | replace the network's CA key by guardian quorum: `--new-key`, then `--prove` and `--redelegate`; a guardian opens and signs with `--guardian-key` and no admin session; members the old CA admitted stay until revoked ([identity](identity.md#replace-the-ca-key)) |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign a network's recovery ([identity](identity.md#recovery)) |
 
 ## Look after ahto

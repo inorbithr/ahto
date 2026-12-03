@@ -1,4 +1,4 @@
-sym 0 function add in=- exported sig=(a, b) doc=Adds.
+sym 0 function add in=- exported sig=(a, b) lines=6..7 doc=Adds.
 sym 1 function double in=- exported sig=(x)
 sym 2 type Counter in=- sig=-
 sym 3 field #count in=Counter sig=-
