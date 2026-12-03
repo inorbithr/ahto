@@ -568,3 +568,22 @@ hash: objects before the manifest, `latest.json` last; a failed object means no 
 re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
 separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
 credentials, #534 demo timer, #535 download side.
+
+2026-12-03, download side (closes #535 and #526): `ahto bundle fetch` and `bundle.Fetcher`.
+It reads `latest.json`, checks `ManifestSHA256` against the fetched manifest, verifies both
+signatures with `VerifyLatest` and `Verify` against trusted keys, checks the manifest (kind,
+schema, path safety, sizes, lake manifest present), downloads files in parallel into a staging
+directory next to the destination with a size and sha256 check and a retry, runs `Lake.Verify`
+on the staging directory, then swaps it in (old directory moved aside, restored on failure).
+Plain http is accepted only for loopback. `src/objstore` is untouched; a small reader lives in
+`src/bundle` (its client timeout is being changed on another branch). Keys come from `--key`,
+`AHTO_BUNDLE_TRUSTED_KEYS` or a compiled-in list that is empty until the publisher key exists
+(open question 2). Proven with a real crawled lake served by an HTTP test server: a good fetch
+opens and verifies; refused with the old directory unchanged and nothing left beside it: bad
+signature, wrong manifest hash, manifest edited after signing, corrupted object of the right
+size, truncated object, interrupted download, missing object, no `latest.json`, no trusted key,
+plain http to a remote host. Incremental crawl after a download: the test adds two commits to
+the source and crawls into the downloaded lake; the crawl re-fetches the full history (the
+bundle has no mirror) but reads and writes only the two new commits. Not built: the setup
+prompt (needs chunk 3's prompt code, so there is no `ahto setup --download` yet) and a
+free-disk check before downloading.

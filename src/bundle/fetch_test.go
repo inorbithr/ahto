@@ -1,0 +1,360 @@
+package bundle
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake"
+)
+
+// lakeRig is a real crawled lake, published by the real Publisher to the fake bucket, and
+// a public read server over that bucket. mutate changes what a GET of a key returns.
+type lakeRig struct {
+	*rig
+	src    string
+	pub2   ed25519.PublicKey
+	public *httptest.Server
+	mutate func(key string, body []byte) []byte
+	cut    func(key string) bool
+	dest   string
+}
+
+func newLakeRig(t *testing.T) *lakeRig {
+	t.Helper()
+	gittest.RequireGit(t)
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "README.md", "hello\nworld", "first")
+	gittest.Commit(t, src, "sub/a.txt", "a\n", "second")
+	gittest.Commit(t, src, "sub/b.txt", "b\n", "third")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, src)
+
+	l, err := lake.Open(t.Context(), s, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Build(l.Dir(), l.Current(), Meta{Name: "demo", AhtoVersion: "test", CrawledAt: time.Now()})
+	_ = l.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t)
+	r.dir, r.m = s.Dir, m
+	if _, err := r.publisher().Publish(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	lr := &lakeRig{rig: r, src: src, dest: filepath.Join(t.TempDir(), "bundles", "demo")}
+	lr.pub2, _, _ = ed25519.GenerateKey(rand.Reader)
+	lr.public = httptest.NewServer(http.HandlerFunc(lr.serve))
+	t.Cleanup(lr.public.Close)
+	return lr
+}
+
+func crawlInto(t *testing.T, s lake.Settings, src string) crawl.Result {
+	t.Helper()
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func (lr *lakeRig) serve(w http.ResponseWriter, req *http.Request) {
+	key := strings.TrimPrefix(req.URL.Path, "/")
+	body, ok := lr.obj(key)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	if lr.mutate != nil {
+		body = lr.mutate(key, body)
+	}
+	if lr.cut != nil && lr.cut(key) {
+		w.Header().Set("Content-Length", itoa(len(body)))
+		_, _ = w.Write(body[:len(body)/2])
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}
+	_, _ = w.Write(body)
+}
+
+func (lr *lakeRig) fetcher() *Fetcher {
+	return &Fetcher{
+		Base: lr.public.URL, Prefix: "crawls", Trusted: []ed25519.PublicKey{lr.pub}, Dest: lr.dest,
+		Jobs: 3, Attempts: 2, Sleep: func(time.Duration) {}, Out: &bytes.Buffer{},
+	}
+}
+
+// sentinel puts a lake-like folder at dest, to prove a refused fetch leaves it alone.
+func (lr *lakeRig) sentinel(t *testing.T) {
+	t.Helper()
+	if err := os.MkdirAll(lr.dest, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lr.dest, "mine"), []byte("existing lake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (lr *lakeRig) untouched(t *testing.T) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(lr.dest, "mine"))
+	if err != nil || string(b) != "existing lake" {
+		t.Fatalf("the existing lake changed: %q %v", b, err)
+	}
+	ents, _ := os.ReadDir(filepath.Dir(lr.dest))
+	if len(ents) != 1 {
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("a refused fetch left files beside the lake: %v", names)
+	}
+}
+
+func TestFetchInstallsAVerifiedLake(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t) // an older lake at the place is replaced as a whole
+	res, err := lr.fetcher().Fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Files != len(lr.m.Files) || res.Bytes != lr.m.BytesTotal {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(lr.dest, "mine")); err == nil {
+		t.Fatal("the old lake's file is still there")
+	}
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = lr.dest
+	l, err := lake.Open(t.Context(), s, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	if c := l.Verify(); len(c.Problems) != 0 || c.Files == 0 {
+		t.Fatalf("installed lake check = %+v", c)
+	}
+	ents, _ := os.ReadDir(filepath.Dir(lr.dest))
+	if len(ents) != 1 {
+		t.Fatalf("staging or backup left behind: %v", ents)
+	}
+}
+
+func TestFetchRefusals(t *testing.T) {
+	flip := func(b []byte) []byte { c := append([]byte(nil), b...); c[len(c)/2] ^= 0xff; return c }
+	for _, tc := range []struct {
+		name string
+		want string
+		set  func(t *testing.T, lr *lakeRig, f *Fetcher)
+	}{
+		{"bad signature", "signature does not match", func(_ *testing.T, lr *lakeRig, f *Fetcher) {
+			f.Trusted = []ed25519.PublicKey{lr.pub2}
+		}},
+		{"wrong manifest hash", "latest.json says", func(t *testing.T, lr *lakeRig, _ *Fetcher) {
+			// A pointer signed by the right key that names a different manifest hash.
+			l, err := VerifyLatest([]ed25519.PublicKey{lr.pub}, latestBytes(lr.rig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.ManifestSHA256 = strings.Repeat("0", 64)
+			b, _ := SignLatest(lr.pk, l)
+			lr.fs.mu.Lock()
+			lr.fs.objects["crawls/latest.json"] = b
+			lr.fs.mu.Unlock()
+		}},
+		{"manifest edited after signing", "signature does not match", func(t *testing.T, lr *lakeRig, _ *Fetcher) {
+			body, _ := lr.obj("crawls/run1/manifest.json")
+			edited := strings.Replace(string(body), `"demo"`, `"evil"`, 1)
+			l, _ := VerifyLatest([]ed25519.PublicKey{lr.pub}, latestBytes(lr.rig))
+			l.ManifestSHA256 = sha(edited)
+			b, _ := SignLatest(lr.pk, l) // the pointer is honest about the edited bytes
+			lr.fs.mu.Lock()
+			lr.fs.objects["crawls/latest.json"] = b
+			lr.fs.objects["crawls/run1/manifest.json"] = []byte(edited)
+			lr.fs.mu.Unlock()
+		}},
+		{"corrupted object, same size", "sha256", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
+			bad := ObjectKey(dataFile(lr).SHA256)
+			lr.mutate = func(k string, b []byte) []byte {
+				if k == bad {
+					return flip(b)
+				}
+				return b
+			}
+		}},
+		{"truncated object", "bytes, the manifest says", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
+			bad := ObjectKey(dataFile(lr).SHA256)
+			lr.mutate = func(k string, b []byte) []byte {
+				if k == bad {
+					return b[:len(b)-1]
+				}
+				return b
+			}
+		}},
+		{"interrupted download", "unexpected EOF", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
+			bad := ObjectKey(dataFile(lr).SHA256)
+			lr.cut = func(k string) bool { return k == bad }
+		}},
+		{"object missing", "HTTP 404", func(_ *testing.T, lr *lakeRig, _ *Fetcher) {
+			bad := ObjectKey(dataFile(lr).SHA256)
+			lr.fs.mu.Lock()
+			delete(lr.fs.objects, bad)
+			lr.fs.mu.Unlock()
+		}},
+		{"no latest.json", "HTTP 404", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Prefix = "nothing-here" }},
+		{"no trusted key", "no trusted key", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Trusted = nil }},
+		{"plain http to a remote host", "must be https", func(_ *testing.T, _ *lakeRig, f *Fetcher) { f.Base = "http://lake.example.com" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lr := newLakeRig(t)
+			lr.sentinel(t)
+			f := lr.fetcher()
+			tc.set(t, lr, f)
+			_, err := f.Fetch(t.Context())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want one with %q", err, tc.want)
+			}
+			lr.untouched(t)
+		})
+	}
+}
+
+func TestFetchStopsWhenCancelled(t *testing.T) {
+	lr := newLakeRig(t)
+	lr.sentinel(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	lr.mutate = func(k string, b []byte) []byte {
+		if strings.HasPrefix(k, "objects/") {
+			cancel()
+		}
+		return b
+	}
+	if _, err := lr.fetcher().Fetch(ctx); err == nil {
+		t.Fatal("want an error")
+	}
+	lr.untouched(t)
+}
+
+func TestFetchRetriesATransientError(t *testing.T) {
+	lr := newLakeRig(t)
+	bad := ObjectKey(dataFile(lr).SHA256)
+	hits := 0
+	lr.mutate = func(k string, b []byte) []byte {
+		if k == bad {
+			hits++
+			if hits == 1 {
+				return b[:1]
+			}
+		}
+		return b
+	}
+	if _, err := lr.fetcher().Fetch(t.Context()); err == nil {
+		// A short body is a bad object and is retried once, as the RFC says.
+		if hits < 2 {
+			t.Fatalf("object requested %d times", hits)
+		}
+		return
+	}
+	t.Fatal("a body that is right on the second try should install")
+}
+
+func TestParseManifestRefusals(t *testing.T) {
+	lr := newLakeRig(t)
+	good := lr.m
+	for name, edit := range map[string]func(m *Manifest){
+		"path leaves the lake":  func(m *Manifest) { m.Files[0].Path = "../outside"; m.LakeManifest = m.Files[0].Path },
+		"absolute path":         func(m *Manifest) { m.Files[0].Path = "/etc/passwd"; m.LakeManifest = m.Files[0].Path },
+		"newer schema":          func(m *Manifest) { m.StorageSchemaVersion = lake.SchemaVersion + 1 },
+		"newer format":          func(m *Manifest) { m.LakeFormat = lake.Format + 1 },
+		"newer v":               func(m *Manifest) { m.V = V + 1 },
+		"wrong kind":            func(m *Manifest) { m.Kind = "other" },
+		"short hash":            func(m *Manifest) { m.Files[0].SHA256 = "abc" },
+		"sizes do not add up":   func(m *Manifest) { m.BytesTotal++ },
+		"lake manifest missing": func(m *Manifest) { m.LakeManifest = "manifest/none.json" },
+	} {
+		m := good
+		m.Files = append([]File(nil), good.Files...)
+		edit(&m)
+		b, _ := m.Encode()
+		if _, err := ParseManifest(b); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	b, _ := good.Encode()
+	if _, err := ParseManifest(b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The real test of RFC 0044's open question: after a download, a crawl of the same
+// repository adds only the commits the download does not have.
+func TestIncrementalCrawlAfterFetch(t *testing.T) {
+	lr := newLakeRig(t)
+	if _, err := lr.fetcher().Fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Commit(t, lr.src, "sub/c.txt", "c\n", "fourth")
+	gittest.Commit(t, lr.src, "README.md", "changed\n", "fifth")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = lr.dest
+	res := crawlInto(t, s, lr.src)
+	if res.NewCommits != 2 {
+		t.Fatalf("crawl after fetch added %d commits, want 2: %+v", res.NewCommits, res)
+	}
+	l, err := lake.Open(t.Context(), s, lake.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	commits, err := lake.ReadTable[lake.CommitRow](l, lake.TableCommits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 5 {
+		t.Fatalf("lake holds %d commits, want 5", len(commits))
+	}
+	if c := l.Verify(); len(c.Problems) != 0 {
+		t.Fatalf("lake after the crawl: %v", c.Problems)
+	}
+}
+
+func dataFile(lr *lakeRig) File {
+	for _, f := range lr.m.Files {
+		if strings.HasPrefix(f.Path, "data/") && f.Bytes > 8 {
+			return f
+		}
+	}
+	panic("no data file")
+}
+
+func sha(s string) string {
+	return strings.TrimSpace(digestHex([]byte(s)))
+}
+
+func digestHex(b []byte) string { return digest.Hex(digest.Full, b) }

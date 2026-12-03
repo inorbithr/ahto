@@ -1,0 +1,470 @@
+package bundle
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake"
+)
+
+// Limits on what a reader accepts before it has verified anything.
+const (
+	maxDocument = 256 << 20 // manifest.json; a lake of millions of files still fits
+	maxLatest   = 1 << 20
+	maxSig      = 1 << 16
+)
+
+// Fetcher is the reader side of a bundle: it reads latest.json, checks it and the manifest
+// against the trusted keys, downloads every file into a staging directory beside Dest,
+// verifies the staged lake, and only then renames it into place. A failure at any step
+// removes the staging directory and leaves Dest as it was.
+type Fetcher struct {
+	// Base is the public base URL, https://lake.ahto.dev. Plain http is accepted for a
+	// loopback address only.
+	Base string
+	// Prefix is the bucket prefix whose latest.json is read, for example ahto.
+	Prefix string
+	// Trusted are the public keys a signature must check against.
+	Trusted []ed25519.PublicKey
+	// Dest is the lake directory the bundle is installed as.
+	Dest string
+	// Jobs is how many files download at once; 0 is 4.
+	Jobs int
+	// Attempts is how many times one request or file is tried; 0 is 3.
+	Attempts int
+	Client   *http.Client
+	// Sleep waits between attempts; nil is time.Sleep.
+	Sleep func(time.Duration)
+	// Out gets one plain line per step; nil is silent.
+	Out io.Writer
+
+	mu sync.Mutex
+}
+
+// FetchResult says what a fetch installed.
+type FetchResult struct {
+	Latest   Latest
+	Manifest Manifest
+	Files    int
+	Bytes    int64
+	Dest     string
+}
+
+func (f *Fetcher) line(format string, a ...any) {
+	if f.Out == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, _ = fmt.Fprintf(f.Out, format+"\n", a...)
+}
+
+func (f *Fetcher) attempts() int {
+	if f.Attempts > 0 {
+		return f.Attempts
+	}
+	return 3
+}
+
+func (f *Fetcher) client() *http.Client {
+	if f.Client != nil {
+		return f.Client
+	}
+	return &http.Client{Timeout: 10 * time.Minute}
+}
+
+func (f *Fetcher) wait(try int) {
+	d := time.Duration(1<<try) * 250 * time.Millisecond
+	if f.Sleep != nil {
+		f.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+// keyURL is the public URL of a bucket key.
+func (f *Fetcher) keyURL(key string) (string, error) {
+	u, err := url.Parse(strings.TrimRight(f.Base, "/"))
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("bundle: %q is not a base URL", f.Base)
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || (u.Scheme == "http" && !isLoopback(u.Hostname())) {
+		return "", fmt.Errorf("bundle: the base URL must be https (http is only for 127.0.0.1), got %q", u.Scheme)
+	}
+	return u.String() + "/" + key, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// get reads one document of at most limit bytes, retrying a network error or a 5xx.
+func (f *Fetcher) get(ctx context.Context, key string, limit int64) ([]byte, error) {
+	var last error
+	for try := 0; try < f.attempts(); try++ {
+		if try > 0 {
+			f.wait(try)
+		}
+		var b []byte
+		err := f.open(ctx, key, func(r io.Reader) error {
+			var err error
+			b, err = io.ReadAll(io.LimitReader(r, limit+1))
+			return err
+		})
+		if err == nil && int64(len(b)) > limit {
+			return nil, fmt.Errorf("bundle: %s is larger than %d bytes", key, limit)
+		}
+		if err == nil {
+			return b, nil
+		}
+		if last = err; !retryable(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, last
+}
+
+// statusError is an HTTP answer that is not 200.
+type statusError struct {
+	key  string
+	code int
+}
+
+func (e statusError) Error() string { return fmt.Sprintf("bundle: GET %s: HTTP %d", e.key, e.code) }
+
+func retryable(err error) bool {
+	var s statusError
+	if errors.As(err, &s) {
+		return s.code >= 500 || s.code == http.StatusTooManyRequests
+	}
+	return !errors.Is(err, context.Canceled)
+}
+
+// open GETs key and hands the body to read.
+func (f *Fetcher) open(ctx context.Context, key string, read func(io.Reader) error) error {
+	u, err := f.keyURL(key)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := f.client().Do(req) //nolint:gosec // the URL is the base the user named plus a key from a signed manifest
+	if err != nil {
+		return fmt.Errorf("bundle: GET %s: %w", key, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return statusError{key, resp.StatusCode}
+	}
+	return read(resp.Body)
+}
+
+// Fetch downloads and installs the newest bundle of the prefix.
+func (f *Fetcher) Fetch(ctx context.Context) (res FetchResult, err error) {
+	if len(f.Trusted) == 0 {
+		return res, errors.New("bundle: no trusted key; name the publisher's public key")
+	}
+	prefix, err := Prefix(f.Prefix)
+	if err != nil {
+		return res, err
+	}
+	if f.Dest == "" {
+		return res, errors.New("bundle: a destination directory is required")
+	}
+	dest, err := filepath.Abs(f.Dest)
+	if err != nil {
+		return res, err
+	}
+	res.Dest = dest
+	raw, err := f.get(ctx, prefix+"/latest.json", maxLatest)
+	if err != nil {
+		return res, err
+	}
+	latest, err := VerifyLatest(f.Trusted, raw)
+	if err != nil {
+		return res, err
+	}
+	res.Latest = latest
+	mkey, err := manifestKey(prefix, latest)
+	if err != nil {
+		return res, err
+	}
+	m, err := f.manifest(ctx, mkey, latest)
+	if err != nil {
+		return res, err
+	}
+	res.Manifest = m
+	f.line("bundle %s (%s): %d files, %d bytes", m.Name, latest.ID, len(m.Files), m.BytesTotal)
+
+	parent := filepath.Dir(dest)
+	if err := os.MkdirAll(parent, 0o750); err != nil {
+		return res, err
+	}
+	stage, err := os.MkdirTemp(parent, ".fetch-"+filepath.Base(dest)+"-")
+	if err != nil {
+		return res, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	if err = f.download(ctx, stage, m); err != nil {
+		return res, err
+	}
+	f.line("verify the staged lake")
+	if err = verifyStaged(ctx, stage); err != nil {
+		return res, err
+	}
+	if err = install(stage, dest); err != nil {
+		return res, err
+	}
+	res.Files, res.Bytes = len(m.Files), m.BytesTotal
+	f.line("installed %s", dest)
+	return res, nil
+}
+
+// manifestKey is where the signed pointer says the manifest is, held to the prefix.
+func manifestKey(prefix string, l Latest) (string, error) {
+	if !strings.HasPrefix(l.Manifest, prefix+"/") || path.Clean(l.Manifest) != l.Manifest || !strings.HasSuffix(l.Manifest, "/manifest.json") {
+		return "", fmt.Errorf("bundle: latest.json points at %q, outside %s/", l.Manifest, prefix)
+	}
+	return l.Manifest, nil
+}
+
+// manifest reads manifest.json, checks it against the hash in latest.json and its
+// signature, and checks that it is a document this ahto reads.
+func (f *Fetcher) manifest(ctx context.Context, key string, l Latest) (Manifest, error) {
+	body, err := f.get(ctx, key, maxDocument)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if got := digest.Hex(digest.Full, body); got != l.ManifestSHA256 {
+		return Manifest{}, fmt.Errorf("bundle: manifest.json hashes to %s, latest.json says %s", got, l.ManifestSHA256)
+	}
+	sig, err := f.get(ctx, strings.TrimSuffix(key, ".json")+".sig", maxSig)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := Verify(f.Trusted, DomainManifest, body, sig); err != nil {
+		return Manifest{}, err
+	}
+	return ParseManifest(body)
+}
+
+// ParseManifest reads signed manifest bytes and refuses a document this ahto does not
+// read: another kind, a newer version or lake format or schema, a path that leaves the
+// lake, a malformed hash or a size total that is not the sum of the files.
+func ParseManifest(body []byte) (Manifest, error) {
+	var m Manifest
+	if err := json.Unmarshal(body, &m); err != nil {
+		return Manifest{}, fmt.Errorf("bundle: manifest.json: %w", err)
+	}
+	if m.Kind != KindManifest || m.V < 1 || m.V > V {
+		return Manifest{}, fmt.Errorf("bundle: manifest is %q v%d, not a bundle this ahto reads", m.Kind, m.V)
+	}
+	if m.StorageSchemaVersion > lake.SchemaVersion {
+		return Manifest{}, fmt.Errorf("bundle: storage schema %d is newer than this ahto's %d; upgrade ahto", m.StorageSchemaVersion, lake.SchemaVersion)
+	}
+	if m.LakeFormat != lake.Format {
+		return Manifest{}, fmt.Errorf("bundle: lake format %d is not %d, the one this ahto reads", m.LakeFormat, lake.Format)
+	}
+	var total int64
+	seen := map[string]bool{}
+	hasLakeManifest := false
+	for _, f := range m.Files {
+		if f.Path == "" || path.Clean(f.Path) != f.Path || strings.Contains(f.Path, `\`) || !filepath.IsLocal(filepath.FromSlash(f.Path)) {
+			return Manifest{}, fmt.Errorf("bundle: file name %q leaves the lake", f.Path)
+		}
+		if seen[f.Path] {
+			return Manifest{}, fmt.Errorf("bundle: %s is listed twice", f.Path)
+		}
+		seen[f.Path] = true
+		if b, err := hex.DecodeString(f.SHA256); err != nil || len(b) != 32 || strings.ToLower(f.SHA256) != f.SHA256 {
+			return Manifest{}, fmt.Errorf("bundle: %s has a malformed sha256", f.Path)
+		}
+		if f.Bytes < 0 {
+			return Manifest{}, fmt.Errorf("bundle: %s has a negative size", f.Path)
+		}
+		total += f.Bytes
+		hasLakeManifest = hasLakeManifest || f.Path == m.LakeManifest
+	}
+	if total != m.BytesTotal {
+		return Manifest{}, fmt.Errorf("bundle: files add up to %d bytes, the manifest says %d", total, m.BytesTotal)
+	}
+	if !hasLakeManifest {
+		return Manifest{}, fmt.Errorf("bundle: the lake manifest %q is not in the file list", m.LakeManifest)
+	}
+	return m, nil
+}
+
+// errBadObject marks a body that is not the file the manifest names.
+var errBadObject = errors.New("bundle: the object is not the file the manifest names")
+
+// download fetches every file of m into stage, a few at a time, and stops at the first
+// failure.
+func (f *Fetcher) download(ctx context.Context, stage string, m Manifest) error {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	jobs := f.Jobs
+	if jobs <= 0 {
+		jobs = 4
+	}
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+		next  = make(chan File)
+	)
+	for range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for file := range next {
+				if err := f.file(ctx, root, file); err != nil {
+					mu.Lock()
+					if first == nil {
+						first = err
+						cancel()
+					}
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+feed:
+	for _, file := range m.Files {
+		select {
+		case next <- file:
+		case <-ctx.Done():
+			break feed
+		}
+	}
+	close(next)
+	wg.Wait()
+	if first != nil {
+		return first
+	}
+	return ctx.Err()
+}
+
+// file downloads one file into the staging root and checks its size and sha256 as it
+// streams. A bad body is deleted and tried again, then fails.
+func (f *Fetcher) file(ctx context.Context, root *os.Root, file File) error {
+	var last error
+	for try := 0; try < f.attempts(); try++ {
+		if try > 0 {
+			f.wait(try)
+		}
+		err := f.openFile(ctx, root, file)
+		if err == nil {
+			f.line("get   %s  %d bytes", file.Path, file.Bytes)
+			return nil
+		}
+		_ = root.Remove(filepath.FromSlash(file.Path))
+		if last = fmt.Errorf("%s: %w", file.Path, err); !retryable(err) || ctx.Err() != nil {
+			break
+		}
+	}
+	return last
+}
+
+func (f *Fetcher) openFile(ctx context.Context, root *os.Root, file File) error {
+	name := filepath.FromSlash(file.Path)
+	if dir := filepath.Dir(name); dir != "." {
+		if err := root.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+	}
+	return f.open(ctx, ObjectKey(file.SHA256), func(r io.Reader) error {
+		out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		sum, n, err := digest.Reader(io.TeeReader(io.LimitReader(r, file.Bytes+1), out))
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		switch {
+		case err != nil:
+			return err
+		case n != file.Bytes:
+			return fmt.Errorf("%w: %d bytes, the manifest says %d", errBadObject, n, file.Bytes)
+		case sum != file.SHA256:
+			return fmt.Errorf("%w: sha256 %s, the manifest says %s", errBadObject, sum, file.SHA256)
+		}
+		return nil
+	})
+}
+
+// verifyStaged opens the staged lake and runs Lake.Verify on it.
+func verifyStaged(ctx context.Context, dir string) error {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = dir
+	l, err := lake.Open(ctx, s, lake.Read)
+	if err != nil {
+		return fmt.Errorf("bundle: the downloaded lake does not open: %w", err)
+	}
+	defer func() { _ = l.Close() }()
+	if c := l.Verify(); len(c.Problems) > 0 {
+		return fmt.Errorf("bundle: the downloaded lake does not verify: %s", strings.Join(c.Problems, "; "))
+	}
+	return nil
+}
+
+// install renames the staged directory to dest. An existing dest is moved aside first and
+// put back if the rename fails, so dest is always either the old lake or the new one.
+func install(stage, dest string) error {
+	var old string
+	if _, err := os.Lstat(dest); err == nil {
+		var b [4]byte
+		_, _ = rand.Read(b[:])
+		old = dest + ".old-" + hex.EncodeToString(b[:])
+		if err := os.Rename(dest, old); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(stage, dest); err != nil {
+		if old != "" {
+			_ = os.Rename(old, dest)
+		}
+		return err
+	}
+	if old != "" {
+		_ = os.RemoveAll(old)
+	}
+	if root, err := os.OpenRoot(filepath.Dir(dest)); err == nil {
+		_ = atomicfile.SyncDir(root, ".")
+		_ = root.Close()
+	}
+	return nil
+}
