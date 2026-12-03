@@ -72,7 +72,7 @@ lake:
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
     answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
-    search_memory: 512MiB        # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
+    search_memory: 1GiB          # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
     slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
