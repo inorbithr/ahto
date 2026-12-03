@@ -15,7 +15,7 @@ site=${DOMAIN:+https://$DOMAIN and }http://:80
 named=
 [[ -n ${DOMAIN:-} ]] && named=$(printf '%s {\n\timport demo\n}\n' "$DOMAIN")$'\n'
 
-apt-get install -y -qq caddy ufw git time python3 >/dev/null
+apt-get install -y -qq caddy ufw git time python3 jq >/dev/null
 
 id ahto >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto --create-home --shell /usr/sbin/nologin ahto
 install -d -o ahto -g ahto /var/lib/ahto/lake
