@@ -1027,3 +1027,38 @@ func TestSnapshotAt(t *testing.T) {
 		t.Error("the current snapshot changed by the replay")
 	}
 }
+
+// An admit with no person makes the peer a workload and rebinds the peer if it is bound
+// already, so the log refuses one for a peer that is live as a workload or as a person's
+// device, and takes it again once the peer is revoked (#571).
+func TestApplyRefusesWorkloadAdmitOfLivePeer(t *testing.T) {
+	f, device, _ := admitted(t)
+	workload := randomID(t)
+	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(workload), []byte("svc"), nil}})
+	old, err := f.log.Add(f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(workload), []byte("svc"), nil}})
+	if err != nil {
+		t.Fatalf("a log below reader %d replays an older double admit: %v", admitReader, err)
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(workload), hashOf(old)}})
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: admitReader})
+	admit := func(id peer.ID) ([]byte, error) {
+		return f.log.Add(f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("svc"), nil}})
+	}
+	first, err := admit(workload)
+	if err != nil {
+		t.Fatalf("first admit: %v", err)
+	}
+	if _, err := admit(workload); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("second admit of a live workload = %v, want ErrBadEntry", err)
+	}
+	if _, err := admit(device); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("admit of a person's live device = %v, want ErrBadEntry", err)
+	}
+	if g, ok := f.log.Snapshot().Lookup(device); !ok || g.Person != "p1" {
+		t.Fatalf("the device was rebound: %+v", g)
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(workload), hashOf(first)}})
+	if _, err := admit(workload); err != nil {
+		t.Fatalf("admit after a revoke: %v", err)
+	}
+}

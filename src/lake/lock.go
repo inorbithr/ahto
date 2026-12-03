@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // lockPoll is how often a waiting writer tries the lock again.
@@ -51,10 +53,8 @@ func lock(ctx context.Context, f *os.File, wait time.Duration) error {
 			}
 			note = time.Now()
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(min(lockPoll, time.Until(deadline))):
+		if err := tick.Sleep(ctx, min(lockPoll, time.Until(deadline))); err != nil {
+			return err
 		}
 	}
 }

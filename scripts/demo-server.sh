@@ -15,7 +15,7 @@ site=${DOMAIN:+https://$DOMAIN and }http://:80
 named=
 [[ -n ${DOMAIN:-} ]] && named=$(printf '%s {\n\timport demo\n}\n' "$DOMAIN")$'\n'
 
-apt-get install -y -qq caddy ufw git time python3 >/dev/null
+apt-get install -y -qq caddy ufw git time python3 jq >/dev/null
 
 id ahto >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto --create-home --shell /usr/sbin/nologin ahto
 install -d -o ahto -g ahto /var/lib/ahto/lake
@@ -65,6 +65,9 @@ Wants=network-online.target
 User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
+# New lake files come out group-readable (0640, dirs 0750): ahto-bundle.service reads the
+# lake as ahto-publish through the ahto group.
+UMask=0027
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml serve
 Restart=always
 RestartSec=2
@@ -80,18 +83,39 @@ ReadWritePaths=/var/lib/ahto
 WantedBy=multi-user.target
 EOF
 
+# One alert for every timer's service (#550): OnFailure= starts this, which logs at crit and,
+# when the owner made /etc/ahto/alert.env with AHTO_ALERT_WEBHOOK, posts to that webhook.
+# The file is optional (the leading - in EnvironmentFile); the repository holds no value.
+cat >/etc/systemd/system/ahto-failed@.service <<'EOF'
+[Unit]
+Description=alert that %i failed
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+EnvironmentFile=-/etc/ahto/alert.env
+ExecStart=/opt/ahto/src/scripts/unit-failed.sh %i
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+EOF
+
 # The advisory feeds (OSV, KEV, EPSS) are refreshed by a timer through the CLI, which
 # waits for the lake lock like a crawl; the gateway picks up the new manifest itself.
 cat >/etc/systemd/system/ahto-advisories.service <<'EOF'
 [Unit]
 Description=ahto advisory feeds refresh
 After=network-online.target ahto.service
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
 User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
+UMask=0027
 ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error security sync
 MemoryMax=3G
 CPUWeight=20
@@ -123,6 +147,7 @@ install -d -o ahto -g ahto -m 755 /srv/ahto-site/speed
 cat >/etc/systemd/system/ahto-speed.service <<'EOF'
 [Unit]
 Description=ahto speed pass for the site
+OnFailure=ahto-failed@%n.service
 After=network-online.target
 Wants=network-online.target
 
@@ -149,6 +174,59 @@ Description=run the ahto speed pass every night at a quiet hour
 [Timer]
 OnCalendar=*-*-* 03:30:00 UTC
 RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# Language bundles (atlas/rfc/0044, chunk 6): a timer publishes go, rust and kernel as signed
+# bundles when a tip moved and a week has passed. It runs as its own user, so the signing
+# key and the bucket credentials in /etc/ahto/publish.env (0640 root:ahto-publish, made by
+# the owner, never by this script) are not readable by ahto, which serves the web. The user
+# reads the lake through the ahto group, read-only: ReadOnlyPaths, no lock, no write. With
+# no env file the unit is skipped cleanly (ConditionPathExists); with an env file and no
+# AHTO_PUBLISH_BUNDLES the script exits 0.
+id ahto-publish >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto-publish --create-home --shell /usr/sbin/nologin --groups ahto ahto-publish
+install -d -o ahto-publish -g ahto-publish -m 700 /var/lib/ahto-publish
+chmod g+rx /var/lib/ahto
+# Lake files written before UMask=0027 (and before the lake wrote 0640) may be owner-only:
+# open the lake, and only the lake, to the group once, before the timer is enabled. Idempotent.
+[[ -d /var/lib/ahto/lake ]] && chmod -R g+rX /var/lib/ahto/lake
+cat >/etc/systemd/system/ahto-bundle.service <<'EOF'
+[Unit]
+Description=ahto language bundles to S3-compatible storage
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/ahto/publish.env
+OnFailure=ahto-failed@%n.service
+
+[Service]
+Type=oneshot
+User=ahto-publish
+Group=ahto-publish
+SupplementaryGroups=ahto
+EnvironmentFile=/etc/ahto/publish.env
+Environment=AHTO_ENV=production
+ExecStart=/opt/ahto/src/scripts/bundle-publish.sh
+TimeoutStartSec=12h
+MemoryMax=3G
+CPUWeight=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/var/lib/ahto
+ReadWritePaths=/var/lib/ahto-publish
+EOF
+
+cat >/etc/systemd/system/ahto-bundle.timer <<'EOF'
+[Unit]
+Description=look for a moved language tip every night; the script decides if a bundle is due
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 UTC
+RandomizedDelaySec=30min
 
 [Install]
 WantedBy=timers.target
@@ -261,6 +339,7 @@ systemctl enable --now ahto >/dev/null
 systemctl restart ahto
 systemctl enable --now ahto-advisories.timer >/dev/null
 systemctl enable --now ahto-speed.timer >/dev/null
+systemctl enable --now ahto-bundle.timer >/dev/null
 caddy validate --config /etc/caddy/Caddyfile >/dev/null
 systemctl enable caddy >/dev/null
 systemctl reload-or-restart caddy

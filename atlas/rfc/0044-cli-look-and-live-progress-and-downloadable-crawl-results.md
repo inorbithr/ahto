@@ -472,8 +472,19 @@ Signing keeps the key format ahto already has: the publisher key is a libp2p ed2
 file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
 (`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
 a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
-pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
-environment variables, never from flags, and no output or error prints them.
+pair a new pointer with an old signature. Credentials come only from environment
+variables, never from flags, and no output or error prints them. For R2 (issue 533) the
+publisher takes a Cloudflare API token, the account id and the parent access key id
+(`AHTO_PUBLISH_R2_API_TOKEN`, `_ACCOUNT_ID`, `_PARENT_KEY_ID`) and calls `POST
+/accounts/{account}/r2/temp-access-credentials` for credentials with an `actions` list (HeadObject, GetObject, PutObject and the six multipart actions; no delete, so not `object-read-write`), one hour,
+limited to the bucket and the prefixes `objects/` and `<prefix>/`. It signs every request with
+the returned key and `x-amz-security-token`. The Client asks a credentials source on every
+request, and the R2 source fetches new credentials five minutes before expiry, so an upload
+longer than one TTL keeps valid credentials. Source: Cloudflare API reference, R2 temporary
+credentials, https://developers.cloudflare.com/api/resources/r2/subresources/temporary_credentials/methods/create/
+(fetched 2026-12-03; the body field is `bucket`, one name). The old pair
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` is gone (issue 562, owner's call
+2026-12-03): the three R2 settings are required, and there is no MinIO or S3 path.
 
 Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
 sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
@@ -496,8 +507,7 @@ for that resume (a bucket lifecycle rule should expire old ones); one that faile
 a 4xx is aborted; a 200 answer to Complete that carries an error of InternalError,
 ServiceUnavailable or SlowDown counts as a 5xx and keeps the upload. The listings of uploads
 and of parts are read page by page, and the read of the file stops at one byte over the signed
-size. R2 temporary scoped credentials would be better than a long-lived key pair and
-are a follow-up; the publisher has not been run against the live bucket. Not proven live:
+size. The publisher has not been run against the live bucket. Not proven live:
 that R2 returns ChecksumSHA256 in ListParts (without it every part is sent again, which is
 safe) and that R2 honours If-None-Match on CompleteMultipartUpload (without it an IfAbsent
 publish of a large object could overwrite); both are in #551, and the lifecycle rule for old
@@ -591,6 +601,52 @@ re-run skips present objects; no secret in output; sign/verify tamper, wrong key
 separation. Not proven live. Follow-ups: #531 release job, #533 scoped
 credentials, #534 demo timer, #535 download side.
 
+2026-12-03, demo timer (chunk 6, #534, closes it): `ahto bundle publish` was missing the
+three things a timer needs, so they are in the command, in Go, tested, not in shell.
+`--state-file` remembers the last publish (a digest of every live repository's complete tips,
+the time, the ids). A run publishes only when that digest moved (`TipsOf`) and
+`--min-interval` has passed (`State.Due`), checked from the lake manifest before any file is
+hashed, so a skip on the kernel lake costs nothing. `--keep N` deletes the manifest and
+signature of the oldest ids (`objstore.Client.Delete`, `Publisher.Prune`); the shared objects
+stay, because a reference count across `ahto/` and `languages/` is needed to remove them (a
+follow-up). The lake opens in `lake.Read`: no lock, no write. `scripts/bundle-publish.sh`
+loops over `AHTO_PUBLISH_BUNDLES` (`go=<lake dir> ...`, prefix `languages/<name>`), and
+`scripts/demo-server.sh` adds `ahto-bundle.service` and `.timer` (nightly, one run at a
+time, 168h minimum). The unit runs as the `ahto-publish` user, which reads the lake through
+the `ahto` group on read-only paths; the key and the bucket credentials live in
+`/etc/ahto/publish.env` (0640 root:ahto-publish, made by the owner), so the web process's
+user cannot read them. With no env file the unit is skipped (`ConditionPathExists`); with
+one and no `AHTO_PUBLISH_BUNDLES` the script exits 0. Proven: tip digest ignores order and
+removed repositories, schedule table (first, unchanged, too soon, due), state round trip,
+prune against a fake bucket, and a CLI run through crawl, publish, skip, skip too soon,
+publish and prune. Not proven live: the owner's bucket and key do not exist, and the demo
+holds one lake, so the per-language lake directories in `AHTO_PUBLISH_BUNDLES` must exist
+first.
+
+2026-12-03, demo timer review fixes (#546): the review found the group read of the lake was
+not real. The lake's folders were 0750 but every file went through `atomicfile.Create`, which
+is 0600, so the `ahto-publish` user could not read a parquet file, a manifest or a seen
+index. Decision: `atomicfile.CreateShared` and `WriteInShared` (0640 less the umask) for the
+lake's own files (parquet writer, manifests, `current`, marker, seen indexes); the lock file
+and every other durable file (keys, sessions, caches) stay 0600. `UMask=0027` on `ahto.service`
+and `ahto-advisories.service` covers files DuckDB's COPY writes, and `demo-server.sh` runs
+`chmod -R g+rX` on `/var/lib/ahto/lake` only (not the identity files beside it) once before the
+timer is enabled. Proven by `TestLakeIsGroupReadable` (a crawl under umask 027: every folder
+group-enterable, every file but the lock group-readable) and `TestSharedModeIsGroupReadable`.
+Also: an empty lake is never due (`TipsOf` returns "" and `Due` refuses it), `State.Add`
+moves a reused id to the end so `Prune` cannot delete the newest bundle, and `State.Save`
+syncs the temporary file and the folder before and after the rename. A failed-unit alert for
+`ahto-bundle.service` is a follow-up issue, not built.
+
+2026-12-03, publisher review leftovers (fix/bundle-review-leftovers, refs #535): `latest.sig`
+removed from the package doc (the signature is embedded in `latest.json`); `objstore` now uses
+a client with a 2 hour timeout instead of `http.DefaultClient`, and its retry wait ends when
+the context does (tested); `bundle.Build` tests for a size mismatch and for names that escape
+the bundle root; the missing-settings check moved to `checkPublishEnv` and is tested to name
+variables and never values; `Publisher.Now` kept, it is the same clock injection the repo uses
+elsewhere (`source`, `depwatch`, `task`), and is now commented as such. The download side
+(#535) must check `latest.json`'s `ManifestSHA256` against the manifest it fetches.
+
 2026-12-03, multipart (PR for #532): `src/objstore/multipart.go` (create, part, list, complete,
 abort, resume by part, part size rules), `src/objstore/objstoretest` (one in-memory S3 that
 checks signatures with the query string, signed body hashes and part checksums; the bundle
@@ -634,3 +690,5 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 2026-12-03, flaky `TestFailedObjectPublishesNoManifest` (#573): cause was in the test's fake bucket, not the publisher. When fail-fast cancels the other uploads, the client closes a request mid-body. the bucket fake's `ServeHTTP` ignored the `io.ReadAll` error, took the torn body, and `verify` reported "body does not match its signed sha256" with `t.Errorf`. Evidence: `go test -tags=duckdb_arrow -race -count=200 -run TestFailedObjectPublishesNoManifest ./src/bundle/` failed 5 of 200 runs before, 0 of 400 after. The publisher is not at fault: a torn request never reaches `objects`, so no partial object is stored or trusted, and the manifest is still withheld. Fix: on a body read error the fake drops the request, as a real bucket does, and still checks the hash of every complete body. One fake, no second one added. After #553 moved the fake into `src/objstore/objstoretest`, main already carried this same fix there (the read-error return), so this PR keeps only this record.
 
 2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
+
+2026-12-03, R2 settings only (#562): the release job's `bundle` steps pass `AHTO_PUBLISH_R2_API_TOKEN`, `AHTO_PUBLISH_R2_ACCOUNT_ID` and `AHTO_PUBLISH_R2_PARENT_KEY_ID` (to the publish step and the presence gate only; the crawl step has none) instead of the key pair, and the gate names them when unset. The key pair is removed from the code too: `publishSettings` in `cli/bundle.go` is the one reader (six names, one error that names the missing ones and no value), and `bundlePublish` always takes temporary credentials through the existing `objstore.TempSource` and `objstore.TempRequest` (r2temp.go, #545), so nothing was added to `src/objstore` and there is no second reader. Decided: a no-API storage path (MinIO, S3) is not a use case for the release or the demo timer, and two credential paths doubled the settings to test; a later need can come back as its own issue. The schedule test now runs through the `objstoretest` fake plus a small Cloudflare API fake and proves the session token signs every request. `docs/development.md`, `docs/commands.md`, `scripts/bundle-publish.sh` and the demo study name the new settings. The three R2 secrets already exist in the repository (checked by name, 2026-12-03). The same check found the endpoint and bucket are repository variables, not secrets, so the job now reads them as `vars.` (it read `secrets.` and would have skipped); `AHTO_PUBLISH_KEY` is not set yet. Not proven live: a tagged release.

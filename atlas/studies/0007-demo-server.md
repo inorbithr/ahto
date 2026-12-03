@@ -1282,6 +1282,58 @@ ready pull request, then deploy.
 - **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
   secret, token, home path, private marker, unmasked email or IPv4 address.
 
+## Bundle timer (2026-12-03, not deployed)
+
+Asked in #534 (RFC 0044, chunk 6): publish go, rust and kernel bundles from the demo. Built
+in the repository, not yet on the server, and it cannot run until the owner makes a bucket
+and a signing key.
+
+- `scripts/demo-server.sh` adds `ahto-bundle.service` and `ahto-bundle.timer` (nightly
+  04:30 UTC, the script decides whether a bundle is due). The unit runs as a new system user,
+  `ahto-publish`, not `ahto`. It reads the lake through the `ahto` group on `ReadOnlyPaths`
+  and writes only `/var/lib/ahto-publish` (state files, the key if made there).
+- Settings are in `/etc/ahto/publish.env`, 0640 root:ahto-publish, created by hand. The
+  repository holds no value. Without the file systemd skips the unit
+  (`ConditionPathExists`), so a server without a bucket stays green. Names:
+  `AHTO_PUBLISH_BUNDLES`, `AHTO_PUBLISH_S3_ENDPOINT`, `_BUCKET`, the three `AHTO_PUBLISH_R2_*` names, `AHTO_PUBLISH_KEY_FILE`, and optionally
+  `AHTO_PUBLISH_MIN_INTERVAL` (168h) and `AHTO_PUBLISH_KEEP` (3).
+- To switch on, after a deploy: create the user and units by running `demo-server.sh`,
+  make the env file, `sudo -u ahto-publish ahto bundle key` for the public key, then start
+  the service once and read its log. Check that the lake files are group-readable by `ahto`.
+- The demo has one lake. `AHTO_PUBLISH_BUNDLES` names one lake directory per language, so
+  each must be its own lake (a `lake.locations` entry per organization, or a separate
+  crawl) before the timer has anything to publish.
+
+## Failed-timer alert (2026-12-03, #550, not deployed)
+
+Asked in #550: a failed `ahto-bundle.service` showed only in the journal. Searched first:
+`scripts/`, `deploy.sh`, `demo-server.sh` and this study hold no `OnFailure=`, no alert unit,
+no mail or webhook path. The only checks are the HTTP checks a deploy runs by hand. So there
+was nothing to extend, and one small channel is added, used by every timer's service instead
+of one per unit (the advisories and speed services had the same gap).
+
+- `ahto-failed@.service` (made by `demo-server.sh`) runs `scripts/unit-failed.sh <unit>`.
+  `ahto-bundle.service`, `ahto-advisories.service` and `ahto-speed.service` name it with
+  `OnFailure=ahto-failed@%n.service`. `ahto.service` is not included: it restarts itself.
+- The script writes one line at priority crit plus the unit's last 15 log lines to the
+  journal (`journalctl -t ahto-alert -p crit`). If `/etc/ahto/alert.env` (optional, root, made
+  by the owner, the repository holds no value) sets `AHTO_ALERT_WEBHOOK`, it posts
+  `{"text": ...}` there too (Slack, Discord-compatible and ntfy-style hooks accept it). A
+  failed post is logged, never fatal.
+- `jq` is in the apt list of `demo-server.sh`; the script uses it to build the JSON body, so
+  the log tail survives. Without jq it sends the first line only.
+  The script is mode 0755 in git (the unit runs it directly; `deploy.sh` rsyncs the tree with
+  modes, and the directories on the path are 0755, so the DynamicUser can execute it).
+- A skipped bundle unit (no `publish.env`) is not a failure and does not alert.
+- Proven in an Ubuntu 24.04 container with systemd 255 (on the build server): `systemd-analyze
+  verify` is clean on the bundle, advisories, speed and alert units and the bundle timer; a
+  bundle service whose ExecStart exits 3 triggered the alert unit, which logged the crit line
+  with the log tail and posted the body to a local receiver; a healthy run posted nothing.
+- Not proven live: the real server's systemd, `DynamicUser` plus `systemd-journal` reading
+  the unit's log there, and a real webhook. After deploy: run `demo-server.sh`, make
+  `/etc/ahto/alert.env` with the webhook (or leave it, and read the journal), then
+  `systemctl start ahto-failed@ahto-bundle.service` once to see the alert arrive.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
