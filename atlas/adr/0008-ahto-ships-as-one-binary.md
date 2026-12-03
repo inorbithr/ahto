@@ -125,12 +125,23 @@ Decided: one shell script and one timer, on that existing path, no new service.
   but not enabled: the endpoint, the key secret and a first publishing release run do not
   exist yet. The unit skips while the key file is absent. Going live is placing the key and
   `systemctl enable --now ahto-apt-probe.timer`; then #602 closes.
+- The unit keeps `DynamicUser=yes`, like the other check unit in `demo-server.sh` that reads
+  nothing of the lake, and gets `MemoryMax=256M`. `ahto-bundle.service` uses the fixed user
+  `ahto-publish` only because it needs the lake group and a state dir; the probe needs
+  neither. So the pinned key must be a public key, mode 0644, in directories every user can
+  traverse (`/etc/ahto` and `/etc/ahto/apt` mode 0755). Stated in the script header too.
+- An armored pinned key needs `gpg` to dearmor it; the probe checks `command -v gpg` and
+  fails with one line when it is missing. A binary key needs only `gpgv`.
+- A `Date` more than 1 day in the future fails (a wrong clock or a forged date); before, a
+  negative age passed.
+- The date parsing is GNU `date`. The BSD `date -j` fallback is best-effort and untested,
+  and the test script is Linux-only (it uses GNU `date -d`).
 - No `.github/` change.
 
 Built and proved: `mise run apt:probe:test` (`scripts/apt-probe-test.sh`) makes a throwaway
 key in a temp `GNUPGHOME`, signs small `InRelease` files, serves them on a free loopback
-port and checks the healthy case (binary and armored key) and ten failures: 404, refused
-connection, wrong signer, tampered body, no `Date`, expired `Valid-Until`, 40 days old (and
+port and checks the healthy case (binary and armored key) and eleven failures: 404, refused
+connection, wrong signer, tampered body, no `Date`, a `Date` 3 days ahead, expired `Valid-Until`, 40 days old (and
 passing with `--max-age-days 60`), missing key file. Run on the build server 2026-12-03: all
 pass; the key, server and temp dir are removed at exit.
 

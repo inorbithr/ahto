@@ -237,7 +237,8 @@ EOF
 # /etc/ahto/apt/ahto.gpg, and fails on a bad signature, a missing or old Date or an expired
 # Valid-Until; OnFailure= raises the usual alert. Installed but NOT enabled below: the
 # repository (lake.ahto.dev/apt) does not exist yet. When it does, the owner places the key
-# and runs `systemctl enable --now ahto-apt-probe.timer`. With no key file the unit skips.
+# and runs `systemctl enable --now ahto-apt-probe.timer`. The key is a public key,
+# mode 0644, in world-traversable directories (the unit is a DynamicUser). With no key file the unit skips.
 cat >/etc/systemd/system/ahto-apt-probe.service <<'EOF'
 [Unit]
 Description=probe the published ahto APT repository
@@ -251,6 +252,7 @@ Type=oneshot
 DynamicUser=yes
 ExecStart=/opt/ahto/src/scripts/apt-probe.sh
 TimeoutStartSec=2min
+MemoryMax=256M
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

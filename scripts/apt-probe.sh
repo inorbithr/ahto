@@ -8,7 +8,13 @@
 # Defaults: base https://lake.ahto.dev/apt (AHTO_APT_URL), key /etc/ahto/apt/ahto.gpg
 # (AHTO_APT_KEY_FILE, the public key pinned by the owner, never fetched from the repository
 # it checks), 35 days (AHTO_APT_MAX_AGE_DAYS). Healthy: exit 0 and one "ok" line. Any failure:
-# exit 1 and one line "apt-probe: <reason>" on stderr. gpgv is needed (apt installs it).
+# exit 1 and one line "apt-probe: <reason>" on stderr. gpgv is needed (apt installs it); an
+# armored key also needs gpg (to dearmor it), a binary key does not. A Date more than 1 day
+# in the future fails too (a wrong clock or a forged Date). The date parsing is GNU date;
+# the BSD `date -j` fallback is best-effort.
+# The key must be a PUBLIC key, mode 0644, in directories every user can traverse
+# (/etc/ahto and /etc/ahto/apt mode 0755), because ahto-apt-probe.service runs as a
+# DynamicUser with no group of its own.
 set -uo pipefail
 
 base=${AHTO_APT_URL:-https://lake.ahto.dev/apt}
@@ -37,6 +43,7 @@ curl -fsS --max-time 30 --retry 2 -o "$tmp/InRelease" "$url" 2>"$tmp/err" \
 
 # gpgv wants a binary keyring; the pinned file may be armored.
 if head -c 40 "$key" | grep -q 'BEGIN PGP'; then
+	command -v gpg >/dev/null 2>&1 || fail "pinned key is armored and gpg is not installed to dearmor it"
 	gpg --homedir "$tmp" --batch --dearmor <"$key" >"$tmp/key.gpg" 2>/dev/null || fail "pinned key is not readable"
 else
 	cp "$key" "$tmp/key.gpg"
@@ -59,6 +66,7 @@ if v=$(field Valid-Until) && [[ -n $v ]]; then
 	ve=$(epoch "$v") || fail "Release Valid-Until '$v' is not a date"
 	((ve > now)) || fail "Release expired: Valid-Until $v is in the past"
 fi
+((de - now <= 86400)) || fail "Release Date $d is more than 1 day in the future"
 age=$(((now - de) / 86400))
 ((age <= max_days)) || fail "Release is $age days old (Date $d), limit is $max_days"
 echo "apt-probe: ok, signed, Date $d ($age days old)"
