@@ -1185,6 +1185,11 @@ origin/main at 16aac06 on the same lake.
 Left: the walk is now the largest part, one `tree_entries` query per part of the path at
 15 to 25 ms each, then `entries.tree` (about 18 ms) and `path_changes` (15 to 27 ms).
 
+Two other walks for the path parts were tried on the same ten-repository lake (2026-12-03) and
+dropped: one recursive CTE over `tree_entries` for all parts made DuckDB scan the whole table
+(9.7 GB resident, over 8 CPU minutes, killed), and one query with a chained join per part took
+290 ms for a three-part path against 160 ms for one query per part. The per-part walk stays.
+
 ### Not done
 
 - `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
