@@ -34,7 +34,7 @@
 
 - These commands need `iohr`, the InOrbit CLI, installed on this machine; without it the files below are plain Markdown to read and edit by hand.
 - Documents: PRDs, RFCs, ADRs and studies are Markdown files in `atlas/prd/`, `atlas/rfc/`, `atlas/adr/` and `atlas/studies/`, each starting with front matter (`title`, `status`, `date`, `public`, `summary`). Make one with `iohr atlas new <prd|rfc|adr|study> "<title>"`: it takes the next free number and writes the front matter and the headings; then edit the file and write a one-sentence `summary`. A file that still says "Stub" is a starter: rewrite it rather than add another.
-- Memory: before work, run `iohr memory recall "<topic>"`. After a lesson, run `iohr memory remember "<fact>" --why "<reason>"`. Memories are files in `.inorbit/memory/`, one per memory, committed with the code; no sign-in is needed. `iohr memory check` finds the wrong and the stale ones. See `.inorbit/memory/README.md`.
+- Memory: before work, run `iohr memory recall "<topic>"`. After a lesson, run `iohr memory remember "<fact>" --why "<reason>"`. Memories are files in `.inorbit/memory/`, a local folder that git ignores and the repository does not hold; no sign-in is needed. `iohr memory check` finds the wrong and the stale ones.
 - Sync: the person sends `atlas/` to the project's Decisions space with `iohr sync`. `iohr atlas sync --dry-run` lists what would be sent and sends nothing.
 - Context: `IO.md` (or `io.md`) files hold what the person wants Io to know about a folder and its project; `?` and `??` load them from the project root down to the current folder, the nearest last. `iohr context` shows what would be loaded; keep them short.
 - The built-in roles for this project are in `atlas/roles/`.

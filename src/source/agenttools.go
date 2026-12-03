@@ -45,9 +45,10 @@ func (s *Server) agentTools() []function.Builtin {
 				"the commits that changed it, its owners, the files most often changed in those same commits (co_change) and the CVE or GHSA fixes among them (security). The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
 				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
 				"A caller or reference detail ends with \"of Name at path:line\" only when the name has several definitions. " +
-				"A name the tree does not define answers one not_found row.",
+				"A name the tree does not define answers one not_found row. " +
+				"section names the sections to answer and skips the rest (section=caller,test counts the call sites; each test row says its calls apart from references); empty answers all.",
 			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests", "co-change", "security"},
-			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
+			Params:  append(append([]function.Param{}, nameParams...), sectionParam, sectionLimit(20)),
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
 		}, agentQuery(explainSymbol)),
 		s.lake(function.Builtin{
@@ -95,7 +96,8 @@ func (s *Server) agentTools() []function.Builtin {
 			Name: "explain_change", Title: "Explain a change", Category: function.CategoryQuality, Pure: true, Version: s.feedsVersion,
 			Description: "Call it before changing code. For a symbol name alone it is explain_symbol: the definition, callers, callees, tests, history, owners, co-changes and security fixes. " +
 				"For a diff, paths or a directory it is impact (changed symbols, callers, tests, co-changes) plus the commits that changed these files (history) and their authors (owner; " +
-				"detail says the only author when there is one). Each section has at most limit rows; a section cut short ends with a more row.",
+				"detail says the only author when there is one). Each section has at most limit rows; a section cut short ends with a more row. " +
+				"To ask for some sections of a symbol only, call explain_symbol with section.",
 			Tags:    []string{"agent", "change", "symbol", "callers", "tests", "history", "owners", "co-change", "blast-radius"},
 			Params:  append(append([]function.Param{}, changeParams...), sectionLimit(20)),
 			Columns: append(append([]function.Col{}, sectionCols...), matchedCol),
@@ -118,6 +120,10 @@ func (s *Server) agentTools() []function.Builtin {
 // sectionCols are the columns of a sectioned answer (cut).
 var sectionCols = []function.Col{{Name: "section", Type: function.Text, Description: "which part of the answer the row is in; more says how many rows a section left out"}, {Name: "path", Type: function.Text, Description: "the file the row is about"}, {Name: "line", Type: function.Int, Description: "the line the row is about"},
 	{Name: "name", Type: function.Text, Description: "the item the row is about"}, {Name: "detail", Type: function.Text, Description: "the row's value or explanation"}}
+
+// sectionParam is explain_symbol's section param (sectionsOf checks it).
+var sectionParam = function.Param{Name: "section", Type: function.ParamString,
+	Description: "only these sections, separated by commas (" + strings.Join(explainSections, ", ") + "); empty answers every section"}
 
 // sectionLimit is limitParam for a sectioned answer: it counts per section, and every
 // section can fill it, so it caps at 500.
@@ -212,6 +218,73 @@ func importOf(x, d string) string {
 
 // extOf is the SQL of the extension of a path column, so a match stays in one language.
 func extOf(col string) string { return `regexp_extract(` + col + `, '\.[^./]*$')` }
+
+// Rust names a module by a path, crate::a::b, whose first segment is crate or the crate's
+// own name (tokio::task::coop). The module is the directory src/a/b of the crate, or its
+// file src/a/b.rs: modKey is that name for a file, so both are tokio/src/task/coop.
+// srcRoot is the crate's src directory of a path under one, '' elsewhere.
+
+// srcRoot is the SQL of the src directory of the crate a path column is in: tokio/src.
+func srcRoot(col string) string { return `regexp_extract(` + col + `, '^((?:.*?/)?src)/', 1)` }
+
+// modKey is the SQL of the module a Rust file is: a.rs and a/mod.rs are both a, lib.rs
+// and main.rs the crate root.
+func modKey(col string) string { return `regexp_replace(` + col + `, '(/(mod|lib|main))?\.rs$', '')` }
+
+// pathHead and pathRest are the SQL of the first segment of a path::like::this and the
+// rest after it (without its ::).
+func pathHead(x string) string { return `regexp_extract(` + x + `, '^[^:]*')` }
+func pathRest(x string) string { return `regexp_replace(` + x + `, '^[^:]*(::)?', '')` }
+
+// modAt is the SQL of the module key that the path x names, written in the crate whose
+// src directory is root: the root, then the path without its head, as directories.
+func modAt(root, x string) string {
+	return `(` + root + ` || CASE WHEN ` + pathRest(x) + ` = '' THEN '' ELSE '/' || replace(` + pathRest(x) + `, '::', '/') END)`
+}
+
+// rustExportsSQL is rx: for each definition of d that is a Rust item outside a type, the
+// modules that name it (mk): the module it is in, and each module that re-exports it
+// with a use of it (pub use coop::consume_budget in task/mod.rs), through any chain of
+// them. A use is read from the imports table, which does not say whether it is pub, so a
+// private use of the name in a module counts too; a call through that module path would
+// not compile, so nothing is lost. A use is a re-export when the path it names, read as
+// Rust reads it (crate::, self::, super:: or relative to the module it is in), is a module
+// that names the definition. A glob use (use a::*) re-exports all of a.
+var rustExportsSQL = `WITH RECURSIVE ux AS (
+  SELECT i.name, i.alias, fi.path, CASE WHEN i.name = '*' THEN i.path ELSE regexp_replace(i.path, '::[^:]*$', '') END AS up
+  FROM imports i JOIN f fi ON fi.oid = i.blob_oid
+  WHERE ` + extOf("fi.path") + ` = '.rs' AND (i.name = '*' OR i.name IN (SELECT name FROM d) AND i.alias IS NULL AND i.path LIKE '%::%')
+), r(blob_oid, idx, mk) AS (
+  SELECT d.blob_oid, d.idx, ` + modKey("d.path") + `
+  FROM d WHERE d.container IS NULL AND d.kind <> 'field' AND ` + extOf("d.path") + ` = '.rs'
+  UNION
+  SELECT r.blob_oid, r.idx, ` + modKey("u.path") + `
+  FROM r JOIN d ON d.blob_oid = r.blob_oid AND d.idx = r.idx JOIN ux u ON u.name = d.name OR u.name = '*'
+  WHERE CASE ` + pathHead(`u.up`) + `
+      WHEN 'crate' THEN ` + modAt(srcRoot("u.path"), "u.up") + `
+      WHEN 'self' THEN ` + modAt(modKey("u.path"), "u.up") + `
+      WHEN 'super' THEN ` + modAt(`regexp_replace(`+modKey("u.path")+`, '/?[^/]*$', '')`, "u.up") + `
+      ELSE ` + modKey("u.path") + ` || '/' || replace(u.up, '::', '/') END = r.mk
+) SELECT * FROM r`
+
+// rustOf is the SQL that says the call or reference row x, in the file at path col, names
+// the definition d (a Rust item outside a type) through a module path: written whole
+// (tokio::task::coop::consume_budget(), qualifier tokio::task::coop), through a module
+// imported (use tokio::task; task::consume_budget()), or by the name imported (use
+// tokio::task::coop::consume_budget). The path starts at crate or at the name of the
+// crate d is in (tokio, written tokio_util for the directory tokio-util), and its module
+// names d, or re-exports it (rx).
+func rustOf(x, col string) string {
+	mod := `(CASE WHEN ` + x + `.resolution = 'import' AND ` + x + `.qualifier IS NULL THEN regexp_replace(` + x + `.import_path, '::[^:]*$', '')
+      WHEN ` + x + `.resolution = 'import' THEN ` + x + `.import_path || CASE WHEN ` + pathRest(x+".qualifier") + ` = '' THEN '' ELSE '::' || ` + pathRest(x+".qualifier") + ` END
+      WHEN ` + x + `.resolution = 'none' THEN ` + x + `.qualifier END)`
+	root := srcRoot("d.path")
+	return `(d.container IS NULL AND ` + extOf(col) + ` = '.rs' AND ` + extOf("d.path") + ` = '.rs' AND ` + root + ` <> ''
+    AND ` + mod + ` IS NOT NULL
+    AND (` + pathHead(mod) + ` = 'crate' AND ` + srcRoot(col) + ` = ` + root + `
+      OR replace(` + pathHead(mod) + `, '_', '-') = regexp_extract(` + root + `, '([^/]+)/src$', 1))
+    AND EXISTS (SELECT 1 FROM rx WHERE rx.blob_oid = d.blob_oid AND rx.idx = d.idx AND rx.mk = ` + modAt(root, mod) + `))`
+}
 
 // isTest is the SQL that says a path column is a test file, by the common conventions.
 func isTest(col string) string {
@@ -370,6 +443,7 @@ FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0
   FROM (SELECT d.path AS d_path, d.line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
+    WHEN d.container IS NULL AND c.qualifier IS NOT NULL THEN 'module path'
     WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
@@ -388,6 +462,7 @@ WHERE d.kind <> 'field' AND (
   OR (d.container IS NULL AND c.resolution = 'import' AND d.dir <> '' AND ` + importOf("c.import_path", "d.dir") + `)
   OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
+  OR ` + rustOf("c", "cf.path") + `
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))) WHERE fit IS NOT FALSE)`
 
@@ -406,8 +481,23 @@ LEFT JOIN symbols us ON us.blob_oid = x.blob_oid AND us.idx = x.symbol_idx
 WHERE d.container IS NULL AND d.kind <> 'field' AND (
   (x.resolution = 'same_file' AND x.blob_oid = d.blob_oid AND x.target_symbol_idx = d.idx)
   OR (x.resolution = 'import' AND d.dir <> '' AND ` + importOf("x.import_path", "d.dir") + `)
+  OR ` + rustOf("x", "rf.path") + `
   OR (x.resolution = 'none' AND x.qualifier IS NULL AND ` + `regexp_replace(rf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(rf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
+
+// addUses adds callers and refs, the calls of and references to the definitions d, each
+// only when asked, and rx, the Rust modules that name them, which both read.
+func addUses(p *parts, callers, refs bool) {
+	if callers || refs {
+		p.sql("rx", rustExportsSQL)
+	}
+	if callers {
+		p.sql("callers", callersSQL)
+	}
+	if refs {
+		p.sql("refs", refsSQL)
+	}
+}
 
 // addHistory adds v, the versions of the symbols of the name and container params in the
 // changes h (at most one per commit, path, kind and container), and x, every commit of
@@ -481,74 +571,120 @@ FROM rule WHERE rule = 'none'
 ) ORDER BY pos, path, kind, container LIMIT ` + limit(call), []any{call.Args["changes"], noMatchHint(call)}, nil
 }
 
-// explainSymbol is explain_symbol.
+// explainSections are the sections of explain_symbol, in answer order (the o of u).
+var explainSections = []string{"definition", "doc", "caller", "callee", "reference", "test", "history", "owner", "co_change", "security"}
+
+// listItems splits a comma or space separated list param into its items.
+func listItems(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' })
+}
+
+// sectionsOf is the sections the section param asks for: all of them when it is empty,
+// else the named ones, and an error that lists the names when one is not a section.
+func sectionsOf(call function.BuiltinCall) (func(...string) bool, error) {
+	asked := listItems(call.Args["section"])
+	for _, n := range asked {
+		if !slices.Contains(explainSections, n) {
+			return nil, fmt.Errorf("section is a comma-separated list of %s, not %q", strings.Join(explainSections, ", "), n)
+		}
+	}
+	return func(names ...string) bool {
+		return len(asked) == 0 || slices.ContainsFunc(names, func(n string) bool { return slices.Contains(asked, n) })
+	}, nil
+}
+
+// explainSymbol is explain_symbol. A section the section param leaves out is not built:
+// not its branch of u, and not the tables only it reads (the commit history for history,
+// owner, co_change and security; callers and references for caller, reference and test).
 func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall, p *parts) (string, []any, error) {
-	if err := files(ctx, r, c, p, true, call.Args["path"]); err != nil {
+	want, err := sectionsOf(call)
+	if err != nil {
+		return "", nil, err
+	}
+	hist := want("history", "owner", "co_change", "security")
+	if err := files(ctx, r, c, p, hist, call.Args["path"]); err != nil {
 		return "", nil, err
 	}
 	addRule(p, call)
 	addDefinitions(p, call, 10)
-	addHistory(p, call, true)
-	addBodies(p, "h", "true", query.BodyCap)
-	p.sql("callers", callersSQL)
-	p.sql("refs", refsSQL)
-	// sc is the commits that changed the symbol; its co-changes are counted over the
-	// whole history, not only the path the definition was looked for under.
-	p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+	if hist {
+		addHistory(p, call, true)
+	}
+	if want("history") {
+		addBodies(p, "h", "true", query.BodyCap)
+	}
+	addUses(p, want("caller", "test"), want("reference", "test"))
 	all := "h"
-	if call.Args["path"] != "" {
-		ha, err := r.ChangesQuery(ctx, c, "")
-		if err != nil {
-			return "", nil, err
+	if hist {
+		// sc is the commits that changed the symbol; its co-changes are counted over the
+		// whole history, not only the path the definition was looked for under.
+		p.sql("sc", `SELECT DISTINCT commit_oid FROM x WHERE change IS NOT NULL AND change <> 'touched'`)
+		if call.Args["path"] != "" && want("co_change") {
+			ha, err := r.ChangesQuery(ctx, c, "")
+			if err != nil {
+				return "", nil, err
+			}
+			p.add("ha", ha)
+			all = "ha"
 		}
-		p.add("ha", ha)
-		all = "ha"
 	}
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
-	p.sql("u", `
-  SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
-    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
-  WHERE NOT EXISTS (SELECT 1 FROM d)
-  UNION ALL
+	branches := map[string]string{
+		"definition": `
   SELECT 1, 'definition', path, line, coalesce(container || '.', '') || name,
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
-    row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d
-  UNION ALL
-  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(`+query.HideEmailsSQL("doc")+`, 500),
-    row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
-  UNION ALL
-  SELECT 3, 'caller', path, line, caller, how || ' call'`+ofTarget+`,
-    row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT `+isTest("path")+`
-  UNION ALL
+    row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d`,
+		"doc": `
+  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(` + query.HideEmailsSQL("doc") + `, 500),
+    row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL`,
+		"caller": `
+  SELECT 3, 'caller', path, line, caller, how || ' call'` + ofTarget + `,
+    row_number() OVER (ORDER BY near, path, line) FROM callers WHERE NOT ` + isTest("path"),
+		"callee": `
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
     row_number() OVER (ORDER BY min(c.start_line), coalesce(c.qualifier || '.', '') || c.callee)
   FROM d JOIN calls c ON c.blob_oid = d.blob_oid AND c.caller_idx = d.idx WHERE c.callee <> ''
-  GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path
-  UNION ALL
-  SELECT 5, 'reference', path, line, "user", kind || ' use'`+ofTarget+`,
-    row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT `+isTest("path")+`
-  UNION ALL
-  SELECT 6, 'test', path, min(line), test, count(*) || ' use(s)', row_number() OVER (ORDER BY min(near), path, min(line))
-  FROM (SELECT path, line, caller AS test, near FROM callers UNION ALL SELECT path, line, "user", 0 FROM refs)
-  WHERE `+isTest("path")+` GROUP BY path, test
-  UNION ALL
-  SELECT 7, 'history', path, line, `+query.HideEmailsSQL("author_name")+`,
-    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || `+withBody("subject")+`,
-    row_number() OVER (ORDER BY pos, path) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'
-  UNION ALL
-  SELECT 8, 'owner', NULL, NULL, `+query.HideEmailsSQL("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
+  GROUP BY d.path, c.qualifier, c.callee, c.resolution, c.import_path`,
+		"reference": `
+  SELECT 5, 'reference', path, line, "user", kind || ' use'` + ofTarget + `,
+    row_number() OVER (ORDER BY path, line) FROM refs WHERE NOT ` + isTest("path"),
+		// A test row counts the calls and the references in the test; when it has
+		// references, the calls are said apart, so section=caller,test counts call sites.
+		"test": `
+  SELECT 6, 'test', path, min(line), test,
+    count(*) || ' use(s)' || CASE WHEN count(*) FILTER (WHERE is_call) < count(*) THEN ' (' || count(*) FILTER (WHERE is_call) || ' call(s))' ELSE '' END,
+    row_number() OVER (ORDER BY min(near), path, min(line))
+  FROM (SELECT path, line, caller AS test, near, true AS is_call FROM callers UNION ALL SELECT path, line, "user", 0, false FROM refs)
+  WHERE ` + isTest("path") + ` GROUP BY path, test`,
+		"history": `
+  SELECT 7, 'history', path, line, ` + query.HideEmailsSQL("author_name") + `,
+    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || ` + withBody("subject") + `,
+    row_number() OVER (ORDER BY pos, path) FROM x LEFT JOIN bd USING (commit_oid) WHERE change IS NOT NULL AND change <> 'touched'`,
+		"owner": `
+  SELECT 8, 'owner', NULL, NULL, ` + query.HideEmailsSQL("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
-  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name
-  UNION ALL
+  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`,
+		"co_change": `
   SELECT 9, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM sc) || ' commits that changed it',
     row_number() OVER (ORDER BY n DESC, path)
-  FROM (`+query.CoChangeSQL(all, "sc", "SELECT path FROM d")+`)
-  UNION ALL
+  FROM (` + query.CoChangeSQL(all, "sc", "SELECT path FROM d") + `)`,
+		"security": `
   SELECT 10, 'security', NULL, NULL, coalesce(cve, advisory_id),
-    coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(`+query.HideEmailsSQL("subject")+`, 120),
+    coalesce(severity, 'no advisory') || CASE WHEN kev THEN ', known exploited' ELSE '' END || ', fixed in ' || left(commit_oid, 12) || ': ' || left(` + query.HideEmailsSQL("subject") + `, 120),
     row_number() OVER (ORDER BY kev DESC, rank DESC, author_time DESC, commit_oid)
-  FROM (`+fixesSQL("SELECT commit_oid FROM sc")+`)`, call.Args["name"], noMatchHint(call), noSymbolHint(c))
+  FROM (` + fixesSQL("SELECT commit_oid FROM sc") + `)`,
+	}
+	u := `
+  SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
+    CASE WHEN (SELECT rule FROM rule) = 'none' THEN ? ELSE ? END AS detail, 1 AS rn
+  WHERE NOT EXISTS (SELECT 1 FROM d)`
+	for _, n := range explainSections {
+		if want(n) {
+			u += "\n  UNION ALL" + branches[n]
+		}
+	}
+	p.sql("u", u, call.Args["name"], noMatchHint(call), noSymbolHint(c))
 	return cut(call, ", "+matchedSQL+" AS matched"), nil, nil
 }
 
@@ -739,7 +875,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 	if err != nil {
 		return 0, err
 	}
-	for _, path := range strings.FieldsFunc(call.Args["paths"], func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
+	for _, path := range listItems(call.Args["paths"]) {
 		if path = strings.Trim(path, "/"); path != "" {
 			ranges = append(ranges, lineRange{path, 0, maxLine})
 		}
@@ -783,8 +919,7 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 WHERE s.kind <> 'field' AND s.start_line <= chg.hi AND s.end_line >= chg.lo
 QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.lo) = 1`)
 	}
-	p.sql("callers", callersSQL)
-	p.sql("refs", refsSQL)
+	addUses(p, true, true)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
 	return target, nil
 }

@@ -71,12 +71,15 @@ func TestPassHatK(t *testing.T) {
 		"b": {true, true, true, true, false},
 		"c": {true},
 	}}
-	if got := s.passHatK(5); got != 0.5 {
-		t.Fatalf("pass^5: got %v", got) // c has too few runs; a is 1, b is 0
+	if got, ok := s.passHatK(5); !ok || got != 0.5 {
+		t.Fatalf("pass^5: got %v %v", got, ok) // c has too few runs; a is 1, b is 0
 	}
 	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
-	if got := s.passHatK(1); !near(got, 2.8/3) {
-		t.Fatalf("pass^1: got %v", got)
+	if got, ok := s.passHatK(1); !ok || !near(got, 2.8/3) {
+		t.Fatalf("pass^1: got %v %v", got, ok)
+	}
+	if got, ok := s.passHatK(6); ok {
+		t.Fatalf("pass^6 with at most 5 runs a task: got %v, want n/a", got)
 	}
 	if got := s.passAt1(); !near(got, 2.8/3) {
 		t.Fatalf("pass@1: got %v", got)
@@ -84,7 +87,7 @@ func TestPassHatK(t *testing.T) {
 }
 
 // TestReportJSON sums a few synthetic runs up as the site's file: arms in report order with
-// the empty one left out, families in Families order, questions in the tasks' order, and a
+// the empty one left out, families that ran in Families order, questions in the tasks' order, and a
 // run of an unknown task counted in arms and families but given no question.
 func TestReportJSON(t *testing.T) {
 	at := time.Date(2026, 12, 1, 3, 3, 10, 417733000, time.UTC)
@@ -106,7 +109,7 @@ func TestReportJSON(t *testing.T) {
 			run("own-1", Ownership, AhtoOnly, 1, true, 7.0, 0.01, 1000, 100, 5000, 1, at),
 		}, `{"schema":"ahto.bench.history/v1","measured_at":"2026-12-01T03:03:10Z","model":"sonnet","runs":1,"tasks":1,"seeds":1,
 			"arms":[{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7,"seconds_median":7,"calls_mean":1,"tokens_in_mean":1000,"tokens_out_mean":100,"tokens_cached_mean":5000}],
-			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}},{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},{"family":"hot_spot"},{"family":"lookup"},{"family":"cross_repo"}],
+			"families":[{"family":"ownership","ahto_only":{"pass_at_1":1,"usd_per_run":0.01,"seconds_mean":7}}],
 			"questions":[{"id":"own-1","family":"ownership","repo":"o/r","commit":"0123456789ab","question":"Who is the author of the most lines of the file src/make.bat as it is at that commit, by git blame?",
 				"ahto_only":{"passed":1,"runs":1,"usd_per_run":0.01,"seconds_mean":7}}]}`},
 		{"two arms, an unknown task, rounding", []Record{
@@ -121,8 +124,7 @@ func TestReportJSON(t *testing.T) {
 				{"arm":"ahto_only","runs":1,"tasks":1,"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8,"seconds_median":8,"calls_mean":1,"tokens_in_mean":1,"tokens_out_mean":3,"tokens_cached_mean":0}],
 			"families":[
 				{"family":"ownership","files_git":{"pass_at_1":0.5,"usd_per_run":0.025,"seconds_mean":10.5},"ahto_only":{"pass_at_1":1,"usd_per_run":0.0001,"seconds_mean":8}},
-				{"family":"blast_radius"},{"family":"regression"},{"family":"security_fix"},
-				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}},{"family":"lookup"},{"family":"cross_repo"}],
+				{"family":"hot_spot","files_git":{"pass_at_1":1,"usd_per_run":0.025,"seconds_mean":10.5}}],
 			"questions":[
 				{"id":"hot-1","family":"hot_spot","repo":"o/r","commit":"0123456789ab","question":"Which file was changed by the most non-merge commits committed from 2025-01-01T00:00:00Z up to 2025-02-01T00:00:00Z?",
 					"files_git":{"passed":1,"runs":1,"usd_per_run":0.04,"seconds_mean":20}},

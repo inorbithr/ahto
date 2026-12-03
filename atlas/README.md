@@ -10,8 +10,6 @@ file, so it is versioned, reviewed and merged like code.
 | `adr/` | Decisions that were made, and why. |
 | `studies/` | Measurements, with the question asked before the result. |
 | `specs/` | TLA+ specifications of the protocols, checked with `mise run spec:check` (RFC 0036, `docs/specs.md`). |
-| `canvas/` | Boards, in the InOrbit canvas format (`iohr.canvas`, version 3). |
-| `models/` | 3D models, in glTF 2.0. Empty for now. |
 | `roles/` | The built-in InOrbit roles for this project: `security` and the engineer of its language. Each line names its source. |
 
 A new document starts as a stub that says so in its first line. Replace its text before you
@@ -24,7 +22,7 @@ next free number.
 
 Nothing here leaves your machine unless you run `iohr sync`. It sends the documents in
 `prd/`, `rfc/`, `adr/` and `studies/` to the project's Decisions space (the one named in
-`.inorbit/space`). Canvas and 3D files stay local. A document that was changed in Decisions
+`.inorbit/space`, a local folder that git ignores). A document that was changed in Decisions
 since the last sync is reported and never overwritten. `iohr sync --dry-run` shows what it
 would do and sends nothing.
 

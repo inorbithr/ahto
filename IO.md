@@ -17,7 +17,7 @@ programs and coding agents through one gateway. The public demo is demo.ahto.dev
 
 ## Working with InOrbit
 
-This folder is an InOrbit project. `inorbit.toml` is its record, `.inorbit/` holds its memory
+This folder is an InOrbit project. `inorbit.toml` is its record, `.inorbit/` (local, ignored by git) holds its memory
 and the link to its Decisions space, and `atlas/` holds its documents. The commands below work
 when `iohr`, the InOrbit CLI, is installed on this machine (`iohr --version` tells you). Without
 it, everything here is still plain Markdown and TOML that you can read and edit by hand.
@@ -25,7 +25,7 @@ it, everything here is still plain Markdown and TOML that you can read and edit 
 - Memory: `iohr memory recall "<topic>"` reads what the project remembers, and
   `iohr memory remember "<fact>" --why "<reason>"` keeps a new lesson. `iohr memory check` finds
   memories that are wrong, stale or repeated. Each memory is one file in `.inorbit/memory/`,
-  committed with the code, and no sign-in is needed. More in `.inorbit/memory/README.md`.
+  which stays on this machine, and no sign-in is needed.
 - Documents: PRDs, RFCs, ADRs and studies are in `atlas/`.
   `iohr atlas new <prd|rfc|adr|study> "<title>"` adds one with the next free number. More in
   `atlas/README.md`.

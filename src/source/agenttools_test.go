@@ -302,6 +302,32 @@ func TestAgentTools(t *testing.T) {
 	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "a.Open"})); !reflect.DeepEqual(plain(got), plain(must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "path": "pkg/a"})))) {
 		t.Errorf("explain_symbol a.Open = %v, want the rows of Open in pkg/a", got)
 	}
+	// section answers only the sections named, with the rows the full answer has; empty answers all of them.
+	all := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open"}))
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": ""})); !reflect.DeepEqual(got, all) {
+		t.Errorf("explain_symbol section= changed the answer: %v, want %v", got, all)
+	}
+	for _, sections := range []string{"caller,test", "definition", "history, owner", "co_change,security"} {
+		got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": sections}))
+		var want []map[string]string
+		for _, r := range all {
+			if slices.Contains(listItems(sections), r["section"]) {
+				want = append(want, r)
+			}
+		}
+		if len(want) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("explain_symbol section=%s = %v, want %v", sections, got, want)
+		}
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,test"})); !has(got, map[string]string{"section": "test", "name": "TestOpen", "detail": "1 use(s)"}) {
+		t.Errorf("explain_symbol section=caller,test = %v, want TestOpen with its uses", got)
+	}
+	if got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Nope", "section": "test"})); len(got) != 1 || got[0]["section"] != "not_found" {
+		t.Errorf("explain_symbol Nope section=test = %v, want the not_found row", got)
+	}
+	if _, err := runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "section": "caller,tests"}); err == nil || !strings.Contains(err.Error(), `"tests"`) || !strings.Contains(err.Error(), "co_change") {
+		t.Errorf("explain_symbol section=caller,tests = %v, want an error that names the valid sections", err)
+	}
 	// A prefix that is neither a container nor a directory is not_found, with a hint, in every tool.
 	got := must(runTool(t, f, "explain_symbol", map[string]string{"name": "nosuchpkg.Open"}))
 	if len(got) != 1 || got[0]["section"] != "not_found" || got[0]["matched"] != "none" || !strings.Contains(got[0]["detail"], `no type or directory "nosuchpkg" holds "Open"; call again with name "Open"`) {
@@ -645,6 +671,59 @@ func TestImportCallersUnderASourceRoot(t *testing.T) {
 		}
 		if got := has(rows, map[string]string{"section": "caller", "path": "src/net/http/h.go", "name": "Get"}); got != c.want {
 			t.Errorf("explain_symbol %s under %s: caller Get in src/net/http = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
+		}
+	}
+}
+
+// TestRustCallersThroughPathsReExportsAndMacros: in a tree laid out as tokio, a function in a
+// private module re-exported twice (coop::consume_budget, then task::consume_budget) has a
+// caller when it is called by a path written whole, through a module or the name imported,
+// and from inside a macro's token tree. A function of another module, with the same name,
+// that nothing re-exports is not the one called.
+func TestRustCallersThroughPathsReExportsAndMacros(t *testing.T) {
+	w := gittest.Init(t)
+	for path, src := range map[string]string{
+		"tokio/src/lib.rs":                      "pub mod task;\npub mod sync;\n",
+		"tokio/src/task/mod.rs":                 "cfg_rt! {\n    pub mod coop;\n    pub use coop::consume_budget;\n}\n",
+		"tokio/src/task/coop/mod.rs":            "cfg_rt! {\n    mod consume_budget;\n    pub use consume_budget::consume_budget;\n}\n",
+		"tokio/src/task/coop/consume_budget.rs": "/// Yields.\npub async fn consume_budget() {}\n",
+		"tokio/src/sync/mod.rs":                 "pub async fn consume_budget() {}\n",
+		"tokio-util/src/task/join_map.rs":       "async fn join() {\n    tokio::task::coop::consume_budget().await;\n}\n",
+		"tokio/tests/imports_coop.rs":           "use tokio::task::coop::{consume_budget, other};\n\nasync fn a() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/imports_task.rs":           "use tokio::task::consume_budget;\n\nasync fn b() {\n    consume_budget().await;\n}\n",
+		"tokio/tests/whole_path.rs":             "async fn c() {\n    tokio::task::consume_budget().await;\n}\n",
+		"tokio/tests/macros.rs":                 "use tokio::task;\n\nasync fn d() {\n    tokio::join!(tokio::task::coop::consume_budget(), other());\n}\nrt_test! {\n    fn e() { task::consume_budget(); }\n}\n",
+		"tokio/tests/sync_path.rs":              "async fn f() {\n    tokio::sync::consume_budget().await;\n}\n",
+	} {
+		gittest.Commit(t, w, path, src, path)
+	}
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlParsed(t, s, w)
+	f := serveSettings(t, w, s)
+	if !duckdb.ArrowBuilt {
+		t.Skip("built-ins answer in Arrow; run with -tags=duckdb_arrow")
+	}
+	rows, err := runTool(t, f, "explain_symbol", map[string]string{"name": "consume_budget", "path": "tokio/src/task/coop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"tokio-util/src/task/join_map.rs", "join", true},
+		{"tokio/tests/imports_coop.rs", "a", true},
+		{"tokio/tests/imports_task.rs", "b", true},
+		{"tokio/tests/whole_path.rs", "c", true},
+		{"tokio/tests/macros.rs", "d", true},
+		{"tokio/tests/macros.rs", "", true},
+		{"tokio/tests/sync_path.rs", "f", false},
+	} {
+		if got := has(rows, map[string]string{"section": "caller", "path": c.path, "name": c.name}); got != c.want {
+			t.Errorf("caller %s in %s = %v, want %v in\n%v", c.name, c.path, got, c.want, rows)
 		}
 	}
 }

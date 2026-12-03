@@ -56,8 +56,7 @@ views and engineering diagrams from its lake. A plan, no code.
 
 - A board is one JSON document, schema `iohr.canvas` version 3: items (document, diagram,
   note, frame, shape, image, ask, option, pr, decision), links and comment threads, ids with
-  prefixes (`itm_`, `lnk_`, `thr_`, `cnv_`), migrations on read. ahto already holds one:
-  `atlas/canvas/start.canvas.json`.
+  prefixes (`itm_`, `lnk_`, `thr_`, `cnv_`), migrations on read. (The sample board `atlas/canvas/start.canvas.json` was removed on 2026-12-03.)
 - The diagram item is a `DiagramModel`: direction TB or LR, nodes (18 kinds, detail, group,
   x/y/pinned, w/h, `ref` to a Decisions document, status, zone, `opens` a child level,
   `live`), edges (7 styles: flow, call, data, fail, learn, event, lease; optional bends),
@@ -165,7 +164,7 @@ Nothing here is JSON per node or a call per document.
   export to SVG, PNG and Mermaid text. Editing comes second; the editor is chosen then (see
   open questions).
 - **Saved** as `*.canvas.json` files with a revision check, by default under the lake's
-  `diagrams/` directory, or written into a repository's `atlas/canvas/` when asked, so a
+  `diagrams/` directory, or written into a folder the user picks, so a
   diagram can be committed and reviewed like code.
 - **AI**: an agent changes a diagram through the same operations as `edits.ts` (`add_node`,
   `add_edge`, ...) exposed as MCP tools by the gateway, never by rewriting the file.
