@@ -123,3 +123,13 @@ the line is harmless, so it can be installed before the spot check.
   `systemctl enable --now ahto-self-review.timer`. Spot-check table re-run on 07582c4b and put
   at the top of this study with an empty verdict column. Issue 514 stays open until the verdict
   and the enable.
+- 2026-12-03 (issue 514, review fixes): can self-review run while `ahto serve` runs? The lake: yes,
+  `readLakes` opens in `lake.Read` (no lock, no write), as the bundle unit does. The task file:
+  serve holds it, so the run writes through the gateway. A local run (scratch lake, scratch
+  gateway, own data dir) found a bug: `ahto task` and `self-review --write-tasks` against a
+  loopback gateway with identity off were refused ("needs the write token"), because
+  `viaGateway` sent no token and its callback dropped the metadata. Fixed in `cli/task.go` (sign
+  in, and the connection carries the metadata). After the fix the same run filed 10 tasks through
+  the live gateway. The unit now has `Wants=ahto.service`, `--gateway 127.0.0.1:8080`,
+  `OnFailure=ahto-failed@%n.service` (the alert path), PrivateDevices, ProtectKernelTunables and
+  RestrictAddressFamilies. Not run under systemd itself, only `systemd-analyze verify`.

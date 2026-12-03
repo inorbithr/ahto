@@ -219,6 +219,8 @@ cat >/etc/systemd/system/ahto-self-review.service <<'EOF'
 [Unit]
 Description=ahto self-review nightly run (files the top findings as tasks)
 After=network-online.target ahto.service
+Wants=ahto.service
+OnFailure=ahto-failed@%n.service
 
 [Service]
 Type=oneshot
@@ -226,7 +228,10 @@ User=ahto
 Group=ahto
 Environment=AHTO_ENV=production
 UMask=0027
-ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly
+# The lake is read without a lock (lake.Read), so it works while ahto serve runs; the task
+# file is held by serve, so the run writes through the gateway (--gateway) with the loopback
+# write token kept under /var/lib/ahto.
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error self-review --nightly --gateway 127.0.0.1:8080
 TimeoutStartSec=2h
 MemoryMax=3G
 CPUWeight=10
@@ -235,6 +240,9 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadWritePaths=/var/lib/ahto
 EOF
 

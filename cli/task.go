@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -701,9 +702,39 @@ func withTasks(ctx context.Context, cmd *ucli.Command, fn func(taskv1.TaskServic
 }
 
 // viaGateway calls fn with the task service of the gateway at addr through callGateway,
-// without a sign-in: the task commands never sent one.
+// with the loopback write token and the local sign-in: a loopback gateway with identity off
+// refuses a write (add, update, self-review --write-tasks) that lacks the token.
 func viaGateway(ctx context.Context, cfg Settings, addr string, fn func(taskv1.TaskServiceClient) error) error {
-	return callGateway(ctx, cfg, addr, false, taskv1.NewTaskServiceClient, func(_ context.Context, c taskv1.TaskServiceClient) error { return fn(c) })
+	// fn closes over its own ctx, so the write token and session callGateway puts in the
+	// outgoing metadata would be lost: the connection carries them instead.
+	var fwd *mdConn
+	newClient := func(cc grpc.ClientConnInterface) taskv1.TaskServiceClient {
+		fwd = &mdConn{ClientConnInterface: cc}
+		return taskv1.NewTaskServiceClient(fwd)
+	}
+	return callGateway(ctx, cfg, addr, true, newClient, func(c context.Context, tc taskv1.TaskServiceClient) error {
+		fwd.md, _ = metadata.FromOutgoingContext(c)
+		return fn(tc)
+	})
+}
+
+// mdConn adds md to the outgoing metadata of every call on the connection.
+type mdConn struct {
+	grpc.ClientConnInterface
+	md metadata.MD
+}
+
+func (m *mdConn) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
+	return m.ClientConnInterface.Invoke(metadata.NewOutgoingContext(ctx, metadata.Join(m.md, outgoing(ctx))), method, args, reply, opts...)
+}
+
+func (m *mdConn) NewStream(ctx context.Context, d *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+	return m.ClientConnInterface.NewStream(metadata.NewOutgoingContext(ctx, metadata.Join(m.md, outgoing(ctx))), d, method, opts...)
+}
+
+func outgoing(ctx context.Context) metadata.MD {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	return md
 }
 
 // gatewayConn is a client of the gateway at addr: plaintext gRPC (h2c), or TLS trusting
