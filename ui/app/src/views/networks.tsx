@@ -4,7 +4,7 @@
 // `#/networks/<id>` shows one and mints an invite for it, and the Join card takes an invite and its
 // fingerprint. Every number comes from the gateway's P2PService (networks.ts); nothing is invented.
 //
-// Secrets: the invite and its one-time code are shown once in the card that minted them, with a copy button,
+// Secrets: the invite and the grant key are shown once in the card that minted them, with a copy button,
 // and live only in that card's state. They are never put in the address, localStorage or a log, and the
 // gateway keeps neither the arguments nor the answer of these two calls in its call log.
 import { cn } from "@inorbithr/ui/frame/cn";
@@ -417,8 +417,8 @@ export function InviteCard({ id }: { id: string }) {
   );
 }
 
-/** What a minted invite shows: once, with a copy button each. The Code line is the pre-shared-key path and is
- *  kept apart so the grant that replaces it (issue 374) changes only this part. */
+/** What a minted invite shows: once, with a copy button each. A psk network's invite adds a note: the joiner
+ *  sends back a grant key, and the admin admits with it. */
 export function InviteShown({ made, onDone }: { made: Invite; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-3">
@@ -428,7 +428,12 @@ export function InviteShown({ made, onDone }: { made: Invite; onDone: () => void
       </p>
       <Secret label="Invite" value={made.invite} />
       <Secret label="Fingerprint" value={made.fingerprint} />
-      {made.code ? <Secret label="One-time code" value={made.code} /> : null}
+      {made.needs_psk ? (
+        <p className="text-muted-foreground text-[12.5px]">
+          This network has a pre-shared key. The joiner sends back a grant key;
+          run <code className="font-mono">ahto p2p admit --grant &lt;key&gt;</code> with it.
+        </p>
+      ) : null}
       {made.expires ? (
         <p className="text-muted-foreground text-[12.5px]">
           Valid until {new Date(made.expires).toLocaleString()}.
@@ -557,7 +562,6 @@ export function CreatedShown({ done, onDone }: { done: Created; onDone: () => vo
 export function JoinCard() {
   const [invite, setInvite] = useState("");
   const [fp, setFp] = useState("");
-  const [code, setCode] = useState("");
   const [listen, setListen] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -567,10 +571,9 @@ export function JoinCard() {
     setBusy(true);
     setErr("");
     try {
-      const r = await joinNetwork(invite, fp, code, addrsOf(listen));
+      const r = await joinNetwork(invite, fp, addrsOf(listen));
       setDone(r);
       setInvite("");
-      setCode("");
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -595,12 +598,6 @@ export function JoinCard() {
         >
           <Field label="Invite" value={invite} onChange={setInvite} area />
           <Field label="Fingerprint" value={fp} onChange={setFp} />
-          <Field
-            label="One-time code (only for a network with a pre-shared key)"
-            value={code}
-            onChange={setCode}
-            secret
-          />
           <Field
             label="Listen addresses (optional, one per line)"
             value={listen}
@@ -640,6 +637,17 @@ export function JoinedShown({ done, onDone }: { done: Joined; onDone: () => void
         admin this peer ID to admit:
       </p>
       <Secret label="Peer ID" value={done.peer_id} />
+      {done.grant_key ? (
+        <>
+          <p>
+            This network has a pre-shared key. Give the admin this grant key;
+            they run <code className="font-mono">ahto p2p admit --grant</code>{" "}
+            with it and send back a grant, which you finish with{" "}
+            <code className="font-mono">ahto p2p join --grant</code>.
+          </p>
+          <Secret label="Grant key" value={done.grant_key} />
+        </>
+      ) : null}
       <div>
         <button type="button" className={outlineButton} onClick={onDone}>
           Done

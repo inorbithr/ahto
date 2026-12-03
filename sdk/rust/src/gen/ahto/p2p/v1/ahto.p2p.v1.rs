@@ -252,13 +252,14 @@ pub struct CreateInviteResponse {
     /// The network's fingerprint. Send it apart from the invite.
     #[prost(string, tag="3")]
     pub fingerprint: ::prost::alloc::string::String,
-    /// The one-time code that opens the pre-shared key in the invite. Empty for a network
-    /// with no pre-shared key. Send it apart from the invite and the fingerprint.
-    #[prost(string, tag="4")]
-    pub code: ::prost::alloc::string::String,
     /// When the invite stops being valid.
     #[prost(message, optional, tag="5")]
     pub expires: ::core::option::Option<::prost_types::Timestamp>,
+    /// True when the network has a pre-shared key. The invite never carries it: the joining
+    /// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
+    /// prints the key sealed to that node.
+    #[prost(bool, tag="6")]
+    pub needs_psk: bool,
 }
 /// JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -269,9 +270,6 @@ pub struct JoinNetworkRequest {
     /// The network's fingerprint, from the admin, sent apart from the invite.
     #[prost(string, tag="2")]
     pub fingerprint: ::prost::alloc::string::String,
-    /// The one-time code of an invite that carries a pre-shared key.
-    #[prost(string, tag="3")]
-    pub code: ::prost::alloc::string::String,
     /// This network's own listen multiaddrs, for a node in server mode that is in another
     /// network too.
     #[prost(string, repeated, tag="4")]
@@ -298,6 +296,10 @@ pub struct JoinNetworkResponse {
     /// Always true: the gateway starts the network at its next restart.
     #[prost(bool, tag="6")]
     pub restart_required: bool,
+    /// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
+    /// key to, to send with the peer ID. Empty otherwise.
+    #[prost(string, tag="7")]
+    pub grant_key: ::prost::alloc::string::String,
 }
 /// CreateNetworkRequest is the input of CreateNetwork.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

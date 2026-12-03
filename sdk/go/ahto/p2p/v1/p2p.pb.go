@@ -1208,11 +1208,12 @@ type CreateInviteResponse struct {
 	Invite string `protobuf:"bytes,2,opt,name=invite,proto3" json:"invite,omitempty"`
 	// The network's fingerprint. Send it apart from the invite.
 	Fingerprint string `protobuf:"bytes,3,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	// The one-time code that opens the pre-shared key in the invite. Empty for a network
-	// with no pre-shared key. Send it apart from the invite and the fingerprint.
-	Code string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
 	// When the invite stops being valid.
-	Expires       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires,proto3" json:"expires,omitempty"`
+	Expires *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires,proto3" json:"expires,omitempty"`
+	// True when the network has a pre-shared key. The invite never carries it: the joining
+	// node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
+	// prints the key sealed to that node.
+	NeedsPsk      bool `protobuf:"varint,6,opt,name=needs_psk,json=needsPsk,proto3" json:"needs_psk,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1268,18 +1269,18 @@ func (x *CreateInviteResponse) GetFingerprint() string {
 	return ""
 }
 
-func (x *CreateInviteResponse) GetCode() string {
-	if x != nil {
-		return x.Code
-	}
-	return ""
-}
-
 func (x *CreateInviteResponse) GetExpires() *timestamppb.Timestamp {
 	if x != nil {
 		return x.Expires
 	}
 	return nil
+}
+
+func (x *CreateInviteResponse) GetNeedsPsk() bool {
+	if x != nil {
+		return x.NeedsPsk
+	}
+	return false
 }
 
 // JoinNetworkRequest is the input of JoinNetwork. It holds secrets.
@@ -1289,8 +1290,6 @@ type JoinNetworkRequest struct {
 	Invite string `protobuf:"bytes,1,opt,name=invite,proto3" json:"invite,omitempty"`
 	// The network's fingerprint, from the admin, sent apart from the invite.
 	Fingerprint string `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
-	// The one-time code of an invite that carries a pre-shared key.
-	Code string `protobuf:"bytes,3,opt,name=code,proto3" json:"code,omitempty"`
 	// This network's own listen multiaddrs, for a node in server mode that is in another
 	// network too.
 	Listen        []string `protobuf:"bytes,4,rep,name=listen,proto3" json:"listen,omitempty"`
@@ -1342,13 +1341,6 @@ func (x *JoinNetworkRequest) GetFingerprint() string {
 	return ""
 }
 
-func (x *JoinNetworkRequest) GetCode() string {
-	if x != nil {
-		return x.Code
-	}
-	return ""
-}
-
 func (x *JoinNetworkRequest) GetListen() []string {
 	if x != nil {
 		return x.Listen
@@ -1371,8 +1363,11 @@ type JoinNetworkResponse struct {
 	Settings string `protobuf:"bytes,5,opt,name=settings,proto3" json:"settings,omitempty"`
 	// Always true: the gateway starts the network at its next restart.
 	RestartRequired bool `protobuf:"varint,6,opt,name=restart_required,json=restartRequired,proto3" json:"restart_required,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// For a network with a pre-shared key: the key the admin's `admit --grant` seals the
+	// key to, to send with the peer ID. Empty otherwise.
+	GrantKey      string `protobuf:"bytes,7,opt,name=grant_key,json=grantKey,proto3" json:"grant_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *JoinNetworkResponse) Reset() {
@@ -1445,6 +1440,13 @@ func (x *JoinNetworkResponse) GetRestartRequired() bool {
 		return x.RestartRequired
 	}
 	return false
+}
+
+func (x *JoinNetworkResponse) GetGrantKey() string {
+	if x != nil {
+		return x.GrantKey
+	}
+	return ""
 }
 
 // CreateNetworkRequest is the input of CreateNetwork.
@@ -1657,25 +1659,25 @@ const file_ahto_p2p_v1_p2p_proto_rawDesc = "" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x1f\n" +
 	"\vttl_seconds\x18\x02 \x01(\x03R\n" +
 	"ttlSeconds\x12\x1c\n" +
-	"\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xb4\x01\n" +
+	"\tbootstrap\x18\x03 \x03(\tR\tbootstrap\"\xc9\x01\n" +
 	"\x14CreateInviteResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
 	"\x06invite\x18\x02 \x01(\tR\x06invite\x12 \n" +
-	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x12\x12\n" +
-	"\x04code\x18\x04 \x01(\tR\x04code\x124\n" +
-	"\aexpires\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"z\n" +
+	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x124\n" +
+	"\aexpires\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\x12\x1b\n" +
+	"\tneeds_psk\x18\x06 \x01(\bR\bneedsPskJ\x04\b\x04\x10\x05R\x04code\"r\n" +
 	"\x12JoinNetworkRequest\x12\x16\n" +
 	"\x06invite\x18\x01 \x01(\tR\x06invite\x12 \n" +
-	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x12\n" +
-	"\x04code\x18\x03 \x01(\tR\x04code\x12\x16\n" +
-	"\x06listen\x18\x04 \x03(\tR\x06listen\"\xce\x01\n" +
+	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x16\n" +
+	"\x06listen\x18\x04 \x03(\tR\x06listenJ\x04\b\x03\x10\x04R\x04code\"\xeb\x01\n" +
 	"\x13JoinNetworkResponse\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x17\n" +
 	"\apeer_id\x18\x03 \x01(\tR\x06peerId\x12\x1b\n" +
 	"\tinvite_id\x18\x04 \x01(\tR\binviteId\x12\x1a\n" +
 	"\bsettings\x18\x05 \x01(\tR\bsettings\x12)\n" +
-	"\x10restart_required\x18\x06 \x01(\bR\x0frestartRequired\"H\n" +
+	"\x10restart_required\x18\x06 \x01(\bR\x0frestartRequired\x12\x1b\n" +
+	"\tgrant_key\x18\a \x01(\tR\bgrantKey\"H\n" +
 	"\x14CreateNetworkRequest\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x16\n" +
 	"\x06listen\x18\x02 \x03(\tR\x06listen\"\x91\x01\n" +

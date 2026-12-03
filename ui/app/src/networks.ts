@@ -3,7 +3,7 @@
 // REST JSON as the gateway writes it (proto field names, every field present, int64 as a string, a
 // Timestamp as RFC 3339). The helpers at the end are pure, so test/networks.test.ts checks them alone.
 //
-// An invite's one-time code is a secret. It is held in the page's state for as long as the card is open and
+// An invite's grant key is a secret. It is held in the page's state for as long as the card is open and
 // is never written to the address, localStorage or a log: `createInvite` and `joinNetwork` take it in a
 // body only, and the gateway keeps neither the arguments nor the answer in its call log.
 import { call } from "./api.ts";
@@ -35,9 +35,9 @@ export type Self = {
 };
 export type Peer = { peer_id: string; name: string; addrs: string[]; direction: string; latency_ms: number };
 export type Member = { peer_id: string; name: string; roles: string[]; expires: string | null; revoked: boolean; live: boolean; connected: boolean };
-export type Invite = { network: string; invite: string; fingerprint: string; code: string; expires: string | null };
+export type Invite = { network: string; invite: string; fingerprint: string; needs_psk: boolean; expires: string | null };
 export type Created = { network: string; peer_id: string; settings: string; restart_required: boolean };
-export type Joined = { network: string; fingerprint: string; peer_id: string; invite_id: string; settings: string; restart_required: boolean };
+export type Joined = { network: string; fingerprint: string; peer_id: string; invite_id: string; settings: string; restart_required: boolean; grant_key: string };
 
 const base = (id: string) => `/v1/p2p/networks/${encodeURIComponent(id)}`;
 const post = <T>(path: string, body: unknown) =>
@@ -52,8 +52,8 @@ export const createNetwork = (network: string, listen: string[]) => post<Created
 /** Mints an invite. `ttlSeconds` 0 takes the default (24 hours, 1 hour for a network with a psk). */
 export const createInvite = (id: string, ttlSeconds: number, bootstrap: string[]) =>
   post<Invite>(`${base(id)}/invites`, { ttl_seconds: String(ttlSeconds), bootstrap });
-export const joinNetwork = (invite: string, fingerprint: string, code: string, listen: string[]) =>
-  post<Joined>("/v1/p2p/networks:join", { invite: invite.trim(), fingerprint: fingerprint.trim(), code: code.trim(), listen });
+export const joinNetwork = (invite: string, fingerprint: string, listen: string[]) =>
+  post<Joined>("/v1/p2p/networks:join", { invite: invite.trim(), fingerprint: fingerprint.trim(), listen });
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
 
@@ -97,8 +97,8 @@ export function createProblem(id: string): string {
   return "";
 }
 
-/** Why the join form cannot be sent yet, or "" when it can. A psk network's invite needs its code; whether
- *  one does is only known to the gateway, so the code is optional here. */
+/** Why the join form cannot be sent yet, or "" when it can. The grant key a psk network needs
+ *  is made by the gateway on join, so the form asks for nothing more. */
 export function joinProblem(invite: string, fingerprint: string): string {
   if (invite.trim() === "") return "Paste the invite.";
   if (fingerprint.trim() === "") return "Paste the fingerprint the admin sent with it, apart from the invite.";

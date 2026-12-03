@@ -84,9 +84,8 @@ class P2PServiceServicer:
     def CreateInvite(self, request, context):
         """Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
         invite` does. The response carries the invite, the fingerprint (send it apart from the
-        invite) and, for a network with a pre-shared key, the one-time code that opens the key
-        in the invite. Nothing is stored: the invite and the code are shown once, and the
-        gateway does not log them. The invite grants nothing until an admin admits the joiner.
+        invite) and whether the network has a pre-shared key (the invite never carries it).
+        Nothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.
         Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
         no CA key here or no membership log yet; INTERNAL for a failure reading local files.
         """
@@ -99,9 +98,10 @@ class P2PServiceServicer:
         the expiry and the fingerprint, adds the network to the saved settings, writes the
         membership log's first entry and makes this node's key for it. The response carries
         the peer ID for the admin to admit. The network starts at the next restart of the
-        gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
-        for an invite that does not read, verify or match the fingerprint, an expired one, a
-        missing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+        gateway. The invite is not stored or logged. For a network with a pre-shared key the
+        response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
+        for an invite that does not read, verify or match the fingerprint, an expired one;
+        ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
         for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)

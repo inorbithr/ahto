@@ -194,46 +194,46 @@ class CreateInviteRequest(_message.Message):
     def __init__(self, network: _Optional[str] = ..., ttl_seconds: _Optional[int] = ..., bootstrap: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class CreateInviteResponse(_message.Message):
-    __slots__ = ("network", "invite", "fingerprint", "code", "expires")
+    __slots__ = ("network", "invite", "fingerprint", "expires", "needs_psk")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     INVITE_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
-    CODE_FIELD_NUMBER: _ClassVar[int]
     EXPIRES_FIELD_NUMBER: _ClassVar[int]
+    NEEDS_PSK_FIELD_NUMBER: _ClassVar[int]
     network: str
     invite: str
     fingerprint: str
-    code: str
     expires: _timestamp_pb2.Timestamp
-    def __init__(self, network: _Optional[str] = ..., invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., code: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    needs_psk: bool
+    def __init__(self, network: _Optional[str] = ..., invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., expires: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., needs_psk: _Optional[bool] = ...) -> None: ...
 
 class JoinNetworkRequest(_message.Message):
-    __slots__ = ("invite", "fingerprint", "code", "listen")
+    __slots__ = ("invite", "fingerprint", "listen")
     INVITE_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
-    CODE_FIELD_NUMBER: _ClassVar[int]
     LISTEN_FIELD_NUMBER: _ClassVar[int]
     invite: str
     fingerprint: str
-    code: str
     listen: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., code: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ...) -> None: ...
+    def __init__(self, invite: _Optional[str] = ..., fingerprint: _Optional[str] = ..., listen: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class JoinNetworkResponse(_message.Message):
-    __slots__ = ("network", "fingerprint", "peer_id", "invite_id", "settings", "restart_required")
+    __slots__ = ("network", "fingerprint", "peer_id", "invite_id", "settings", "restart_required", "grant_key")
     NETWORK_FIELD_NUMBER: _ClassVar[int]
     FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     PEER_ID_FIELD_NUMBER: _ClassVar[int]
     INVITE_ID_FIELD_NUMBER: _ClassVar[int]
     SETTINGS_FIELD_NUMBER: _ClassVar[int]
     RESTART_REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    GRANT_KEY_FIELD_NUMBER: _ClassVar[int]
     network: str
     fingerprint: str
     peer_id: str
     invite_id: str
     settings: str
     restart_required: bool
-    def __init__(self, network: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ...) -> None: ...
+    grant_key: str
+    def __init__(self, network: _Optional[str] = ..., fingerprint: _Optional[str] = ..., peer_id: _Optional[str] = ..., invite_id: _Optional[str] = ..., settings: _Optional[str] = ..., restart_required: _Optional[bool] = ..., grant_key: _Optional[str] = ...) -> None: ...
 
 class CreateNetworkRequest(_message.Message):
     __slots__ = ("network", "listen")

@@ -25,7 +25,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/p2p/v1/p2p.proto.
  */
 export const file_ahto_p2p_v1_p2p: GenFile = /*@__PURE__*/
-  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOChNDcmVhdGVJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEwoLdHRsX3NlY29uZHMYAiABKAMSEQoJYm9vdHN0cmFwGAMgAygJIocBChRDcmVhdGVJbnZpdGVSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRITCgtmaW5nZXJwcmludBgDIAEoCRIMCgRjb2RlGAQgASgJEisKB2V4cGlyZXMYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlcKEkpvaW5OZXR3b3JrUmVxdWVzdBIOCgZpbnZpdGUYASABKAkSEwoLZmluZ2VycHJpbnQYAiABKAkSDAoEY29kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkiiwEKE0pvaW5OZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIPCgdwZWVyX2lkGAMgASgJEhEKCWludml0ZV9pZBgEIAEoCRIQCghzZXR0aW5ncxgFIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAYgASgIIjcKFENyZWF0ZU5ldHdvcmtSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSDgoGbGlzdGVuGAIgAygJImUKFUNyZWF0ZU5ldHdvcmtSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSEAoIc2V0dGluZ3MYAyABKAkSGAoQcmVzdGFydF9yZXF1aXJlZBgEIAEoCDL0CAoKUDJQU2VydmljZRJzCg1DcmVhdGVOZXR3b3JrEiEuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1JlcXVlc3QaIi5haHRvLnAycC52MS5DcmVhdGVOZXR3b3JrUmVzcG9uc2UiG4LT5JMCFToBKiIQL3YxL3AycC9uZXR3b3JrcxKIAQoMQ3JlYXRlSW52aXRlEiAuYWh0by5wMnAudjEuQ3JlYXRlSW52aXRlUmVxdWVzdBohLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlc3BvbnNlIjPC8xgCIAGC0+STAic6ASoiIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L2ludml0ZXMSeAoLSm9pbk5ldHdvcmsSHy5haHRvLnAycC52MS5Kb2luTmV0d29ya1JlcXVlc3QaIC5haHRvLnAycC52MS5Kb2luTmV0d29ya1Jlc3BvbnNlIibC8xgCIAGC0+STAho6ASoiFS92MS9wMnAvbmV0d29ya3M6am9pbhJwCgxMaXN0TmV0d29ya3MSIC5haHRvLnAycC52MS5MaXN0TmV0d29ya3NSZXF1ZXN0GiEuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL3AycC9uZXR3b3JrcxJwCgdHZXRTZWxmEhsuYWh0by5wMnAudjEuR2V0U2VsZlJlcXVlc3QaHC5haHRvLnAycC52MS5HZXRTZWxmUmVzcG9uc2UiKpACAYLT5JMCIRIfL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vc2VsZhJ3CglMaXN0UGVlcnMSHS5haHRvLnAycC52MS5MaXN0UGVlcnNSZXF1ZXN0Gh4uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVzcG9uc2UiK5ACAYLT5JMCIhIgL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vcGVlcnMSfwoKV2F0Y2hQZWVycxIeLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXF1ZXN0Gh8uYWh0by5wMnAudjEuV2F0Y2hQZWVyc1Jlc3BvbnNlIi6C0+STAigSJi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzL3dhdGNoMAESfwoLTGlzdE1lbWJlcnMSHy5haHRvLnAycC52MS5MaXN0TWVtYmVyc1JlcXVlc3QaIC5haHRvLnAycC52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlIi2QAgGC0+STAiQSIi92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L21lbWJlcnMSjAEKC0dldE1lbWJlckF0Eh8uYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXF1ZXN0GiAuYWh0by5wMnAudjEuR2V0TWVtYmVyQXRSZXNwb25zZSI6kAIBgtPkkwIxEi8vdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzL3twZWVyX2lkfS9hdEI0WjJnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL3AycC92MTtwMnB2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChVhaHRvL3AycC92MS9wMnAucHJvdG8SC2FodG8ucDJwLnYxIhUKE0xpc3ROZXR3b3Jrc1JlcXVlc3QiPgoUTGlzdE5ldHdvcmtzUmVzcG9uc2USJgoIbmV0d29ya3MYASADKAsyFC5haHRvLnAycC52MS5OZXR3b3JrIsYBCgdOZXR3b3JrEgoKAmlkGAEgASgJEhEKCWFkbWlzc2lvbhgCIAEoCRIKCgJjYRgDIAEoCRITCgtmaW5nZXJwcmludBgEIAEoCRIPCgdwZWVyX2lkGAUgASgJEgwKBG1vZGUYBiABKAkSFAoMcmVhY2hhYmlsaXR5GAcgASgJEg8KB21lbWJlcnMYCCABKA0SEQoJY29ubmVjdGVkGAkgASgNEiIKBnNoYXJlcxgKIAMoCzISLmFodG8ucDJwLnYxLlNoYXJlIiUKBVNoYXJlEgwKBHJlcG8YASABKAkSDgoGYWNjZXNzGAIgASgJIiEKDkdldFNlbGZSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkixwEKD0dldFNlbGZSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg8KB3BlZXJfaWQYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZsaXN0ZW4YBCADKAkSDQoFYWRkcnMYBSADKAkSFAoMcmVhY2hhYmlsaXR5GAYgASgJEg8KB3JvdXRpbmcYByABKA0SKQoJYm9vdHN0cmFwGAggAygLMhYuYWh0by5wMnAudjEuQm9vdHN0cmFwEhMKC2xvZ19lbnRyaWVzGAkgASgEIi8KCUJvb3RzdHJhcBIPCgdwZWVyX2lkGAEgASgJEhEKCWNvbm5lY3RlZBgCIAEoCCIjChBMaXN0UGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNQoRTGlzdFBlZXJzUmVzcG9uc2USIAoFcGVlcnMYASADKAsyES5haHRvLnAycC52MS5QZWVyIlsKBFBlZXISDwoHcGVlcl9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg0KBWFkZHJzGAMgAygJEhEKCWRpcmVjdGlvbhgEIAEoCRISCgpsYXRlbmN5X21zGAUgASgNIiQKEVdhdGNoUGVlcnNSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkiNgoSV2F0Y2hQZWVyc1Jlc3BvbnNlEiAKBXBlZXJzGAEgAygLMhEuYWh0by5wMnAudjEuUGVlciIlChJMaXN0TWVtYmVyc1JlcXVlc3QSDwoHbmV0d29yaxgBIAEoCSI7ChNMaXN0TWVtYmVyc1Jlc3BvbnNlEiQKB21lbWJlcnMYASADKAsyEy5haHRvLnAycC52MS5NZW1iZXIilQEKBk1lbWJlchIPCgdwZWVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDQoFcm9sZXMYAyADKAkSKwoHZXhwaXJlcxgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHcmV2b2tlZBgFIAEoCBIMCgRsaXZlGAYgASgIEhEKCWNvbm5lY3RlZBgHIAEoCCJeChJHZXRNZW1iZXJBdFJlcXVlc3QSDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKNAQoTR2V0TWVtYmVyQXRSZXNwb25zZRINCgVmb3VuZBgBIAEoCBIMCgRsaXZlGAIgASgIEg8KB3Jldm9rZWQYAyABKAgSDAoEbmFtZRgEIAEoCRINCgVyb2xlcxgFIAMoCRIrCgdleHBpcmVzGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJOChNDcmVhdGVJbnZpdGVSZXF1ZXN0Eg8KB25ldHdvcmsYASABKAkSEwoLdHRsX3NlY29uZHMYAiABKAMSEQoJYm9vdHN0cmFwGAMgAygJIpgBChRDcmVhdGVJbnZpdGVSZXNwb25zZRIPCgduZXR3b3JrGAEgASgJEg4KBmludml0ZRgCIAEoCRITCgtmaW5nZXJwcmludBgDIAEoCRIrCgdleHBpcmVzGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgluZWVkc19wc2sYBiABKAhKBAgEEAVSBGNvZGUiVQoSSm9pbk5ldHdvcmtSZXF1ZXN0Eg4KBmludml0ZRgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIOCgZsaXN0ZW4YBCADKAlKBAgDEARSBGNvZGUingEKE0pvaW5OZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRITCgtmaW5nZXJwcmludBgCIAEoCRIPCgdwZWVyX2lkGAMgASgJEhEKCWludml0ZV9pZBgEIAEoCRIQCghzZXR0aW5ncxgFIAEoCRIYChByZXN0YXJ0X3JlcXVpcmVkGAYgASgIEhEKCWdyYW50X2tleRgHIAEoCSI3ChRDcmVhdGVOZXR3b3JrUmVxdWVzdBIPCgduZXR3b3JrGAEgASgJEg4KBmxpc3RlbhgCIAMoCSJlChVDcmVhdGVOZXR3b3JrUmVzcG9uc2USDwoHbmV0d29yaxgBIAEoCRIPCgdwZWVyX2lkGAIgASgJEhAKCHNldHRpbmdzGAMgASgJEhgKEHJlc3RhcnRfcmVxdWlyZWQYBCABKAgy9AgKClAyUFNlcnZpY2UScwoNQ3JlYXRlTmV0d29yaxIhLmFodG8ucDJwLnYxLkNyZWF0ZU5ldHdvcmtSZXF1ZXN0GiIuYWh0by5wMnAudjEuQ3JlYXRlTmV0d29ya1Jlc3BvbnNlIhuC0+STAhU6ASoiEC92MS9wMnAvbmV0d29ya3MSiAEKDENyZWF0ZUludml0ZRIgLmFodG8ucDJwLnYxLkNyZWF0ZUludml0ZVJlcXVlc3QaIS5haHRvLnAycC52MS5DcmVhdGVJbnZpdGVSZXNwb25zZSIzwvMYAiABgtPkkwInOgEqIiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9pbnZpdGVzEngKC0pvaW5OZXR3b3JrEh8uYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXF1ZXN0GiAuYWh0by5wMnAudjEuSm9pbk5ldHdvcmtSZXNwb25zZSImwvMYAiABgtPkkwIaOgEqIhUvdjEvcDJwL25ldHdvcmtzOmpvaW4ScAoMTGlzdE5ldHdvcmtzEiAuYWh0by5wMnAudjEuTGlzdE5ldHdvcmtzUmVxdWVzdBohLmFodG8ucDJwLnYxLkxpc3ROZXR3b3Jrc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9wMnAvbmV0d29ya3MScAoHR2V0U2VsZhIbLmFodG8ucDJwLnYxLkdldFNlbGZSZXF1ZXN0GhwuYWh0by5wMnAudjEuR2V0U2VsZlJlc3BvbnNlIiqQAgGC0+STAiESHy92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3NlbGYSdwoJTGlzdFBlZXJzEh0uYWh0by5wMnAudjEuTGlzdFBlZXJzUmVxdWVzdBoeLmFodG8ucDJwLnYxLkxpc3RQZWVyc1Jlc3BvbnNlIiuQAgGC0+STAiISIC92MS9wMnAvbmV0d29ya3Mve25ldHdvcmt9L3BlZXJzEn8KCldhdGNoUGVlcnMSHi5haHRvLnAycC52MS5XYXRjaFBlZXJzUmVxdWVzdBofLmFodG8ucDJwLnYxLldhdGNoUGVlcnNSZXNwb25zZSIugtPkkwIoEiYvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9wZWVycy93YXRjaDABEn8KC0xpc3RNZW1iZXJzEh8uYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXF1ZXN0GiAuYWh0by5wMnAudjEuTGlzdE1lbWJlcnNSZXNwb25zZSItkAIBgtPkkwIkEiIvdjEvcDJwL25ldHdvcmtzL3tuZXR3b3JrfS9tZW1iZXJzEowBCgtHZXRNZW1iZXJBdBIfLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVxdWVzdBogLmFodG8ucDJwLnYxLkdldE1lbWJlckF0UmVzcG9uc2UiOpACAYLT5JMCMRIvL3YxL3AycC9uZXR3b3Jrcy97bmV0d29ya30vbWVtYmVycy97cGVlcl9pZH0vYXRCNFoyZ2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9wMnAvdjE7cDJwdjFiBnByb3RvMw", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListNetworksRequest is the input of ListNetworks. It takes no fields.
@@ -696,19 +696,20 @@ export type CreateInviteResponse = Message<"ahto.p2p.v1.CreateInviteResponse"> &
   fingerprint: string;
 
   /**
-   * The one-time code that opens the pre-shared key in the invite. Empty for a network
-   * with no pre-shared key. Send it apart from the invite and the fingerprint.
-   *
-   * @generated from field: string code = 4;
-   */
-  code: string;
-
-  /**
    * When the invite stops being valid.
    *
    * @generated from field: google.protobuf.Timestamp expires = 5;
    */
   expires?: Timestamp | undefined;
+
+  /**
+   * True when the network has a pre-shared key. The invite never carries it: the joining
+   * node returns a grant key (JoinNetworkResponse), and the admin's `admit --grant <key>`
+   * prints the key sealed to that node.
+   *
+   * @generated from field: bool needs_psk = 6;
+   */
+  needsPsk: boolean;
 };
 
 /**
@@ -737,13 +738,6 @@ export type JoinNetworkRequest = Message<"ahto.p2p.v1.JoinNetworkRequest"> & {
    * @generated from field: string fingerprint = 2;
    */
   fingerprint: string;
-
-  /**
-   * The one-time code of an invite that carries a pre-shared key.
-   *
-   * @generated from field: string code = 3;
-   */
-  code: string;
 
   /**
    * This network's own listen multiaddrs, for a node in server mode that is in another
@@ -808,6 +802,14 @@ export type JoinNetworkResponse = Message<"ahto.p2p.v1.JoinNetworkResponse"> & {
    * @generated from field: bool restart_required = 6;
    */
   restartRequired: boolean;
+
+  /**
+   * For a network with a pre-shared key: the key the admin's `admit --grant` seals the
+   * key to, to send with the peer ID. Empty otherwise.
+   *
+   * @generated from field: string grant_key = 7;
+   */
+  grantKey: string;
 };
 
 /**
@@ -914,9 +916,8 @@ export const P2PService: GenService<{
   /**
    * Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
    * invite` does. The response carries the invite, the fingerprint (send it apart from the
-   * invite) and, for a network with a pre-shared key, the one-time code that opens the key
-   * in the invite. Nothing is stored: the invite and the code are shown once, and the
-   * gateway does not log them. The invite grants nothing until an admin admits the joiner.
+   * invite) and whether the network has a pre-shared key (the invite never carries it).
+   * Nothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.
    * Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
    * no CA key here or no membership log yet; INTERNAL for a failure reading local files.
    *
@@ -932,9 +933,10 @@ export const P2PService: GenService<{
    * the expiry and the fingerprint, adds the network to the saved settings, writes the
    * membership log's first entry and makes this node's key for it. The response carries
    * the peer ID for the admin to admit. The network starts at the next restart of the
-   * gateway. The invite and the code are not stored or logged. Errors: INVALID_ARGUMENT
-   * for an invite that does not read, verify or match the fingerprint, an expired one, a
-   * missing code; ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+   * gateway. The invite is not stored or logged. For a network with a pre-shared key the
+   * response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
+   * for an invite that does not read, verify or match the fingerprint, an expired one;
+   * ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
    * for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
    *
    * @generated from rpc ahto.p2p.v1.P2PService.JoinNetwork

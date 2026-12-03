@@ -98,24 +98,26 @@ test("invite screen: the form posts hours and bootstrap; the card shows the secr
   assert.match(form, /Invite a machine/);
   assert.match(form, /Make invite/);
   const { createInvite } = await import("../src/networks.ts");
-  const made = { network: "acme", invite: "INVITE-TEXT", fingerprint: "sha256:fp", code: "ONE-TIME", expires: null };
+  const made = { network: "acme", invite: "INVITE-TEXT", fingerprint: "sha256:fp", needs_psk: true, expires: null };
   const seen = await withFetch(made, () => createInvite("acme", 7200, ["/ip4/127.0.0.1/udp/1/p2p/x"]));
   assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks/acme/invites", method: "POST", body: { ttl_seconds: "7200", bootstrap: ["/ip4/127.0.0.1/udp/1/p2p/x"] } }]);
   const shown = html(createElement(ui.InviteShown, { made, onDone: () => {} }));
   assert.match(text(shown), /Shown once/);
-  for (const s of ["INVITE-TEXT", "sha256:fp", "ONE-TIME"]) assert.ok(shown.includes(s), s);
+  assert.match(text(shown), /pre-shared key/);
+  for (const s of ["INVITE-TEXT", "sha256:fp"]) assert.ok(shown.includes(s), s);
   assert.ok(!form.includes("INVITE-TEXT"), "the form holds no secret");
 });
 
-test("join screen: the form posts invite, fingerprint, code and listen; the card shows the peer ID", async () => {
+test("join screen: the form posts invite, fingerprint and listen; the card shows the peer ID", async () => {
   const form = text(html(createElement(ui.JoinCard)));
   assert.match(form, /Join a network/);
   assert.match(form, /Paste the invite\./);
   const { joinNetwork } = await import("../src/networks.ts");
-  const joined = { network: "acme", fingerprint: "sha256:fp", peer_id: "12D3KooWjoin", invite_id: "i1", settings: "/x", restart_required: true };
-  const seen = await withFetch(joined, () => joinNetwork(" INV ", " sha256:fp ", " CODE ", ["/ip4/127.0.0.1/udp/18324/quic-v1"]));
-  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks:join", method: "POST", body: { invite: "INV", fingerprint: "sha256:fp", code: "CODE", listen: ["/ip4/127.0.0.1/udp/18324/quic-v1"] } }]);
+  const joined = { network: "acme", fingerprint: "sha256:fp", peer_id: "12D3KooWjoin", invite_id: "i1", settings: "/x", restart_required: true, grant_key: "GRANT-KEY" };
+  const seen = await withFetch(joined, () => joinNetwork(" INV ", " sha256:fp ", ["/ip4/127.0.0.1/udp/18324/quic-v1"]));
+  assert.deepEqual(seen, [{ url: "/api/v1/p2p/networks:join", method: "POST", body: { invite: "INV", fingerprint: "sha256:fp", listen: ["/ip4/127.0.0.1/udp/18324/quic-v1"] } }]);
   const done = text(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })));
   assert.match(done, /Joined acme/);
   assert.match(done, /12D3KooWjoin/);
+  assert.ok(html(createElement(ui.JoinedShown, { done: joined, onDone: () => {} })).includes("GRANT-KEY"));
 });
