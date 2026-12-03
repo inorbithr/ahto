@@ -911,6 +911,19 @@ by `mise run sandbox:image`, one root test binary built as an ordinary user and 
   about 2 s, so the likely cause is mismatched `network.peers` or bootstrap pins, or differing voters
   lists, between the two nodes (`src/p2p/gater.go:109-127`, `src/p2p/authority/transport.go:49-61`).
   A retry with two voters is a follow-up.
+  Update 2026-12-03 (issue #610): the "no genesis yet" half of this note has a plain cause that
+  needs no voter theory. When `<p2p dir>/<network>.authority/genesis` is missing on a member, the
+  gateway's `CreateSignInChallenge` answered FAILED_PRECONDITION "the network has no genesis yet",
+  the same code as identity off. `signInLocal` (cli/agent.go) reads that code as off, sends no
+  session, and the run fails with "sign in first"; the real reason never reached the person. It
+  was seen again on 2026-12-03 after the genesis folder was deleted to restart the group;
+  `p2p ca init` with the same voters made it again. So a node that never ran `ca init`, or lost
+  its folder, explains the sign-in text. It does not explain the missing leader: that part (no
+  leader in two minutes with two voters) stays untraced, and the retry stays a follow-up.
+  Decided: the gateway answers NOT_FOUND with `identity.ErrNoGenesis`, whose text names
+  `ahto p2p ca init`; FAILED_PRECONDITION stays for identity off. `signInLocal` needed no new
+  branch: it only swallows FAILED_PRECONDITION and Unimplemented, so the NOT_FOUND now reaches
+  the person. Tests: `TestSignInNoGenesis` (src/identity) and `TestSignInLocalNoGenesis` (cli).
   The sandbox host also refuses a `--dir` whose parent is writable by others or not root's, so a
   folder under `/var/tmp` does not do; one under `/var/lib` did.
 - Still open: a real `claude` run with a real model that calls a tool. It needs an API key or a token,
