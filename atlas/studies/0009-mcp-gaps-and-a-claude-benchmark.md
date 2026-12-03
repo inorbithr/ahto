@@ -412,10 +412,11 @@ on the user's own machine, and the token only guards the loopback gateway agains
 so this is the trade (b) accepted.
 
 Follow-up 2026-12-03 (issue 343): the API reference's MCP sample (`ui/app/src/openapi.ts`) was the
-last copy of the registration line without the header. It now prints
+registration line without the header, and its other samples had none either. The MCP sample now prints
 `claude mcp add --transport http ahto <url> --header "Ahto-Write: $AHTO_WRITE_TOKEN"`, with
 `--header` after the name and URL because it is variadic, and the sample's `curl` sends the same
-header. The value is the placeholder `$AHTO_WRITE_TOKEN`, never a real token; a reader exports it
+header. The REST curl, fetch, Go, JSON-RPC and GraphQL samples send it too, for every call that is not a GET
+(the OpenAPI document does not mark read-only rpcs, and a POST can be one), through one `writeHeader` source. The value is the placeholder `$AHTO_WRITE_TOKEN`, never a real token; a reader exports it
 from `ahto write-token`. Other copies were already right: `cli/setup.go`, `scripts/get.sh`,
 `docs/gateway.md` and the refusal in `src/protocol/invoke.go`. Checked on a private gateway with
 identity off: a write through the sample's registration succeeded, and the same call without the
