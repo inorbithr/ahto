@@ -26,9 +26,13 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 On Windows, run PowerShell and use the installer from the release, which checks the zip
 against `SHA256SUMS` before it unpacks (Windows PowerShell 5.1 or PowerShell 7):
 
+<!-- private:start -->
 ```powershell
 irm https://github.com/inorbithr/ahto/releases/latest/download/get.ps1 | iex
 ```
+<!-- private:end -->
+
+Download `get.ps1` from the newest release and run it with `.\get.ps1`.
 
 It installs `ahto.exe` into `%LOCALAPPDATA%\ahto\bin` and adds that folder to your user PATH;
 `scripts/get.ps1 -DryRun` shows the steps first.
