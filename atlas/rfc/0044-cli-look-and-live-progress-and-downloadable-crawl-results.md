@@ -472,8 +472,19 @@ Signing keeps the key format ahto already has: the publisher key is a libp2p ed2
 file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
 (`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
 a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
-pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
-environment variables, never from flags, and no output or error prints them.
+pair a new pointer with an old signature. Credentials come only from environment
+variables, never from flags, and no output or error prints them. For R2 (issue 533) the
+publisher takes a Cloudflare API token, the account id and the parent access key id
+(`AHTO_PUBLISH_R2_API_TOKEN`, `_ACCOUNT_ID`, `_PARENT_KEY_ID`) and calls `POST
+/accounts/{account}/r2/temp-access-credentials` for credentials with an `actions` list (HeadObject, GetObject, PutObject and the six multipart actions; no delete, so not `object-read-write`), one hour,
+limited to the bucket and the prefixes `objects/` and `<prefix>/`. It signs every request with
+the returned key and `x-amz-security-token`. The Client asks a credentials source on every
+request, and the R2 source fetches new credentials five minutes before expiry, so an upload
+longer than one TTL keeps valid credentials. Source: Cloudflare API reference, R2 temporary
+credentials, https://developers.cloudflare.com/api/resources/r2/subresources/temporary_credentials/methods/create/
+(fetched 2026-12-03; the body field is `bucket`, one name). The old pair
+`AHTO_PUBLISH_S3_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` stays only as the path for storage
+without that API (MinIO, S3), and is used only when none of the three R2 settings is set.
 
 Multipart upload (issue #532, 2026-12-03). One PUT holds at most 5 GiB, so `objstore.Put`
 sends any object above 64 MiB as an S3 multipart upload: CreateMultipartUpload (with
@@ -496,8 +507,7 @@ for that resume (a bucket lifecycle rule should expire old ones); one that faile
 a 4xx is aborted; a 200 answer to Complete that carries an error of InternalError,
 ServiceUnavailable or SlowDown counts as a 5xx and keeps the upload. The listings of uploads
 and of parts are read page by page, and the read of the file stops at one byte over the signed
-size. R2 temporary scoped credentials would be better than a long-lived key pair and
-are a follow-up; the publisher has not been run against the live bucket. Not proven live:
+size. The publisher has not been run against the live bucket. Not proven live:
 that R2 returns ChecksumSHA256 in ListParts (without it every part is sent again, which is
 safe) and that R2 honours If-None-Match on CompleteMultipartUpload (without it an IfAbsent
 publish of a large object could overwrite); both are in #551, and the lifecycle rule for old
