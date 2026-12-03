@@ -275,7 +275,12 @@ type RunRequest struct {
 	// With on set: the full commit hash the peer checks out.
 	Commit string `protobuf:"bytes,10,opt,name=commit,proto3" json:"commit,omitempty"`
 	// With on set: hosts the sandbox may reach beside the model API. No wildcards.
-	EgressHosts   []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
+	EgressHosts []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
+	// With on set: the paths the run says it will change, files or folders relative to the
+	// repository's top (no absolute path, no .. part). A patch that changes any other path
+	// is refused when it is applied and listed in the run's refused_paths event. Empty
+	// declares nothing and holds the run to nothing.
+	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -387,6 +392,13 @@ func (x *RunRequest) GetEgressHosts() []string {
 	return nil
 }
 
+func (x *RunRequest) GetEditPaths() []string {
+	if x != nil {
+		return x.EditPaths
+	}
+	return nil
+}
+
 // RunResponse is one message of the Run stream.
 type RunResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -468,7 +480,9 @@ type AskRequest struct {
 	// With on set: the full commit hash the peer checks out.
 	Commit string `protobuf:"bytes,10,opt,name=commit,proto3" json:"commit,omitempty"`
 	// With on set: hosts the sandbox may reach beside the model API. No wildcards.
-	EgressHosts   []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
+	EgressHosts []string `protobuf:"bytes,11,rep,name=egress_hosts,json=egressHosts,proto3" json:"egress_hosts,omitempty"`
+	// With on set: the paths the run says it will change; see RunRequest.edit_paths.
+	EditPaths     []string `protobuf:"bytes,12,rep,name=edit_paths,json=editPaths,proto3" json:"edit_paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -576,6 +590,13 @@ func (x *AskRequest) GetCommit() string {
 func (x *AskRequest) GetEgressHosts() []string {
 	if x != nil {
 		return x.EgressHosts
+	}
+	return nil
+}
+
+func (x *AskRequest) GetEditPaths() []string {
+	if x != nil {
+		return x.EditPaths
 	}
 	return nil
 }
@@ -1911,7 +1932,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\x9c\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\xbb\x02\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1925,10 +1946,12 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\brepo_url\x18\t \x01(\tR\arepoUrl\x12\x16\n" +
 	"\x06commit\x18\n" +
 	" \x01(\tR\x06commit\x12!\n" +
-	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\"P\n" +
+	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
+	"\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\"P\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\x9c\x02\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\xbb\x02\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
@@ -1942,7 +1965,9 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\brepo_url\x18\t \x01(\tR\arepoUrl\x12\x16\n" +
 	"\x06commit\x18\n" +
 	" \x01(\tR\x06commit\x12!\n" +
-	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\"\x92\x01\n" +
+	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\x12\x1d\n" +
+	"\n" +
+	"edit_paths\x18\f \x03(\tR\teditPaths\"\x92\x01\n" +
 	"\vAskResponse\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12*\n" +
 	"\x05usage\x18\x02 \x01(\v2\x14.ahto.agent.v1.UsageR\x05usage\x12,\n" +

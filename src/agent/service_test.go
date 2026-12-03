@@ -154,6 +154,7 @@ func TestService(t *testing.T) {
 	}{
 		{&agentv1.AskRequest{Name: Ollama}, codes.InvalidArgument, "prompt"},
 		{&agentv1.AskRequest{Name: Ollama, Prompt: "x", Dir: "rel/dir"}, codes.InvalidArgument, "absolute"},
+		{&agentv1.AskRequest{Name: Ollama, Prompt: "x", EditPaths: []string{"pkg"}}, codes.InvalidArgument, "edit_paths"},
 		{&agentv1.AskRequest{Name: "gpt", Prompt: "x"}, codes.NotFound, "gpt"},
 		{&agentv1.AskRequest{Name: Mistral, Prompt: "x"}, codes.FailedPrecondition, "disabled"},
 		{&agentv1.AskRequest{Name: Grok, Prompt: "x"}, codes.FailedPrecondition, "api_key"},

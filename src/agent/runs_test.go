@@ -413,3 +413,46 @@ func TestRunsCountToolCalls(t *testing.T) {
 		}
 	}
 }
+
+// TestRunsRecordRefusedPaths: a patch that changes a path outside the run's declared edit
+// paths gets a refused_paths event; without declared paths, or inside them, it gets none.
+func TestRunsRecordRefusedPaths(t *testing.T) {
+	ctx := context.Background()
+	patch := func() *Patch {
+		return &Patch{Patch: runs.Patch{BaseCommit: testCommit, Files: []string{"pkg/a/x.go", "pkg/ab/y.go", "z.go"}}}
+	}
+	for _, c := range []struct {
+		name  string
+		paths []string
+		want  string // the event's text; "" for no event
+	}{
+		{"none declared", nil, ""},
+		{"all inside", []string{"pkg", "z.go"}, ""},
+		{"some outside", []string{"pkg/a"}, "pkg/ab/y.go, z.go"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := NewServer(NewRegistry(testSettings(""), Options{Version: "test"}))
+			srv.SetRuns(Runs{Store: openRuns(t), Peer: "p"})
+			rec, err := srv.begin(ctx, runs.New{Agent: Claude}, "p", "m1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := make(chan Event, 4)
+			in <- Event{Kind: EventPatch, Patch: patch()}
+			in <- Event{Kind: EventDone, Text: "ok", ExitCode: new(int)}
+			close(in)
+			for range rec.follow(ctx, Task{EditPaths: c.paths}, Claude, in) {
+			}
+			_, evs := eventKinds(t, dial(t, srv), rec.ID())
+			got, n := "", 0
+			for _, e := range evs {
+				if e.GetKind() == RunEventRefusedPaths {
+					got, n = e.GetText(), n+1
+				}
+			}
+			if got != c.want || (c.want == "") != (n == 0) {
+				t.Errorf("refused_paths = %q (%d events); want %q", got, n, c.want)
+			}
+		})
+	}
+}

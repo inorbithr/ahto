@@ -155,6 +155,11 @@ message RunRequest {
   string commit = 10;
   // With on set: hosts the sandbox may reach beside the model API. No wildcards.
   repeated string egress_hosts = 11;
+  // With on set: the paths the run says it will change, files or folders relative to the
+  // repository's top (no absolute path, no .. part). A patch that changes any other path
+  // is refused when it is applied and listed in the run's refused_paths event. Empty
+  // declares nothing and holds the run to nothing.
+  repeated string edit_paths = 12;
 }
 
 // RunResponse is one message of the Run stream.
@@ -191,6 +196,8 @@ message AskRequest {
   string commit = 10;
   // With on set: hosts the sandbox may reach beside the model API. No wildcards.
   repeated string egress_hosts = 11;
+  // With on set: the paths the run says it will change; see RunRequest.edit_paths.
+  repeated string edit_paths = 12;
 }
 
 // AskResponse is the output of Ask.

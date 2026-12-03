@@ -32,6 +32,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/workspace"
 )
 
 // DefaultProvider is the sandbox provider a dispatched run uses when it names none.
@@ -142,6 +143,9 @@ func checkDispatch(req task) error {
 			return bad("%v", err)
 		}
 	}
+	if _, err := workspace.ParseScope(req.GetEditPaths()); err != nil {
+		return bad("edit_paths: %v", err)
+	}
 	return nil
 }
 
@@ -227,7 +231,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	run := &agentv1.RunRequest{
 		Name: name, Prompt: req.GetPrompt(), Model: req.GetModel(), System: req.GetSystem(),
 		MaxTurns: req.GetMaxTurns(), Provider: req.GetProvider(), RepoUrl: req.GetRepoUrl(),
-		Commit: req.GetCommit(), EgressHosts: req.GetEgressHosts(),
+		Commit: req.GetCommit(), EgressHosts: req.GetEgressHosts(), EditPaths: req.GetEditPaths(),
 	}
 	stream, err := agentv1.NewAgentServiceClient(cc).Dispatch(sctx, &agentv1.DispatchRequest{
 		Run: run, LeaseUntil: timestamppb.New(time.Now().Add(lease)), CallerRunId: rec.ID(), Job: job,
@@ -305,6 +309,7 @@ func (s *Server) dispatchTo(ctx context.Context, req task, job string) (<-chan E
 	}()
 	return rec.follow(ctx, Task{
 		Prompt: req.GetPrompt(), Model: model, Job: job, System: req.GetSystem(), MaxTurns: int(req.GetMaxTurns()),
+		EditPaths: req.GetEditPaths(),
 	}, name, em.ch), rec.ID(), nil
 }
 
@@ -429,7 +434,7 @@ func (s *Server) Dispatch(req *agentv1.DispatchRequest, stream grpc.ServerStream
 		rec.refused(err)
 		return err
 	}
-	t := Task{Prompt: run.GetPrompt(), Model: model, Job: job, System: run.GetSystem(), MaxTurns: int(run.GetMaxTurns())}
+	t := Task{Prompt: run.GetPrompt(), Model: model, Job: job, System: run.GetSystem(), MaxTurns: int(run.GetMaxTurns()), EditPaths: run.GetEditPaths()}
 	fetch := s.dispatch.Fetch
 	if fetch == nil {
 		fetch = fetchTree
