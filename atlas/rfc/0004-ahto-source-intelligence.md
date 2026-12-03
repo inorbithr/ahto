@@ -4447,3 +4447,10 @@ internal and false. `exported_api` on tokio's `Notify` answers its 7 public meth
 repository takes the repository that holds the commit (`repoAt`), and the tree, text,
 manifest and gate steps all read it. A request with neither still asks for a repository
 when the lake has more than one.
+
+## A ranged file read is lean (2026-12-03, ADR 0057)
+
+`source_get_file` with `start_line` or `end_line` answers the lines, the entry and the
+commit, without `owners` and `co_changes`; the whole-file read keeps them. The ranged read
+skips the commit walk that finds them, and its cached answer is kept apart from the whole
+read's, under `GetFileEntry`.

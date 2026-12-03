@@ -728,9 +728,11 @@ pub struct GetFileResponse {
     #[prost(message, optional, tag="2")]
     pub entry: ::core::option::Option<TreeEntry>,
     /// The authors who changed the file most along the first-parent history, at most 10.
+    /// Unset on a read of a range of lines (start_line or end_line).
     #[prost(message, repeated, tag="3")]
     pub owners: ::prost::alloc::vec::Vec<Owner>,
     /// The files changed most often in the same commits, at most 10.
+    /// Unset on a read of a range of lines (start_line or end_line).
     #[prost(message, repeated, tag="4")]
     pub co_changes: ::prost::alloc::vec::Vec<CoChange>,
     /// Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
