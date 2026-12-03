@@ -119,7 +119,7 @@ func (s *agentSetup) setup(only []string) error {
 	}
 	var errs []error
 	var roots []string // skill folders to fill, each once, in agent order
-	found := 0
+	found, added := 0, 0
 	for _, a := range setupAgents {
 		if len(only) > 0 && !slices.Contains(only, a) {
 			continue
@@ -131,9 +131,11 @@ func (s *agentSetup) setup(only []string) error {
 			continue
 		}
 		found++
-		if err := s.register(a); err != nil {
+		if ok, err := s.register(a); err != nil {
 			errs = append(errs, err)
 			s.say("%s: %v", a, err)
+		} else if ok {
+			added++
 		}
 		if r := skillRoot[a]; !slices.Contains(roots, r) {
 			roots = append(roots, r)
@@ -146,8 +148,13 @@ func (s *agentSetup) setup(only []string) error {
 		s.say("no agent found (%s); install one, or name it with --agent", strings.Join(setupAgents, ", "))
 		return nil
 	}
-	if !s.dry {
+	switch {
+	case s.dry:
+	case added > 0:
 		s.say("ahto answers them while `ahto serve` runs at %s", s.url)
+	default:
+		// Every agent kept the server it had, which may name another address than s.url.
+		s.say("ahto answers them while `ahto serve` runs at the address their ahto server names")
 	}
 	return errors.Join(errs...)
 }
@@ -165,19 +172,20 @@ func (s *agentSetup) present(agent string) bool {
 	return false
 }
 
-// register adds the MCP server to one agent unless it already has one named ahto.
-func (s *agentSetup) register(agent string) error {
+// register adds the MCP server to one agent unless it already has one named ahto, and
+// says whether it added it.
+func (s *agentSetup) register(agent string) (bool, error) {
 	has, err := s.has(agent)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if has {
 		s.say("%s: already has an MCP server named ahto; left it as it is (if its writes are refused, remove it there and run ahto setup again)", agent)
-		return nil
+		return false, nil
 	}
 	if s.dry {
 		s.say("%s: would add the MCP server ahto at %s with its write token", agent, s.url)
-		return nil
+		return false, nil
 	}
 	tok := s.writeToken()
 	header := "Ahto-Write: " + tok
@@ -207,14 +215,14 @@ func (s *agentSetup) register(agent string) error {
 		err = editJSON(filepath.Join(s.home, ".cursor", "mcp.json"), "mcpServers", map[string]any{"url": s.url, "headers": headers})
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if tok == "" {
 		s.say("%s: added the MCP server ahto without a write token (the gateway uses none, so writes follow its own rules)", agent)
 	} else {
 		s.say("%s: added the MCP server ahto with its write token", agent)
 	}
-	return nil
+	return true, nil
 }
 
 // has says whether an agent already has a server named ahto, from its own command or file.

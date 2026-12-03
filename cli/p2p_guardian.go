@@ -44,7 +44,7 @@ func p2pGuardianCommand(network ucli.Flag) *ucli.Command {
 					p2p.MaxQuorumAge.String() + "; `ahto p2p guardian sign` adds each signature.",
 				Flags: []ucli.Flag{
 					listenFlag,
-					&ucli.IntFlag{Name: "k", Usage: "how many guardians must sign (1 to the number of keys)", Required: true},
+					&ucli.IntFlag{Name: "k", Usage: "how many guardians must sign: more than half of the keys, and 2k - n above 1 (3 of 4 is the smallest set)", Required: true},
 				},
 				Action: p2pGuardianSet,
 			},

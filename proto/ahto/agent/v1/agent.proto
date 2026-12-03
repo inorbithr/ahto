@@ -351,6 +351,10 @@ message Run {
   double cost_usd = 20;
   // How many rounds the agent took.
   int32 turns = 21;
+  // How many tool calls the agent made, and how many of them failed. Counted from the
+  // run's tool_call and tool_result events; set when the run ends.
+  int32 tool_calls = 22;
+  int32 failed_tool_calls = 23;
 }
 
 // RunEvent is one entry of a run's log.

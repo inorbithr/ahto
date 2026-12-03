@@ -197,15 +197,20 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			answer  string
 			code    *int
 			patch   *Patch
+			tools   runs.Usage // the tool calls, counted from the events as they pass
 		)
 		for e := range ch {
 			switch e.Kind {
 			case EventToolCall:
 				if e.Tool != nil {
+					tools.ToolCalls++
 					r.add(bg, EventToolCall, strings.TrimSpace(e.Tool.Name+" "+string(e.Tool.Input)))
 				}
 			case EventToolResult:
 				if e.Tool != nil {
+					if e.Tool.IsError {
+						tools.FailedToolCalls++
+					}
 					text := e.Tool.Name + ": " + e.Tool.Output
 					if e.Tool.IsError {
 						text = e.Tool.Name + " failed: " + e.Tool.Output
@@ -245,9 +250,12 @@ func (r *recorder) follow(ctx context.Context, t Task, agent string, ch <-chan E
 			return
 		}
 		c := runs.Change{From: runs.Running, To: runs.Finished, Peer: peer}
-		if usage != nil { // the row keeps what the run used, in columns a query can sum
-			c.Usage = &runs.Usage{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens,
-				CachedTokens: usage.CachedTokens, CostUSD: usage.CostUSD, Turns: usage.Turns}
+		if usage != nil || tools.ToolCalls > 0 { // the row keeps what the run used, in columns a query can sum
+			c.Usage = &tools
+			if usage != nil {
+				c.Usage.InputTokens, c.Usage.OutputTokens, c.Usage.CachedTokens = usage.InputTokens, usage.OutputTokens, usage.CachedTokens
+				c.Usage.CostUSD, c.Usage.Turns = usage.CostUSD, usage.Turns
+			}
 		}
 		switch {
 		case errText != "":
@@ -424,6 +432,7 @@ func runPB(r runs.Run) *agentv1.Run {
 		Id: r.ID, Agent: r.Agent, Peer: r.Peer, State: string(r.State), Error: r.Error, Seq: r.Seq,
 		TaskId: r.TaskID, BaseCommit: r.BaseCommit, Model: r.Model, InputTokens: r.Usage.InputTokens,
 		OutputTokens: r.Usage.OutputTokens, CachedTokens: r.Usage.CachedTokens, CostUsd: r.Usage.CostUSD, Turns: int32(r.Usage.Turns),
+		ToolCalls: int32(r.Usage.ToolCalls), FailedToolCalls: int32(r.Usage.FailedToolCalls),
 		CreatedAt: protocol.Stamp(r.CreatedAt), QueuedAt: protocol.Stamp(r.QueuedAt), AssignedAt: protocol.Stamp(r.AssignedAt),
 		StartedAt: protocol.Stamp(r.StartedAt), EndedAt: protocol.Stamp(r.EndedAt), LeaseUntil: protocol.Stamp(r.LeaseUntil),
 	}

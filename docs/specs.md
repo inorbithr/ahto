@@ -51,7 +51,7 @@ closed yet. Closing one makes its cfg fail, so the spec changes with the code.
 | `InviteJoin` | 1 kept (9 invariants), 2 windows, under 10 seconds | The invite, the join and the first sync after it (RFC 0036, RFC 0034). |
 | `Dispatch` | 2 kept (3 invariants, 1 property), 3 windows, a few seconds | A run dispatched to a peer: the checks at accept, the fetch, the heartbeat recheck and the patch (RFC 0030, RFC 0034). |
 | `DataOut` | 3 kept (4 invariants, 2 properties), 1 window (`DataOut.unnamed`), a few seconds | What leaves this node for a peer: the members log stream, the authority stream and, as a rule for code not yet written, repository serving (RFC 0034, RFC 0008). |
-| `LogV2` | 2 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
+| `LogV2` | 3 kept (9 invariants), 2 windows, under 10 seconds | The v2 membership log: `adminAt`, delegation, the fork or bad-entry split, and guardian-set recovery (RFC 0014, RFC 0036). |
 
 ## Reading a trace
 
@@ -162,7 +162,7 @@ What each `LogV2` property means:
 | `ClassifiedByIndex` | An entry offered at a held index that chains on ours is a fork when its signer was an admin there, else a bad entry; one that chains elsewhere is only diverged, and is not judged. | Kept |
 | `NewSetClearsRehearsal` | A new guardian set clears the rehearsal. | Kept |
 | `ForkAlwaysIncident` | A fork signed by a key that was an admin at that index in our log is reported as a fork, including one signed by a key later demoted. An entry that chains elsewhere is only diverged; the v1 sync walks back to the entry where the branches part (`MembershipLog.forkclass`, and `MembershipLog.nowalk` shows the fork stays quiet without the walk). | Kept, `LogV2.forkclass` |
-| `NewSetRecoverable` | Every guardian set the log accepts passes `RecoveryReady`. Window (#442): the two checks differ. | Window, `LogV2.recovery` |
+| `NewSetRecoverable` | No weak set is completed by honest signers: a change installs only a set that passes the rule `RecoveryReady` holds (`k < n`, `2k - n > 1`; 3 of 4 is the smallest). The log still takes any `CheckGuardians` set, so old logs replay alike; the proposer (`identity.SetGuardians`) and the guardian signing (`Quorum.Signable`) refuse a weak set, and a node warns on loading one (#442). The model may start weak. Shown to fail when the signer refusal is dropped. | Kept, `LogV2.recovery` |
 | `CompromisedCAReplaced` | The CA can be replaced in the log. Window (#441): the model has no such entry. | Window, `LogV2.carekey` |
 
 Each kept `Dispatch` property was shown to fail when its rule is dropped: no share test at

@@ -125,3 +125,19 @@ register again), and `/mcp` to reconnect.
 Built: docs only. Left for follow-up: the refusal text in `src/protocol/invoke.go` still shows
 the failing argument order; the token in the serve log line.
 
+
+## Setup's last line names a URL no agent was given (2026-12-03)
+
+Found: `ahto setup` ends with "ahto answers them while `ahto serve` runs at <url>", where
+<url> is `--mcp-url` or the default `http://127.0.0.1:8080/mcp`. When every agent already
+had a server named `ahto`, setup left those servers as they were and added none, but the line
+still named the default URL. On a machine whose `ahto` server points at a gateway on another
+port, the line named an address no agent uses (seen on `ahto setup --agent claude` with an
+existing server; source `cli/setup.go`, the `setup` function, at main 6b0fdb35).
+
+Decided: name the URL only when this run added a server at it. When it added none, say that
+the gateway must run at the address the agents' own server names.
+
+Built: `register` says whether it added the server; `setup` counts them. The second run in
+`TestSetupRegistersEachAgentAndInstallsTheSkill` (every agent already has `ahto`) checks that
+the output no longer names the default URL.
