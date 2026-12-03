@@ -167,7 +167,8 @@ func TestChangesSince(t *testing.T) {
 	f.srv.Builtins() // keep the server in use until here
 }
 
-// TestHistoryBodies checks the commit body in explain_symbol and symbol_history.
+// TestHistoryBodies checks the commit body in explain_symbol, explain_change and
+// symbol_history.
 func TestHistoryBodies(t *testing.T) {
 	if !duckdb.ArrowBuilt {
 		t.Skip("built-ins answer in Arrow")
@@ -184,12 +185,25 @@ func TestHistoryBodies(t *testing.T) {
 	}
 	var second string
 	for _, r := range rows {
-		if r["section"] == "history" && strings.HasPrefix(r["name"]+r["detail"], "second") || r["section"] == "history" && strings.Contains(r["detail"], "second") {
-			second = r["detail"] + "|" + r["name"]
+		if r["section"] == "history" && strings.Contains(r["detail"], ": second") {
+			second = r["detail"]
 		}
 	}
 	if !strings.Contains(second, "Why: it was slow.") || strings.Contains(second, "example.com") {
 		t.Errorf("explain_symbol history row for second = %q, want the body, email hidden: %v", second, rows)
+	}
+	rows, err = runTool(t, f, "explain_change", map[string]string{"paths": "pkg/a/a.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second = ""
+	for _, r := range rows {
+		if r["section"] == "history" && strings.Contains(r["detail"], ": second") {
+			second = r["detail"]
+		}
+	}
+	if !strings.Contains(second, "Why: it was slow.") || strings.Contains(second, "example.com") {
+		t.Errorf("explain_change history row for second = %q, want the body, email hidden: %v", second, rows)
 	}
 	hist, err := runTool(t, f, "symbol_history", map[string]string{"name": "Open"})
 	if err != nil {
