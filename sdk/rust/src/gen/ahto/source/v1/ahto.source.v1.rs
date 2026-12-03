@@ -753,6 +753,25 @@ pub struct GetFileResponse {
     /// With truncated: the start_line that reads on from where text stopped.
     #[prost(int32, tag="10")]
     pub next_start_line: i32,
+    /// With content, when the file is a manifest or lockfile ahto reads (go.mod, package.json,
+    /// Cargo.lock and the others security_list_dependencies reads): how many packages it pins,
+    /// counted from the whole file as security_list_dependencies counts them. Unset otherwise.
+    #[prost(message, optional, tag="11")]
+    pub manifest: ::core::option::Option<ManifestCounts>,
+}
+/// ManifestCounts is how many packages one manifest pins, direct and not.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManifestCounts {
+    /// The ecosystem, such as Go or npm.
+    #[prost(string, tag="1")]
+    pub ecosystem: ::prost::alloc::string::String,
+    /// Packages the project names itself. In a go.mod, the requires not marked // indirect,
+    /// less any a replace points at a local folder.
+    #[prost(int32, tag="2")]
+    pub direct: i32,
+    /// Packages it pins only because another package needs them.
+    #[prost(int32, tag="3")]
+    pub indirect: i32,
 }
 /// Owner is an author of a file.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -776,8 +795,9 @@ pub struct Owner {
     /// The author's account on the forge, when known.
     #[prost(message, optional, tag="6")]
     pub profile: ::core::option::Option<Profile>,
-    /// Where name came from when it is not the name the commits carry. A client shows a
-    /// name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+    /// Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
+    /// UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+    /// to stay small; an absent value there means COMMIT.
     #[prost(enumeration="NameSource", tag="7")]
     pub name_source: i32,
 }
@@ -1035,8 +1055,8 @@ pub struct StreamTimeLapseResponse {
     /// frame's end.
     #[prost(string, tag="2")]
     pub commit: ::prost::alloc::string::String,
-    /// How many commits changed the path in the bucket, and how many distinct authors (by
-    /// email) made them.
+    /// How many commits changed the path in the bucket, and how many distinct authors
+    /// made them.
     #[prost(int64, tag="3")]
     pub commits: i64,
     /// How many distinct authors made them.
@@ -1427,7 +1447,7 @@ pub struct ActivityBucket {
     #[prost(message, optional, tag="1")]
     pub start: ::core::option::Option<::prost_types::Timestamp>,
     /// How many commits changed the path in the bucket, and how many distinct authors
-    /// (by email) made them.
+    /// made them.
     #[prost(int64, tag="2")]
     pub commits: i64,
     /// How many distinct authors made them.
@@ -1865,6 +1885,11 @@ pub struct RunQueryResponse {
     /// Whether the query has more rows than the limit.
     #[prost(bool, tag="3")]
     pub truncated: bool,
+    /// The DuckDB type name of each column, in column order, as GetSchema names types (BIGINT,
+    /// DOUBLE, VARCHAR). A client needs it to tell a whole DOUBLE from an integer, since both
+    /// are JSON numbers.
+    #[prost(string, repeated, tag="4")]
+    pub types: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// GetSchemaRequest is the input of GetSchema.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1937,6 +1962,9 @@ pub struct StreamQueryResponse {
     /// Set on the last message.
     #[prost(bool, tag="5")]
     pub done: bool,
+    /// The DuckDB type name of each column, on the first message only, as RunQuery sends it.
+    #[prost(string, repeated, tag="6")]
+    pub types: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// QueryError is the error detail of a RunQuery or Arrow query that DuckDB refused, sent
 /// when the gateway is not in public mode. Over REST it is one of the error's "details".
@@ -2075,7 +2103,7 @@ pub struct BlameCommit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum NameSource {
-    /// The name the commits carry.
+    /// Not set.
     Unspecified = 0,
     /// The proper name the repository's .mailmap at HEAD gives the commit's name or email.
     Mailmap = 1,
@@ -2088,6 +2116,8 @@ pub enum NameSource {
     Committer = 4,
     /// The commits carry no author or committer name: "unknown author".
     Unknown = 5,
+    /// The name the commits carry, as committed.
+    Commit = 6,
 }
 impl NameSource {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -2102,6 +2132,7 @@ impl NameSource {
             Self::Email => "NAME_SOURCE_EMAIL",
             Self::Committer => "NAME_SOURCE_COMMITTER",
             Self::Unknown => "NAME_SOURCE_UNKNOWN",
+            Self::Commit => "NAME_SOURCE_COMMIT",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -2113,6 +2144,7 @@ impl NameSource {
             "NAME_SOURCE_EMAIL" => Some(Self::Email),
             "NAME_SOURCE_COMMITTER" => Some(Self::Committer),
             "NAME_SOURCE_UNKNOWN" => Some(Self::Unknown),
+            "NAME_SOURCE_COMMIT" => Some(Self::Commit),
             _ => None,
         }
     }

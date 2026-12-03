@@ -556,6 +556,10 @@ pub struct ListNextResponse {
     /// Pass it as page_token for the next page. Empty on the last page.
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Set when no task is ready but open tasks are in backlog: it says how many and how
+    /// to make one ready.
+    #[prost(string, tag="3")]
+    pub hint: ::prost::alloc::string::String,
 }
 /// PlanTasksRequest is the input of PlanTasks.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -634,7 +638,8 @@ pub struct PlanItem {
 /// Miss is a task that is late or cannot fit.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Miss {
-    /// The task that cannot be planned in time.
+    /// The task that cannot be planned in time: only its id and title, read the rest
+    /// with GetTask.
     #[prost(message, optional, tag="1")]
     pub task: ::core::option::Option<Task>,
     /// overdue (its due day is before the plan starts), after_due (the plan ends it after
@@ -648,6 +653,9 @@ pub struct Miss {
     /// For dependency_cycle: the tasks it waits on that cannot be ordered either.
     #[prost(string, repeated, tag="4")]
     pub task_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// The due day of the task. Empty when it has none.
+    #[prost(string, tag="5")]
+    pub due_on: ::prost::alloc::string::String,
 }
 /// GetChainRequest is the input of GetChain.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

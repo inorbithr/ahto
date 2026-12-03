@@ -21,6 +21,13 @@ pub mod ahto {
             // @@protoc_insertion_point(ahto.debug.v1)
         }
     }
+    pub mod decide {
+        // @@protoc_insertion_point(attribute:ahto.decide.v1)
+        pub mod v1 {
+            include!("ahto/decide/v1/ahto.decide.v1.rs");
+            // @@protoc_insertion_point(ahto.decide.v1)
+        }
+    }
     pub mod deps {
         // @@protoc_insertion_point(attribute:ahto.deps.v1)
         pub mod v1 {
@@ -40,6 +47,13 @@ pub mod ahto {
         pub mod v1 {
             include!("ahto/identity/v1/ahto.identity.v1.rs");
             // @@protoc_insertion_point(ahto.identity.v1)
+        }
+    }
+    pub mod p2p {
+        // @@protoc_insertion_point(attribute:ahto.p2p.v1)
+        pub mod v1 {
+            include!("ahto/p2p/v1/ahto.p2p.v1.rs");
+            // @@protoc_insertion_point(ahto.p2p.v1)
         }
     }
     pub mod security {

@@ -766,6 +766,16 @@ class StartRecoveryRehearsalResponse(_message.Message):
     request: QuorumRequest
     def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
 
+class CheckpointLogRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class CheckpointLogResponse(_message.Message):
+    __slots__ = ("entries",)
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    entries: int
+    def __init__(self, entries: _Optional[int] = ...) -> None: ...
+
 class SignQuorumRequestRequest(_message.Message):
     __slots__ = ("id", "fingerprint", "signature")
     ID_FIELD_NUMBER: _ClassVar[int]
