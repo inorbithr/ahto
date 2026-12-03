@@ -3670,6 +3670,9 @@ Second half (RPC, CLI, session void), same issue:
   `--redelegate` a new admin session and write worked. Open files under the user data
   directory: 0.
 
+- Flake check (2026-12-03): `go test -race -count=100 -run TestLeaseFailover ./src/p2p/authority/` failed 0 of 100 on main and 0 of 100 on this branch; an earlier 1 of 30 on this branch did not repeat.
+- The checkpoint state bytes changed with the rekey fields (`checkpointVersion` 2), so the pin in `TestCheckpointBytesPinned` was retaken after merging the layered-state work.
+
 Follow-ups:
 
 - A multi-node cluster run.
