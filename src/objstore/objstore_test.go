@@ -1,9 +1,13 @@
 package objstore
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -33,5 +37,34 @@ func TestEscapePath(t *testing.T) {
 	c := &Client{Endpoint: "https://x.test/", Bucket: "b"}
 	if got := c.objectURL("a/b"); !strings.HasSuffix(got, "x.test/b/a/b") {
 		t.Errorf("objectURL = %q", got)
+	}
+}
+
+func TestRetryWaitStopsOnContextCancel(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := &Client{Endpoint: srv.URL, Bucket: "b", Region: "auto", Attempts: 3,
+		Creds: Credentials{AccessKeyID: "AK", SecretAccessKey: "SK"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for hits.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		cancel()
+	}()
+	start := time.Now()
+	_, _, err := c.Head(ctx, "k")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if time.Since(start) > 200*time.Millisecond {
+		t.Errorf("cancel took %v; the retry wait ignored ctx", time.Since(start))
+	}
+	if n := hits.Load(); n != 1 {
+		t.Errorf("hits = %d, want 1", n)
 	}
 }
