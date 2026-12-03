@@ -128,6 +128,10 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 	if n := strings.Count(out.String(), "is current"); n != 3 {
 		t.Errorf("second run found %d current skill folders, want 3:\n%s", n, out)
 	}
+	// It added no server, so it does not name its own URL: the kept servers may name another.
+	if strings.Contains(out.String(), s.url) || !strings.Contains(out.String(), "the address their ahto server names") {
+		t.Errorf("second run names a URL no agent was given:\n%s", out)
+	}
 }
 
 func TestSetupDryRunChangesNothing(t *testing.T) {
