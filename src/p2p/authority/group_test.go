@@ -85,19 +85,37 @@ func TestGroupOfOneRestart(t *testing.T) {
 func TestGroupAddCert(t *testing.T) {
 	fr, _ := frames(t)
 	_, ms := cluster(t, 3, 3)
-	l := leader(t, ms...)
-	apply(t, l, fr...)
+	apply(t, leader(t, ms...), fr...)
 	notAfter := time.Now().Add(time.Hour).Unix()
-	if _, err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, time.Second); err != nil {
-		t.Fatal(err)
+	// The lead may move under load between one step and the next, so each Add goes to the
+	// voter that leads now and is sent again when the lead was lost. A commit lost with the
+	// lead may still have landed, so a resend refused as a bad entry after one is taken as
+	// done when the log holds the certificate of epoch, the entry's own.
+	key := nodeKey(t, ms[0])
+	add := func(d p2p.Draft, epoch uint64) error {
+		lost := false
+		for {
+			l := leader(t, ms...)
+			_, err := l.g.Add(key, d, time.Second)
+			switch {
+			case lostLead(err):
+				lost = lost || !errors.Is(err, raft.ErrNotLeader)
+			case lost && errors.Is(err, p2p.ErrBadEntry) && epoch != 0 && l.log.Snapshot().Cert().Epoch >= epoch:
+				return nil
+			default:
+				return err
+			}
+		}
 	}
+	install(t, leader(t, ms...), 1, notAfter, ms, ms...)
+	l := leader(t, ms...)
 	converge(t, l.log, ms...)
 	for _, m := range ms {
 		if c := m.log.Snapshot().Cert(); c.Epoch != 1 || c.NotAfter != notAfter {
 			t.Fatalf("cert %+v", c)
 		}
 	}
-	if _, err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+	if err := add(p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, 0); !errors.Is(err, p2p.ErrBadEntry) {
 		t.Fatalf("epoch 1 again: %v", err)
 	}
 
@@ -106,13 +124,13 @@ func TestGroupAddCert(t *testing.T) {
 	ahead := func(d time.Duration) p2p.Draft {
 		return p2p.Draft{Kind: p2p.KindEpoch, Time: uint64(time.Now().Add(d).Unix()), F: [][]byte{cert(t, 2, notAfter, ms...)}}
 	}
-	if _, err := l.g.Add(nodeKey(t, l), ahead(p2p.WallSkew+time.Minute), time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+	if err := add(ahead(p2p.WallSkew+time.Minute), 0); !errors.Is(err, p2p.ErrBadEntry) {
 		t.Fatalf("an entry dated past the skew: %v", err)
 	}
-	if _, err := l.g.Add(nodeKey(t, l), ahead(time.Minute), time.Second); err != nil {
+	if err := add(ahead(time.Minute), 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 3, notAfter, ms...)}}, time.Second); err != nil {
+	if err := add(p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 3, notAfter, ms...)}}, 3); err != nil {
 		t.Fatalf("an entry sealed at now after one dated ahead: %v", err)
 	}
 }
