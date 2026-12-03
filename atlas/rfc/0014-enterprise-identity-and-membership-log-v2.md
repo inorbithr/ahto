@@ -3643,3 +3643,33 @@ look. Built: `Service.AuthorityStatus` returns `NOT_VOTER` from `Lease.Voter()`;
 status` prints a line naming `authority.voters` for that state. Tests:
 `TestAuthorityStatus` (non-voter case), `TestP2PStatusNotVoter`. `mise run proto` and `mise run proto:sdk` regenerated
 `sdk/go`, the descriptor and the python, rust and ts SDKs. The UI has no label for the value yet.
+
+**Fourth pass, step 3 (2026-12-03, issue 505).** Asked: slab records with one key table, so
+the 100,000-entry state retains 10 MB or less with `store=file`, and `Authorize` is back to
+one search (82 ns, 0 allocs). Keep the wire and disk formats, the 32 B hashes and the
+checkpoint bytes.
+
+Built (`src/p2p/layered.go`, `snapshot.go`, `checkpoint.go`):
+
+- `strStore`: the sorted base of `who`, `peers`, `creds` and `pass` is one key arena, one
+  `uint32` offset per key and a parallel value slice, found by binary search. It replaces the
+  slice of `{string, value}` records (16 B of string header per key).
+- `slab`: the principals sit in a dense slab of 256-record chunks, indexed by gen. A
+  principal now holds its key (`who`), so `who` maps a key to a gen only and a binding no
+  longer carries the key.
+- A binding holds its person's gen, so `Authorize` reads the person straight from the slab
+  (`people.peek`, a pointer, no copy of the record) after the one search for the binding.
+- `binding.transport` is a byte (the roles are four bits; the log already refuses more).
+- The decoder hands the grant lists out of shared blocks (`grantArena`), exact size each.
+- The checkpoint encoder numbers principals by first use as before; the decoder refuses a
+  principal under two keys or a binding that names another key than its principal.
+
+Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=checkpoint/store=file|AuthorizeV2_100k' -benchmem -count=5 ./p2p`, M4 Pro, 2026-12-03):
+
+| measure | before | after |
+|---|---|---|
+| retained, store=file, checkpoint | 11,027,392 B | 9.51 MB (9,507,376 to 9,507,664 B) |
+| Authorize at 100k | about 105 ns, 0 allocs | 57 to 63 ns, 0 allocs |
+| checkpoint bytes | pinned | same (`TestCheckpointBytesPinned`) |
+
+Both targets are met. `go test -race ./src/p2p/...` passes.

@@ -212,7 +212,7 @@ func (s *Snapshot) grant(b binding, ok bool) Grant {
 		return Grant{}
 	}
 	p := s.of(b)
-	g := Grant{Person: b.who, Roles: p.roles, Transport: b.transport, Expires: earliest(b.exp, p.exp), Live: b.usable(p, s.auth)}
+	g := Grant{Person: p.who, Roles: p.roles, Transport: RoleSet(b.transport), Expires: earliest(b.exp, p.exp), Live: b.usable(p.live, s.auth)}
 	if p.scoped != nil {
 		g.Scoped = *p.scoped
 	}
@@ -309,8 +309,9 @@ func (s *Snapshot) allows(b binding, ok bool, method string) bool {
 	if need == 0 {
 		return false
 	}
-	p := s.of(b)
-	if p.roles&need != need || !b.usable(p, s.auth) {
+	var tmp principal
+	p := s.peek(b.gen, &tmp)
+	if p.roles&need != need || !b.usable(p.live, s.auth) {
 		return false
 	}
 	exp := earliest(b.exp, p.exp)
@@ -407,6 +408,7 @@ func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 // writes a changed copy back, so a snapshot that holds the old one keeps it (#488).
 type principal struct {
 	adm    [32]byte    // hash of the entry that admitted it; a revoke names this
+	who    string      // its key in the people's who, the Grant's Person
 	grants []roleGrant // few per principal, so a slice; never written in place, as snapshots share it
 	scoped *[]Scope    // the roles that hold for a resource glob only, by glob; nil for none, replaced whole
 	exp    uint64
@@ -458,52 +460,79 @@ func (p *principal) set(glob string, r RoleSet) {
 	}
 }
 
-// binding ties a node or a credential to the principal it was made under: by its key and
-// its gen, not a pointer, so a principal admitted again after a revoke is a new one and the
+// binding ties a node or a credential to the principal it was made under: by its gen, the
+// number of the principal's slot in the people's slab, not a pointer, so a principal admitted again after a revoke is a new one and the
 // old bindings stay dead.
 type binding struct {
-	who       string // the key of the principal in who, the Grant's Person
 	adm       [32]byte
 	exp       uint64
 	pass      *Passkey // a passkey's, which the policy must still admit; nil for a device key
 	gen       uint32   // the principal's
-	transport RoleSet
+	transport uint8    // bits of Roles, which are four: a byte holds them
 	live      bool
 }
 
 // usable reports whether b's credential still signs in: bound, its principal p live, and,
 // for a passkey, admitted by the passkey policy auth. A policy change so ends a passkey it
 // refuses, and loosening it again brings the passkey back.
-func (b binding) usable(p principal, auth PasskeyPolicy) bool {
-	return b.live && p.live && (b.pass == nil || auth.Admit(*b.pass) == nil)
+func (b binding) usable(person bool, auth PasskeyPolicy) bool {
+	return b.live && person && (b.pass == nil || auth.Admit(*b.pass) == nil)
 }
 
-// people is the principals: by key the current one, and by gen those a newer one replaced
-// under their key, which only their old bindings still name.
+// people is the principals: a slab of them by gen, each version of one under its gen, and
+// the gen of the current one by key. A principal a newer one replaced under its key stays in
+// the slab, and only its old bindings name it. A binding holds its gen, so Authorize reads
+// its principal with no second search (#505).
 type people struct {
-	who layered[string, principal]
-	old layered[uint32, principal]
+	who  layered[string, uint32]
+	gens layered[uint32, principal]
 }
 
 // of is the principal b names; the zero one, not live, if there is none.
 func (s *people) of(b binding) principal {
-	if p, ok := s.who.get(b.who); ok && p.gen == b.gen {
-		return p
-	}
-	p, _ := s.old.get(b.gen)
+	p, _ := s.gens.get(b.gen)
 	return p
 }
 
-// put makes p the principal under k; the one it replaces moves to old.
-func (s *people) put(k string, p principal) {
-	if q, ok := s.who.get(k); ok && q.gen != p.gen {
-		s.old.set(q.gen, q)
+// peek is the principal of gen g without copying it out of the slab: a pointer into the slab,
+// or to tmp when the principal is in the top map or the base is another store.
+func (s *people) peek(g uint32, tmp *principal) *principal {
+	if len(s.gens.top) != 0 {
+		if v, ok := s.gens.top[g]; ok {
+			*tmp = v
+			return tmp
+		}
 	}
-	s.who.set(k, p)
+	if sl, ok := s.gens.base.(*slab[principal]); ok {
+		if p := sl.at(g); p != nil {
+			return p
+		}
+		return tmp
+	}
+	*tmp, _ = s.gens.baseGet(g)
+	return tmp
+}
+
+// person is the current principal under key k.
+func (s *people) person(k []byte) (p principal, ok bool) {
+	g, ok := getString(s.who, k)
+	if !ok {
+		return p, false
+	}
+	return s.gens.get(g)
+}
+
+// put writes p, a new principal or a changed one, under its key and its gen. The key is
+// written only when it is not under p's gen already.
+func (s *people) put(p principal) {
+	s.gens.set(p.gen, p)
+	if g, ok := s.who.get(p.who); !ok || g != p.gen {
+		s.who.set(p.who, p.gen)
+	}
 }
 
 // share is s for a snapshot.
-func (s *people) share() people { return people{who: s.who.share(), old: s.old.share()} }
+func (s *people) share() people { return people{who: s.who.share(), gens: s.gens.share()} }
 
 type state struct {
 	network   string
@@ -538,7 +567,7 @@ type state struct {
 // newState is an empty state: the maps by string sorted, the rest hashed.
 func newState() state {
 	return state{admins: map[string]flips{}, idle: map[string]uint64{},
-		people: people{who: sorted[string, principal]()}, peers: sorted[peer.ID, binding](),
+		people: people{who: sorted[string, uint32](), gens: dense[principal]()}, peers: sorted[peer.ID, binding](),
 		creds: sorted[string, binding](), pass: sorted[string, Passkey]()}
 }
 
@@ -557,8 +586,8 @@ func (s *state) lastAdmin(person, key string, t uint64) bool {
 		p := s.of(b)
 		exp := earliest(b.exp, p.exp)
 		switch {
-		case !b.usable(p, s.auth) || p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
-		case b.who == person || k == key:
+		case !b.usable(p.live, s.auth) || p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
+		case p.who == person || k == key:
 			held = true
 		default:
 			left = true
@@ -679,38 +708,39 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return fmt.Errorf("transport roles %#x are not among %v", e.Arg, Roles)
 		}
 		var p principal
-		var who, id string
+		id := s.keys.of(f0)
 		if len(e.F[2]) == 0 { // a workload is its own principal
-			who = s.keys.of(f0)
-			id, p = who, principal{adm: h, live: true, exp: e.Expires, gen: s.newGen()}
-			s.put(who, p)
+			p = principal{adm: h, live: true, exp: e.Expires, gen: s.newGen(), who: id}
+			s.put(p)
 		} else {
 			var ok bool
-			if p, ok = getString(s.who, e.F[2]); !ok {
+			if p, ok = s.person(e.F[2]); !ok {
 				return errors.New("the person is not admitted")
 			}
-			who, id = s.keys.of(e.F[2]), s.keys.of(f0)
 		}
-		s.peers.set(peer.ID(id), binding{who: who, gen: p.gen, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))})
+		s.peers.set(peer.ID(id), binding{gen: p.gen, adm: h, live: true, exp: e.Expires, transport: uint8(max(e.Arg, 1))}) //nolint:gosec // checked above: below 1<<len(Roles)
 	case KindPerson:
 		if len(f0) == 0 {
 			return errors.New("no person id")
 		}
-		p, ok := getString(s.who, f0)
+		p, ok := s.person(f0)
 		if !ok || !p.live {
-			p = principal{gen: s.newGen()}
+			p = principal{gen: s.newGen(), who: p.who}
+		}
+		if !ok {
+			p.who = s.keys.of(f0)
 		}
 		p.adm, p.live, p.exp = h, true, e.Expires
-		s.put(s.keys.of(f0), p)
+		s.put(p)
 	case KindCredential:
-		p, ok := getString(s.who, f0)
+		p, ok := s.person(f0)
 		if !ok {
 			return errors.New("the person is not admitted")
 		}
 		_, err := s.bind(e, h, f0, p, 1)
 		return err
 	case KindGrant:
-		p, ok := getString(s.who, f0)
+		p, ok := s.person(f0)
 		if !ok || e.Arg>>32 != 0 {
 			return errors.New("no such principal, or role bits past 32")
 		}
@@ -720,11 +750,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
 		p.grants = append(slices.Clip(p.grants), roleGrant{h: h, glob: glob, roles: RoleSet(e.Arg)})
-		s.who.set(s.keys.of(f0), p)
+		s.put(p)
 	case KindUngrant:
 		// An ungrant names one grant by its hash and takes back that grant only: the glob
 		// keeps what the principal's other grants give.
-		p, ok := getString(s.who, f0)
+		p, ok := s.person(f0)
 		if !ok || len(f1) != len(h) {
 			return errors.New("no such principal, or the ungrant names no grant hash")
 		}
@@ -739,7 +769,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		p.grants = slices.Delete(slices.Clone(p.grants), i, i+1)
 		p.set(g.glob, r)
-		s.who.set(s.keys.of(f0), p)
+		s.put(p)
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
 		if len(f1) != len(h) {
 			return errors.New("the revoke names no admission hash")
@@ -747,12 +777,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// A revoke of an admission that was since replaced ends nothing: the new one stands.
 		switch e.Kind {
 		case KindRevokePerson:
-			if p, ok := getString(s.who, f0); ok && bytes.Equal(p.adm[:], f1) {
+			if p, ok := s.person(f0); ok && bytes.Equal(p.adm[:], f1) {
 				if s.lastAdmin(string(f0), "", e.Time) {
 					return ErrLastAdmin
 				}
 				p.live = false
-				s.who.set(s.keys.of(f0), p)
+				s.put(p)
 			}
 		case KindRevokeCredential:
 			if b, ok := getString(s.creds, f0); ok && bytes.Equal(b.adm[:], f1) {
@@ -807,7 +837,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
 		}
 		_, dup := s.invite(f0)
-		if _, ok := getString(s.who, f1); dup || !ok {
+		if _, ok := s.person(f1); dup || !ok {
 			return errors.New("the invite is in the log already, or its maker is not a person")
 		}
 		s.inv.set([32]byte(f0), s.nInv)
@@ -818,7 +848,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// is all or nothing and two joins with one invite cannot both commit.
 		i, ok := s.invite(f0)
 		v, _ := s.invites.get(i)
-		_, had := getString(s.who, f1)
+		_, had := s.person(f1)
 		switch {
 		case !ok:
 			return errors.New("no such invite")
@@ -900,17 +930,17 @@ func (s *state) bind(e EntryV2, h [32]byte, who []byte, p principal, at int) (st
 			return "", err
 		}
 	}
-	k, w := s.keys.of(key), s.keys.of(who)
+	k := s.keys.of(key)
 	if p.gen == 0 {
-		p.gen = s.newGen()
-		s.put(w, p)
+		p.gen, p.who = s.newGen(), s.keys.of(who)
+		s.put(p)
 	}
-	s.creds.set(k, binding{who: w, gen: p.gen, adm: h, live: true, exp: e.Expires, pass: pass})
+	s.creds.set(k, binding{gen: p.gen, adm: h, live: true, exp: e.Expires, pass: pass})
 	if pk {
 		pass.Key = k
 		s.pass.set(s.keys.of(id), *pass)
 	}
-	return w, nil
+	return p.who, nil
 }
 
 // invite is the index of the invite whose token hash is h.
