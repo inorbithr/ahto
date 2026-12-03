@@ -36,6 +36,7 @@ func (g *Gateway) buildMCP(t *table) {
 		entries = append(entries, toolEntry{rpc: rpc, full: tool, brief: briefTool(tool), briefOut: briefToolOut(tool), call: g.call(rpc, false), fullCall: g.call(rpc, true)})
 		t.tools = append(t.tools, tool)
 	}
+	entries = append(entries, g.directEntries(entries)...)
 	g.setEntries(entries)
 	slices.SortFunc(t.tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
 }

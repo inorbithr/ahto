@@ -1,0 +1,208 @@
+package protocol
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/inorbithr/ahto/src/protocol/transcode"
+)
+
+// functionCall is the rpc the direct built-in tools forward to, and the one whose Call of a
+// built-in needs no write token (callsBuiltin).
+const functionCall = "/ahto.function.v1.FunctionService/Call"
+
+// directBuiltin is a built-in of the function service that the MCP lists as a tool of its
+// own: the four an agent needs before it changes code. The built-in itself is defined in
+// src/source (agentTools); this is only how an agent reaches it without a function_call name.
+type directBuiltin struct {
+	name, description string
+	args              []string // the arguments it takes, besides repository and commit
+	required          []string
+}
+
+var directBuiltins = []directBuiltin{
+	{"explain_symbol", `A symbol: its definition, callers, tests and history.`,
+		[]string{"name", "path", "section", "limit"}, []string{"name"}},
+	{"explain_change", `What a diff or a set of paths changes: symbols, callers, tests and owners.`,
+		[]string{"name", "path", "paths", "diff", "limit"}, nil},
+	{"impact", `What a diff or a set of paths reaches: callers, dependents and tests.`,
+		[]string{"name", "path", "paths", "diff", "limit"}, nil},
+	{"relevant_tests", `The tests to run for a diff or a set of paths.`,
+		[]string{"name", "path", "paths", "diff", "limit"}, nil},
+}
+
+// directArgDocs says each argument in a few words.
+var directArgDocs = map[string]string{
+	"repository": `The repository: its id from source_list_repositories, or its name.`,
+	"commit":     `The commit to read at; the head if empty.`,
+	"name":       `The symbol name.`,
+	"path":       `A file path, to narrow the symbol or the change.`,
+	"paths":      `File paths, comma separated.`,
+	"diff":       `A unified diff.`,
+	"section":    `One section of the answer.`,
+	"limit":      `At most this many rows.`,
+}
+
+func isDirectBuiltin(name string) bool {
+	return slices.ContainsFunc(directBuiltins, func(d directBuiltin) bool { return d.name == name })
+}
+
+// directEntries lists the direct built-ins as tools: each forwards to function_call with its
+// name, read-only because a built-in only reads the lake. None when function_call is not one
+// of entries (Allow and Deny left it out), and one of them is left out when Allow or Deny
+// name it.
+func (g *Gateway) directEntries(entries []toolEntry) []toolEntry {
+	var fc *toolEntry
+	for i := range entries {
+		if entries[i].rpc.FullMethod() == functionCall {
+			fc = &entries[i]
+		}
+	}
+	if fc == nil {
+		return nil
+	}
+	var out []toolEntry
+	for _, d := range directBuiltins {
+		if !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(d.name, d.name, d.name) {
+			continue
+		}
+		f := *fc.full
+		f.Name, f.Title, f.Description = d.name, toolTitle(d.name), d.description
+		f.InputSchema = withSizeArgs(d.schema(), false)
+		f.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false)}
+		tool := &f
+		out = append(out, toolEntry{
+			rpc: fc.rpc, full: tool, brief: briefTool(tool), briefOut: briefToolOut(tool),
+			call: d.forward(g.call(fc.rpc, false)), fullCall: d.forward(g.call(fc.rpc, true)),
+		})
+	}
+	return out
+}
+
+func (d directBuiltin) schema() map[string]any {
+	prop := func(n string) map[string]any {
+		typ := "string"
+		if n == "limit" {
+			typ = "integer"
+		}
+		return map[string]any{"type": typ, "description": directArgDocs[n]}
+	}
+	props := map[string]any{"repository": prop("repository"), "commit": prop("commit")}
+	for _, a := range d.args {
+		props[a] = prop(a)
+	}
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(d.required) > 0 {
+		req := make([]any, len(d.required))
+		for i, r := range d.required {
+			req[i] = r
+		}
+		s["required"] = req
+	}
+	return s
+}
+
+// forward turns the arguments of the tool into those of function_call: the built-in's name,
+// repository and commit_oid, and the rest as its string args.
+func (d directBuiltin) forward(call mcp.ToolHandler) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		args, err := d.callArgs(req.Params.Arguments)
+		if err != nil {
+			return toolError(invalid(err)), nil
+		}
+		r := *req
+		p := *req.Params
+		p.Arguments = args
+		r.Params = &p
+		return call(ctx, &r)
+	}
+}
+
+func (d directBuiltin) callArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var in map[string]json.RawMessage
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, fmt.Errorf("the arguments must be a JSON object: %w", err)
+		}
+	}
+	out := map[string]any{"name": d.name}
+	fnArgs := map[string]string{}
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := in[k]
+		switch {
+		case k == ArgMaxBytes || k == ArgSkip:
+			out[k] = v
+		case k == "repository" || k == "commit":
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return nil, fmt.Errorf("%s must be a string", k)
+			}
+			if k == "commit" {
+				k = "commit_oid"
+			}
+			out[k] = s
+		case slices.Contains(d.args, k):
+			s, err := argText(v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k, err)
+			}
+			if s != "" {
+				fnArgs[k] = s
+			}
+		default:
+			return nil, fmt.Errorf("%s takes no argument %q", d.name, k)
+		}
+	}
+	for _, r := range d.required {
+		if fnArgs[r] == "" {
+			return nil, fmt.Errorf("%s needs %s", d.name, r)
+		}
+	}
+	out["args"] = fnArgs
+	return json.Marshal(out)
+}
+
+// argText reads an argument as the text function_call takes: a string, a number, or a list of
+// strings joined with commas.
+func argText(v json.RawMessage) (string, error) {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return s, nil
+	}
+	var n json.Number
+	if json.Unmarshal(v, &n) == nil {
+		return n.String(), nil
+	}
+	var l []string
+	if json.Unmarshal(v, &l) == nil {
+		return strings.Join(l, ","), nil
+	}
+	return "", fmt.Errorf("must be a string, a number or a list of strings (got %s)", strconv.Quote(string(v)))
+}
+
+// callsBuiltin says whether the call is FunctionService.Call of a built-in: it reads the
+// lake and changes nothing, so it needs no write token, as every other read does. A function
+// a person added (wasm) can do more, so a Call of it stays a write. Built-in names are
+// reserved, so a function cannot take one.
+func (g *Gateway) callsBuiltin(rpc *transcode.Rpc, req proto.Message) bool {
+	if g.opts.Builtin == nil || rpc.FullMethod() != functionCall {
+		return false
+	}
+	m := req.ProtoReflect()
+	f := m.Descriptor().Fields().ByName("name")
+	return f != nil && g.opts.Builtin(m.Get(f).String())
+}

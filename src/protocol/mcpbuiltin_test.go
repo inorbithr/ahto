@@ -1,0 +1,125 @@
+package protocol
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+)
+
+// fnStub is a function service that records the calls that reach it.
+type fnStub struct {
+	functionv1.UnimplementedFunctionServiceServer
+	mu    sync.Mutex
+	calls []*functionv1.CallRequest
+}
+
+func (f *fnStub) Call(_ context.Context, r *functionv1.CallRequest) (*functionv1.CallResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r)
+	return &functionv1.CallResponse{}, nil
+}
+
+func (f *fnStub) last(t *testing.T) *functionv1.CallRequest {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) == 0 {
+		t.Fatal("no call reached the function service")
+	}
+	return f.calls[len(f.calls)-1]
+}
+
+// The bare /mcp lists explain_symbol, explain_change, impact and relevant_tests as read-only
+// tools; calling one on a loopback gateway with a write token and no Ahto-Write header
+// works, as a Call of a built-in only reads; the same Call of a function that is not a
+// built-in is still refused.
+func TestMCPDirectBuiltins(t *testing.T) {
+	stub := new(fnStub)
+	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: stub}
+	_, url := serveWith(t, Settings{WriteToken: "s3cret-write-token"}, Options{
+		Local:   []Local{fn},
+		Builtin: func(name string) bool { return name == "explain_symbol" || name == "impact" },
+	})
+	bare := connectTo(t, url+"/mcp")
+	listed := map[string]*mcp.Tool{}
+	for _, tool := range listTools(t, bare) {
+		listed[tool.Name] = tool
+	}
+	for _, name := range []string{"explain_symbol", "explain_change", "impact", "relevant_tests"} {
+		tool := listed[name]
+		if tool == nil {
+			t.Errorf("bare /mcp lacks %s", name)
+			continue
+		}
+		a := tool.Annotations
+		if a == nil || !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
+			t.Errorf("%s hints: %+v", name, a)
+		}
+		props, _ := tool.InputSchema.(map[string]any)["properties"].(map[string]any)
+		want := []string{"repository", "commit", "name", "path", "limit"}
+		if name != "explain_symbol" {
+			want = append(want, "paths", "diff")
+		}
+		for _, p := range want {
+			if _, ok := props[p]; !ok {
+				t.Errorf("%s has no property %s", name, p)
+			}
+		}
+	}
+	if !slices.Contains(coreTools, "source_get_file_summary") || !slices.Contains(coreTools, "source_get_commit") {
+		t.Error("core tools lack source_get_file_summary or source_get_commit")
+	}
+
+	// The new tool, and function_call with the same name, pass the write gate.
+	res, err := bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "explain_symbol", Arguments: map[string]any{
+		"repository": "r1", "commit": "abc", "name": "Parse", "path": "a.go", "limit": 5,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("explain_symbol: %+v, %v", res, err)
+	}
+	got := stub.last(t)
+	if got.GetName() != "explain_symbol" || got.GetRepository() != "r1" || got.GetCommitOid() != "abc" ||
+		got.GetArgs()["name"] != "Parse" || got.GetArgs()["path"] != "a.go" || got.GetArgs()["limit"] != "5" {
+		t.Errorf("forwarded %v", got)
+	}
+	res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "impact", Arguments: map[string]any{"paths": []string{"a.go", "b.go"}}})
+	if err != nil || res.IsError || stub.last(t).GetArgs()["paths"] != "a.go,b.go" {
+		t.Errorf("impact with a list of paths: %+v, %v, %v", res, err, stub.last(t))
+	}
+	if res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": "explain_symbol"}}); err != nil || res.IsError {
+		t.Errorf("function_call of a built-in: %+v, %v", res, err)
+	}
+	// Bad input is a tool error, not a call.
+	for _, args := range []map[string]any{{}, {"name": "x", "nope": 1}} {
+		if res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "explain_symbol", Arguments: args}); err != nil || !res.IsError {
+			t.Errorf("explain_symbol %v: %+v, %v", args, res, err)
+		}
+	}
+
+	// A function that is not a built-in (a wasm one) stays a write.
+	n := len(stub.calls)
+	res, err = bare.CallTool(t.Context(), &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": "my_wasm"}})
+	if err != nil || !res.IsError || !strings.Contains(text(t, res), "write-token") {
+		t.Errorf("a wasm function without the token: %+v, %v", res, err)
+	}
+	if len(stub.calls) != n {
+		t.Error("the refused call reached the function service")
+	}
+}
+
+// A gateway with no Builtin hook treats every Call as a write, as before.
+func TestMCPDirectBuiltinsNeedHook(t *testing.T) {
+	fn := Local{Name: "function", Desc: &functionv1.FunctionService_ServiceDesc, Impl: new(fnStub)}
+	_, url := serveWith(t, Settings{WriteToken: "s3cret-write-token"}, Options{Local: []Local{fn}})
+	res, err := connectTo(t, url+"/mcp").CallTool(t.Context(), &mcp.CallToolParams{Name: "explain_symbol", Arguments: map[string]any{"name": "x"}})
+	if err != nil || !res.IsError {
+		t.Errorf("without the hook: %+v, %v", res, err)
+	}
+}

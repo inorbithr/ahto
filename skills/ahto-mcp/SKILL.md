@@ -39,13 +39,18 @@ lake. Keep the shell for building, testing, formatting and editing files.
 
 ## Before you change code
 
-1. `function_call` `explain_symbol` with `args.name` (`Type.Method`, `pkg.Func` or a name;
-   `args.path` narrows it). One call answers the definition, doc, callers, callees, tests,
+`explain_symbol`, `impact`, `relevant_tests` and `explain_change` are tools of their own in
+the default list: call them directly with `repository`, `name`, `path`, `paths`, `diff` and
+`limit` as top-level arguments. `function_call` with that name and `args` still works and
+answers the same.
+
+1. `explain_symbol` with `name` (`Type.Method`, `pkg.Func` or a name;
+   `path` narrows it). One call answers the definition, doc, callers, callees, tests,
    commits and owners, one `section` column per kind. For example, before editing
    `Server.Close`:
 
    ```json
-   {"name": "explain_symbol", "repository": "<id>", "args": {"name": "Server.Close"}}
+   {"repository": "<id>", "name": "Server.Close"}
    ```
 
 2. `function_call` `impact` (the blast radius) with one target: `args.diff` (the

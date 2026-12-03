@@ -235,6 +235,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Binary:      src.Binaries(),
 		UI:          webApp(cmd),
 		Calls:       calls,
+		Builtin:     fns.IsBuiltin,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins

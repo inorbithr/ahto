@@ -56,3 +56,37 @@ the view answered "unknown tool", so a small list also cut what the session coul
 - On the History bench (one seed, 11 tasks, study 0009), the core list passed 11 of 11 as
   every tool did, at $0.22 against $0.48 and 168 K input tokens against 522 K.
   `default_tools: all` undoes the default without a release.
+
+## Amendment, 2026-12-03: the core list names the four built-ins
+
+Found: a bare `/mcp` listed 10 tools; `explain_symbol`, `explain_change`, `impact` and
+`relevant_tests` were reachable only through `function_call`, so a model that reads the list
+never learned they exist, and `source_get_file_summary` and `source_get_commit` were missing
+too. A second fault: `FunctionService.Call` is a POST without `NO_SIDE_EFFECTS`, so
+`ReadOnly` treated it as a write, and on a loopback gateway with a write token and no
+`Ahto-Write` header (the usual agent setup) `function_call` of a built-in failed the write
+gate (`allowWrite`) although a built-in only reads the lake.
+
+Decided:
+
+- The core list is 15 tools and `describe_tools`: the earlier 9 (`coreTools`), plus
+  `source_get_file_summary`, `source_get_commit`, and `explain_symbol`, `explain_change`,
+  `impact`, `relevant_tests` as tools of their own (`src/protocol/mcpbuiltin.go`). Each is
+  read-only (`readOnlyHint` true, `destructiveHint` false), takes `repository`, `commit`,
+  `name`, `path`, `paths`, `diff`, `section` and `limit` at the top level, and forwards to
+  `FunctionService.Call` with its name. It reuses the view, `toolEntry` and `hiddenCall`
+  machinery; it is a view onto the built-in in `src/source/agenttools.go`, not a second
+  definition. They are in the `function` group, with `function_call`.
+- The per-call write check treats a Call of a built-in as read-only
+  (`Options.Builtin`, wired to `function.Server.IsBuiltin`; `callsBuiltin` in `Invoke`).
+  A Call of a wasm function stays gated, because its name is not a built-in (built-in names
+  are reserved, so `function add` cannot take one). `ReadOnly(rpc)`, which looks only at
+  the rpc, is unchanged, so `function_call` keeps its listed hints, and identity-mode
+  `Authorize` still sees `Call` as a write (a follow-up).
+- Cost: on the real catalog the core list grows from 10 tools and 5,988 B to 16 tools and
+  8,497 B (+2,509 B), still about 4% of the 57-65 KB full list. The core notes budget in
+  `TestMCPCoreList` moves from 2,100 to 2,300 B for the two short notes added.
+
+Tests: `TestMCPDirectBuiltins` (listed with read-only hints; explain_symbol and
+function_call of a built-in pass with a write token set and no header; a wasm function Call
+is refused), `TestMCPDirectBuiltinsNeedHook`, `TestCoreNotes`, `TestMCPCoreList`.
