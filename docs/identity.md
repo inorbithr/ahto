@@ -154,6 +154,26 @@ not held to the rule.
 
 Rehearse the recovery once after you set the guardians, and again when they change.
 
+## Replace the CA key
+
+If the CA key may have leaked, the guardians replace it. The new key is made on a machine of
+its own; the old key is never needed, and a CA key held offline stays offline.
+
+```
+ahto p2p ca rekey --new-key new-ca.key              # open the request (the file is made if absent)
+ahto p2p guardian sign <request id>                 # each guardian signs, k of n as for any change
+ahto p2p ca rekey --new-key new-ca.key --prove      # the new key proves it holds the key; the CA changes
+ahto p2p ca rekey --new-key new-ca.key --redelegate # the new CA delegates this node's admin key again
+ahto p2p ca rekey                                   # the CA in force, the open request, the ended admin keys
+```
+
+The signing of the proof and of each delegation happens in the command, from the key file,
+with no gateway holding the key. The rekey ends every admin key the old CA delegated, and every
+sign-in made before it: sign in again after `--prove`. Add more admin keys with
+`--redelegate --admin <key>`. The first rekey raises the log's minimum reader to 4, so nodes
+older than that stop following the log until they are updated. A rekey is asked through a
+gateway by an admin; a guardian cannot open one there, though the log accepts it.
+
 ## Not built yet
 
 - Sign-in on a network that is not a members network.
