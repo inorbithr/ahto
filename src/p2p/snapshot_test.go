@@ -602,6 +602,60 @@ func TestForkUsesAdminsAtIndex(t *testing.T) {
 	}
 }
 
+// A fork is classified by our own admin timeline, at the entry where the branches part,
+// where the other branch chains on ours: a key this log delegated later is a bad entry
+// there. An entry further along the other branch chains on entries we lack, so it is only
+// diverged, whatever its signer, and a sync walks back to the parting entry.
+func TestForkUsesOwnBranchTimeline(t *testing.T) {
+	f := newV2(t)
+	late, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateKey, _ := KeyV2(late)
+	other := NewLogV2("acme", nil, testMethods)
+	for _, raw := range f.log.raws() {
+		if _, err := other.Append(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parts := f.log.Len()
+	person := Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}
+	// This branch: the admin adds two entries, then the CA delegates late. The other: the
+	// CA delegates late first, and late signs.
+	f.add(t, f.admin, person)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	f.add(t, f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}})
+	if _, err := other.Add(f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}}); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := other.Add(late, person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Append(theirs); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("an entry of a delegate on another branch: %v, want %v", err, ErrDiverged)
+	}
+	// The entry where the branches part is the CA's delegation, which we hold only later.
+	if _, err := f.log.Append(other.raws()[parts]); !errors.Is(err, ErrFork) {
+		t.Fatalf("the entry where the branches part: %v, want %v", err, ErrFork)
+	}
+}
+
+// A validly signed entry of a key this log never saw, on another branch, is diverged, not
+// a bad entry: it may sit above a fork, which the parting entry shows. The same key at the
+// parting entry is a bad entry.
+func TestForkUnknownKeyIsDiverged(t *testing.T) {
+	f := newV2(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	stranger := newV2(t)
+	stranger.add(t, stranger.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Cy")}})
+	if _, err := f.log.Append(stranger.log.raws()[2]); !errors.Is(err, ErrDiverged) {
+		t.Fatalf("an unknown key's entry on another branch: %v, want %v", err, ErrDiverged)
+	}
+}
+
 func TestSaveLoad(t *testing.T) {
 	f, id, _ := admitted(t)
 	path := filepath.Join(t.TempDir(), "sub", "log.v2")

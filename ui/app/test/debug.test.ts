@@ -9,6 +9,9 @@ import { formatCode, parseCode } from "../src/code-route.ts";
 import {
   agentFailure,
   agentSessionAt,
+  answerSummary,
+  argsLine,
+  hideLocal,
   indentJSON,
   maskedCount,
   attrOf,
@@ -64,6 +67,9 @@ import {
   runStateText,
   runSteps,
   runUsage,
+  runPeers,
+  runQuery,
+  toolsText,
   usdText,
   seqGaps,
   parseWatches,
@@ -608,6 +614,22 @@ test("run states read as words with a tone, and an unknown one is kept", () => {
   assert.equal(runOpen(run("finished")), false);
 });
 
+test("a run's tool calls: counted beside turns, the failed ones named, none when not reported", () => {
+  assert.equal(toolsText(runUsage(run("finished"))), null);
+  assert.equal(toolsText(runUsage(run("finished", { turns: 3 }))), null);
+  assert.deepEqual(toolsText(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 0 }))), { text: "12", failed: "" });
+  assert.deepEqual(toolsText(runUsage(run("failed", { tool_calls: 5, failed_tool_calls: 2 }))), { text: "5", failed: "2 failed" });
+  assert.deepEqual(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 1 }))?.failed, 1);
+});
+
+test("the Runs tab's peer filter: peers from the list plus the one picked, and peer= in the read", () => {
+  assert.deepEqual(runPeers([{ peer: "b" }, { peer: "" }, { peer: "a" }, { peer: "b" }]), ["a", "b"]);
+  assert.deepEqual(runPeers([{ peer: "a" }], "gone"), ["a", "gone"]);
+  assert.equal(runQuery({ peer: "box-1" }), "?peer=box-1");
+  assert.equal(runQuery({ agent: "claude", peer: "box 1", states: ["running"], page_size: 50 }), "?agent=claude&peer=box+1&states=running&page_size=50");
+  assert.equal(runQuery({ peer: "" }), "");
+});
+
 test("an exit as a person reads it: none yet, none at all, good and bad", () => {
   assert.deepEqual(exitText(run("running")), ["", "Not ended yet."]);
   assert.equal(exitText(run("lost"))[0], "—");
@@ -621,7 +643,7 @@ test("an exit as a person reads it: none yet, none at all, good and bad", () => 
 test("a run's usage: int64 counts as strings, none when nothing was reported, cost under a cent kept", () => {
   assert.equal(runUsage(run("finished")), null);
   assert.equal(runUsage(run("finished", { input_tokens: "0", output_tokens: "0", cached_tokens: "0", cost_usd: 0, turns: 0 })), null);
-  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1 });
+  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1, tools: 0, failed: 0 });
   assert.equal(runUsage(run("finished", { cost_usd: 0.0123 }))?.cost, 0.0123);
   assert.equal(usdText(1.5), "$1.50");
   assert.equal(usdText(0.0042), "$0.0042");
@@ -745,8 +767,8 @@ test("attrRows drops the build machine's folders and keeps routes and plain valu
   assert.deepEqual(rows[2], ["url.path", "/v1/source/file"]);
   assert.deepEqual(rows[3], ["http.route", "/home/{user}/files"]);
   assert.deepEqual(rows[4], ["db.statement", "select 1 / 2"]);
-  assert.equal(rows[5][1], "built in …/proj/a/b.go");
-  assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "…/dev/p/main.go"]]);
+  assert.equal(rows[5][1], "built in ~/proj/a/b.go");
+  assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "~/dev/p/main.go"]]);
   for (const v of [rows[0][1], rows[1][1], rows[5][1]]) assert.doesNotMatch(v, /\/home\/|\/Users\/|\/root\//);
 });
 
@@ -1269,4 +1291,83 @@ test("the record limits the UI shows are the gateway's and the Go SDK's", () => 
   const sdk = read("sdk/go/probe/record.go");
   assert.equal(num(sdk, "RecordSteps"), String(RECORD_LIMITS.steps));
   assert.equal(num(sdk, "RecordFor"), `${RECORD_LIMITS.seconds} * time.Second`);
+});
+
+test("hideLocal keeps no folder, file: URL or address of this machine, and JSON stays JSON", () => {
+  assert.equal(hideLocal("/Users/x/work/app"), "~/work/app");
+  assert.equal(hideLocal("open file:///Users/x/work/app now"), "open ~/work/app now");
+  assert.equal(hideLocal("at /home/dev/a/b/c/d.go:12"), "at …/b/c/d.go:12");
+  assert.equal(hideLocal("/root/x"), "~/x");
+  assert.equal(hideLocal("mail dev@example.com"), "mail (email hidden)");
+  assert.equal(hideLocal("GET /v1/debug/agent/sessions"), "GET /v1/debug/agent/sessions");
+  const json = '{"path":"/Users/x/work/app/main.go","text":"dev@example.com file:///Users/x/work/app","win":"C:\\\\Users\\\\x\\\\p"}';
+  const out = hideLocal(json);
+  assert.deepEqual(JSON.parse(out), { path: "~/work/app/main.go", text: "(email hidden) ~/work/app", win: "~/p" });
+  assert.doesNotMatch(out, /Users|\bx\b|@|file:/);
+  // A cut text whose last path stops at the person's name.
+  assert.equal(hideLocal('{"p":"/Users/sam'), '{"p":"~');
+  // A Windows drive written with forward slashes is a path too.
+  assert.equal(hideLocal("at C:/Users/x/app/main.go:3"), "at ~/app/main.go:3");
+  assert.equal(hideLocal("D:/src/a/b/c/d.go"), "…/b/c/d.go");
+});
+
+test("hideLocal keeps JSON valid and hides the name in every home-folder form", () => {
+  // A quoted path inside a JSON string, and a text with an escaped newline or tab.
+  for (const v of [
+    { content: 'const p = "/Users/sam/x"\n' },
+    { msg: 'file "/home/sam/a/b/c/d" missing' },
+    { a: "line\nsam@example.com", b: "a\tsam@example.com" },
+  ]) {
+    const out = hideLocal(JSON.stringify(v));
+    assert.doesNotThrow(() => JSON.parse(out), out);
+    assert.doesNotMatch(out, /sam/, out);
+  }
+  for (const p of [
+    "C:\\Users\\Jane Doe\\x",
+    "/Users/Jane Doe/x",
+    "/mnt/c/Users/sam/x",
+    "/usr/home/sam/x",
+    "/var/home/sam/x",
+    "cd ~sam/work",
+    "-I/Users/sam/inc",
+  ]) assert.doesNotMatch(hideLocal(p), /sam|Doe/, p);
+  // An address cut at the end of a kept text.
+  assert.equal(hideLocal("from name.surname@exa"), "from (email hidden)");
+});
+
+test("attrRows writes a short path under a home as ~", () => {
+  assert.deepEqual(attrRows([{ key: "note", value: "in /Users/x/dev/p" }], null), [["note", "in ~/dev/p"]]);
+  const [[, file]] = attrRows([{ key: "code.filepath", value: "C:/Users/sam/p/main.go" }], null);
+  assert.doesNotMatch(file, /sam/);
+});
+
+test("argsLine puts a call's arguments on one line as key=value, masked", () => {
+  assert.equal(argsLine("{}"), "");
+  assert.equal(argsLine('{"repo":"01a2","path":"main.go","content":true,"limit":3}'), "repo=01a2 path=main.go content=true limit=3");
+  assert.equal(argsLine('{"name":"hot_files","args":{"limit":3}}'), 'name=hot_files args={"limit":3}');
+  assert.equal(argsLine('{"sql":"select count(*) as n from commits","x":""}'), 'sql="select count(*) as n from commits" x=""');
+  assert.equal(argsLine('{"path":"/Users/x/work/app/main.go","text":"dev@example.com file:///Users/x/work/app"}'), 'path=~/work/app/main.go text="(email hidden) ~/work/app"');
+  // Cut arguments are not one JSON value: kept on one line as they were, masked.
+  assert.equal(argsLine('{"text":"a\n  b /Users/x/q'), '{"text":"a b ~/q');
+  // A key or a string that is not one bare word is quoted, so the line reads back.
+  assert.equal(argsLine('{"a b":1}'), '"a b"=1');
+  assert.equal(argsLine('{"s":"say\\"hi\\""}'), 's="say\\"hi\\""');
+});
+
+test("answerSummary says what a call answered in a few words", () => {
+  const ok = (result: string, result_cut = false) => answerSummary({ error: "", result, result_cut });
+  assert.equal(answerSummary({ error: "Users is not in the tree of /Users/x/a", result: "", result_cut: false }), "Users is not in the tree of ~/a");
+  assert.equal(ok('{"columns":["n"],"rows":[[77]],"truncated":false}'), "1 row");
+  assert.equal(ok('{"columns":["n"],"rows":[[1],[2]],"truncated":true}'), "2 rows, cut");
+  assert.equal(ok('{"groups":[{"kind":"A","total":"3"},{"kind":"B","total":"0"},{"kind":"C"}]}'), "3 hits");
+  assert.equal(ok('{"commit":"6afb","entry":{"path":"main.go","lines":"54"},"content":"x"}'), "main.go, 54 lines");
+  assert.equal(ok('{"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
+  assert.equal(ok('{"repositories":[{"id":"1"}]}'), "repositories: 1");
+  // An empty list first, a total sent as text: the list with items, counted.
+  assert.equal(ok('{"warnings":[],"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
+  assert.equal(ok('{"files":[{"path":"a.go"}],"total":null}'), "files: 1");
+  assert.equal(ok('{"ok":true}'), '{"ok":true}');
+  assert.equal(ok('{"functions":[{"name":"a"', true), '{"functions":[{"name":"a"');
+  assert.equal(ok("", true), "too big to keep");
+  assert.equal(ok(""), "");
 });
