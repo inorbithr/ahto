@@ -5,7 +5,7 @@ title: MCP gaps and a Claude benchmark
 status: running
 date: 2026-11-25
 public: false
-summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7)."
+summary: "Claude with only the ahto MCP answered 8 of 8 repository questions but took 4x the time and 2x the cost of file tools; file text, short ids, owner/name lookup, a schema tool and a read-only query cut its time 32% and cost 20%, and a diff tool and when-to-use hints come next. On the History bench (2026-12-01) ahto alone answers the eight questions 48 of 48 times in one call each, 6% faster and 38% cheaper a run than files and git. After the write gate (#231) the bench sends the write token, and ahto alone answers in 6.8 s against 7.3 s for files and git, at 0.014 USD against 0.025. Rerun on main (2026-12-03): both arms 45 of 48; ahto alone 5.97 s against 5.43 s and 0.018 USD against 0.024; its three misses were peerd's go.mod requires replaced by local folders, which deps now counts (47 to 49 direct). Public rerun on main (2026-12-03, golang/go and tokio, three arms): files, git and ahto 48 of 48, files and git and ahto alone 47 of 48; ahto alone 14% cheaper a run (0.0185 USD against 0.0214) and 1.7 s slower (8.5 s against 6.7). Rerun with path reads (#643): all three arms 48 of 48; ahto alone 13% cheaper (0.0186 USD against 0.0214) and 1.36 s slower (7.21 s against 5.85), with 12 refused calls against 19 and no refused file read."
 ---
 
 ## The question
@@ -1013,6 +1013,93 @@ gateway, core list against every tool (`?tools=brief`, the same list as `?tools=
 - The bench ran main's `?tools=core`, which has no `describe_tools`; the core default adds
   it.
 - Tiers between core and all, and folding the duplicate tools (gap 9).
+
+## A file read with a path and no repository (2026-12-03)
+
+### Asked
+
+Why the ahto-only arm answered 97.9% of tries right and took 8.5 s a task, against 6.7 s
+for files and git, on a gateway that was not built from the newest main.
+
+### Found
+
+- The bench gateway ran a binary older than #603 and #607, so its file reads still carried
+  owners and co-changes and a read with a commit and no repository failed.
+- On main `bb91cd76`, `source_get_file` with a path and neither a repository nor a commit
+  still answered `not_found` ("the lake has 10 repositories; name one with repo"), the gap
+  this study left open above. A third of the model's reads left the repository out.
+
+### Decided and built
+
+ADR 0056, amendment: `Server.repoOf` resolves the path through `Engine.HoldersOfPath` when
+the request has no repository and no commit (or `HEAD`). One holder: the read takes it.
+Several: `InvalidArgument` naming them. None: `NotFound` as before. The answer is kept per
+path for the life of the state.
+
+### Proof
+
+Median of 5 calls to a local gateway on a lake of ten repositories (golang/go, tokio and
+eight others), the first call included in the max:
+
+| Read | Before | Lookup per repository | One query per part | With the cache (first call) |
+|---|---|---|---|---|
+| tokio `tokio/src/sync/notify.rs`, no repo | `not_found` | 211 ms | 176 ms | 0.8 ms (296 ms) |
+| golang/go `src/strings/builder.go`, no repo | `not_found` | 221 ms | 116 ms | 0.8 ms (333 ms) |
+| `README.md`, in 10 repositories | `not_found` | 122 ms (`invalid_argument`) | 62 ms | 0.3 ms (51 ms) |
+| a missing path | `not_found` | 132 ms | 31 ms | 0.4 ms (22 ms) |
+| tokio, repo named | not timed | 1.6 ms | 3.0 ms | 0.5 ms |
+
+The first call with the cache ran on a fresh state, so it includes the file's own first
+read. `TestGetFileRangeRepoFromCommit` reads a file with no repository and no commit, and
+with `HEAD`, in a lake of two repositories; a path both hold answers `InvalidArgument` with
+"2 repositories", a missing one `NotFound`.
+
+### Public rerun with path reads (2026-12-03, golang/go and tokio, 16 questions x 3 seeds x 3 arms, sonnet)
+
+The same 16 questions as "Public rerun on main" above, on a gateway built from main
+`bb91cd76` (which has #603, #607 and #637) plus this branch; `ahto bench history run -only
+lookup`, three seeds, four in parallel. The runs were recorded over 3 min 49 s; model spend
+3.06 USD.
+
+| Arm | n | Right | Seconds, mean (sd) | Median | Turns | Cost a run (USD) | Refused |
+|---|---|---|---|---|---|---|---|
+| files and git | 48 | 48/48 | 5.85 (1.34) | 5.43 | 2.19 | 0.0214 | 0 |
+| files, git and ahto | 48 | 48/48 | 5.87 (1.32) | 5.87 | 2.15 | 0.0238 | 6 |
+| ahto alone | 48 | 48/48 | 7.21 (2.17) | 6.87 | 2.54 | 0.0186 | 6 |
+
+| Kind | ahto alone (s, turns) | files, git and ahto (s, turns) | files and git (s, turns) |
+|---|---|---|---|
+| call sites | 8.6, 2.0 | 7.5, 2.0 | 6.4, 2.0 |
+| definition | 5.7, 2.2 | 4.5, 2.0 | 5.2, 2.0 |
+| dir author | 6.9, 2.3 | 6.9, 2.0 | 5.2, 2.0 |
+| first added | 6.3, 2.0 | 6.7, 3.0 | 6.9, 2.3 |
+| methods | 8.2, 3.7 | 5.0, 2.0 | 6.1, 2.2 |
+| package size | 9.8, 3.8 | 5.0, 2.0 | 5.3, 2.0 |
+| recent hot | 6.7, 2.3 | 6.0, 2.2 | 6.7, 3.0 |
+| requires | 5.4, 2.0 | 5.4, 2.0 | 5.1, 2.0 |
+
+- Every arm answers all 48, against 47, 48 and 47 in the run on `5e2c607a`.
+- ahto alone is 13% cheaper a run than files and git (0.0186 against 0.0214 USD) and
+  1.36 s slower in the mean, down from 1.73 s; its mean went from 8.46 s to 7.21 s and its
+  turns from 2.81 to 2.54. It makes 1.54 tool calls a run, against 1.19 for files and git.
+- Files and git, whose tools did not change, also ran faster than on `5e2c607a` (5.85 s
+  against 6.73 s): part of every arm's gain is the model service's speed on the day.
+- Refused calls went from 19 to 12, and none is a file read:
+  - 6 `source_list_history` with a path and no repository (files, git and ahto);
+  - 3 `commits_of(repo, '<commit id>')` (ahto alone);
+  - 1 `exported_api` and 1 `source_find_files` with no repository (ahto alone);
+  - 1 query with an ambiguous column after a join (ahto alone).
+- ahto alone is still slowest at `package size` (9.8 s, 3.8 turns) and `methods` (8.2 s,
+  3.7 turns), where it writes SQL or lists the folder instead of calling
+  `language_breakdown` with `args.path` or `explain_symbol`.
+
+### Not done
+
+- `ListHistory` and `GetBlame` with a path and no repository: 6 of the 12 refused calls
+  above.
+- `commits_of` with a commit id, and `exported_api` and `source_find_files` with no
+  repository.
+- The first read of a path with no repository costs about 300 ms on a fresh state (#644).
 
 ## Not done
 

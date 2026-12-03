@@ -296,6 +296,64 @@ func (e *Engine) HoldersOf(ctx context.Context, id string) ([]string, error) {
 	return out, nil
 }
 
+// HoldersOfPath is the ids of the repositories whose default branch head has a file or a
+// directory at path, sorted: a read that names a path but no repository reads the one
+// repository that has it. It walks every head's tree at once, one query per part of the
+// path, like dirsOf: 116 ms for a three-part path over the ten repositories of a local
+// lake, against 221 ms for a Lookup per repository run side by side (2026-12-03). A
+// repository without a head is left out.
+func (e *Engine) HoldersOfPath(ctx context.Context, repos []*Repo, path string) ([]string, error) {
+	path, err := cleanPath(path)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	// at is each tree reached so far and the repositories that reach it.
+	at := map[string][]string{}
+	for _, r := range repos {
+		head, err := r.Head(ctx, "commit")
+		if err != nil {
+			continue
+		}
+		tree, err := r.commitTree(ctx, head)
+		if err != nil {
+			continue
+		}
+		at[tree] = append(at[tree], r.Row.RepoID)
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if len(at) == 0 {
+			break
+		}
+		trees := make([]string, 0, len(at))
+		for t := range at {
+			trees = append(trees, t)
+		}
+		res, err := e.SQL(ctx, `SELECT e.tree_oid, e.kind, e.target_oid
+FROM (SELECT unnest(?::VARCHAR[]) AS tree_oid) d
+JOIN tree_entries e ON e.tree_oid = d.tree_oid
+WHERE e.name = ?`, trees, part)
+		if err != nil {
+			return nil, err
+		}
+		next := map[string][]string{}
+		for _, row := range res.Rows {
+			// A file is keyed by its kind too, so it never matches a tree at the next part.
+			to := row[2].(string)
+			if k := row[1].(string); k != "tree" {
+				to = k + ":" + to
+			}
+			next[to] = append(next[to], at[row[0].(string)]...)
+		}
+		at = next
+	}
+	var out []string
+	for _, ids := range at {
+		out = append(out, ids...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), ctx.Err()
+}
+
 // Head is the snapshot's default branch peeled to to. The snapshot records every ref the
 // remote advertised, crawled or not (atlas/rfc/0004, Phase 2, slice B): when the default
 // branch was not crawled, as after crawl --commit <id> --baseline none, Head is the one
