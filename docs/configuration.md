@@ -27,7 +27,10 @@ applies after a restart. A key that a variable or a flag sets is locked, and so 
 `agents.mcp.servers`, which are saved one entry at a time (`agents.custom.kimi.model`), and
 an entry is taken out by unsetting its key. Secrets are locked too, except the agents' keys
 and MCP headers on a gateway no remote client can reach: those can be saved, never read
-back, and show as a fingerprint. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
+back, and show as a fingerprint. Settings that run a program (every `command` and `binary`, and the firecracker `jailer`, `firecracker`, `mkfs`, `kernel`, `rootfs` and `base_dir`, such as
+`decide.human.command`, `agents.mcp.servers.<name>.command`, `agents.claude.binary` and `lake.git.binary`) are not writable by remote
+callers either: they follow the same rule, so they are saved only on a gateway no remote
+client can reach and are otherwise set in the config file or their variable. A public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
 
 ## Public mode
 
@@ -68,6 +71,9 @@ lake:
     query_time: 10s              # public mode: the longest a client's SQL query runs
     query_running: 4             # public mode: client SQL queries that run at once
     query_wait: 2s               # public mode: how long one more waits for a place before 429
+    answer_memory: 256MiB        # the most memory the in-memory answer caches take together, as bytes or a share of RAM such as 5%; 0MiB sets no byte bound
+    search_memory: 1GiB          # the text of each repository's head kept in memory, so a code search needs no git grep; a size or a share of RAM; 0MiB turns it off
+    slow_call: 250ms             # a source call slower than this logs one "slow source call" line; negative is off
   parquet:
     compression: zstd            # none, snappy, gzip, zstd or lz4
     row_group_rows: 122880       # the most rows in one row group
@@ -87,12 +93,35 @@ lake:
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
 
+`answer_memory` bounds the caches that keep answers in memory (built-in function answers,
+wasm function results, the source state cache, kept scans, lapses and Arrow answers),
+together. They stay inside it whatever they are asked, so a laptop does not grow with use. The
+entry counts still apply; `0MiB` turns the byte bound off (RFC 0043).
+
+`search_memory` bounds the indexes of search: the text files of each repository's
+head, read once after a crawl, so `source_search` finds code lines in memory in a few
+milliseconds instead of running `git grep` on every call. It also holds the files,
+symbols, commits and authors of the head, which answer those kinds without a query. One repository whose text is larger
+than it keeps using `git grep`; `0MiB` turns the indexes off (ADR 0045).
+
 In [public mode](#public-mode) a client's SQL query (`RunQuery` and the Arrow route) runs
 at most `query_time`, whatever timeout it asks for, and answers 504 when it is cut.
 At most `query_running` such queries run at once. One more waits up to `query_wait` for a
 place, then answers 429 `too many queries are running`. On your own machine neither bound
 holds: a query keeps the timeout it asks for, and as many run as you start
 ([RFC 0032](../atlas/rfc/0032-query-time-rate-limits-and-idempotency-keys.md)).
+
+Whatever the mode, `ahto serve` runs each client SQL query in a process of its own (the
+same binary, started as `ahto __query-worker`), under a cap of the operating system: the
+query's deadline (it is killed there), a CPU-time limit, and on Linux a limit on its memory.
+A query that goes past one ends only its own process, and the client gets a
+`RESOURCE_EXHAUSTED` answer that says which cap it hit; the gateway and other queries go on.
+`query_memory` is the share of memory one such process gets (divided by
+`query_running`). macOS does not enforce a memory limit by process, so there the worker watches its own
+resident memory every 100 ms and stops past 1.5 times its share plus 1 GiB. Every way a client can run SQL goes through a worker: the
+query calls, the Arrow route, stored functions and queries of the run views. At most
+`query_running` workers run at once in every mode, and a worker also ends if the gateway
+is killed. Built-in tools run in the gateway's own process.
 
 ## Tasks
 
@@ -157,7 +186,7 @@ below `decide.threshold` abstains instead of guessing.
 
 ```yaml
 decide:
-  provider: agent                  # agent (default), local or jev
+  provider: agent                  # agent (default), local, jev or human, or an order: agent,human
   base_url: http://127.0.0.1:8786  # the local sidecar, used when provider is local; it must be on this machine
   threshold: 0.6                   # abstain under this confidence, 0 to 1, for every provider unless the request sets one
   timeout: 10s
@@ -167,11 +196,24 @@ decide:
     model: typesafe/jev-latest
   agent:
     name: default                  # asks through the agent's ask_model, see agents.md
+  human:
+    command: []                    # a program that asks a person; it turns the human provider on
+    timeout: 10m                   # a person who has not answered by then abstains
 ```
 
 `ahto decide --choice kind=bug|feature --bool urgent "the build is red"` calls it. The hosted
 provider sends the state to a third party, so it is off without a key and is never a fallback.
-The service refuses a public gateway and, on a gateway that takes remote clients, answers a
+The human provider (`--provider human`) puts the questions to a person instead of a model. It
+runs `decide.human.command`, writes the request to its stdin as JSON (`state` and `questions`,
+each with `type`, `instructions` and `options`) and reads the person's reply from its stdout:
+`{"answers": {"<question>": {"choice": "bug"} | {"score": 1} | {"value": true} | {"abstain": true}}}`.
+The command is whatever shows the question and collects the answer, for example a script that
+sends a notification and waits. It runs with a short environment (`PATH`, `HOME`, `LANG`, `TMPDIR`, the
+XDG folders and the proxy settings), not the gateway's own variables, and a timeout kills it and every
+process it started. `decide.human.command` is not writable by remote callers. The reply is checked like any provider's (an option that was
+not asked is an error) and has confidence 1; a question left out, declined or unanswered when
+`decide.human.timeout` ends abstains, even with a request threshold of 0. A cancelled call is an
+error. Its answers carry `calibrated: false`. The service refuses a public gateway and, on a gateway that takes remote clients, answers a
 signed-in admin only. Every call is a row of the `decisions` view ([querying](querying.md#agent-runs))
 holding a keyed hash (HMAC-SHA256 under a key file beside the runs database) of the state, never the state; `runs.keep` prunes them with the runs. A decision
 informs a choice. The agent's probabilities are the model's own words, so its answers carry `calibrated: false`; its confidence is derived from its probabilities (`max(p, 1-p)` for a bool), and like every provider it abstains under `decide.threshold` unless the request sets its own. `ahto decide --outcome` (or `decide_record_outcome`, `POST /v1/decide/{decision_id}/outcome`) records what happened so calibration can be measured. The jev provider is experimental: it pins the alpha shape, fails closed on a change and logs unknown field names. A decision does not replace a rule: egress, permissions and sandbox admission stay

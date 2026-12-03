@@ -14,8 +14,8 @@ import type { Spec } from "../openapi.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
-import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
-import { useSourceLoad } from "./code.tsx";
+import { SearchKind, findFiles, listAuthors, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
+import { useRepos } from "./code.tsx";
 import { CHIP, plural, useLake } from "./lake.tsx";
 import { dayText } from "../format.ts";
 import { AgentAsk } from "./agent-picker.tsx";
@@ -123,7 +123,7 @@ export function useSearch(text: string, scope: SearchScope) {
   const q = useDebounced(t);
   const here = scope.here;
   const lake = useLake();
-  const repos = useSourceLoad(listRepositories, "repos");
+  const repos = useRepos();
   // In a repository: its files (the first ones when nothing is typed) and its people.
   const repoFiles = useFind(here ?? { repo: "", ref: "", path: "", commit: "" }, here ? t : "", here ? 30 : 0);
   const repoPeople = useLoad(

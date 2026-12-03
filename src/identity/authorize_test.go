@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,8 @@ import (
 	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -120,9 +123,10 @@ func TestAuthorize(t *testing.T) {
 		}
 		return r
 	}
+	f.svc.Resolve = scopeCatalog().resolve
 	member := f.person(t, "p1", RoleMember, "")
 	admin := f.person(t, "p2", RoleAdmin, "")
-	scoped := f.person(t, "p3", RoleAdmin, "acme/*")
+	scoped := f.person(t, "p3", RoleAdmin, "github.com/acme/*")
 	none := f.person(t, "p4", 0, "")
 	m, a, sc, n := caller(t, f.session(t, member)), caller(t, f.session(t, admin)), caller(t, f.session(t, scoped)), caller(t, f.session(t, none))
 	theirs := hex.EncodeToString(a.Session[:])
@@ -209,8 +213,9 @@ func TestAuthorize(t *testing.T) {
 		{"no role read", n, "base.Ping", nil, "", codes.PermissionDenied},
 		{"no role session", n, "identity.GetSession", nil, "p4", codes.OK},
 		// A grant on a glob counts for a request whose repo matches it, nowhere else.
-		{"scoped match", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "acme/api"}, "p3", codes.OK},
-		{"scoped miss", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "other/api"}, "", codes.PermissionDenied},
+		{"scoped match", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "github.com/acme/api"}, "p3", codes.OK},
+		{"scoped by name tail", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "acme/api"}, "p3", codes.OK},
+		{"scoped miss", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "github.com/other/api"}, "", codes.PermissionDenied},
 		{"scoped no repo", sc, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
 		// The one-time code of `ahto ui`, minted or redeemed, is for loopback callers only;
 		// a key sign-in stays open to remote ones. The gateway passes dynamic messages.
@@ -525,5 +530,98 @@ func TestRecheck(t *testing.T) {
 	}
 	if err := off.Recheck(m); err != nil {
 		t.Errorf("off: %v", err)
+	}
+}
+
+// scopeRepos is the catalog the scope tests resolve a request's repo in.
+type scopeRepos struct{ c *crawl.Catalog }
+
+func scopeCatalog() scopeRepos {
+	return scopeRepos{crawl.NewCatalog(
+		lake.RepositoryRow{RepoID: "1", IdentityKey: "github.com/acme/x", DisplayName: "github.com/acme/x"},
+		lake.RepositoryRow{RepoID: "2", IdentityKey: "github.com/acme/api", DisplayName: "github.com/acme/api"},
+		lake.RepositoryRow{RepoID: "3", IdentityKey: "github.com/other/secret", DisplayName: "github.com/other/secret"},
+		lake.RepositoryRow{RepoID: "4", IdentityKey: "gitlab.example.com/other/api", DisplayName: "gitlab.example.com/other/api"},
+		lake.RepositoryRow{RepoID: "5", IdentityKey: "/srv/secret", DisplayName: "secret"},
+	)}
+}
+
+// resolve is source.Server.ResolveRepo over the test catalog.
+func (r scopeRepos) resolve(repo string) (id, key string, ok bool) {
+	row, err := r.c.Find(repo)
+	return row.RepoID, row.IdentityKey, err == nil
+}
+
+// A scoped role holds for the repository a request will reach, not for the text of its repo
+// field: the glob is matched on the resolved identity key.
+func TestScopedRoleMatchesResolvedRepo(t *testing.T) {
+	f := newFixture(t)
+	f.svc.Resolve = scopeCatalog().resolve
+	sc := caller(t, f.session(t, f.person(t, "p3", RoleAdmin, "github.com/acme/*")))
+	rpc := &transcode.Rpc{Backend: "identity", Method: identityv1.File_ahto_identity_v1_identity_proto.Services().ByName("IdentityService").Methods().ByName("AdmitWorkload"), Bindings: []transcode.Binding{{Verb: http.MethodPost}}}
+	for repo, want := range map[string]codes.Code{
+		"github.com/acme/x":           codes.OK,
+		"github.com/acme/api":         codes.OK,
+		"acme/x":                      codes.OK, // a name tail that resolves to one in-scope repo
+		"github.com/acme/x@secret":    codes.PermissionDenied,
+		"github.com/acme/x@other":     codes.PermissionDenied,
+		"secret":                      codes.PermissionDenied, // ends one repo outside the glob
+		"api":                         codes.PermissionDenied, // ends two repos: ambiguous
+		"github.com/acme/unknown":     codes.PermissionDenied,
+		"github.com/acme/x.git":       codes.OK, // the same repository, found by its name
+		"https://github.com/acme/x":   codes.OK,
+		"github.com/acme/../other/x":  codes.PermissionDenied,
+		"GITHUB.COM/acme/x":           codes.OK,
+		"github.com/acme/x/":          codes.OK,
+		"git@github.com:acme/x.git":   codes.OK,
+		"user@github.com/acme/secret": codes.PermissionDenied,
+		"/srv/secret":                 codes.PermissionDenied,
+	} {
+		_, err := f.svc.Authorize(sc, rpc, &sourcev1.SyncRepositoryRequest{Repo: repo})
+		if got := status.Code(err); got != want {
+			t.Errorf("repo %q: %v, want %v", repo, got, want)
+		}
+	}
+	// The call is served for the repository that was checked: its field is the repo's id.
+	req := &sourcev1.SyncRepositoryRequest{Repo: "acme/x"}
+	if _, err := f.svc.Authorize(sc, rpc, req); err != nil || req.GetRepo() != "1" {
+		t.Errorf("an allowed call names %q (%v), want the id 1", req.GetRepo(), err)
+	}
+	f.svc.Resolve = nil
+	if _, err := f.svc.Authorize(sc, rpc, &sourcev1.SyncRepositoryRequest{Repo: "github.com/acme/x"}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("no resolver: %v, want a refusal", err)
+	}
+}
+
+// A node outside authority.voters never holds a lease; its remote calls say so and name the
+// voters, while a voter that cannot reach the authority keeps the lease text (issue 495).
+func TestAuthorizeNonVoter(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	ping, ok := g.Lookup("base.Ping")
+	if !ok {
+		t.Fatal("no rpc base.Ping")
+	}
+	l := f.svc.lease.(*testLease)
+	l.serving = false
+	for _, c := range []struct {
+		name     string
+		nonVoter bool
+		code     codes.Code
+		want     string
+	}{
+		{"voter without lease", false, codes.Unavailable, "remote calls wait for its lease"},
+		{"non-voter", true, codes.FailedPrecondition, "authority.voters"},
+	} {
+		l.nonVoter = c.nonVoter
+		_, err := f.svc.Authorize(&protocol.Caller{}, ping, nil)
+		if status.Code(err) != c.code || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %v containing %q", c.name, err, c.code, c.want)
+		}
+	}
+	l.nonVoter = true
+	// Loopback never waits on a lease: it is refused for its missing session, not its lease.
+	if _, err := f.svc.Authorize(&protocol.Caller{Loopback: true}, ping, nil); errors.Is(err, errNotVoter) || errors.Is(err, errLease) {
+		t.Errorf("loopback on a non-voter: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -53,6 +54,12 @@ func searchFixture(t *testing.T) string {
 // serveParsed serves w crawled, derived and parsed, as the server's sync leaves a lake.
 func serveParsed(t *testing.T, w string) *fixtureServer {
 	t.Helper()
+	return serveSettings(t, w, parsedLake(t, w))
+}
+
+// parsedLake is the settings of a lake crawled from w and parsed, with no server on it.
+func parsedLake(t *testing.T, w string) lake.Settings {
+	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -65,7 +72,7 @@ func serveParsed(t *testing.T, w string) *fixtureServer {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return serveSettings(t, w, s)
+	return s
 }
 
 // hitNames is each hit of a group as one short string.
@@ -261,20 +268,39 @@ func TestSearch(t *testing.T) {
 	})
 
 	t.Run("partial when the time runs out", func(t *testing.T) {
-		// A budget too short for git grep to start: the CODE group says it is partial and
-		// names the repository, and the other kinds are whole.
-		r := search(url.Values{"text": {"conn"}, "timeout": {"0.000000001s"}})
+		// git grep, which runs for a word outside ASCII, gets a budget too short to start:
+		// the CODE group says it is partial and names the repository, and the other kinds
+		// are whole.
+		r := search(url.Values{"text": {"ü"}, "timeout": {"0.000000001s"}})
 		code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE)
 		if !code.GetPartial() || len(code.GetPartialRepos()) != 1 || code.GetPartialRepos()[0] == "" {
 			t.Errorf("code: partial %v repos %q, want partial with the repository", code.GetPartial(), code.GetPartialRepos())
 		}
-		if g := group(r, sourcev1.SearchKind_SEARCH_KIND_FILE); g.GetPartial() || g.GetTotal() != 3 {
+		if g := group(r, sourcev1.SearchKind_SEARCH_KIND_FILE); g.GetPartial() {
 			t.Errorf("file: %v", g)
 		}
 		// A budget long enough is whole again: the partial answer was not cached.
-		r = search(url.Values{"text": {"conn"}, "timeout": {"5s"}})
+		r = search(url.Values{"text": {"ü"}, "timeout": {"5s"}})
 		if code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE); code.GetPartial() || len(code.GetPartialRepos()) != 0 || code.GetTotal() == 0 {
 			t.Errorf("5s: %v", code)
+		}
+	})
+
+	t.Run("the code index needs no budget", func(t *testing.T) {
+		// Once the head's code index is built, the same budget answers whole from memory.
+		st, release, err := f.srv.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var repo string
+		for id := range st.repos {
+			repo = id // the fixture's one repository
+		}
+		release()
+		waitCodeIndex(t, f.srv, repo)
+		r := search(url.Values{"text": {"conn"}, "timeout": {"0.000000001s"}})
+		if code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE); code.GetPartial() || code.GetTotal() == 0 {
+			t.Errorf("code from the index: %v", code)
 		}
 	})
 
@@ -321,5 +347,40 @@ func TestCodeMatcher(t *testing.T) {
 	// Invalid UTF-8 is replaced, so the answer always marshals.
 	if hit := newCodeMatcher([]string{"conn"}).hit(git.GrepLine{Path: "p\xff", Text: "a\xffconn"}); !utf8.ValidString(hit.GetText()) || !utf8.ValidString(hit.GetPath()) {
 		t.Errorf("invalid UTF-8 kept: %q %q", hit.GetPath(), hit.GetText())
+	}
+}
+
+// TestCodeMatcherMatchesRegexp: the matcher ranks and marks each line as the regexps it
+// replaced did (query.WordStart, and (?i) on each word), Unicode case folding included.
+func TestCodeMatcherMatchesRegexp(t *testing.T) {
+	texts := []string{"", "conn", "openConn(conn)", "reconnect", "OPENCONN", "open_conn", "x1Conn",
+		"ü über ÜBERall", "abcd", "a\xffconn", "\xffconn", "KELVIN \u212a ok", "ſtart start", "ΣΊΣΥΦΟΣ σίσυφος ς",
+		"İstanbul istanbul", "straße STRASSE ẞ", "fooBar foo_bar 9bar", "éclair Éclair àÉclair", "\ufffdx"}
+	words := []string{"conn", "con", "über", "berall", "k", "kelvin", "s", "start", "σίσυφος", "σ", "ς",
+		"istanbul", "i̇stanbul", "straße", "ß", "bar", "éclair", "\ufffd", "x", "\u212a"}
+	for _, text := range texts {
+		for _, w := range words {
+			m := newCodeMatcher([]string{w})
+			start := regexp.MustCompile(query.WordStart(w))
+			want := query.RankAny
+			if start.MatchString(text) {
+				want = query.RankWord
+			}
+			if got := m.rank(text); got != want {
+				t.Errorf("rank %q in %q: %d, want %d", w, text, got, want)
+			}
+			valid := strings.ToValidUTF8(text, "\uFFFD")
+			var wantR [][2]int
+			for _, x := range regexp.MustCompile(`(?i)`+regexp.QuoteMeta(w)).FindAllStringIndex(valid, -1) {
+				wantR = append(wantR, [2]int{utf8.RuneCountInString(valid[:x[0]]), utf8.RuneCountInString(valid[:x[1]])})
+			}
+			var gotR [][2]int
+			for _, r := range m.hit(git.GrepLine{Text: text}).GetRanges() {
+				gotR = append(gotR, [2]int{int(r.GetStart()), int(r.GetEnd())})
+			}
+			if wantR = mergeRanges(wantR); !slices.Equal(gotR, wantR) {
+				t.Errorf("ranges of %q in %q: %v, want %v", w, text, gotR, wantR)
+			}
+		}
 	}
 }

@@ -7,7 +7,7 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Bug, Building2, Database, FolderGit2, History, House, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
+import { Bug, Building2, Database, FolderGit2, History, House, Network, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
@@ -16,10 +16,12 @@ import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { TopMenu } from "./top-menu.tsx";
-import { LakeShell, LensAtLake, useRepos } from "./views/lake.tsx";
+import { LakeShell, LensAtLake } from "./views/lake.tsx";
+import { useRepos } from "./views/code.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { DebuggerPage } from "./views/debugger.tsx";
 import { FunctionsPage } from "./views/functions.tsx";
+import { NetworksPage } from "./views/networks.tsx";
 import { HomePage } from "./views/home.tsx";
 import { SettingsPage } from "./views/settings.tsx";
 import { TasksPage } from "./views/tasks.tsx";
@@ -80,12 +82,13 @@ export const PAGES: Record<string, PageDef> = {
   city: { title: "City", icon: <Building2 />, fit: "self", render: () => <LensAtLake lens="city" title="City" /> },
   security: { title: "Security", icon: <ShieldCheck />, fit: "self", render: () => <LensAtLake lens="security" title="Security" /> },
   canvas: { title: "Canvas", icon: <Shapes />, fit: "self", render: () => <LensAtLake lens="canvas" title="Canvas" /> },
+  networks: { title: "Networks", hint: "Your networks and an organization's: who is connected, invite a machine, join one", icon: <Network />, fit: "self", render: ({ rest }) => <NetworksPage rest={rest} /> },
   settings: { title: "Settings", hint: "The lake and its sync, the look, the gateway, and About and system", icon: <Settings />, fit: "self", render: ({ params }) => <SettingsPage pane={params.get("pane") ?? ""} /> },
 };
 
 /** Developer mode's icon rail, as on the design (Home and Repositories, a line, the lenses; ⌥1… goes to
  *  them); FOOT sits at the rail's bottom. */
-const NAV = ["home", "code", "functions", "debugger", "tasks", "history", "query", "city", "security", "canvas"];
+const NAV = ["home", "code", "functions", "debugger", "tasks", "networks", "history", "query", "city", "security", "canvas"];
 const LENS_IDS = new Set(["history", "query", "city", "security", "canvas"]);
 const FOOT = ["settings"];
 

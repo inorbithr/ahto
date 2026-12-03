@@ -44,6 +44,8 @@ type Server struct {
 	signIn atomic.Bool
 	// stats is SetNodeStats.
 	stats atomic.Pointer[nodestats.Collector]
+	// calls is SetCalls: the gateway's MCP call log.
+	calls atomic.Pointer[protocol.CallLog]
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off

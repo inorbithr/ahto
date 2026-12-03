@@ -219,7 +219,7 @@ Chunk 1 is done when all of these hold:
   - **Decided:** probes are SDK sites first (see Decisions). The gateway keeps the limits from study 0028 and audits every step; a signed-in person approves each probe.
   - **Next:** the gateway side (probe table, the create, approve, list and remove calls, the poll the SDK reads, hits arriving as OTLP logs) goes to the ahto session. The UI side is picking a line in the code view, choosing snapshot, logpoint or record, the waiting-for-approval state, and the hits on the Debugger page.
 - 2026-11-30: chunk 3 built: probes, end to end, in one PR (gateway, Go SDK, UI).
-  - **Kinds:** snapshot (the values in scope) and logpoint (a message of up to 256 bytes). Record waits until snapshot and logpoint have been used; it needs a ring buffer on the service side that nothing has asked for yet.
+  - **Kinds:** snapshot (the values in scope) and logpoint (a message of up to 256 bytes). Record waits until snapshot and logpoint have been used; it needs a ring buffer on the service side that nothing has asked for yet. (Built 2026-12-02 without a ring buffer: the SDK follows the goroutine and sends each step as it runs; PRD 0002, chunk 91.)
   - **Limits** (`src/debug/probes.go`, the same numbers in `PROBE_LIMITS` in `ui/app/src/debug.ts`): 2 probes pending or live per build, 5 hits and the probe is done, 30 minutes to be approved and then 30 minutes live. A probe past its time is expired.
   - **Gateway:**
     - a `debug_probes` table (migration `00005_debug_probes.sql`), holding states pending, live, done, expired and removed; the store expires probes past their time before it reads or writes them;
@@ -312,7 +312,7 @@ Chunk 1 is done when all of these hold:
   - **Found (the running UI against the canvas Probe frame, 2026-12-01):**
     - The form was a strip above the code: a Build select, Snapshot or Logpoint, and one sentence on the limits. It opened only from the toolbar's Add probe button.
     - The canvas puts the form in the right inspector with sections (What it does, Where, Keep, Masked before it leaves the service, Ends after) and the buttons at the foot, and puts Add probe in the selection bar that opens on a line.
-    - The canvas also shows Recording probes, an "Only when" condition and a choice of instances. ahto's probes have none of these (`src/debug/probes.go` takes a service, version, file, line, kind and logpoint message), so the form leaves them out.
+    - The canvas also shows Recording probes, an "Only when" condition and a choice of instances. ahto's probes have none of these (`src/debug/probes.go` takes a service, version, file, line, kind and logpoint message), so the form leaves them out. (Recording probes built 2026-12-02, PRD 0002 chunk 91; the condition and the instances are still not built.)
     - The numbers the form shows come from the gateway and the Go probe SDK: `ProbeHits` 5, `ProbeTTL` 30 minutes (to wait for approval, then to stay live) and `ProbesPerBuild` 2 in `src/debug/probes.go`; `MaxDepth` 3, `MaxBytes` 16 KB, `MaxString` 256 and the 13 secret names in `sdk/go/probe/capture.go`.
     - On the local gateway, `main` resolved to a41a947 while local git's main was d56e0f5 at first; the "runs another commit" warning compares the build with the commit the page resolved, which is right.
   - **Decided:**
@@ -346,7 +346,7 @@ Chunk 1 is done when all of these hold:
 - 2026-12-01: two canvas frames are left unbuilt until the gateway has their data.
   - **Asked:** that the Debugger's pages look like the canvas, with real data only.
   - **Found (main at 6e8cbb6, 2026-12-01):**
-    - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes.
+    - **Step through a recording** steps through the values a record probe kept, line by line. The gateway refuses a record probe: `src/debug/service_probes.go` answers "kind record needs the build rewriter, which is not built yet". So there is no recording to step through. Chunk 3 plans record probes. (Built 2026-12-02, PRD 0002 chunk 91.)
     - **Agent session** lists the MCP calls an agent made in one session. The gateway keeps no such list: its MCP middleware in `src/protocol/mcp.go` only calls `refreshSoon`, and nothing under `src/protocol` stores or audits a tool call.
   - **Decided:** neither page is built. A page with no data behind it would show made-up rows. Each page is built when its data exists: record probes for the first, a stored log of each session's MCP calls for the second. Both are gateway work.
 - 2026-12-01: the code browser's Explorer lists the open probes in the repository, as the canvas Probe frame does.
@@ -394,3 +394,195 @@ Chunk 1 is done when all of these hold:
   - Watches are kept per probe in the browser, at most 12. The details and the proof are in PRD 0002, chunk 89.
   - **Still missing from the canvas:** a log of each agent session's MCP calls, and recording probes with
     stepping through a recording (whose frame carries the same watches).
+- 2026-12-02: a log of each agent session's MCP calls, the third of the four canvas parts.
+  - **Built:** the Agents tab lists the agent sessions on this gateway, newest first, and opens one as a
+    timeline of its MCP tool calls: the tool, the time, how long it took, what it was asked and what it
+    answered. Two rpcs serve it: `debug.ListAgentSessions` and `debug.GetAgentSession`.
+  - The log is in memory only (100 sessions, 1,000 calls), kept only on a loopback gateway, never offered as an
+    MCP tool. Secret-looking values are masked before they are kept, and sign-in tools keep no text. The details
+    and the proof are in PRD 0002, chunk 90.
+  - **Still missing from the canvas:** recording probes with stepping through a recording (whose frame carries
+    the same watches).
+- 2026-12-02: record probes and stepping through a recording, the last of the four canvas parts.
+  - **Built:** a probe can be a record probe. When its line runs, the Go probe SDK follows that goroutine and
+    sends every probe site it runs while the call is on its stack as one step, with the values in scope and how
+    deep below the recorded call it ran. The Debugger's recording page steps through a recording (Restart, Back,
+    Step into, Step over, Step out, Run to line), marks the values that changed since the step before in the
+    same call, shows the code at the build that ran with the step's values beside the line, and carries the
+    snapshot watches per step.
+  - **Limits:** 32 steps and 2 s a recording (`sdk/go/probe/record.go`), 64 steps over all of a probe's
+    recordings (`RecordHits` in `src/debug/probes.go`), one recording at a time per agent. Migration
+    `00010_record_probes.sql` widens the kind check on `debug_probes`.
+  - A file at a repository's root now maps when the build's folder is named like the repository, so steps of
+    such a service open in the code browser.
+  - The details and the proof are in PRD 0002, chunk 91. With it, the four canvas parts missing on 2026-12-01
+    are all built.
+- 2026-12-02: what a live probe costs a busy service (issue 276), and the limits checked against it.
+  - **Asked:** PR 157 and chunk 3 promised a measurement; none existed. A small bench with zero, one and two probes armed at a fixed request rate, the added latency (p50, p99) and CPU, one recorded run, and `PROBE_LIMITS` checked against it.
+  - **Built:** `BenchmarkProbeOverhead` in `src/debug/probe_bench_test.go` and `mise run bench:probe` (next to `bench:mcp`; a Benchmark func, so `go test` does not run it). It runs the real Go probe SDK agent, polling and exporting over HTTP, in one service taking 1,000 requests a second for 5 s an arm. A request is a little CPU work and then two probe sites behind `On()`, as `sdk/README.md` shows. The gateway is a stub that answers the poll and drops the exports, so DuckDB work does not land on the service's CPU (a first version with the real store put 27 to 33 % CPU and 5 to 25 ms p99 on the service, all of it the store; `TestSDKProbe` already proves the real gateway answers the same way). No second harness was added; the bench reuses the SDK agent and the benchmark style of `bench:mcp`.
+  - **Two kinds of arm.** `limit` is the product: a probe takes 5 hits and is done, and the bench asks for a new one every 50 ms, so a probe is armed for five requests at a time. `every` is the worst case the hit limit prevents: a probe that never finishes, so every request takes a hit at every armed site. "Hit" columns are the requests that took a hit; the others are all requests.
+  - **Run** (2026-12-02, Apple M4 Pro, 14 cores, macOS arm64, Go 1.27.4, `-benchtime 1x -count 3`, median of the three; CPU is the whole process, so it includes the agent, the stub and the load generator):
+
+    | Arm | Requests with a hit | p50, all requests | p99, all requests | p50, hit requests | p99, hit requests | CPU |
+    |---|---|---|---|---|---|---|
+    | limit, 0 probes | 0 | 18.9 us | 199 us | n/a | n/a | 5.6 % |
+    | limit, 1 probe | about 495 of 5,000 | 19.9 us | 272 us | 48 us | 797 us | 6.3 % |
+    | limit, 2 probes | about 500 of 5,000 | 22.6 us | 1,199 us | 74 us | 2,755 us | 6.8 % |
+    | every, 1 probe | 5,000 | 49 us | 1,359 us | 49 us | 1,359 us | 10.0 % |
+    | every, 2 probes | 5,000 | 58 us | 395 us | 58 us | 395 us | 13.1 % |
+
+  - **Read:** a request does about 19 us of work here, so the numbers are the cost of a probe on a very short request. A hit adds about 30 us at p50 for one probe and 55 us for two (the capture, the call stack and the queue). While a probe is armed but nobody hits it, a request pays two atomic loads (study 0030 measured about 2 ns). The p99 columns move by a factor of three between runs (the three runs of limit, 2 probes gave 796, 1,199 and 1,199 us for all requests), so read them as "under a few milliseconds". No hit was dropped in any run (`dropped` was 0).
+  - **Limits checked, none changed.** 5 hits is at most about 5 x 75 us = 0.4 ms of added work for a probe's whole life, and at 1,000 requests a second it was 6 to 7 % CPU against 5.6 % with none, with the polling included. Even the worst case with no hit limit, which `PROBE_LIMITS` rules out, cost 4 to 7.5 points of one core and kept p50 under 60 us. 2 probes per build is within that, and 30 minutes only bounds how long a probe can wait, since the hits end it first. The numbers do not argue for raising or lowering any of the four limits, so `src/debug/probes.go` and `PROBE_LIMITS` in `ui/app/src/debug.ts` stay as they are; the comment above the limits no longer says "not measured".
+  - **Not measured:** record probes (64 steps, one recording at a time), a service on Linux, and a service whose hot path is long enough that a stack capture is not visible. Hits are sent from one goroutine per request; a service taking thousands of hits a second from one site is stopped by the 5-hit limit long before that.
+- 2026-12-02: runs a sandbox VM sends, and a live check of a tool-calling run (issue #277, first chunk).
+  - **Asked:** show the runs that a peer's sandbox VM ran in the Debugger, with the peer and state, and check a run that calls tools live.
+  - **Found:**
+    - A run dispatched to a peer is already one row in the caller's run table (RFC 0024, RFC 0030): `dispatchTo` in `src/agent/dispatch.go` makes it with `begin`, assigns it to the peer's name, and `follow` in `src/agent/runs.go` writes the peer's events (tool calls, tool results, usage, patch) to it. The peer's own table holds the same run with a `dispatched` event. So the Runs tab already lists sandbox runs with peer and state; the tab shows the Peer column.
+    - The store could filter by peer (`runs.Filter.Peer`) but `ListRuns`, the REST route, the MCP tool and the CLI could not. A person or agent debugging one peer's sandbox had to page through every run.
+  - **Decided:** add one optional `peer` field to `ListRunsRequest` (field 5). REST (`?peer=`), the MCP tool `agent_list_runs`, the gateway SDK and `ahto agent runs --peer` get it from the one proto field. No new store code and no parallel list.
+  - **Built:** the `peer` field, its use in `ListRuns` (`src/agent/runs.go`), the `--peer` flag (`cli/agent.go`), a test in `TestRunsAreRecorded`, and the line in `docs/agents.md`.
+- 2026-12-03: tool calls on the run row (issue #399, follows the usage columns of #277 / #401).
+  - **Asked:** a run row had state, peer, usage and turns but no count of tool calls.
+  - **Found:** the run recorder (`follow` in `src/agent/runs.go`) is the one place every run's tool_call and tool_result events pass, for local, dispatched and chat runs alike, and it already ends the row with usage. Counting there needs no second counter.
+  - **Built:** `tool_calls` and `failed_tool_calls` on `Run` (proto fields 22 and 23), as columns of `runs` (migration 00011) beside `turns`. The recorder counts each tool_call event and each tool_result with `is_error`, and writes the counts with the usage when the run ends, even when the agent sent no usage event. They are in the `runs` and `run_changes` SQL views and the `run_summary` function, and `ahto agent runs` shows TURNS, TOOLS and FAILED.
+  - **Not built:** the UI column (follow-up issue, area/ui). Rows made before the migration read 0.
+  - **Verified (2026-12-02, macOS arm64):** a scratch gateway (own data dir, free port) with the `ollama` agent pointed at a fake OpenAI-style model that answers a tool call and then "Done.". `ahto agent run` showed `> ls {"dir":"."}`, the tool error and the answer. `GET /v1/agents/runs` listed the run as `finished`, agent `ollama`, model `m1`, 2 turns, 8 in and 3 out tokens. `?peer=<this peer>` returned 1 run, `?peer=elsewhere` returned 0. The events were 1 to 8: queued, assigned, running, prompt, tool_call, tool_result, answer, finished.
+  - **Not verified:** a run on a real sandbox VM. Firecracker needs Linux with KVM; this Mac has neither. `TestSandboxedRun` and `TestDispatchTwoPeers` cover the host side with a fake sandbox. The Runs tab does not yet filter by peer, and the run row has no tool-call count (follow-up issues).
+- 2026-12-03: a real sandbox VM run, checked live (issues #400 and #277).
+  - **Asked:** list the runs a sandbox VM sends with `ahto agent runs --peer`, and check a run that calls tools, on a Linux KVM host.
+  - **Found:** `TestDispatchLive` (the existing live test) was stale and failed on main: the dispatch share rule (RFC 0030) refused its repository with "is not shared with network". It also hid the stream error. The privilege split of RFC 0028 has merged (`ahto sandbox host`), The first live test ran both sides in one root process; a two-gateway run through the CLI followed (see the CLI bullet below).
+  - **Built:** the live test gets its share and reports a stream error. It now also reads the run as the CLI and the Debugger do: `ListRuns` with `peer` set returns the run, `finished`, with 1 tool call, 0 failed, 1 input and 1 output token; `peer=elsewhere` returns none; `ListRunEvents` returns state, prompt, tool_call, tool_result, answer, patch; the peer's own table holds the same run with a `dispatched` event. No product code changed.
+  - **Verified (2026-12-03, a Linux test host, x86_64, KVM):** `TestLive`, `TestLiveHost` and `TestDispatchLive` pass as root. The sandboxed stub agent's run: first event after about 0.8 s, done after 0.9 s; caller row `finished on linux, 1 tool calls, 1 in, 1 out`; caller events `state,state,state,prompt,tool_call,tool_result,tool_result,answer,patch,state`; peer events `state,state,dispatched,state,prompt,tool_call,tool_result,tool_result,answer,patch,state`. The real `claude` run, with a made-up key, reached the model API through the route and ended failed ("Invalid API key"), with a row on the peer.
+  - **Verified through the CLI (2026-12-03, same host):** a user-level peer gateway backed by a root `ahto sandbox host`, plus a caller gateway; `ahto agent run --on box --provider firecracker ...` finished (`2 turns`, one Bash call, a README patch) and `ahto agent runs --peer box` listed `claude box finished` with 2 turns, 1 tool call, 0 failed. The caller's Debugger, Runs tab, shows the row with the peer `box`, state, model and tokens; the run page shows Turns 2, the tool_call and tool_result events and the peer. The model API there was a local fake with a made-up key, so no key or token was used. A browser screenshot was taken and kept out of the repository. The setup notes are in RFC 0030, "Live check on a Linux KVM host".
+  - **Not verified:** a real `claude` run with a real model that calls a tool (it needs a key or token). The Runs table itself has no turns or tool-calls columns (the CLI table has); the run page shows turns and the tool events.
+- 2026-12-02: the build rewriter, first chunk (issue 275, still open).
+  - **Built:** `src/debug/rewrite` puts a guarded probe site before every statement of a Go file, on the same line, so
+    no line moves, and returns the file's site table. `probe.SiteAt` in the SDK makes a site before the service starts
+    its agent; `probe.Start` adopts it. Record probes follow these sites like hand-placed ones.
+  - **Not built (follow-up issues):** the `-toolexec` wrapper (it must add the SDK to the importcfg), delivering the site
+    table to the gateway so it refuses a probe on a line with no site, and capturing values with types.
+  - The design and the reasons are in Study 0030, "The build rewriter, first chunk".
+- 2026-12-03: the build rewriter, second chunk (issues 395, 396, 397; closes 275).
+  - **Asked:** run the rewriter inside a real build, tell the gateway which lines have a site, and capture values with
+    types so nothing escapes to the heap while a site is off.
+  - **Built (395, the wrapper):** `entrypoint/probebuild` is a `-toolexec` wrapper: `go build -toolexec probebuild ./...`.
+    It rewrites the packages of the main module (limit them with `AHTO_PROBE_PACKAGES`, a comma list of import path
+    prefixes; `AHTO_PROBE_MODULE` names the module directory), writes the rewritten file to a temp dir under a
+    `//line <path>:1` first line, and adds `sdk/go/probe` and `context` (with their export data from
+    `go list -export -deps`, kept 60 s on disk) to the compile's and the link's `-importcfg`. For `compile` and `link`
+    it changes the answer to `-V=full` (a devel line with a hash of the wrapper's rewriter version and config), so the
+    build cache does not serve plain objects for a probe build. Site file names get the `-trimpath` mapping, so they are
+    the names `runtime.Caller` reports. Vendor, the module cache, the SDK itself, test, generated and cgo files, and a
+    package that fails to rewrite or type-check are compiled plain. A test builds a small app with the wrapper, with and
+    without `-trimpath`, arms a probe and sees the hits; `go vet` and a second (cached) build pass.
+  - **Built (396, the site table):** `probebuild publish -receiver <otlp address> -service S -version V [-trimpath]
+    [packages]` lists the same packages, runs the rewriter and sends the table to `POST /v1/sites` of the gateway's
+    OTLP receiver (loopback only, in batches of about 4,000 sites, a file never split). It is a command apart from the
+    build on purpose: a build served from the cache runs no compile, so a table collected by the wrapper would have gaps.
+    The gateway keeps one row per file of a build (`debug_sites`, migration 00012, pruned with the rest of the debug
+    data). `CreateProbe` refuses a line with no site in a build that has a table, and says why and which lines are
+    nearest; a build with no table (older, or made without the wrapper) is not checked. The new `GetProbeSites` RPC
+    (`GET /v1/debug/probes/sites`) lists a file's probeable lines and their captured variables, so the code view can show
+    them; the view itself is a follow-up.
+  - **Built (397, typed capture):** with go/types the rewriter captures the parameters and locals in scope at a site:
+    integers as `Int64`, floats as `Float`, bools as `Bool`, strings as `String`, and the length of a slice, map or
+    channel as `name.len`. Pointers, structs, interfaces, funcs and errors are left out. At most 8 variables per site,
+    innermost scope first. A function literal captures only its own scope; a shadowed predeclared name (a user `len`)
+    turns that capture off; any type error means no capture. Every capture is a typed argument of `Hit`, so the
+    values are not boxed unless the site is on. `TestSitesDoNotEscape` builds a file with and without sites with
+    `-gcflags=-m` and fails on a new "moved to heap".
+  - **Found while measuring:** the first full build failed on 4 files where every guard carried the function's own
+    `ctx`, which left the `context` import unused. The rewritten file now declares `var _ _ahtocontext.Context`. A unit
+    test on sample files did not hit this; a build of the whole gateway did.
+  - **Measured (2026-12-03, Apple M4 Pro, other work running, so best of four runs):** a site before every statement in
+    all of `src` (38,316 sites in 386 files, 8.1 MB of site table, made in 2 s):
+
+    | | plain | with sites |
+    | --- | --- | --- |
+    | Gateway build, cold cache | 39 s | 55 s |
+    | Gateway binary | 205.5 MB | 227.7 MB (+11 %) |
+    | `identity` Authorize | 316 ns | 415 to 428 ns |
+    | `identity` SessionGet | 11.7 ns | 28 to 33 ns |
+    | `lake` SeenHas | 70 ns | 115 to 120 ns |
+
+    Allocations did not change (0 B/op on Authorize). **Read:** a site at every statement costs a load and a branch per
+    statement, which is large on loops of a few nanoseconds and invisible next to a request. That is why a build picks
+    packages (`AHTO_PROBE_PACKAGES`) rather than everything. The numbers are from a laptop under load: treat them as a bound.
+  - **Decided:** the table is sent by a command, not by the wrapper (cache hits); capture covers only plain values (a
+    struct or pointer would need a copy or a pointer kept alive, which is the escape the issue forbids); a build with no
+    table is not checked, so older builds and plain builds keep working.
+  - **Not built (follow-up issues):** the code view marking probeable lines (UI), capturing errors and struct fields,
+    a persistent export-data cache (the 60 s one is per machine and temp dir), and a change of the SDK source not
+    invalidating the compile cache key.
+  - **Built (434 and 433, 2026-12-03):** the wrapper's cache key now includes the SDK. **Found:** a rewritten package
+    that does not import the SDK itself (most of a service) is keyed by cmd/go on its own files and imports, so after
+    an SDK source change it stayed cached against the old SDK, and the link failed with `fingerprint mismatch:
+    .../sdk/go/probe has X, import from .../lib expecting Y` (reproduced by the new test before the fix). **Decided:**
+    `sdkHash` hashes the SDK package's `.go` files (not tests) plus the module's `go.mod` and `go.sum`; it goes into the
+    `-V=full` line the wrapper prints (so every compile and link key changes) and into the export table key. The rewriter
+    version went to 3. The 60 s temp-dir table became a persistent one under `$GOCACHE/ahtoprobe` (or the user cache
+    dir `go-build/ahtoprobe`), keyed by Go version (from the tool path's `GOROOT/VERSION`), SDK hash, module root and
+    build environment; there is no time limit, an entry whose export files are gone is listed again with `go list`.
+    `AHTO_PROBE_CACHE` overrides the directory. **Proof:** `TestSDKChangeRecompilesWrappedPackage` (fails before, passes
+    after) and `TestSDKExportsPersist` (second lookup answers with no `go`, a changed SDK file lists again).
+    **Not covered:** `-overlay` edits of SDK files are not hashed (the hash reads the disk).
+  - **Asked (432, 2026-12-03):** typed capture left errors, structs and other non-plain values out. Add errors
+    (nil or message) and plain struct fields, without escapes or large cost.
+  - **Found:** the SDK already reads values by reflection (`probe.Any`: depth 3, 64 items, 16 KB per hit, secret names
+    redacted, `Error` called on errors), so no new capture path was needed. The rewriter was the gap: it never passed
+    such values. A pointer or a slice inside an `any` makes what it points to escape to the heap, which is the cost the
+    typed slots avoid.
+  - **Built (432):** the site table and the typed capture now pick two more kinds. (1) A static type with `Error`
+    (`error` or an interface that embeds it) goes in the new slot `probe.Err`, which reads the type and the `Error()`
+    text at once (a panicking `Error` gives `[Error panicked]`), keeps nothing, and shows `nil` for a nil error. It is
+    shown as `{"type":"*fmt.wrapError","error":"..."}`. (2) A struct that holds only numbers, bools, strings, arrays
+    and structs of them (and `time.Time`) and is at most 1 KB goes in `probe.Any`, so its fields, unexported ones too,
+    are read within the same depth, item and byte limits as any other value; a field whose name looks secret is
+    redacted. A struct with a pointer, slice, map, interface or func is still left out, as is a pointer.
+    `TestSitesDoNotEscape` now has a struct and an error parameter and still finds no new "moved to heap".
+  - **Decided (432):** a struct is copied only when it is plain, because a copy of one that holds a pointer would move
+    the pointee to the heap in every run. Pointers to structs, other interfaces and funcs stay out; they need a
+    different mechanism (see the follow-up).
+  - **Asked (468, 2026-12-03):** capture pointers, interfaces and funcs in probe sites, with no heap escape when the
+    site is off.
+  - **Found:** the guard already builds the values only inside `if site.On()`, but escape analysis ignores branches:
+    a pointer that flows into `Hit`'s `...Var` (an `any` that is queued) escapes in every run. The fix is the
+    callee, not the guard: a function whose parameter does not leak (checked by the compiler) lets the pointer stay
+    on the stack.
+  - **Built (468):** four slots in `sdk/go/probe/capture.go`, picked by `src/debug/rewrite/capture.go`. `probe.Ptr`
+    (generic, `*T`) copies the pointee into an `Any` when it is plain and at most 1 KB, so `*T` itself does not
+    escape; nil shows `nil`. `probe.Ref` shows any other pointer by type only (`*pkg.T` or `nil`). `probe.Type` shows
+    an interface other than `error` by dynamic type or `nil`; `probe.Func` shows a func by type or `nil`.
+    `TestSitesDoNotEscape` now has pointer, interface and func parameters and finds no new "moved to heap";
+    `BenchmarkSiteOffPointers` shows 0 allocs/op with the site off.
+  - **Decided (468):** a struct that holds a pointer, slice, map, interface or func is still left out, and so are
+    the pointees of such pointers and the values inside an interface: copying them into an `any` leaks what they
+    point to. They would need field-by-field slots from the rewriter (follow-up). A named pointer type is left out
+    because `Ptr`'s `*T` cannot be inferred for it. `Ptr` reads shared memory when the site is on, so a concurrent
+    writer shows up as a data race under `-race`; the same holds for any read of a shared value.
+- 2026-12-03: cost of an off site (issue 435, follow-up of 397).
+  - **Asked:** a site at every statement cost 30 to 65 percent on tiny hot functions (Authorize, SessionGet, SeenHas
+    above). Consider a site filter (skip small leaf functions, or a package allowlist).
+  - **Found:** `Site.On` made a nil check, then two atomic loads (the site's probe, then its agent) and, with an agent,
+    a third for a recording. It was also too big to inline into the guarded function, so each statement paid a call
+    and its register spills. Reading the code: a recording only begins from a site that has a probe set, so one
+    counter of armed sites is enough to know that nothing at all is on.
+  - **Decided:** fix the check, not the placement. A filter would make lines unprobeable (the site table would refuse
+    a probe there), which is the product failing quietly in the functions people most want to look at. Instead `On` is
+    now `if hot.Load() == 0 { return false }; return s.on()`: one load of a counter shared by all sites, and it
+    inlines. `hot` counts the sites with a probe set; `arm` and the expiry in `Hit` keep it in step. It may count a
+    site whose hits are used up until the next poll, never the other way round, so no armed site is missed.
+    The placement stays as it was; a package filter is still `AHTO_PROBE_PACKAGES`.
+  - **Built:** `sdk/go/probe/probe.go` (`hot`, `On`, `on`, `arm`, `Hit`), `TestArm` checks the counter returns to
+    zero, `sdk/go/probe/site_bench_test.go` (`BenchmarkSitePlain`, `BenchmarkSiteOff`).
+  - **Measured (2026-12-03, Apple M4 Pro, `go test -bench Site -count 6 ./sdk/go/probe`, both functions
+    `//go:noinline`, a function of 4 statements with a guard before each, the way the rewriter writes it):**
+
+    | | before | after |
+    | --- | --- | --- |
+    | plain function | 1.2 ns | 1.2 ns |
+    | guarded function, all sites off | 5.0 ns (4.2x) | 1.77 ns (1.5x) |
+    | cost per site | about 0.95 ns | about 0.14 ns |
+
+    **Not re-measured:** Authorize, SessionGet and SeenHas on a full instrumented gateway build; the microbenchmark is
+    the bound to expect, and the first one to rerun when a build with sites is next timed.

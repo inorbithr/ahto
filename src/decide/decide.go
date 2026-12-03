@@ -135,7 +135,7 @@ type Result struct {
 
 // Provider answers a request. It returns answers the caller checks with Settle.
 type Provider interface {
-	// Name is local, jev or agent.
+	// Name is local, jev, agent or human.
 	Name() string
 	// Decide asks the provider. The request is valid. An error is the provider's: not
 	// reachable, refused, or an answer it cannot read.
@@ -160,7 +160,7 @@ func Settle(r Request, res Result, threshold float64) (map[string]Answer, error)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %q: %w", ErrMismatch, name, err)
 		}
-		if a.Confidence < threshold {
+		if a.Abstained || a.Confidence < threshold {
 			a.Abstained = true
 			a.Choice, a.Score, a.Value = "", 0, false
 		}
@@ -175,6 +175,9 @@ func Settle(r Request, res Result, threshold float64) (map[string]Answer, error)
 }
 
 func settleOne(q Question, a Answer) (Answer, error) {
+	if a.Abstained { // a provider that chose not to answer: nothing to check
+		return Answer{Abstained: true, Rated: true}, nil
+	}
 	for k, p := range a.Probabilities {
 		if !prob(p) {
 			return a, fmt.Errorf("probability %v of %q is not between 0 and 1", p, k)

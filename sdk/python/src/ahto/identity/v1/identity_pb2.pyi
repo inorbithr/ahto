@@ -230,11 +230,13 @@ class GetAuthorityStatusResponse(_message.Message):
         LEASE_STATE_RECONNECTING: _ClassVar[GetAuthorityStatusResponse.LeaseState]
         LEASE_STATE_SERVING_LAST_VERIFIED: _ClassVar[GetAuthorityStatusResponse.LeaseState]
         LEASE_STATE_OFF: _ClassVar[GetAuthorityStatusResponse.LeaseState]
+        LEASE_STATE_NOT_VOTER: _ClassVar[GetAuthorityStatusResponse.LeaseState]
     LEASE_STATE_UNSPECIFIED: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_OK: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_RECONNECTING: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_SERVING_LAST_VERIFIED: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_OFF: GetAuthorityStatusResponse.LeaseState
+    LEASE_STATE_NOT_VOTER: GetAuthorityStatusResponse.LeaseState
     LEASE_STATE_FIELD_NUMBER: _ClassVar[int]
     LEASE_EXPIRES_AT_FIELD_NUMBER: _ClassVar[int]
     LAST_VERIFIED_AT_FIELD_NUMBER: _ClassVar[int]
@@ -765,6 +767,22 @@ class StartRecoveryRehearsalResponse(_message.Message):
     REQUEST_FIELD_NUMBER: _ClassVar[int]
     request: QuorumRequest
     def __init__(self, request: _Optional[_Union[QuorumRequest, _Mapping]] = ...) -> None: ...
+
+class CheckpointLogRequest(_message.Message):
+    __slots__ = ("draft", "signed")
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    SIGNED_FIELD_NUMBER: _ClassVar[int]
+    draft: bool
+    signed: bytes
+    def __init__(self, draft: _Optional[bool] = ..., signed: _Optional[bytes] = ...) -> None: ...
+
+class CheckpointLogResponse(_message.Message):
+    __slots__ = ("entries", "draft")
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    DRAFT_FIELD_NUMBER: _ClassVar[int]
+    entries: int
+    draft: bytes
+    def __init__(self, entries: _Optional[int] = ..., draft: _Optional[bytes] = ...) -> None: ...
 
 class SignQuorumRequestRequest(_message.Message):
     __slots__ = ("id", "fingerprint", "signature")

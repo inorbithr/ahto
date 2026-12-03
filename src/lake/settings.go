@@ -4,14 +4,19 @@
 package lake
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
@@ -154,6 +159,95 @@ type Limits struct {
 	// QueryWait is how long a query waits for a free place before it is refused with
 	// "too many queries are running" (HTTP 429). Default 2 seconds; 0 refuses at once.
 	QueryWait time.Duration `yaml:"query_wait"`
+	// SlowCall is how long a source call (GetFile and the others the state caches) takes
+	// before the gateway logs one "slow source call" line with its repository, snapshot and
+	// phase times. Negative turns the line off; 0 logs every call. Default 250 ms (#348).
+	SlowCall time.Duration `yaml:"slow_call"`
+	// AnswerMemory is the most memory all the in-memory answer caches take together (the
+	// built-in answers, wasm results, the source state cache, kept scans, lapses and Arrow
+	// answers), as a size such as "256MiB" or "1GB", or a share of the machine's memory
+	// such as "5%". "0MiB" (zero bytes) sets no byte bound, so only the entry counts bound
+	// the caches. Default 256MiB (atlas/rfc/0043).
+	AnswerMemory string `yaml:"answer_memory"`
+	// SearchMemory is the most memory the code indexes of Search take together: the text
+	// of each repository's head, read once so a code search is answered from memory
+	// instead of a git grep per call (ADR 0045). A size or a share of the machine's memory
+	// as for AnswerMemory; "0MiB" turns the indexes off. The code indexes and the search
+	// indexes of every repository share it. Default 1GiB: nine repositories, one of them
+	// golang/go, take about 578 MiB together (#482).
+	SearchMemory string `yaml:"search_memory"`
+}
+
+// DefaultSearchMemory is the search_memory a lake starts with.
+const DefaultSearchMemory = "1GiB"
+
+// SearchBytes is SearchMemory in bytes: 0 when the code indexes are off. An empty or
+// invalid setting is the default.
+func (l Limits) SearchBytes() int64 {
+	s := cmp.Or(l.SearchMemory, DefaultSearchMemory)
+	n, err := MemoryBytes(s, sysmem.Total())
+	if err != nil {
+		n, _ = MemoryBytes(DefaultSearchMemory, 0)
+	}
+	return max(n, 0)
+}
+
+// DefaultAnswerMemory is the answer_memory a lake starts with, and what a percentage
+// falls back to when the machine's memory is unknown.
+const DefaultAnswerMemory = "256MiB"
+
+// MemoryBytes is the bytes in a memory setting s: a size with a unit (KB is 1000, KiB is
+// 1024, likewise M, G and T, in any case) or a percentage of total. With total 0 a
+// percentage is DefaultAnswerMemory. A fraction is rounded down.
+func MemoryBytes(s string, total uint64) (int64, error) {
+	s = strings.TrimSpace(s)
+	if !memorySize.MatchString(s) {
+		return 0, fmt.Errorf("%q is not a size such as 256MiB or a share such as 5%%", s)
+	}
+	i := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	n, err := strconv.ParseFloat(s[:i], 64)
+	if err != nil {
+		return 0, fmt.Errorf("%q: %w", s, err)
+	}
+	unit := strings.ToUpper(strings.TrimSpace(s[i:]))
+	if unit == "%" {
+		if total == 0 {
+			return MemoryBytes(DefaultAnswerMemory, 0)
+		}
+		return int64(n / 100 * float64(total)), nil
+	}
+	k := strings.IndexByte("KMGT", unit[0]) + 1 // the regexp leaves only K, M, G or T here
+	base := 1000.0
+	if strings.HasSuffix(unit, "IB") {
+		base = 1024
+	}
+	return int64(n * math.Pow(base, float64(k))), nil
+}
+
+// AnswerBudget is AnswerMemory split between the answer caches, in bytes; a field of 0
+// is no byte bound.
+type AnswerBudget struct {
+	Builtin, Wasm, State, Kept, Lapses, Arrows int64
+}
+
+// Answers splits AnswerMemory over the caches: built-in answers 45%, wasm results 15%,
+// the source state cache 30%, kept scans 5%, lapses 2.5% and Arrow answers 2.5%. An empty
+// or invalid setting is the default.
+func (l Limits) Answers() AnswerBudget {
+	s := l.AnswerMemory
+	if s == "" {
+		s = DefaultAnswerMemory
+	}
+	n, err := MemoryBytes(s, sysmem.Total())
+	if err != nil {
+		n, _ = MemoryBytes(DefaultAnswerMemory, 0)
+	}
+	if n <= 0 {
+		return AnswerBudget{}
+	}
+	b := AnswerBudget{Builtin: n * 45 / 100, Wasm: n * 15 / 100, State: n * 30 / 100, Kept: n * 5 / 100, Lapses: n * 25 / 1000}
+	b.Arrows = n - b.Builtin - b.Wasm - b.State - b.Kept - b.Lapses // the rounding remainder
+	return b
 }
 
 // Defaults of the public-mode query bounds (Limits).
@@ -161,6 +255,7 @@ const (
 	DefaultQueryTime    = 10 * time.Second
 	DefaultQueryRunning = 4
 	DefaultQueryWait    = 2 * time.Second
+	DefaultSlowCall     = 250 * time.Millisecond
 )
 
 // SchemaVersion is the version of the lake's tables. It is in every Parquet file's
@@ -175,8 +270,8 @@ func DefaultDir() string { return lakedir.Default() }
 func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
-	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%",
-		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait}
+	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%", AnswerMemory: DefaultAnswerMemory, SearchMemory: DefaultSearchMemory,
+		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait, SlowCall: DefaultSlowCall}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
@@ -213,6 +308,12 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.QueryMemory != "" && !memorySize.MatchString(s.Limits.QueryMemory) {
 		errs = append(errs, fmt.Errorf("lake.limits.query_memory: %q is not a size such as 4GB or a share such as 50%%", s.Limits.QueryMemory))
+	}
+	if s.Limits.AnswerMemory != "" && !memorySize.MatchString(s.Limits.AnswerMemory) {
+		errs = append(errs, fmt.Errorf("lake.limits.answer_memory: %q is not a size such as 256MiB or a share such as 5%%", s.Limits.AnswerMemory))
+	}
+	if s.Limits.SearchMemory != "" && !memorySize.MatchString(s.Limits.SearchMemory) {
+		errs = append(errs, fmt.Errorf("lake.limits.search_memory: %q is not a size such as 512MiB or a share such as 5%%", s.Limits.SearchMemory))
 	}
 	if s.Limits.QueryWait < 0 {
 		errs = append(errs, fmt.Errorf("lake.limits.query_wait: %s is negative", s.Limits.QueryWait))

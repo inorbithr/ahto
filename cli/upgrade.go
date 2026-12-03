@@ -32,7 +32,7 @@ func UpgradeCommand() *ucli.Command {
 		Name:     "upgrade",
 		Aliases:  []string{"update"},
 		Usage:    "replace this ahto with the newest release",
-		Category: "Setup",
+		Category: "Look after ahto",
 		Description: "Downloads ahto-<os>-<arch> of the newest GitHub release, checks it against the release's\n" +
 			"SHA256SUMS, runs it once, then moves it over this binary. A gateway that is running keeps\n" +
 			"its file until it is restarted. It never uses sudo. A build from source is left alone\n" +

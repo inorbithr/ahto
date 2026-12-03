@@ -7,12 +7,14 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -45,12 +47,24 @@ func New(version string) *ucli.Command {
 		Flags:       Flags(o),
 		Before:      Before[Settings](o),
 		After:       After,
+		// Help lists the groups in the order their first command appears here, and the
+		// commands of a group in this order: the first steps first, then by workflow.
 		Commands: []*ucli.Command{
-			CrawlCommand(), LoginCommand(), DoctorCommand(), VersionCommand(), UpgradeCommand(),
-			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), WriteTokenCommand(), MigrateCommand(),
-			RepoCommand(), StorageCommand(), QueryCommand(), FilesCommand(), HistoryCommand(),
-			InspectCommand(), ParseCommand(), P2PCommand(), NodeCommand(), SecurityCommand(), DepsCommand(), FunctionCommand(), CasCommand(), UICommand(), CheckCommand(),
-			TaskCommand(), AgentCommand(), DecideCommand(), BenchCommand(), SandboxCommand(),
+			// Start here
+			SetupCommand(), CrawlCommand(), ServeCommand(),
+			// Ask the lake
+			FunctionCommand(), QueryCommand(), FilesCommand(), HistoryCommand(), InspectCommand(),
+			SecurityCommand(), DepsCommand(),
+			// Look after the lake
+			RepoCommand(), LoginCommand(), ParseCommand(), StorageCommand(),
+			// Gateway
+			MCPToolsCommand(), WriteTokenCommand(), UICommand(), NodeCommand(), MigrateCommand(),
+			// Agents and peers
+			AgentCommand(), TaskCommand(), DecideCommand(), P2PCommand(),
+			// Look after ahto
+			DoctorCommand(), VersionCommand(), ConfigCommand[Settings](), UpgradeCommand(),
+			// Tools
+			CheckCommand(), CasCommand(), BenchCommand(), SandboxCommand(),
 		},
 	})
 }
@@ -73,10 +87,11 @@ query with SQL, parses the code into symbols, imports and calls, and matches
 its packages against security advisories. One local port serves all of it to
 you, your programs and your coding agents.
 
-Start here:
-  ahto crawl https://github.com/golang/example
-  ahto query sql "select author_name, count(*) from commits group by 1 order by 2 desc limit 10"
-  ahto serve
+First steps:
+  ahto setup                                           connect your coding agents to ahto
+  ahto crawl https://github.com/golang/example         copy a history to your disk and parse it
+  ahto function call explain_symbol name=cleanListing  a symbol, its callers, tests and history
+  ahto serve                                           the web app and every API on one port
 
 Run ahto <command> --help for a command's options. More at https://ahto.dev.`
 
@@ -103,12 +118,47 @@ func wrapHelp() {
 		ucli.HelpPrinter = func(w io.Writer, templ string, data any) {
 			width := helpWidth()
 			var b strings.Builder
-			ucli.HelpPrinterCustom(&b, templ, data, map[string]any{
-				"wrap": func(s string, offset int) string { return wrapText(s, offset, offset, width) },
+			ucli.HelpPrinterCustom(&b, strings.ReplaceAll(templ, categoriesRef, categoriesInOrder), data, map[string]any{
+				"wrap":   func(s string, offset int) string { return wrapText(s, offset, offset, width) },
+				"groups": groups,
 			})
 			_, _ = io.WriteString(w, wrapFlags(b.String(), width))
 		}
 	})
+}
+
+// urfave/cli sorts command groups by name. ahto lists them in the order their
+// first command has in Commands, so help reads by workflow and setup comes
+// first: categoriesInOrder is urfave's category template ranging over groups
+// instead of VisibleCategories.
+const (
+	categoriesRef     = `{{template "visibleCommandCategoryTemplate" .}}`
+	categoriesInOrder = `{{range groups .}}{{if .Name}}
+
+   {{.Name}}:{{range .VisibleCommands}}
+     {{join .Names ", "}}{{"\t"}}{{.Usage}}{{end}}{{else}}{{template "visibleCommandTemplate" .}}{{end}}{{end}}`
+)
+
+// groups returns cmd's visible command groups, the unnamed one first and the
+// others in the order their first command has in cmd.Commands.
+func groups(cmd *ucli.Command) []ucli.CommandCategory {
+	cats := cmd.VisibleCategories()
+	first := map[string]int{}
+	for i, c := range cmd.Commands {
+		if _, ok := first[c.Category]; !ok {
+			first[c.Category] = i
+		}
+	}
+	slices.SortStableFunc(cats, func(a, b ucli.CommandCategory) int {
+		switch {
+		case a.Name() == "":
+			return -1
+		case b.Name() == "":
+			return 1
+		}
+		return cmp.Compare(first[a.Name()], first[b.Name()])
+	})
+	return cats
 }
 
 // wrapText breaks each line of s at spaces so it fits in width columns, the
@@ -385,7 +435,7 @@ func ConfigCommand[T any]() *ucli.Command {
 	return &ucli.Command{
 		Name:     "config",
 		Usage:    "print the settings in effect as YAML",
-		Category: "Setup",
+		Category: "Look after ahto",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[T](ctx)
 			out, err := config.Marshal(cfg)

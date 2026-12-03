@@ -23,13 +23,21 @@
 #           It is never printed.
 #   LAKE2   the second lake of the shared_authors row (default <LAKE>.example); SOURCE2 and
 #           PIN2 name what it crawls (golang/example at a pinned commit). CRAWL=0 leaves the row out.
+#   ROWS    all (default) or tools: only the tool rows (get_file_*, search_*), the others null; a
+#           quick check on an existing lake, never a document to publish
 #   KIND    mac, server or linux (default mac on macOS, server elsewhere; linux is a Linux
 #           box that is not the cloud server); LABEL overrides the machine label
+#
+# The tool rows (get_file_cold, get_file_warm, get_file_past_end, search_symbol, search_phrase,
+# search_author) start a gateway of the script's own on a free loopback port; SEARCH_SYMBOL,
+# SEARCH_PHRASE and SEARCH_AUTHOR (default: the author's name) choose the queries.
 #
 # The JSON holds no host name, address, path or email.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/host.sh source-path=SCRIPTDIR
+. "$root/scripts/lib/host.sh"
 : "${LAKE:?set LAKE to a scratch lake directory}"
 A=${AHTO:-$root/dist/ahto}
 SOURCE=${SOURCE:-$(cat "$LAKE/.speed-source" 2>/dev/null || echo https://github.com/golang/go)}
@@ -37,16 +45,17 @@ PIN=${PIN:-4f55df07b9744679e23218b5b277f6de9cb4bed7}
 RUNS=${RUNS:-5}
 CRAWL=${CRAWL:-auto}
 P=${PIN:0:8} # the commit as the shown commands write it
+F=src/runtime/proc.go # the busy file of the Wins rows and the tool rows
 export GIT_CONFIG_GLOBAL=/dev/null
 L=$LAKE
+
+srv=""
+cleanup() { rm -f "${cfg:-}"; stop_server; }
+trap cleanup EXIT
 
 say() { printf 'speed: %s\n' "$*" >&2; }
 js() { perl -e 'my $s = shift; $s =~ s/(["\\])/\\$1/g; $s =~ s/\n/\\n/g; $s =~ s/\t/\\t/g; print "\"$s\""' "$1"; }
 num() { if [[ -n ${1:-} ]]; then printf '%s' "$1"; else printf null; fi; }
-loadavg() {
-	if [[ $(uname) == Darwin ]]; then sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'
-	else awk '{print $1}' /proc/loadavg; fi
-}
 du_bytes() { { du -sk "$1" 2>/dev/null || true; } | awk '{ printf "%.0f", $1 * 1024 }'; }
 
 # procs prints "pid ppid cpu_s rss_kb" for every process. cpu_s is its CPU seconds so far; on
@@ -211,140 +220,225 @@ commits=$(sql "select count(*) from commits")
 files=$(git -C "$M" ls-tree -r "$PIN" | wc -l | tr -d ' ')
 AUTHOR=${AUTHOR:-$(sql "select author_email from commits group by 1 order by count(*) desc, 1 limit 1")}
 
-say "floor"
-floor=$(row 1 'ahto query sql "SELECT 1"' null "$(timing "$A" --lake "$L" --log-level error query sql "SELECT 1")")
-
-say "calls_by_package"
-q_calls="select import_path, count(*) as calls from calls where import_path is not null group by 1 order by 2 desc limit 5"
-calls_by_package=$(row "$(sql "select count(*) from calls")" "ahto query sql \"$q_calls\"" null \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_calls")")
-
-say "commits_authors_merges"
-q_cam="select count(*) as commits, count(distinct author_email) as authors, count(*) filter (where parent_count > 1) as merges from commits"
-IFS=, read -r _ cam_authors cam_merges <<<"$(sql "$q_cam")"
-commits_authors_merges=$(row "$commits" "ahto query sql \"$q_cam\"" null \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_cam")" \
-	",\"authors\":$(num "$cam_authors"),\"merges\":$(num "$cam_merges")")
-
-say "crawl_again"
-crawl_again=$(row "" "$crawl_shown" null "$(timing "${crawl[@]}")" ",\"remote\":$(js "$remote")")
-
-say "history_file"
-hist=("$A" --lake "$L" --log-level error history --at "$PIN" src/runtime/proc.go)
-hist_rows=$("${hist[@]}" -o jsonl 2>/dev/null | wc -l | tr -d ' ')
-ghist=(git -C "$M" log --no-renames --first-parent --format=%H "$PIN" -- src/runtime/proc.go)
-gfollow=(git -C "$M" log --follow --format=%H "$PIN" -- src/runtime/proc.go)
-history_file=$(row "$hist_rows" "ahto history --at $P src/runtime/proc.go" \
-	"$(gitrow "$("${ghist[@]}" | wc -l | tr -d ' ')" "git log --no-renames --first-parent --format=%H $P -- src/runtime/proc.go" "$(timing "${ghist[@]}")")" \
-	"$(timing "${hist[@]}")" \
-	",\"git_follow\":$(gitrow "$("${gfollow[@]}" | wc -l | tr -d ' ')" "git log --follow --format=%H $P -- src/runtime/proc.go" "$(timing "${gfollow[@]}")")")
-
-say "author_commits"
-q_author="SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '$AUTHOR' ORDER BY author_ts DESC"
-gauthor=(git -C "$M" log "--author=$AUTHOR" "--format=%H %at %s" "$PIN")
-author_commits=$(row "$(sql "select count(*) from commits where author_email = '$AUTHOR'")" \
-	"ahto query sql \"SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '<author>' ORDER BY author_ts DESC\"" \
-	"$(gitrow "$("${gauthor[@]}" | wc -l | tr -d ' ')" "git log --author=<author> --format='%H %at %s' $P" "$(timing "${gauthor[@]}")")" \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_author")")
-
-# The questions of the site's Wins table, each as ahto answers it and as git and a
-# shell pipeline answer it. F is a busy file, D a busy directory, T0 a year before
-# the pinned commit.
-F=src/runtime/proc.go
-D=src/net/http
-T0=$(( $(git -C "$M" show -s --format=%ct "$PIN") - 365 * 86400 ))
-lines() { "$@" 2>/dev/null | wc -l | tr -d ' '; }
-fn() { "$A" --lake "$L" --log-level error function call "$@"; }
-
-say "owners_12m"
-q_owners="SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= $T0 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
-g_owners="git -C '$M' log --since=@$T0 --format=%an $PIN -- $F | sort | uniq -c | sort -rn | head -5"
-owners_12m=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_owners" -o jsonl)" \
-	"ahto query sql \"SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= <a year before $P> GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5\"" \
-	"$(gitrow "$(lines bash -c "$g_owners")" "git log --since=<a year before $P> --format=%an $P -- $F | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_owners")")" \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_owners")")
-
-say "co_change"
-g_co="git -C '$M' log --format=%H $PIN -- $F | git -C '$M' log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10"
-co_change=$(row "$(lines fn co_changes "path=$F" limit=10 -o jsonl)" "ahto function call co_changes path=$F limit=10" \
-	"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10" "$(timing bash -c "$g_co")")" \
-	"$(timing "$A" --lake "$L" --log-level error function call co_changes "path=$F" limit=10)")
-
-say "hot_spots"
-g_hot="git -C '$M' log --first-parent --format= --name-only $PIN | sort | uniq -c | sort -rn | head -10"
-hot_spots=$(row "$(lines fn hot_files limit=10 -o jsonl)" "ahto function call hot_files limit=10" \
-	"$(gitrow "$(lines bash -c "$g_hot")" "git log --first-parent --format= --name-only $P | sort | uniq -c | sort -rn | head -10" "$(timing bash -c "$g_hot")")" \
-	"$(timing "$A" --lake "$L" --log-level error function call hot_files limit=10)")
-
-say "dir_reviewers"
-q_rev="SELECT trim(regexp_replace(l, '^Reviewed-by:\\s*|\\s*<.*$', '', 'g')) AS reviewer, count(*) AS reviews
-FROM (SELECT unnest(string_split(message, chr(10))) AS l FROM commits
-      WHERE commit_oid IN (SELECT commit_oid FROM path_changes WHERE starts_with(path, '$D/')))
-WHERE starts_with(l, 'Reviewed-by:') GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
-g_rev="git -C '$M' log --format=%B $PIN -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5"
-dir_reviewers=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_rev" -o jsonl)" \
-	"ahto query sql \"<Reviewed-by: lines of the commits under $D/, counted>\"" \
-	"$(gitrow "$(lines bash -c "$g_rev")" "git log --format=%B $P -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_rev")")" \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_rev")")
-
-say "security_fixes"
-g_sec="git -C '$M' log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $PIN"
-security_fixes=$(row "$(fn security_fix_commits limit=1000 -o csv 2>/dev/null | awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "commit_oid") c = i; next } c { print $c }' | sort -u | wc -l | tr -d ' ')" \
-	"ahto function call security_fix_commits limit=1000" \
-	"$(gitrow "$(lines bash -c "$g_sec")" "git log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $P" "$(timing bash -c "$g_sec")")" \
-	"$(timing "$A" --lake "$L" --log-level error function call security_fix_commits limit=1000)")
-
-# files --at: the plain form is answered from the lake's listing cache once a
-# listing has been printed; --log-level is a form the cache path leaves to cli, which
-# lists the tree every time (it writes the cache but never reads it).
-say "files_at"
-gls=(git -C "$M" ls-tree -r "$PIN")
-gls_t=$(timing "${gls[@]}")
-gitls=$(gitrow "$files" "git ls-tree -r $P" "$gls_t")
-files_at_cold=$(row "$("$A" --lake "$L" --log-level error files --at "$PIN" -o jsonl 2>/dev/null | wc -l | tr -d ' ')" \
-	"ahto --log-level error files --at $P" "$gitls" \
-	"$(timing "$A" --lake "$L" --log-level error files --at "$PIN")")
-"$A" --lake "$L" files --at "$PIN" >/dev/null 2>&1 # fills the cache
-files_at_cached=$(row "$("$A" --lake "$L" files --at "$PIN" -o jsonl 2>/dev/null | wc -l | tr -d ' ')" \
-	"ahto files --at $P" "$gitls" "$(timing "$A" --lake "$L" files --at "$PIN")")
-
-# Several repositories (atlas/rfc/0031, 2026-12-01): the authors who wrote in both
-# golang/go and golang/example. ahto reads the two lakes as one (settings `locations:`)
-# in one SQL; git needs a log in each repository and a join of the two lists. The second
-# lake is LAKE2 (default <LAKE>.example), crawled at PIN2 when it is missing (CRAWL=0
-# leaves the row out).
 shared_row=""
-L2=${LAKE2:-$L.example}
-SOURCE2=${SOURCE2:-https://github.com/golang/example}
-PIN2=${PIN2:-7f05d217867b2af52b0a28c6d1c91df97e1b5b39}
-if [[ $CRAWL == 1 || ( $CRAWL != 0 && ! -e $L2/LAKE ) ]]; then
-	if [[ -e $L2 && ! -e $L2/LAKE && -n $(ls -A "$L2") ]]; then
-		say "LAKE2 is a non-empty directory that is not a lake; not deleting it"; exit 1
+if [[ ${ROWS:-all} == all ]]; then
+	say "floor"
+	floor=$(row 1 'ahto query sql "SELECT 1"' null "$(timing "$A" --lake "$L" --log-level error query sql "SELECT 1")")
+
+	say "calls_by_package"
+	q_calls="select import_path, count(*) as calls from calls where import_path is not null group by 1 order by 2 desc limit 5"
+	calls_by_package=$(row "$(sql "select count(*) from calls")" "ahto query sql \"$q_calls\"" null \
+		"$(timing "$A" --lake "$L" --log-level error query sql "$q_calls")")
+
+	say "commits_authors_merges"
+	q_cam="select count(*) as commits, count(distinct author_email) as authors, count(*) filter (where parent_count > 1) as merges from commits"
+	IFS=, read -r _ cam_authors cam_merges <<<"$(sql "$q_cam")"
+	commits_authors_merges=$(row "$commits" "ahto query sql \"$q_cam\"" null \
+		"$(timing "$A" --lake "$L" --log-level error query sql "$q_cam")" \
+		",\"authors\":$(num "$cam_authors"),\"merges\":$(num "$cam_merges")")
+
+	say "crawl_again"
+	crawl_again=$(row "" "$crawl_shown" null "$(timing "${crawl[@]}")" ",\"remote\":$(js "$remote")")
+
+	say "history_file"
+	hist=("$A" --lake "$L" --log-level error history --at "$PIN" src/runtime/proc.go)
+	hist_rows=$("${hist[@]}" -o jsonl 2>/dev/null | wc -l | tr -d ' ')
+	ghist=(git -C "$M" log --no-renames --first-parent --format=%H "$PIN" -- src/runtime/proc.go)
+	gfollow=(git -C "$M" log --follow --format=%H "$PIN" -- src/runtime/proc.go)
+	history_file=$(row "$hist_rows" "ahto history --at $P src/runtime/proc.go" \
+		"$(gitrow "$("${ghist[@]}" | wc -l | tr -d ' ')" "git log --no-renames --first-parent --format=%H $P -- src/runtime/proc.go" "$(timing "${ghist[@]}")")" \
+		"$(timing "${hist[@]}")" \
+		",\"git_follow\":$(gitrow "$("${gfollow[@]}" | wc -l | tr -d ' ')" "git log --follow --format=%H $P -- src/runtime/proc.go" "$(timing "${gfollow[@]}")")")
+
+	say "author_commits"
+	q_author="SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '$AUTHOR' ORDER BY author_ts DESC"
+	gauthor=(git -C "$M" log "--author=$AUTHOR" "--format=%H %at %s" "$PIN")
+	author_commits=$(row "$(sql "select count(*) from commits where author_email = '$AUTHOR'")" \
+		"ahto query sql \"SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '<author>' ORDER BY author_ts DESC\"" \
+		"$(gitrow "$("${gauthor[@]}" | wc -l | tr -d ' ')" "git log --author=<author> --format='%H %at %s' $P" "$(timing "${gauthor[@]}")")" \
+		"$(timing "$A" --lake "$L" --log-level error query sql "$q_author")")
+
+	# The questions of the site's Wins table, each as ahto answers it and as git and a
+	# shell pipeline answer it. F is a busy file, D a busy directory, T0 a year before
+	# the pinned commit.
+	D=src/net/http
+	T0=$(( $(git -C "$M" show -s --format=%ct "$PIN") - 365 * 86400 ))
+	lines() { "$@" 2>/dev/null | wc -l | tr -d ' '; }
+	fn() { "$A" --lake "$L" --log-level error function call "$@"; }
+
+	say "owners_12m"
+	q_owners="SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= $T0 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
+	g_owners="git -C '$M' log --since=@$T0 --format=%an $PIN -- $F | sort | uniq -c | sort -rn | head -5"
+	owners_12m=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_owners" -o jsonl)" \
+		"ahto query sql \"SELECT author_name, count(*) AS commits FROM path_changes WHERE path = '$F' AND author_ts >= <a year before $P> GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5\"" \
+		"$(gitrow "$(lines bash -c "$g_owners")" "git log --since=<a year before $P> --format=%an $P -- $F | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_owners")")" \
+		"$(timing "$A" --lake "$L" --log-level error query sql "$q_owners")")
+
+	say "co_change"
+	g_co="git -C '$M' log --format=%H $PIN -- $F | git -C '$M' log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10"
+	co_change=$(row "$(lines fn co_changes "path=$F" limit=10 -o jsonl)" "ahto function call co_changes path=$F limit=10" \
+		"$(gitrow "$(lines bash -c "$g_co")" "git log --format=%H $P -- $F | git log --no-walk --stdin --format= --name-only | sort | uniq -c | sort -rn | grep -v \" $F\$\" | head -10" "$(timing bash -c "$g_co")")" \
+		"$(timing "$A" --lake "$L" --log-level error function call co_changes "path=$F" limit=10)")
+
+	say "hot_spots"
+	g_hot="git -C '$M' log --first-parent --format= --name-only $PIN | sort | uniq -c | sort -rn | head -10"
+	hot_spots=$(row "$(lines fn hot_files limit=10 -o jsonl)" "ahto function call hot_files limit=10" \
+		"$(gitrow "$(lines bash -c "$g_hot")" "git log --first-parent --format= --name-only $P | sort | uniq -c | sort -rn | head -10" "$(timing bash -c "$g_hot")")" \
+		"$(timing "$A" --lake "$L" --log-level error function call hot_files limit=10)")
+
+	say "dir_reviewers"
+	q_rev="SELECT trim(regexp_replace(l, '^Reviewed-by:\\s*|\\s*<.*$', '', 'g')) AS reviewer, count(*) AS reviews
+	FROM (SELECT unnest(string_split(message, chr(10))) AS l FROM commits
+	      WHERE commit_oid IN (SELECT commit_oid FROM path_changes WHERE starts_with(path, '$D/')))
+	WHERE starts_with(l, 'Reviewed-by:') GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5"
+	g_rev="git -C '$M' log --format=%B $PIN -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5"
+	dir_reviewers=$(row "$(lines "$A" --lake "$L" --log-level error query sql "$q_rev" -o jsonl)" \
+		"ahto query sql \"<Reviewed-by: lines of the commits under $D/, counted>\"" \
+		"$(gitrow "$(lines bash -c "$g_rev")" "git log --format=%B $P -- $D | grep '^Reviewed-by:' | sed 's/ <.*//' | sort | uniq -c | sort -rn | head -5" "$(timing bash -c "$g_rev")")" \
+		"$(timing "$A" --lake "$L" --log-level error query sql "$q_rev")")
+
+	say "security_fixes"
+	g_sec="git -C '$M' log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $PIN"
+	security_fixes=$(row "$(fn security_fix_commits limit=1000 -o csv 2>/dev/null | awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "commit_oid") c = i; next } c { print $c }' | sort -u | wc -l | tr -d ' ')" \
+		"ahto function call security_fix_commits limit=1000" \
+		"$(gitrow "$(lines bash -c "$g_sec")" "git log -i -E --grep='CVE-[0-9]{4}-[0-9]+' --format=%H $P" "$(timing bash -c "$g_sec")")" \
+		"$(timing "$A" --lake "$L" --log-level error function call security_fix_commits limit=1000)")
+
+	# files --at: the plain form is answered from the lake's listing cache once a
+	# listing has been printed; --log-level is a form the cache path leaves to cli, which
+	# lists the tree every time (it writes the cache but never reads it).
+	say "files_at"
+	gls=(git -C "$M" ls-tree -r "$PIN")
+	gls_t=$(timing "${gls[@]}")
+	gitls=$(gitrow "$files" "git ls-tree -r $P" "$gls_t")
+	files_at_cold=$(row "$("$A" --lake "$L" --log-level error files --at "$PIN" -o jsonl 2>/dev/null | wc -l | tr -d ' ')" \
+		"ahto --log-level error files --at $P" "$gitls" \
+		"$(timing "$A" --lake "$L" --log-level error files --at "$PIN")")
+	"$A" --lake "$L" files --at "$PIN" >/dev/null 2>&1 # fills the cache
+	files_at_cached=$(row "$("$A" --lake "$L" files --at "$PIN" -o jsonl 2>/dev/null | wc -l | tr -d ' ')" \
+		"ahto files --at $P" "$gitls" "$(timing "$A" --lake "$L" files --at "$PIN")")
+
+	# Several repositories (atlas/rfc/0031, 2026-12-01): the authors who wrote in both
+	# golang/go and golang/example. ahto reads the two lakes as one (settings `locations:`)
+	# in one SQL; git needs a log in each repository and a join of the two lists. The second
+	# lake is LAKE2 (default <LAKE>.example), crawled at PIN2 when it is missing (CRAWL=0
+	# leaves the row out).
+	L2=${LAKE2:-$L.example}
+	SOURCE2=${SOURCE2:-https://github.com/golang/example}
+	PIN2=${PIN2:-7f05d217867b2af52b0a28c6d1c91df97e1b5b39}
+	if [[ $CRAWL == 1 || ( $CRAWL != 0 && ! -e $L2/LAKE ) ]]; then
+		if [[ -e $L2 && ! -e $L2/LAKE && -n $(ls -A "$L2") ]]; then
+			say "LAKE2 is a non-empty directory that is not a lake; not deleting it"; exit 1
+		fi
+		rm -rf "$L2"
+		say "crawl the second lake"
+		"$A" --lake "$L2" --log-level error crawl --commit "$PIN2" --baseline none "$SOURCE2" >/dev/null
 	fi
-	rm -rf "$L2"
-	say "crawl the second lake"
-	"$A" --lake "$L2" --log-level error crawl --commit "$PIN2" --baseline none "$SOURCE2" >/dev/null
+	if [[ -e $L2/LAKE ]]; then
+		say "shared_authors"
+		M2=$(find "$L2/git" -maxdepth 1 -name '*.git' | head -1)
+		cfg=$(mktemp)
+		printf 'lake:\n  dir: %s\n  locations:\n    - dir: %s\n      repos: [github.com/golang/example]\n' "$L" "$L2" >"$cfg"
+		q_shared="SELECT count(*) AS shared_authors FROM (
+	  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key <> 'github.com/golang/example'))
+	  INTERSECT
+	  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key = 'github.com/golang/example')))"
+		ahto_shared=("$A" --config "$cfg" --log-level error query sql "$q_shared")
+		g_shared="comm -12 <(git -C '$M' log --format=%ae $PIN | sort -u) <(git -C '$M2' log --format=%ae $PIN2 | sort -u) | wc -l"
+		shared_n=$("${ahto_shared[@]}" -o csv 2>/dev/null | tail -1)
+		git_n=$(bash -c "$g_shared" | tr -d ' ')
+		[[ $shared_n == "$git_n" ]] || say "shared_authors: ahto says $shared_n, git says $git_n"
+		shared_row=$(row "$shared_n" "ahto query sql \"<the authors of the pinned golang/go and golang/example, in both>\" (two lakes)" \
+			"$(gitrow "$git_n" "comm -12 <(git log --format=%ae $P | sort -u) <(git -C <example> log --format=%ae ${PIN2:0:8} | sort -u)" "$(timing bash -c "$g_shared")")" \
+			"$(timing "${ahto_shared[@]}")")
+		shared_row="\"shared_authors\":$shared_row,"
+	fi
+
+else # ROWS=tools: only the tool rows below (a quick check, not a document to publish)
+	floor=null
+	calls_by_package=null
+	commits_authors_merges=null
+	crawl_again=null
+	history_file=null
+	author_commits=null
+	owners_12m=null
+	co_change=null
+	hot_spots=null
+	dir_reviewers=null
+	security_fixes=null
+	files_at_cached=null
+	files_at_cold=null
 fi
-if [[ -e $L2/LAKE ]]; then
-	say "shared_authors"
-	M2=$(find "$L2/git" -maxdepth 1 -name '*.git' | head -1)
-	cfg=$(mktemp)
-	trap 'rm -f "$cfg"' EXIT
-	printf 'lake:\n  dir: %s\n  locations:\n    - dir: %s\n      repos: [github.com/golang/example]\n' "$L" "$L2" >"$cfg"
-	q_shared="SELECT count(*) AS shared_authors FROM (
-  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key <> 'github.com/golang/example'))
-  INTERSECT
-  SELECT author_email FROM commits_of((SELECT repo_id FROM repositories WHERE identity_key = 'github.com/golang/example')))"
-	ahto_shared=("$A" --config "$cfg" --log-level error query sql "$q_shared")
-	g_shared="comm -12 <(git -C '$M' log --format=%ae $PIN | sort -u) <(git -C '$M2' log --format=%ae $PIN2 | sort -u) | wc -l"
-	shared_n=$("${ahto_shared[@]}" -o csv 2>/dev/null | tail -1)
-	git_n=$(bash -c "$g_shared" | tr -d ' ')
-	[[ $shared_n == "$git_n" ]] || say "shared_authors: ahto says $shared_n, git says $git_n"
-	shared_row=$(row "$shared_n" "ahto query sql \"<the authors of the pinned golang/go and golang/example, in both>\" (two lakes)" \
-		"$(gitrow "$git_n" "comm -12 <(git log --format=%ae $P | sort -u) <(git -C <example> log --format=%ae ${PIN2:0:8} | sort -u)" "$(timing bash -c "$g_shared")")" \
-		"$(timing "${ahto_shared[@]}")")
-	shared_row="\"shared_authors\":$shared_row,"
-fi
+
+# The tool calls of an agent (atlas/studies/0031, "G26 follow-up: source_search"): the REST
+# routes behind source_get_file and source_search, on a gateway of this script's own (a free
+# loopback port, stopped at the end). Each timing is a fresh curl process against it, so the
+# client start-up is in every number, as in the rows above. The first GetFile of a fresh
+# gateway is the cold row (one run); the others are the median of RUNS runs after one priming
+# call. The query texts are never printed: the shown commands name them <symbol>, <phrase>
+# and <author>.
+stop_server() {
+	[[ -n $srv ]] || return 0
+	kill "$srv" 2>/dev/null || true
+	wait "$srv" 2>/dev/null || true
+	srv=""
+}
+start_server() {
+	stop_server
+	local port i
+	port=$(perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1", LocalPort => 0) or die; print $s->sockport')
+	"$A" --lake "$L" --log-level error serve --listen "127.0.0.1:$port" --no-ui --otlp-listen off >/dev/null 2>&1 &
+	srv=$!
+	base=http://127.0.0.1:$port
+	for ((i = 0; i < 120; i++)); do
+		curl -fs -o /dev/null "$base/v1/source/repositories" 2>/dev/null && return 0
+		kill -0 "$srv" 2>/dev/null || break
+		sleep 0.5
+	done
+	say "the gateway did not start"; exit 1
+}
+# qa <name=value>... sets QA to the --data-urlencode arguments of a GET; rest prints the answer,
+# rest_t the timing fields of a fresh curl and rest_status the HTTP status.
+qa() { QA=(); local x; for x in "$@"; do QA+=(--data-urlencode "$x"); done; }
+rest() { local p=$1; shift; qa "$@"; curl -s -G "$base$p" "${QA[@]}"; }
+rest_t() { local p=$1; shift; qa "$@"; timing curl -s -o /dev/null -G "$base$p" "${QA[@]}"; }
+rest_status() { local p=$1; shift; qa "$@"; curl -s -o /dev/null -w '%{http_code}' -G "$base$p" "${QA[@]}"; }
+
+SEARCH_SYMBOL=${SEARCH_SYMBOL:-ListenAndServeTLS}
+SEARCH_PHRASE=${SEARCH_PHRASE:-func main}
+SEARCH_AUTHOR=${SEARCH_AUTHOR:-$(sql "select author_name from commits where author_email = '$AUTHOR' limit 1")}
+GF_LAST=100 # the lines read from F
+gf=(commit="$PIN" path="$F" content=true start_line=1 end_line="$GF_LAST")
+gf_lines() { rest /v1/source/file "${gf[@]}" | perl -MJSON::PP -e 'my $d = decode_json(join "", <STDIN>); exit 1 unless defined $d->{text}; my @l = split /\n/, $d->{text}; print scalar @l' || { say "get_file: the answer holds no text"; exit 1; }; }
+gf_git=$(gitrow "$GF_LAST" "git show $P:$F | head -$GF_LAST" "$(timing bash -c "git -C '$M' show '$PIN:$F' | head -$GF_LAST")")
+
+say "get_file_cold"
+start_server
+get_file_cold=$(row "$GF_LAST" "source_get_file src/runtime/proc.go lines 1-$GF_LAST (the first call of a fresh gateway)" "$gf_git" \
+	"$(RUNS=1 rest_t /v1/source/file "${gf[@]}")")
+say "get_file_warm"
+get_file_warm=$(row "$(gf_lines)" "source_get_file src/runtime/proc.go lines 1-$GF_LAST" "$gf_git" "$(rest_t /v1/source/file "${gf[@]}")")
+
+# A start_line past the end of the file is refused; the row times the refusal (http_status).
+say "get_file_past_end"
+pe=(commit="$PIN" path="$F" content=true start_line=10000000)
+get_file_past_end=$(row 0 "source_get_file src/runtime/proc.go start_line past the end" null "$(rest_t /v1/source/file "${pe[@]}")" \
+	",\"http_status\":$(rest_status /v1/source/file "${pe[@]}")")
+
+# source_search over every kind, 3 hits of each (the method of the study).
+search_row() { # search_row <text> <shown> prints the row
+	local q=(text="$1" limit=3)
+	local n
+	n=$(rest /v1/source/search "${q[@]}" | perl -MJSON::PP -e 'my $d = decode_json(join "", <STDIN>); exit 1 unless $d->{groups}; my $n = 0; $n += @{$_->{hits} // []} for @{$d->{groups}}; print $n') || { say "search: the answer holds no groups"; exit 1; }
+	row "$n" "source_search $2 limit=3 (every kind)" null "$(rest_t /v1/source/search "${q[@]}")"
+}
+say "search_symbol"
+search_symbol=$(search_row "$SEARCH_SYMBOL" "<symbol>")
+say "search_phrase"
+search_phrase=$(search_row "$SEARCH_PHRASE" "<phrase>")
+say "search_author"
+search_author=$(search_row "$SEARCH_AUTHOR" "<author>")
+stop_server
 
 say "load average $load_start at the start, $(loadavg) at the end"
 cat <<EOF
@@ -371,5 +465,11 @@ $repos_cost
 "security_fixes":$security_fixes,
 "files_at_cached":$files_at_cached,
 "files_at_cold":$files_at_cold,
-$shared_row"floor":$floor}}
+$shared_row"get_file_cold":$get_file_cold,
+"get_file_warm":$get_file_warm,
+"get_file_past_end":$get_file_past_end,
+"search_symbol":$search_symbol,
+"search_phrase":$search_phrase,
+"search_author":$search_author,
+"floor":$floor}}
 EOF

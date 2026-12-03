@@ -39,6 +39,13 @@ type Writer interface {
 	Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error)
 }
 
+// Checkpointer appends a CA-signed checkpoint entry through the authority group
+// (authority.Group.Checkpoint).
+type Checkpointer interface {
+	Checkpoint(key crypto.Signer, timeout time.Duration) error
+	CommitCheckpoint(raw []byte, timeout time.Duration) error
+}
+
 var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used, revoked or expired")
 
 // PossessionText is what a new device key signs to become a credential (RFC 0014), through

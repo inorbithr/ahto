@@ -105,7 +105,9 @@ type DecideRequest struct {
 	// The questions, by name (letters, digits, - and _, up to 64). The answers come back
 	// under the same names. At most 32.
 	Questions map[string]*Question `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider for this call: local, jev or agent. Empty uses decide.provider.
+	// The provider for this call: local, jev, agent or human, or an order such as agent,human.
+	// The first answers every question; each later one gets only what the one before abstained
+	// on, so a person is asked only what the agent could not decide. Empty uses decide.provider.
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	// Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
 	// 0 never abstains.
@@ -251,8 +253,8 @@ type DecideResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One answer per question, by the question's name.
 	Answers map[string]*Answer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider that answered: local, jev or agent. After a fallback, the one that
-	// answered.
+	// The provider that answered: local, jev, agent or human. After a fallback, the one that
+	// answered. For an order it is the whole order, such as agent,human.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The model that answered, as the provider names it.
 	Model string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
@@ -262,8 +264,8 @@ type DecideResponse struct {
 	// open.
 	DecisionId string `protobuf:"bytes,5,opt,name=decision_id,json=decisionId,proto3" json:"decision_id,omitempty"`
 	// Whether the probabilities and the confidence are calibrated: true for a decision model
-	// (local, jev), false for the agent provider, whose numbers are what a language model
-	// says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+	// (local, jev), false for the agent and human providers (a language model's own numbers,
+	// or a person's certainty). Treat an uncalibrated confidence as a rough ordering, not a chance.
 	Calibrated    bool `protobuf:"varint,6,opt,name=calibrated,proto3" json:"calibrated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -542,10 +544,10 @@ var File_ahto_decide_v1_decide_proto protoreflect.FileDescriptor
 
 const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1cgoogle/api/annotations.proto\"\x96\x02\n" +
+	"\x1bahto/decide/v1/decide.proto\x12\x0eahto.decide.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\"\x9b\x02\n" +
 	"\rDecideRequest\x12\x14\n" +
-	"\x05state\x18\x01 \x01(\tR\x05state\x12J\n" +
-	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryR\tquestions\x12\x1a\n" +
+	"\x05state\x18\x01 \x01(\tR\x05state\x12O\n" +
+	"\tquestions\x18\x02 \x03(\v2,.ahto.decide.v1.DecideRequest.QuestionsEntryB\x03\xe0A\x02R\tquestions\x12\x1a\n" +
 	"\bprovider\x18\x03 \x01(\tR\bprovider\x12!\n" +
 	"\tthreshold\x18\x04 \x01(\x01H\x00R\tthreshold\x88\x01\x01\x1aV\n" +
 	"\x0eQuestionsEntry\x12\x10\n" +
@@ -571,11 +573,11 @@ const file_ahto_decide_v1_decide_proto_rawDesc = "" +
 	"calibrated\x1aR\n" +
 	"\fAnswersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12,\n" +
-	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xc4\x01\n" +
-	"\x14RecordOutcomeRequest\x12\x1f\n" +
-	"\vdecision_id\x18\x01 \x01(\tR\n" +
-	"decisionId\x12N\n" +
-	"\boutcomes\x18\x02 \x03(\v22.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryR\boutcomes\x1a;\n" +
+	"\x05value\x18\x02 \x01(\v2\x16.ahto.decide.v1.AnswerR\x05value:\x028\x01\"\xce\x01\n" +
+	"\x14RecordOutcomeRequest\x12$\n" +
+	"\vdecision_id\x18\x01 \x01(\tB\x03\xe0A\x02R\n" +
+	"decisionId\x12S\n" +
+	"\boutcomes\x18\x02 \x03(\v22.ahto.decide.v1.RecordOutcomeRequest.OutcomesEntryB\x03\xe0A\x02R\boutcomes\x1a;\n" +
 	"\rOutcomesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x17\n" +

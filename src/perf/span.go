@@ -165,6 +165,13 @@ var sampleNames = [...]string{
 	"/sched/pauses/total/gc:seconds",
 }
 
+// GoMemory is the bytes of memory the Go runtime holds in total and the bytes of live heap
+// objects, from the same runtime/metrics read the spans use. nodestats reports them.
+func GoMemory() (total, heap uint64) {
+	c := read()
+	return c.total, c.heap
+}
+
 func read() counters {
 	var s [len(sampleNames)]metrics.Sample
 	for i, n := range sampleNames {

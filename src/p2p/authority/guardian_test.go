@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func certBody(t testing.TB, network string, epoch uint64, notAfter int64, keys ...ed25519.PrivateKey) []byte {
@@ -109,6 +110,38 @@ func TestGuardianLockExclusive(t *testing.T) {
 	}
 }
 
+// TestGuardianRefusesLaterRenewal pins the renewal-lock window GuardianQuorum.tla finds
+// (RFC 0036): Renewal is the same body only while it is asked before NotAfter plus a day.
+// A guardian that signed the renewal then refuses the one asked a day later, so an epoch
+// whose renewal stalled past that point needs a set change, not a retry.
+func TestGuardianRefusesLaterRenewal(t *testing.T) {
+	now := time.Now()
+	c, _, err := p2p.ParseCert(certBody(t, "acme", 1, now.Add(time.Hour).Unix(), guardians[0], guardians[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Hour + p2p.EpochLifetime + time.Second)
+	early, err := c.Renewal(now.Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := c.Renewal(now.Add(time.Hour).Unix() - 1); err != nil || !bytes.Equal(again, early) {
+		t.Fatalf("renewal before NotAfter is not one body: %v", err)
+	}
+	late, err := c.Renewal(later.Unix())
+	if err != nil || bytes.Equal(late, early) {
+		t.Fatalf("renewal a day past NotAfter is the same body: %v", err)
+	}
+
+	g := NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[0])
+	if _, err := g.Sign(early, now); err != nil {
+		t.Fatalf("early: %v", err)
+	}
+	if _, err := g.Sign(late, later); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late renewal after the early one: %v", err)
+	}
+}
+
 // Renewing to the next epoch, signed by guardians from the current certificate's body, keeps
 // every lease of a 3-node group held throughout.
 func TestRenewalKeepsLeases(t *testing.T) {
@@ -118,11 +151,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	apply(t, l, fr...)
 	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
 	for _, m := range ms {
-		for end := time.Now().Add(5 * time.Second); !m.le.Leased() || grantEpoch(m) != 1; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatal("no lease under epoch 1")
-			}
-		}
+		testwait.Eventually(t, "a lease under epoch 1", func() bool { return m.le.Leased() && grantEpoch(m) == 1 })
 	}
 
 	now := time.Now()
@@ -185,13 +214,13 @@ func TestRenewalKeepsLeases(t *testing.T) {
 }
 
 // A guardian signs a quorum request it can read, for its network, still open and within
-// MaxQuorumAge plus WallSkew of now, naming a set the log would take; it signs the payload it
+// MaxQuorumAge plus WallSkew of now, naming a set the log would take and recovery can use (#442); it signs the payload it
 // encodes, never bytes it is handed.
 func TestGuardianSignQuorum(t *testing.T) {
 	now := time.Now()
 	exp := now.Add(time.Hour).Unix()
 	g := NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[0])
-	q := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{1}, Keys: guardianKeys[:3*32], K: 2, Labels: []string{"a", "b", "c"}, Expires: exp}
+	q := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{1}, Keys: guardianKeys[:4*32], K: 3, Labels: []string{"a", "b", "c", "d"}, Expires: exp}
 	ok := q.Payload("acme")
 	sig, err := g.SignQuorum(ok, now)
 	if err != nil || !ed25519.Verify(guardians[0].Public().(ed25519.PublicKey), ok, sig) {
@@ -208,7 +237,9 @@ func TestGuardianSignQuorum(t *testing.T) {
 		"past the window": with(func(c *p2p.Quorum) { c.Expires = now.Add(p2p.MaxQuorumAge + p2p.WallSkew + time.Second).Unix() }),
 		"k at half":       with(func(c *p2p.Quorum) { c.Keys, c.K, c.Labels = guardianKeys, 2, nil }),
 		"a duplicate key": with(func(c *p2p.Quorum) { c.Keys = append(append([]byte{}, guardianKeys[:2*32]...), guardianKeys[:32]...) }),
-		"a control char":  with(func(c *p2p.Quorum) { c.Labels = []string{"a", "b\x07", "c"} }),
+		"2 of 3 (weak)":   with(func(c *p2p.Quorum) { c.Keys, c.K, c.Labels = guardianKeys[:3*32], 2, nil }),
+		"3 of 3 (weak)":   with(func(c *p2p.Quorum) { c.Keys, c.K, c.Labels = guardianKeys[:3*32], 3, nil }),
+		"a control char":  with(func(c *p2p.Quorum) { c.Labels = []string{"a", "b\x07", "c", "d"} }),
 		"trailing bytes":  append(append([]byte{}, ok...), 0),
 		"a digest":        sha256.New().Sum(ok),
 		"a certificate":   certBody(t, "acme", 2, exp, guardians[0]),

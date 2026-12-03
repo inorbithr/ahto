@@ -51,16 +51,28 @@ a network shares nothing until you add an entry.
 | Key | What it is |
 |---|---|
 | `repo` | a glob over repository keys (`host/path`), the same globs as `agents.dispatch.repos` ([agents](agents.md)) |
-| `access` | `read`: the network may list and fetch the repository. `run`: it may also send work to run on it, which also needs the repository in `agents.dispatch.repos` |
+| `access` | `read`: the network may list and fetch the repository. `run`: it may also send work to run on it, which also needs the repository in `agents.dispatch.repos`; a dispatched run is refused without both |
 
 `run` includes `read`. A repository that matches no entry is not shared, and a repository
 shared with acme is not shared with beta. Edit the list and send SIGHUP, or restart, to apply
 it.
 
-What `share` does today: the node loads it, validates it (each error names the field, such as
-`p2p.networks[0].share[1].access`) and reports it through the API below. Nothing leaves the
-node through a network yet except membership, so there is nothing for it to block. When
-repositories, lake data and dispatch go over the network
+What `share` does today: the node loads it, validates it (each error names the field, such
+as `p2p.networks[0].share[1].access`), reports it through the API below, and enforces it in one
+place: a run another peer dispatches here. The node takes that run only when the repository is
+in `agents.dispatch.repos` and the share list of the network that signed the caller in gives it
+`run` access. The network is the one with `authority.member` set, since its membership log is
+what signs callers in. Otherwise the call fails with `PERMISSION_DENIED`, naming the repository
+and the network, before any row or sandbox is made. A node with no share list, or whose list
+holds only `read` for the repository, takes no dispatched run. A reload (SIGHUP) applies to the
+next call.
+
+The gate fails closed. A node with no `authority.member` has no network to ask, so every
+dispatched run is denied, and an empty share list denies every one too.
+
+Nothing else leaves the node through a network yet except membership, so nothing else asks the
+share list. The sending side does not check it: a node that dispatches a run learns from the
+peer's refusal. When repositories and lake data go over the network
 ([RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md) chunk 5), each of those paths
 asks the same check before it sends anything.
 
@@ -68,7 +80,7 @@ Removing an entry stops later sharing. It cannot take back what a peer already f
 
 ## The P2PService API
 
-`ahto.p2p.v1.P2PService` is read only and served on the gateway over REST, gRPC and MCP. Field
+`ahto.p2p.v1.P2PService` is served on the gateway over REST, gRPC and MCP. Its reads change nothing; its two writes, `CreateInvite` and `JoinNetwork`, run the same code as `ahto p2p invite` and `ahto p2p join`. It is admin only, so with identity off it answers on the loopback address alone. Field
 names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 
 | REST | What it returns |
@@ -76,6 +88,18 @@ names in JSON are the proto's, in snake_case (`peer_id`, `log_entries`).
 | `GET /v1/p2p/networks` | every network the node runs, in config order: its id, admission, CA and fingerprint, this node's peer ID in it, mode, reachability, live members, connected peers, and its shares |
 | `GET /v1/p2p/networks/{network}/self` | this node in one network: peer ID, mode, listen addresses, the addresses it gives others, reachability from AutoNAT, routing table size, each bootstrap peer and whether it is connected, and the number of log entries |
 | `GET /v1/p2p/networks/{network}/peers` | the peers connected in one network: peer ID, name, addresses, direction and latency |
+| `GET /v1/p2p/networks/{network}/peers/watch` | `WatchPeers`: a server-sent event stream of the connected peers. The first message is the list, then the whole list again each time a peer joins or leaves or changes its name, addresses or direction (latency alone sends nothing). The node compares once a second; the stream ends when you disconnect |
+| `GET /v1/p2p/networks/{network}/members` | `ListMembers`: every member the membership log names, revoked and expired ones too, by name then peer ID: peer ID, name, roles, expiry, `revoked`, `live` and whether it is `connected` now. A member that is offline is listed. Empty for a network that does not admit by log |
+| `GET /v1/p2p/networks/{network}/members/{peer_id}/at?at=<time>` | whether the peer was a live member of the network at that time, as the membership log stood then: found, live, revoked, name and expiry. A later revoke does not show. It is how `ahto node stats verify` checks a stats document's key |
+| `POST /v1/p2p/networks` | `CreateNetwork`: body `{network, listen}`. Makes a Personal network (admitted by a list of peers, no CA) the way `ahto p2p init --save` does: writes this node's key for it and adds it to the saved settings. A name already in use is refused. Returns `network`, `peer_id`, `settings` (the file written) and `restart_required: true`. The MCP tool is `p2p_create_network` |
+| `POST /v1/p2p/networks/{network}/invites` | `CreateInvite`: body `{ttl_seconds, bootstrap}` (`ttl_seconds` 0 takes the default, 24 hours, 1 hour for a network with a psk, at most 168 hours). Returns `network`, `invite`, `fingerprint`, `expires` and `needs_psk`, true for a psk network (the joiner then sends back a grant key). The CA key is read from the node's own key file; REST takes no `--ca-key`. Send the fingerprint to the invitee apart from the invite |
+| `POST /v1/p2p/networks:join` | `JoinNetwork`: body `{invite, fingerprint, listen}`. Checks the signature, expiry and fingerprint, then writes the saved settings, the log's genesis entry and the node key. Returns `network`, `fingerprint`, `peer_id` (give it to the admin to admit), `grant_key` (for a psk network: the admin's `admit --grant` takes it), `invite_id`, `settings` (the file written) and `restart_required: true`: a running gateway holds only the networks it started with, so a network already in the saved settings is refused. The MCP tools are `p2p_create_invite` and `p2p_join_network` |
+
+| `POST /v1/p2p/networks/{network}/members` | `AdmitMember` (admin): body `{peer_id, name, invite_id, grant_key, grant_ttl_seconds}`. Signs the peer into the log with the CA key on this node, the same as `ahto p2p admit`. With a `grant_key` it also returns `grant`, the psk sealed to that node and bound to the admit entry (`grant_ttl_seconds` 0 takes 24 hours). The MCP tool is `p2p_admit_member` |
+| `POST /v1/p2p/networks/{network}/log:publish` | `PublishLog` (admin): body `{to}`, a list of multiaddresses; empty means the peers this node is connected to now. Returns `targets` (`peer_id`, `ok`, `error`), `log_entries`, `head` and `fingerprint`. The MCP tool is `p2p_publish_log` |
+| `POST /v1/p2p/networks:finish-join` | `FinishJoin`: body `{grant}`. Opens the grant with this node's grant key and writes the psk file; returns `network` and `psk_file`. The MCP tool is `p2p_finish_join` |
+
+The invite and the grant key are secrets. The gateway's call log keeps neither the arguments nor the answer of `p2p_create_invite`, `p2p_join_network`, `p2p_admit_member` and `p2p_finish_join`, and the UI's Networks page (`#/networks`, `#/networks/<id>`) shows them once, with a copy button, and keeps them nowhere.
 
 `members` counts live members (admitted, not revoked, not expired), not log entries.
 `reachability` is `unknown` until AutoNAT has an answer, then `public` or `private`. An empty
@@ -94,6 +118,26 @@ On the node itself:
 ```sh
 curl -s http://127.0.0.1:8080/v1/p2p/networks
 ```
+
+## Status on the command line
+
+`ahto p2p status` asks the running gateway (`--gateway host:port`, else `protocol.listen`) for
+the same three calls and prints, per network, this node's peer ID, mode, reachability,
+admission, live members, shares, and then the peers connected now with name, direction,
+latency and address:
+
+```text
+NETWORK  PEER ID          MODE    REACHABILITY  ADMISSION  MEMBERS  PEERS  SHARES
+acme     12D3KooWKbWS...  server  unknown       list       0        1      github.com/acme/* (read)
+beta     12D3KooWPfhQ...  server  unknown       list       0        0      -
+
+NETWORK  PEER             NAME      DIRECTION  LATENCY  ADDRESS
+acme     12D3KooWHTeF...  laptop-1  inbound    -        /ip4/127.0.0.1/tcp/65255
+```
+
+`--network <id>` shows one network, and `-o json` gives each network with its `self` and `peers`
+as the API returns them. It prints no key. With p2p off it prints `p2p is off` and exits 0. It
+follows the API's access rules above, so with sign-in on it needs an admin.
 
 ## Invite and join
 
@@ -119,11 +163,41 @@ It prints its peer ID; then here: ahto p2p admit <peer id> --network acme --name
 The invite holds the network id, the log's first entry with the CA key, the bootstrap
 addresses and an expiry. `--ttl` sets how long it is valid: 24h by default, 168h at most.
 `--bootstrap` replaces the network's bootstrap list and can repeat. `--ca-key` reads the CA key
-from another file. Invite refuses a network with a pre-shared key (copy the psk file by hand),
-a network with no bootstrap peers, a network with no membership log yet, and a CA key that
+from another file. Invite refuses a network with no bootstrap peers, a network with no membership log yet, and a CA key that
 does not match the log.
 
 Send the invite one way, and the fingerprint another: a chat message and a phone call, say.
+
+**A network with a pre-shared key.** The same command works, but the invite holds no key and
+no code: a node needs the psk before it can connect at all, so the key travels by hand, after
+the admin admits the node, sealed to that node alone. Its bootstrap addresses must be tcp.
+
+1. On the new node, `ahto p2p join <invite> --fingerprint <fingerprint>` prints the peer ID, the
+   invite id and a `grant key:` line. It makes the node key and, beside it, an X25519 key that
+   never leaves the node (`<p2p.dir>/<id>.key.x25519`, mode 0600); the grant key is its public
+   half.
+2. On the admin, `ahto p2p admit <peer id> --network acme --invite <invite id> --grant <grant key>`
+   admits the node and prints `grant: <text>`. The grant is the psk sealed to the grant key
+   (X25519, HKDF-SHA256, AES-256-GCM) and signed by the CA. It names the network and the peer,
+   the index and hash of the admit entry it follows, and a deadline, and all of them are inside
+   the seal. The deadline is 24 hours by default; `--grant-ttl` sets it, at most 168 hours. A bad
+   grant key or a missing psk file stops the admit before it signs anything.
+3. On the new node, `ahto p2p join --grant <text>` checks the CA's signature against the CA this
+   node joined with, that the grant names this node and has not expired, and opens it with this
+   node's X25519 key. If the node's membership log has reached the admit entry, that entry must be
+   the one the grant names and the peer must not have been revoked since, or the grant is refused.
+   A node whose log has not reached it yet (it holds only the genesis) cannot check; that gives it
+   nothing a revoke does not already block, because the psk is not what keeps a revoked node out:
+   every other node refuses a revoked peer at the connection, psk or not (see below). It writes the psk to `<p2p.dir>/<id>.psk` (mode 0600, never replacing a file). `join` saved
+   `psk_file` in the settings already. Restart `ahto serve`.
+
+A grant opens on the node it was sealed to and on no other: another node's key, another peer ID,
+another network, an expired grant and a changed byte are each refused, with an error that does not show the key.
+The grant itself is safe to send over any channel, so the admin can paste it in a chat. Wrapping
+fixes who can obtain the psk; it does not make the psk per node. One psk serves the whole
+network, so a node that holds it can copy it, and removing one node means rotating the psk for
+all. An invite from before grants, which carried the psk sealed under a code, is refused with an
+error that names this flow. The key shows in no list, status or get response and in no log.
 
 **2. On the new node:**
 
@@ -145,7 +219,7 @@ Join checks the invite's version, the CA's signature, the expiry, and that the f
 matches (case and spaces do not matter). A changed byte, an expired invite or a different
 fingerprint is refused and nothing is written. Then it:
 
-- adds the network (`id`, `ca`, `bootstrap`, and `listen` from `--p2p-listen`) to
+- adds the network (`id`, `ca`, `fingerprint`, `bootstrap`, and `listen` from `--p2p-listen`) to
   `p2p.networks` in the saved settings file, with no `share`, and sets `p2p.enabled: true`;
 - writes the membership log's first entry and this node's key where `serve` finds them;
 - prints the peer ID.
@@ -155,6 +229,20 @@ directory; a first join creates it. Its other keys are kept, but not its comment
 file already sets `p2p.networks`, join refuses, since the saved file would hide those networks,
 and prints the YAML to add there by hand. Give `--p2p-listen` when the node is in server mode
 and already in another network.
+
+The saved `fingerprint` pins the network: every time the node loads its membership log,
+from the file or from a peer, it refuses a genesis entry that does not hash to it, even one
+the CA signed. A network added to the settings by hand may set `fingerprint` too (the value
+`ahto p2p network` prints); without it only the CA key is checked.
+
+If the join stops after the settings write (a crash, a full disk), the node has the network
+and no log or key. Run `ahto p2p join` again with the same invite (or a new one for the
+same network): it sees the network in the settings, checks the invite's CA and fingerprint
+against it, writes the missing log and key, and leaves the settings as they are. It keeps a
+log file that already holds entries. If the settings hold no `fingerprint` for the network (a
+half join from before the pin), join saves the invite's, after the CA check, so the node
+pins its genesis from then on. A network that has both a log and a key is joined, and
+join refuses it.
 
 **3. Back on the CA machine**, admit the peer ID and publish the log:
 
@@ -206,8 +294,5 @@ The laptop's own repositories stay in Personal: the demo network's entry has no 
 
 ## Not built yet
 
-- `ahto p2p status` on the command line; the API above is the report for now.
-- Enforcing `share` where data leaves the node, which comes with moving repositories, lake
-  data and dispatch over the network (RFC 0008 chunk 5).
-- `WatchPeers` and `ListMembers` from RFC 0008.
-- Invites for a network with a pre-shared key.
+- Enforcing `share` on the paths that move repositories and lake data over the network
+  (RFC 0008 chunk 5). Dispatched runs are enforced.

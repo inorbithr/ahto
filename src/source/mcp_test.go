@@ -96,12 +96,7 @@ func TestMCPLinePages(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
 	f := serveSettings(t, w, s)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	session := mcpSession(t, f.url, "", nil)
 
 	const maxBytes = 4096
 	call := func(tool string, args map[string]any) []byte {
@@ -167,11 +162,7 @@ func TestMCPLinePages(t *testing.T) {
 
 	// Both tools take no skip: it is not in their full schema (the brief list, the default,
 	// leaves max_bytes and skip out of every tool), and a call with it is refused.
-	full, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp?tools=full", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = full.Close() })
+	full := mcpSession(t, f.url, "?tools=full", nil)
 	tools, err := full.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -191,13 +182,19 @@ func TestMCPLinePages(t *testing.T) {
 		t.Errorf("get_file with skip: %v %v", res, err)
 	}
 
-	// The resources: the schema, and a file by ahto://{repo}/{commit}/{+path}, on the
-	// brief and the full server. The file is whole: a resource is not cut by max_bytes,
-	// only by get_file's own caps (TestFileText), which _meta then says.
+	// The resources: the schema, the skill (src/protocol/mcpskills.go), and a file by
+	// ahto://{repo}/{commit}/{+path}, on the brief and the full server. The file is whole: a
+	// resource is not cut by max_bytes, only by get_file's own caps (TestFileText), which
+	// _meta then says.
 	for _, s := range []*mcp.ClientSession{session, full} {
 		rs, err := s.ListResources(t.Context(), nil)
-		if err != nil || len(rs.Resources) != 1 || rs.Resources[0].URI != "ahto://schema" {
-			t.Fatalf("resources/list: %v %v", rs, err)
+		var uris []string
+		for _, r := range rs.Resources {
+			uris = append(uris, r.URI)
+		}
+		slices.Sort(uris)
+		if err != nil || strings.Join(uris, " ") != "ahto://schema skill://ahto-mcp/SKILL.md" {
+			t.Fatalf("resources/list: %q %v", uris, err)
 		}
 		ts, err := s.ListResourceTemplates(t.Context(), nil)
 		if err != nil || len(ts.ResourceTemplates) != 1 || ts.ResourceTemplates[0].URITemplate != "ahto://{repo}/{commit}/{+path}" {

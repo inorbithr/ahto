@@ -308,12 +308,29 @@ func validKey(k string) bool {
 	return true
 }
 
+// errBadKey is the refusal of a key that validKey does not take.
+func errBadKey(name string) error {
+	return status.Errorf(codes.InvalidArgument, "%s must be 1 to %d printable ASCII characters", name, MaxIdempotencyKey)
+}
+
+// callVisit is the visit of one call on a connection that carries many (WebSocket,
+// MQTT): the client of the connection, and the key of this call's frame or user
+// property. The key of the upgrade request names none. The key is checked here, so a
+// frame, a user property and a header share one rule.
+func callVisit(client, key, name string) (*visit, error) {
+	if key != "" && !validKey(key) {
+		return nil, errBadKey(name)
+	}
+	return &visit{client: client, key: key}, nil
+}
+
 // keyed says whether an Idempotency-Key applies to a call: a unary write that is not a
-// sign-in or sign-out, over a surface where one request is one call. A WebSocket or MQTT
-// connection carries many calls, so a key in its upgrade request names none.
-func keyed(surface string, rpc *transcode.Rpc) bool {
-	return surface != SurfaceWS && surface != SurfaceMQTT && !rpc.Streaming() && !ReadOnly(rpc) &&
-		rpc.Method.Parent().FullName() != sessionService
+// sign-in or sign-out, nor one that carries a secret (Secret). A request over REST,
+// JSON-RPC, GraphQL, gRPC or MCP is one call under its header; a WebSocket or MQTT call
+// has the key of its own frame (callVisit).
+func keyed(rpc *transcode.Rpc) bool {
+	return !rpc.Streaming() && !ReadOnly(rpc) && rpc.Method.Parent().FullName() != sessionService &&
+		!Secret(rpc)
 }
 
 // idempotency keeps the answers of keyed writes, by client, person and key.
@@ -348,7 +365,7 @@ func newIdempotency(s Idempotency) *idempotency {
 // replay, or Aborted while that first call still runs; with another request it is
 // InvalidArgument.
 func (g *Gateway) claim(v *visit, surface, person string, rpc *transcode.Rpc, req proto.Message) (*idemClaim, proto.Message, error) {
-	if v == nil || v.key == "" || !keyed(surface, rpc) {
+	if v == nil || v.key == "" || !keyed(rpc) {
 		return nil, nil, nil
 	}
 	if !v.keyed.CompareAndSwap(false, true) {

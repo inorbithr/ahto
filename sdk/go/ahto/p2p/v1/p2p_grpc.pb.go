@@ -11,7 +11,8 @@
 // An organization is a network (RFC 0008). A node in several networks runs one host per
 // network, with its own key, so each network sees its own peer ID. "Personal" is the node
 // with no network chosen; the client keeps that choice, the server keeps none. Every
-// method is read only. While identity is on, only a network admin may call them; with
+// method is read only but CreateNetwork, CreateInvite and JoinNetwork, which are
+// `ahto p2p init --save`, `ahto p2p invite` and `ahto p2p join`. While identity is on, only a network admin may call them; with
 // identity off, only a loopback caller, and a public or remote-open gateway leaves them out.
 
 package p2pv1
@@ -29,17 +30,72 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	P2PService_ListNetworks_FullMethodName = "/ahto.p2p.v1.P2PService/ListNetworks"
-	P2PService_GetSelf_FullMethodName      = "/ahto.p2p.v1.P2PService/GetSelf"
-	P2PService_ListPeers_FullMethodName    = "/ahto.p2p.v1.P2PService/ListPeers"
+	P2PService_CreateNetwork_FullMethodName = "/ahto.p2p.v1.P2PService/CreateNetwork"
+	P2PService_CreateInvite_FullMethodName  = "/ahto.p2p.v1.P2PService/CreateInvite"
+	P2PService_JoinNetwork_FullMethodName   = "/ahto.p2p.v1.P2PService/JoinNetwork"
+	P2PService_AdmitMember_FullMethodName   = "/ahto.p2p.v1.P2PService/AdmitMember"
+	P2PService_PublishLog_FullMethodName    = "/ahto.p2p.v1.P2PService/PublishLog"
+	P2PService_FinishJoin_FullMethodName    = "/ahto.p2p.v1.P2PService/FinishJoin"
+	P2PService_ListNetworks_FullMethodName  = "/ahto.p2p.v1.P2PService/ListNetworks"
+	P2PService_GetSelf_FullMethodName       = "/ahto.p2p.v1.P2PService/GetSelf"
+	P2PService_ListPeers_FullMethodName     = "/ahto.p2p.v1.P2PService/ListPeers"
+	P2PService_WatchPeers_FullMethodName    = "/ahto.p2p.v1.P2PService/WatchPeers"
+	P2PService_ListMembers_FullMethodName   = "/ahto.p2p.v1.P2PService/ListMembers"
+	P2PService_GetMemberAt_FullMethodName   = "/ahto.p2p.v1.P2PService/GetMemberAt"
 )
 
 // P2PServiceClient is the client API for P2PService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// P2PService reports this node's networks, its own state in each and its peers.
+// P2PService reports this node's networks, its own state in each, its peers and the
+// members its network's log names.
 type P2PServiceClient interface {
+	// Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+	// network that admits from a peer list (no CA) to the saved settings and makes this
+	// node's key for it. The response carries the peer ID to give the other nodes. The
+	// network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+	// empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+	// for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+	// when the key or the settings file cannot be written.
+	CreateNetwork(ctx context.Context, in *CreateNetworkRequest, opts ...grpc.CallOption) (*CreateNetworkResponse, error)
+	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+	// invite` does. The response carries the invite, the fingerprint (send it apart from the
+	// invite) and whether the network has a pre-shared key (the invite never carries it).
+	// Nothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.
+	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+	// no CA key here or no membership log yet; INTERNAL for a failure reading local files.
+	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
+	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+	// the expiry and the fingerprint, adds the network to the saved settings, writes the
+	// membership log's first entry and makes this node's key for it. The response carries
+	// the peer ID for the admin to admit. The network starts at the next restart of the
+	// gateway. The invite is not stored or logged. For a network with a pre-shared key the
+	// response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
+	// for an invite that does not read, verify or match the fingerprint, an expired one;
+	// ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+	// for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+	JoinNetwork(ctx context.Context, in *JoinNetworkRequest, opts ...grpc.CallOption) (*JoinNetworkResponse, error)
+	// Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+	// with the CA key on this node: it adds the entry (or changes the member), and for a
+	// network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+	// and returns it as `grant`. The running node reads the new entry at once; PublishLog
+	// sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+	// a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+	// no log or no psk here; INTERNAL for a failure reading or writing local files.
+	AdmitMember(ctx context.Context, in *AdmitMemberRequest, opts ...grpc.CallOption) (*AdmitMemberResponse, error)
+	// Hands the membership log to `to`, or when it is empty to the peers this node is connected
+	// to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+	// does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+	// for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+	PublishLog(ctx context.Context, in *PublishLogRequest, opts ...grpc.CallOption) (*PublishLogResponse, error)
+	// Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+	// does: opens the grant the admin's AdmitMember made for this node, checks it against
+	// this node's membership log and writes the key file. The grant is not stored or logged.
+	// The network starts, or restarts, at the next restart of the gateway. Errors:
+	// INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+	// expired one, or for a network this node has not joined.
+	FinishJoin(ctx context.Context, in *FinishJoinRequest, opts ...grpc.CallOption) (*FinishJoinResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -53,6 +109,26 @@ type P2PServiceClient interface {
 	// direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
 	// a network this node does not run.
 	ListPeers(ctx context.Context, in *ListPeersRequest, opts ...grpc.CallOption) (*ListPeersResponse, error)
+	// Streams the peers connected in one network: first the list ListPeers gives, then the
+	// whole list again each time a peer joins or leaves or one changes its name, addresses
+	// or direction. Latency alone does not send a message. The node compares once a second.
+	// It never ends by itself; it ends when the caller goes away. Over REST it is a
+	// server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
+	// for a network this node does not run.
+	WatchPeers(ctx context.Context, in *WatchPeersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPeersResponse], error)
+	// Lists the members the network's membership log names, revoked and expired ones too,
+	// by name then peer ID, with whether each is connected now. A member that is offline
+	// is listed; ListPeers shows only the connected. Empty for a network that does not
+	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
+	// this node does not run.
+	ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error)
 }
 
 type p2PServiceClient struct {
@@ -61,6 +137,66 @@ type p2PServiceClient struct {
 
 func NewP2PServiceClient(cc grpc.ClientConnInterface) P2PServiceClient {
 	return &p2PServiceClient{cc}
+}
+
+func (c *p2PServiceClient) CreateNetwork(ctx context.Context, in *CreateNetworkRequest, opts ...grpc.CallOption) (*CreateNetworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateNetworkResponse)
+	err := c.cc.Invoke(ctx, P2PService_CreateNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateInviteResponse)
+	err := c.cc.Invoke(ctx, P2PService_CreateInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) JoinNetwork(ctx context.Context, in *JoinNetworkRequest, opts ...grpc.CallOption) (*JoinNetworkResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinNetworkResponse)
+	err := c.cc.Invoke(ctx, P2PService_JoinNetwork_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) AdmitMember(ctx context.Context, in *AdmitMemberRequest, opts ...grpc.CallOption) (*AdmitMemberResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitMemberResponse)
+	err := c.cc.Invoke(ctx, P2PService_AdmitMember_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) PublishLog(ctx context.Context, in *PublishLogRequest, opts ...grpc.CallOption) (*PublishLogResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PublishLogResponse)
+	err := c.cc.Invoke(ctx, P2PService_PublishLog_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) FinishJoin(ctx context.Context, in *FinishJoinRequest, opts ...grpc.CallOption) (*FinishJoinResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FinishJoinResponse)
+	err := c.cc.Invoke(ctx, P2PService_FinishJoin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *p2PServiceClient) ListNetworks(ctx context.Context, in *ListNetworksRequest, opts ...grpc.CallOption) (*ListNetworksResponse, error) {
@@ -93,12 +229,97 @@ func (c *p2PServiceClient) ListPeers(ctx context.Context, in *ListPeersRequest, 
 	return out, nil
 }
 
+func (c *p2PServiceClient) WatchPeers(ctx context.Context, in *WatchPeersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchPeersResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &P2PService_ServiceDesc.Streams[0], P2PService_WatchPeers_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchPeersRequest, WatchPeersResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type P2PService_WatchPeersClient = grpc.ServerStreamingClient[WatchPeersResponse]
+
+func (c *p2PServiceClient) ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListMembersResponse)
+	err := c.cc.Invoke(ctx, P2PService_ListMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *p2PServiceClient) GetMemberAt(ctx context.Context, in *GetMemberAtRequest, opts ...grpc.CallOption) (*GetMemberAtResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMemberAtResponse)
+	err := c.cc.Invoke(ctx, P2PService_GetMemberAt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // P2PServiceServer is the server API for P2PService service.
 // All implementations must embed UnimplementedP2PServiceServer
 // for forward compatibility.
 //
-// P2PService reports this node's networks, its own state in each and its peers.
+// P2PService reports this node's networks, its own state in each, its peers and the
+// members its network's log names.
 type P2PServiceServer interface {
+	// Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a
+	// network that admits from a peer list (no CA) to the saved settings and makes this
+	// node's key for it. The response carries the peer ID to give the other nodes. The
+	// network starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an
+	// empty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION
+	// for a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL
+	// when the key or the settings file cannot be written.
+	CreateNetwork(context.Context, *CreateNetworkRequest) (*CreateNetworkResponse, error)
+	// Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p
+	// invite` does. The response carries the invite, the fingerprint (send it apart from the
+	// invite) and whether the network has a pre-shared key (the invite never carries it).
+	// Nothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.
+	// Errors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,
+	// no CA key here or no membership log yet; INTERNAL for a failure reading local files.
+	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
+	// Joins a network from an invite, the way `ahto p2p join` does: checks the signature,
+	// the expiry and the fingerprint, adds the network to the saved settings, writes the
+	// membership log's first entry and makes this node's key for it. The response carries
+	// the peer ID for the admin to admit. The network starts at the next restart of the
+	// gateway. The invite is not stored or logged. For a network with a pre-shared key the
+	// response also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT
+	// for an invite that does not read, verify or match the fingerprint, an expired one;
+	// ALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION
+	// for a settings file that cannot take it; INTERNAL when the key or the file cannot be written.
+	JoinNetwork(context.Context, *JoinNetworkRequest) (*JoinNetworkResponse, error)
+	// Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed
+	// with the CA key on this node: it adds the entry (or changes the member), and for a
+	// network with a pre-shared key, given the joiner's grant_key, seals the key to that node
+	// and returns it as `grant`. The running node reads the new entry at once; PublishLog
+	// sends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for
+	// a bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,
+	// no log or no psk here; INTERNAL for a failure reading or writing local files.
+	AdmitMember(context.Context, *AdmitMemberRequest) (*AdmitMemberResponse, error)
+	// Hands the membership log to `to`, or when it is empty to the peers this node is connected
+	// to now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`
+	// does, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT
+	// for no log, no target or a target that does not read; UNAVAILABLE when no peer took it.
+	PublishLog(context.Context, *PublishLogRequest) (*PublishLogResponse, error)
+	// Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`
+	// does: opens the grant the admin's AdmitMember made for this node, checks it against
+	// this node's membership log and writes the key file. The grant is not stored or logged.
+	// The network starts, or restarts, at the next restart of the gateway. Errors:
+	// INVALID_ARGUMENT for a grant that does not read, open or match this node's log, an
+	// expired one, or for a network this node has not joined.
+	FinishJoin(context.Context, *FinishJoinRequest) (*FinishJoinResponse, error)
 	// Lists every network this node runs, in config order, with this node's peer ID, the
 	// network's CA and fingerprint, its members, the peers connected now, and what this
 	// node shares with it. Takes no input. Empty when p2p is off.
@@ -112,6 +333,26 @@ type P2PServiceServer interface {
 	// direction and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for
 	// a network this node does not run.
 	ListPeers(context.Context, *ListPeersRequest) (*ListPeersResponse, error)
+	// Streams the peers connected in one network: first the list ListPeers gives, then the
+	// whole list again each time a peer joins or leaves or one changes its name, addresses
+	// or direction. Latency alone does not send a message. The node compares once a second.
+	// It never ends by itself; it ends when the caller goes away. Over REST it is a
+	// server-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND
+	// for a network this node does not run.
+	WatchPeers(*WatchPeersRequest, grpc.ServerStreamingServer[WatchPeersResponse]) error
+	// Lists the members the network's membership log names, revoked and expired ones too,
+	// by name then peer ID, with whether each is connected now. A member that is offline
+	// is listed; ListPeers shows only the connected. Empty for a network that does not
+	// admit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network
+	// this node does not run.
+	ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error)
+	// Says what the network's membership log held about one peer at a past time: the log
+	// entries stamped at or before `at`, applied in order. It is the question a signed
+	// document asks ("was this key a live member when it signed?"), so it answers about one
+	// peer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,
+	// a peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not
+	// run; FAILED_PRECONDITION for a network that does not admit by log.
+	GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error)
 	mustEmbedUnimplementedP2PServiceServer()
 }
 
@@ -122,6 +363,24 @@ type P2PServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedP2PServiceServer struct{}
 
+func (UnimplementedP2PServiceServer) CreateNetwork(context.Context, *CreateNetworkRequest) (*CreateNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateNetwork not implemented")
+}
+func (UnimplementedP2PServiceServer) CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateInvite not implemented")
+}
+func (UnimplementedP2PServiceServer) JoinNetwork(context.Context, *JoinNetworkRequest) (*JoinNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method JoinNetwork not implemented")
+}
+func (UnimplementedP2PServiceServer) AdmitMember(context.Context, *AdmitMemberRequest) (*AdmitMemberResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdmitMember not implemented")
+}
+func (UnimplementedP2PServiceServer) PublishLog(context.Context, *PublishLogRequest) (*PublishLogResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PublishLog not implemented")
+}
+func (UnimplementedP2PServiceServer) FinishJoin(context.Context, *FinishJoinRequest) (*FinishJoinResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FinishJoin not implemented")
+}
 func (UnimplementedP2PServiceServer) ListNetworks(context.Context, *ListNetworksRequest) (*ListNetworksResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListNetworks not implemented")
 }
@@ -130,6 +389,15 @@ func (UnimplementedP2PServiceServer) GetSelf(context.Context, *GetSelfRequest) (
 }
 func (UnimplementedP2PServiceServer) ListPeers(context.Context, *ListPeersRequest) (*ListPeersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPeers not implemented")
+}
+func (UnimplementedP2PServiceServer) WatchPeers(*WatchPeersRequest, grpc.ServerStreamingServer[WatchPeersResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchPeers not implemented")
+}
+func (UnimplementedP2PServiceServer) ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListMembers not implemented")
+}
+func (UnimplementedP2PServiceServer) GetMemberAt(context.Context, *GetMemberAtRequest) (*GetMemberAtResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetMemberAt not implemented")
 }
 func (UnimplementedP2PServiceServer) mustEmbedUnimplementedP2PServiceServer() {}
 func (UnimplementedP2PServiceServer) testEmbeddedByValue()                    {}
@@ -150,6 +418,114 @@ func RegisterP2PServiceServer(s grpc.ServiceRegistrar, srv P2PServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&P2PService_ServiceDesc, srv)
+}
+
+func _P2PService_CreateNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).CreateNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_CreateNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).CreateNetwork(ctx, req.(*CreateNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_CreateInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).CreateInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_CreateInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).CreateInvite(ctx, req.(*CreateInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_JoinNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinNetworkRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).JoinNetwork(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_JoinNetwork_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).JoinNetwork(ctx, req.(*JoinNetworkRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_AdmitMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitMemberRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).AdmitMember(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_AdmitMember_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).AdmitMember(ctx, req.(*AdmitMemberRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_PublishLog_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishLogRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).PublishLog(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_PublishLog_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).PublishLog(ctx, req.(*PublishLogRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_FinishJoin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FinishJoinRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).FinishJoin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_FinishJoin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).FinishJoin(ctx, req.(*FinishJoinRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _P2PService_ListNetworks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -206,6 +582,53 @@ func _P2PService_ListPeers_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _P2PService_WatchPeers_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchPeersRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(P2PServiceServer).WatchPeers(m, &grpc.GenericServerStream[WatchPeersRequest, WatchPeersResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type P2PService_WatchPeersServer = grpc.ServerStreamingServer[WatchPeersResponse]
+
+func _P2PService_ListMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).ListMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_ListMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).ListMembers(ctx, req.(*ListMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _P2PService_GetMemberAt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMemberAtRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: P2PService_GetMemberAt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(P2PServiceServer).GetMemberAt(ctx, req.(*GetMemberAtRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // P2PService_ServiceDesc is the grpc.ServiceDesc for P2PService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -213,6 +636,30 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "ahto.p2p.v1.P2PService",
 	HandlerType: (*P2PServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreateNetwork",
+			Handler:    _P2PService_CreateNetwork_Handler,
+		},
+		{
+			MethodName: "CreateInvite",
+			Handler:    _P2PService_CreateInvite_Handler,
+		},
+		{
+			MethodName: "JoinNetwork",
+			Handler:    _P2PService_JoinNetwork_Handler,
+		},
+		{
+			MethodName: "AdmitMember",
+			Handler:    _P2PService_AdmitMember_Handler,
+		},
+		{
+			MethodName: "PublishLog",
+			Handler:    _P2PService_PublishLog_Handler,
+		},
+		{
+			MethodName: "FinishJoin",
+			Handler:    _P2PService_FinishJoin_Handler,
+		},
 		{
 			MethodName: "ListNetworks",
 			Handler:    _P2PService_ListNetworks_Handler,
@@ -225,7 +672,21 @@ var P2PService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListPeers",
 			Handler:    _P2PService_ListPeers_Handler,
 		},
+		{
+			MethodName: "ListMembers",
+			Handler:    _P2PService_ListMembers_Handler,
+		},
+		{
+			MethodName: "GetMemberAt",
+			Handler:    _P2PService_GetMemberAt_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchPeers",
+			Handler:       _P2PService_WatchPeers_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/p2p/v1/p2p.proto",
 }

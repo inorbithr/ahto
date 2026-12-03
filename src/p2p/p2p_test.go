@@ -15,6 +15,8 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/protocol/identify"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func off() *bool { f := false; return &f }
@@ -126,13 +128,7 @@ func TestPeerList(t *testing.T) {
 	if cut := a.SetPeers(listA); len(cut) != 1 || cut[0] != b || connected(a, b) {
 		t.Errorf("SetPeers cut %v, a still has %v", cut, a.Peers())
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for connected(nb, a.ID()) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if connected(nb, a.ID()) {
-		t.Error("b still sees a after the cut")
-	}
+	testwait.Eventually(t, "b sees the cut", func() bool { return !connected(nb, a.ID()) })
 	if err := nb.Start(t.Context()); err == nil {
 		t.Error("b got back in after it was disabled")
 	}
@@ -438,7 +434,7 @@ func TestConnectOldConnection(t *testing.T) {
 
 	nc := start(t, sc, onlyA)
 	c := open(nc)
-	eventually(t, "a closes the stranger's connection", c.IsClosed)
+	testwait.Eventually(t, "a closes the stranger's connection", c.IsClosed)
 	nc.h = staleHost{nc.h, c}
 	if err := nc.connect(t.Context(), *ai); !errors.Is(err, errRefused) {
 		t.Errorf("connect over a connection the peer closed returned %v, want a refusal", err)

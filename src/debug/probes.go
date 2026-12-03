@@ -9,14 +9,17 @@ import (
 	"github.com/inorbithr/ahto/src/internal/ulid"
 )
 
-// The limits on line probes (atlas/studies/0030). They are defaults, not measured: a probe
-// costs the service one atomic load per run of its line while it is not live, and a
+// The limits on line probes (atlas/studies/0030). They began as defaults; PRD 0005 records what
+// they cost (`mise run bench:probe`). A probe costs the service one atomic load per run of its line while it is not live, and a
 // capture of at most probeCaptureMax bytes for each hit.
 const (
 	// ProbesPerBuild is how many probes of one build may be pending or live at once.
 	ProbesPerBuild = 2
-	// ProbeHits is how many hits a probe takes before it is done.
+	// ProbeHits is how many hits a snapshot or logpoint takes before it is done.
 	ProbeHits = 5
+	// RecordHits is how many steps a record probe takes, over all its recordings, before
+	// it is done. One recording keeps at most probe.RecordSteps of them.
+	RecordHits = 64
 	// ProbeTTL is how long a probe waits for approval, and then how long it stays live.
 	ProbeTTL = 30 * time.Minute
 	// ProbeMessageMax is the longest logpoint message, in bytes.
@@ -111,6 +114,9 @@ func (st *Store) createProbe(ctx context.Context, p probeRow) (probeRow, error) 
 	p.CreatedUS = now.UnixMicro()
 	p.ExpiresUS = now.Add(ProbeTTL).UnixMicro()
 	p.MaxHits = ProbeHits
+	if p.Kind == "record" {
+		p.MaxHits = RecordHits
+	}
 	if _, err := st.db.ExecContext(ctx, `INSERT INTO debug_probes (`+probeCols+`)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Service, p.Version, p.File, p.Line, p.Kind, p.Message, p.State, p.RequestedBy, p.ApprovedBy,

@@ -237,7 +237,7 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 		protocol.FromError(err).Write(w)
 		return
 	}
-	rr, err := st.engine.SelectArrow(ctx, sql, rows)
+	rr, err := s.selectArrow(ctx, st.engine, sql, rows)
 	if err != nil {
 		protocol.FromError(s.queryError(ctx, err)).Write(w)
 		return
@@ -265,17 +265,22 @@ func rangeParams(q url.Values) (query.Range, error) {
 		if v == "" {
 			continue
 		}
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			*e.to = time.Unix(n, 0)
-			continue
-		}
-		t, err := time.Parse(time.RFC3339Nano, v)
-		if err != nil {
+		t, ok := parseTime(v)
+		if !ok {
 			return rg, status.Errorf(codes.InvalidArgument, "%s %q is not RFC 3339 or Unix seconds", e.name, v)
 		}
 		*e.to = t
 	}
 	return rg, nil
+}
+
+// parseTime reads v as Unix seconds or RFC 3339, the time forms rangeParams takes.
+func parseTime(v string) (time.Time, bool) {
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+		return time.Unix(n, 0), true
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	return t, err == nil
 }
 
 // intParam is the integer query parameter name, 0 when it is absent.

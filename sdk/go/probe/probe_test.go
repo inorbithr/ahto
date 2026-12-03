@@ -2,7 +2,12 @@ package probe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +98,50 @@ func TestCapture(t *testing.T) {
 	render(&b, v, true)
 	if s := b.String(); strings.Contains(s, "hunter2") || strings.Contains(s, "tok-1") || strings.Contains(s, "s-1") || strings.Contains(s, "private note") {
 		t.Errorf("a secret leaked: %s", s)
+	}
+}
+
+type sub struct {
+	hidden int
+	Name   string
+}
+
+type outer struct {
+	ID    int
+	in    sub
+	Token string
+	deep  struct { //nolint:unused // read by reflection
+		a struct{ b struct{ c struct{ d int } } }
+	}
+}
+
+type panicErr struct{}
+
+func (*panicErr) Error() string { panic("boom") }
+
+func TestCaptureErrorAndStruct(t *testing.T) {
+	cp := capture{left: MaxBytes}
+	var b strings.Builder
+	render(&b, cp.value(Err("err", fmt.Errorf("load: %w", io.EOF))), true)
+	if got := b.String(); got != `{"type":"*fmt.wrapError","error":"load: EOF"}` {
+		t.Errorf("error = %s", got)
+	}
+	if got := cp.value(Err("err", nil)).GetStringValue(); got != "nil" {
+		t.Errorf("nil error = %q", got)
+	}
+	b.Reset()
+	render(&b, cp.value(Err("err", &panicErr{})), true)
+	if !strings.Contains(b.String(), "[Error panicked]") {
+		t.Errorf("a panicking Error = %s", b.String())
+	}
+	if got := cp.value(Err("token", io.EOF)).GetStringValue(); got != redacted {
+		t.Errorf("secret name = %q", got)
+	}
+	b.Reset()
+	render(&b, cp.value(Any("o", outer{ID: 7, in: sub{3, "x"}, Token: "t"})), true)
+	want := `{"ID":7,"in":{"hidden":3,"Name":"x"},"Token":"[redacted]","deep":{"a":{"b":"struct { c struct { d int } }"}}}`
+	if got := b.String(); got != want {
+		t.Errorf("struct = %s\nwant     %s", got, want)
 	}
 }
 
@@ -189,16 +238,20 @@ func TestOffSiteCostsNothing(t *testing.T) {
 }
 
 func TestArm(t *testing.T) {
+	base := hot.Load()
 	s := &Site{file: "/b/internal/cart/total.go", line: 17}
 	exp := time.Now().Add(time.Minute)
 	live := []Probe{
 		{ID: "other", File: "internal/cart/total.go", Line: 18, Kind: "snapshot", MaxHits: 5, ExpireTime: exp},
-		{ID: "rec", File: "internal/cart/total.go", Line: 17, Kind: "record", MaxHits: 5, ExpireTime: exp},
+		{ID: "trace", File: "internal/cart/total.go", Line: 17, Kind: "trace", MaxHits: 5, ExpireTime: exp},
 		{ID: "p1", File: "internal/cart/total.go", Line: 17, Kind: "snapshot", Hits: 3, MaxHits: 5, ExpireTime: exp},
 	}
 	s.arm(live)
 	if p := s.armed.Load(); p == nil || p.id != "p1" || p.left.Load() != 2 {
 		t.Fatalf("armed = %+v, want p1 with 2 hits left", p)
+	}
+	if got := hot.Load() - base; got != 1 || !s.On() {
+		t.Fatalf("an armed site counts %d in hot, on = %v; want 1 and on", got, s.On())
 	}
 	s.armed.Load().left.Store(1) // one hit since; the next poll keeps the count
 	s.arm(live)
@@ -208,6 +261,9 @@ func TestArm(t *testing.T) {
 	s.arm(live[:1])
 	if s.On() {
 		t.Error("a probe no longer listed is still on")
+	}
+	if got := hot.Load() - base; got != 0 {
+		t.Errorf("a disarmed site leaves %d in hot, want 0 (the fast path would stay slow)", got)
 	}
 	s.arm([]Probe{{ID: "spent", File: "internal/cart/total.go", Line: 17, Kind: "logpoint", Hits: 5, MaxHits: 5}})
 	if s.On() {
@@ -222,5 +278,44 @@ func TestStartChecksConfig(t *testing.T) {
 	}
 	if _, err := Start(ctx, Config{Service: "shop", Endpoint: "file:///etc/passwd"}); err == nil {
 		t.Error("Start with a file: endpoint worked")
+	}
+}
+
+// A site made with SiteAt before the service starts its agent follows the agent from then
+// on, and one made after Start joins it at once.
+func TestSiteAtFollowsTheAgent(t *testing.T) {
+	early := SiteAt("/b/shop/cart.go", 17)
+	if early.On() {
+		t.Fatal("a site with no agent is on")
+	}
+	early.Hit(context.Background()) // no agent: nothing happens, no panic
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/probes" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"probes": []Probe{
+				{ID: "p1", File: "shop/cart.go", Line: 17, Kind: "snapshot", MaxHits: 5, ExpireTime: time.Now().Add(time.Minute)},
+				{ID: "p2", File: "shop/cart.go", Line: 18, Kind: "snapshot", MaxHits: 5, ExpireTime: time.Now().Add(time.Minute)},
+			}})
+		}
+	}))
+	defer srv.Close()
+	a, err := Start(context.Background(), Config{Service: "shop", Endpoint: srv.URL, Poll: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := SiteAt("/b/shop/cart.go", 18)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && (!early.On() || !late.On()) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !early.On() || !late.On() {
+		t.Fatalf("early on = %v, late on = %v; both follow the agent", early.On(), late.On())
+	}
+	cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.Close(cctx); err != nil {
+		t.Logf("close: %v", err)
+	}
+	if early.On() || late.On() {
+		t.Error("a site is on after its agent closed")
 	}
 }

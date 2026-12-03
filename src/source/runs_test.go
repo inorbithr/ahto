@@ -2,7 +2,6 @@ package source
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,7 +25,6 @@ import (
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/query"
 	"github.com/inorbithr/ahto/src/runs"
 )
 
@@ -179,7 +177,7 @@ func TestRunTablePermissions(t *testing.T) {
 	if ans.StatusCode == http.StatusOK || strings.Contains(string(body), f.done) {
 		t.Errorf("the Arrow query route read the run table: %d %s", ans.StatusCode, body)
 	}
-	if rr, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT * FROM runs"); err == nil || !errors.Is(err, query.ErrDenied) {
+	if rr, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT * FROM runs"); err == nil || status.Code(err) != codes.PermissionDenied {
 		if rr != nil {
 			rr.Release()
 		}

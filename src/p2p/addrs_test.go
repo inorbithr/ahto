@@ -9,6 +9,8 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 func savedAddrs(t *testing.T, s Settings, n Network) map[string][]string {
@@ -29,7 +31,7 @@ func savedAddrs(t *testing.T, s Settings, n Network) map[string][]string {
 // with A gone it dials B from that file. kad-dht keeps no routing table across restarts,
 // so without the file C would have nobody to ask.
 func TestSavedAddrsReachMember(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeClient)
 	a, b, c := keyFor(t, sa), keyFor(t, sb), keyFor(t, sc)
 	admit(t, l, key, a, "bootstrap")
@@ -52,7 +54,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 	if err := nc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "c connects to b", func() bool { return connected(nc, b) })
+	testwait.Eventually(t, "c connects to b", func() bool { return connected(nc, b) })
 	const learned = "/ip4/127.0.0.1/tcp/1" // learned after the last dial run, so only Close saves it
 	nc.h.Peerstore().AddAddr(b, ma.StringCast(learned), time.Hour)
 	if err := nc.Close(); err != nil {
@@ -73,7 +75,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 	if err := nc2.Start(t.Context()); err == nil {
 		t.Fatal("Start returned nil with the only bootstrap peer down")
 	}
-	eventually(t, "c reaches b from its saved addresses", func() bool { return connected(nc2, b) })
+	testwait.Eventually(t, "c reaches b from its saved addresses", func() bool { return connected(nc2, b) })
 }
 
 // Only live members' addresses are loaded and kept, the last-known ones too once the
@@ -81,7 +83,7 @@ func TestSavedAddrsReachMember(t *testing.T) {
 // node itself, a bad peer id and a bad address are skipped, a member revoked later
 // leaves the file, and an unreadable file is ignored and then replaced.
 func TestSavedAddrsLiveOnly(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	s := testSettings(t, ModeClient)
 	self, live, revoked, stranger := keyFor(t, s), randomID(t), randomID(t), randomID(t)
 	admit(t, l, key, self, "self")

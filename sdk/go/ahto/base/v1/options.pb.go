@@ -37,7 +37,11 @@ type ToolHints struct {
 	// changes a field the caller names, and that history keeps.
 	Destructive *bool `protobuf:"varint,2,opt,name=destructive,proto3,oneof" json:"destructive,omitempty"`
 	// Calling the rpc twice with the same arguments does what calling it once does.
-	Idempotent    *bool `protobuf:"varint,3,opt,name=idempotent,proto3,oneof" json:"idempotent,omitempty"`
+	Idempotent *bool `protobuf:"varint,3,opt,name=idempotent,proto3,oneof" json:"idempotent,omitempty"`
+	// The request or the answer holds a secret (an invite, a one-time code): no replay
+	// store keeps the answer and the call log keeps no arguments or result. Every
+	// identity_ tool is secret without it.
+	Secret        *bool `protobuf:"varint,4,opt,name=secret,proto3,oneof" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -93,6 +97,13 @@ func (x *ToolHints) GetIdempotent() bool {
 	return false
 }
 
+func (x *ToolHints) GetSecret() bool {
+	if x != nil && x.Secret != nil {
+		return *x.Secret
+	}
+	return false
+}
+
 var file_ahto_base_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.MethodOptions)(nil),
@@ -117,17 +128,19 @@ var File_ahto_base_v1_options_proto protoreflect.FileDescriptor
 
 const file_ahto_base_v1_options_proto_rawDesc = "" +
 	"\n" +
-	"\x1aahto/base/v1/options.proto\x12\fahto.base.v1\x1a google/protobuf/descriptor.proto\"\xa6\x01\n" +
+	"\x1aahto/base/v1/options.proto\x12\fahto.base.v1\x1a google/protobuf/descriptor.proto\"\xce\x01\n" +
 	"\tToolHints\x12 \n" +
 	"\tread_only\x18\x01 \x01(\bH\x00R\breadOnly\x88\x01\x01\x12%\n" +
 	"\vdestructive\x18\x02 \x01(\bH\x01R\vdestructive\x88\x01\x01\x12#\n" +
 	"\n" +
 	"idempotent\x18\x03 \x01(\bH\x02R\n" +
-	"idempotent\x88\x01\x01B\f\n" +
+	"idempotent\x88\x01\x01\x12\x1b\n" +
+	"\x06secret\x18\x04 \x01(\bH\x03R\x06secret\x88\x01\x01B\f\n" +
 	"\n" +
 	"_read_onlyB\x0e\n" +
 	"\f_destructiveB\r\n" +
-	"\v_idempotent:M\n" +
+	"\v_idempotentB\t\n" +
+	"\a_secret:M\n" +
 	"\x04tool\x12\x1e.google.protobuf.MethodOptions\x18\xb8\x8e\x03 \x01(\v2\x17.ahto.base.v1.ToolHintsR\x04toolB6Z4github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1b\x06proto3"
 
 var (

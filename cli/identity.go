@@ -21,12 +21,13 @@ import (
 // membership log, and the authority group that commits that log. close shuts all of it
 // down.
 type member struct {
-	svc   *identity.Service
-	log   *p2p.LogV2
-	group *authority.Group
-	owner []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
-	key   ed25519.PrivateKey // the node key, the delegated admin of a network founded here
-	close func()
+	network string // the id of the network whose log this identity serves
+	svc     *identity.Service
+	log     *p2p.LogV2
+	group   *authority.Group
+	owner   []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
+	key     ed25519.PrivateKey // the node key, the delegated admin of a network founded here
+	close   func()
 }
 
 // authorityMember is the identity of network n on node nd, nil (identity off) unless n's
@@ -52,6 +53,13 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 			return nil, err
 		}
 		ca = append([]byte{p2p.KeyEd25519}, pub...)
+	}
+	caKey, err := caHolder(s, n)
+	if err != nil {
+		return nil, err
+	}
+	if caKey != nil && ca == nil {
+		ca = append([]byte{p2p.KeyEd25519}, caKey[ed25519.SeedSize:]...)
 	}
 	boot, err := authorityVoters(n, nd.ID())
 	if err != nil {
@@ -104,7 +112,30 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	svc.Self = nd.ID().String() // the audience of its challenges, so a signature for this node signs in nowhere else
 	svc.Writer, svc.Key = g, nk // invites commit through the group, signed as the network's admin when it was founded here
-	return &member{svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+	if caKey != nil {
+		g.Checkpoints(caKey, n.Authority.CheckpointEvery) // while this node leads
+		svc.CA = caKey                                    // and for `ahto p2p ca checkpoint`
+	}
+	svc.Checkpoints = g // an offline-signed checkpoint needs no CA key here
+	return &member{network: n.ID, svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+}
+
+// caHolder is the CA key of network n when this node is run as the CA holder
+// (authority.checkpoint_every), nil when it is not. The key is the one `ahto p2p ca init`
+// made, and must be the one the config's ca names. A node that holds it knows the CA even
+// when the config does not name it, so the log counts the checkpoints it signs.
+func caHolder(s p2p.Settings, n p2p.Network) (ed25519.PrivateKey, error) {
+	if n.Authority.CheckpointEvery == 0 {
+		return nil, nil
+	}
+	k, _, err := p2p.LoadKey(s.CAKeyPath(n), false)
+	if err != nil {
+		return nil, err
+	}
+	if pub, err := p2p.PublicCA(k); err != nil || (n.CA != "" && pub != n.CA) {
+		return nil, fmt.Errorf("p2p: the CA key at %s is not the config's ca for network %s", s.CAKeyPath(n), n.ID)
+	}
+	return p2p.Ed25519(k)
 }
 
 // founding hands g the founding log `ahto p2p ca init` wrote for n, when there is one, and

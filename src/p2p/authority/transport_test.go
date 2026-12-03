@@ -21,6 +21,7 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // member is one node of a test group on a real libp2p host on loopback.
@@ -143,15 +144,17 @@ func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []r
 // leader waits for one of ms to lead and returns it.
 func leader(tb testing.TB, ms ...*member) *member {
 	tb.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	var lead *member
+	testwait.Eventually(tb, "a leader", func() bool {
 		for _, m := range ms {
 			if m.g.State() == raft.Leader {
-				return m
+				lead = m
+				return true
 			}
 		}
-	}
-	tb.Fatal("no leader")
-	return nil
+		return false
+	})
+	return lead
 }
 
 // apply commits fr on m, the leader. A frame whose commit is lost with the lead is sent
@@ -177,16 +180,18 @@ func lostLead(err error) bool {
 // follows waits for m to hear of a voter that leads and returns it, m itself included.
 func follows(tb testing.TB, m *member) *member {
 	tb.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	var lead *member
+	testwait.Eventually(tb, "a voter that leads", func() bool {
 		addr, _ := m.g.LeaderWithID()
 		for _, o := range m.voters {
 			if string(addr) == o.nd.ID().String() && o.g.State() == raft.Leader {
-				return o
+				lead = o
+				return true
 			}
 		}
-	}
-	tb.Fatal("no leader")
-	return nil
+		return false
+	})
+	return lead
 }
 
 // converge waits for every member to hold want's log.
@@ -329,6 +334,36 @@ func TestCertVoterSet(t *testing.T) {
 		if err := talk(in, l, p); errors.Is(err, network.ErrReset) {
 			t.Fatalf("a voter the certificate names, on %s: reset", p)
 		}
+	}
+}
+
+// A stream a voter opened before a certificate removed it is reset on its next use, not
+// only at the lease's next cut: every lease is closed so no cut can run.
+func TestStreamEndsWithVoter(t *testing.T) {
+	fr, _ := frames(t)
+	net, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	in, out := others(l, ms)[0], others(l, ms)[1]
+	for _, m := range ms {
+		m.le.Close()
+	}
+	s, err := out.nd.Host().NewStream(context.Background(), l.nd.ID(), p2p.Proto(net.ID, "authority"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Reset() }()
+	// The protocol is negotiated on first use: read once so the leader has accepted the stream.
+	_ = s.SetDeadline(time.Now().Add(testL / 8))
+	var timeout interface{ Timeout() bool }
+	if _, err := s.Read(make([]byte, 1)); !errors.As(err, &timeout) {
+		t.Fatalf("a voter's open stream: %v, want it open until the deadline", err)
+	}
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), []*member{l, in}, l, in)
+	_ = s.SetDeadline(time.Now().Add(testL / 8))
+	_, _ = s.Write([]byte{0})
+	if _, err := s.Read(make([]byte, 1)); !errors.Is(err, network.ErrReset) {
+		t.Fatalf("an open stream of a removed voter: %v, want a reset", err)
 	}
 }
 

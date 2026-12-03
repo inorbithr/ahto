@@ -2,6 +2,7 @@ import datetime
 
 from ahto.base.v1 import options_pb2 as _options_pb2
 from google.api import annotations_pb2 as _annotations_pb2
+from google.api import field_behavior_pb2 as _field_behavior_pb2
 from google.protobuf import field_mask_pb2 as _field_mask_pb2
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
@@ -467,12 +468,14 @@ class ListNextRequest(_message.Message):
     def __init__(self, parent_id: _Optional[str] = ..., assignee: _Optional[str] = ..., label: _Optional[str] = ..., repository_id: _Optional[str] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ...) -> None: ...
 
 class ListNextResponse(_message.Message):
-    __slots__ = ("tasks", "next_page_token")
+    __slots__ = ("tasks", "next_page_token", "hint")
     TASKS_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    HINT_FIELD_NUMBER: _ClassVar[int]
     tasks: _containers.RepeatedCompositeFieldContainer[Task]
     next_page_token: str
-    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    hint: str
+    def __init__(self, tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., hint: _Optional[str] = ...) -> None: ...
 
 class PlanTasksRequest(_message.Message):
     __slots__ = ("root_id", "hours_per_day", "start_on", "page_size", "page_token")
@@ -529,16 +532,18 @@ class PlanItem(_message.Message):
     def __init__(self, task_id: _Optional[str] = ..., title: _Optional[str] = ..., hours: _Optional[float] = ..., ends: _Optional[bool] = ..., due_on: _Optional[str] = ...) -> None: ...
 
 class Miss(_message.Message):
-    __slots__ = ("task", "reason", "ends_on", "task_ids")
+    __slots__ = ("task", "reason", "ends_on", "task_ids", "due_on")
     TASK_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     ENDS_ON_FIELD_NUMBER: _ClassVar[int]
     TASK_IDS_FIELD_NUMBER: _ClassVar[int]
+    DUE_ON_FIELD_NUMBER: _ClassVar[int]
     task: Task
     reason: str
     ends_on: str
     task_ids: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., reason: _Optional[str] = ..., ends_on: _Optional[str] = ..., task_ids: _Optional[_Iterable[str]] = ...) -> None: ...
+    due_on: str
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., reason: _Optional[str] = ..., ends_on: _Optional[str] = ..., task_ids: _Optional[_Iterable[str]] = ..., due_on: _Optional[str] = ...) -> None: ...
 
 class GetChainRequest(_message.Message):
     __slots__ = ("root_id", "page_size", "page_token")

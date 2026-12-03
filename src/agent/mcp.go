@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/procgroup"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -62,6 +63,7 @@ func openTools(ctx context.Context, servers map[string]MCPServer, version string
 		} else {
 			cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // G204: the operator names the MCP server command in the config
 			cmd.Env = childEnv(nil, s.Env)
+			procgroup.Kill(cmd)
 			t = &mcp.CommandTransport{Command: cmd}
 		}
 		cs, err := client.Connect(ctx, t, nil)

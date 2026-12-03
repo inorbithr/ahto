@@ -20,6 +20,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/host.sh source-path=SCRIPTDIR
+. "$root/scripts/lib/host.sh"
 HOME_DIR=${HOME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ahto-speed}
 export LAKE=${LAKE:-$HOME_DIR/lake}
 export CRAWL=${CRAWL:-1}
@@ -27,18 +29,16 @@ export CRAWL=${CRAWL:-1}
 mkdir -p "$HOME_DIR"
 
 say() { printf 'speed-publish: %s\n' "$*" >&2; }
-load() {
-	if [[ $(uname) == Darwin ]]; then sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}'
-	else awk '{print $1}' /proc/loadavg; fi
-}
 
 if [[ -n ${MAXLOAD:-} ]]; then
 	deadline=$(( $(date +%s) + ${WAIT:-0} * 60 ))
-	while awk -v l="$(load)" -v m="$MAXLOAD" 'BEGIN { exit !(l > m) }'; do
+	while awk -v l="$(loadavg)" -v m="$MAXLOAD" 'BEGIN { exit !(l > m) }'; do
 		if (( $(date +%s) >= deadline )); then
-			say "load $(load) is above $MAXLOAD; skipped, the last file stays"; exit 0
+			say "load $(loadavg) is above $MAXLOAD; skipped, the last file stays"; exit 0
 		fi
-		sleep 60
+		# A signal that stops only this sleep (exit 143 under set -e) must not end the job: the
+		# next pass checks the load and the deadline again (atlas/rfc/0010, "Found (2026-12-03)").
+		sleep 60 || true
 	done
 fi
 

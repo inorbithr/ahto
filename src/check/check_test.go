@@ -241,3 +241,73 @@ func TestMainHelpAndErrors(t *testing.T) {
 		t.Fatal("an unknown subcommand passed")
 	}
 }
+
+// TestRunOneHidesSecrets runs a check with no Env set: the command must not see a secret
+// of the process's environment, and must still see PATH.
+func TestRunOneHidesSecrets(t *testing.T) {
+	t.Setenv("AHTO_TEST_API_TOKEN", "s3cret")
+	r, _ := fixture(t, basic)
+	out := filepath.Join(t.TempDir(), "env")
+	var buf bytes.Buffer
+	res := r.runOne(context.Background(), State{Check: Check{Name: "env", Run: "env > " + out}, Clean: true}, &prefixed{out: &buf})
+	if res.Outcome != "pass" {
+		t.Fatalf("%+v: %s", res, buf.String())
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "AHTO_TEST_API_TOKEN") || strings.Contains(string(b), "s3cret") {
+		t.Errorf("the check saw the secret:\n%s", b)
+	}
+	if !strings.Contains(string(b), "PATH=") {
+		t.Errorf("the check lost PATH:\n%s", b)
+	}
+}
+
+// TestEnvListPassesNamedVariables runs a check through Load and Repo.Pass, as ahto check
+// does: a variable the file's env list names reaches the check, an unnamed secret does not.
+func TestEnvListPassesNamedVariables(t *testing.T) {
+	t.Setenv("AHTO_TEST_DEPLOY_TOKEN", "named")
+	t.Setenv("AHTO_TEST_OTHER_TOKEN", "unnamed")
+	r, f := fixture(t, `{"env":["AHTO_TEST_DEPLOY_TOKEN"],"groups":{"all":["b.txt"]},"checks":[{"name":"env","run":"env","inputs":["@all"]}]}`)
+	r.Pass = f.Env
+	var buf bytes.Buffer
+	res := r.runOne(context.Background(), State{Check: f.Checks[0], Clean: true}, &prefixed{out: &buf})
+	if res.Outcome != "pass" {
+		t.Fatalf("%+v", res)
+	}
+	got := buf.String()
+	if !strings.Contains(got, "AHTO_TEST_DEPLOY_TOKEN=named") || strings.Contains(got, "AHTO_TEST_OTHER_TOKEN") {
+		t.Errorf("env list not honoured:\n%s", got)
+	}
+}
+
+func TestEnvListRejectsValues(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"env":["A=1"],"checks":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Error("an env entry with a value was accepted")
+	}
+}
+
+// TestGitDoesNotInheritSecrets: the git commands that read the work tree get the
+// allow-listed environment too (a .git/config fsmonitor runs code).
+func TestGitDoesNotInheritSecrets(t *testing.T) {
+	t.Setenv("AHTO_TEST_API_TOKEN", "s3cret")
+	r, _ := fixture(t, basic)
+	out := filepath.Join(t.TempDir(), "fsenv")
+	gittest.Git(t, r.Dir, "config", "core.fsmonitor", "env > "+out+"; true")
+	if _, err := r.git(context.Background(), "status", "--porcelain"); err != nil {
+		t.Log(err)
+	}
+	b, _ := os.ReadFile(out)
+	if strings.Contains(string(b), "s3cret") {
+		t.Errorf("git inherited the secret:\n%s", b)
+	}
+	if len(b) == 0 {
+		t.Error("fsmonitor did not run")
+	}
+}

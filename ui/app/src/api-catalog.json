@@ -11,7 +11,7 @@
     "name": "Dispatch",
     "method": "POST",
     "path": "/v1/agents/dispatch",
-    "description": "Runs an agent for another peer of the network, in a sandbox: the call a gateway makes\nat a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in\na new sandbox of the provider with egress to the model API and egress_hosts only,\nand streams accepted, the events, a patch event and done; an empty message is a\nheartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when\nthis peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo\nis not in agents.dispatch.repos; FAILED_PRECONDITION for a lease that has passed, a\nprovider or agent it does not have; INVALID_ARGUMENT for dir or on set, a repo_url\nthat is not an https or ssh URL, a commit that is not a full hash, or a wildcard\negress host.",
+    "description": "Runs an agent for another peer of the network, in a sandbox: the call a gateway makes\nat a peer when Run has on set. The peer fetches repo_url at commit, runs the agent in\na new sandbox of the provider with egress to the model API and egress_hosts only,\nand streams accepted, the events, a patch event and done; an empty message is a\nheartbeat. Needs a signed-in admin of the network. Errors: PERMISSION_DENIED when\nthis peer takes no dispatched runs (agents.dispatch.accept), is public, or the repo\nis not in agents.dispatch.repos; FAILED_PRECONDITION when accept is on and no sandbox\nprovider is configured, for a lease that has passed, a provider or agent it does not\nhave; INVALID_ARGUMENT for dir or on set, a repo_url\nthat is not an https or ssh URL, a commit that is not a full hash, or a wildcard\negress host.",
     "stream": true
   },
   {
@@ -106,7 +106,7 @@
     "name": "CreateProbe",
     "method": "POST",
     "path": "/v1/debug/probes",
-    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message. Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message\nor a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when\nthe build already has 2 probes pending or live."
+    "description": "Asks a build of a service to capture what it holds at one line, the first few times\nthe line runs, without pausing it. The probe starts pending: it does nothing until a\nperson approves it in the browser (ApproveProbe), and it lapses at expire_time if no\none does. A snapshot captures the line's values; a logpoint writes message; a record\nfollows the call that ran the line and keeps each probe site it runs until it returns\nas a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass\nservice, version, file (as the build reports code.file.path), line and kind.\nINVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or\na snapshot or record with one, or a line the build has no probe site on (when the\nbuild sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build\nalready has 2 probes pending or live."
   },
   {
     "tag": "debug",
@@ -114,6 +114,13 @@
     "method": "GET",
     "path": "/v1/debug/traces",
     "description": "Finds traces, newest first, each with its root span, duration, span count and first\nerror. All filters are optional and combine; page_size 0 is 50, at most 500, and\nnext_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us."
+  },
+  {
+    "tag": "debug",
+    "name": "GetAgentSession",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions/{id}",
+    "description": "One MCP session with the tool calls the log still keeps, oldest first. Arguments and\nresults are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys\nmasked; identity tools keep neither. NOT_FOUND for an unknown or dropped session."
   },
   {
     "tag": "debug",
@@ -131,10 +138,24 @@
   },
   {
     "tag": "debug",
+    "name": "GetProbeSites",
+    "method": "GET",
+    "path": "/v1/debug/probes/sites",
+    "description": "Says which lines of a file the build can probe: the probe sites its build put in the\nfile (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is\nfalse when the build sent no site table (an older build, or one made without the\nwrapper); then CreateProbe does not check lines and sites is empty. file matches by\npath suffix, like a probe's file. NOT_FOUND when the build has a table and no file\nof it matches."
+  },
+  {
+    "tag": "debug",
     "name": "GetTrace",
     "method": "GET",
     "path": "/v1/debug/traces/{trace_id}",
     "description": "Returns one trace: every span with its attributes, events and code, and the logs that\ncarry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);\nNOT_FOUND when the store no longer has it."
+  },
+  {
+    "tag": "debug",
+    "name": "ListAgentSessions",
+    "method": "GET",
+    "path": "/v1/debug/agent/sessions",
+    "description": "Lists the MCP sessions this gateway has served since it started, newest call first,\nwithout their calls. The log is kept in memory on a loopback gateway only: a public\ngateway or one that allows remote callers keeps none. MCP clients never see this rpc.\nSSE and stdio sessions are the MCP session; stateless HTTP calls from one client are\ngrouped into a session until 30 minutes pass with no call."
   },
   {
     "tag": "debug",
@@ -275,49 +296,64 @@
     "name": "AcceptInvite",
     "method": "POST",
     "path": "/v1/identity/invites/accept",
-    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready."
+    "description": "Joins the network with an invite: creates the person and their first credential,\nstarts a session and returns both. Pass the invite's token, a nonce from\nCreateSignInChallenge that the credential signed, a display_name and the credential.\nNeeds no session. UNAUTHENTICATED when the invite is unknown, used, revoked or\nexpired; FAILED_PRECONDITION when it was used meanwhile or the key is a credential\nalready.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "AddCredential",
     "method": "POST",
     "path": "/v1/identity/credentials",
-    "description": "Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce\nfrom CreateSignInChallenge and the new credential with its proof that its holder has\nthe key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED\notherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to\nthe membership log."
+    "description": "Adds a device key or a passkey to the signed-in person and returns it. Pass a nonce\nfrom CreateSignInChallenge and the new credential with its proof that its holder has\nthe key. The caller must have signed in within the last 5 minutes (UNAUTHENTICATED\notherwise). FAILED_PRECONDITION when the key or passkey is bound already. Writes to\nthe membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "AdmitWorkload",
     "method": "POST",
     "path": "/v1/identity/workloads",
-    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log."
+    "description": "Admits a service principal by its peer id and returns it. It gets no role until\nGrantRole gives it one (default deny). Admins only. Writes to the membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CancelQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/cancel",
-    "description": "Cancels an open quorum request, which frees its slot at once, and returns the request\nin state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that\nid."
+    "description": "Cancels an open quorum request, which frees its slot at once, and returns the request\nin state CANCELLED. Admins only. FAILED_PRECONDITION when no open request has that\nid.",
+    "secret": true
+  },
+  {
+    "tag": "identity",
+    "name": "CheckpointLog",
+    "method": "POST",
+    "path": "/v1/identity/checkpoint",
+    "description": "Appends one CA-signed checkpoint entry to the membership log now, so a node with no\nmarker can start from it instead of replaying the log. Admins only. It works only on\na node that holds the network's CA key (the run mode that sets authority.checkpoint_every\nloads it); any other node answers FailedPrecondition. Or, with draft set, answers an\nunsigned checkpoint draft for the CA to sign offline, and with signed set commits the\nentry the CA signed from it; those two work on any member of the authority group.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateInvite",
     "method": "POST",
     "path": "/v1/identity/invites",
-    "description": "Creates an invite for a new person with a role and returns the invite and its token.\nThe token is in this answer only; the log keeps its hash. The invite lives for ttl, 0\nmeaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a\nrole that is not admin or member or a ttl over the longest an invite may live."
+    "description": "Creates an invite for a new person with a role and returns the invite and its token.\nThe token is in this answer only; the log keeps its hash. The invite lives for ttl, 0\nmeaning 7 days. Admins only. Writes to the membership log. INVALID_ARGUMENT for a\nrole that is not admin or member or a ttl over the longest an invite may live.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateOneTimeCode",
     "method": "POST",
     "path": "/v1/identity/signin/code",
-    "description": "Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge\nfrom CreateSignInChallenge and gets a code that signs one browser in as the node\nowner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no\nsession, but works over loopback only: it is refused from any other address, and\nwhenever allow_remote is true."
+    "description": "Returns the one-time code that `ahto ui` prints. The node's own key signs a challenge\nfrom CreateSignInChallenge and gets a code that signs one browser in as the node\nowner through VerifySignIn within 5 minutes. A new code replaces the last. Needs no\nsession, but works over loopback only: it is refused from any other address, and\nwhenever allow_remote is true.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "CreateSignInChallenge",
     "method": "POST",
     "path": "/v1/identity/signin/challenge",
-    "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input."
+    "description": "Creates a sign-in challenge and returns its one-time nonce, the network fingerprint\nand the relying party id. The nonce is valid for 5 minutes and bound to this network\nand the caller's origin. The device key or passkey signs it, and VerifySignIn checks\nthe signature. Needs no session and takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
@@ -325,154 +361,214 @@
     "method": "GET",
     "path": "/v1/identity/audit/export",
     "description": "Streams the audit events of a time range, oldest first, one per message, for a SIEM\nor an archive. Admins only. Server stream: it ends after the last event up to until\n(or now).",
-    "stream": true
+    "stream": true,
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetAuthorityStatus",
     "method": "GET",
     "path": "/v1/identity/authority",
-    "description": "Returns the network's authority as this node sees it: the lease state and expiry, the\nepoch and its certificate, the group of nodes and which are reachable, the newest log\nentry applied, and the outage policy. \"Reconnecting\" in the UI is lease_state\nRECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log\nand identity is off. Takes no input."
+    "description": "Returns the network's authority as this node sees it: the lease state and expiry, the\nepoch and its certificate, the group of nodes and which are reachable, the newest log\nentry applied, and the outage policy. \"Reconnecting\" in the UI is lease_state\nRECONNECTING; nobody is signed out. lease_state OFF means the network has no v2 log\nand identity is off. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetNetworkPolicy",
     "method": "GET",
     "path": "/v1/identity/policy",
-    "description": "Returns the network-wide rules: the session profile and its timeouts, the outage\npolicy and the passkey authenticator rules. Takes no input."
+    "description": "Returns the network-wide rules: the session profile and its timeouts, the outage\npolicy and the passkey authenticator rules. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetPerson",
     "method": "GET",
     "path": "/v1/identity/persons/{id}",
-    "description": "Returns one person with their roles (grants), by id. Anyone may read themselves;\nanother person is for an admin, and NOT_FOUND for anyone else, so ids cannot be\nprobed."
+    "description": "Returns one person with their roles (grants), by id. Anyone may read themselves;\nanother person is for an admin, and NOT_FOUND for anyone else, so ids cannot be\nprobed.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GetSession",
     "method": "GET",
     "path": "/v1/identity/session",
-    "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth."
+    "description": "Returns the caller's session and person. UNAUTHENTICATED when there is none. Works\nfor a session that needs reauthentication, so a client can read needs_reauth.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "GrantRole",
     "method": "POST",
     "path": "/v1/identity/roles/grant",
-    "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log."
+    "description": "Grants a role (admin or member) to a person or a workload and returns the grant.\nresource is a glob over a repository name, and empty means the whole network. Admins\nonly. Writes to the membership log.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListAuditEvents",
     "method": "GET",
     "path": "/v1/identity/audit",
-    "description": "Lists audit events, newest first: who did what, with which outcome, never the\nrequest's content. Filter by action, person and time range (since, until). Admins\nonly. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and\ntotal_size counts them all."
+    "description": "Lists audit events, newest first: who did what, with which outcome, never the\nrequest's content. Filter by action, person and time range (since, until). Admins\nonly. Paged: page_size 0 means 50, at most 200; next_page_token reads on, and\ntotal_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListCredentials",
     "method": "GET",
     "path": "/v1/identity/credentials",
-    "description": "Lists the live device keys and passkeys ordered by key: of person_id when set, else\nof the whole network for an admin and the caller's own for anyone else. Only an admin\nmay name another person. The log keeps no label or times for a credential, so those\nstay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on."
+    "description": "Lists the live device keys and passkeys ordered by key: of person_id when set, else\nof the whole network for an admin and the caller's own for anyone else. Only an admin\nmay name another person. The log keeps no label or times for a credential, so those\nstay empty. Paged: page_size 0 means 50, at most 200; next_page_token reads on.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListGuardians",
     "method": "GET",
     "path": "/v1/identity/guardians",
-    "description": "Lists the guardians who can recover the network, the threshold, when a rehearsal last\npassed and the quorum requests still open. Admins only. Takes no input."
+    "description": "Lists the guardians who can recover the network, the threshold, when a rehearsal last\npassed and the quorum requests still open. Admins only. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListInvites",
     "method": "GET",
     "path": "/v1/identity/invites",
-    "description": "Lists the invites of the network, open and used, oldest first. Admins only. Paged:\npage_size 0 means 50, at most 200; next_page_token reads on, and total_size counts\nthem all."
+    "description": "Lists the invites of the network, open and used, oldest first. Admins only. Paged:\npage_size 0 means 50, at most 200; next_page_token reads on, and total_size counts\nthem all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListPersons",
     "method": "GET",
     "path": "/v1/identity/persons",
-    "description": "Lists the people in the network in the order they were admitted: everyone for an\nadmin, only the caller for anyone else. Revoked people are left out unless\ninclude_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token\nreads on, and total_size counts them all."
+    "description": "Lists the people in the network in the order they were admitted: everyone for an\nadmin, only the caller for anyone else. Revoked people are left out unless\ninclude_revoked is set. Paged: page_size 0 means 50, at most 200; next_page_token\nreads on, and total_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListSessions",
     "method": "GET",
     "path": "/v1/identity/sessions",
-    "description": "Lists the sessions on this node, newest first: the caller's own, or, for an admin who\nnames person_id, another person's. Sessions are kept on this node only, not in the\nnetwork's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,\nand total_size counts them all."
+    "description": "Lists the sessions on this node, newest first: the caller's own, or, for an admin who\nnames person_id, another person's. Sessions are kept on this node only, not in the\nnetwork's log. Paged: page_size 0 means 50, at most 200; next_page_token reads on,\nand total_size counts them all.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "ListWorkloads",
     "method": "GET",
     "path": "/v1/identity/workloads",
-    "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non."
+    "description": "Lists the workloads, that is the service principals such as build nodes. A workload\nis never a person. Paged: page_size 0 means 50, at most 200; next_page_token reads\non.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "Revoke",
     "method": "POST",
     "path": "/v1/identity/revoke",
-    "description": "Revokes a person, a credential, a workload or an invite, whichever target names, and\nreturns its position in the log. Open sessions and streams of what is revoked end at\nonce on every node the authority reaches. Pass a short reason with no names or\npersonal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when\nit would revoke the last admin or an invite that is used already."
+    "description": "Revokes a person, a credential, a workload or an invite, whichever target names, and\nreturns its position in the log. Open sessions and streams of what is revoked end at\nonce on every node the authority reaches. Pass a short reason with no names or\npersonal data: it is kept in the log for good. Admins only. FAILED_PRECONDITION when\nit would revoke the last admin or an invite that is used already.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "RevokeRole",
     "method": "POST",
     "path": "/v1/identity/roles/revoke",
-    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin."
+    "description": "Takes back a grant by its id and returns nothing. Admins only. NOT_FOUND for an\nunknown grant; FAILED_PRECONDITION when it would leave the network with no admin.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "RevokeSession",
     "method": "POST",
     "path": "/v1/identity/sessions/revoke",
-    "description": "Ends one session on this node by its id and returns nothing. A member may end only\ntheir own sessions; an admin may end any. Needs no lease, since sessions are local.\nErrors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is\nno such session."
+    "description": "Ends one session on this node by its id and returns nothing. A member may end only\ntheir own sessions; an admin may end any. Needs no lease, since sessions are local.\nErrors: INVALID_ARGUMENT for an id that is not a session id; NOT_FOUND when there is\nno such session.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SetGuardians",
     "method": "POST",
     "path": "/v1/identity/guardians",
-    "description": "Proposes a new guardian set and threshold and returns the quorum request that carries\nit. The set replaces the one in force and applies once enough current guardians sign\nthe request (SignQuorumRequest). Admins only."
+    "description": "Proposes a new guardian set and threshold and returns the quorum request that carries\nit. The set replaces the one in force and applies once enough current guardians sign\nthe request (SignQuorumRequest). Admins only.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SetNetworkPolicy",
     "method": "POST",
     "path": "/v1/identity/policy",
-    "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey."
+    "description": "Changes the network-wide rules and returns the policy now in force. A field left\nUNSPECIFIED or zero keeps its value. Admins only. Writes to the membership log. names\nand epoch_lifetime are not served yet: setting them is UNIMPLEMENTED.\nFAILED_PRECONDITION when the change would refuse the caller's own passkey.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SignOut",
     "method": "POST",
     "path": "/v1/identity/signout",
-    "description": "Ends the caller's own session and clears the session cookie. Takes no input and\nreturns nothing. Works for a session that needs reauthentication."
+    "description": "Ends the caller's own session and clears the session cookie. Takes no input and\nreturns nothing. Works for a session that needs reauthentication.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "SignQuorumRequest",
     "method": "POST",
     "path": "/v1/identity/quorum/{id}/sign",
-    "description": "Adds one guardian's signature to an open quorum request (a guardian change or a\nrehearsal) and returns the request. Pass the request's id, the guardian's fingerprint\nand its signature over the request's payload. The signature is the authority, so any\nsigned-in caller may hand it in. FAILED_PRECONDITION when no open request has that\nid."
+    "description": "Adds one guardian's signature to an open quorum request (a guardian change or a\nrehearsal) and returns the request. Pass the request's id, the guardian's fingerprint\nand its signature over the request's payload. The signature is the authority, so any\nsigned-in caller may hand it in. FAILED_PRECONDITION when no open request has that\nid.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "StartRecoveryRehearsal",
     "method": "POST",
     "path": "/v1/identity/guardians/rehearsal",
-    "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input."
+    "description": "Starts a recovery rehearsal and returns its quorum request. The guardians sign a\nthrowaway successor, which proves the network can be recovered; it passes once the\nthreshold have signed (SignQuorumRequest). Admins only. Takes no input.",
+    "secret": true
   },
   {
     "tag": "identity",
     "name": "VerifySignIn",
     "method": "POST",
     "path": "/v1/identity/signin",
-    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection."
+    "description": "Checks a signed challenge (a device key signature, a passkey assertion or the local\none-time code) and starts a session, returning the session and the person. The\nsession secret is set as a cookie, never in the answer. With a session cookie present\nit renews that session instead: the one tap the enterprise profile asks for after an\nhour idle. Needs no session. The one-time code is refused whenever allow_remote is\ntrue, and over a remote connection.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "AdmitMember",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/members",
+    "description": "Admits a peer into a network's membership log, the way `ahto p2p admit` does, signed\nwith the CA key on this node: it adds the entry (or changes the member), and for a\nnetwork with a pre-shared key, given the joiner's grant_key, seals the key to that node\nand returns it as `grant`. The running node reads the new entry at once; PublishLog\nsends it out. The grant is shown once and never logged. Errors: INVALID_ARGUMENT for\na bad peer id, role, grant key or ttl, a peer under a spent invite, or no CA key,\nno log or no psk here; INTERNAL for a failure reading or writing local files.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "CreateInvite",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/invites",
+    "description": "Makes an invite for a network, signed by the CA key on this node, the way `ahto p2p\ninvite` does. The response carries the invite, the fingerprint (send it apart from the\ninvite) and whether the network has a pre-shared key (the invite never carries it).\nNothing is stored: the invite is shown once, and the gateway does not log it. The invite grants nothing until an admin admits the joiner.\nErrors: INVALID_ARGUMENT for an empty network, a ttl over 168 hours, no bootstrap peer,\nno CA key here or no membership log yet; INTERNAL for a failure reading local files.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "CreateNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks",
+    "description": "Makes a Personal network on this node, the way `ahto p2p init --save` does: adds a\nnetwork that admits from a peer list (no CA) to the saved settings and makes this\nnode's key for it. The response carries the peer ID to give the other nodes. The\nnetwork starts at the next restart of the gateway. Errors: INVALID_ARGUMENT for an\nempty or bad id; ALREADY_EXISTS for a network that exists already; FAILED_PRECONDITION\nfor a settings file that cannot take it (none saved, set by hand, unreadable); INTERNAL\nwhen the key or the settings file cannot be written."
+  },
+  {
+    "tag": "p2p",
+    "name": "FinishJoin",
+    "method": "POST",
+    "path": "/v1/p2p/networks:finish-join",
+    "description": "Finishes a join to a network with a pre-shared key, the way `ahto p2p join --grant`\ndoes: opens the grant the admin's AdmitMember made for this node, checks it against\nthis node's membership log and writes the key file. The grant is not stored or logged.\nThe network starts, or restarts, at the next restart of the gateway. Errors:\nINVALID_ARGUMENT for a grant that does not read, open or match this node's log, an\nexpired one, or for a network this node has not joined.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "GetMemberAt",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members/{peer_id}/at",
+    "description": "Says what the network's membership log held about one peer at a past time: the log\nentries stamped at or before `at`, applied in order. It is the question a signed\ndocument asks (\"was this key a live member when it signed?\"), so it answers about one\npeer, not the list ListMembers gives. Errors: INVALID_ARGUMENT for an empty network,\na peer_id that does not parse, or no `at`; NOT_FOUND for a network this node does not\nrun; FAILED_PRECONDITION for a network that does not admit by log."
   },
   {
     "tag": "p2p",
@@ -480,6 +576,21 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/self",
     "description": "Returns what this node knows about itself in one network: peer ID, mode, the\naddresses it listens on and the ones it gives others, reachability and its bootstrap\npeers. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network this\nnode does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "JoinNetwork",
+    "method": "POST",
+    "path": "/v1/p2p/networks:join",
+    "description": "Joins a network from an invite, the way `ahto p2p join` does: checks the signature,\nthe expiry and the fingerprint, adds the network to the saved settings, writes the\nmembership log's first entry and makes this node's key for it. The response carries\nthe peer ID for the admin to admit. The network starts at the next restart of the\ngateway. The invite is not stored or logged. For a network with a pre-shared key the\nresponse also carries a grant key for the admin's `admit --grant`. Errors: INVALID_ARGUMENT\nfor an invite that does not read, verify or match the fingerprint, an expired one;\nALREADY_EXISTS for a network in the settings already; FAILED_PRECONDITION\nfor a settings file that cannot take it; INTERNAL when the key or the file cannot be written.",
+    "secret": true
+  },
+  {
+    "tag": "p2p",
+    "name": "ListMembers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/members",
+    "description": "Lists the members the network's membership log names, revoked and expired ones too,\nby name then peer ID, with whether each is connected now. A member that is offline\nis listed; ListPeers shows only the connected. Empty for a network that does not\nadmit by log. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for a network\nthis node does not run."
   },
   {
     "tag": "p2p",
@@ -494,6 +605,21 @@
     "method": "GET",
     "path": "/v1/p2p/networks/{network}/peers",
     "description": "Lists the peers connected in one network, by peer ID, with their name, addresses,\ndirection and latency. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND for\na network this node does not run."
+  },
+  {
+    "tag": "p2p",
+    "name": "PublishLog",
+    "method": "POST",
+    "path": "/v1/p2p/networks/{network}/log:publish",
+    "description": "Hands the membership log to `to`, or when it is empty to the peers this node is connected\nto now (the CLI has no running node and uses the bootstrap peers), the way `ahto p2p publish`\ndoes, from a short-lived client node with this node's key. Errors: INVALID_ARGUMENT\nfor no log, no target or a target that does not read; UNAVAILABLE when no peer took it."
+  },
+  {
+    "tag": "p2p",
+    "name": "WatchPeers",
+    "method": "GET",
+    "path": "/v1/p2p/networks/{network}/peers/watch",
+    "description": "Streams the peers connected in one network: first the list ListPeers gives, then the\nwhole list again each time a peer joins or leaves or one changes its name, addresses\nor direction. Latency alone does not send a message. The node compares once a second.\nIt never ends by itself; it ends when the caller goes away. Over REST it is a\nserver-sent event stream. Errors: INVALID_ARGUMENT for an empty network; NOT_FOUND\nfor a network this node does not run.",
+    "stream": true
   },
   {
     "tag": "security",
@@ -663,7 +789,7 @@
     "name": "ListAuthors",
     "method": "GET",
     "path": "/v1/source/authors",
-    "description": "Lists every author of the commits that change a file or a directory along the\nfirst-parent history of a commit, the most commits first, with the author times of\ntheir first and last such commit."
+    "description": "Lists every author of the commits that change a file or a directory in the full\nhistory reachable from a commit (not only its first-parent chain), merges left out,\nthe most commits first, with the author times of their first and last such commit."
   },
   {
     "tag": "source",

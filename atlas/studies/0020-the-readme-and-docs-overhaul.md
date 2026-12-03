@@ -405,3 +405,220 @@ minutes.
   `SHA256SUMS` and printed `ahto version v0.1.2`.
 - On a Mac (darwin/arm64), `ahto-darwin-arm64` was installed by the new `ahto upgrade`
   (ADR 0018), its sha256 matched `SHA256SUMS`, and it printed `ahto version v0.1.2`.
+
+## Fifth pass (2026-12-02): a problem statement and a social preview
+
+### Found (main 66af442, 2026-12-02)
+
+- The README opened by saying what ahto is, but never said what problem it solves. The
+  feature list was in "What you get", after Quick start, so a first-time visitor had to
+  work out why they would want it.
+- The repository had no custom social preview (`usesCustomOpenGraphImage` was false), so a
+  shared link showed GitHub's generic card.
+
+### Decided
+
+- Add one plain sentence on the problem and five short lines under the intro, condensed
+  from the intro and "What you get" and linked to that section, so the long list is not
+  repeated. Only lines 1 to 28 change, which keeps the change clear of edits to Quick start.
+- Make the preview from the card that ahto.dev already uses: its page (`tools/og/card.html`
+  in the site repository, rendered with headless Chrome) with the same mark, headline
+  colours and fonts, at GitHub's recommended 1280 by 640, with the one-line description and
+  the existing query screenshot from `docs/images/`.
+- The image is kept in `docs/images/social-preview.png`. Uploading it in the repository
+  settings is a separate step for the owner.
+
+### Built
+
+- `README.md`: the problem sentence and five feature lines.
+- `docs/images/social-preview.png`: 1280 by 640 PNG, 160 KB, text inside a 40 px margin.
+
+## Sixth pass (2026-12-02): the first screen says what ahto does for an agent
+
+### Found (main 0ab08ce, 2026-12-02)
+
+- The README's first screen (title to the "Quick start" heading) was 38 lines of what ahto
+  is made of: an engine description, a feature list and a pointer to "What you get". It
+  never showed an agent's question or answer, so a reader could not see what changes for
+  an agent that today runs `git log` and `grep` itself. The whole file was 189 lines.
+- Everything the long README sections said is already held by a page under `docs/`:
+  the install guide and `ahto upgrade` ([getting-started](../../docs/getting-started.md)),
+  every surface, path and port of the gateway ([gateway](../../docs/gateway.md)), `ahto setup`
+  and its agents ([getting-started](../../docs/getting-started.md#connect-a-coding-agent)),
+  and the Noir licence note ([parsing](../../docs/parsing.md)). No text had to move.
+- The in-app docs are cut from the README: each `## ` heading is a page with a fixed slug in
+  `ui/app/src/docs-data.ts` (`quick-start`, `what-you-get`, `the-api`, `languages`,
+  `licence`), and `docs/parsing.md` links to `../README.md#languages`. Renaming or dropping
+  one of those headings would change a published address.
+
+### Decided
+
+- The first screen is a title, a one-line problem, two lines on what ahto keeps, one worked
+  MCP call with its measured time, one line on what it needs (nothing) and two links.
+- Quick start, What you get, The API (which now opens with the agent endpoint and
+  `ahto setup`), Languages, More and Licence keep their headings and so their addresses.
+  Each section is cut to what a reader needs to start and links to the page that holds the
+  rest.
+- The example is a real call, not a mock-up: the numbers come from the measurement below,
+  and the answer rows are cut from a real answer.
+
+### Measured (2026-12-02)
+
+Method: `ahto crawl https://github.com/golang/example` into a fresh lake (76 commits, 91
+files parsed), `ahto serve --no-ui` on a loopback port, then `curl` (`time_total`) of the
+MCP `tools/call` `function_call` with `name: explain_symbol` and `args.name` set to one
+symbol, on an Apple M4 Pro, ahto v0.1.4-31-gc1e364c.
+
+| Symbol | First call (ms) |
+|---|---|
+| `cleanListing` | 63 |
+| `leadingTabs` | 88 |
+| `queryHandler` | 71 |
+| `addDocumentsHandler` | 55 |
+| `include` | 59 |
+| `ServeHTTP` | 79 |
+
+The first call of a symbol runs the query (55 to 88 ms, median 67 ms). A repeat of the same
+call for the same commit is answered from memory: five repeats of `cleanListing` took 1 to 7
+ms. The README states the first-call range only. This is the method of study 0008 (a fresh
+request, the process already running) on a small repository; it is not the `scripts/speed.sh`
+golang/go benchmark and says nothing about a large history. The answer for `cleanListing`
+had 22 rows: 1 definition, 1 doc, 1 caller, 5 callees, 7 history, 3 owners and 4 co-changes,
+and no tests (the symbol has none).
+
+### Built
+
+- `README.md`: 189 lines to 175. The first screen (the lines before the "Quick start"
+  heading) went from 38 lines to 51, because it now holds the example; most of the old 38
+  were a feature list that "What you get" repeats. Section bodies, in lines: Quick start 33
+  to 22, What you get 56 to 46 (including the private screenshot table), The API 17 to 15,
+  Licence 11 to 7; Languages and More are unchanged.
+- Checked: `scripts/docs-public.sh`, and that every link target and anchor in the README
+  exists.
+- The decision is recorded as ADR 0040.
+
+## Seventh pass: Quick start shows what an engineer does first (2026-12-02)
+
+### Why
+
+Quick start ended in an SQL author count and `ahto serve`. It did not show connecting a
+coding agent or any of what ahto answers, and the README had no map of the CLI.
+
+### Changed
+
+- Quick start: install, `ahto crawl`, `ahto setup`, then three engineer commands
+  (`ahto function call explain_symbol name=cleanListing`, `ahto security posture`,
+  `ahto history gotypes/weave.go`), then `ahto serve`. SQL is one sentence below it.
+- New `### What the CLI covers` table (level 3, so it stays inside the Quick start page of the
+  in-app docs; the level-2 headings and their addresses are unchanged, ADR 0040). Groups and
+  wording come from `ahto --help` of `v0.1.4-55-ga05ed396`; every command in it is in that
+  build. Notes taken from the docs, not from the README: agents are off by default and a run
+  on a peer needs Linux and Firecracker (`docs/agents.md`); lake data does not move between
+  peers yet (`docs/networking.md`). Neither doc says "experimental", so the README does not.
+- "What you get" and "The API" became tables; the `ahto setup` block left "The API" (Quick
+  start has it); "Languages" lost a sentence the table repeats. "One call, not ten" and the
+  private blocks are unchanged (diffed).
+
+### Measured (2026-12-02, Apple M-series laptop, ahto v0.1.4-55-ga05ed396, lake of golang/example)
+
+| Command | Exit | Wall time |
+|---|---|---|
+| `ahto crawl https://github.com/golang/example` (fresh lake) | 0 | 3.07 s |
+| `ahto setup --dry-run` | 0 | 1.30 s |
+| `ahto function call explain_symbol name=cleanListing` | 0 | 0.23 to 0.28 s (24 lines) |
+| `ahto security posture` | 0 | 0.76 to 1.05 s (16 lines) |
+| `ahto history gotypes/weave.go` | 0 | 0.07 to 0.18 s (5 lines) |
+| `ahto query sql "select count(*) from commits"` | 0 | prints 76 |
+
+`ahto security findings` (2 lines) and `ahto function call hot_files limit=5` also ran; they
+are not in the README. `ahto security scan .` fails on a directory with a dotted skill link,
+so it is not shown.
+
+| README.md | Before | After |
+|---|---|---|
+| Lines | 175 | 209 |
+| Words (`wc -w`, private blocks included) | 980 | 1485 |
+| Code fences (lines of three backticks) | 10 (5 blocks) | 8 (4 blocks) |
+
+The README grew because the CLI table the pass asked for is about 25 lines and 450 words;
+the other sections got shorter. Verified: `scripts/docs-public.sh` passes, every `docs/` and
+`atlas/` link and anchor in the README resolves, `keel-check` exits 0.
+
+### Duplicate found
+
+`docs/commands.md` already lists every command by the same groups. The README table is a
+shortened copy that links to it; if the two drift, `docs/commands.md` is the source.
+
+## Eighth pass: `ahto -h` groups follow the workflow and setup comes first (2026-12-02)
+
+### Why
+
+`ahto -h` printed its command groups as Lake, Query, Serve, Setup, Tools: alphabetical,
+because urfave/cli v3.14.0 sorts categories by name (`command_setup.go`) whatever order
+`Commands` has. `ahto setup`, without which no coding agent sees ahto, sat in "Serve" after
+`serve`, and "Setup" held doctor, version, config and upgrade, not `setup`. The README table
+and `docs/commands.md` copied that order.
+
+### Decided
+
+- Seven groups in the order a person meets them: Start here (setup, crawl, serve), Ask the
+  lake, Look after the lake, Gateway, Agents and peers, Look after ahto, Tools.
+- ahto prints the groups in the order of their first command in `Commands`. urfave's named
+  template `visibleCommandCategoryTemplate` cannot be redefined (it is parsed after the root
+  template), so `wrapHelp` swaps the root template's reference to it for an inline copy that
+  ranges over `groups`, a function that sorts `VisibleCategories()` by that position. No fork
+  and no new dependency.
+- Quick start runs `ahto setup` before `ahto crawl`, and the README table and
+  `docs/commands.md` use the same seven groups with `setup` first. Anchors that named the old
+  groups (`#query`, `#lake`, `#serve`) now name the new ones.
+
+### Measured (2026-12-02, Apple M-series laptop)
+
+| `ahto -h` | Before | After |
+|---|---|---|
+| Groups, in print order | Lake, Query, Serve, Setup, Tools | Start here, Ask the lake, Look after the lake, Gateway, Agents and peers, Look after ahto, Tools |
+| Where `setup` is | 3rd group, after `serve` | first command of the first group |
+| Lines over 100 columns | 1 (`write-token` usage, 104) | 0 |
+| Wall time, 5 runs | 0.07, 0.03, 0.03, 0.03, 0.03 s | 0.03 s each |
+
+### Found and fixed
+
+`TestHelp` checked the width of every subcommand's help but not the root help, so the
+104-column `write-token` line passed. The test now checks the root help the same way and
+asserts the seven groups in order with `setup` first; it failed on the old usage line and
+passes now. `go test ./cli/` passes, `scripts/docs-public.sh` passes.
+
+## Ninth pass: a shorter CLI section and a tidier top (2026-12-03)
+
+### Why
+
+The `### What the CLI covers` table repeated what Quick start shows and what
+`docs/commands.md` holds, the install-redirect note sat after it, the example was one dense
+line of JSON, and the top ended in a tagline, a link line, a picture and the status line in
+that order.
+
+### Changed
+
+- `README.md`: 214 to 177 lines. The CLI table is gone; Quick start keeps the short command
+  list (comments aligned) and one sentence sending readers to `docs/commands.md`. "Start with
+  `ahto setup`: without it your coding agents do not see ahto" is said once, there.
+- Before the table went, every group and command in it was checked against
+  `docs/commands.md`: all were there. The one note only the table had (agents are off by
+  default and a run on a peer needs Linux and Firecracker) moved into the `agent run` row of
+  `docs/commands.md`.
+- The install-redirect note (`ahto.dev/install.sh` redirects to the newest release's
+  `get.sh`) is dropped from the README: `docs/getting-started.md` already says it, inside a
+  private block, in its Install section.
+- "One call, not ten": the `function_call` JSON is pretty-printed (2 spaces, one key per
+  line) and the answer block has aligned columns. No number or text of the answer changed.
+- Order of the top: title, the two intro sentences, the one-liner and the demo and Quick
+  start links, the picture, "One call, not ten", the status line, then Quick start. The
+  level-2 headings are unchanged (ADR 0040); the in-app docs overview now holds the status
+  line after the example.
+- RFC 0001 named the removed table; that sentence now says it was removed.
+
+### Proof
+
+`scripts/docs-public.sh` passes; every relative link in `README.md` and `docs/commands.md`
+resolves; the README renders through GitHub's markdown API with its tables and code blocks
+intact.

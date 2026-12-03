@@ -1603,9 +1603,52 @@ and `query_table('…')` could run a recursive query or `files_at` that the chec
 case in its parse, so `QUERY(...)` and `"query"(...)` are refused too. `TestSelectReadOnly`
 holds each form; all five failed before the change. The decision is ADR 0026.
 
-Not built: running each client query in its own process with an OS memory and CPU cap.
-Today the time limit, the row limit and the memory limit are DuckDB's own, inside the
-server process.
+Each client query runs in its own process (built 2026-12-02, issue 289). A gateway started
+by `ahto` re-executes its own binary as `ahto __query-worker` for a client SELECT: the
+parent writes the request (settings, email salt, SQL, row and chunk limits, timeout, caps) as
+gob on the child's stdin, and the child answers with gob frames on stdout, each a marshalled
+`StreamQueryResponse` or `google.rpc.Status`, so the rows reach the client over the path
+they used before and no second cell conversion exists (`src/source/isolate.go`,
+`isolate_unix.go`). The worker opens the lake read-only with the same views and lockdown,
+and its DuckDB memory limit is the `lake.limits.query_memory` share (in public mode divided
+by `query_running`). It runs under three caps:
+
+- wall time: the parent kills the worker's process group with SIGKILL when the query's
+  deadline (the same `query_time` or timeout as before) passes;
+- CPU time: `RLIMIT_CPU` of the timeout times the core count plus 5 s, a backstop for a
+  query the wall kill would reach late;
+- memory: `RLIMIT_AS` on Linux, at 1.5 times the share plus 4 GiB (the headroom is what the
+  Go runtime and DuckDB reserve as address space; a 3 GiB cap still ran a small query on
+  Linux in test). The DuckDB `memory_limit` of a worker is `query_memory` divided by the
+  worker slots, so all workers together stay within `query_memory`. macOS does not enforce
+  `RLIMIT_AS`, so there the worker's own check ends it when its peak resident memory passes
+  1.5 times the share plus 1 GiB (see the backstop below);
+- backstop on every unix: the worker reads `getrusage` every 100 ms and ends with the
+  CPU-cap answer when it passes the CPU limit, so the cap holds where `RLIMIT_CPU` does not
+  (a race-built worker on macOS), and with the memory-cap answer when its peak resident
+  memory (`Maxrss`; bytes on macOS, KiB on Linux) passes the memory limit, which is the
+  memory cap on macOS (2026-12-03);
+- parent death: the worker gets `Pdeathsig` SIGKILL on Linux and polls `getppid` on every
+  unix, so it ends if the gateway is killed.
+
+A worker that dies with no answer gives the client `RESOURCE_EXHAUSTED` with the cause (CPU
+cap, kill for memory, other signal); the server and every other query go on. The stderr tail
+goes to the log, the SQL never does.
+
+Choices where the issue left room, each the nearest to existing code: the worker is the same
+binary re-executed with a hidden argument, like the askpass helper, and uses `procgroup`,
+`childenv` and `sysmem`; it lives in `src/source` beside the one place that runs client SQL;
+admission (`admitQuery`, places, `query_wait`, the timeout) stays in the parent; it is opt-in
+per process (`RunQueryWorker` in `entrypoint/main.go`), so a library user or a test binary
+stays in process unless it opts in (`src/source/main_test.go` does, so the whole package
+suite runs through workers). Every path a client can reach runs in a worker: the query calls, the Arrow route (the
+worker writes Arrow IPC frames over the same pipe), stored function SQL, and queries of the
+run views (the parent reads the rows after admission and hands them to the worker). At most
+`query_running` workers run at once in every mode, with the same `takePlace` wait as the
+public places. Only the internal built-ins stay in process, and so does a program that did
+not call `RunQueryWorker`. In public mode with no worker the query is refused with
+`UNAVAILABLE`. Other operating systems than unix have no worker, so public mode refuses
+there too.
 
 Email addresses (2026-12-01): client SQL runs over a shadow of `commits`, `tags`,
 `path_changes` and `author_logins`, in which each email column is the first 16 hex
@@ -1627,7 +1670,8 @@ them.
 Since 2026-11-23 `ahto` is a cgo binary (owner decision). Two consequences for security:
 
 - **C code handles untrusted input.** DuckDB reads only files ahto wrote, and in Phase 1 to 4
-  only the user's own SQL, so it runs in process. Tree-sitter parses hostile blobs, so from
+  only the user's own SQL; since 2026-12-02 a client's SQL query runs in a worker
+  process under an OS cap (Client SQL). Tree-sitter parses hostile blobs, so from
   Phase 3 parsing runs in child processes of the same binary (re-executed with a hidden
   subcommand, as the askpass helper is), with the blob on stdin and the result on stdout,
   under `lake.limits.blob_scan_bytes`, a per-blob timeout and a memory limit set by the
@@ -4178,3 +4222,152 @@ Checks:
   MCP answers `[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`,
   and REST and gRPC answer the same digits as strings in `uints`. `TestMCPRowsNumbers` covers
   the MCP cell at 2^53, 2^53+1, 2^63 and 2^64-1.
+
+### Note (2026-12-02): max_bytes reaches a list one object down, and the lists beside it
+
+- **Bug (issue 301).** `task_export` answered about 46 KB at any `max_bytes` and set no
+  `_truncated`: its ops sit under `export.ops`, and `fit` (`src/protocol/mcpsize.go`) looked
+  only at top-level lists. `function_list` kept its `functions` cut, but its `facets` list
+  (about 4.7 KB) stayed whole, so `max_bytes:1024` still answered 5.8 KB. `task_export` lists
+  no parameters of its own because `ExportRequest` has no fields; `max_bytes` and `skip` are in
+  its full schema like every tool's and are left out of the brief list by design.
+- **Decision.** Teach the one cap (`fit`) a list one object down, rather than add a pager to
+  the task store: `skip` and `next_skip` then work the same on every tool, and no proto
+  changes. The other top-level lists are cut from the end only when together they exceed half
+  the cap, and `_truncated.also` says which. The rpc-level `page_size` and `page_token` of
+  other task tools were not reused, since the export is one op log for Import to read back.
+- **Built.** `fit` finds the largest list or string at the top or inside a top-level object,
+  `_truncated.field` is `export.ops` there, and `trimOthers` shrinks the beside-lists.
+  `TestMCPTaskExportFit` and `TestMCPFunctionListFit` (`src/protocol/mcpsize_test.go`) failed
+  before and walk every op and function by `next_skip` after.
+- **Live proof, first round (2026-12-02; superseded by the Revision of the same date below, whose numbers and rules hold).** 64 tasks, own gateway on a free loopback port, fresh data dir.
+  `task_export` before: 38215 bytes at `{}`, 1024 and 2000, no `_truncated`. After: 837 bytes
+  at 1024 (1 of 64 ops, `next_skip` 1) and 1429 bytes at 2000 (2 of 64). `function_list`
+  before: 5795 bytes at both caps. After: 2165 bytes at 1024 and 2635 at 2000, with
+  `_truncated.also` naming `facets` (94 total, 10 and 21 returned). The cap is a target for
+  the cut list; the fixed overhead of the other fields and the note can exceed a very small
+  cap, as before.
+
+#### Revision (2026-12-02): review of #301
+
+- **Side lists are sent on the first page only.** A list beside the cut one (`also`, for
+  example the facets of `function_list`) has no `skip`, so repeating its trimmed prefix on
+  every page lost data silently and wasted bytes. `fit` now sends a side list that had to be
+  cut on the first page only (later pages carry it empty), and `_truncated.hint` says so and
+  says how to read the rest: call again with narrower filters. A side list that fits whole is
+  kept on every page, since rows need it (the `columns` of `function_call` rows).
+- **Lists beside the cut list one object down.** `trimOthers` now also takes the lists inside
+  the same inner object as the cut list (named like `export.tags` in `also`), not only
+  top-level members.
+- **One item larger than the cap is still returned whole.** A cut never splits an item, so
+  `next_skip` still advances by one and the walk ends. Pinned by `TestMCPFitItemOverCap`;
+  stated in `docs/gateway.md`.
+- **Affected tools.** Survey of every tool answer shape for a nested list larger than the top
+  level ones: `task_export` (`export.ops`) is the only one whose largest field is nested.
+  `function_list` was affected through its side list `facets`. `function_call` and
+  `function_test` rows are reshaped into top-level `columns` and `rows` by `mcpJSON`, so they
+  were never affected. The behaviour changes only for an answer over the cap; the name of the
+  issue is #301 in the PR and here.
+- **Proof.** On the code of origin/main the new tests fail (`TestMCPTaskExportFit`,
+  `TestMCPFitItemOverCap`, `TestMCPFitInnerSideList`, `TestMCPFunctionListFit`) and pass with
+  the change. Live run on an own loopback port and data dir (64 tasks, 30 functions):
+  `task_export` full 48626 bytes (43 of 64 ops, `next_skip` 43, at the default cap), 1369
+  bytes at 1024 and at 2000 (1 op, one op is larger than 1 KB); `function_list` 2319 bytes at
+  1024 and 2789 at 2000 with `also` naming `facets` (94 total, 10 and 21 returned) and the
+  hint. Paging `task_export` to the end returned all 64 ops once, in the order of the full
+  export, at cap 2000 (64 pages) and 4000 (22 pages), no page over the cap; `function_list`
+  paged to 30 unique names with no facets after the first page.
+- **Follow-up.** The three paging mechanisms (gateway `skip`, rpc `page_token`, `pageLines`)
+  stay separate layers for now; unifying them is its own issue.
+
+#### Second review (2026-12-02): hint, columns, proof on main
+
+- **The hint was not honest.** After the first page the rest of a cut side list cannot be
+  fetched, and narrower filters on `function_list` compute the facets again: a different,
+  smaller set, not the remainder. `alsoHint` and `docs/gateway.md` now say the rest is not
+  pageable and that narrower filters give a different set, and that `_truncated.also` is the
+  only sign a side list was cut (a client that ignores `_truncated` sees `[]`).
+- **`columns` is never cut.** In a `columns` and `rows` answer a wide `columns` list could pass
+  half the cap and be cut, leaving rows without columns. `trimOthers` now exempts the top-level
+  `columns`; `TestMCPFitWideColumns` (60 columns, 50 rows, cap 2048) fails without the
+  exemption (40 columns on page one) and passes with it.
+- **Behavioural proof on main.** On the code of origin/main, `TestMCPTaskExportFit` (which uses
+  only fields that exist there) compiles and fails: "skip 0: 30131 bytes over the cap of
+  2048". With the change it passes.
+
+## ahto query sql through the gateway (2026-12-02)
+
+### Asked
+
+Issue 295: `ahto query sql` read the local lake files only, so it could not see the run
+views the gateway serves (`runs`, `run_events`, `decisions`, `run_changes`).
+
+### Found
+
+- `cli/query.go` opened the local lakes for every query command.
+- `withGateway` in `cli/agent.go` already dials the gateway (`--gateway`, else
+  `protocol.listen`), sends the loopback write token and signs in with the node key. `agent`
+  and `decide` use it. The source service already has `RunQuery` (one SELECT, a row limit
+  and a timeout) and the same authorization as the other calls.
+- A JSON number from the gateway is a float64, and the local printer shows a whole float64
+  such as 1200000 as `1.2e+06`.
+- A first version guessed: a whole float64 below 1e15 printed as an integer. That is wrong
+  for a DOUBLE 1e15 and for a BIGINT above 1e15, because the answer did not say the column
+  type. The review of 2026-12-02 asked for the type to travel with the answer.
+
+### Decided
+
+- `query sql` and `query file` take `--gateway host:port` or `--remote` (the gateway at
+  `protocol.listen`) and call `RunQuery` through `withGateway`. No new RPC, no second client.
+  The local read stays the default.
+- The gateway authorizes the call, so the CLI adds no check of its own: a caller sees what
+  its role allows and a refusal is the gateway's error.
+- Both paths print through one function, `printResult`, so the formats match.
+- `RunQueryResponse.types` (field 4) and the first `StreamQueryResponse` message (field 6)
+  carry the DuckDB type name per column, the names `GetSchema` uses. It is filled where
+  `columns` is filled. The CLI prints each value by its column type, as a local read does:
+  BIGINT 1234567890123456 prints whole, DOUBLE 1e15 prints `1e+15`. An integer beyond 2^53
+  arrives as a decimal string and is parsed back. A gateway that sends no types keeps the
+  old guess, and the docs say so.
+- A negative `--limit` or `--timeout` is refused.
+- Known differences from a local read: a BLOB prints as base64 and the gateway hides email
+  addresses. `docs/querying.md` says so.
+- `--limit` and `--timeout` map to the request and are refused without a gateway. A cut
+  answer is reported on stderr. `query explain`, `schema`, `export` and `tables` stay local.
+- `StreamQuery` is not used: the CLI prints one table, which `RunQuery` fills up to the
+  100000-row limit.
+
+### Built
+
+`gatewayQueryFlags`, `viaGatewayQuery`, `gatewayRow`, `printResult` and the remote branch of
+`runSQL` in `cli/query.go`; `Types` in `query.Result` (`src/query/query.go`) filled in
+`RunQuery` and `StreamQuery` (`src/source/workbench.go`); the proto field, regenerated with
+`mise run proto` and `mise run ui:proto` (the committed UI gen was stale, so unrelated
+generated lines moved); the section "Query a running gateway" in `docs/querying.md`; the row in
+`docs/commands.md`.
+
+### Proof
+
+`TestQuerySQLGateway` in `cli/query_test.go`: against a gateway that refuses a caller
+without the admin write token, an admin reads rows in text, JSON and CSV, the request
+carries the SQL, limit and timeout, a caller without rights gets the gateway's error, and
+`--limit` without a gateway is refused, a negative `--limit` or `--timeout` is refused, and
+BIGINT 1234567890123456 and DOUBLE 1e15 print as a local read prints them. Before the types
+change it fails with `csv:` printing `r3,big,1.234567890123456e+15,1e+15`. The server test in
+`src/source/workbench_test.go` checks `types` is filled and fails with `types: []` without
+it. A live run on a scratch gateway printed `1234567890123456,1e+15` both locally and over
+the gateway, in CSV and JSON.
+
+### Not built
+
+Running `query explain`, `schema`, `export` and `tables` on a gateway: `--gateway` does not
+cover them today.
+
+### Gateway client fold (2026-12-02)
+
+`callGateway` in `cli/agent.go` is the one gRPC gateway client (dial, then optional write
+token and sign-in). `withGateway` and the task fallback `viaGateway` (`cli/task.go`) both call
+it; the task commands keep their no-sign-in behaviour and their own error wording. `postProto`
+and `callProto` (`cli/ui.go`) stay: they are REST with `http.DefaultClient`, a session cookie
+and the `gatewayError` status type, and their error text ("ui: is `ahto serve` running?")
+is user visible.

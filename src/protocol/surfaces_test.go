@@ -2,22 +2,14 @@ package protocol
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -43,6 +35,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/internal/testcert"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -233,36 +226,12 @@ func TestWebSocket(t *testing.T) {
 // names and a pool that trusts it.
 func certificate(t *testing.T) (certFile, keyFile string, pool *x509.CertPool) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ahto test"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA: true, BasicConstraintsValid: true, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	certFile, keyFile = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pool = x509.NewCertPool()
-	pool.AppendCertsFromPEM(certPEM)
-	return certFile, keyFile, pool
+	c := testcert.NewCA(t, nil, testcert.Options{
+		CommonName: "ahto test", KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IPs: []net.IP{net.ParseIP("127.0.0.1")},
+	})
+	certFile, keyFile = c.WriteFiles(t, t.TempDir(), "cert")
+	return certFile, keyFile, c.Pool()
 }
 
 func TestGRPC(t *testing.T) {
@@ -490,6 +459,49 @@ func TestMQTT(t *testing.T) {
 	}
 }
 
+// TestMQTTWriteGate: an MQTT call carries the caller of the upgrade request, so with identity
+// off the write token is checked as on REST and WebSocket: a write without the Ahto-Write
+// header is refused, with it the write runs, and a read needs no header.
+func TestMQTTWriteGate(t *testing.T) {
+	const token = "mqtt-write-token"
+	_, url := serveWith(t, Settings{WriteToken: token}, Options{Local: []Local{echo(t, "echo")}})
+	publish := func(header []string, topic, body string) packets.Packet {
+		t.Helper()
+		write, read := mqttClient(t, url, "", header...)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "rpc/#"}}})
+		read(packets.Suback)
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: topic, Payload: []byte(body)})
+		return read(packets.Publish)
+	}
+	if pk := publish(nil, "rpc/echo.Say", `{"text":"x"}`); pk.TopicName != "rpc/echo.Say/error" || !strings.Contains(string(pk.Payload), `"code":"permission_denied"`) {
+		t.Errorf("write without the header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish([]string{WriteHeader, "wrong"}, "rpc/echo.Say", `{"text":"x"}`); !strings.Contains(string(pk.Payload), `"code":"permission_denied"`) {
+		t.Errorf("write with a wrong header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish([]string{WriteHeader, token}, "rpc/echo.Say", `{"text":"x"}`); pk.TopicName != "rpc/echo.Say/reply" || !strings.Contains(string(pk.Payload), "echo: x") {
+		t.Errorf("write with the header: %s %s", pk.TopicName, pk.Payload)
+	}
+	if pk := publish(nil, "rpc/base.Ping", `{"message":"hi"}`); !strings.Contains(string(pk.Payload), `"message":"hi"`) {
+		t.Errorf("read without the header: %s %s", pk.TopicName, pk.Payload)
+	}
+}
+
+// A connection that is not the handler's own (no caller of an upgrade request) is refused
+// a publish, never run with no caller.
+func TestMQTTPublishFailsClosed(t *testing.T) {
+	g, _ := serveWith(t, Settings{WriteToken: "tok"}, Options{Local: []Local{echo(t, "echo")}})
+	h := &mqttHook{g: g}
+	pk := packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: MQTTTopic + "echo.Say", Payload: []byte(`{"text":"x"}`)}
+	for name, conn := range map[string]net.Conn{"plain": &net.TCPConn{}, "no caller": visitConn{}} {
+		cl := &mqtt.Client{}
+		cl.Net.Conn = conn
+		if _, err := h.OnPublish(cl, pk); !errors.Is(err, packets.ErrRejectPacket) {
+			t.Errorf("%s: err = %v, want ErrRejectPacket", name, err)
+		}
+	}
+}
+
 func TestMQTTStreamLimit(t *testing.T) {
 	_, url := serve(t, Settings{Streams: Streams{MaxItems: 2}})
 	write, read := mqttClient(t, url, "limit")
@@ -526,7 +538,7 @@ func TestMQTTAuthorize(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if want := []string{"base.Ping false", "base.Watch false"}; !slices.Equal(calls, want) {
+	if want := []string{"base.Ping true", "base.Watch true"}; !slices.Equal(calls, want) {
 		t.Errorf("authorized %v, want %v", calls, want)
 	}
 }

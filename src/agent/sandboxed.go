@@ -23,6 +23,7 @@ import (
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/capbuf"
 	"github.com/inorbithr/ahto/src/internal/tail"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -424,28 +425,22 @@ func (p *Patch) Check(commit string) error {
 const fetchMax = 2 * wire.MaxCopy
 
 // capDisk runs fn with a context that is cancelled once the files under dir pass limit
-// bytes (limit), checked every tick; over says whether that happened. A fetch from a stranger's
+// bytes (limit), checked every interval; over says whether that happened. A fetch from a stranger's
 // URL must not fill the peer's disk, and git has no byte limit of its own.
-func capDisk(ctx context.Context, dir string, limit int64, tick time.Duration, fn func(context.Context) error) (over bool, err error) {
+func capDisk(ctx context.Context, dir string, limit int64, every time.Duration, fn func(context.Context) error) (over bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var hit atomic.Bool
 	done := make(chan struct{})
 	go func() {
-		t := time.NewTicker(tick)
-		defer t.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-t.C:
-				if git.MirrorBytes(dir) > limit {
-					hit.Store(true)
-					cancel()
-					return
-				}
+		tick.Until(ctx, every, done, func(context.Context) bool {
+			if git.MirrorBytes(dir) > limit {
+				hit.Store(true)
+				cancel()
+				return false
 			}
-		}
+			return true
+		})
 	}()
 	err = fn(ctx)
 	close(done)

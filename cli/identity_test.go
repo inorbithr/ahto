@@ -29,10 +29,14 @@ import (
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
 // remoteOrigin is the site a remote browser calls the gateway from.
 const remoteOrigin = "https://ahto.example"
+
+// authorityConfig is the authority block serveIdentity writes; a test sets it before the call.
+var authorityConfig = "{member: true}"
 
 // serveIdentity runs the command line with the node and the gateway built as `ahto serve`
 // builds them, from a config with p2p on, this node an authority member and
@@ -57,8 +61,8 @@ p2p:
   nat: {port_map: false, autonat: false, hole_punching: false}
   networks:
     - id: acme
-      authority: {member: true}
-`, allowRemote, filepath.Join(dir, "p2p")))
+      authority: %s
+`, allowRemote, filepath.Join(dir, "p2p"), authorityConfig))
 	if found {
 		init := New("test")
 		init.Writer, init.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
@@ -71,7 +75,7 @@ p2p:
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			m, _, stop, err := serveP2P(ctx)
+			m, net, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
@@ -79,14 +83,14 @@ p2p:
 			if m == nil {
 				return fmt.Errorf("authority.member set, identity off")
 			}
-			g, _, closeAll, err := gateway(ctx, cmd, m, nil)
+			g, _, closeAll, err := gateway(ctx, cmd, m, net)
 			if err != nil {
 				return err
 			}
 			defer closeAll()
-			eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
+			testwait.Eventually(t, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
 			if found {
-				eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
+				testwait.Eventually(t, "the founding did not commit", func() bool { // its last entry is the first certificate
 					return m.log.Snapshot().Cert().Epoch == 1 &&
 						m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
 				})
@@ -222,8 +226,10 @@ func TestServeSignIn(t *testing.T) {
 		}
 		// The p2p service links this node across its networks (RFC 0034): a member may
 		// not read it, the owner (a network admin) may.
-		if code := remote(t, h, http.MethodGet, "/v1/p2p/networks", "", secret).code; code != http.StatusForbidden {
-			t.Errorf("a member read the p2p networks: %d, want 403", code)
+		for _, path := range []string{"/v1/p2p/networks", "/v1/p2p/networks/acme/members", "/v1/p2p/networks/acme/peers/watch"} {
+			if code := remote(t, h, http.MethodGet, path, "", secret).code; code != http.StatusForbidden {
+				t.Errorf("a member read %s: %d, want 403", path, code)
+			}
 		}
 		decode(t, remote(t, h, http.MethodGet, "/v1/p2p/networks", "", owner), &p2pv1.ListNetworksResponse{})
 
@@ -306,4 +312,35 @@ func TestUICode(t *testing.T) {
 			t.Errorf("a code from a gateway that allows remote callers: %v", err)
 		}
 	})
+}
+
+// TestDispatchShareGate: what `ahto serve` hands the agent service carries the authority
+// member's network (never empty with identity on) and the one share list a reload changes,
+// so a dispatched run is gated (RFC 0034, finding of 2026-12-02). A command that is not serve,
+// a node with no p2p server and a node with no identity carry neither: Network "" and nil
+// Shares, which the agent service refuses for every dispatched run.
+func TestDispatchShareGate(t *testing.T) {
+	serveIdentity(t, false, false, func(ctx context.Context, m *member, _ http.Handler) {
+		shares := p2p.NewShares([]p2p.Network{{ID: "acme", Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+		net := p2p.NewServer(nil, shares)
+		o := dispatchOptions(ctx, &ucli.Command{Name: "serve"}, Settings{}, m, net)
+		if o.Network != "acme" || o.Shares != shares {
+			t.Errorf("serve: Network = %q, Shares set = %v; want %q and the reloadable list", o.Network, o.Shares == shares, "acme")
+		}
+		if !o.Shares.Allows(o.Network, "example.com/a/b", p2p.AccessRun) {
+			t.Error("the member's network does not reach its share")
+		}
+		if o.SignIn == nil || o.Recheck == nil {
+			t.Error("the member's sign-in and recheck are not set")
+		}
+		if o := dispatchOptions(ctx, &ucli.Command{Name: "agent"}, Settings{}, m, net); o.Network != "" || o.Shares != nil {
+			t.Errorf("not serve: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+		if o := memberDispatch(m, nil); o.Network != "" || o.Shares != nil {
+			t.Errorf("without a p2p server: Network %q, Shares %v; want empty", o.Network, o.Shares)
+		}
+	})
+	if o := memberDispatch(nil, nil); o.Network != "" || o.Shares != nil || o.SignIn != nil {
+		t.Errorf("without identity the options are not empty: %+v", o)
+	}
 }

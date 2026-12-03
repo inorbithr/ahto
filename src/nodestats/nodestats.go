@@ -18,13 +18,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/metrics"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
 	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
 	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 const (
@@ -212,16 +213,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 func memory() Memory {
-	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}}
-	metrics.Read(s)
-	u := func(i int) uint64 {
-		if s[i].Value.Kind() == metrics.KindUint64 {
-			return s[i].Value.Uint64()
-		}
-		return 0
-	}
-	m := Memory{GoBytes: u(0), HeapLiveBytes: u(1), PeakRSSBytes: peakRSS()}
-	m.MachineBytes, m.MachineAvailableBytes = machineMemory()
+	total, heap := perf.GoMemory()
+	m := Memory{GoBytes: total, HeapLiveBytes: heap, PeakRSSBytes: peakRSS()}
+	m.MachineBytes, m.MachineAvailableBytes = sysmem.Machine()
 	return m
 }
 

@@ -1,0 +1,670 @@
+package source
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/gob"
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow/array"
+
+	"google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/childenv"
+	"github.com/inorbithr/ahto/src/internal/sysmem"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/runs"
+)
+
+// Every SQL a client can reach runs in a process of its own: a child of the same binary,
+// the query worker, with an operating-system cap on its memory (where the system has
+// one), its CPU time and its wall time, so a query that runs away is stopped by the kernel
+// or by a kill and the gateway lives on (atlas/rfc/0004, Client SQL; atlas/studies/0038).
+// That is RunQuery and StreamQuery (the rows as the messages of a stream), the Arrow query
+// route and the SQL of a stored function (an Arrow IPC stream), and a query of the run
+// views, which gets the rows of the views it names, read by the gateway once it admitted
+// the caller. The parent has already admitted the call (admitQuery: the places, the
+// timeout); it takes one of the worker slots (at most lake.limits.query_running workers
+// run at once, in every mode, so their memory shares add up to lake.limits.query_memory),
+// starts the worker, hands it the lake settings and the SQL on its standard input, and
+// reads the answer from its standard output. The worker opens the lake itself,
+// read-only, and checks the SQL itself (readOnly, the shadow, LockDown), exactly as the
+// engine of the gateway does. A worker ends when its parent does.
+//
+// What is not a worker: the built-in tools over the run table (internal SQL an admin
+// reaches only through a fixed query of the gateway, never the client's text), and a
+// program that did not call RunQueryWorker (a library user), which runs client SQL in
+// process outside public mode; public mode refuses client SQL there (workerOK).
+
+// WorkerArg is the one argument of the query worker: `ahto <WorkerArg>`. A program that
+// wants its client queries isolated calls RunQueryWorker first thing in main with its
+// arguments.
+const WorkerArg = "__query-worker"
+
+// workers is whether this program can start a query worker: RunQueryWorker saw it is not
+// one itself.
+var workers atomic.Bool
+
+// RunQueryWorker is the first thing main of a program that starts query workers does:
+// when args are those of a worker (WorkerArg) it runs the worker on standard input and
+// output and returns true, and the program exits; otherwise it marks the program as one
+// that can start workers and returns false.
+func RunQueryWorker(args []string) bool {
+	if len(args) != 2 || args[1] != WorkerArg {
+		workers.Store(true)
+		return false
+	}
+	if err := runWorker(os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "ahto: query worker:", err)
+		os.Exit(1)
+	}
+	return true
+}
+
+// workerMode is the form of a worker's answer.
+type workerMode uint8
+
+const (
+	modeRows  workerMode = iota // the StreamQueryResponse messages of a stream
+	modeArrow                   // an Arrow IPC stream, in frames
+)
+
+// workerRequest is what the parent hands the worker.
+type workerRequest struct {
+	Mode     workerMode
+	Settings lake.Settings
+	RunsOnly bool               // there is no lake: the engine has the run views alone
+	Runs     map[string][][]any // the rows of the run views the SQL names; nil when it reads none
+	Salt     string             // the email salt of the parent, so the hashes are the same
+	SQL      string
+	Rows     int
+	Chunk    int
+	Public   bool
+	Timeout  time.Duration
+	Parent   int // the process id of the parent: the worker ends when it is not that any more
+	Caps     caps
+}
+
+func init() {
+	// The cells of a run view cross as interface values.
+	gob.Register([]any{})
+	gob.Register(time.Time{})
+}
+
+// caps are the operating-system caps of one worker.
+type caps struct {
+	// CPU is the CPU time the worker may use (RLIMIT_CPU, whole seconds, and the worker's
+	// own check of its CPU time on every unix), so it ends even where the kernel does not
+	// enforce the limit.
+	CPU time.Duration
+	// Memory is the address space the worker may map, in bytes (RLIMIT_AS; Linux only,
+	// macOS does not enforce it, see RSS); 0 sets none.
+	Memory uint64
+	// RSS is the resident memory the worker may use, in bytes, checked by the worker on
+	// every unix (the only memory cap that applies on macOS); 0 sets none.
+	RSS uint64
+}
+
+// What a worker says when it passes a cap by its own check.
+const (
+	cpuCapMessage    = "the query used more CPU time than its cap allows; its process was stopped"
+	memoryCapMessage = "the query needs more memory than its cap allows (lake.limits.query_memory)"
+)
+
+// rssHeadroom is the resident memory a worker may use beyond the memory DuckDB may take:
+// the Go runtime, the gob frames and the Arrow buffers.
+const rssHeadroom = 1 << 30
+
+// workerFrame is one message from the worker: a StreamQueryResponse (Msg), a piece of an
+// Arrow IPC stream (Arrow), the end of an Arrow stream (Done), or the status the query
+// ended with (Err).
+type workerFrame struct {
+	Msg   []byte
+	Arrow []byte
+	Done  bool
+	Err   []byte
+}
+
+// memoryHeadroom is the address space a worker needs beyond the memory DuckDB may take:
+// the Go runtime, thread stacks and the allocator's per-thread arenas, which are mapped
+// and not used. The worker runs with MALLOC_ARENA_MAX=2, so those arenas do not grow with
+// the number of cores.
+const memoryHeadroom = 4 << 30
+
+// workerSlots is how many workers run at once: lake.limits.query_running, in every mode.
+func workerSlots(l lake.Limits) int { return max(cmp.Or(l.QueryRunning, lake.DefaultQueryRunning), 1) }
+
+// workerCaps are the memory DuckDB may take in a worker (the memory_limit, "" to leave it
+// to DuckDB) and the caps of its process for a query that may run for timeout. The memory
+// is the share of lake.limits.query_memory one worker gets: the limit divided by the
+// worker slots, so all workers together stay within it. A package variable so a test can
+// tighten it.
+var workerCaps = func(l lake.Limits, timeout time.Duration, cpus int) (string, caps) {
+	// DuckDB runs a query on every core, so its CPU time is about its wall time times the
+	// cores; the cap is a backstop beyond the wall kill.
+	c := caps{CPU: (timeout+time.Second-1)/time.Second*time.Second*time.Duration(cpus) + 5*time.Second}
+	n, err := lake.MemoryBytes(l.QueryMemory, sysmem.Total())
+	if l.QueryMemory == "" || err != nil || n <= 0 {
+		return l.QueryMemory, c
+	}
+	n /= int64(workerSlots(l))
+	c.Memory = uint64(n)*3/2 + memoryHeadroom
+	c.RSS = uint64(n)*3/2 + rssHeadroom
+	return fmt.Sprintf("%dKiB", max(n/1024, 1)), c
+}
+
+// workerOK is whether this program can start a worker: it called RunQueryWorker and the
+// system has process caps.
+func workerOK() bool { return workers.Load() && workerSupported }
+
+// errNoWorker is the answer of a public gateway that cannot start a query worker: a
+// client's SQL runs only under the caps of one (isolate.go).
+var errNoWorker = grpcstatus.Error(codes.Unavailable, "client SQL needs a query worker, which this program cannot start; it is refused on a public gateway")
+
+// isolates is how the client SQL sql runs: in a worker (this program can start one), and
+// whether it reads a run view. An error is the one Select gives for SQL that is not one
+// read-only SELECT, which the caller answers without starting a process, or errNoWorker.
+func (s *Server) isolates(ctx context.Context, engine *query.Engine, sql string) (isolated, reads bool, err error) {
+	if !workerOK() {
+		if s.public.Load() {
+			return false, false, errNoWorker
+		}
+		return false, false, nil
+	}
+	reads, err = engine.ReadsRuns(ctx, sql)
+	return err == nil, reads, err
+}
+
+// viewNames is, for each run view, the pattern that finds its name in a SQL text.
+var viewNames = func() map[string]*regexp.Regexp {
+	m := map[string]*regexp.Regexp{}
+	for _, v := range runs.Views {
+		m[v.Name] = regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(v.Name) + `\b`)
+	}
+	return m
+}()
+
+// runViewRows is the rows of the run views sql names, for a worker, once the caller of ctx
+// is admitted to the run table. A view's rows are read by the gateway, which owns the
+// table; the worker only sees them.
+func (s *Server) runViewRows(ctx context.Context, sql string) (map[string][][]any, error) {
+	src, err := s.admitRuns(ctx)
+	if err != nil {
+		return nil, grpcError(query.Refusal(err))
+	}
+	var named []string
+	for _, v := range runs.Views {
+		if viewNames[v.Name].MatchString(sql) {
+			named = append(named, v.Name)
+		}
+	}
+	if len(named) == 0 { // the SQL reads one without its name in the text: give them all
+		for _, v := range runs.Views {
+			named = append(named, v.Name)
+		}
+	}
+	out := make(map[string][][]any, len(named))
+	for _, name := range named {
+		seq, err := src.Rows(ctx, name)
+		if err != nil {
+			return nil, s.queryError(ctx, err)
+		}
+		rows := [][]any{}
+		for row, err := range seq {
+			if err != nil {
+				return nil, s.queryError(ctx, err)
+			}
+			rows = append(rows, row)
+		}
+		out[name] = rows
+	}
+	return out, nil
+}
+
+// workerRows is RunQuery's answer from a worker.
+func (s *Server) runIsolated(ctx context.Context, engine *query.Engine, sql string, rows int, reads bool) (*sourcev1.RunQueryResponse, error) {
+	out := &sourcev1.RunQueryResponse{}
+	err := s.streamIsolated(ctx, engine, sql, rows, 5000, reads, func(m *sourcev1.StreamQueryResponse) error {
+		if len(m.Columns) > 0 {
+			out.Columns, out.Types = m.Columns, m.Types
+		}
+		out.Rows = append(out.Rows, m.Rows...)
+		out.Truncated = m.Truncated
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out.Rows == nil {
+		out.Rows = []*structpb.ListValue{}
+	}
+	return out, nil
+}
+
+// streamIsolated runs sql in a worker and calls send with each message of its answer.
+// ctx is the admitted context of the call: when it ends, the worker is killed. The
+// error it returns is final (a gRPC status), except the one send gives.
+func (s *Server) streamIsolated(ctx context.Context, engine *query.Engine, sql string, rows, chunk int, reads bool, send func(*sourcev1.StreamQueryResponse) error) error {
+	req := workerRequest{Mode: modeRows, SQL: sql, Rows: rows, Chunk: chunk, RunsOnly: !engine.HasLake()}
+	if reads {
+		var err error
+		if req.Runs, err = s.runViewRows(ctx, sql); err != nil {
+			return err
+		}
+	}
+	p, err := s.startWorker(ctx, req)
+	if err != nil {
+		return err
+	}
+	defer p.close()
+	var sendErr error
+	var done bool
+	for {
+		f, err := p.next()
+		if err != nil {
+			break // the worker ended; close says how
+		}
+		m := &sourcev1.StreamQueryResponse{}
+		if err := proto.Unmarshal(f.Msg, m); err != nil {
+			break
+		}
+		if sendErr = send(m); sendErr != nil {
+			break
+		}
+		if done = m.Done; done {
+			break
+		}
+	}
+	p.close()
+	switch {
+	case sendErr != nil:
+		return sendErr
+	case ctx.Err() != nil:
+		return s.queryError(ctx, ctx.Err())
+	case p.final != nil:
+		return p.final
+	case done:
+		return nil
+	}
+	return p.noAnswer()
+}
+
+// arrowIsolated runs sql in a worker and answers its rows as Arrow. Releasing the reader
+// kills the worker if it still runs and gives its slot back. An error is a gRPC status.
+func (s *Server) arrowIsolated(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
+	p, err := s.startWorker(ctx, workerRequest{Mode: modeArrow, SQL: sql, Rows: rows, RunsOnly: !engine.HasLake()})
+	if err != nil {
+		return nil, err
+	}
+	rr, err := arrow.ReadIPC(&frameReader{p: p})
+	if err != nil {
+		p.close()
+		switch {
+		case ctx.Err() != nil:
+			return nil, s.queryError(ctx, ctx.Err())
+		case p.final != nil:
+			return nil, p.final
+		}
+		return nil, p.noAnswer()
+	}
+	return &workerReader{RecordReader: rr, p: p}, nil
+}
+
+// selectArrow is engine.SelectArrow, run in a worker where the program has them. The
+// error is a gRPC status from a worker, or the engine's own error in process; queryError
+// makes either one a status.
+func (s *Server) selectArrow(ctx context.Context, engine *query.Engine, sql string, rows int) (array.RecordReader, error) {
+	// Without Arrow nothing runs, so there is nothing to cap: the engine only validates and
+	// answers ErrArrowNotBuilt, as it did before the worker.
+	if !duckdb.ArrowBuilt || !workerOK() {
+		if s.public.Load() && duckdb.ArrowBuilt {
+			return nil, errNoWorker
+		}
+		return engine.SelectArrow(ctx, sql, rows)
+	}
+	return s.arrowIsolated(ctx, engine, sql, rows)
+}
+
+// workerReader is the Arrow answer of a worker: its end is the worker's.
+type workerReader struct {
+	array.RecordReader
+	p *workerProc
+}
+
+func (r *workerReader) Err() error {
+	if err := r.RecordReader.Err(); err != nil {
+		if r.p.final != nil {
+			return r.p.final
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *workerReader) Release() {
+	r.RecordReader.Release()
+	r.p.close()
+}
+
+// frameReader is the Arrow IPC stream a worker sends in its frames.
+type frameReader struct {
+	p   *workerProc
+	buf []byte
+}
+
+func (r *frameReader) Read(b []byte) (int, error) {
+	for len(r.buf) == 0 {
+		f, err := r.p.next()
+		if err != nil {
+			if r.p.final == nil {
+				return 0, io.ErrUnexpectedEOF
+			}
+			return 0, r.p.final
+		}
+		if f.Done {
+			return 0, io.EOF
+		}
+		r.buf = f.Arrow
+	}
+	n := copy(b, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
+
+// workerProc is one running worker.
+type workerProc struct {
+	s      *Server
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	out    io.ReadCloser
+	dec    *gob.Decoder
+	tail   *tailBuffer
+	caps   caps
+	slot   func()
+	once   sync.Once
+	waited error
+	final  error // the status the worker ended its query with
+}
+
+// startWorker takes a worker slot (waiting at most lake.limits.query_wait, else errBusy)
+// and starts a worker for req under the caps of its timeout: the deadline of ctx, or
+// query.MaxSelectTime when it has none. ctx ending kills the worker. close ends it.
+func (s *Server) startWorker(ctx context.Context, req workerRequest) (*workerProc, error) {
+	l := s.settings.Limits
+	if err := s.takePlace(ctx, s.workers, l.QueryWait); err != nil {
+		return nil, err
+	}
+	slot := sync.OnceFunc(func() { <-s.workers })
+	timeout := query.MaxSelectTime
+	cancel := context.CancelFunc(func() {})
+	if d, ok := ctx.Deadline(); ok {
+		timeout = max(time.Until(d), time.Millisecond)
+		ctx, cancel = context.WithCancel(ctx)
+	} else {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	}
+	fail := func(format string, err error) (*workerProc, error) {
+		cancel()
+		slot()
+		// A deadline or cancel that came while the process was being made is the client's timeout,
+		// not a fault of ours (a 50ms timeout on a busy host ends before exec returns).
+		code := codes.Internal
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			code = grpcstatus.FromContextError(err).Code()
+		}
+		return nil, grpcstatus.Errorf(code, format, err)
+	}
+	set := s.settings
+	memory, c := workerCaps(set.Limits, timeout, runtimeCPUs())
+	set.Limits.QueryMemory = memory
+	req.Settings, req.Salt, req.Public, req.Timeout, req.Parent, req.Caps = set, query.EmailSalt(), s.public.Load(), timeout, os.Getpid(), c
+	var in bytes.Buffer
+	if err := gob.NewEncoder(&in).Encode(req); err != nil {
+		return fail("the query could not be handed to its process: %v", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fail("the query could not start its process: %v", err)
+	}
+	cmd := workerCommand(ctx, exe, childenv.Build(os.Environ(), []string{"PATH", "TMPDIR", "LANG", "LC_*"}, "MALLOC_ARENA_MAX=2"))
+	cmd.Stdin = &in
+	p := &workerProc{s: s, cmd: cmd, cancel: cancel, tail: &tailBuffer{}, caps: c, slot: slot}
+	cmd.Stderr = p.tail
+	if p.out, err = cmd.StdoutPipe(); err != nil {
+		return fail("the query could not start its process: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fail("the query could not start its process: %v", err)
+	}
+	p.dec = gob.NewDecoder(bufio.NewReaderSize(p.out, 64<<10))
+	return p, nil
+}
+
+// next is the next frame of the answer. An error says the worker sent no more: it ended,
+// or sent the status its query ended with, which is then p.final.
+func (p *workerProc) next() (workerFrame, error) {
+	var f workerFrame
+	if err := p.dec.Decode(&f); err != nil {
+		return f, err
+	}
+	if f.Err != nil {
+		var st status.Status
+		if err := proto.Unmarshal(f.Err, &st); err != nil {
+			return f, err
+		}
+		p.final = grpcstatus.FromProto(&st).Err()
+		return f, p.final
+	}
+	return f, nil
+}
+
+// close kills the worker if it still runs, waits for it and gives its slot back. It may
+// be called again.
+func (p *workerProc) close() {
+	p.once.Do(func() {
+		p.cancel()
+		_, _ = io.Copy(io.Discard, p.out)
+		p.waited = p.cmd.Wait()
+		p.slot()
+	})
+}
+
+// noAnswer is the error of a worker that ended with no answer: the kernel or a crash
+// stopped it.
+func (p *workerProc) noAnswer() error {
+	msg := exitMessage(p.cmd.ProcessState, p.waited, p.caps)
+	p.s.logger.Warn().Str("cause", msg).Str("stderr", p.tail.String()).Msg("source: a query worker ended without an answer")
+	return grpcstatus.Error(codes.ResourceExhausted, msg)
+}
+
+// tailBuffer keeps the last bytes written to it.
+type tailBuffer struct{ b []byte }
+
+const tailBytes = 2048
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > tailBytes {
+		t.b = t.b[len(t.b)-tailBytes:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return strings.TrimSpace(string(t.b)) }
+
+// staticRuns is the run views a worker got from its parent.
+type staticRuns map[string][][]any
+
+func (r staticRuns) Rows(_ context.Context, view string) (iter.Seq2[[]any, error], error) {
+	rows, ok := r[view]
+	if !ok {
+		return nil, fmt.Errorf("the run view %q was not handed to the query's process", view)
+	}
+	return func(yield func([]any, error) bool) {
+		for _, row := range rows {
+			if !yield(row, nil) {
+				return
+			}
+		}
+	}, nil
+}
+
+// frameOut writes the frames of a worker's answer, one at a time: the query and the
+// watch of its CPU time both answer.
+type frameOut struct {
+	mu  sync.Mutex
+	w   *bufio.Writer
+	enc *gob.Encoder
+	err error // the first failure to write: the parent is gone
+}
+
+func (o *frameOut) send(f workerFrame) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err == nil {
+		if o.err = o.enc.Encode(f); o.err == nil {
+			o.err = o.w.Flush()
+		}
+	}
+	return o.err
+}
+
+// fail ends the answer with the status of err.
+func (o *frameOut) fail(err error) error {
+	b, merr := proto.Marshal(grpcstatus.Convert(err).Proto())
+	if merr != nil {
+		return merr
+	}
+	return o.send(workerFrame{Err: b})
+}
+
+// Write is an Arrow IPC stream in frames.
+func (o *frameOut) Write(p []byte) (int, error) {
+	if err := o.send(workerFrame{Arrow: bytes.Clone(p)}); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// runWorker is the query worker: it reads one workerRequest from in, runs its SQL as the
+// gateway runs it in process, and writes the answer to out.
+func runWorker(in io.Reader, out io.Writer) error {
+	var req workerRequest
+	if err := gob.NewDecoder(in).Decode(&req); err != nil {
+		return err
+	}
+	if err := applyCaps(req.Caps); err != nil {
+		return err
+	}
+	query.SetEmailSalt(req.Salt)
+	ctx, cancel := context.WithTimeout(context.Background(), req.Timeout)
+	defer cancel()
+	fo := &frameOut{w: bufio.NewWriter(out)}
+	fo.enc = gob.NewEncoder(fo.w)
+	watchWorker(req.Caps, req.Parent, func(reason string) {
+		_ = fo.fail(grpcstatus.Error(codes.ResourceExhausted, reason))
+		os.Exit(1)
+	})
+	var engine *query.Engine
+	var err error
+	if req.RunsOnly {
+		engine, err = query.OpenRuns(ctx, req.Settings)
+	} else {
+		var ls []*lake.Lake
+		if ls, err = lake.OpenAll(ctx, req.Settings); err != nil {
+			return fo.fail(grpcstatus.Errorf(codes.Unavailable, "the lake is not readable: %v", err))
+		}
+		defer func() {
+			for _, l := range ls {
+				_ = l.Close()
+			}
+		}()
+		engine, err = query.OpenLakes(ctx, ls)
+	}
+	if err == nil {
+		err = engine.LockDown(ctx)
+	}
+	if err != nil {
+		if engine != nil {
+			_ = engine.Close()
+		}
+		return fo.fail(grpcstatus.Errorf(codes.Unavailable, "the query engine did not open: %v", err))
+	}
+	defer func() { _ = engine.Close() }()
+	if req.Runs != nil {
+		ctx = query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return staticRuns(req.Runs), nil })
+	}
+	switch req.Mode {
+	case modeArrow:
+		err = answerArrow(ctx, engine, req, fo)
+	default:
+		err = streamSelect(ctx, engine, req.SQL, req.Rows, req.Chunk, func(m *sourcev1.StreamQueryResponse) error {
+			b, err := proto.Marshal(m)
+			if err != nil {
+				return err
+			}
+			return fo.send(workerFrame{Msg: b})
+		}, ctx.Err)
+	}
+	var sent sendError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &sent):
+		return sent.err
+	case outOfMemory(err):
+		return fo.fail(grpcstatus.Error(codes.ResourceExhausted, memoryCapMessage))
+	}
+	return fo.fail(queryStatus(ctx, req.Public, err))
+}
+
+// answerArrow runs the SQL of req as SelectArrow does and writes its rows as an Arrow IPC
+// stream in frames, then the end. An error from writing is a sendError.
+func answerArrow(ctx context.Context, engine *query.Engine, req workerRequest, fo *frameOut) error {
+	rr, err := engine.SelectArrow(ctx, req.SQL, req.Rows)
+	if err != nil {
+		return err
+	}
+	defer rr.Release()
+	bw := bufio.NewWriterSize(fo, 256<<10)
+	_, err = arrow.WriteIPC(bw, rr)
+	if err == nil {
+		err = bw.Flush()
+	}
+	if err != nil {
+		if fo.err != nil {
+			return sendError{fo.err}
+		}
+		return err
+	}
+	if err := fo.send(workerFrame{Done: true}); err != nil {
+		return sendError{err}
+	}
+	return nil
+}
+
+// outOfMemory is whether err is DuckDB's, or the allocator's, answer to a worker that hit
+// its memory cap.
+func outOfMemory(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "out of memory")
+}

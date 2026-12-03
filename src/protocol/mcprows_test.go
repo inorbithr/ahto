@@ -45,7 +45,7 @@ func TestMCPRowsNumbers(t *testing.T) {
 		{Name: "u", Type: functionv1.ColumnType_COLUMN_TYPE_UINT64, Uints: []uint64{1 << 53, 1<<53 + 1, 1 << 63, 1<<64 - 1, 0}},
 	}}})
 	want := `{"columns":["n","f","u"],"rows":[[9007199254740992,0.5,9007199254740992],["9007199254740993",1e+300,"9007199254740993"],` +
-		`[-9007199254740992,-2,"9223372036854775808"],["-9007199254740993",0,"18446744073709551615"],[42,3,0]],"cached":false}`
+		`[-9007199254740992,-2,"9223372036854775808"],["-9007199254740993",0,"18446744073709551615"],[42,3,0]]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -62,28 +62,28 @@ func TestMCPRowsNulls(t *testing.T) {
 		}},
 		Logs: []string{"one line"},
 	})
-	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>",null,null]],"logs":["one line"],"cached":false}`
+	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>"]],"logs":["one line"]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
-// On MCP the run keeps its id, and its status only when it failed; REST keeps the whole
+// On MCP the run keeps its id and duration_ms, and its status only when it failed; REST keeps the whole
 // run, as do function_get_run and function_list_runs on MCP.
 func TestMCPRowsRun(t *testing.T) {
 	run := &functionv1.FunctionRun{Id: "7", Function: "hot_files", Version: "builtin", Status: "ok", RowsIn: 0, RowsOut: 3, DurationMs: 12}
 	ok := &functionv1.CallResponse{Rows: &functionv1.Batch{}, Run: run}
-	if got := mcpAnswer(t, ok); got != `{"cached":false,"run":{"id":"7"}}` {
+	if got := mcpAnswer(t, ok); got != `{"run":{"id":"7","duration_ms":12}}` {
 		t.Errorf("ok: %s", got)
 	}
 	failed := proto.Clone(ok).(*functionv1.CallResponse)
 	failed.Run.Status, failed.Run.Error = "failed", &functionv1.Error{Message: "boom"}
 	failed.Error = &functionv1.Error{Message: "boom"}
-	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"cached":false,"run":{"id":"7","status":"failed"}}` {
+	if got := mcpAnswer(t, failed); got != `{"error":{"message":"boom"},"run":{"id":"7","duration_ms":12,"status":"failed"}}` {
 		t.Errorf("failed: %s", got)
 	}
 	// A test run has no id: an ok one leaves the run out.
-	if got := mcpAnswer(t, &functionv1.TestResponse{Run: &functionv1.FunctionRun{Status: "ok", RowsOut: 1}}); got != `{"cached":false}` {
+	if got := mcpAnswer(t, &functionv1.TestResponse{Run: &functionv1.FunctionRun{Status: "ok", RowsOut: 1}}); got != `{}` {
 		t.Errorf("test: %s", got)
 	}
 	for name, m := range map[string]proto.Message{"rest": ok, "get_run": &functionv1.GetRunResponse{Run: run}} {
@@ -147,5 +147,25 @@ func TestMCPRowsFit(t *testing.T) {
 	}
 	if seen != n {
 		t.Errorf("read %d rows of %d", seen, n)
+	}
+}
+
+// A column that is null in every row is not listed, and a row ends after its last value
+// that is not null; a zero is a value, so a line 0 and a count 0 stay.
+func TestMCPRowsLeaveOutNulls(t *testing.T) {
+	got := mcpAnswer(t, &functionv1.CallResponse{Rows: &functionv1.Batch{Rows: 3, Columns: []*functionv1.Column{
+		{Name: "section", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"a", "b", "c"}},
+		{Name: "path", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"x.go", "", "y.go"}, Nulls: []bool{false, true, false}},
+		{Name: "line", Type: functionv1.ColumnType_COLUMN_TYPE_INT64, Ints: []int64{0, 0, 7}, Nulls: []bool{false, true, false}},
+		{Name: "matched", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"", "", ""}, Nulls: []bool{true, true, true}},
+	}}})
+	want := `{"columns":["section","path","line"],"rows":[["a","x.go",0],["b"],["c","y.go",7]]}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// With no rows every column is listed: nothing says it is null.
+	got = mcpAnswer(t, &functionv1.CallResponse{Rows: &functionv1.Batch{Columns: []*functionv1.Column{{Name: "p", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR}}}})
+	if got != `{"columns":["p"]}` {
+		t.Errorf("no rows: %s", got)
 	}
 }

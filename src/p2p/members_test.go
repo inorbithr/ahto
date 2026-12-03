@@ -1,14 +1,11 @@
 package p2p
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	stdtls "crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,10 +21,13 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
+
+	"github.com/inorbithr/ahto/src/internal/testcert"
+	"github.com/inorbithr/ahto/src/testwait"
 )
 
-// testCA is a CA key in its own directory and a log that holds only its genesis.
-func testCA(t *testing.T) (crypto.PrivKey, string, *Log) {
+// testMeshCA is a CA key in its own directory and a log that holds only its genesis.
+func testMeshCA(t *testing.T) (crypto.PrivKey, string, *Log) {
 	t.Helper()
 	key, _, err := LoadKey(filepath.Join(t.TempDir(), "acme.ca.key"), true)
 	if err != nil {
@@ -66,14 +66,117 @@ func randomID(t testing.TB) peer.ID {
 	return id
 }
 
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out: %s", what)
+// A fork is classified by each branch's own admin timeline: an entry that chains on
+// another branch, signed by a key this log names, is a fork even where this log took the
+// delegation back. A validly signed entry of a key this log never named, on
+// another branch, is a bad entry.
+func TestLogForkUsesOwnBranchTimeline(t *testing.T) {
+	key, _, l := testMeshCA(t)
+	other := NewLog("acme", nil)
+	if _, err := other.Merge(l.Since(0)[:1]); err != nil {
+		t.Fatal(err)
+	}
+	dkey, _, err := LoadKey(filepath.Join(t.TempDir(), "d.key"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpub, _ := PublicCA(dkey)
+	admit(t, l, key, randomID(t), "a")
+	admit(t, l, key, randomID(t), "b")
+	if _, err := l.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	// This log took the delegation back since: dkey is known to it, an admin no longer.
+	if _, err := l.Add(key, Entry{Action: ActUndelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	theirs := admit(t, other, dkey, randomID(t), "c")
+	// It chains on entries this log does not hold, so alone it says nothing: the sync
+	// walks back to the entry where the branches part (TestSyncFindsHiddenFork).
+	if _, err := l.Append(theirs); !errors.Is(err, ErrDiverged) {
+		t.Errorf("an entry of a delegate on another branch: %v, want %v", err, ErrDiverged)
+	}
+	// The entry where the branches part chains on ours, and our own timeline calls it.
+	if _, err := l.Append(other.Since(0)[1]); !errors.Is(err, ErrFork) {
+		t.Errorf("the entry where the branches part: %v, want %v", err, ErrFork)
+	}
+	// A stranger: its own log, its own CA, a valid signature, never named in ours.
+	skey, _, sl := testMeshCA(t)
+	admit(t, sl, skey, randomID(t), "s")
+	if _, err := l.Append(sl.Since(0)[0]); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a stranger's genesis: %v, want %v", err, ErrBadEntry)
+	}
+	if _, err := l.Append(admit(t, sl, skey, randomID(t), "t")); !errors.Is(err, ErrDiverged) {
+		t.Errorf("an unknown key's entry on another branch: %v, want %v", err, ErrDiverged)
+	}
+}
+
+// A fork below the entry a longer peer sends first is not hidden. The peer sends from our
+// last index, whose signer is a key only its branch delegated; the sync walks back to the
+// entry where the branches part and calls it, whatever the peer's version.
+func TestSyncFindsHiddenFork(t *testing.T) {
+	key, ca, base := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, base, key, a, "bootstrap-1")
+	admit(t, base, key, b, "server-b")
+	dkey, _, err := LoadKey(filepath.Join(t.TempDir(), "d.key"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpub, _ := PublicCA(dkey)
+	branch := func() *Log {
+		l := NewLog("acme", nil)
+		if _, err := l.Merge(base.Since(0)); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		return l
+	}
+	// a's branch: the CA delegates dkey, which admits two peers. b's branch: the CA admits
+	// two peers itself, so the first entry a sends (index 4) is dkey's, which b never saw.
+	la, lb := branch(), branch()
+	if _, err := la.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	admit(t, la, dkey, randomID(t), "x")
+	admit(t, la, dkey, randomID(t), "y")
+	admit(t, lb, key, randomID(t), "p")
+	admit(t, lb, key, randomID(t), "q")
+	net := Network{ID: "acme", CA: ca}
+	if err := la.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	if err := lb.Save(sb.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+	// A walk already in flight for a peer takes every further trigger: a diverged sync
+	// opens no second walk, so a peer cannot make us open streams by repeating it.
+	testwait.Eventually(t, "no walk of b's own in flight", func() bool {
+		_, busy := nb.walking.LoadOrStore(na.ID(), struct{}{})
+		return !busy
+	})
+	for i := 0; i < 3; i++ {
+		if _, _, err := nb.Sync(t.Context(), na.ID()); err != nil {
+			t.Fatalf("a diverged sync while a walk is in flight, try %d: %v, want it dropped (nil)", i, err)
+		}
+	}
+	nb.walking.Delete(na.ID())
+	if _, _, err := nb.Sync(t.Context(), na.ID()); !errors.Is(err, ErrFork) {
+		t.Fatalf("b syncing with a, whose branch parts from b's below the entry a sends first: %v, want %v", err, ErrFork)
+	}
+	if _, busy := nb.walking.Load(na.ID()); busy {
+		t.Fatal("the walk left its mark behind")
 	}
 }
 
@@ -81,7 +184,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // signature, a wrong prev, a gap, a stranger's key and a second history are each
 // refused, and a log survives a save and a load.
 func TestLog(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	b, c := randomID(t), randomID(t)
 	e1 := admit(t, l, key, b, "laptop-1")
 
@@ -112,7 +215,7 @@ func TestLog(t *testing.T) {
 	if _, err := l3.Add(key, Entry{Action: ActGenesis, Key: ca, Time: time.Now().Add(-time.Hour).UTC()}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Append(admit(t, l3, key, c, "x")); !errors.Is(err, ErrFork) && !errors.Is(err, ErrBadEntry) {
+	if _, err := l.Append(admit(t, l3, key, c, "x")); !errors.Is(err, ErrDiverged) {
 		t.Errorf("an entry from another chain: %v", err)
 	}
 	wrongPrev := admit(t, l3, key, c, "y")
@@ -152,7 +255,7 @@ func TestLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err := LoadLog(path, "acme", pub)
+	back, err := LoadLog(path, "acme", pub, "")
 	if err != nil || back.Fingerprint() != l.Fingerprint() || back.Len() != l.Len() {
 		t.Errorf("load: %v %d/%d", err, back.Len(), l.Len())
 	}
@@ -160,8 +263,51 @@ func TestLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadLog(path, "acme", otherPub); err == nil {
+	if _, err := LoadLog(path, "acme", otherPub, ""); err == nil {
 		t.Error("a log of another CA loaded")
+	}
+}
+
+// A log pinned to a fingerprint takes the genesis that hashes to it and refuses a second
+// genesis the same CA key signed, whether it is merged or loaded from a file. This is the
+// FingerprintPinned invariant of atlas/specs/InviteJoin.tla (issue #363).
+func TestLogPinsTheGenesis(t *testing.T) {
+	key, ca, real := testMeshCA(t)
+	pub, err := ParseCA(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewLog("acme", nil)
+	if _, err := other.Add(key, Entry{Action: ActGenesis, Key: ca, Time: time.Now().UTC().Add(time.Hour).Truncate(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	twin := other.Since(0)
+	if twin[0].hash() == real.Fingerprint() {
+		t.Fatal("no second genesis to test with")
+	}
+
+	pinned := NewLog("acme", pub)
+	pinned.Pin(real.Fingerprint())
+	if _, err := pinned.Merge(twin); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a second genesis of the CA key into a pinned log: %v", err)
+	}
+	if pinned.Len() != 0 {
+		t.Errorf("a refused genesis left %d entries", pinned.Len())
+	}
+	if _, err := pinned.Merge(real.Since(0)); err != nil {
+		t.Errorf("the pinned genesis: %v", err)
+	}
+
+	// The same through a file: no pin takes either, a pin only its own.
+	path := filepath.Join(t.TempDir(), "acme.members")
+	if err := other.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLog(path, "acme", pub, ""); err != nil {
+		t.Errorf("an unpinned load of a genesis the CA signed: %v", err)
+	}
+	if _, err := LoadLog(path, "acme", pub, real.Fingerprint()); err == nil {
+		t.Error("a pinned load took a genesis the fingerprint does not name")
 	}
 }
 
@@ -169,7 +315,7 @@ func TestLog(t *testing.T) {
 // itself; a node that replays the chain agrees at every step. This is the SignedByAdmin
 // invariant of atlas/specs/MembershipLog.tla (RFC 0036).
 func TestDelegatedKeySigns(t *testing.T) {
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	admin, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +365,7 @@ func TestDelegatedKeySigns(t *testing.T) {
 // the bootstrap node spreads A to B to C; a revoked member is cut off; an admin node
 // publishes entries to the bootstrap node.
 func TestMembers(t *testing.T) {
-	key, ca, l := testCA(t)
+	key, ca, l := testMeshCA(t)
 	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeServer), testSettings(t, ModeClient)
 	sd, se, sx := testSettings(t, ModeClient), testSettings(t, ModeClient), testSettings(t, ModeClient)
 	a, b, c, d, e, x := keyFor(t, sa), keyFor(t, sb), keyFor(t, sc), keyFor(t, sd), keyFor(t, se), keyFor(t, sx)
@@ -251,7 +397,7 @@ func TestMembers(t *testing.T) {
 	}
 	// B takes entries in memory as they arrive and saves the file after the sync ends,
 	// so the file is awaited too, not read the moment the count matches.
-	eventually(t, "b saves the log", func() bool {
+	testwait.Eventually(t, "b saves the log", func() bool {
 		on, err := ReadEntries(sb.LogPath(net))
 		return err == nil && uint64(len(on)) == l.Len()
 	})
@@ -290,7 +436,7 @@ func TestMembers(t *testing.T) {
 	if n, err := na.ReloadLog(); n != 1 || err != nil {
 		t.Fatalf("reload: %d %v", n, err)
 	}
-	eventually(t, "the entry reaches c", func() bool { return nc.Log().Len() == l.Len() })
+	testwait.Eventually(t, "the entry reaches c", func() bool { return nc.Log().Len() == l.Len() })
 
 	// Revoking B cuts it off A at once.
 	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
@@ -302,7 +448,7 @@ func TestMembers(t *testing.T) {
 	if _, err := na.ReloadLog(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
+	testwait.Eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
 
 	// The admin node, a member, publishes a new entry to A.
 	adminLog := NewLog("acme", nil)
@@ -342,7 +488,7 @@ func (s *resetStream) Reset() error { s.reset = true; return nil }
 func TestNoSyncAfterClose(t *testing.T) {
 	s := testSettings(t, ModeClient)
 	keyFor(t, s)
-	_, ca, _ := testCA(t)
+	_, ca, _ := testMeshCA(t)
 	nd := start(t, s, Network{ID: "acme", CA: ca})
 	if err := nd.Close(); err != nil {
 		t.Fatal(err)
@@ -408,7 +554,7 @@ func TestCAStringRoundTrip(t *testing.T) {
 // With a membership log the log alone decides: a peers entry says where to dial, it does
 // not let anyone in. Without a log the peers list is the allow list.
 func TestPolicyLogDecides(t *testing.T) {
-	key, _, l := testCA(t)
+	key, _, l := testMeshCA(t)
 	live, revoked, unlisted := keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient))
 	admit(t, l, key, live, "live")
 	admit(t, l, key, revoked, "revoked")
@@ -444,15 +590,7 @@ func TestPolicyLogDecides(t *testing.T) {
 // go-libp2p's TLS transport uses, is the post-quantum hybrid X25519MLKEM768
 // (go.dev/issue/67061). A GODEBUG or a Go change that drops it fails here.
 func TestTLSKeyExchange(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1)}, &x509.Certificate{}, &k.PublicKey, k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := stdtls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
+	cert := testcert.Leaf(t, nil, testcert.Options{}).TLS()
 	sc, cc := net.Pipe()
 	t.Cleanup(func() { _ = sc.Close(); _ = cc.Close() })
 	go func() {
@@ -499,5 +637,275 @@ func BenchmarkHandshake(b *testing.B) {
 				_ = cli.Network().ClosePeer(srv.ID())
 			}
 		})
+	}
+}
+
+// A connection the gater let in before a revoke can register after the revoke's enforce
+// took its peer snapshot. The node closes it when it connects, not at the next tick.
+func TestMembersRevokedLateConnection(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	held, release := make(chan struct{}), make(chan struct{})
+	na.g.secured = func(id peer.ID) {
+		if id == b {
+			close(held)
+			<-release
+		}
+	}
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	started := make(chan struct{})
+	go func() { _ = nb.Start(t.Context()); close(started) }()
+
+	<-held // b passed the gater; its connection is not registered yet
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.ReloadLog(); err != nil { // enforce runs now and sees no connection
+		t.Fatal(err)
+	}
+	close(release)
+	<-started
+	testwait.Eventually(t, "a closes the late connection of revoked b", func() bool { return !connected(na, b) })
+}
+
+// A peer the log has revoked gets no members log from a sync stream it opens, even before
+// the node's enforce has closed its connection.
+func TestSyncChecksAccessPerStream(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	// The revoke reaches a's log without enforce running, as in the window before it does.
+	if _, err := na.log.Merge(l.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := nb.Sync(t.Context(), na.ID()); err == nil {
+		t.Fatal("a served its members log to revoked b on a new sync stream")
+	}
+}
+
+// A revoke that lands while a sync is running ends it: the entries b has not yet received
+// are not sent, though the stream was opened and the first bytes written while b was allowed.
+func TestSyncStopsWhenRevokedMidExchange(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	// b opens a sync and reads a's head, so a's handler is inside the exchange.
+	st, err := nb.h.NewStream(t.Context(), na.ID(), Proto(net.ID, "members"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Reset() }()
+	_ = st.SetDeadline(time.Now().Add(10 * time.Second))
+	dec := json.NewDecoder(st)
+	var head syncHead
+	if err := dec.Decode(&head); err != nil {
+		t.Fatal(err)
+	}
+
+	// The revoke reaches a's log, without enforce running, while the exchange is open.
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.log.Merge(l.Since(0)); err != nil {
+		t.Fatal(err)
+	}
+	// b says it holds nothing, so a would send its whole log.
+	if err := json.NewEncoder(st).Encode(syncHead{}); err != nil {
+		t.Fatal(err)
+	}
+	var m syncMsg
+	if err := dec.Decode(&m); err == nil {
+		t.Fatalf("a sent revoked b %+v in the middle of a sync", m)
+	}
+}
+
+// A sync that saves the log file takes in what an admin tool appended to it (saveLog).
+// If that sync wins the race with ReloadLog, ReloadLog sees no new entry; the revoke must
+// still cut the peer at once, not at the next 30s tick (issue 408).
+func TestMembersRevokeTakenInBySave(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeServer)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "server-b")
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onA := net
+	onA.Bootstrap = []string{addr(t, na, "quic-v1")}
+	nb := start(t, sb, onA)
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a sees b", func() bool { return connected(na, b) })
+
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	// The save a sync runs takes the revoke in before ReloadLog reads the file.
+	na.saveMu.Lock()
+	na.saved = 0
+	na.saveMu.Unlock()
+	if err := na.saveLog(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := na.ReloadLog(); err != nil {
+		t.Fatal(err)
+	}
+	testwait.Eventually(t, "a cuts b off", func() bool { return !connected(na, b) })
+}
+
+// TestMemberAt: a peer revoked at T2 was live at T1 and is revoked at T3, and one admitted
+// after T1 was not named then (RFC 0037, issue 287; the v1 log's answer).
+func TestMemberAt(t *testing.T) {
+	key, _, l := testMeshCA(t)
+	base := time.Now().Truncate(time.Second).Add(time.Hour)
+	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
+	a, b := randomID(t), randomID(t)
+	for _, e := range []Entry{
+		{Action: ActAdmit, Peer: a.String(), Name: "a", Time: at(10)},
+		{Action: ActRevoke, Peer: a.String(), Time: at(20)},
+		{Action: ActAdmit, Peer: b.String(), Name: "b", Time: at(30)},
+	} {
+		if _, err := l.Add(key, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name        string
+		id          peer.ID
+		when        int
+		named, live bool
+	}{
+		{"before the admit", a, 5, false, false},
+		{"live, revoked later", a, 15, true, true},
+		{"after the revoke", a, 25, true, false},
+		{"another peer, before its admit", b, 25, false, false},
+		{"another peer, after", b, 35, true, true},
+	} {
+		m, named := l.MemberAt(c.id, at(c.when))
+		if named != c.named || (named && m.Live(at(c.when)) != c.live) {
+			t.Errorf("%s: named=%v live=%v, want %v %v", c.name, named, m.Live(at(c.when)), c.named, c.live)
+		}
+	}
+	if m, _ := l.Member(a); !m.Revoked {
+		t.Error("the replay changed the live view")
+	}
+}
+
+// An invite admits one peer: a second peer under the same invite id is refused, by the log
+// that signed the first and by a second log that merged it (another admin, or a restart
+// that reads the file again). The same peer may be admitted again under it (a rename).
+func TestLogSpendsAnInvite(t *testing.T) {
+	key, _, l := testMeshCA(t)
+	a, b := randomID(t), randomID(t)
+	_, err := l.Add(key, Entry{Action: ActAdmit, Peer: a.String(), Invite: "inv1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: b.String(), Invite: "inv1"}); !errors.Is(err, ErrInviteSpent) {
+		t.Errorf("a second peer under a spent invite: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: a.String(), Invite: "inv1", Name: "renamed"}); err != nil {
+		t.Errorf("the same peer under its invite: %v", err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: b.String(), Invite: "inv2"}); err != nil {
+		t.Errorf("a fresh invite: %v", err)
+	}
+
+	// Another admin holds the log with the spent entry, forged or not: the same refusal.
+	path := filepath.Join(t.TempDir(), "acme.members")
+	if err := l.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := ParseCA(l.CA())
+	again, err := LoadLog(path, "acme", pub, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Add(key, Entry{Action: ActAdmit, Peer: randomID(t).String(), Invite: "inv1"}); !errors.Is(err, ErrInviteSpent) {
+		t.Errorf("after a reload: %v", err)
+	}
+}
+
+// The psk is not the revocation boundary: a node that holds the network's psk but is revoked
+// in the log is refused at the gater, so a grant that reaches a node the log has since
+// revoked (a stale copy of the log) gives it nothing that the revoke does not already block.
+// Revoke does not rotate the psk, so this check is what keeps the revoked node out.
+func TestRevokedNodeWithPSKIsRefused(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	a, b := keyFor(t, sa), keyFor(t, sb)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "revoked-b")
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	writePSK(t, sa, sb)
+	sa.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
+	net := Network{ID: "acme", CA: ca, PSKFile: "acme.psk"}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	onB := net
+	onB.Bootstrap = []string{addr(t, na, "tcp")}
+	nb := start(t, sb, onB)
+	if err := nb.Start(t.Context()); err == nil {
+		t.Error("a revoked node with the right psk connected")
+	}
+	if connected(na, b) {
+		t.Error("a holds a connection to revoked b")
 	}
 }

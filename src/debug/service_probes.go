@@ -90,16 +90,22 @@ func (s *Server) CreateProbe(ctx context.Context, req *debugv1.CreateProbeReques
 		return nil, status.Error(codes.InvalidArgument, "file is required, as the build reports code.file.path")
 	case p.Line < 1:
 		return nil, status.Error(codes.InvalidArgument, "line must be 1 or more")
-	case p.Kind == "record":
-		return nil, status.Error(codes.InvalidArgument, "kind record needs the build rewriter, which is not built yet: use snapshot or logpoint")
-	case p.Kind != "snapshot" && p.Kind != "logpoint":
-		return nil, status.Error(codes.InvalidArgument, "kind must be snapshot or logpoint")
+	case p.Kind != "snapshot" && p.Kind != "logpoint" && p.Kind != "record":
+		return nil, status.Error(codes.InvalidArgument, "kind must be snapshot, logpoint or record")
 	case p.Kind == "logpoint" && strings.TrimSpace(p.Message) == "":
 		return nil, status.Error(codes.InvalidArgument, "a logpoint needs a message")
-	case p.Kind == "snapshot" && p.Message != "":
-		return nil, status.Error(codes.InvalidArgument, "a snapshot takes no message")
+	case p.Kind != "logpoint" && p.Message != "":
+		return nil, status.Errorf(codes.InvalidArgument, "a %s takes no message", p.Kind)
 	case len(p.Message) > ProbeMessageMax:
 		return nil, status.Errorf(codes.InvalidArgument, "message is over %d bytes", ProbeMessageMax)
+	}
+	if err := st.checkSite(ctx, p); err != nil {
+		var ns errNoSite
+		if errors.As(err, &ns) {
+			s.note("debug.probe.create", incoming(ctx, protocol.MDPerson), "", err)
+			return nil, status.Error(codes.InvalidArgument, ns.msg)
+		}
+		return nil, internal(err)
 	}
 	r, err := st.createProbe(ctx, p)
 	if err != nil {
@@ -189,4 +195,33 @@ func (s *Server) RemoveProbe(ctx context.Context, req *debugv1.RemoveProbeReques
 		return nil, err
 	}
 	return &debugv1.RemoveProbeResponse{Probe: s.probe(ctx, s.coder(st), r)}, nil
+}
+
+// GetProbeSites says which lines of a file the build can probe.
+func (s *Server) GetProbeSites(ctx context.Context, req *debugv1.GetProbeSitesRequest) (*debugv1.GetProbeSitesResponse, error) {
+	st, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	service, version, file := strings.TrimSpace(req.GetService()), strings.TrimSpace(req.GetVersion()), strings.TrimSpace(req.GetFile())
+	switch {
+	case service == "":
+		return nil, status.Error(codes.InvalidArgument, "service is required")
+	case version == "":
+		return nil, status.Error(codes.InvalidArgument, "version is required")
+	case file == "":
+		return nil, status.Error(codes.InvalidArgument, "file is required")
+	}
+	known, name, lines, _, err := st.sitesOf(ctx, service, version, file)
+	if err != nil {
+		return nil, internal(err)
+	}
+	if known && name == "" {
+		return nil, status.Errorf(codes.NotFound, "build %s of %s has no probe site in %s", version, service, file)
+	}
+	resp := &debugv1.GetProbeSitesResponse{Known: known, File: name}
+	for _, l := range lines {
+		resp.Sites = append(resp.Sites, &debugv1.ProbeSite{Line: int32(l.Line), Function: l.Func, Variables: l.Vars}) //nolint:gosec // a line number
+	}
+	return resp, nil
 }

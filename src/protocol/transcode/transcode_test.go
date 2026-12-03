@@ -6,14 +6,22 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/api/annotations"
+	"google.golang.org/genproto/googleapis/api/httpbody"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/inorbithr/ahto/sdk/go"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	decidev1 "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1"
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 func TestTemplate(t *testing.T) {
@@ -322,5 +330,174 @@ func TestSchemaMapScalars(t *testing.T) {
 	counts := Schema(file.Messages().Get(0))["properties"].(map[string]any)["counts"].(map[string]any)
 	if !reflect.DeepEqual(counts["additionalProperties"], map[string]any{"type": "integer"}) {
 		t.Errorf("map<string, int32> schema: %v", counts)
+	}
+}
+
+// TestOpenShapes: what the schema does not list is not ours to refuse. A Struct and an Any
+// take any keys, and a map of strings fails or passes exactly as protojson says.
+func TestOpenShapes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		md   protoreflect.MessageDescriptor
+		body string
+	}{
+		{"struct", (&structpb.Struct{}).ProtoReflect().Descriptor(), `{"any":{"key":[1,{"deep":true}]},"other":null}`},
+		{"any holding a struct", (&httpbody.HttpBody{}).ProtoReflect().Descriptor(), `{"contentType":"a","extensions":[{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"x":1}}]}`},
+		{"map of strings, string value", (&functionv1.CallRequest{}).ProtoReflect().Descriptor(), `{"name":"f","args":{"a":"1"}}`},
+	} {
+		_, err := FromJSON(c.md, []byte(c.body))
+		want := protojson.Unmarshal([]byte(c.body), dynamicpb.NewMessage(c.md))
+		if err != nil || want != nil {
+			t.Errorf("%s: want it accepted; FromJSON says %v, protojson says %v", c.name, err, want)
+		}
+	}
+}
+
+func TestMapOfStrings(t *testing.T) {
+	call := (&functionv1.CallRequest{}).ProtoReflect().Descriptor()
+	m, err := FromJSON(call, []byte(`{"name":"f","args":{"a":1,"b":true}}`))
+	if err != nil {
+		t.Fatalf("number and boolean values: %v", err)
+	}
+	args := m.Get(call.Fields().ByName("args")).Map()
+	a := args.Get(protoreflect.ValueOfString("a").MapKey()).String()
+	b := args.Get(protoreflect.ValueOfString("b").MapKey()).String()
+	if a != "1" || b != "true" {
+		t.Errorf("number and boolean values: %q %q", a, b)
+	}
+	_, err = FromJSON(call, []byte(`{"name":"f","args":{"a":{"x":1}}}`))
+	refusal(t, "object value", err, "args", `"a"`)
+}
+
+// TestLongEnumValue: an echoed enum value is cut like an echoed key, on the JSON and the
+// query path.
+func TestLongEnumValue(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	task := (&taskv1.UpdateTaskRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(task, []byte(`{"task":{"state":"`+long+`"}}`))
+	refusal(t, "json", err, "is not a value of State")
+	if err != nil && len(err.Error()) > 600 {
+		t.Errorf("json: %d characters", len(err.Error()))
+	}
+	st := task.Fields().ByName("task").Message().Fields().ByName("state")
+	err = enumError(st, long)
+	if err == nil || len(err.Error()) > 600 {
+		t.Errorf("enumError: %v", err)
+	}
+}
+
+// TestQueryErrors: the query path cuts a long enum value like the JSON path, and a
+// refusal written for the caller keeps its words, gains the field name and loses the
+// "transcode:" prefix, while a plain parse error is still wrapped.
+func TestQueryErrors(t *testing.T) {
+	md := (&taskv1.ListTasksRequest{}).ProtoReflect().Descriptor()
+	get := Binding{Verb: "GET"}
+	_, err := Bind(md, get, nil, url.Values{"states": {strings.Repeat("x", 5000)}}, nil)
+	refusal(t, "long enum", err, "field states", "is not a value of State")
+	if err != nil && len(err.Error()) > 600 {
+		t.Errorf("long enum: %d characters", len(err.Error()))
+	}
+	_, err = Bind(md, get, nil, url.Values{"states": {"doing", "bogus"}}, nil)
+	refusal(t, "enum", err, "field states", `"bogus" is not a value of State`)
+	_, err = Bind(md, get, nil, url.Values{"depth": {"x"}}, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "transcode: field") {
+		t.Errorf("scalar parse error: %v", err)
+	}
+}
+
+// refusal checks an answer written for the caller: it names the field and the accepted
+// fields and has no decoder prefix.
+func refusal(t *testing.T, name string, err error, want ...string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s: want an error", name)
+		return
+	}
+	got := err.Error()
+	if strings.Contains(got, "proto:") || strings.Contains(got, "transcode:") {
+		t.Errorf("%s: %q has a decoder prefix", name, got)
+	}
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("%s: %q does not say %q", name, got, w)
+		}
+	}
+}
+
+// TestUnknownField checks that a field the request does not have is refused with its
+// name and the fields it has, through the MCP path (FromJSON) and the REST path (Bind).
+func TestUnknownField(t *testing.T) {
+	md := (&sourcev1.SearchRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"text":"x","state":"open"}`))
+	refusal(t, "FromJSON", err, `"state"`, "text", "kinds")
+	_, err = Bind(md, Binding{Verb: "POST", Body: "*"}, nil, nil, []byte(`{"text":"x","state":"open"}`))
+	refusal(t, "Bind", err, `"state"`, "text", "kinds")
+}
+
+// TestOneofConflict checks that two fields of one oneof are refused, each named, with
+// the fields of the oneof.
+func TestOneofConflict(t *testing.T) {
+	md := (&functionv1.AddRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"folder":"/x","fetch":{}}`))
+	refusal(t, "FromJSON", err, "folder", "fetch", "exclude each other", "upload")
+	if _, err := FromJSON(md, []byte(`{"folder":"/x"}`)); err != nil {
+		t.Errorf("one field of the oneof: %v", err)
+	}
+	if _, err := FromJSON(md, []byte(`{"folder":"/x","fetch":null}`)); err != nil {
+		t.Errorf("null is not set: %v", err)
+	}
+}
+
+// TestNoArguments checks that an argument to a request with no fields says it takes none.
+func TestNoArguments(t *testing.T) {
+	md := (&basev1.GetInfoRequest{}).ProtoReflect().Descriptor()
+	_, err := FromJSON(md, []byte(`{"limit":5}`))
+	refusal(t, "FromJSON", err, `"limit"`, "takes no arguments")
+}
+
+// TestFieldPaths checks that an error names the field by its path from the request,
+// through a nested message, a list item, a map value and a oneof in a list, with the
+// keys as the caller wrote them (camelCase too), and the same path for an enum.
+func TestFieldPaths(t *testing.T) {
+	task := (&taskv1.UpdateTaskRequest{}).ProtoReflect().Descriptor()
+	search := (&sourcev1.SearchResponse{}).ProtoReflect().Descriptor()
+	decide := (&decidev1.DecideRequest{}).ProtoReflect().Descriptor()
+	rule := (&annotations.HttpRule{}).ProtoReflect().Descriptor()
+	for _, c := range []struct {
+		name string
+		md   protoreflect.MessageDescriptor
+		body string
+		want string
+	}{
+		{"nested message", task, `{"id":"x","task":{"titel":"a"}}`, `unknown field "task.titel"`},
+		{"camelCase", task, `{"expectedVersion":"1","task":{"parentId":"p","bogusField":1}}`, `unknown field "task.bogusField"`},
+		{"repeated message", search, `{"groups":[{"total":1,"hits":[{"repo":"r"},{"bogus":1}]}]}`, `unknown field "groups[0].hits[1].bogus"`},
+		{"map value", decide, `{"questions":{"a":{"bogus":1}}}`, `unknown field "questions[\"a\"].bogus"`},
+		{"oneof in a list", search, `{"groups":[{"hits":[{"repo":"r"},{"file":{},"symbol":{}}]}]}`, `fields groups[0].hits[1].file and groups[0].hits[1].symbol exclude each other`},
+		{"enum in a nested message", task, `{"task":{"state":"nowhere"}}`, `field task.state: "nowhere" is not a value of State`},
+		{"recursive type", rule, `{"get":"/a","additionalBindings":[{"additionalBindings":[{"bogus":1}]}]}`, `unknown field "additionalBindings[0].additionalBindings[0].bogus"`},
+		{"enum in a list item", task, `{"task":{"labels":["a"],"state":["ready","nowhere"]}}`, `field task.state[1]`},
+	} {
+		_, err := FromJSON(c.md, []byte(c.body))
+		refusal(t, c.name, err, c.want)
+	}
+}
+
+// TestKeyOrderAndLength checks that with several bad keys the first in sorted order is
+// named, and that an echoed key is cut to 64 characters with an ellipsis.
+func TestKeyOrderAndLength(t *testing.T) {
+	md := (&sourcev1.SearchRequest{}).ProtoReflect().Descriptor()
+	for range 20 {
+		_, err := FromJSON(md, []byte(`{"zeta":1,"mid":2,"alpha":3}`))
+		refusal(t, "sorted", err, `unknown field "alpha"`)
+		if err != nil && strings.Contains(err.Error(), "zeta") && !strings.Contains(err.Error(), "the fields are") {
+			t.Errorf("named a later key: %v", err)
+		}
+	}
+	long := strings.Repeat("k", 100)
+	_, err := FromJSON(md, []byte(`{"`+long+`":1}`))
+	refusal(t, "long key", err, strings.Repeat("k", 64)+"...")
+	if err != nil && strings.Contains(err.Error(), strings.Repeat("k", 65)) {
+		t.Errorf("key not cut: %v", err)
 	}
 }

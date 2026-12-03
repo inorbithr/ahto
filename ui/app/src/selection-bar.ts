@@ -8,7 +8,7 @@ import type { Lines } from "./code-route.ts";
 import { formatCode } from "./code-route.ts";
 import { batchTable, callFunction, type Cell } from "./functions.ts";
 import { HEX } from "./name-card.ts";
-import { runQuery } from "./source.ts";
+import { runQuery, sharedRead } from "./source.ts";
 
 /** A definition's lines in a blob, 1-based and inclusive. */
 export type Span = { name: string; kind: string; container: string; from: number; to: number };
@@ -37,14 +37,11 @@ const spans = new Map<string, Promise<Span[]>>();
 
 /** The definitions of `blob`, kept per blob; a failed read is not kept. */
 export function loadSpans(blob: string): Promise<Span[]> {
-  const had = spans.get(blob);
-  if (had) return had;
-  const p = Promise.resolve()
-    .then(() => runQuery(spansSql(blob), 20000))
-    .then((r) => spansOf(r.rows as unknown[][]));
-  spans.set(blob, p);
-  p.catch(() => spans.delete(blob));
-  return p;
+  return sharedRead(spans, blob, () =>
+    Promise.resolve()
+      .then(() => runQuery(spansSql(blob), 20000))
+      .then((r) => spansOf(r.rows as unknown[][])),
+  );
 }
 
 /** Kinds that a history or a caller list is about; a field or a local variable is not. */

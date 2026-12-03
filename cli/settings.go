@@ -155,7 +155,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
-	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m)
+	closeTable, closeDispatch := runTable(ctx, cmd, cfg, ags, dec, src, m, peer), dispatch(ctx, cmd, cfg, ags, m, net)
 	closeRuns := func() { closeDispatch(); closeTable() }
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
@@ -187,12 +187,20 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if net == nil {
 		net = p2p.NewServer(nil, nil)
 	}
+	net.WithOps(p2pOps(ctx))
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
 	}
 	// A probe goes live only when a person approves it in the browser: an agent may ask
 	// for one, never approve it (atlas/studies/0030).
-	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe")
+	// The agent session log is what agents called: the Debugger reads it, an agent never
+	// reads another one's calls. Only a loopback gateway keeps it (atlas/prd/0005).
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe", "debug.ListAgentSessions", "debug.GetAgentSession")
+	var calls *protocol.CallLog
+	if !cfg.Public && !cfg.Protocol.AllowRemote {
+		calls = protocol.NewCallLog()
+	}
+	dbg.SetCalls(calls)
 	if m != nil {
 		dbg.SetAudit(func(action, person, target string, err error) { m.svc.Note(action, person, target, err) })
 		dbg.RequireSignIn(true)
@@ -222,12 +230,14 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
 		UI:          webApp(cmd),
+		Calls:       calls,
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
 		if !cfg.Protocol.AllowRemote {
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
+		m.svc.Resolve = src.ResolveRepo // a scoped role holds for the repository a call resolves to
 		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}
@@ -237,7 +247,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
 		cfg.Protocol.WriteToken = token
 		if minted {
-			log.Info().Msgf("identity is off: minted a write token for this loopback gateway; a write needs it in the Ahto-Write header. Export it for your clients: AHTO_WRITE_TOKEN=%s", token)
+			logWriteTokenMinted()
 		}
 	}
 	opts.Local = local
@@ -248,6 +258,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// logWriteTokenMinted says a write token was created and how to read it. The token is a
+// secret that gates writes (ADR 0027), so its value is never logged: anything that
+// captures stderr (a terminal, journald, a log file) would otherwise be able to write.
+func logWriteTokenMinted() {
+	where := "it lasts this run only (no data dir)"
+	if lake := lakedir.Default(); lake != "" {
+		where = "kept at " + lakedir.WriteToken(lake)
+	}
+	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
 
 // resolveWriteToken returns the write token a loopback gateway without identity requires in
@@ -381,22 +402,17 @@ func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 // host_socket set the sandboxes run in the sandbox host (`ahto sandbox host`), the one
 // process that runs as root, and this gateway runs as its user (RFC 0028). The gateway
 // never opens the provider itself, so it never needs root.
-func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member) func() {
+func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, m *member, net *p2p.Server) func() {
+	ags.SetDispatch(dispatchOptions(ctx, cmd, cfg, m, net))
+	return func() {}
+}
+
+// dispatchOptions builds the options dispatch sets: empty unless the command is `ahto serve`.
+func dispatchOptions(ctx context.Context, cmd *ucli.Command, cfg Settings, m *member, net *p2p.Server) agent.DispatchOptions {
 	if cmd.Name != "serve" {
-		return func() {}
+		return agent.DispatchOptions{}
 	}
-	var o agent.DispatchOptions
-	if m != nil {
-		o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
-			fp, err := m.svc.Fingerprint()
-			if err != nil {
-				return "", err
-			}
-			return identity.SignIn(ctx, cc, m.key, fp, peerID)
-		}
-		// A run another peer dispatched here stops once its caller is no longer an admin.
-		o.Recheck = m.svc.Recheck
-	}
+	o := memberDispatch(m, net)
 	fc := cfg.Agents.Dispatch.Firecracker
 	switch {
 	case !cfg.Agents.Dispatch.Accept:
@@ -413,8 +429,37 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 		log.Warn().Msg("agents.dispatch.firecracker names the jailer's files; run `ahto sandbox host` with them " +
 			"and set host_socket instead; this peer takes no dispatched run")
 	}
-	ags.SetDispatch(o)
-	return func() {}
+	return o
+}
+
+// memberDispatch is the part of the dispatch options that comes from m, the identity of
+// this node: how it signs in at a peer, when a run it took stops, and the network and
+// share list that gate a run a peer sends it. Without identity (m nil) it is empty, and a
+// node with no identity takes no dispatched run at all.
+func memberDispatch(m *member, net *p2p.Server) agent.DispatchOptions {
+	var o agent.DispatchOptions
+	if m == nil {
+		return o
+	}
+	o.SignIn = func(ctx context.Context, cc grpc.ClientConnInterface, peerID string) (string, error) {
+		fp, err := m.svc.Fingerprint()
+		if err != nil {
+			return "", err
+		}
+		return identity.SignIn(ctx, cc, m.key, fp, peerID)
+	}
+	// A run another peer dispatched here stops once its caller is no longer an admin.
+	o.Recheck = m.svc.Recheck
+	shareGate(&o, m, net)
+	return o
+}
+
+// shareGate has o ask the share list of m's network before it runs work for a caller:
+// a caller is a member of m's network, so that network's list gates its runs.
+func shareGate(o *agent.DispatchOptions, m *member, net *p2p.Server) {
+	if m != nil && net != nil {
+		o.Network, o.Shares = m.network, net.Shares()
+	}
 }
 
 // logLost logs the runs the run table marked lost.
@@ -616,19 +661,26 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	}
 	// Compiled modules stay in the lake's cache, so a later process (each `ahto function`
 	// command is one) loads them instead of compiling every module again.
+	answers := cfg.Lake.Limits.Answers()
+	if answers == (lake.AnswerBudget{}) {
+		answers.Builtin, answers.Wasm = -1, -1 // answer_memory 0MiB: no byte bound, not the default
+	}
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:        function.Dir(lakeDir),
-		CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm"),
-		Blobs:      src.FunctionBlobs(),
-		SQL:        src.FunctionSQL(),
-		Resolve:    src.FunctionResolve(),
-		Builtins:   src.Builtins(),
-		Logger:     log.Logger,
+		Dir:               function.Dir(lakeDir),
+		BuiltinCacheBytes: answers.Builtin,
+		WasmCacheBytes:    answers.Wasm,
+		CompileDir:        filepath.Join(lakeDir, lakedir.Cache, "wasm"),
+		Blobs:             src.FunctionBlobs(),
+		SQL:               src.FunctionSQL(),
+		Resolve:           src.FunctionResolve(),
+		Builtins:          src.Builtins(),
+		Logger:            log.Logger,
 	})
 	if err != nil {
 		_ = src.Close()
 		return nil, nil, nil, err
 	}
+	src.SetColumnDocs(fns.ColumnDocs)
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
@@ -653,7 +705,7 @@ func ServeCommand() *ucli.Command {
 		Name:        "serve",
 		Usage:       "run the gateway: every API and the MCP tools on one port",
 		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with sign-in only on an authority member (p2p.networks[].authority.member), and the built-in web app at / with the API also below /api (--no-ui leaves it out). --stdio serves the MCP tools over stdin and stdout instead.",
-		Category:    "Serve",
+		Category:    "Start here",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
@@ -699,7 +751,7 @@ func MCPToolsCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "mcp-tools",
 		Usage:    "print the MCP tools the gateway would list, as JSON",
-		Category: "Serve",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
 			if err != nil {
@@ -726,8 +778,8 @@ func MCPToolsCommand() *ucli.Command {
 func WriteTokenCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "write-token",
-		Usage:    "print the token a client sends in the Ahto-Write header to write to a loopback gateway",
-		Category: "Serve",
+		Usage:    "print the Ahto-Write token a client needs to write to a loopback gateway",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			t, _ := resolveWriteToken(cfg, false)

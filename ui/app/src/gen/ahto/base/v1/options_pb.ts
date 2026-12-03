@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/base/v1/options.proto.
  */
 export const file_ahto_base_v1_options: GenFile = /*@__PURE__*/
-  fileDesc("ChphaHRvL2Jhc2UvdjEvb3B0aW9ucy5wcm90bxIMYWh0by5iYXNlLnYxIoMBCglUb29sSGludHMSFgoJcmVhZF9vbmx5GAEgASgISACIAQESGAoLZGVzdHJ1Y3RpdmUYAiABKAhIAYgBARIXCgppZGVtcG90ZW50GAMgASgISAKIAQFCDAoKX3JlYWRfb25seUIOCgxfZGVzdHJ1Y3RpdmVCDQoLX2lkZW1wb3RlbnQ6TQoEdG9vbBIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGLiOAyABKAsyFy5haHRvLmJhc2UudjEuVG9vbEhpbnRzUgR0b29sQjZaNGdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc3JjL3BiL2FodG8vYmFzZS92MTtiYXNldjFiBnByb3RvMw", [file_google_protobuf_descriptor]);
+  fileDesc("ChphaHRvL2Jhc2UvdjEvb3B0aW9ucy5wcm90bxIMYWh0by5iYXNlLnYxIqMBCglUb29sSGludHMSFgoJcmVhZF9vbmx5GAEgASgISACIAQESGAoLZGVzdHJ1Y3RpdmUYAiABKAhIAYgBARIXCgppZGVtcG90ZW50GAMgASgISAKIAQESEwoGc2VjcmV0GAQgASgISAOIAQFCDAoKX3JlYWRfb25seUIOCgxfZGVzdHJ1Y3RpdmVCDQoLX2lkZW1wb3RlbnRCCQoHX3NlY3JldDpNCgR0b29sEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYuI4DIAEoCzIXLmFodG8uYmFzZS52MS5Ub29sSGludHNSBHRvb2xCNlo0Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9iYXNlL3YxO2Jhc2V2MWIGcHJvdG8z", [file_google_protobuf_descriptor]);
 
 /**
  * ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
@@ -47,6 +47,15 @@ export type ToolHints = Message<"ahto.base.v1.ToolHints"> & {
    * @generated from field: optional bool idempotent = 3;
    */
   idempotent?: boolean | undefined;
+
+  /**
+   * The request or the answer holds a secret (an invite, a one-time code): no replay
+   * store keeps the answer and the call log keeps no arguments or result. Every
+   * identity_ tool is secret without it.
+   *
+   * @generated from field: optional bool secret = 4;
+   */
+  secret?: boolean | undefined;
 };
 
 /**

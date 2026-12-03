@@ -71,8 +71,8 @@ description = "Print the MCP tools the gateway would list, as JSON"
 run = "go run ./entrypoint --log-level error mcp-tools"
 
 [tasks."mcp:add"]
-description = "Register the gateway in Claude Code as \"ahto\" for every folder, with its write token (this repository already has it in .mcp.json)"
-run = 'claude mcp add --scope user --transport http --header "Ahto-Write: $(go run ./entrypoint --log-level error write-token)" ahto http://127.0.0.1:8080/mcp'
+description = "ahto setup from this checkout: register the gateway as \"ahto\" with every coding agent found (Claude Code, Codex, Gemini CLI, Cursor, VS Code), with its write token, and install its skill"
+run = "go run ./entrypoint --log-level error setup"
 
 [tasks.release]
 description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums (cgo: a target that is not this machine needs CC)"
@@ -158,12 +158,15 @@ dir = "proto"
 run = "buf lint"
 
 [tasks."proto:check"]
-description = "Fail if sdk/go is not what proto/ generates"
+description = "Fail if sdk/go, sdk/python, sdk/rust or sdk/ts is not what proto/ generates"
 run = '''
-sum() { find sdk/go -type f | sort | xargs shasum -a 256; }
+sum() { find sdk -type f -not -path '*/node_modules/*' -not -path '*/target/*' | sort | xargs shasum -a 256; }
 before="$(sum)"
 mise run proto
-if [ "$before" != "$(sum)" ]; then echo "sdk/go was stale; it is regenerated now, commit it"; exit 1; fi
+# The remote plugins need buf.build. When it cannot be reached, say so and check Go only
+# (ADR 0020); when it answers, any change is drift and fails.
+if ! mise run proto:sdk; then echo "WARNING: proto:sdk could not run (buf.build unreachable?); sdk/python, sdk/rust and sdk/ts were not checked"; fi
+if [ "$before" != "$(sum)" ]; then echo "sdk/ was stale; it is regenerated now, commit it"; exit 1; fi
 '''
 
 # ---- tests ----
@@ -185,6 +188,10 @@ run = [
   "go test -race -tags= ./src/adapters/...",
   "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
+
+[tasks."test:caps"]
+description = "The worker caps without the race detector (its runtime reserves the address space the memory cap limits); on Linux the memory-cap test must pass, not skip"
+run = "out=$(go test -count=1 -v -run '^(TestQueryWorkerCap|TestQueryWorkerMemoryCap)$' ./src/source/) || { echo \"$out\"; exit 1; }; echo \"$out\"; [ \"$(uname)\" != Linux ] || echo \"$out\" | grep -q -- '--- PASS: TestQueryWorkerMemoryCap'"
 
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
@@ -227,6 +234,18 @@ run = "docker compose logs --follow --tail 100"
 description = "Benchmarks with allocation counts"
 run = "go test -run '^$' -bench . -benchmem ./..."
 
+[tasks."bench:agent"]
+description = "The agent built-ins against git on one generated repository: cold query, cached answer and git (RFC 0042)"
+run = "go test -run '^$' -bench '^BenchmarkAgent' -benchmem -count 5 ./src/source"
+
+[tasks."bench:mcp"]
+description = "A whole tool call over MCP: gateway, Invoke, in-process gRPC, service and JSON back, warm and cold (RFC 0043 D3)"
+run = "go test -run '^$' -bench '^BenchmarkMCPCall' -benchmem -count 5 ./src/source"
+
+[tasks."bench:probe"]
+description = "What a live debug probe costs a busy service: a fixed request rate with zero, one and two probes armed; added latency and CPU (issue 276, PRD 0005)"
+run = "go test -run '^$' -bench '^BenchmarkProbeOverhead' -benchtime 1x -count 3 -tags=duckdb_arrow ./src/debug"
+
 # ---- sandbox (RFC 0028) ----
 
 [tasks."sandbox:image"]
@@ -253,6 +272,10 @@ run = "scripts/public-safety.sh"
 [tasks."docs:public"]
 description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
 run = "scripts/docs-public.sh"
+
+[tasks."merge-markers"]
+description = "No tracked file holds a leftover git merge marker (a line starting with <<<<<<< or ||||||| or >>>>>>> and a space, or alone)"
+run = "scripts/merge-markers.sh"
 
 # The history scan reads the commits HEAD reaches, not every branch: CI's full checkout
 # fetches every open pull request's branch, and one branch's finding must fail that
@@ -301,8 +324,8 @@ run = "buf generate"
 # ---- gates ----
 
 [tasks.check]
-description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
+description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, merge markers, secrets"
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:caps", "test:noir", "vuln", "docs:public", "merge-markers", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

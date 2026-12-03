@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/loopback"
@@ -14,6 +16,7 @@ const (
 	Local = "local"
 	Jev   = "jev"
 	Agent = "agent"
+	Human = "human"
 )
 
 // The defaults of Settings.
@@ -21,13 +24,15 @@ const (
 	DefaultBaseURL   = "http://127.0.0.1:8786"
 	DefaultThreshold = 0.6
 	DefaultTimeout   = 10 * time.Second
+	DefaultHumanWait = 10 * time.Minute
 	DefaultJevURL    = "https://api.edenai.run"
 	DefaultJevModel  = "typesafe/jev-latest"
 )
 
 // Settings are the decide section of the config.
 type Settings struct {
-	// Provider answers a decision that names none: agent (default), local or jev.
+	// Provider answers a decision that names none: agent (default), local, jev or human, or an order such as agent,human: the first answers and
+	// each later one is asked only the questions the one before abstained.
 	Provider string `yaml:"provider"`
 	// BaseURL is the local sidecar's address, used only when provider is local. It must be on this machine. Default
 	// DefaultBaseURL.
@@ -45,6 +50,8 @@ type Settings struct {
 	Jev JevSettings `yaml:"jev"`
 	// Agent is the agent the agent provider asks.
 	Agent AgentSettings `yaml:"agent"`
+	// Human is the human provider. Off until it has a command.
+	Human HumanSettings `yaml:"human"`
 }
 
 // JevSettings configure the hosted provider (TypeSafe Jev through Eden AI).
@@ -65,23 +72,43 @@ type AgentSettings struct {
 	Name string `yaml:"name"`
 }
 
+// HumanSettings configure the human provider.
+type HumanSettings struct {
+	// Command is the program that shows the questions to a person and prints their answer
+	// (see CommandApprover). It turns the provider on.
+	Command []string `yaml:"command"`
+	// Timeout is how long a person has to answer before every question abstains. It
+	// replaces decide.timeout for this provider. Default DefaultHumanWait.
+	Timeout time.Duration `yaml:"timeout"`
+}
+
 // SetDefaults fills the defaults.
 func (s *Settings) SetDefaults() {
 	s.Provider, s.BaseURL, s.Threshold, s.Timeout = Agent, DefaultBaseURL, DefaultThreshold, DefaultTimeout
 	s.Jev.BaseURL, s.Jev.Model = DefaultJevURL, DefaultJevModel
 	s.Agent.Name = "default"
+	s.Human.Timeout = DefaultHumanWait
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	switch s.Provider {
-	case Local, Jev, Agent:
-	default:
-		bad("decide.provider: %q, want local, jev or agent", s.Provider)
+	names := strings.Split(s.Provider, ",")
+	for _, n := range names {
+		switch n {
+		case Local, Jev, Agent, Human:
+		default:
+			bad("decide.provider: %q, want local, jev, agent or human, or an order such as agent,human", n)
+		}
 	}
-	if s.Provider == Jev && s.Jev.APIKey == "" {
+	if slices.Contains(names, Human) && len(s.Human.Command) == 0 {
+		bad("decide.provider is human, but decide.human.command is not set")
+	}
+	if s.Human.Timeout < time.Second {
+		bad("decide.human.timeout %s is under 1s", s.Human.Timeout)
+	}
+	if slices.Contains(names, Jev) && s.Jev.APIKey == "" {
 		bad("decide.provider is jev, but decide.jev.api_key is not set")
 	}
 	switch s.Fallback {

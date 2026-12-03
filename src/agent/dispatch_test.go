@@ -30,6 +30,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/inproc"
 	"github.com/inorbithr/ahto/src/internal/repoglob"
+	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/sandbox"
@@ -40,6 +41,8 @@ const (
 	testRepo   = "https://example.com/acme/app.git"
 	testCommit = "0123456789abcdef0123456789abcdef01234567"
 	testBase   = "89abcdef0123456789abcdef0123456789abcdef"
+	// testNetwork is the network the test peer's callers belong to.
+	testNetwork = "acme"
 )
 
 // fakeBox is a sandbox provider and its one sandbox. It answers the three commands a
@@ -159,7 +162,10 @@ func newPeer(t *testing.T, s Settings, box *fakeBox) (*Server, *runs.Store) {
 	srv := NewServer(NewRegistry(s, Options{Version: "test"}))
 	st := openRuns(t)
 	srv.SetRuns(Runs{Store: st, Peer: "peer-b"})
-	srv.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: box}, Fetch: fakeFetch})
+	// The peer shares everything dispatch.repos allows with its network, so a test that
+	// is not about shares passes the share check.
+	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "*/*/*", Access: "run"}}}})
+	srv.SetDispatch(DispatchOptions{Providers: map[string]sandbox.Provider{DefaultProvider: box}, Fetch: fakeFetch, Network: testNetwork, Shares: shares})
 	return srv, st
 }
 
@@ -262,10 +268,11 @@ func TestDispatchRefusals(t *testing.T) {
 		person   string
 		req      *agentv1.DispatchRequest
 		want     codes.Code
+		msg      string
 	}{
 		{name: "public", public: true, want: codes.PermissionDenied},
-		{name: "accept off", settings: func(s *Settings) { s.Dispatch.Accept = false }, want: codes.PermissionDenied},
-		{name: "no provider", opts: func(o *DispatchOptions) { o.Providers = nil }, want: codes.PermissionDenied},
+		{name: "accept off", settings: func(s *Settings) { s.Dispatch.Accept = false }, want: codes.PermissionDenied, msg: "agents.dispatch.accept)"},
+		{name: "no provider", opts: func(o *DispatchOptions) { o.Providers = nil }, want: codes.FailedPrecondition, msg: "no sandbox provider is configured"},
 		{name: "no person", person: "-", want: codes.PermissionDenied},
 		{name: "expired lease", req: func() *agentv1.DispatchRequest {
 			r := dispatchReq(nil)
@@ -316,6 +323,9 @@ func TestDispatchRefusals(t *testing.T) {
 			}
 			if code(err) != c.want {
 				t.Fatalf("%v, want %v", err, c.want)
+			}
+			if c.msg != "" && !strings.Contains(err.Error(), c.msg) {
+				t.Errorf("%v, want it to say %q", err, c.msg)
 			}
 			if rs, _ := st.List(base, runs.Filter{}); len(rs) != 0 {
 				t.Errorf("a refused run made rows %+v", rs)
@@ -897,6 +907,113 @@ func TestDispatchRecheck(t *testing.T) {
 	}
 }
 
+// TestDispatchRecheckBeforePatch: a caller removed after the run started but before the
+// next heartbeat gets no patch. Recheck passes until the agent ends and fails at the patch.
+func TestDispatchRecheckBeforePatch(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(context.Context, func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		if m.GetEvent().GetPatch() != nil {
+			t.Fatal("the patch went out to a caller that is no longer admitted")
+		}
+	}
+}
+
+// TestDispatchRecheckBeforeEvents: a caller removed mid-run gets no text or tool-call event
+// after that, not only no patch (issue 421). The agent revokes the caller, then speaks.
+func TestDispatchRecheckBeforeEvents(t *testing.T) {
+	box := &fakeBox{diff: []byte("diff --git a/main.go b/main.go\n")}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var removed atomic.Bool
+	srv.dispatch.Recheck = func(context.Context) error {
+		if removed.Load() {
+			return status.Error(codes.PermissionDenied, "not an admin of this network")
+		}
+		return nil
+	}
+	box.agent = func(_ context.Context, emit func(sandbox.Event)) (int, error) {
+		removed.Store(true) // revoked while the agent runs, between two heartbeats
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"after-revoke-text"}]}}` + "\n")})
+		emit(sandbox.Event{Type: sandbox.EventStdout, Data: []byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"echo after-revoke-tool"}}]}}` + "\n")})
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if code(err) != codes.PermissionDenied {
+		t.Fatalf("%v, want PERMISSION_DENIED for the removed caller", err)
+	}
+	for _, m := range msgs {
+		e := m.GetEvent()
+		if e == nil {
+			continue
+		}
+		if strings.Contains(e.GetText(), "after-revoke") || strings.Contains(e.GetTool().GetInputJson(), "after-revoke") {
+			t.Fatalf("an event went out to a caller that is no longer admitted: %v", e)
+		}
+	}
+}
+
+// TestDispatchShareRecheckAtFetch: a reload that removes the share after Dispatch took the
+// run and before the fetch stops the fetch; the run fails and fetches nothing.
+func TestDispatchShareRecheckAtFetch(t *testing.T) {
+	box := &fakeBox{}
+	srv, _ := newPeer(t, peerSettings(), box)
+	var fetched atomic.Bool
+	srv.dispatch.Fetch = func(context.Context, string, string) ([]byte, error) {
+		fetched.Store(true)
+		return []byte("a tar"), nil
+	}
+	srv.afterAccept = func() { srv.dispatch.Shares.Set([]p2p.Network{{ID: testNetwork}}) }
+	ctx, cancel := context.WithTimeout(asPerson(context.Background(), "p-admin"), 10*time.Second)
+	defer cancel()
+	stream, err := dial(t, srv).Dispatch(ctx, dispatchReq(nil))
+	var msgs []*agentv1.DispatchResponse
+	if err == nil {
+		msgs, err = drain[*agentv1.DispatchResponse](stream)
+	}
+	if fetched.Load() {
+		t.Error("the peer fetched a repository it no longer shares")
+	}
+	var failed bool
+	for _, m := range msgs {
+		if e := m.GetEvent(); e.GetKind() == EventError && strings.Contains(e.GetText(), "not shared") {
+			failed = true
+		}
+		if m.GetEvent().GetPatch() != nil {
+			t.Error("a patch came for an unshared repository")
+		}
+	}
+	if !failed {
+		t.Errorf("%v, messages %v: want an error event that the repository is not shared", err, msgs)
+	}
+}
+
 // A lease_until past the peer's own lease would space the rechecks of the caller as far
 // apart as it likes: it is refused, and the heartbeat never waits more than maxBeat.
 func TestDispatchLongLease(t *testing.T) {
@@ -997,6 +1114,33 @@ func TestCapDisk(t *testing.T) {
 	}
 }
 
+// TestCapDiskStopsFetch proves the over-limit path cancels the fetch's context, the fetch sees
+// it and stops, and the watcher does not keep running it afterwards.
+func TestCapDiskStopsFetch(t *testing.T) {
+	dir := t.TempDir()
+	var sawCancel atomic.Bool
+	var calls atomic.Int32
+	over, err := capDisk(context.Background(), dir, 1<<10, 5*time.Millisecond, func(ctx context.Context) error {
+		calls.Add(1)
+		if err := os.WriteFile(filepath.Join(dir, "pack"), make([]byte, 8<<10), 0o600); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			sawCancel.Store(true)
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+			return errors.New("never cancelled")
+		}
+	})
+	if !over || !sawCancel.Load() || !errors.Is(err, context.Canceled) {
+		t.Fatalf("over %v, fetch saw cancel %v, err %v; want over, seen and cancelled", over, sawCancel.Load(), err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("fetch ran %d times, want 1", n)
+	}
+}
+
 // TestPeerErr proves a peer's error keeps its code and loses its control characters.
 func TestPeerErr(t *testing.T) {
 	err := peerErr("linux", "running", status.Error(codes.Internal, "boom\x1b[2J\x1b]0;t\x07\u202e"))
@@ -1005,5 +1149,91 @@ func TestPeerErr(t *testing.T) {
 	}
 	if err := peerErr("linux", "running", errors.New("dial\x1b[2J")); status.Code(err) != codes.Unavailable || strings.Contains(err.Error(), "\x1b") {
 		t.Errorf("plain error: %v", err)
+	}
+}
+
+// TestDispatchNeedsShare: a repository in agents.dispatch.repos is still refused unless a
+// share of the caller's network gives it run access (finding of 2026-12-02: the share list
+// was shown but nothing asked it). The refusal names the repository and the network, and
+// a refused run makes no row and no sandbox.
+func TestDispatchNeedsShare(t *testing.T) {
+	share := func(repo, access string) []p2p.Network {
+		return []p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: repo, Access: access}}}}
+	}
+	cases := []struct {
+		name     string
+		networks []p2p.Network
+		nilShare bool
+		want     codes.Code
+	}{
+		{name: "no share list", nilShare: true, want: codes.PermissionDenied},
+		{name: "network shares nothing", networks: []p2p.Network{{ID: testNetwork}}, want: codes.PermissionDenied},
+		{name: "read access only", networks: share("example.com/acme/*", "read"), want: codes.PermissionDenied},
+		{name: "glob misses the repo", networks: share("example.com/other/*", "run"), want: codes.PermissionDenied},
+		{name: "shared with another network", networks: []p2p.Network{{ID: "beta", Share: []p2p.Share{{Repo: "example.com/acme/*", Access: "run"}}}}, want: codes.PermissionDenied},
+		{name: "run access", networks: share("example.com/acme/*", "run"), want: codes.OK},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			box := &fakeBox{}
+			srv, st := newPeer(t, peerSettings(), box)
+			if c.nilShare {
+				srv.dispatch.Shares = nil
+			} else {
+				srv.dispatch.Shares = p2p.NewShares(c.networks)
+			}
+			ctx := context.Background()
+			stream, err := dial(t, srv).Dispatch(asPerson(ctx, "p-admin"), dispatchReq(nil))
+			if err == nil {
+				_, err = drain[*agentv1.DispatchResponse](stream)
+			}
+			if code(err) != c.want {
+				t.Fatalf("%v, want %v", err, c.want)
+			}
+			rs, _ := st.List(ctx, runs.Filter{})
+			if c.want == codes.OK {
+				if len(rs) != 1 {
+					t.Errorf("a shared run made %d rows", len(rs))
+				}
+				return
+			}
+			msg := status.Convert(err).Message()
+			if !strings.Contains(msg, "example.com/acme/app") || !strings.Contains(msg, `network "`+testNetwork+`"`) {
+				t.Errorf("the refusal %q does not name the repository and the network", msg)
+			}
+			if len(rs) != 0 {
+				t.Errorf("a refused run made rows %+v", rs)
+			}
+			if box.spec.Egress != nil {
+				t.Error("a refused run made a sandbox")
+			}
+		})
+	}
+}
+
+// TestDispatchFollowsReload: the share list is one instance that a reload (SIGHUP, cli/p2p.go)
+// changes with Shares.Set; the next dispatch follows the new rule, both ways.
+func TestDispatchFollowsReload(t *testing.T) {
+	srv, _ := newPeer(t, peerSettings(), &fakeBox{})
+	shares := p2p.NewShares([]p2p.Network{{ID: testNetwork}})
+	srv.dispatch.Shares = shares
+	try := func() codes.Code {
+		stream, err := dial(t, srv).Dispatch(asPerson(context.Background(), "p-admin"), dispatchReq(nil))
+		if err == nil {
+			_, err = drain[*agentv1.DispatchResponse](stream)
+		}
+		return code(err)
+	}
+	grant := []p2p.Network{{ID: testNetwork, Share: []p2p.Share{{Repo: "example.com/acme/*", Access: "run"}}}}
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("before the reload: %v, want PermissionDenied", got)
+	}
+	shares.Set(grant)
+	if got := try(); got != codes.OK {
+		t.Fatalf("after a reload that grants run: %v, want OK", got)
+	}
+	shares.Set([]p2p.Network{{ID: testNetwork}})
+	if got := try(); got != codes.PermissionDenied {
+		t.Fatalf("after a reload that revokes: %v, want PermissionDenied", got)
 	}
 }

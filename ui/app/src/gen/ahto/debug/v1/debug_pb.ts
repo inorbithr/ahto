@@ -14,12 +14,14 @@
 // There is no sign-in yet, and traces and logs carry anything a service logged, so the
 // service follows the agent service: a public gateway (public: true) and one that takes
 // remote clients (protocol.allow_remote) refuse every call, do not list the tools, and
-// name the rpcs in GetInfo's denied_rpcs. Lists page as ADR 0004 says.
+// name the rpcs in GetInfo's denied_rpcs. GetNodeStats is the exception: it follows the p2p
+// service's rules (admin with sign-in, loopback without). Lists page as ADR 0004 says.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_ahto_base_v1_options } from "../../base/v1/options_pb.ts";
 import { file_google_api_annotations } from "../../../google/api/annotations_pb.ts";
+import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb.ts";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -28,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/debug/v1/debug.proto.
  */
 export const file_ahto_debug_v1_debug: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIq0BCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIjCg9HZXRUcmFjZVJlcXVlc3QSEAoIdHJhY2VfaWQYASABKAkijAEKEEdldFRyYWNlUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EiIKBXNwYW5zGAIgAygLMhMuYWh0by5kZWJ1Zy52MS5TcGFuEiYKBGxvZ3MYAyADKAsyGC5haHRvLmRlYnVnLnYxLkxvZ1JlY29yZCLvAQoJTG9nUmVjb3JkEigKBHRpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3NlcnZpY2UYAiABKAkSEAoIc2V2ZXJpdHkYAyABKAkSDAoEYm9keRgEIAEoCRIQCgh0cmFjZV9pZBgFIAEoCRIPCgdzcGFuX2lkGAYgASgJEiwKCmF0dHJpYnV0ZXMYByADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZRIkCgRjb2RlGAggASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmEhAKCHByb2JlX2lkGAkgASgJIr0BCg9MaXN0TG9nc1JlcXVlc3QSDwoHc2VydmljZRgBIAEoCRIUCgxtaW5fc2V2ZXJpdHkYAiABKAkSEAoIdHJhY2VfaWQYAyABKAkSDQoFcXVlcnkYBCABKAkSKQoFc2luY2UYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgGIAEoBRISCgpwYWdlX3Rva2VuGAcgASgJEhAKCHByb2JlX2lkGAggASgJIlMKEExpc3RMb2dzUmVzcG9uc2USJgoEbG9ncxgBIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSJbCgVGcmFtZRIQCghmdW5jdGlvbhgBIAEoCRIMCgRmaWxlGAIgASgJEgwKBGxpbmUYAyABKAUSJAoEY29kZRgEIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiJ2CglHb3JvdXRpbmUSCgoCaWQYASABKAMSDQoFc3RhdGUYAiABKAkSFAoMd2FpdF9taW51dGVzGAMgASgFEiQKBmZyYW1lcxgEIAMoCzIULmFodG8uZGVidWcudjEuRnJhbWUSEgoKY3JlYXRlZF9ieRgFIAEoCSJhCg5Hb3JvdXRpbmVHcm91cBINCgVzdGF0ZRgBIAEoCRINCgVjb3VudBgCIAEoBRILCgNpZHMYAyADKAMSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZSLsAQoMQ3Jhc2hTdW1tYXJ5EgoKAmlkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRINCgVwYW5pYxgEIAEoCRIhCgN0b3AYBSABKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lEg0KBWNvdW50GAYgASgFEi4KCmZpcnN0X3NlZW4YByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc291cmNlGAkgASgJIkQKElJlcG9ydENyYXNoUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSDAoEdGV4dBgDIAEoCSJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIdCg9HZXRDcmFzaFJlcXVlc3QSCgoCaWQYASABKAkiugEKEEdldENyYXNoUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EioKCGNyYXNoaW5nGAIgASgLMhguYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmUSLQoGZ3JvdXBzGAMgAygLMh0uYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmVHcm91cBIQCgh0cmFjZV9pZBgEIAEoCRILCgNyYXcYBSABKAkisgMKBVByb2JlEgoKAmlkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIMCgRmaWxlGAQgASgJEgwKBGxpbmUYBSABKAUSDAoEa2luZBgGIAEoCRIPCgdtZXNzYWdlGAcgASgJEg0KBXN0YXRlGAggASgJEhQKDHJlcXVlc3RlZF9ieRgJIAEoCRITCgthcHByb3ZlZF9ieRgKIAEoCRIvCgtjcmVhdGVfdGltZRgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMYXBwcm92ZV90aW1lGAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZXhwaXJlX3RpbWUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGhpdHMYDyABKAUSEAoIbWF4X2hpdHMYECABKAUSJAoEY29kZRgRIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiJxChJDcmVhdGVQcm9iZVJlcXVlc3QSDwoHc2VydmljZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEgwKBGZpbGUYAyABKAkSDAoEbGluZRgEIAEoBRIMCgRraW5kGAUgASgJEg8KB21lc3NhZ2UYBiABKAkiOgoTQ3JlYXRlUHJvYmVSZXNwb25zZRIjCgVwcm9iZRgBIAEoCzIULmFodG8uZGVidWcudjEuUHJvYmUiIQoTQXBwcm92ZVByb2JlUmVxdWVzdBIKCgJpZBgBIAEoCSI7ChRBcHByb3ZlUHJvYmVSZXNwb25zZRIjCgVwcm9iZRgBIAEoCzIULmFodG8uZGVidWcudjEuUHJvYmUiWgoRTGlzdFByb2Jlc1JlcXVlc3QSDwoHc2VydmljZRgBIAEoCRINCgVzdGF0ZRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJTChJMaXN0UHJvYmVzUmVzcG9uc2USJAoGcHJvYmVzGAEgAygLMhQuYWh0by5kZWJ1Zy52MS5Qcm9iZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiIAoSUmVtb3ZlUHJvYmVSZXF1ZXN0EgoKAmlkGAEgASgJIjoKE1JlbW92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlMp0KCgxEZWJ1Z1NlcnZpY2UScgoLTGlzdFRhcmdldHMSIS5haHRvLmRlYnVnLnYxLkxpc3RUYXJnZXRzUmVxdWVzdBoiLmFodG8uZGVidWcudjEuTGlzdFRhcmdldHNSZXNwb25zZSIckAIBgtPkkwITEhEvdjEvZGVidWcvdGFyZ2V0cxJuCgpGaW5kVHJhY2VzEiAuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVxdWVzdBohLmFodG8uZGVidWcudjEuRmluZFRyYWNlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy90cmFjZXMScwoIR2V0VHJhY2USHi5haHRvLmRlYnVnLnYxLkdldFRyYWNlUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvZGVidWcvdHJhY2VzL3t0cmFjZV9pZH0SZgoITGlzdExvZ3MSHi5haHRvLmRlYnVnLnYxLkxpc3RMb2dzUmVxdWVzdBofLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvZGVidWcvbG9ncxJ4CgtSZXBvcnRDcmFzaBIhLmFodG8uZGVidWcudjEuUmVwb3J0Q3Jhc2hSZXF1ZXN0GiIuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlc3BvbnNlIiLC8xgCEACC0+STAhY6ASoiES92MS9kZWJ1Zy9jcmFzaGVzEnIKC0xpc3RDcmFzaGVzEiEuYWh0by5kZWJ1Zy52MS5MaXN0Q3Jhc2hlc1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL2NyYXNoZXMSbgoIR2V0Q3Jhc2gSHi5haHRvLmRlYnVnLnYxLkdldENyYXNoUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvY3Jhc2hlcy97aWR9EncKC0NyZWF0ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5DcmVhdGVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkNyZWF0ZVByb2JlUmVzcG9uc2UiIcLzGAIQAILT5JMCFToBKiIQL3YxL2RlYnVnL3Byb2JlcxKHAQoMQXBwcm92ZVByb2JlEiIuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXNwb25zZSIuwvMYAhAAgtPkkwIiOgEqIh0vdjEvZGVidWcvcHJvYmVzL3tpZH06YXBwcm92ZRJuCgpMaXN0UHJvYmVzEiAuYWh0by5kZWJ1Zy52MS5MaXN0UHJvYmVzUmVxdWVzdBohLmFodG8uZGVidWcudjEuTGlzdFByb2Jlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy9wcm9iZXMSewoLUmVtb3ZlUHJvYmUSIS5haHRvLmRlYnVnLnYxLlJlbW92ZVByb2JlUmVxdWVzdBoiLmFodG8uZGVidWcudjEuUmVtb3ZlUHJvYmVSZXNwb25zZSIlwvMYBBAAGAGC0+STAhcqFS92MS9kZWJ1Zy9wcm9iZXMve2lkfUI4WjZnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2RlYnVnL3YxO2RlYnVndjFiBnByb3RvMw", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIuwBCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGdHJhY2VzGAcgASgDEg4KBmVycm9ycxgIIAEoAxIMCgRsb2dzGAkgASgDEg8KB2NyYXNoZXMYCiABKAMirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIoCg9HZXRUcmFjZVJlcXVlc3QSFQoIdHJhY2VfaWQYASABKAlCA+BBAiKMAQoQR2V0VHJhY2VSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5UcmFjZVN1bW1hcnkSIgoFc3BhbnMYAiADKAsyEy5haHRvLmRlYnVnLnYxLlNwYW4SJgoEbG9ncxgDIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkIu8BCglMb2dSZWNvcmQSKAoEdGltZRgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHc2VydmljZRgCIAEoCRIQCghzZXZlcml0eRgDIAEoCRIMCgRib2R5GAQgASgJEhAKCHRyYWNlX2lkGAUgASgJEg8KB3NwYW5faWQYBiABKAkSLAoKYXR0cmlidXRlcxgHIAMoCzIYLmFodG8uZGVidWcudjEuQXR0cmlidXRlEiQKBGNvZGUYCCABKAsyFi5haHRvLmRlYnVnLnYxLkNvZGVSZWYSEAoIcHJvYmVfaWQYCSABKAkivQEKD0xpc3RMb2dzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhQKDG1pbl9zZXZlcml0eRgCIAEoCRIQCgh0cmFjZV9pZBgDIAEoCRINCgVxdWVyeRgEIAEoCRIpCgVzaW5jZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkSEAoIcHJvYmVfaWQYCCABKAkiUwoQTGlzdExvZ3NSZXNwb25zZRImCgRsb2dzGAEgAygLMhguYWh0by5kZWJ1Zy52MS5Mb2dSZWNvcmQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlsKBUZyYW1lEhAKCGZ1bmN0aW9uGAEgASgJEgwKBGZpbGUYAiABKAkSDAoEbGluZRgDIAEoBRIkCgRjb2RlGAQgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmInYKCUdvcm91dGluZRIKCgJpZBgBIAEoAxINCgVzdGF0ZRgCIAEoCRIUCgx3YWl0X21pbnV0ZXMYAyABKAUSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZRISCgpjcmVhdGVkX2J5GAUgASgJImEKDkdvcm91dGluZUdyb3VwEg0KBXN0YXRlGAEgASgJEg0KBWNvdW50GAIgASgFEgsKA2lkcxgDIAMoAxIkCgZmcmFtZXMYBCADKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lIuwBCgxDcmFzaFN1bW1hcnkSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg0KBXBhbmljGAQgASgJEiEKA3RvcBgFIAEoCzIULmFodG8uZGVidWcudjEuRnJhbWUSDQoFY291bnQYBiABKAUSLgoKZmlyc3Rfc2VlbhgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF9zZWVuGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZzb3VyY2UYCSABKAkiTgoSUmVwb3J0Q3Jhc2hSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIPCgd2ZXJzaW9uGAIgASgJEhEKBHRleHQYAyABKAlCA+BBAiJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIiCg9HZXRDcmFzaFJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiK6AQoQR2V0Q3Jhc2hSZXNwb25zZRIsCgdzdW1tYXJ5GAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkSKgoIY3Jhc2hpbmcYAiABKAsyGC5haHRvLmRlYnVnLnYxLkdvcm91dGluZRItCgZncm91cHMYAyADKAsyHS5haHRvLmRlYnVnLnYxLkdvcm91dGluZUdyb3VwEhAKCHRyYWNlX2lkGAQgASgJEgsKA3JhdxgFIAEoCSKyAwoFUHJvYmUSCgoCaWQYASABKAkSDwoHc2VydmljZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEgwKBGZpbGUYBCABKAkSDAoEbGluZRgFIAEoBRIMCgRraW5kGAYgASgJEg8KB21lc3NhZ2UYByABKAkSDQoFc3RhdGUYCCABKAkSFAoMcmVxdWVzdGVkX2J5GAkgASgJEhMKC2FwcHJvdmVkX2J5GAogASgJEi8KC2NyZWF0ZV90aW1lGAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIwCgxhcHByb3ZlX3RpbWUYDCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZF90aW1lGA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEaGl0cxgPIAEoBRIQCghtYXhfaGl0cxgQIAEoBRIkCgRjb2RlGBEgASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmIoUBChJDcmVhdGVQcm9iZVJlcXVlc3QSFAoHc2VydmljZRgBIAEoCUID4EECEg8KB3ZlcnNpb24YAiABKAkSEQoEZmlsZRgDIAEoCUID4EECEhEKBGxpbmUYBCABKAVCA+BBAhIRCgRraW5kGAUgASgJQgPgQQISDwoHbWVzc2FnZRgGIAEoCSI6ChNDcmVhdGVQcm9iZVJlc3BvbnNlEiMKBXByb2JlGAEgASgLMhQuYWh0by5kZWJ1Zy52MS5Qcm9iZSImChNBcHByb3ZlUHJvYmVSZXF1ZXN0Eg8KAmlkGAEgASgJQgPgQQIiOwoUQXBwcm92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIloKEUxpc3RQcm9iZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSDQoFc3RhdGUYAiABKAkSEQoJcGFnZV9zaXplGAMgASgFEhIKCnBhZ2VfdG9rZW4YBCABKAkiUwoSTGlzdFByb2Jlc1Jlc3BvbnNlEiQKBnByb2JlcxgBIAMoCzIULmFodG8uZGVidWcudjEuUHJvYmUSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlUKFEdldFByb2JlU2l0ZXNSZXF1ZXN0EhQKB3NlcnZpY2UYASABKAlCA+BBAhIUCgd2ZXJzaW9uGAIgASgJQgPgQQISEQoEZmlsZRgDIAEoCUID4EECIj4KCVByb2JlU2l0ZRIMCgRsaW5lGAEgASgFEhAKCGZ1bmN0aW9uGAIgASgJEhEKCXZhcmlhYmxlcxgDIAMoCSJdChVHZXRQcm9iZVNpdGVzUmVzcG9uc2USDQoFa25vd24YASABKAgSDAoEZmlsZRgCIAEoCRInCgVzaXRlcxgDIAMoCzIYLmFodG8uZGVidWcudjEuUHJvYmVTaXRlIiUKElJlbW92ZVByb2JlUmVxdWVzdBIPCgJpZBgBIAEoCUID4EECIjoKE1JlbW92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlIi0KE0dldE5vZGVTdGF0c1JlcXVlc3QSFgoOd2luZG93X3NlY29uZHMYASABKAUiaQoUR2V0Tm9kZVN0YXRzUmVzcG9uc2USDgoGc2NoZW1hGAEgASgJEgwKBGJvZHkYAiABKAkSEwoLZmluZ2VycHJpbnQYAyABKAkSCwoDa2V5GAQgASgJEhEKCXNpZ25hdHVyZRgFIAEoCSK7AQoMQWdlbnRTZXNzaW9uEgoKAmlkGAEgASgJEhEKCXRyYW5zcG9ydBgCIAEoCRIOCgZjbGllbnQYAyABKAkSLgoKc3RhcnRfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVjYWxscxgGIAEoBRIOCgZlcnJvcnMYByABKAUi2AEKCUFnZW50Q2FsbBILCgNzZXEYASABKAUSKAoEdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEdG9vbBgDIAEoCRITCgtkdXJhdGlvbl9tcxgEIAEoAxINCgVlcnJvchgFIAEoCRIRCglhcmd1bWVudHMYBiABKAkSFQoNYXJndW1lbnRzX2N1dBgHIAEoCBIOCgZyZXN1bHQYCCABKAkSEgoKcmVzdWx0X2N1dBgJIAEoCBIUCgxyZXN1bHRfYnl0ZXMYCiABKAMiGgoYTGlzdEFnZW50U2Vzc2lvbnNSZXF1ZXN0IlsKGUxpc3RBZ2VudFNlc3Npb25zUmVzcG9uc2USLQoIc2Vzc2lvbnMYASADKAsyGy5haHRvLmRlYnVnLnYxLkFnZW50U2Vzc2lvbhIPCgdlbmFibGVkGAIgASgIIikKFkdldEFnZW50U2Vzc2lvblJlcXVlc3QSDwoCaWQYASABKAlCA+BBAiJwChdHZXRBZ2VudFNlc3Npb25SZXNwb25zZRIsCgdzZXNzaW9uGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5BZ2VudFNlc3Npb24SJwoFY2FsbHMYAiADKAsyGC5haHRvLmRlYnVnLnYxLkFnZW50Q2FsbDKxDgoMRGVidWdTZXJ2aWNlEnIKC0xpc3RUYXJnZXRzEiEuYWh0by5kZWJ1Zy52MS5MaXN0VGFyZ2V0c1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RUYXJnZXRzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL3RhcmdldHMSeAoMR2V0Tm9kZVN0YXRzEiIuYWh0by5kZWJ1Zy52MS5HZXROb2RlU3RhdHNSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5HZXROb2RlU3RhdHNSZXNwb25zZSIfkAIBgtPkkwIWEhQvdjEvZGVidWcvbm9kZS9zdGF0cxJuCgpGaW5kVHJhY2VzEiAuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVxdWVzdBohLmFodG8uZGVidWcudjEuRmluZFRyYWNlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy90cmFjZXMScwoIR2V0VHJhY2USHi5haHRvLmRlYnVnLnYxLkdldFRyYWNlUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvZGVidWcvdHJhY2VzL3t0cmFjZV9pZH0SZgoITGlzdExvZ3MSHi5haHRvLmRlYnVnLnYxLkxpc3RMb2dzUmVxdWVzdBofLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvZGVidWcvbG9ncxJ4CgtSZXBvcnRDcmFzaBIhLmFodG8uZGVidWcudjEuUmVwb3J0Q3Jhc2hSZXF1ZXN0GiIuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlc3BvbnNlIiLC8xgCEACC0+STAhY6ASoiES92MS9kZWJ1Zy9jcmFzaGVzEnIKC0xpc3RDcmFzaGVzEiEuYWh0by5kZWJ1Zy52MS5MaXN0Q3Jhc2hlc1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL2NyYXNoZXMSbgoIR2V0Q3Jhc2gSHi5haHRvLmRlYnVnLnYxLkdldENyYXNoUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvY3Jhc2hlcy97aWR9EncKC0NyZWF0ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5DcmVhdGVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkNyZWF0ZVByb2JlUmVzcG9uc2UiIcLzGAIQAILT5JMCFToBKiIQL3YxL2RlYnVnL3Byb2JlcxKHAQoMQXBwcm92ZVByb2JlEiIuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXNwb25zZSIuwvMYAhAAgtPkkwIiOgEqIh0vdjEvZGVidWcvcHJvYmVzL3tpZH06YXBwcm92ZRJuCgpMaXN0UHJvYmVzEiAuYWh0by5kZWJ1Zy52MS5MaXN0UHJvYmVzUmVxdWVzdBohLmFodG8uZGVidWcudjEuTGlzdFByb2Jlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy9wcm9iZXMSfQoNR2V0UHJvYmVTaXRlcxIjLmFodG8uZGVidWcudjEuR2V0UHJvYmVTaXRlc1JlcXVlc3QaJC5haHRvLmRlYnVnLnYxLkdldFByb2JlU2l0ZXNSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvcHJvYmVzL3NpdGVzEnsKC1JlbW92ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5SZW1vdmVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLlJlbW92ZVByb2JlUmVzcG9uc2UiJcLzGAQQABgBgtPkkwIXKhUvdjEvZGVidWcvcHJvYmVzL3tpZH0SiwEKEUxpc3RBZ2VudFNlc3Npb25zEicuYWh0by5kZWJ1Zy52MS5MaXN0QWdlbnRTZXNzaW9uc1JlcXVlc3QaKC5haHRvLmRlYnVnLnYxLkxpc3RBZ2VudFNlc3Npb25zUmVzcG9uc2UiI5ACAYLT5JMCGhIYL3YxL2RlYnVnL2FnZW50L3Nlc3Npb25zEooBCg9HZXRBZ2VudFNlc3Npb24SJS5haHRvLmRlYnVnLnYxLkdldEFnZW50U2Vzc2lvblJlcXVlc3QaJi5haHRvLmRlYnVnLnYxLkdldEFnZW50U2Vzc2lvblJlc3BvbnNlIiiQAgGC0+STAh8SHS92MS9kZWJ1Zy9hZ2VudC9zZXNzaW9ucy97aWR9QjhaNmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vZGVidWcvdjE7ZGVidWd2MWIGcHJvdG8z", [file_ahto_base_v1_options, file_google_api_annotations, file_google_api_field_behavior, file_google_protobuf_timestamp]);
 
 /**
  * Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -134,6 +136,35 @@ export type Build = Message<"ahto.debug.v1.Build"> & {
    * @generated from field: google.protobuf.Timestamp last_seen = 6;
    */
   lastSeen?: Timestamp | undefined;
+
+  /**
+   * How many traces this build sent that the store still has.
+   *
+   * @generated from field: int64 traces = 7;
+   */
+  traces: bigint;
+
+  /**
+   * Of them, traces with an error span. A build with no errors and no crashes ran clean,
+   * which is how a client finds the last good build before a failing one.
+   *
+   * @generated from field: int64 errors = 8;
+   */
+  errors: bigint;
+
+  /**
+   * How many log records this build sent that the store still has.
+   *
+   * @generated from field: int64 logs = 9;
+   */
+  logs: bigint;
+
+  /**
+   * Crash groups of this build.
+   *
+   * @generated from field: int64 crashes = 10;
+   */
+  crashes: bigint;
 };
 
 /**
@@ -1271,14 +1302,14 @@ export type Probe = Message<"ahto.debug.v1.Probe"> & {
   line: number;
 
   /**
-   * snapshot or logpoint.
+   * snapshot, logpoint or record.
    *
    * @generated from field: string kind = 6;
    */
   kind: string;
 
   /**
-   * A logpoint's text; empty for a snapshot.
+   * A logpoint's text; empty for a snapshot or a record.
    *
    * @generated from field: string message = 7;
    */
@@ -1397,14 +1428,14 @@ export type CreateProbeRequest = Message<"ahto.debug.v1.CreateProbeRequest"> & {
   line: number;
 
   /**
-   * snapshot or logpoint.
+   * snapshot, logpoint or record.
    *
    * @generated from field: string kind = 5;
    */
   kind: string;
 
   /**
-   * A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+   * A logpoint's text, at most 256 bytes; must be empty for a snapshot or a record.
    *
    * @generated from field: string message = 6;
    */
@@ -1552,6 +1583,111 @@ export const ListProbesResponseSchema: GenMessage<ListProbesResponse> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 32);
 
 /**
+ * GetProbeSitesRequest is the input of GetProbeSites.
+ *
+ * @generated from message ahto.debug.v1.GetProbeSitesRequest
+ */
+export type GetProbeSitesRequest = Message<"ahto.debug.v1.GetProbeSitesRequest"> & {
+  /**
+   * A service.name.
+   *
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * The build's service.version.
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * A file of the build, by path suffix, as the code view names it.
+   *
+   * @generated from field: string file = 3;
+   */
+  file: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetProbeSitesRequest.
+ * Use `create(GetProbeSitesRequestSchema)` to create a new message.
+ */
+export const GetProbeSitesRequestSchema: GenMessage<GetProbeSitesRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 33);
+
+/**
+ * ProbeSite is a line a build can probe.
+ *
+ * @generated from message ahto.debug.v1.ProbeSite
+ */
+export type ProbeSite = Message<"ahto.debug.v1.ProbeSite"> & {
+  /**
+   * The line, from 1.
+   *
+   * @generated from field: int32 line = 1;
+   */
+  line: number;
+
+  /**
+   * The function the line is in, as the build names it; may be empty.
+   *
+   * @generated from field: string function = 2;
+   */
+  function: string;
+
+  /**
+   * The variables a site there captures, by the names the debugger shows.
+   *
+   * @generated from field: repeated string variables = 3;
+   */
+  variables: string[];
+};
+
+/**
+ * Describes the message ahto.debug.v1.ProbeSite.
+ * Use `create(ProbeSiteSchema)` to create a new message.
+ */
+export const ProbeSiteSchema: GenMessage<ProbeSite> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 34);
+
+/**
+ * GetProbeSitesResponse is the output of GetProbeSites.
+ *
+ * @generated from message ahto.debug.v1.GetProbeSitesResponse
+ */
+export type GetProbeSitesResponse = Message<"ahto.debug.v1.GetProbeSitesResponse"> & {
+  /**
+   * Whether the build sent a site table. When false, any line may be probed.
+   *
+   * @generated from field: bool known = 1;
+   */
+  known: boolean;
+
+  /**
+   * The file as the build names it.
+   *
+   * @generated from field: string file = 2;
+   */
+  file: string;
+
+  /**
+   * The lines with a site, in line order.
+   *
+   * @generated from field: repeated ahto.debug.v1.ProbeSite sites = 3;
+   */
+  sites: ProbeSite[];
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetProbeSitesResponse.
+ * Use `create(GetProbeSitesResponseSchema)` to create a new message.
+ */
+export const GetProbeSitesResponseSchema: GenMessage<GetProbeSitesResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 35);
+
+/**
  * RemoveProbeRequest is the input of RemoveProbe.
  *
  * @generated from message ahto.debug.v1.RemoveProbeRequest
@@ -1570,7 +1706,7 @@ export type RemoveProbeRequest = Message<"ahto.debug.v1.RemoveProbeRequest"> & {
  * Use `create(RemoveProbeRequestSchema)` to create a new message.
  */
 export const RemoveProbeRequestSchema: GenMessage<RemoveProbeRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_debug_v1_debug, 33);
+  messageDesc(file_ahto_debug_v1_debug, 36);
 
 /**
  * RemoveProbeResponse is the output of RemoveProbe.
@@ -1591,7 +1727,319 @@ export type RemoveProbeResponse = Message<"ahto.debug.v1.RemoveProbeResponse"> &
  * Use `create(RemoveProbeResponseSchema)` to create a new message.
  */
 export const RemoveProbeResponseSchema: GenMessage<RemoveProbeResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_debug_v1_debug, 34);
+  messageDesc(file_ahto_debug_v1_debug, 37);
+
+/**
+ * GetNodeStatsRequest is the input of GetNodeStats.
+ *
+ * @generated from message ahto.debug.v1.GetNodeStatsRequest
+ */
+export type GetNodeStatsRequest = Message<"ahto.debug.v1.GetNodeStatsRequest"> & {
+  /**
+   * How long to measure the CPU over, in seconds. 0 is 10; anything else is clamped to
+   * 1..60.
+   *
+   * @generated from field: int32 window_seconds = 1;
+   */
+  windowSeconds: number;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetNodeStatsRequest.
+ * Use `create(GetNodeStatsRequestSchema)` to create a new message.
+ */
+export const GetNodeStatsRequestSchema: GenMessage<GetNodeStatsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 38);
+
+/**
+ * GetNodeStatsResponse is the signed document of GetNodeStats. It carries no network name
+ * and no peer ID.
+ *
+ * @generated from message ahto.debug.v1.GetNodeStatsResponse
+ */
+export type GetNodeStatsResponse = Message<"ahto.debug.v1.GetNodeStatsResponse"> & {
+  /**
+   * The document's version: "ahto.node.stats/v1".
+   *
+   * @generated from field: string schema = 1;
+   */
+  schema: string;
+
+  /**
+   * The measurements as a JSON string. The signature covers exactly these bytes.
+   *
+   * @generated from field: string body = 2;
+   */
+  body: string;
+
+  /**
+   * The network's public fingerprint, in hex (what `--fingerprint` takes).
+   *
+   * @generated from field: string fingerprint = 3;
+   */
+  fingerprint: string;
+
+  /**
+   * The node's log key in hex, the key the signature checks against.
+   *
+   * @generated from field: string key = 4;
+   */
+  key: string;
+
+  /**
+   * The base64 ed25519 signature over SHA-256 of "ahto/node-stats/v1\n" followed by body.
+   *
+   * @generated from field: string signature = 5;
+   */
+  signature: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetNodeStatsResponse.
+ * Use `create(GetNodeStatsResponseSchema)` to create a new message.
+ */
+export const GetNodeStatsResponseSchema: GenMessage<GetNodeStatsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 39);
+
+/**
+ * One MCP session the gateway served.
+ *
+ * @generated from message ahto.debug.v1.AgentSession
+ */
+export type AgentSession = Message<"ahto.debug.v1.AgentSession"> & {
+  /**
+   * The session's id in the log (not the transport's own session id).
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * stdio, sse or http.
+   *
+   * @generated from field: string transport = 2;
+   */
+  transport: string;
+
+  /**
+   * The client's name and version from initialize, or its User-Agent; empty when it sent
+   * neither.
+   *
+   * @generated from field: string client = 3;
+   */
+  client: string;
+
+  /**
+   * The first call.
+   *
+   * @generated from field: google.protobuf.Timestamp start_time = 4;
+   */
+  startTime?: Timestamp | undefined;
+
+  /**
+   * The latest call.
+   *
+   * @generated from field: google.protobuf.Timestamp last_time = 5;
+   */
+  lastTime?: Timestamp | undefined;
+
+  /**
+   * Tool calls made in the session, including those the log no longer keeps.
+   *
+   * @generated from field: int32 calls = 6;
+   */
+  calls: number;
+
+  /**
+   * Of those, the calls that failed.
+   *
+   * @generated from field: int32 errors = 7;
+   */
+  errors: number;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentSession.
+ * Use `create(AgentSessionSchema)` to create a new message.
+ */
+export const AgentSessionSchema: GenMessage<AgentSession> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 40);
+
+/**
+ * One tool call in an MCP session.
+ *
+ * @generated from message ahto.debug.v1.AgentCall
+ */
+export type AgentCall = Message<"ahto.debug.v1.AgentCall"> & {
+  /**
+   * The call's number in its session, from 1.
+   *
+   * @generated from field: int32 seq = 1;
+   */
+  seq: number;
+
+  /**
+   * When the call came in.
+   *
+   * @generated from field: google.protobuf.Timestamp time = 2;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * The tool's MCP name, such as source_get_file.
+   *
+   * @generated from field: string tool = 3;
+   */
+  tool: string;
+
+  /**
+   * How long the call took, in milliseconds.
+   *
+   * @generated from field: int64 duration_ms = 4;
+   */
+  durationMs: bigint;
+
+  /**
+   * The error the tool answered, empty when it succeeded.
+   *
+   * @generated from field: string error = 5;
+   */
+  error: string;
+
+  /**
+   * The arguments as JSON, secret-looking values masked; empty for identity tools.
+   *
+   * @generated from field: string arguments = 6;
+   */
+  arguments: string;
+
+  /**
+   * True when arguments was cut.
+   *
+   * @generated from field: bool arguments_cut = 7;
+   */
+  argumentsCut: boolean;
+
+  /**
+   * The result's text, secret-looking values masked; empty for identity tools.
+   *
+   * @generated from field: string result = 8;
+   */
+  result: string;
+
+  /**
+   * True when result was cut.
+   *
+   * @generated from field: bool result_cut = 9;
+   */
+  resultCut: boolean;
+
+  /**
+   * The size of the whole result, in bytes.
+   *
+   * @generated from field: int64 result_bytes = 10;
+   */
+  resultBytes: bigint;
+};
+
+/**
+ * Describes the message ahto.debug.v1.AgentCall.
+ * Use `create(AgentCallSchema)` to create a new message.
+ */
+export const AgentCallSchema: GenMessage<AgentCall> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 41);
+
+/**
+ * ListAgentSessionsRequest is the input of ListAgentSessions.
+ *
+ * @generated from message ahto.debug.v1.ListAgentSessionsRequest
+ */
+export type ListAgentSessionsRequest = Message<"ahto.debug.v1.ListAgentSessionsRequest"> & {
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListAgentSessionsRequest.
+ * Use `create(ListAgentSessionsRequestSchema)` to create a new message.
+ */
+export const ListAgentSessionsRequestSchema: GenMessage<ListAgentSessionsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 42);
+
+/**
+ * ListAgentSessionsResponse is the output of ListAgentSessions.
+ *
+ * @generated from message ahto.debug.v1.ListAgentSessionsResponse
+ */
+export type ListAgentSessionsResponse = Message<"ahto.debug.v1.ListAgentSessionsResponse"> & {
+  /**
+   * The sessions, newest call first.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentSession sessions = 1;
+   */
+  sessions: AgentSession[];
+
+  /**
+   * False when this gateway keeps no call log (public, or remote callers allowed).
+   *
+   * @generated from field: bool enabled = 2;
+   */
+  enabled: boolean;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListAgentSessionsResponse.
+ * Use `create(ListAgentSessionsResponseSchema)` to create a new message.
+ */
+export const ListAgentSessionsResponseSchema: GenMessage<ListAgentSessionsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 43);
+
+/**
+ * GetAgentSessionRequest is the input of GetAgentSession.
+ *
+ * @generated from message ahto.debug.v1.GetAgentSessionRequest
+ */
+export type GetAgentSessionRequest = Message<"ahto.debug.v1.GetAgentSessionRequest"> & {
+  /**
+   * The session's id from ListAgentSessions.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentSessionRequest.
+ * Use `create(GetAgentSessionRequestSchema)` to create a new message.
+ */
+export const GetAgentSessionRequestSchema: GenMessage<GetAgentSessionRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 44);
+
+/**
+ * GetAgentSessionResponse is the output of GetAgentSession.
+ *
+ * @generated from message ahto.debug.v1.GetAgentSessionResponse
+ */
+export type GetAgentSessionResponse = Message<"ahto.debug.v1.GetAgentSessionResponse"> & {
+  /**
+   * The session.
+   *
+   * @generated from field: ahto.debug.v1.AgentSession session = 1;
+   */
+  session?: AgentSession | undefined;
+
+  /**
+   * The calls the log still keeps, oldest first.
+   *
+   * @generated from field: repeated ahto.debug.v1.AgentCall calls = 2;
+   */
+  calls: AgentCall[];
+};
+
+/**
+ * Describes the message ahto.debug.v1.GetAgentSessionResponse.
+ * Use `create(GetAgentSessionResponseSchema)` to create a new message.
+ */
+export const GetAgentSessionResponseSchema: GenMessage<GetAgentSessionResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 45);
 
 /**
  * DebugService reads the traces, logs and crashes running services sent, mapped to the
@@ -1611,6 +2059,23 @@ export const DebugService: GenService<{
     methodKind: "unary";
     input: typeof ListTargetsRequestSchema;
     output: typeof ListTargetsResponseSchema;
+  },
+  /**
+   * Answers a signed snapshot of what this node uses: build, CPU, memory and what its
+   * stores take on disk, measured over window_seconds (0 is 10, clamped to 1..60; calls
+   * made during one wait share it). The body is a JSON string, signed with the node key
+   * (atlas/rfc/0037); it holds no path, host name, user name, address or repo name, and a
+   * figure the system cannot measure is left out. Unlike the other calls it follows the
+   * p2p service: with sign-in on, an admin only (PERMISSION_DENIED for a member); with
+   * sign-in off, loopback only; a public or remote gateway without sign-in does not serve
+   * it and names it in denied_rpcs. UNAVAILABLE when no node key is loaded.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.GetNodeStats
+   */
+  getNodeStats: {
+    methodKind: "unary";
+    input: typeof GetNodeStatsRequestSchema;
+    output: typeof GetNodeStatsResponseSchema;
   },
   /**
    * Finds traces, newest first, each with its root span, duration, span count and first
@@ -1688,11 +2153,14 @@ export const DebugService: GenService<{
    * Asks a build of a service to capture what it holds at one line, the first few times
    * the line runs, without pausing it. The probe starts pending: it does nothing until a
    * person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
-   * one does. A snapshot captures the line's values; a logpoint writes message. Pass
+   * one does. A snapshot captures the line's values; a logpoint writes message; a record
+   * follows the call that ran the line and keeps each probe site it runs until it returns
+   * as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
    * service, version, file (as the build reports code.file.path), line and kind.
-   * INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
-   * or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
-   * the build already has 2 probes pending or live.
+   * INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
+   * a snapshot or record with one, or a line the build has no probe site on (when the
+   * build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+   * already has 2 probes pending or live.
    *
    * @generated from rpc ahto.debug.v1.DebugService.CreateProbe
    */
@@ -1729,6 +2197,21 @@ export const DebugService: GenService<{
     output: typeof ListProbesResponseSchema;
   },
   /**
+   * Says which lines of a file the build can probe: the probe sites its build put in the
+   * file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+   * false when the build sent no site table (an older build, or one made without the
+   * wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+   * path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+   * of it matches.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.GetProbeSites
+   */
+  getProbeSites: {
+    methodKind: "unary";
+    input: typeof GetProbeSitesRequestSchema;
+    output: typeof GetProbeSitesResponseSchema;
+  },
+  /**
    * Ends a pending or live probe (state removed); the service drops it on its next
    * poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
    * probe returns it unchanged.
@@ -1739,6 +2222,32 @@ export const DebugService: GenService<{
     methodKind: "unary";
     input: typeof RemoveProbeRequestSchema;
     output: typeof RemoveProbeResponseSchema;
+  },
+  /**
+   * Lists the MCP sessions this gateway has served since it started, newest call first,
+   * without their calls. The log is kept in memory on a loopback gateway only: a public
+   * gateway or one that allows remote callers keeps none. MCP clients never see this rpc.
+   * SSE and stdio sessions are the MCP session; stateless HTTP calls from one client are
+   * grouped into a session until 30 minutes pass with no call.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.ListAgentSessions
+   */
+  listAgentSessions: {
+    methodKind: "unary";
+    input: typeof ListAgentSessionsRequestSchema;
+    output: typeof ListAgentSessionsResponseSchema;
+  },
+  /**
+   * One MCP session with the tool calls the log still keeps, oldest first. Arguments and
+   * results are kept cut (2 KiB and 4 KiB), with the values of secret-looking keys
+   * masked; identity tools keep neither. NOT_FOUND for an unknown or dropped session.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.GetAgentSession
+   */
+  getAgentSession: {
+    methodKind: "unary";
+    input: typeof GetAgentSessionRequestSchema;
+    output: typeof GetAgentSessionResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_debug_v1_debug, 0);

@@ -16,6 +16,7 @@ import (
 	"github.com/inorbithr/ahto/src/check"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/childenv"
 	"github.com/inorbithr/ahto/src/workspace"
 )
 
@@ -49,7 +50,7 @@ type ApplyOptions struct {
 	Out io.Writer
 	// Exec runs git and the tools; nil is the real one.
 	Exec Exec
-	// Env is the environment the tools and the checks start from; nil is CleanEnv of the
+	// Env is the environment the tools and the checks start from; nil is childenv.Tools of the
 	// process's.
 	Env []string
 	// ActionsBase is where the actions' repositories live; https://github.com when empty.
@@ -118,38 +119,6 @@ func (u Update) Label() string {
 	return u.Ecosystem + " " + u.Name + " " + u.From + " to " + u.To
 }
 
-// envKeep are the variables CleanEnv keeps by name; envPrefixes by prefix.
-var (
-	envKeep     = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "TERM", "LANG", "TZ", "CC", "CXX", "SYSTEMROOT", "COMSPEC", "PATHEXT"}
-	envPrefixes = []string{"LC_", "XDG_", "GO", "CGO_", "MISE_"}
-	envSecret   = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTH", "COOKIE", "SESSION", "_KEY", "PRIVATE"}
-)
-
-// CleanEnv keeps of environ what a build needs (the path, home, locale, temp, Go, cgo,
-// XDG and mise settings) and drops everything else, and any name that reads as a
-// secret (MISE_GITHUB_TOKEN, GOAUTH): the export's tools and checks get no token.
-func CleanEnv(environ []string) []string {
-	var out []string
-	for _, kv := range environ {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		up := strings.ToUpper(k)
-		keep := slices.Contains(envKeep, up)
-		for _, p := range envPrefixes {
-			keep = keep || strings.HasPrefix(up, p)
-		}
-		for _, s := range envSecret {
-			keep = keep && !strings.Contains(up, s)
-		}
-		if keep {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
 // trainer builds one train.
 type trainer struct {
 	o      ApplyOptions
@@ -191,7 +160,7 @@ func Apply(ctx context.Context, o ApplyOptions) (*ApplyReport, error) {
 	}
 	env := o.Env
 	if env == nil {
-		env = CleanEnv(os.Environ())
+		env = childenv.Tools(os.Environ())
 	}
 	// CI is set as in CI: the repository's install hooks stay off. The export's own
 	// mise.toml is trusted, as the checkout of a CI run is.

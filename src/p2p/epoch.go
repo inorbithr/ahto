@@ -13,14 +13,14 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-// The epoch certificate (RFC 0014): k of the genesis's n guardians state which keys form a
+// The epoch certificate (RFC 0014): k of the n guardians in force state which keys form a
 // network's authority group, in which epoch and until when. One is
 //
 //	[8] "ahto-epc" | u8 version | u64 epoch | u64 not_after (unix s) | u8 len, network |
 //	u8 n, n x [32] Ed25519 group key | u32 signer bitmap | [64] signature per set bit
 //
 // Each guardian signs the body, every byte before the bitmap, as received; verifying
-// re-encodes nothing. Bit i is guardian i of the genesis; the signatures follow in bit order,
+// re-encodes nothing. Bit i is guardian i of the set in force; the signatures follow in bit order,
 // so one guardian cannot count twice.
 const (
 	certTag      = "ahto-epc"

@@ -133,14 +133,20 @@ func P2PCommand() *ucli.Command {
 		Name:        "p2p",
 		Usage:       "set up a peer-to-peer node and its network's members",
 		Description: "The node's key and peer ID, the network's CA and the membership log it signs.",
-		Category:    "Serve",
+		Category:    "Agents and peers",
 		Commands: []*ucli.Command{
 			{
 				Name:        "init",
 				Usage:       "make this node's key for a network and print its peer ID",
-				Description: "Once per network. The other nodes put the peer ID in their peer lists.",
-				Flags:       []ucli.Flag{network},
+				Description: "Once per network. The other nodes put the peer ID in their peer lists. With --save the network is a new Personal network (admits from a peer list) and is added to the saved settings file too; restart `ahto serve` to start it.",
+				Flags: []ucli.Flag{network,
+					&ucli.BoolFlag{Name: "save", Usage: "also add the network to the saved settings file"},
+					&ucli.StringSliceFlag{Name: "p2p-listen", Usage: "with --save: this network's own listen multiaddr; repeat for several"},
+				},
 				Action: func(ctx context.Context, cmd *ucli.Command) error {
+					if cmd.Bool("save") {
+						return p2pCreate(ctx, cmd)
+					}
 					return p2pKey(ctx, cmd, true)
 				},
 			},
@@ -161,6 +167,7 @@ func P2PCommand() *ucli.Command {
 			p2pNetworkCommand(network),
 			p2pPublishCommand(network),
 			p2pPSKCommand(network),
+			p2pStatusCommand(),
 		},
 	}
 }
@@ -169,9 +176,13 @@ func P2PCommand() *ucli.Command {
 // in it yet, a network with defaults only, so a node can make keys and an admin can
 // start a log before the config is written.
 func p2pNetwork(ctx context.Context, cmd *ucli.Command) (p2p.Settings, p2p.Network, error) {
+	return networkByID(ctx, cmd.String("network"))
+}
+
+// networkByID is p2pNetwork for an id the caller already has (the flag, or a request).
+func networkByID(ctx context.Context, id string) (p2p.Settings, p2p.Network, error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	s := cfg.P2P
-	id := cmd.String("network")
 	n, err := s.Network(id)
 	if err == nil {
 		return s, n, nil
@@ -185,6 +196,16 @@ func p2pNetwork(ctx context.Context, cmd *ucli.Command) (p2p.Settings, p2p.Netwo
 		return s, n, errors.Join(fmt.Errorf("p2p: network %q", id), err)
 	}
 	return s, s.Networks[0], nil
+}
+
+// p2pCreate is `ahto p2p init --save`: createNetwork, then the same peer ID text as init.
+func p2pCreate(ctx context.Context, cmd *ucli.Command) error {
+	res, err := createNetwork(ctx, cmd.String("network"), cmd.StringSlice("p2p-listen"))
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Root().Writer, "network: %s\npeer id: %s\nsettings: %s\n\nRestart ahto serve to start it. Add the peer ID to another node's p2p.networks[].peers to let it in.\n", res.Network, res.PeerID, res.Saved)
+	return err
 }
 
 // p2pKey loads, or with create makes, the key of the network named by --network. A

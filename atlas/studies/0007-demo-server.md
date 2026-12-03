@@ -1148,6 +1148,116 @@ ready pull request, then deploy.
 - **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
   private marker, secret or unmasked email.
 
+## UI at f99774c: each agent's MCP calls in the debugger (2026-12-02)
+
+- **f99774c, deployed at 11:56 UTC.** Same path as 1b9f243, after main's CI passed at
+  f99774c. The server reports `v0.1.4-10-gf99774c`.
+- **What it covers since 1b9f243.** #271 (the gateway logs each agent's MCP calls per
+  session and the Debugger shows them), #269 (the cross-repository bench's spend is capped
+  and its harness fixed) and #268 (the record of the two deploys above).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-BqmV1Mj_.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** Clean on both sites (35 files on the demo, 9 on ahto.dev): no address,
+  private marker, secret or unmasked email.
+- **Not deployed.** #272 (42a6fb8, the pull request body sections) merged right after. It
+  changes only documents and the PR template, so the demo does not need it.
+
+## UI at 4673e41: record probes (2026-12-02)
+
+- **4673e41, deployed at 14:19 UTC.** Same path as f99774c. The server reports
+  `v0.1.4-22-g4673e41`.
+- **What it covers since f99774c.** #316 (record probes and stepping through a recording),
+  and the gateway fixes merged before it: #307, #311, #312 and #313.
+- **Checks.** `https://demo.ahto.dev/`, `/docs` and `/api/healthz` answered 200. The live
+  entry script is `/assets/index-BA45k9Gf.js`, this build. The Debugger shows the public
+  page, so record probes are not shown on the demo.
+- **Public safety.** Clean on the page and its 12 asset files: no address, private marker,
+  secret or unmasked email.
+
+## UI at 97b0b5e: record probes in the debugger (2026-12-02)
+
+- **Asked (ahto-ui session, 2026-12-02 14:10 UTC):** ship #316 to the demo with the UI.
+- **97b0b5e, deployed at 15:50 UTC.** Same path as 1b9f243, after main's CI passed at
+  97b0b5e: `UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh` with the UI built from a
+  clean `git archive` export of `main`. The server reports `v0.1.4-25-g97b0b5e`, and the
+  service came back active with no error in its log, so migration `00010_record_probes`
+  ran on start.
+- **What it covers since f99774c.** #316 (record probes and stepping through a
+  recording in the Debugger, with migration `00010_record_probes`), #324 (one skill for
+  every coding agent: ahto setup and the MCP skills), #315 (scoped roles match on the
+  resolved repository), #307 (share lists enforced on dispatched P2P work), #312
+  (`explain_symbol` resolves `Type.Method`), #313 (MCP errors name the unknown or oneof
+  field), #311 (`task_export` and `function_list` honour `max_bytes`), #314 (the
+  GuardianQuorum spec, RFC 0036), #309 (one `eventually` helper for the tests), #308 (the
+  speed scripts read the load average from one place), #273 (the Firecracker root tests on
+  a hosted runner), and the documents #272, #310, #317 and #254.
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200. The live entry script is `/assets/index-CSuxFIy-.js`, this build, and the
+  releases function answered 200.
+- **Public safety.** The build had no "0x19" and no `pages.dev` before upload; its only
+  email-shaped string is one at `github.com` (printed masked; the live check allows only
+  `git@github.com` there, and passed). Live, clean on both sites (35 files on the
+  demo, 9 on ahto.dev): no address, private marker, secret or unmasked email. The live
+  check now greps for `pages.dev` too, as the `ahto-public-safety` skill asks.
+
+## UI at 0ab08ce: answer memory, MCP benchmark and debugger canvas (2026-12-02)
+
+- **0ab08ce, deployed at 20:15 UTC.** Same path as 97b0b5e, after main's CI passed at
+  0ab08ce, with the UI built from a clean `git archive` export of `main`. The server
+  reports `v0.1.4-45-g0ab08ce` and the service came back active.
+- **What it covers since 97b0b5e.** #330 (an empty `next` list, sparse MCP tasks,
+  snake_case details), #318 (callers on every debugger hit, the recording as the canvas),
+  #351 (a revoked member's late P2P connection closes at once), #325 (idempotency keys on
+  WebSocket and MQTT frames), #348's first part (the `GetFile` cache keyed by commit and
+  path), RFC 0043's first chunk (every answer cache bounded by `lake.limits.answer_memory`),
+  #347 (the end-to-end MCP benchmark), #328 (`ahto query sql --gateway`), #346, the
+  function timing and impact ranking fix, #323 (`ahto p2p status`), #321, the gateway no
+  longer logging the write token, the new `explain_change`, `relevant_tests` and
+  `shared_authors` tools, and the documents #345, #339, #337 and #331.
+- **Checks.** `https://demo.ahto.dev/` and `https://ahto.dev/` answered 200.
+- **Public safety.** The live page and its scripts (1.33 MB) had no secret, token, home
+  path, private key, unmasked email or private address.
+
+## UI at f7fa413: run page, task plan view and Debugger peers (2026-12-03)
+
+- **f7fa413, deployed at 03:33:59 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit, not the shared checkout. The served version
+  reports `v0.1.4-123-gf7fa4134`, and the live entry script (`index-CsqB1ExP.js`) is the
+  one this build made.
+- **What it covers since 0ab08ce.** 78 merges. For the UI: #334 (the run page shows the
+  prompt, the answer and the changes), #476 (the task plan view and order inside a column),
+  #473 (tool calls and a Peer filter in the Debugger Runs tab), #475 (probeable lines marked
+  in the code view) and the Agent session page that reads each call in a few words. For the
+  engine: the probe build wrapper and typed capture (#438, #469, #472, #470), code search
+  from an in-memory index per head and per repository (#454, #466, #484), each client SQL
+  query in its own process (#376), output schemas for every MCP tool (#389, #445), and the
+  P2P checkpoint, invite and membership work (#427, #444, #446, #451, #453, #456, #460,
+  #486).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The scan of both sites (35 files on the demo, 71 on ahto.dev) found no
+  secret, token, home path, private marker, unmasked email or IPv4 address.
+
+## UI at 1274f1b: search memory sizing, probe captures and identity fixes (2026-12-03)
+
+- **1274f1b, deployed at 07:38:56 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit, not the shared checkout. The served version
+  reports `v0.1.4-144-g1274f1b2`, and the live entry script (`index-BAz1iAMG.js`) is the
+  one this build made.
+- **What it covers since f7fa413.** 21 merges. For the UI: the Ahto-Write header in every
+  API reference write sample (#474). For the engine: `search_memory` sized for the code and
+  search indexes together, with a log line when they do not fit (#492), `changes_since`
+  with a commit or tag (#490, RFC 0042 chunk 3), probe captures of pointers, interfaces, funcs
+  and struct fields that hold them (#480, #496), checks started with an allow-listed
+  environment (#477), the authority status saying NOT_VOTER for a node outside
+  `authority.voters` (#498, #500), the P2P psk wrapped to the joiner's node key (#483), and
+  the identity state shared copy on write in slabs (#485, #506, #509).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
+  secret, token, home path, private marker, unmasked email or IPv4 address.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since

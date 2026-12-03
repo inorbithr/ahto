@@ -8,11 +8,13 @@ TOOL_FIELD_NUMBER: _ClassVar[int]
 tool: _descriptor.FieldDescriptor
 
 class ToolHints(_message.Message):
-    __slots__ = ("read_only", "destructive", "idempotent")
+    __slots__ = ("read_only", "destructive", "idempotent", "secret")
     READ_ONLY_FIELD_NUMBER: _ClassVar[int]
     DESTRUCTIVE_FIELD_NUMBER: _ClassVar[int]
     IDEMPOTENT_FIELD_NUMBER: _ClassVar[int]
+    SECRET_FIELD_NUMBER: _ClassVar[int]
     read_only: bool
     destructive: bool
     idempotent: bool
-    def __init__(self, read_only: _Optional[bool] = ..., destructive: _Optional[bool] = ..., idempotent: _Optional[bool] = ...) -> None: ...
+    secret: bool
+    def __init__(self, read_only: _Optional[bool] = ..., destructive: _Optional[bool] = ..., idempotent: _Optional[bool] = ..., secret: _Optional[bool] = ...) -> None: ...
