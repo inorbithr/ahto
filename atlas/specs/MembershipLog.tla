@@ -65,6 +65,7 @@ vars == <<log, file, saved, conn, pending, silentSync, quietFork, fileDrop>>
 \* Sequences.
 
 Max(S) == CHOOSE x \in S : \A y \in S : y <= x
+Min2(x, y) == IF x < y THEN x ELSE y
 
 \* The index of the last entry of l about subj whose action is in A; 0 when none.
 LastAbout(l, subj, A) ==
@@ -111,14 +112,21 @@ Entitled(l, p) ==
     \/ p \in Bootstrap /\ \A i \in 1..Len(l) : l[i].subj # p
 
 -----------------------------------------------------------------------------
+\* Log.knows: the CA, or a key some entry of l names as a delegate or undelegate subject.
+Knows(l, k) ==
+    \/ k = CA
+    \/ \E j \in 1..Len(l) : l[j].act \in {"delegate", "undelegate"} /\ l[j].subj = k
+
 \* Log.append of entry i of s, whose prefix s[1..i-1] travels as its Prev hash.
 \* The result is "same", "add", or the error: "fork" (ErrFork), "bad" (ErrBadEntry) or
 \* "gap" (ErrGap).
 AppendOf(l, s, i) ==
     IF i <= Len(l) THEN
         IF SubSeq(l, 1, i) = SubSeq(s, 1, i) THEN "same"
-        \* v1 asks whether the signer is an admin now, not at index i.
-        ELSE IF IsAdmin(l, s[i].by) THEN "fork"
+        \* On our branch: was the signer an admin at index i (Log.adminAt). On another
+        \* branch: does our log name the signer at all (Log.knows).
+        ELSE IF IF SubSeq(s, 1, i - 1) = SubSeq(l, 1, i - 1)
+                THEN IsAdmin(SubSeq(l, 1, i - 1), s[i].by) ELSE Knows(l, s[i].by) THEN "fork"
         ELSE "bad"
     ELSE IF i > Len(l) + 1 THEN "gap"
     ELSE IF SubSeq(s, 1, i - 1) # l THEN "bad"     \* Prev does not match
@@ -137,6 +145,13 @@ MergeFrom(l, s, i, added) ==
 
 \* exchange's send rule: the other side is shorter, or as long with another head.
 Sends(s, r) == Len(s) > Len(r) \/ (Len(s) = Len(r) /\ Len(s) > 0 /\ s # r)
+
+\* What r examines of s in a sync that sends it: the entry at r's head, which differs from
+\* r's own, and whose signer r names. Recv starts there (Since(their.Len - 1)).
+Examined(r, s) ==
+    LET i == Max({Len(r), 1})
+    IN /\ Sends(s, r) /\ i <= Len(s) /\ i <= Len(r) /\ SubSeq(r, 1, i) # SubSeq(s, 1, i)
+       /\ Knows(r, s[i].by)
 
 \* What r makes of what s sends: everything from r's last index (Since(their.Len - 1)).
 Recv(r, s) ==
@@ -195,7 +210,8 @@ Sync(a, b) ==
            /\ silentSync' = (silentSync \/ (ra.err = "none" /\ rb.err = "none"
                                              /\ ~Comparable(ra.log, rb.log)))
            /\ quietFork' = (quietFork \/ (~Comparable(log[a], log[b])
-                                           /\ ra.err # "fork" /\ rb.err # "fork"))
+                                           /\ ra.err # "fork" /\ rb.err # "fork"
+                                           /\ (Examined(log[a], log[b]) \/ Examined(log[b], log[a]))))
            /\ fileDrop' = (fileDrop \/ sa.drop \/ sb.drop)
     /\ UNCHANGED conn
 
@@ -271,12 +287,17 @@ NoFork == \A n, m \in Nodes : Comparable(log[n], log[m])
 \* An entry an admin signed into a node's file is never dropped without an error.
 NoSilentFileDrop == ~fileDrop
 
-\* Every sync that meets a fork reports ErrFork, an incident, on at least one side. The
-\* receiver classifies the conflicting entry by whether its signer is an admin in its own
-\* log: v1 asks about the log now, v2 (adminAt) about the log at that index. A signer the
-\* other branch delegated is neither, so the entry reads as a bad entry (a warning), and a
-\* longer sender, which takes nothing back, only hears that the peer refused (a debug line).
+\* Every sync that meets a fork reports ErrFork, an incident, on at least one side, when a
+\* key the receiver already names signed the conflicting entry. The receiver classifies it
+\* by whether its signer is an admin in its own log when the entry chains on ours, and by
+\* whether its log names the signer when it chains elsewhere (v2 asks about the index,
+\* v1 about now). A key only the other branch names is a bad entry, so a stranger cannot
+\* make a node log an incident.
 ForksAlwaysIncident == ~quietFork
+
+\* A state constraint for forkclass: one node holds a longest log at a time, which cuts the
+\* states to what a fork needs (one side longer) and keeps the run inside CI's limit.
+OneLongest == Cardinality({n \in Nodes : Len(log[n]) = MaxLen}) <= 1
 
 \* A state constraint for the cfgs that check the log alone: no peer connects, which keeps
 \* the longer logs those cfgs need inside a minute.

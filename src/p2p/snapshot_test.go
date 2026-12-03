@@ -602,9 +602,10 @@ func TestForkUsesAdminsAtIndex(t *testing.T) {
 	}
 }
 
-// A fork is classified by each branch's own admin timeline: an entry signed by a key that
-// only the other branch delegated is a fork, while a key delegated later on this branch
-// stays a bad entry at an index where the branches still share their history.
+// A fork is classified by each branch's own admin timeline: an entry that chains on
+// another branch, signed by a key this log names as an admin, is a fork even where this
+// log delegated that key later; a key delegated later on this branch stays a bad entry
+// where the branches still share their history.
 func TestForkUsesOwnBranchTimeline(t *testing.T) {
 	f := newV2(t)
 	late, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -619,9 +620,11 @@ func TestForkUsesOwnBranchTimeline(t *testing.T) {
 		}
 	}
 	person := Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}
-	// This branch: the admin adds two entries. The other: the CA delegates late, who signs.
+	// This branch: the admin adds two entries, then the CA delegates late. The other: the
+	// CA delegates late first, and late signs.
 	f.add(t, f.admin, person)
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	f.add(t, f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}})
 	if _, err := other.Add(f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}}); err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +633,19 @@ func TestForkUsesOwnBranchTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.log.Append(theirs); !errors.Is(err, ErrFork) {
-		t.Fatalf("an entry of a key the other branch delegated: %v, want %v", err, ErrFork)
+		t.Fatalf("an entry of a delegate on another branch: %v, want %v", err, ErrFork)
+	}
+}
+
+// A validly signed entry of a key this log never saw, on another branch, is a bad entry.
+func TestForkUnknownKeyIsBadEntry(t *testing.T) {
+	f := newV2(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	stranger := newV2(t)
+	stranger.add(t, stranger.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Cy")}})
+	if _, err := f.log.Append(stranger.log.raws()[2]); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("an unknown key's entry on another branch: %v, want %v", err, ErrBadEntry)
 	}
 }
 

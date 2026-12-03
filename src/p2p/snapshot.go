@@ -1218,10 +1218,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 		if bytes.Equal(raw, held) {
 			return false, nil
 		}
-		// A fork is judged by the signer's own branch. Where the entry chains on the entry we
-		// hold before it, the branches share their history and adminAt here is that timeline;
-		// where it chains elsewhere its signer's timeline is not ours to read, and a valid
-		// signature makes it a fork.
+		// A fork is judged by the signer's own branch; isFork holds the rule.
 		sameBranch := e.Index == 0
 		if e.Index > 0 {
 			prev, err := l.ents.at(int(e.Index - 1))
@@ -1231,7 +1228,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 			h := sha256.Sum256(prev)
 			sameBranch = bytes.Equal(e.Prev, h[:])
 		}
-		if l.dom.verify(e) != nil || (sameBranch && !l.st.adminAt(e.Signer, e.Index)) {
+		if !isFork(l.dom.verify(e) == nil, sameBranch, l.st.adminAt(e.Signer, e.Index), len(l.st.admins[string(e.Signer)]) > 0) {
 			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
 		}
 		return false, fmt.Errorf("%w: entry %d", ErrFork, e.Index)

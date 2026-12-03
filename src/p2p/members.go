@@ -310,7 +310,7 @@ func (l *Log) append(e Entry) (bool, error) {
 			return false, nil
 		}
 		// A copy that is not even signed by a key this log trusts is junk, not a fork.
-		if e.verify() != nil || !l.admins[e.Signer] {
+		if !isFork(e.verify() == nil, l.sameBranch(e), l.adminAt(e.Signer, e.Index), l.knows(e.Signer)) {
 			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
 		}
 		return false, fmt.Errorf("%w: entry %d (ours %s, theirs %s)", ErrFork, e.Index, short(l.hashes[e.Index]), short(e.hash()))
@@ -327,6 +327,55 @@ func (l *Log) append(e Entry) (bool, error) {
 }
 
 func short(h string) string { return h[:min(12, len(h))] }
+
+// isFork splits an entry that differs from the one held at its index, in both log
+// versions. It must carry a valid signature. On our branch (it chains on the entry we hold
+// before it) the admin rule decides, and a non-admin entry is a bad entry. On another
+// branch the signer's timeline is not ours to read, so it is a fork only when the signer
+// is the CA or a key that appears as an admin or delegate anywhere in our log.
+func isFork(sigOK, sameBranch, admin, known bool) bool {
+	if !sigOK {
+		return false
+	}
+	if sameBranch {
+		return admin
+	}
+	return known
+}
+
+// sameBranch reports whether e chains on the entry this log holds before it: the genesis
+// has none.
+func (l *Log) sameBranch(e Entry) bool {
+	return e.Index == 0 || e.Prev == l.hashes[e.Index-1]
+}
+
+// adminAt reports whether key was the CA or a delegate when entry i was made: the
+// genesis and delegations before i, less the undelegations since, as v2's adminAt reads.
+func (l *Log) adminAt(key string, i uint64) bool {
+	on := false
+	for _, e := range l.entries[:min(i, uint64(len(l.entries)))] {
+		if e.Key != key {
+			continue
+		}
+		switch e.Action {
+		case ActGenesis, ActDelegate:
+			on = true
+		case ActUndelegate:
+			on = false
+		}
+	}
+	return on
+}
+
+// knows reports whether signer is the CA or was named as an admin in any entry held.
+func (l *Log) knows(signer string) bool {
+	for _, e := range l.entries {
+		if e.Key == signer {
+			return true
+		}
+	}
+	return false
+}
 
 // check says why e cannot be the next entry. The caller holds the lock.
 func (l *Log) check(e Entry) error {

@@ -10,10 +10,13 @@
 (*     Undelegate (snapshot.go:695-708) are the CA's alone and never name  *)
 (*     the CA's own key.                                                   *)
 (*   - LogV2.append (snapshot.go:1206): an entry at a held index that      *)
-(*     differs is ErrFork when its signer is an admin at that index in     *)
-(*     this log, or when it chains on another entry than ours before it    *)
-(*     (the signer's own branch), ErrBadEntry when not. ErrGap (an entry past the next      *)
-(*     index) is not modelled; an entry at the next index must chain.      *)
+(*     differs is ErrFork or ErrBadEntry (not modelled: ErrGap, an entry   *)
+(*     past the next index; an entry at the next index must chain).        *)
+(*     Where it chains on our entry before it, ErrFork when its signer was *)
+(*     an admin at that index in this log. Where it chains on another      *)
+(*     entry, ErrFork when this log names the signer (the CA, or a key     *)
+(*     delegated or undelegated in it), else ErrBadEntry. The same rule    *)
+(*     is isFork in members.go, shared with the v1 log.                    *)
 (*   - CheckGuardians (quorum.go:97) is all the log asks of a guardian set *)
 (*     (openQuorum, quorum.go:207). RecoveryReady (quorum.go:117) is the   *)
 (*     recovery rule; its only caller is cli/p2p_guardian.go:174. A new    *)
@@ -124,14 +127,17 @@ Offer(a, b, i) ==
     /\ \/ \* below the head and the same: already held
           /\ i <= h /\ log[b][i] = e
           /\ UNCHANGED vars
-       \/ \* below the head and different: a fork when the signer was an admin there, else bad
+       \/ \* below the head and different: on our branch a fork when the signer was an admin
+          \* there; on another branch a fork when we know the signer; else bad
           /\ i <= h /\ log[b][i] # e
           \* same: the entry chains on the entry b holds before it (the code compares Prev)
           /\ LET same == IsPrefix(SubSeq(log[a], 1, i - 1), log[b])
-                 fork == ~same \/ AdminAt(fl[b], e.by, i)
+                 known == e.by = CA \/ \E j \in 1..h : log[b][j].subj = e.by
+                 fork == IF same THEN AdminAt(fl[b], e.by, i) ELSE known
              IN
-             /\ quiet' = (quiet \/ ~fork)
-             /\ misclass' = (misclass \/ (fork # (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
+             /\ quiet' = (quiet \/ (~fork /\ known /\ (e.by = CA \/ DelegatedAt(log[a], e.by, i))))
+             /\ misclass' = (misclass \/
+                    (fork # IF same THEN e.by = CA \/ DelegatedAt(log[b], e.by, i) ELSE known))
           /\ UNCHANGED <<log, fl, gn, gk, rehearsed, rehSet, compromised, weak>>
        \/ \* the next index: it must chain on the head and pass apply
           /\ i = h + 1 /\ i <= MaxLen
@@ -207,7 +213,7 @@ GenesisFirst ==
 
 \* A differing entry is a fork exactly when its signer was an admin at its index in this
 \* log, not when it is one now: a key demoted since still counts for the index it signed at.
-\* Where the entry chains elsewhere, its own branch decides (log[a] in Offer).
+\* Where the entry chains elsewhere, a fork exactly when this log names the signer.
 ClassifiedByIndex == ~misclass
 
 \* A new guardian set clears the rehearsal, which proved the old set.
@@ -216,10 +222,11 @@ NewSetClearsRehearsal == rehearsed => rehSet = <<gn, gk>>
 -----------------------------------------------------------------------------
 (* Windows: what the code does not promise. Each has a cfg that expects it violated. *)
 
-\* Every fork is reported as a fork (ErrFork). The receiver classifies an entry at a held
-\* index by whether its signer is an admin at that index in its own log (snapshot.go:1234).
-\* An entry that chains elsewhere is judged by its own branch, so a signer delegated only
-\* on the other branch is still a fork. (The v1 log keeps that window, MembershipLog.forkclass.)
+\* A fork signed by a key this log names is reported as a fork (ErrFork, snapshot.go:1234).
+\* The receiver asks whether the signer was an admin at that index where the entry chains
+\* on ours, and whether it names the signer where the entry chains elsewhere. A key it
+\* never names reads as a bad entry, so a stranger cannot make a node log an incident.
+\* The v1 log has the same rule (MembershipLog.forkclass).
 ForkAlwaysIncident == ~quiet
 
 \* The log takes only a guardian set that survives one lost and one compromised guardian

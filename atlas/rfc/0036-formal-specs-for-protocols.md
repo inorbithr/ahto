@@ -150,7 +150,7 @@ remove the tick's fairness, and TLC reports a counterexample within seconds.
 
 ### What the first spec found
 
-Four windows, each a property with a cfg that expects it violated. Whether to close one is
+Four windows when it was built (`forkclass` was closed on 2026-12-03), each a property with a cfg that expects it violated. Whether to close one is
 a protocol decision for its own RFC; this RFC changes no protocol code.
 
 | Window cfg | Property TLC breaks |
@@ -158,7 +158,7 @@ a protocol decision for its own RFC; this RFC changes no protocol code.
 | `MembershipLog.stale.cfg` | `RevokedEverywhereAtOnce`: a node that has not synced still serves a peer another node revoked. |
 | `MembershipLog.fork.cfg` | `NoFork`: two admins signing into different copies fork the log, and nothing merges it. |
 | `MembershipLog.file.cfg` | `NoSilentFileDrop`: an entry signed into a node's file can be replaced when the node saves after a sync. |
-| `MembershipLog.forkclass.cfg` | `ForksAlwaysIncident`: some forks are reported as a bad entry rather than a fork. |
+| `MembershipLog.forkclass.cfg` | `ForksAlwaysIncident`: kept since 2026-12-03, no longer a window (known window 4). |
 
 The counterexample to the mutated gater (Sign a revoke, Reload, Enforce, Connect) is the case
 `TestPolicyLogDecides` already asserts. `SignedByAdmin` had no Go test for a delegated key:
@@ -350,75 +350,10 @@ duplicate of the settings save or the log load was found; the join already reuse
   Test: `TestP2PJoinHalfJoinSavesTheFingerprint`. The spec is unchanged: it already models
   the pinned state, and an unpinned old node is outside the model.
 
-**Built.** `Network.Fingerprint`, `Log.Pin`, `LoadLog(..., fingerprint)`, `checkHalfJoin` and
-the resume path in `p2pJoin`; the spec: `RerunAllowed` accepts a node with the settings and
-no log file, `Acceptable` requires the genesis the fingerprint names; `InviteJoin.halfjoin.cfg`
-and `InviteJoin.genesis.cfg` are gone and both properties are in `InviteJoin.cfg`.
-
-**Tests.** `TestLogPinsTheGenesis` (src/p2p), `TestP2PJoinFinishesAHalfJoin` and
-`TestP2PJoinHalfJoinRefusesAnotherNetworkCA` (cli); `mise run spec:check InviteJoin`: the main
-cfg passes with both properties (87,859 states, 22,885 distinct), the two remaining windows
-(`twice`, `psk`) are violated as expected.
-
-## Built: dispatch, chunk 4 (2026-12-02, issue #286)
-
-**Asked.** Issue #286: model the remaining protocols. This pull request takes dispatch.
-Data out and the v2 log stay open.
-
-**Found** (main at dfc7697c). Data out has no code yet: `Shares` has one caller,
-`agent.Server.Dispatch` (`src/p2p/shares.go` says the repository paths of RFC 0008 chunk 5
-will ask it too), so there is nothing to model data out against. Dispatch has the share check,
-`hold`, the heartbeat `Recheck` and the patch, all in `src/agent/dispatch.go` and `sandboxed.go`.
-
-**Decided.** One spec, `Dispatch`, for the state-dependent checks only: admission, the share
-list (swapped whole by a reload) and the live runs. Refusals that depend on the request alone
-(egress hosts, provider, lease, URL form) stay Go tests. Time is not modelled; a fair
-heartbeat stands for it.
-
-**Built.** `atlas/specs/Dispatch.tla`, `Dispatch.cfg` and `Dispatch.cap.cfg` (kept, 20,287
-and 10,425 states, a second each), and three windows: `unshare`, `revoke`, `rerun`. Meaning of
-each property and the mutations that break them: `docs/specs.md`. The runner globs the cfgs,
-so `scripts/spec-check.sh` needed no change.
-
-**Gaps found against the code** (not papered over; each cfg expects its violation):
-1. `FetchOnlyShared`: the share list is asked once, before the fetch (#390).
-2. `NoResultAfterRevoke`: `Recheck` runs on the heartbeat only; a patch before the next
-   beat reaches a revoked caller (#391).
-3. `PatchOncePerRequest`: the caller run id dedupes only while live. By design, no issue.
-
-**Left.** Data out (after RFC 0008 chunk 5 has code) and the v2 log with `adminAt` and
-recovery (#286).
-
-## Built: data out and the v2 log, chunks 3 and 5 (2026-12-03, issue #286)
-
-**Asked.** Issue #286: model the two remaining protocols, data out and the v2 membership log
-(`adminAt` and recovery), with one cfg per known window.
-
-**Found** (main at 2026-12-03).
-- Data out has two real streams today. The members log is sent by `handleSync`
-  (`src/p2p/node.go:349`, registered at :233); it has no per-stream `Allowed` check, and the
-  gater cuts a revoked peer in `enforce` (:496) and `cutIfDenied` (:510). The authority stream
-  is gated by `voter` (`src/p2p/authority/transport.go:43`) and ended by `cut` (:58), which has
-  one caller, `lease.go:200`.
-- Repository serving has no Go yet (RFC 0008 chunk 5). `Shares.Allows` (`src/p2p/shares.go:105`)
-  has one caller, `src/agent/dispatch.go:362`.
-- The v2 log: `adminAt` (`src/p2p/snapshot.go:527`) counts flips before an index; `apply`
-  (:633) checks time and signer; the genesis fixes the CA (:663); `Delegate` and `Undelegate`
-  (:695-708) are CA-only; `LogV2.append` (:1206) splits a fork from a bad entry (:1234). `CheckGuardians` (`src/p2p/quorum.go:97`) and `RecoveryReady` (:117) differ,
-  and `RecoveryReady` has one non-test caller, `cli/p2p_guardian.go:174`.
-- No entry kind changes the CA after the genesis, although RFC 0014 "Recovery" speaks of
-  re-signing after a compromise.
-
-**Decided.** Two specs, one cfg set each, bounded to finish in seconds. A shared module,
-`Common.tla`, now holds `IsPrefix`, `Comparable` and `DelegatedAt`; `MembershipLog` and
-`LogV2` both extend it, so the three operators exist once. `RepoOnlyShared` is a design rule
-for code not yet written and cites no Go. The v2 main cfg uses a log of three entries, two
-times and two nodes (306,009 states, about 5 s); a log of four takes about a minute and was
-dropped to keep CI well inside its 120 s limit.
-
 **Built.** `atlas/specs/Common.tla`, `DataOut.tla` with `DataOut.cfg` and three windows
-(`revoke`, `unnamed`, `voter`), and `LogV2.tla` with `LogV2.cfg`, `LogV2.guardians.cfg` and
-two windows (`recovery`, `carekey`) and the `forkclass` case, kept since 2026-12-03. Meaning of each property and its
+(`revoke`, `unnamed`, `voter`), and `LogV2.tla` with `LogV2.cfg`, `LogV2.guardians.cfg`,
+the `forkclass` case (kept since 2026-12-03) and two windows (`recovery`, `carekey`).
+Meaning of each property and its
 mutation: `docs/specs.md`. Mutations that fail as expected: dropping the `shared` guard in
 `ServeRepo` breaks `RepoOnlyShared`; `<=` for `<` in `AdminAt` breaks `ClassifiedByIndex`.
 
@@ -427,11 +362,15 @@ not describe an attack):
 1. `NoLogAfterRevoke` (`DataOut.revoke`): tracked as a follow-up fix.
 2. `LogOnlyToNamed` (`DataOut.unnamed`): by design for a bootstrap node.
 3. `NoAuthAfterRemoval` (`DataOut.voter`): tracked as a follow-up fix.
-4. `ForkAlwaysIncident` (`LogV2.forkclass`): fixed on 2026-12-03, no longer a window.
-   `LogV2.append` classes a differing entry that chains on another entry than the one held
-   before it as a fork once its signature verifies, because its signer's admin timeline is
-   its own branch's; where it chains on ours, `adminAt` is that timeline. The model's `Offer`
-   states the same and the cfg now expects no violation.
+4. `ForkAlwaysIncident` (`LogV2.forkclass`, `MembershipLog.forkclass`): fixed on 2026-12-03,
+   no longer a window, in both logs through one helper, `isFork` (`src/p2p/members.go`).
+   A differing entry is a fork only when its signature verifies. Where it chains on the
+   entry we hold before it, the signer must have been an admin at that index (`adminAt`; the
+   v1 log now reads its entries the same way, where it read the admins of the moment).
+   Where it chains on another entry, the signer's timeline is its own branch's, so it is a
+   fork when our log names the signer (the CA, or a key delegated or undelegated in it)
+   and a bad entry otherwise: a key we never named cannot make a node log an incident.
+   Both models state the rule and both cfgs expect no violation.
 5. `NewSetRecoverable` (`LogV2.recovery`): the log's guardian-set check and `RecoveryReady`
    are two checks; tracked in #442.
 6. `CompromisedCAReplaced` (`LogV2.carekey`): the model has no entry that replaces the CA

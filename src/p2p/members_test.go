@@ -65,6 +65,45 @@ func randomID(t testing.TB) peer.ID {
 	return id
 }
 
+// A fork is classified by each branch's own admin timeline: an entry that chains on
+// another branch, signed by a key this log names, is a fork even where this log took the
+// delegation back. A validly signed entry of a key this log never named, on
+// another branch, is a bad entry.
+func TestLogForkUsesOwnBranchTimeline(t *testing.T) {
+	key, _, l := testMeshCA(t)
+	other := NewLog("acme", nil)
+	if _, err := other.Merge(l.Since(0)[:1]); err != nil {
+		t.Fatal(err)
+	}
+	dkey, _, err := LoadKey(filepath.Join(t.TempDir(), "d.key"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpub, _ := PublicCA(dkey)
+	admit(t, l, key, randomID(t), "a")
+	admit(t, l, key, randomID(t), "b")
+	if _, err := l.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	// This log took the delegation back since: dkey is known to it, an admin no longer.
+	if _, err := l.Add(key, Entry{Action: ActUndelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Add(key, Entry{Action: ActDelegate, Key: dpub}); err != nil {
+		t.Fatal(err)
+	}
+	theirs := admit(t, other, dkey, randomID(t), "c")
+	if _, err := l.Append(theirs); !errors.Is(err, ErrFork) {
+		t.Errorf("an entry of a delegate on another branch: %v, want %v", err, ErrFork)
+	}
+	// A stranger: its own log, its own CA, a valid signature, never named in ours.
+	skey, _, sl := testMeshCA(t)
+	admit(t, sl, skey, randomID(t), "s")
+	if _, err := l.Append(admit(t, sl, skey, randomID(t), "t")); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("an unknown key's entry on another branch: %v, want %v", err, ErrBadEntry)
+	}
+}
+
 // The log takes only the next entry, signed by the CA, on the right chain: a forged
 // signature, a wrong prev, a gap, a stranger's key and a second history are each
 // refused, and a log survives a save and a load.
