@@ -155,6 +155,7 @@ jobs:
     name: crawl bundle
     needs: publish
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
     timeout-minutes: 60
