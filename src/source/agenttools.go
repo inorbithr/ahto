@@ -604,9 +604,9 @@ ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
 ) ORDER BY o, score DESC, same_signature DESC, path, line`, []any{noMatchHint(call), call.Args["name"]}, nil
 }
 
-// maxImpactRanges is the most changed ranges impact reads: a diff past it is refused,
+// MaxImpactRanges is the most changed ranges impact reads: a diff past it is refused,
 // since an answer to it would be most of the tree.
-const maxImpactRanges = 2000
+const MaxImpactRanges = 2000
 
 // lineRange is a changed range of a path, in the old side's lines; a whole file is 0 to
 // maxLine.
@@ -681,8 +681,8 @@ func changedRanges(diff string) ([]lineRange, error) {
 		case strings.HasPrefix(line, " "):
 			old++
 		}
-		if len(out) > maxImpactRanges {
-			return nil, status.Errorf(codes.InvalidArgument, "diff: more than %d changed ranges; give fewer paths", maxImpactRanges)
+		if len(out) > MaxImpactRanges {
+			return nil, status.Errorf(codes.InvalidArgument, "diff: more than %d changed ranges; give fewer paths", MaxImpactRanges)
 		}
 	}
 	flush()
@@ -746,8 +746,8 @@ func addChange(ctx context.Context, r *query.Repo, c git.OID, call function.Buil
 	default:
 		return 0, status.Error(codes.InvalidArgument, "give a diff, paths, a name or a path")
 	}
-	if len(ranges) > maxImpactRanges {
-		return 0, status.Errorf(codes.InvalidArgument, "more than %d changed ranges; give fewer paths", maxImpactRanges)
+	if len(ranges) > MaxImpactRanges {
+		return 0, status.Errorf(codes.InvalidArgument, "more than %d changed ranges; give fewer paths", MaxImpactRanges)
 	}
 	if err := files(ctx, r, c, p, true, ""); err != nil {
 		return 0, err

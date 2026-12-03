@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,6 +19,35 @@ type Job struct {
 	// Dir is relative to the repository root; "" is the root.
 	Dir  string
 	Args []string
+}
+
+// Line is the job as a line a POSIX shell runs the same way: `cd DIR && ` when it has
+// a directory, then each argument, single-quoted when it holds anything a shell reads.
+func (j Job) Line() string {
+	var b strings.Builder
+	if j.Dir != "" {
+		b.WriteString("cd ")
+		b.WriteString(shellQuote(j.Dir))
+		b.WriteString(" && ")
+	}
+	for i, a := range j.Args {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(shellQuote(a))
+	}
+	return b.String()
+}
+
+// shellQuote leaves a word of letters, digits and -_./=:@+, as it is, and single-quotes
+// anything else; a quote inside closes the quoting, is escaped and reopens it.
+func shellQuote(s string) string {
+	if s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_./=:@+,", r)
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // errNoArgs is a job with nothing to run.
