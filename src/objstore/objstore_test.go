@@ -48,7 +48,7 @@ func TestRetryWaitStopsOnContextCancel(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{Endpoint: srv.URL, Bucket: "b", Region: "auto", Attempts: 3,
-		Creds: Credentials{"AK", "SK"}}
+		Creds: Credentials{AccessKeyID: "AK", SecretAccessKey: "SK"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		for hits.Load() == 0 {
