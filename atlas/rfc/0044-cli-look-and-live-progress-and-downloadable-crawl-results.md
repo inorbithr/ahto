@@ -560,7 +560,11 @@ Each chunk is its own PR with a few grouped tests, in this order (each one ships
 2026-12-03, this RFC: the owner's read, the R2 finding, the publisher design and the theme
 scope (section above). Docs only.
 
-The publisher (chunk 4's signing and chunk 6's upload half) is in the pull request that
-refs issue 527: `ahto bundle publish` and `ahto bundle key`, `src/bundle` (manifest, signing,
-publish) and `src/objstore` (the S3 V4 client). Its log is in that change and is copied here
-when it merges.
+2026-12-03, publisher (PR #536, closes #527): `ahto bundle publish` and `ahto bundle key`;
+`src/objstore` (S3 V4 client, checked against the AWS published example); `src/bundle`
+(manifest from the lake, ed25519 signing with domain prefixes, `Publisher` with a worker pool,
+HEAD skip, fail-fast, dry run). Proven with a fake S3 that verifies every signature and body
+hash: objects before the manifest, `latest.json` last; a failed object means no manifest; a
+re-run skips present objects; no secret in output; sign/verify tamper, wrong key and domain
+separation. Not proven live. Follow-ups: #531 release job, #532 multipart, #533 scoped
+credentials, #534 demo timer, #535 download side.
