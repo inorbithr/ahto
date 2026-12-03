@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -249,9 +248,15 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		}
 		p.hits = append(p.hits, found{rank: rank, pos: pos, repo: p.repo, hit: hit})
 	}
+	// The kinds but code come from the search index when it is built, else from SQL.
+	var x *query.SearchIndex
+	if p.kind != sourcev1.SearchKind_SEARCH_KIND_CODE {
+		x, _ = s.searchIndex(ctx, st, r, head, false)
+	}
 	switch p.kind {
 	case sourcev1.SearchKind_SEARCH_KIND_FILE:
-		hits, total, err := r.SearchFiles(ctx, head, words, limit)
+		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.FileHit, int64) { return x.Files(words, limit) },
+			func() ([]query.FileHit, int64, error) { return r.SearchFiles(ctx, head, words, limit) })
 		if err != nil {
 			return err
 		}
@@ -261,7 +266,8 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Path: h.Path, Language: deref(h.Language)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_SYMBOL:
-		hits, total, err := r.SearchSymbols(ctx, head, words, limit)
+		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.SymbolHit, int64) { return x.Symbols(words, limit) },
+			func() ([]query.SymbolHit, int64, error) { return r.SearchSymbols(ctx, head, words, limit) })
 		if err != nil {
 			return err
 		}
@@ -272,7 +278,8 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Signature: deref(h.Signature)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
-		hits, total, err := r.SearchCommits(ctx, head, words, limit)
+		hits, total, err := searchOf(x, func(x *query.SearchIndex) ([]query.CommitHit, int64) { return x.Commits(words, limit) },
+			func() ([]query.CommitHit, int64, error) { return r.SearchCommits(ctx, head, words, limit) })
 		if err != nil {
 			return err
 		}
@@ -286,7 +293,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Oid: h.OID, Subject: hidden(deref(h.Subject), hide), AuthorName: hidden(deref(h.Author), hide), AuthorTime: unixTime(h.AuthorTS)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_PERSON:
-		hits, total, err := r.SearchPeople(ctx, head, words, limit)
+		hits, total, err := s.searchPeople(ctx, r, x, head, words, limit)
 		if err != nil {
 			return err
 		}
@@ -316,6 +323,29 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		}
 	}
 	return nil
+}
+
+// searchOf is what the search index finds when it is built, else what the SQL finds.
+func searchOf[T any](x *query.SearchIndex, fromIndex func(*query.SearchIndex) ([]T, int64), fromSQL func() ([]T, int64, error)) ([]T, int64, error) {
+	if x != nil {
+		hits, total := fromIndex(x)
+		return hits, total, nil
+	}
+	return fromSQL()
+}
+
+// searchPeople is searchOf for the person kind, whose accounts are read when asked: the
+// logins change without a new snapshot.
+func (s *Server) searchPeople(ctx context.Context, r *query.Repo, x *query.SearchIndex, head git.OID, words []string, limit int) ([]query.PersonHit, int64, error) {
+	if x == nil {
+		return r.SearchPeople(ctx, head, words, limit)
+	}
+	lg, err := r.Logins(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	hits, total := x.People(words, limit, lg)
+	return hits, total, nil
 }
 
 // grep finds the lines of r's head that hold every word: from the code index when it is
@@ -367,78 +397,17 @@ func budgetArg(d *durationpb.Duration) (time.Duration, error) {
 	return t, nil
 }
 
-// codeMatcher finds the words of a search in the lines git grep found. It matches as
-// query.WordStart and (?i) on each word would, with Unicode simple case folding, without
-// compiling a regexp per search: two Unicode-class regexps per word took longer than the
-// whole search from the code index (ADR 0045).
-type codeMatcher struct {
-	words [][][]rune // per word, per rune, the runes it matches ignoring case
-	upper []rune     // per word, the upper case of its first rune when that differs, else -1
-}
+// codeMatcher finds the words of a search in the lines git grep found (query.Matcher).
+type codeMatcher struct{ *query.Matcher }
 
-func newCodeMatcher(words []string) *codeMatcher {
-	m := &codeMatcher{}
-	for _, w := range words {
-		var fw [][]rune
-		for _, r := range w {
-			orbit := []rune{r}
-			for c := unicode.SimpleFold(r); c != r; c = unicode.SimpleFold(c) {
-				orbit = append(orbit, c)
-			}
-			fw = append(fw, orbit)
-		}
-		up := rune(-1)
-		if r, _ := utf8.DecodeRuneInString(w); unicode.IsLetter(r) && unicode.ToUpper(r) != r {
-			up = unicode.ToUpper(r)
-		}
-		m.words = append(m.words, fw)
-		m.upper = append(m.upper, up)
-	}
-	return m
-}
-
-// foldAt is where w ends when it starts at byte p of text, ignoring case, or -1.
-func foldAt(text string, p int, w [][]rune) int {
-	for _, orbit := range w {
-		if p >= len(text) {
-			return -1
-		}
-		r, n := utf8.DecodeRuneInString(text[p:])
-		if !slices.Contains(orbit, r) {
-			return -1
-		}
-		p += n
-	}
-	return p
-}
-
-// startsWord says whether word i of m starts a word of text: after the start or a rune
-// that is not a letter or a digit, or as its upper case after a lower case letter or a
-// digit (the Conn of openConn).
-func (m *codeMatcher) startsWord(text string, i int) bool {
-	w, up := m.words[i], m.upper[i]
-	prev := rune(-1)
-	for p := 0; p < len(text); {
-		r, n := utf8.DecodeRuneInString(text[p:])
-		if (prev < 0 || !unicode.IsLetter(prev) && !unicode.IsNumber(prev)) && foldAt(text, p, w) >= 0 {
-			return true
-		}
-		if up >= 0 && prev >= 0 && (unicode.IsLower(prev) || unicode.IsNumber(prev)) && r == up && foldAt(text, p+n, w[1:]) >= 0 {
-			return true
-		}
-		prev, p = r, p+n
-	}
-	return false
-}
+func newCodeMatcher(words []string) *codeMatcher { return &codeMatcher{query.NewMatcher(words)} }
 
 // rank is RankWord when every word starts a word of text, RankAny otherwise.
 func (m *codeMatcher) rank(text string) int {
-	for i := range m.words {
-		if !m.startsWord(text, i) {
-			return query.RankAny
-		}
+	if m.StartsAll(text) {
+		return query.RankWord
 	}
-	return query.RankWord
+	return query.RankAny
 }
 
 // hit is a line git grep found, with the ranges of the words in code points, cut to
@@ -446,9 +415,9 @@ func (m *codeMatcher) rank(text string) int {
 func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	text := strings.ToValidUTF8(l.Text, "\uFFFD")
 	var ranges [][2]int
-	for _, w := range m.words {
+	for _, w := range m.Words {
 		for p := 0; p < len(text); {
-			if e := foldAt(text, p, w); e >= 0 {
+			if e := query.FoldAt(text, p, w); e >= 0 {
 				ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:p]), utf8.RuneCountInString(text[:e])})
 				p = e
 				continue

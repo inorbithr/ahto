@@ -10,7 +10,7 @@ mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs
 mise run proto          # regenerate sdk/go/ from proto/
-mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs the Buf Schema Registry)
+mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs network access to buf.build)
 mise run bench          # benchmarks with allocation counts
 mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
