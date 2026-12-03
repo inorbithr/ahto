@@ -599,6 +599,45 @@ pub struct ListProbesResponse {
     #[prost(string, tag="2")]
     pub next_page_token: ::prost::alloc::string::String,
 }
+/// GetProbeSitesRequest is the input of GetProbeSites.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetProbeSitesRequest {
+    /// A service.name.
+    #[prost(string, tag="1")]
+    pub service: ::prost::alloc::string::String,
+    /// The build's service.version.
+    #[prost(string, tag="2")]
+    pub version: ::prost::alloc::string::String,
+    /// A file of the build, by path suffix, as the code view names it.
+    #[prost(string, tag="3")]
+    pub file: ::prost::alloc::string::String,
+}
+/// ProbeSite is a line a build can probe.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProbeSite {
+    /// The line, from 1.
+    #[prost(int32, tag="1")]
+    pub line: i32,
+    /// The function the line is in, as the build names it; may be empty.
+    #[prost(string, tag="2")]
+    pub function: ::prost::alloc::string::String,
+    /// The variables a site there captures, by the names the debugger shows.
+    #[prost(string, repeated, tag="3")]
+    pub variables: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// GetProbeSitesResponse is the output of GetProbeSites.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetProbeSitesResponse {
+    /// Whether the build sent a site table. When false, any line may be probed.
+    #[prost(bool, tag="1")]
+    pub known: bool,
+    /// The file as the build names it.
+    #[prost(string, tag="2")]
+    pub file: ::prost::alloc::string::String,
+    /// The lines with a site, in line order.
+    #[prost(message, repeated, tag="3")]
+    pub sites: ::prost::alloc::vec::Vec<ProbeSite>,
+}
 /// RemoveProbeRequest is the input of RemoveProbe.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveProbeRequest {

@@ -273,3 +273,6 @@ tens of thousands of them.
   - Benchmark repository, Apple M4 Pro: a new code search went from about 13 ms to about
     7.6 µs, and a cached one is about 1.1 µs. A search over every kind went from about 64 ms
     to about 35 ms. The rest is the DuckDB kinds, which issue 403 follows up.
+  - 2026-12-03 (issue 447): the file, symbol, commit and person kinds read an in-memory
+    index too, in the same LRU and warm path. A search over every kind went from about
+    12.4 ms to about 38 µs on the benchmark repository (ADR 0045 update).
