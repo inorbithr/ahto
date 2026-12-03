@@ -487,6 +487,10 @@ snapshot. A tree with no `tree_files` rows is now not ready and nothing is kept 
 query derives it. `TestRustRowsTreeNotInTreeFilesIsNotReady` forces that ordering (a crawled
 repository whose tree was never derived) and fails without the fix.
 
+### The flake was the test reading a transient state, round ten (2026-12-03)
+
+`TestExportedAPIAcrossRustFiles` failed about 1 run in 15 under load at its "after a docs commit" step (`leak` and `member` answered exported). The server poller can swap in a state the crawl published before `query.Derive` wrote the new tree's `tree_files` rows (no files, not ready) or before the parse finished (one `.rs` file unparsed, not ready). Such a state answers as the parser does, by design (a partial result is never served as the derived one), until the next state. The code is right; the test queried before that next state. It now forces `refresh` after the crawl. Proof: 160 of 160 plain runs (four parallel loops), 50 of 50 with `-race`. `main` has no such test, so it cannot flake. The derive and warm path is unchanged, so no bench rerun.
+
 ### Still not covered
 
 - A commit that is not a ref tip (its tree is not in `tree_files`) has no rows and answers

@@ -787,6 +787,12 @@ func TestExportedAPIAcrossRustFiles(t *testing.T) {
 	// copies the rows of the tree it has, and the answers hold.
 	gittest.Commit(t, w, "README.md", "hello\n", "docs")
 	crawlParsed(t, s, w)
+	// The poller may still hold a state the crawl published before the derive wrote the new
+	// tree's files, which answers as the parser does (a tree not derived yet): read the lake
+	// as it is now.
+	if err := f.srv.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	rows, err = runTool(t, f, "exported_api", map[string]string{"path": "c", "limit": "100"})
 	if err != nil {
 		t.Fatal(err)
