@@ -4,23 +4,28 @@ import (
 	"iter"
 	"maps"
 	"slices"
-	"sort"
 	"unsafe"
 )
 
-// layered is an immutable map in two layers: the keys changed since the last fold sit in
-// top, over a base that is shared, never written, by every snapshot since that fold. A
-// snapshot after one entry so copies the small top, not the whole map; once top outgrows
-// the square root of base the two fold into a new base. That keeps an append O(√n)
-// amortized and a read two lookups at most.
+// layered is a map in two layers: the keys changed since the last fold sit in top, over a
+// base that is never written once made, so every snapshot since that fold shares it. The
+// state writes its own layered maps through set; a snapshot takes them through share,
+// which hands out the same top and marks it shared, so the next set copies the small top
+// first (copy on write) and the snapshot keeps what it was given. Once top outgrows the
+// square root of base the two fold into a new base. That keeps an append O(√n) amortized
+// and a read two lookups at most.
 //
-// The base is never written, so it need not be a hash map: for the persons' nodes and
-// credentials it is a sorted slice (strStore), 40 bytes a binding with no control bytes or
-// spare slots, where a Go map takes about twice that (#485).
+// The base need not be a hash map: for string keys it is a sorted slice (strStore), the
+// key and the value with no control bytes or spare slots, where a Go map takes about twice
+// that (#485).
 type layered[K comparable, V any] struct {
-	base store[K, V]
-	top  map[K]V
+	base   store[K, V]
+	top    map[K]V
+	shared bool // top is a snapshot's too: copy it before writing
 }
+
+// sorted is an empty layered map whose base is a sorted slice.
+func sorted[K ~string, V any]() layered[K, V] { return layered[K, V]{base: strStore[K, V](nil)} }
 
 // store is the base of a layered map: read only after it is made, replaced whole by fold.
 type store[K comparable, V any] interface {
@@ -65,9 +70,20 @@ func cmpString(a, b string) int {
 	return 0
 }
 
+// get is a lower-bound binary search with one string compare a step and no closure: it is
+// on the Authorize path, twice (the binding, then its person).
 func (s strStore[K, V]) get(k K) (v V, ok bool) {
-	if i, ok := sort.Find(len(s), func(i int) int { return cmpString(string(k), string(s[i].k)) }); ok {
-		return s[i].v, true
+	lo, hi := 0, len(s)
+	for lo < hi {
+		h := int(uint(lo+hi) >> 1)
+		if s[h].k < k {
+			lo = h + 1
+		} else {
+			hi = h
+		}
+	}
+	if lo < len(s) && s[lo].k == k {
+		return s[lo].v, true
 	}
 	return v, false
 }
@@ -85,20 +101,48 @@ func (s strStore[K, V]) all() iter.Seq2[K, V] {
 func (s strStore[K, V]) size() int { return len(s) }
 
 func (s strStore[K, V]) fold(top map[K]V) store[K, V] {
-	add := slices.Sorted(maps.Keys(top))
-	n := make(strStore[K, V], 0, len(s)+len(add))
-	i := 0
-	for _, k := range add {
-		for i < len(s) && s[i].k < k {
-			n = append(n, s[i])
-			i++
-		}
-		if i < len(s) && s[i].k == k {
-			i++
-		}
-		n = append(n, strRec[K, V]{k, top[k]})
+	n := make(strStore[K, V], 0, len(s)+len(top))
+	for k, v := range merge(s, top) {
+		n = append(n, strRec[K, V]{k, v})
 	}
-	return append(n, s[i:]...)
+	return n
+}
+
+// merge walks s and top by key, in order, top's value where both have a key.
+func merge[K ~string, V any](s strStore[K, V], top map[K]V) iter.Seq2[K, V] {
+	return func(yield func(K, V) bool) {
+		i := 0
+		for _, k := range slices.Sorted(maps.Keys(top)) {
+			for ; i < len(s) && s[i].k < k; i++ {
+				if !yield(s[i].k, s[i].v) {
+					return
+				}
+			}
+			if i < len(s) && s[i].k == k {
+				i++
+			}
+			if !yield(k, top[k]) {
+				return
+			}
+		}
+		for ; i < len(s); i++ {
+			if !yield(s[i].k, s[i].v) {
+				return
+			}
+		}
+	}
+}
+
+// inOrder walks m by key, in order: the checkpoint writes its maps so.
+func inOrder[K ~string, V any](m layered[K, V]) iter.Seq2[K, V] {
+	base, ok := m.base.(strStore[K, V])
+	if !ok && m.base != nil { // not sorted: sort a copy
+		for k, v := range m.base.all() {
+			base = append(base, strRec[K, V]{k, v})
+		}
+		slices.SortFunc(base, func(a, b strRec[K, V]) int { return cmpString(string(a.k), string(b.k)) })
+	}
+	return merge(base, m.top)
 }
 
 // baseLen is the number of keys in the base.
@@ -155,47 +199,31 @@ func (m layered[K, V]) len() int {
 	return n
 }
 
-// next is m with every key in changed set to val(k); m is not changed.
-func (m layered[K, V]) next(changed map[K]struct{}, val func(K) V) layered[K, V] {
-	if len(changed) == 0 {
-		return m
+// set makes v the value of k. A top the last share handed out is copied first, so the
+// snapshot that holds it does not see the write.
+func (m *layered[K, V]) set(k K, v V) {
+	if m.shared || m.top == nil {
+		top := make(map[K]V, len(m.top)+1)
+		maps.Copy(top, m.top)
+		m.top, m.shared = top, false
 	}
-	if t := len(m.top) + len(changed); t > max(64, isqrt(m.baseLen())) {
-		add := make(map[K]V, t)
-		maps.Copy(add, m.top)
-		for k := range changed {
-			add[k] = val(k)
-		}
+	m.top[k] = v
+}
+
+// share is m for a snapshot: top folds into a new base once it outgrows the square root of
+// base, and is marked shared, so m's next set copies it rather than writing the
+// snapshot's.
+func (m *layered[K, V]) share() layered[K, V] {
+	if len(m.top) > max(64, isqrt(m.baseLen())) {
 		if m.base == nil {
-			return layered[K, V]{base: mapStore[K, V](add)}
+			m.base = mapStore[K, V](m.top)
+		} else {
+			m.base = m.base.fold(m.top)
 		}
-		return layered[K, V]{base: m.base.fold(add)}
+		m.top = nil
 	}
-	top := make(map[K]V, len(m.top)+len(changed))
-	maps.Copy(top, m.top)
-	for k := range changed {
-		top[k] = val(k)
-	}
-	return layered[K, V]{base: m.base, top: top}
-}
-
-// layer is the layered map of every key in src, by val.
-func layer[K comparable, S, V any](src map[K]S, val func(K) V) layered[K, V] {
-	base := make(map[K]V, len(src))
-	for k := range src {
-		base[k] = val(k)
-	}
-	return layered[K, V]{base: mapStore[K, V](base)}
-}
-
-// layerSorted is layer with the base a sorted slice, for a string key.
-func layerSorted[K ~string, S, V any](src map[K]S, val func(K) V) layered[K, V] {
-	base := make(strStore[K, V], 0, len(src))
-	for k := range src {
-		base = append(base, strRec[K, V]{k, val(k)})
-	}
-	slices.SortFunc(base, func(a, b strRec[K, V]) int { return cmpString(string(a.k), string(b.k)) })
-	return layered[K, V]{base: base}
+	m.shared = true
+	return *m
 }
 
 // getString is get for a map by string with a []byte key, without converting it: the

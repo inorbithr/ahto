@@ -28,12 +28,13 @@ func sameState(t testing.TB, what string, a, b *LogV2) {
 	}
 	// The encoding is one function's view of the state; the snapshots are what a caller sees.
 	x, y := a.Snapshot(), b.Snapshot()
+	xv, yv := snapView(x), snapView(y)
 	for name, eq := range map[string]bool{
-		"peers":   maps.EqualFunc(maps.Collect(x.peers.all()), maps.Collect(y.peers.all()), equalGrant),
-		"creds":   maps.EqualFunc(maps.Collect(x.creds.all()), maps.Collect(y.creds.all()), equalGrant),
-		"pass":    maps.Equal(maps.Collect(x.pass.all()), maps.Collect(y.pass.all())),
-		"inv":     maps.Equal(maps.Collect(x.inv.all()), maps.Collect(y.inv.all())),
-		"invites": reflect.DeepEqual(x.Invites(), y.Invites()),
+		"peers":   xv["peers"] == yv["peers"],
+		"creds":   xv["creds"] == yv["creds"],
+		"pass":    xv["pass"] == yv["pass"],
+		"inv":     xv["inv"] == yv["inv"],
+		"invites": xv["invites"] == yv["invites"],
 		"idle":    maps.Equal(x.idle, y.idle),
 		"guards":  bytes.Equal(x.guards, y.guards) && x.k == y.k && reflect.DeepEqual(x.rec, y.rec) && reflect.DeepEqual(x.cert, y.cert),
 	} {
@@ -397,4 +398,28 @@ func TestOfflineCheckpoint(t *testing.T) {
 	if _, err := SignCheckpoint(f.log.Network(), f.ca, body); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another kind: %v", err)
 	}
+}
+
+// FuzzDecodeState: whatever a state checkpoint holds, decoding it never panics, and a state
+// it decodes to answers its readers and encodes to a canonical form that decodes back to
+// itself (#488).
+func FuzzDecodeState(f *testing.F) {
+	fx := newV2(f)
+	randomRun(f, fx, 11, 60, func(int) {})
+	f.Add(fx.log.st.encode())
+	f.Fuzz(func(t *testing.T, b []byte) {
+		s, err := decodeState(b, "acme", nil)
+		if err != nil {
+			return
+		}
+		snapView(s.snapshot(nil))
+		c := s.encode()
+		s2, err := decodeState(c, "acme", nil)
+		if err != nil {
+			t.Fatalf("the canonical form does not decode: %v", err)
+		}
+		if !bytes.Equal(s2.encode(), c) {
+			t.Fatal("the canonical form changes on a second round")
+		}
+	})
 }
