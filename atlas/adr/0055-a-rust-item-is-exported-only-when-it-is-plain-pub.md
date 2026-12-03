@@ -140,33 +140,6 @@ found `rustReexport` too loose: it matched only the last segment of the use path
 `TestExportedAPIAcrossRustFiles` (private mod, nested pub mod, pub use of one item, glob,
 and a use whose last segment matches an unrelated item). They fail before the change.
 
-### Bench gate: cost of the Rust CTEs (2026-12-03)
-
-nevio-server bench held #629 at 2c8fd01: `exported_api` p50 on tokio `tokio/src/sync` was
-513 ms against 54 ms on #623 and 21 ms on main, and 372 ms against 52 ms on etcd `server`,
-which has no Rust. Found by ablation (one variant per change, 15 runs, p50):
-
-- DuckDB did not share a CTE that is read several times: `t` (the whole tree) was evaluated
-  once for each of `pathkeys`, `mods`, `uses` and `rty`. Marking the Rust CTEs `AS MATERIALIZED`
-  took tokio from 426 to 102 ms and etcd from 259 to 74 ms.
-- The `mod_item` EXISTS over `imports` for every symbol cost 28 ms on tokio; it now reads
-  `mit`, the `mod_item` rows of the Rust files only, built once.
-- The per-row `rty` subqueries (a regexp on the path per row, twice) are one grouped CTE `rt`
-  and a join. The exported flag of each Rust symbol is computed once in `rsx`, over the Rust
-  files of the path only; the final query takes `s.exported` for any other file, so a Go
-  path reads no Rust CTE row.
-- Result: tokio 89 ms, etcd 70 ms. Same rows as before the change.
-
-The 423 to 391 rows on tokio are the #619 rule, as decided: the 32 rows are members written in
-another file than their type, of a type that is private to the crate (`impl Link for Waiter`:
-`as_raw`, `from_raw`, `pointers`, `Handle`, `Target`; `impl Future for Acquire`: `poll`,
-`Output`; `impl Drop` of `Recv`, `RecvGuard`, `WaitersList`, `NotifyWaitersList`, `Inner`;
-`fmt` of `State`; the loom test `OnClose` and `DropCounter`). None is reachable by a user of
-the crate. Without the rule the count is 423, the same as #623. etcd has no Rust and no drop.
-
-The #623 guard (no `.rs` file under the tree, skip the Rust CTEs) has not landed on the base
-branch; the 20 ms left on a non-Rust path goes with it, and no second guard is written here.
-
 ### Still not covered
 
 - `impl Trait for X` where X is a crate-private type in another file.
@@ -220,6 +193,33 @@ children of a `#[path]` file), were taken in the same branch.
 Tests: the parser (inline `mod x;`, `#[path]`, `mod_item` rows) and
 `TestExportedAPIRustModuleForms` (also: `../` one and two levels, `./a/./b`, `pub mod` with
 `#[path]`, a cycle of glob `pub use`, a Go file left alone); they fail before the change.
+
+### Bench gate: cost of the Rust CTEs (2026-12-03)
+
+nevio-server bench held #629 at 2c8fd01: `exported_api` p50 on tokio `tokio/src/sync` was
+513 ms against 54 ms on #623 and 21 ms on main, and 372 ms against 52 ms on etcd `server`,
+which has no Rust. Found by ablation (one variant per change, 15 runs, p50):
+
+- DuckDB did not share a CTE that is read several times: `t` (the whole tree) was evaluated
+  once for each of `pathkeys`, `mods`, `uses` and `rty`. Marking the Rust CTEs `AS MATERIALIZED`
+  took tokio from 426 to 102 ms and etcd from 259 to 74 ms.
+- The `mod_item` EXISTS over `imports` for every symbol cost 28 ms on tokio; it now reads
+  `mit`, the `mod_item` rows of the Rust files only, built once.
+- The per-row `rty` subqueries (a regexp on the path per row, twice) are one grouped CTE `rt`
+  and a join. The exported flag of each Rust symbol is computed once in `rsx`, over the Rust
+  files of the path only; the final query takes `s.exported` for any other file, so a Go
+  path reads no Rust CTE row.
+- Result: tokio 89 ms, etcd 70 ms. Same rows as before the change.
+
+The 423 to 391 rows on tokio are the #619 rule, as decided: the 32 rows are members written in
+another file than their type, of a type that is private to the crate (`impl Link for Waiter`:
+`as_raw`, `from_raw`, `pointers`, `Handle`, `Target`; `impl Future for Acquire`: `poll`,
+`Output`; `impl Drop` of `Recv`, `RecvGuard`, `WaitersList`, `NotifyWaitersList`, `Inner`;
+`fmt` of `State`; the loom test `OnClose` and `DropCounter`). None is reachable by a user of
+the crate. Without the rule the count is 423, the same as #623. etcd has no Rust and no drop.
+
+The #623 guard (no `.rs` file under the tree, skip the Rust CTEs) has not landed on the base
+branch; the 20 ms left on a non-Rust path goes with it, and no second guard is written here.
 
 ### Still not covered
 
