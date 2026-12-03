@@ -255,6 +255,46 @@ func TestTaskCommandGateway(t *testing.T) {
 	}
 }
 
+// A public gateway refuses the whole task service, even to a loopback caller that holds the
+// write token: the tree is the owner's own (task.Server.store). So the nightly self-review
+// (ahto self-review --nightly --gateway) cannot file tasks on the public demo; it needs a
+// gateway that is not public (atlas/rfc/0040). The same call succeeds on a non-public one.
+func TestTaskCommandGatewayPublic(t *testing.T) {
+	for _, public := range []bool{false, true} {
+		st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(t.TempDir(), "tasks.duckdb")}, task.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		ts := task.NewServer(st, nil)
+		ts.SetPublic(public)
+		local, err := ts.Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := protocol.New(t.Context(), protocol.Settings{WriteToken: testWriteToken}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Public: public, Local: []protocol.Local{local}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(g.Close)
+		lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		go func() { _ = protocol.ServeListener(ctx, g, lis) }()
+
+		_, err = runCLI(t, "", "task", "--gateway", lis.Addr().String(), "add", "from the nightly run")
+		switch {
+		case public && (err == nil || !strings.Contains(err.Error(), "public")):
+			t.Errorf("public gateway, loopback caller with the write token: task add = %v, want the public refusal", err)
+		case !public && err != nil:
+			t.Errorf("non-public gateway, loopback caller with the write token: task add: %v", err)
+		}
+	}
+}
+
 func TestGatewayAddr(t *testing.T) {
 	for listen, want := range map[string]string{
 		"127.0.0.1:8080": "127.0.0.1:8080", "0.0.0.0:8080": "127.0.0.1:8080", ":8080": "127.0.0.1:8080",
