@@ -3876,6 +3876,36 @@ window is one admin call wide; closing it needs a precondition in p2p apply, whi
 later work. Duplicates folded: `addGrant`, `dropGrant`, `grantsPB` and `stateOf` in
 `persons.go` serve both persons and workloads; the two row types stay separate.
 
+### Log: the workload admit precondition moves into p2p apply (2026-12-03, issue 571)
+
+Asked: the `AdmitWorkload` check (peer already a workload, or live as a person's device)
+read the snapshot in the handler and wrote through `Service.write`, so two admins admitting
+one peer at once could both land, and the log itself accepted a second admit of a live peer.
+
+Found: p2p apply (`state.apply`, `KindAdmit` with no person) rebinds any peer it is given.
+The pinned checkpoint log (`testdata/checkpoint-pinned.v2`) holds re-admits of live
+workloads, written before this rule, so a plain precondition made `TestCheckpointBytesPinned`
+and `TestCheckpointV1FallsBackToReplay` fail with "bad membership entry 326": the same
+change would have made older logs unreadable.
+
+Decided: add the precondition to the existing apply switch, gated by a new reader version
+(`admitReader` 5, the same mechanism as `rekeyReader` 4): apply refuses an admit with no
+person for a peer whose binding is usable only once the log's `KindMinReader` is 5, so a
+replay of an older log decides as it was written. `AdmitWorkload` writes `KindMinReader` 5
+first when the log lacks it (the pattern of `openRekey`), so any log that admits a
+workload from now on is guarded by the log. A revoked peer can be admitted again.
+`VerifyVersion` is 3, so a verified marker from before is ignored once. The handler check
+stays, only for its better error message and for the log below reader 5. Cost: the first
+workload admit raises the minimum reader, so a node on older code stops authorizing from
+that log until it is upgraded, as it does for the CA rekey. `LogV2.tla` does not model
+admit, so no spec change.
+
+Built: `src/p2p/snapshot.go`, `src/p2p/logv2.go`, `src/identity/workloads.go`. Test:
+`TestApplyRefusesWorkloadAdmitOfLivePeer` (`src/p2p`): a double admit replays below reader
+5; at reader 5 a second admit of a live workload and an admit of a person's device are
+refused, the device stays bound, and an admit after a revoke is taken. It failed before the
+change.
+
 ## guardian list -o json carries the request payload (issue 565, 2026-12-03)
 
 Asked: `ahto p2p guardian list -o json` left out the payload of each open request, so a
