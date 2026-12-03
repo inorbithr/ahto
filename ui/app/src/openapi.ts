@@ -389,15 +389,17 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
   }
   const mcp = at("mcp");
   if (mcp) {
+    // A loopback gateway with identity off takes a write only with its write token (`ahto write-token`).
+    const writeHeader = '"Ahto-Write: $AHTO_WRITE_TOKEN"';
     const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: op.tool, arguments: params } });
     out.push({
       label: "MCP",
       lang: "sh",
       code: [
-        ["curl", "-H", shq("content-type: application/json"), "-H", shq("accept: application/json, text/event-stream"), "-d", shq(call), shq(root + mcp)].join(" "),
+        ["curl", "-H", shq("content-type: application/json"), "-H", shq("accept: application/json, text/event-stream"), "-H", writeHeader, "-d", shq(call), shq(root + mcp)].join(" "),
         "",
-        "# Or give it to an agent: every rpc is a tool.",
-        `claude mcp add --transport http ahto ${root + mcp}`,
+        "# Or give it to an agent: every rpc is a tool. --header goes last: it is variadic.",
+        `claude mcp add --transport http ahto ${root + mcp} --header ${writeHeader}`,
       ].join("\n"),
       surface: "mcp",
     });

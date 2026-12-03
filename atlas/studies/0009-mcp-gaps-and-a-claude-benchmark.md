@@ -411,6 +411,16 @@ It also appears in `claude mcp add`'s arguments for the moment that command runs
 on the user's own machine, and the token only guards the loopback gateway against web pages,
 so this is the trade (b) accepted.
 
+Follow-up 2026-12-03 (issue 343): the API reference's MCP sample (`ui/app/src/openapi.ts`) was the
+last copy of the registration line without the header. It now prints
+`claude mcp add --transport http ahto <url> --header "Ahto-Write: $AHTO_WRITE_TOKEN"`, with
+`--header` after the name and URL because it is variadic, and the sample's `curl` sends the same
+header. The value is the placeholder `$AHTO_WRITE_TOKEN`, never a real token; a reader exports it
+from `ahto write-token`. Other copies were already right: `cli/setup.go`, `scripts/get.sh`,
+`docs/gateway.md` and the refusal in `src/protocol/invoke.go`. Checked on a private gateway with
+identity off: a write through the sample's registration succeeded, and the same call without the
+header was refused with `permission_denied`.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

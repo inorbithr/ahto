@@ -149,6 +149,9 @@ test("samples add each surface the gateway serves, and gRPC only for a direct ga
   assert.match(by("MQTT").code, /rpc\/base\.Watch/);
   assert.match(by("MCP").code, /"name":"base_watch","arguments":\{"count":3\}/);
   assert.equal(by("MQTT").surface, "mqtt");
+  // The write token rides in Ahto-Write; --header is variadic, so it follows the name and URL.
+  assert.match(by("MCP").code, /^claude mcp add --transport http ahto https:\/\/demo\.ahto\.dev\/api\/mcp --header "Ahto-Write: \$AHTO_WRITE_TOKEN"$/m);
+  assert.match(by("MCP").code, /-H "Ahto-Write: \$AHTO_WRITE_TOKEN" -d /);
 
   const direct = samples(ops[0], {}, undefined, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc", [{ name: "grpc", path: "" }]);
   assert.match(direct.find((x) => x.label === "gRPC")!.code, /grpcurl -plaintext .*127\.0\.0\.1:8080 ahto\.base\.v1\.BaseService\/Ping/s);
