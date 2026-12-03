@@ -93,9 +93,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 			OpenWorldHint:   ow,
 		},
 	}
-	if hasOutputSchema(rpc) {
-		tool.OutputSchema = transcode.OutputSchema(rpc.Method.Output())
-	}
+	tool.OutputSchema = outputSchema(rpc)
 	if tool.Description == "" {
 		tool.Description = strings.TrimPrefix(rpc.FullMethod(), "/")
 	}
@@ -181,7 +179,7 @@ func (g *Gateway) call(rpc *transcode.Rpc, structured bool) mcp.ToolHandler {
 		if !paged {
 			raw = fit(raw, maxBytes, skip)
 		}
-		if structured && hasOutputSchema(rpc) {
+		if structured {
 			return structuredResult(raw), nil
 		}
 		return toolResult(raw), nil
@@ -198,15 +196,21 @@ func structuredResult(raw []byte) *mcp.CallToolResult {
 	return res
 }
 
-// hasOutputSchema says the tool lists an outputSchema: the task and function tools
-// (issue 299) whose answer is one message. A stream is answered as a Collected and a
-// line-paged tool as text, so neither fits its own message.
-func hasOutputSchema(rpc *transcode.Rpc) bool {
-	if rpc.Streaming() || linePaged(rpc) {
-		return false
+// outputSchema is the schema of what a tool answers on MCP in the full list (issue 299,
+// 377); the brief list lists none, and its calls send text only (see call). It is the message's
+// schema (transcode.OutputSchema) except in two cases: a server stream answers as a
+// Collected (its items, and whether the stream had more), and function_call and its kin
+// answer their rows as mcpJSON does (columns, and rows as lists of values).
+func outputSchema(rpc *transcode.Rpc) map[string]any {
+	out := transcode.OutputSchema(rpc.Method.Output())
+	if rpc.Streaming() {
+		return map[string]any{"type": "object", "properties": map[string]any{
+			"items":     map[string]any{"type": "array", "items": out},
+			"truncated": map[string]any{"type": "boolean"},
+			"reason":    map[string]any{"type": "string", "description": `Why the stream was cut: "max_items" or "timeout".`},
+		}}
 	}
-	g := toolGroup(rpc.Tool)
-	return g == "task" || g == "function"
+	return mcpRowsSchema(rpc.Method.Output(), out)
 }
 
 // toolResult is the answer as one text part. The brief view does not also send it as

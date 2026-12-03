@@ -2998,3 +2998,35 @@ marker starts from N; a changed or cut file falls back to a full apply).
 Not covered (issue 274 stays open for it): who issues the CA-signed checkpoint on a
 schedule (the CA key is usually offline; the node's write key is a delegate), and carrying
 the signed body inside a leader-installed snapshot.
+
+## Signed checkpoint: schedule and snapshot carry (2026-12-03, issues 425 and 426)
+
+Asked: (425) nothing issued the CA-signed `KindCheckpoint` entry; (426) a node that gets its
+log from a leader-installed snapshot did not receive the signed body, so it replayed in full.
+
+Found: the group's leader loop (`Group.run`, a `tick.Until` every heartbeat) already issues
+the certificate renewal with a held key, so the schedule belongs there, not in a new
+scheduler. The CA key is usually offline and a node's write key is a delegate, so only a
+process that holds the CA key can issue one. The snapshot is the log's framed entries and
+nothing else; the signed body lived only in the `signed-checkpoint` file of the node that
+appended the entry.
+
+Decided and built:
+- `LogV2.CheckpointAge` is the entries taken since the last CA-signed checkpoint entry (all of
+  them when none is known: a log started from a marker or a state checkpoint knows no earlier
+  one, so its leader issues one extra checkpoint after such a start).
+- `Group.Checkpoints(caKey, every)` makes the leader append one when the age reaches `every`;
+  `Group.Checkpoint(caKey, timeout)` is the one-shot an admin command holding the CA key
+  calls. Both are `CheckpointDraft` plus `Group.Add`. A fork is retried on the next tick.
+- The snapshot keeps its entries as they were and carries the signed body after them: body,
+  its length as a u32, the tag `ahSignedCP1`. A snapshot without the tag reads as before.
+  `FSM.Snapshot` reads the body from the signed file; `FSM.Restore` strips it, hands it to
+  `SignedNext`, and keeps the file only when the log did start from it. The trailer holds no
+  trust: the CA's entry and the hash chain bind the body, as for the file.
+- No `ahto` command calls `Checkpoint` yet; that wiring is a follow-up.
+
+Tests: `TestCheckpointSchedule` (no checkpoint before the interval, one at it, none again
+with no entries, none with the schedule off), `TestSnapshotCarriesSignedCheckpoint` (a
+follower installs the snapshot, starts from the state, keeps the file; a plain snapshot still
+splits as before). `TestSignedCheckpointRestart` now takes its snapshot with no signed file,
+since a carried body would otherwise hide the file fallback it tests.

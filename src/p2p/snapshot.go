@@ -1005,6 +1005,7 @@ type LogV2 struct {
 
 	signed   atomic.Pointer[Checkpoint] // the signed checkpoint the next Restore may start from
 	onSigned func(Checkpoint)           // told of each CA-signed checkpoint this log takes
+	lastCP   uint64                     // the entry count just after the last CA-signed checkpoint entry taken; 0 for none
 }
 
 // Trust is what this node itself verified: the log's first N entries, whose last hashes to
@@ -1054,6 +1055,16 @@ func (l *LogV2) CheckpointDraft() (Draft, Checkpoint) {
 	c := sealCheckpoint(uint64(l.ents.len()), l.head, l.st.encode())
 	sum := sha256.Sum256(c.Raw[checkpointHdr:])
 	return Draft{Kind: KindCheckpoint, F: [][]byte{sum[:]}}, c
+}
+
+// CheckpointAge is how many entries the log took since its last CA-signed checkpoint entry,
+// or all of them when it took none (a log started from a marker or a state checkpoint knows
+// no earlier one). A scheduler that holds the CA key issues the next checkpoint when this
+// reaches its interval.
+func (l *LogV2) CheckpointAge() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return uint64(l.ents.len()) - l.lastCP
 }
 
 // Started is how many entries the last Restore took from a state checkpoint and did not
@@ -1248,6 +1259,9 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	}
 	l.st.time = e.Time
 	l.head = h
+	if e.Kind == KindCheckpoint && e.N > 0 && l.ca != nil && bytes.Equal(e.Signer, l.ca) {
+		l.lastCP = e.Index + 1
+	}
 	return nil
 }
 
@@ -1547,7 +1561,7 @@ func (l *LogV2) Restore(b []byte) error {
 	if err := l.ents.replace(n.ents.mem, b); err != nil {
 		return err
 	}
-	l.head, l.st, l.skipped, l.started = n.head, n.st, n.skipped, n.started
+	l.head, l.st, l.skipped, l.started, l.lastCP = n.head, n.st, n.skipped, n.started, n.lastCP
 	l.publish(n.snap.Load())
 	return nil
 }
