@@ -286,9 +286,10 @@ func agentRuns() *ucli.Command {
 				if err != nil {
 					return err
 				}
-				t := newTable(len(out.GetRuns()), "ID", "AGENT", "PEER", "STATE", "CREATED", "ERROR")
+				t := newTable(len(out.GetRuns()), "ID", "AGENT", "PEER", "STATE", "CREATED", "TURNS", "TOOLS", "FAILED", "ERROR")
 				for _, r := range out.GetRuns() {
-					t.Add(r.GetId(), r.GetAgent(), r.GetPeer(), r.GetState(), stamp(r.GetCreatedAt()), records.Dash(flat(r.GetError(), 80)))
+					t.Add(r.GetId(), r.GetAgent(), r.GetPeer(), r.GetState(), stamp(r.GetCreatedAt()),
+						fmt.Sprint(r.GetTurns()), fmt.Sprint(r.GetToolCalls()), fmt.Sprint(r.GetFailedToolCalls()), records.Dash(flat(r.GetError(), 80)))
 				}
 				return printProto(cmd, out.GetRuns(), out, t)
 			})
