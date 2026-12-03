@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, escapeRe, hintParts, initials, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
 
 test("profileUrl: only a known account on its own forge's host", () => {
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo" }), "https://github.com/octo");
@@ -13,6 +13,12 @@ test("profileUrl: only a known account on its own forge's host", () => {
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com.evil.example/octo" }), undefined);
   assert.equal(profileUrl({ forge: "gitlab", login: "octo", url: "https://github.com/octo" }), undefined);
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo?tab=x" }), undefined);
+});
+
+test("escapeRe: a name with a dot or a slash matches only itself", () => {
+  assert.ok(new RegExp(`^${escapeRe("req.ID")}$`).test("req.ID"));
+  assert.ok(!new RegExp(`^${escapeRe("req.ID")}$`).test("reqXID"));
+  assert.ok(new RegExp(`^${escapeRe("a/b[1](x)+{2}|$^*?\\")}$`, "u").test("a/b[1](x)+{2}|$^*?\\"));
 });
 
 test("initials: two words, one word, nothing", () => {

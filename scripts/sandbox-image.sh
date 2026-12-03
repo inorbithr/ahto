@@ -114,8 +114,8 @@ pins=(
   "vmlinux a05918a04e7e6a62b09d7ba6a5cc5c192c6b6cf3bbc8a7278906dc93bf066ddc $ci/vmlinux-6.18.62"
   "ubuntu-24.04.squashfs 86e493a7a0dcd622dab7caa5a7e70cf074b664f7c310110483c6427b1199c671 $ci/ubuntu-24.04.squashfs"
   "node.tar.xz 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz"
-  "git.deb c79b7948ef9860c97ec74293a90178676e63368a0711c95c28a55af4edf1adab $ubuntu/g/git/git_2.43.0-1ubuntu7.4_amd64.deb"
-  "git-man.deb 77f57651734edc24b5a9e7863bc261bf302060ac3c12bbb08a459966ea4d30a6 $ubuntu/g/git/git-man_2.43.0-1ubuntu7.4_all.deb"
+  "git.deb ed3a35ddf6bc131de8153dcbb66ffacb62285504d4fbb9ee8f6ef0507b71b77e $ubuntu/g/git/git_2.43.0-1ubuntu7.5_amd64.deb"
+  "git-man.deb d647180da36836a43e2dbac4a589a6e882dd3b18f96885853aa35f48bfb458bf $ubuntu/g/git/git-man_2.43.0-1ubuntu7.5_all.deb"
   "libcurl3t64-gnutls.deb f3993897876cd03ea10941c9b364965ff95d0226459f31f6c5f5b93562c80798 $ubuntu/c/curl/libcurl3t64-gnutls_8.5.0-2ubuntu10.16_amd64.deb"
   "firecracker.tgz 1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz"
 )

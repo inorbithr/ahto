@@ -44,7 +44,7 @@ const (
 type NameSource int32
 
 const (
-	// The name the commits carry.
+	// Not set.
 	NameSource_NAME_SOURCE_UNSPECIFIED NameSource = 0
 	// The proper name the repository's .mailmap at HEAD gives the commit's name or email.
 	NameSource_NAME_SOURCE_MAILMAP NameSource = 1
@@ -57,6 +57,8 @@ const (
 	NameSource_NAME_SOURCE_COMMITTER NameSource = 4
 	// The commits carry no author or committer name: "unknown author".
 	NameSource_NAME_SOURCE_UNKNOWN NameSource = 5
+	// The name the commits carry, as committed.
+	NameSource_NAME_SOURCE_COMMIT NameSource = 6
 )
 
 // Enum value maps for NameSource.
@@ -68,6 +70,7 @@ var (
 		3: "NAME_SOURCE_EMAIL",
 		4: "NAME_SOURCE_COMMITTER",
 		5: "NAME_SOURCE_UNKNOWN",
+		6: "NAME_SOURCE_COMMIT",
 	}
 	NameSource_value = map[string]int32{
 		"NAME_SOURCE_UNSPECIFIED":   0,
@@ -76,6 +79,7 @@ var (
 		"NAME_SOURCE_EMAIL":         3,
 		"NAME_SOURCE_COMMITTER":     4,
 		"NAME_SOURCE_UNKNOWN":       5,
+		"NAME_SOURCE_COMMIT":        6,
 	}
 )
 
@@ -3360,8 +3364,9 @@ type Owner struct {
 	LastTime *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
 	// The author's account on the forge, when known.
 	Profile *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Where name came from when it is not the name the commits carry. A client shows a
-	// name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+	// Where name came from. A client shows a name from SIGNED_OFF_BY, EMAIL, COMMITTER or
+	// UNKNOWN as derived, not as the author's own. MCP answers leave out NAME_SOURCE_COMMIT
+	// to stay small; an absent value there means COMMIT.
 	NameSource    NameSource `protobuf:"varint,7,opt,name=name_source,json=nameSource,proto3,enum=ahto.source.v1.NameSource" json:"name_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4421,8 +4426,8 @@ type StreamTimeLapseResponse struct {
 	// The newest commit of the bucket that changed the path: the tree to show at the
 	// frame's end.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// How many commits changed the path in the bucket, and how many distinct authors (by
-	// email) made them.
+	// How many commits changed the path in the bucket, and how many distinct authors
+	// made them.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,4,opt,name=authors,proto3" json:"authors,omitempty"`
@@ -6155,7 +6160,7 @@ type ActivityBucket struct {
 	// The first moment of the bucket, in UTC.
 	Start *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=start,proto3" json:"start,omitempty"`
 	// How many commits changed the path in the bucket, and how many distinct authors
-	// (by email) made them.
+	// made them.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
 	// How many distinct authors made them.
 	Authors int64 `protobuf:"varint,3,opt,name=authors,proto3" json:"authors,omitempty"`
@@ -8002,7 +8007,11 @@ type RunQueryResponse struct {
 	// bytes are base64, an integer beyond 2^53 is a decimal string.
 	Rows []*structpb.ListValue `protobuf:"bytes,2,rep,name=rows,proto3" json:"rows,omitempty"`
 	// Whether the query has more rows than the limit.
-	Truncated     bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// The DuckDB type name of each column, in column order, as GetSchema names types (BIGINT,
+	// DOUBLE, VARCHAR). A client needs it to tell a whole DOUBLE from an integer, since both
+	// are JSON numbers.
+	Types         []string `protobuf:"bytes,4,rep,name=types,proto3" json:"types,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8056,6 +8065,13 @@ func (x *RunQueryResponse) GetTruncated() bool {
 		return x.Truncated
 	}
 	return false
+}
+
+func (x *RunQueryResponse) GetTypes() []string {
+	if x != nil {
+		return x.Types
+	}
+	return nil
 }
 
 // GetSchemaRequest is the input of GetSchema.
@@ -8355,7 +8371,9 @@ type StreamQueryResponse struct {
 	// On the last message: whether the query has more rows than the limit.
 	Truncated bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// Set on the last message.
-	Done          bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	Done bool `protobuf:"varint,5,opt,name=done,proto3" json:"done,omitempty"`
+	// The DuckDB type name of each column, on the first message only, as RunQuery sends it.
+	Types         []string `protobuf:"bytes,6,rep,name=types,proto3" json:"types,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8423,6 +8441,13 @@ func (x *StreamQueryResponse) GetDone() bool {
 		return x.Done
 	}
 	return false
+}
+
+func (x *StreamQueryResponse) GetTypes() []string {
+	if x != nil {
+		return x.Types
+	}
+	return nil
 }
 
 // QueryError is the error detail of a RunQuery or Arrow query that DuckDB refused, sent
@@ -9011,26 +9036,26 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"repository\x18\x03 \x01(\bR\n" +
 	"repository\"B\n" +
 	"\x15AddRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"N\n" +
-	"\x15SyncRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12!\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"S\n" +
+	"\x15SyncRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12!\n" +
 	"\fwait_seconds\x18\x02 \x01(\rR\vwaitSeconds\"C\n" +
 	"\x16SyncRepositoryResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"-\n" +
-	"\x17RemoveRepositoryRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\">\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"2\n" +
+	"\x17RemoveRepositoryRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\">\n" +
 	"\x18RemoveRepositoryResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"W\n" +
-	"\x16SetSyncScheduleRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\x12)\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\\\n" +
+	"\x16SetSyncScheduleRequest\x12\x17\n" +
+	"\x04repo\x18\x01 \x01(\tB\x03\xe0A\x02R\x04repo\x12)\n" +
 	"\x10interval_seconds\x18\x02 \x01(\x03R\x0fintervalSeconds\"U\n" +
 	"\x17SetSyncScheduleResponse\x12:\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2\x1a.ahto.source.v1.RepositoryR\n" +
-	"repository\"#\n" +
-	"\x11GetSyncJobRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"?\n" +
+	"repository\"(\n" +
+	"\x11GetSyncJobRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"?\n" +
 	"\x12GetSyncJobResponse\x12)\n" +
 	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"D\n" +
 	"\x13ListSyncJobsRequest\x12\x12\n" +
@@ -9602,11 +9627,12 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x0fRunQueryRequest\x12\x15\n" +
 	"\x03sql\x18\x01 \x01(\tB\x03\xe0A\x02R\x03sql\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x123\n" +
-	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"z\n" +
+	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\"\x90\x01\n" +
 	"\x10RunQueryResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12.\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1a.google.protobuf.ListValueR\x04rows\x12\x1c\n" +
-	"\ttruncated\x18\x03 \x01(\bR\ttruncated\"(\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x14\n" +
+	"\x05types\x18\x04 \x03(\tR\x05types\"(\n" +
 	"\x10GetSchemaRequest\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\tR\x05table\"H\n" +
 	"\x11GetSchemaResponse\x123\n" +
@@ -9622,13 +9648,14 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x03sql\x18\x01 \x01(\tB\x03\xe0A\x02R\x03sql\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x123\n" +
 	"\atimeout\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12\x14\n" +
-	"\x05chunk\x18\x04 \x01(\x05R\x05chunk\"\xa5\x01\n" +
+	"\x05chunk\x18\x04 \x01(\x05R\x05chunk\"\xbb\x01\n" +
 	"\x13StreamQueryResponse\x12\x18\n" +
 	"\acolumns\x18\x01 \x03(\tR\acolumns\x12.\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1a.google.protobuf.ListValueR\x04rows\x12\x12\n" +
 	"\x04sent\x18\x03 \x01(\x03R\x04sent\x12\x1c\n" +
 	"\ttruncated\x18\x04 \x01(\bR\ttruncated\x12\x12\n" +
-	"\x04done\x18\x05 \x01(\bR\x04done\"\x80\x01\n" +
+	"\x04done\x18\x05 \x01(\bR\x04done\x12\x14\n" +
+	"\x05types\x18\x06 \x03(\tR\x05types\"\x80\x01\n" +
 	"\n" +
 	"QueryError\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
@@ -9675,7 +9702,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\bboundary\x18\x06 \x01(\bR\bboundary\x12\x1a\n" +
 	"\bprevious\x18\a \x01(\tR\bprevious\x12#\n" +
 	"\rprevious_path\x18\b \x01(\tR\fpreviousPath\x121\n" +
-	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xac\x01\n" +
+	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\xc4\x01\n" +
 	"\n" +
 	"NameSource\x12\x1b\n" +
 	"\x17NAME_SOURCE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -9683,7 +9710,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x19NAME_SOURCE_SIGNED_OFF_BY\x10\x02\x12\x15\n" +
 	"\x11NAME_SOURCE_EMAIL\x10\x03\x12\x19\n" +
 	"\x15NAME_SOURCE_COMMITTER\x10\x04\x12\x17\n" +
-	"\x13NAME_SOURCE_UNKNOWN\x10\x05*\x9d\x01\n" +
+	"\x13NAME_SOURCE_UNKNOWN\x10\x05\x12\x16\n" +
+	"\x12NAME_SOURCE_COMMIT\x10\x06*\x9d\x01\n" +
 	"\n" +
 	"SearchKind\x12\x1b\n" +
 	"\x17SEARCH_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +

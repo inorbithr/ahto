@@ -83,6 +83,9 @@ type Repo struct {
 	mmMu   sync.Mutex
 	mm     *git.Mailmap
 	mmRead bool
+	// ak is the SQL relation of the authors the .mailmap joins, read once when akRead (people.go).
+	ak     string
+	akRead bool
 
 	// lg is the repository's author_logins, read once when lgRead (logins.go).
 	lgMu   sync.Mutex
@@ -898,6 +901,36 @@ const topN = 10
 // File is the entry at path of commit, a commit of the repository, with its owners and
 // co-changed files. path names a blob, a symlink or a gitlink, not a directory.
 func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo, error) {
+	return r.FileTimed(ctx, commit, path, nil, nil)
+}
+
+// FileTimings is the time File spent in each of its phases. A nil *FileTimings asks for
+// none and File reads no clock.
+type FileTimings struct {
+	Lookup, Entries, Owners, CoChanges time.Duration
+}
+
+// lap adds the time since *t to *d and moves *t to now; it does nothing when ft is nil.
+func (ft *FileTimings) lap(t *time.Time, d func(*FileTimings) *time.Duration) {
+	if ft == nil {
+		return
+	}
+	now := time.Now()
+	*d(ft) += now.Sub(*t)
+	*t = now
+}
+
+// FileTimed is File that adds the time of each phase to ft when it is not nil. The chain
+// of the first-parent history is counted with the owners, which follow it. When gate is
+// not nil it is called with the entry as soon as the entry is known, before the owners and
+// the co-changes are read, and an error it returns ends the call: a caller that can refuse
+// a request from the entry (a line past the end of the file) does not pay for them. The
+// owners and the co-changes are read together, as they share only the chain.
+func (r *Repo) FileTimed(ctx context.Context, commit git.OID, path string, ft *FileTimings, gate func(Entry) error) (FileInfo, error) {
+	var t time.Time
+	if ft != nil {
+		t = time.Now()
+	}
 	path, err := cleanPath(path)
 	if err != nil {
 		return FileInfo{}, err
@@ -910,6 +943,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		dir, name = path[:i], path[i+1:]
 	}
 	o, err := r.Lookup(ctx, commit, dir)
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Lookup })
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -917,6 +951,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		return FileInfo{}, notFound("%s at %s is a %s, not a directory", dir, commit, o.Kind)
 	}
 	es, err := r.entries(ctx, commit, o, name)
+	ft.lap(&t, func(f *FileTimings) *time.Duration { return &f.Entries })
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -927,6 +962,11 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		return FileInfo{}, invalid("%s at %s is a directory; GetTree lists it", path, commit)
 	}
 	info := FileInfo{Entry: es[0], Owners: []Owner{}, CoChanges: []CoChange{}}
+	if gate != nil {
+		if err := gate(es[0]); err != nil {
+			return FileInfo{}, err
+		}
+	}
 	ch, start, release, err := r.chain(ctx, commit)
 	if err != nil {
 		return FileInfo{}, err
@@ -940,11 +980,28 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 	}
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	if info.Owners, err = r.owners(ctx, commit, path, topN, Range{}); err != nil {
-		return FileInfo{}, err
-	}
+	// The owners read the commit graph and the co-changes read fp_chain, so they run together.
+	var (
+		wg      sync.WaitGroup
+		ownErr  error
+		ownEnd  time.Time
+		coStart = time.Now()
+	)
+	wg.Go(func() {
+		info.Owners, ownErr = r.owners(ctx, commit, path, topN, Range{})
+		ownEnd = time.Now()
+	})
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
 `+CoChangeSQL(changes, "t", "$3")+` ORDER BY n DESC, path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
+	coEnd := time.Now()
+	wg.Wait()
+	if ft != nil {
+		ft.Owners += ownEnd.Sub(coStart)
+		ft.CoChanges += coEnd.Sub(coStart)
+	}
+	if ownErr != nil {
+		return FileInfo{}, ownErr
+	}
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -1088,6 +1145,10 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
 		return err
 	}
 	defer release()
+	key, err := r.authorKey(ctx, "c")
+	if err != nil {
+		return err
+	}
 	cond, args := "starts_with(x.path, $3)", []any{ch.id, start, prefix}
 	if only != "" {
 		cond, args = "(x.path = $3 OR starts_with(x.path, $4))", []any{ch.id, start, prefix + only, prefix + only + "/"}
@@ -1097,19 +1158,22 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
   FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 ), g AS (
-  SELECT x.name, count(*) AS n, count(DISTINCT ` + authorKey("c") + `) AS a, min(x.pos) AS p
+  SELECT x.name, count(*) AS n, count(DISTINCT ` + key + `) AS a, min(x.pos) AS p
   FROM x JOIN commits c ON c.commit_oid = x.commit_oid GROUP BY x.name
 )
 SELECT g.name, g.n, g.a, c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), NULL
 FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.commit_oid = ch.commit_oid`
 	if r.e.derived {
+		if key, err = r.authorKey(ctx, ""); err != nil {
+			return err
+		}
 		// One pass over the rows of path_changes under prefix, which it holds together.
 		q = `WITH x AS (
   SELECT x.*, ch.pos, substr(x.path, length($3) + 1) AS rest
   FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 )
-SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` + authorKey("") + `),
+SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` + key + `),
   arg_min(struct_pack(commit_oid, author_ts, author_name, subject), pos) AS last,
   arg_min(struct_pack(new_oid, new_mode, size, line_count, is_binary, utf8_valid, language, is_vendor,
     is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f

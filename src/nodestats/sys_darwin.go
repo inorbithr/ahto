@@ -22,13 +22,3 @@ func load1m() *float64 {
 	v := float64(binary.NativeEndian.Uint32(b[0:4])) / float64(scale)
 	return &v
 }
-
-// machineMemory is hw.memsize. macOS has no figure with the meaning of Linux's
-// MemAvailable, so that one is left out.
-func machineMemory() (total, avail *uint64) {
-	n, err := unix.SysctlUint64("hw.memsize")
-	if err != nil {
-		return nil, nil
-	}
-	return &n, nil
-}

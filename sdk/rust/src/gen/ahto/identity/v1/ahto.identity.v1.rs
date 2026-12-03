@@ -274,6 +274,11 @@ pub mod get_authority_status_response {
         ServingLastVerified = 3,
         /// The network has no v2 log: identity is off and the gateway works as before.
         Off = 4,
+        /// This node is not in authority.voters, so it never holds a lease and will not
+        /// reconnect. Add its peer ID to authority.voters when the network is founded, or call a
+        /// voter. Added after v1 shipped: a client that does not know the value reads it as
+        /// an unknown enum number, as proto3 enums allow.
+        NotVoter = 5,
     }
     impl LeaseState {
         /// String value of the enum field names used in the ProtoBuf definition.
@@ -287,6 +292,7 @@ pub mod get_authority_status_response {
                 Self::Reconnecting => "LEASE_STATE_RECONNECTING",
                 Self::ServingLastVerified => "LEASE_STATE_SERVING_LAST_VERIFIED",
                 Self::Off => "LEASE_STATE_OFF",
+                Self::NotVoter => "LEASE_STATE_NOT_VOTER",
             }
         }
         /// Creates an enum from field names used in the ProtoBuf definition.
@@ -297,6 +303,7 @@ pub mod get_authority_status_response {
                 "LEASE_STATE_RECONNECTING" => Some(Self::Reconnecting),
                 "LEASE_STATE_SERVING_LAST_VERIFIED" => Some(Self::ServingLastVerified),
                 "LEASE_STATE_OFF" => Some(Self::Off),
+                "LEASE_STATE_NOT_VOTER" => Some(Self::NotVoter),
                 _ => None,
             }
         }
@@ -1099,6 +1106,30 @@ pub struct StartRecoveryRehearsalResponse {
     /// The quorum request for the rehearsal.
     #[prost(message, optional, tag="1")]
     pub request: ::core::option::Option<QuorumRequest>,
+}
+/// CheckpointLogRequest is the input of CheckpointLog. With neither field set, the node signs
+/// the checkpoint with the CA key it holds. The two fields are the offline flow, which needs
+/// no CA key on the node: draft, sign elsewhere, submit.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckpointLogRequest {
+    /// Return an unsigned checkpoint draft in the answer instead of appending one.
+    #[prost(bool, tag="1")]
+    pub draft: bool,
+    /// A checkpoint entry the CA signed offline from a draft; the node commits it. Set at
+    /// most one of draft and signed.
+    #[prost(bytes="vec", tag="2")]
+    pub signed: ::prost::alloc::vec::Vec<u8>,
+}
+/// CheckpointLogResponse is the output of CheckpointLog.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckpointLogResponse {
+    /// How many entries the log holds after the checkpoint, the checkpoint included.
+    #[prost(uint64, tag="1")]
+    pub entries: u64,
+    /// The unsigned checkpoint draft, when the request asked for one: the bytes the CA key
+    /// signs (`ahto p2p ca checkpoint --sign`). Stale once another entry is appended.
+    #[prost(bytes="vec", tag="2")]
+    pub draft: ::prost::alloc::vec::Vec<u8>,
 }
 /// SignQuorumRequestRequest is the input of SignQuorumRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

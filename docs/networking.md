@@ -154,7 +154,8 @@ ahto p2p publish           # hand the log to the bootstrap peers; or --to <multi
 
 `publish` needs a `bootstrap` list, or `--to`; without one it says so. A node that reads its log
 from a file takes in a change on `SIGHUP`. A revoked peer's connections close as the entry
-arrives; the log keeps the revoke, since it is never trimmed.
+arrives, and a connection that was still being set up when the revoke landed closes the
+moment it registers; the log keeps the revoke, since it is never trimmed.
 
 ### A list network, with no CA
 
@@ -221,16 +222,18 @@ shows in `GET /v1/p2p/networks/{network}/self`.
 
 | Command | What it does |
 |---|---|
-| `p2p init` | make this node's key for a network and print its peer ID |
+| `p2p init` | make this node's key for a network and print its peer ID; `--save` also adds the network to the saved settings (`--p2p-listen` sets its address), as the Networks page's Create card does |
 | `p2p id` | print this node's peer ID |
 | `p2p ca init` | make the CA key and the log's first entry; `--wait` waits for recovery to be ready |
-| `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`) |
+| `p2p ca checkpoint` | sign a log checkpoint now; the gateway must run with `authority.checkpoint_every` and hold the CA key (see [identity](identity.md)) |
+| `p2p admit <peer id>` | sign a peer in, or change it (`--name`, `--role`, `--expires`); `--grant <key>` also prints the psk sealed to that node, bound to the admit entry and valid for `--grant-ttl` (24h default) |
 | `p2p revoke <peer id>` | sign a peer out |
 | `p2p network` | print the CA, its fingerprint and the members |
 | `p2p publish` | hand the log to the bootstrap peers, or `--to` |
 | `p2p psk` | make a pre-shared key file |
 | `p2p invite` | print a signed invite and the fingerprint for a new node |
-| `p2p join <invite>` | join a network from an invite; prints the peer ID to admit |
+| `p2p join <invite>` | join a network from an invite; prints the peer ID to admit (and, on a psk network, a grant key). The UI's Networks page (`#/networks`) and the `p2p_create_invite` and `p2p_join_network` tools do the same through the gateway (docs/p2p.md) |
+| `p2p join --grant <text>` | open the psk the admin sealed to this node and write the psk file |
 | `p2p guardian list`, `set`, `rehearse`, `sign`, `cancel` | the guardians that sign the network's recovery ([identity](identity.md#recovery)) |
 
 Each takes `--network <id>` when the config holds more than one. `admit`, `revoke`, `ca init` and

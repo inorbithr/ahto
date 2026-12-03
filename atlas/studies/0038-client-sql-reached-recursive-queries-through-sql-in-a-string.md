@@ -44,7 +44,59 @@ checking it too was turned down, because the argument can be an expression that 
 known when the query runs. ADR 0026 records the decision, and RFC 0004's Client SQL
 section describes the check as it is now.
 
-## What is not built
+## What is built and what is not
 
-Each query does not yet run in its own process with an operating-system cap, which would
-also bound a query the check cannot foresee. RFC 0004 lists this as future work.
+Built 2026-12-02 (issue 289): each client SQL query runs in a child process of the same
+binary with a wall-time kill, a CPU cap (`RLIMIT_CPU` plus a `getrusage` check every 100 ms
+on every unix) and, on Linux, an `RLIMIT_AS` cap, so a query the check cannot foresee ends
+its own process and not the server. Every path a client reaches is capped: RunQuery and
+StreamQuery, the Arrow route (the worker writes Arrow IPC frames over the same pipe),
+stored function SQL, and queries of the run views (the parent reads the rows after
+admission and hands them over). At most `query_running` workers run at once in every mode,
+and each gets `query_memory` divided by that count, so together they stay within
+`query_memory`. A worker ends when the gateway is killed (`Pdeathsig` on Linux, a `getppid`
+poll on every unix). RFC 0004's Client SQL section holds the design and the choices.
+
+The tests, all in `src/source/isolate_test.go`: `TestQueryWorkerCap` (a runaway query is
+stopped with a CPU-cap error and the next query answers; no skip on macOS),
+`TestQueryWorkerSameRows`, `TestQueryWorkerEveryPath` (Arrow route, function SQL and run
+view stopped by the CPU cap), `TestQueryWorkerBounds` (slots, memory share, a second query
+gets 429 while the one slot is taken), `TestStreamQueryCancelKillsWorker`,
+`TestQueryWorkerEndsWithParent` and, on Linux, `TestQueryWorkerMemoryCap`. Fail before
+(2026-12-02, each guard removed in turn): the parent-death test reports the worker still
+runs after its parent was killed; the bounds test reports 200 where 429 is wanted; the
+Arrow path run in process does not stop and the test times out. `TestQueryWorkerCap` passed
+12 of 12 runs, each a fresh process, on macOS.
+
+Latency, measured 2026-12-02 on a gateway at its own port: `SELECT 1` takes a median of
+1.2 ms in process and 54 ms through a worker (95th percentile 58 ms). A pooled worker would
+cut that and is a follow-up.
+
+Added 2026-12-03: macOS does not enforce `RLIMIT_AS`, so the same 100 ms `getrusage` check
+also compares the peak resident memory (`Maxrss`, bytes on macOS and KiB on Linux) with a
+cap of 1.5 times the share plus 1 GiB, and ends the worker with the memory-cap answer
+(`RESOURCE_EXHAUSTED`). It covers the Go heap and the Arrow buffers, which DuckDB's
+`memory_limit` does not. A peak sampled every 100 ms can be passed by a fast allocation, so
+it is a backstop with a small overshoot, not an exact limit. Test `TestQueryWorkerRSSCap`
+(a worker holding 1 GiB of Go memory under a 600 MiB cap): without the check the query ran
+to its timeout (504), with it the worker was stopped with the memory error, on macOS. Only the internal built-ins and a program that does not call
+`RunQueryWorker` stay in process.
+
+## Record of the 2026-12-02 change (issue 289)
+
+Asked: run each client SQL query in its own process with an operating-system cap, so a
+query that outruns its limits cannot take the server with it.
+
+Found (2026-12-02, tested on macOS and Linux CI): the memory cap through an address-space
+limit is enforced on Linux only; macOS ignores it, so there DuckDB's memory_limit is the
+only memory bound. A race-built worker on macOS does not stop at the CPU limit through
+`RLIMIT_CPU`, so a `getrusage` check in the worker backs it up on every unix. The race
+runtime reserves more address space than the memory cap, so the memory test skips under
+race. Starting a worker costs about 53 ms over an in-process query.
+
+Decided: opt-in per process through RunQueryWorker, the same code path for in-process and
+worker queries (streamSelect, queryStatus); every client SQL path uses the worker, and the
+slot channel bounds them in every mode.
+
+Built: src/source/isolate.go, isolate_unix.go, isolate_linux.go, isolate_notlinux.go,
+isolate_other.go, and the tests listed above.

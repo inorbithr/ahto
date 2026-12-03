@@ -187,6 +187,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if net == nil {
 		net = p2p.NewServer(nil, nil)
 	}
+	net.WithOps(p2pOps(ctx))
 	if m == nil && (cfg.Public || cfg.Protocol.AllowRemote) {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), p2p.Name+".*")
 	}
@@ -246,7 +247,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	if token, minted := resolveWriteToken(cfg, m != nil); token != "" {
 		cfg.Protocol.WriteToken = token
 		if minted {
-			log.Info().Msgf("identity is off: minted a write token for this loopback gateway; a write needs it in the Ahto-Write header. Export it for your clients: AHTO_WRITE_TOKEN=%s", token)
+			logWriteTokenMinted()
 		}
 	}
 	opts.Local = local
@@ -257,6 +258,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member, net *p2p.Server)
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// logWriteTokenMinted says a write token was created and how to read it. The token is a
+// secret that gates writes (ADR 0027), so its value is never logged: anything that
+// captures stderr (a terminal, journald, a log file) would otherwise be able to write.
+func logWriteTokenMinted() {
+	where := "it lasts this run only (no data dir)"
+	if lake := lakedir.Default(); lake != "" {
+		where = "kept at " + lakedir.WriteToken(lake)
+	}
+	log.Info().Msgf("identity is off: created a write token for this loopback gateway, %s. A write needs it in the Ahto-Write header; `ahto write-token` prints it", where)
 }
 
 // resolveWriteToken returns the write token a loopback gateway without identity requires in
@@ -649,19 +661,26 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	}
 	// Compiled modules stay in the lake's cache, so a later process (each `ahto function`
 	// command is one) loads them instead of compiling every module again.
+	answers := cfg.Lake.Limits.Answers()
+	if answers == (lake.AnswerBudget{}) {
+		answers.Builtin, answers.Wasm = -1, -1 // answer_memory 0MiB: no byte bound, not the default
+	}
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:        function.Dir(lakeDir),
-		CompileDir: filepath.Join(lakeDir, lakedir.Cache, "wasm"),
-		Blobs:      src.FunctionBlobs(),
-		SQL:        src.FunctionSQL(),
-		Resolve:    src.FunctionResolve(),
-		Builtins:   src.Builtins(),
-		Logger:     log.Logger,
+		Dir:               function.Dir(lakeDir),
+		BuiltinCacheBytes: answers.Builtin,
+		WasmCacheBytes:    answers.Wasm,
+		CompileDir:        filepath.Join(lakeDir, lakedir.Cache, "wasm"),
+		Blobs:             src.FunctionBlobs(),
+		SQL:               src.FunctionSQL(),
+		Resolve:           src.FunctionResolve(),
+		Builtins:          src.Builtins(),
+		Logger:            log.Logger,
 	})
 	if err != nil {
 		_ = src.Close()
 		return nil, nil, nil, err
 	}
+	src.SetColumnDocs(fns.ColumnDocs)
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
@@ -686,7 +705,7 @@ func ServeCommand() *ucli.Command {
 		Name:        "serve",
 		Usage:       "run the gateway: every API and the MCP tools on one port",
 		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with sign-in only on an authority member (p2p.networks[].authority.member), and the built-in web app at / with the API also below /api (--no-ui leaves it out). --stdio serves the MCP tools over stdin and stdout instead.",
-		Category:    "Serve",
+		Category:    "Start here",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
@@ -732,7 +751,7 @@ func MCPToolsCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "mcp-tools",
 		Usage:    "print the MCP tools the gateway would list, as JSON",
-		Category: "Serve",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, _, closeAll, err := gateway(ctx, cmd, nil, nil)
 			if err != nil {
@@ -759,8 +778,8 @@ func MCPToolsCommand() *ucli.Command {
 func WriteTokenCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "write-token",
-		Usage:    "print the token a client sends in the Ahto-Write header to write to a loopback gateway",
-		Category: "Serve",
+		Usage:    "print the Ahto-Write token a client needs to write to a loopback gateway",
+		Category: "Gateway",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			t, _ := resolveWriteToken(cfg, false)

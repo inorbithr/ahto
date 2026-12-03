@@ -140,6 +140,9 @@ The gateway answers each call with zero or more `data` frames, then one `end` or
 `{"type":"cancel","id":"1"}` stops a call. The `id` is yours to choose. One connection holds
 up to 64 open calls, and a stream is sent in full as it comes.
 
+A write may carry `"idempotency_key":"7f6c2e"` in its call frame, so a retry has one effect
+([idempotency keys](#idempotency-keys)).
+
 ### MQTT
 
 Connect an MQTT client to `ws://127.0.0.1:8080/mqtt` and publish the request message as JSON
@@ -155,6 +158,10 @@ to `rpc/<name>`, for example `rpc/base.Ping`.
 The correlation data of the request is echoed. A client may subscribe to anything and may
 publish only to `rpc/<name>`. A request is never handed to other subscribers: this is a
 request and reply surface, not a message bus.
+
+A write may carry the user property `Idempotency-Key`, so a retry has one effect
+([idempotency keys](#idempotency-keys)). User properties need MQTT 5; MQTT 3 has none, so
+it cannot carry a key.
 
 ### gRPC
 
@@ -179,6 +186,10 @@ mise run mcp:tools    # print the tool table as JSON, serve nothing
 Each rpc is one tool. Its description is the comment of the rpc in the proto file, and its
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
+
+An MCP answer leaves out every field that holds nothing (`null`, an empty string, an empty
+list or an empty object), for every service. A `0` and a `false` stay, so a count of 0 still
+reads 0. A missing string or list is empty. REST, gRPC and the CLI keep every field.
 
 A tool's hints (read only, destructive, idempotent) follow from the rpc: one served by
 `GET` or marked `NO_SIDE_EFFECTS` reads, one marked `IDEMPOTENT` is idempotent, and a write
@@ -210,8 +221,9 @@ lake table (what `source_get_schema` answers), and the template
 through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
 `source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
-says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
-`max_bytes` or says `_truncated`, and the input schema and description say the fields.
+says `binary` and `raw_url`. Tool answers are JSON text; in the full list (`?tools=full`) and in the brief list of `?tools=schema` every tool also has an `outputSchema`
+and sends the answer as `structuredContent` beside the text; the brief default sends text only (its schemas would take it from 64.7 KB to 180 KB and double every answer), and `describe_tools` gives any tool's schema.
+Each answer fits `max_bytes` or says `_truncated`, and the input schema and description say the fields.
 `function_call` and `function_test` answer their rows as `source_run_query` does, `columns`
 and then `rows` as lists of values, where REST and gRPC keep the column layout of `Batch`;
 an integer is a JSON number up to 2^53 and a string beyond, and a null is null. Their
@@ -255,11 +267,12 @@ can be turned off or moved under `protocol.surfaces`.
 
 On 127.0.0.1 with no sign-in, a tool that writes (`function_call`, `task_add_task` and the
 like) also needs the gateway's write token in the `Ahto-Write` header, so a web page in your
-browser cannot write to ahto behind your back. Reads need nothing. `ahto write-token` prints
-the token: the gateway mints it on first use and keeps it beside the lake. Register a
-client with it, for example
-`claude mcp add --transport http --header "Ahto-Write: $(ahto write-token)" ahto http://127.0.0.1:8080/mcp`;
-`ahto setup` does this for every agent it finds ([Set up coding agents](#set-up-coding-agents)). A write without the
+browser cannot write to ahto behind your back. The same goes for a write over REST, JSON-RPC,
+GraphQL, WebSocket and MQTT (a call over MQTT carries the caller of the WebSocket upgrade
+request, so send the header when you connect). Reads need nothing. `ahto write-token` prints
+the token: it mints it on first use and keeps it beside the lake. `ahto setup` registers
+the header for every agent it finds, and the by-hand form for Claude Code is in
+[Register by hand](#register-by-hand) ([Set up coding agents](#set-up-coding-agents)). A write without the
 token is refused with a message that says the same. A session that stays open (stdio or
 SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
 and its tools appear.
@@ -330,7 +343,47 @@ Each server gets the `Ahto-Write` header with the write token; the token is neve
 and the files that hold it are written 0600. An agent that already has a server named `ahto`
 keeps it as it is; remove it there and run `ahto setup` again to replace it. A skill folder
 that is a link (to a checkout, say) is left as it is. `scripts/get.sh --setup` runs
-`ahto setup` after the install, and `--claude` runs it for Claude Code only.
+`ahto setup` after the install, and `--claude` runs it for Claude Code only. Run `ahto setup`
+again after an upgrade to bring the skill up to date. Without `--mcp-url` the address is
+`protocol.listen`, `http://127.0.0.1:8080/mcp` by default.
+
+#### Register by hand
+
+Where `ahto setup` does not fit, register the gateway yourself. For Claude Code, give the
+name and the URL first and `--header` last: `--header` takes any number of values, so
+anything after it is read as another header and the command fails with `missing required
+argument 'name'`.
+
+```sh
+claude mcp add --scope local --transport http ahto http://127.0.0.1:8080/mcp \
+  --header "Ahto-Write: $(ahto write-token)"
+```
+
+`ahto` must be on `PATH` for `$(ahto write-token)`; with a path that does not exist the shell
+substitutes nothing and Claude Code stores an empty header, so a write is refused. Check
+with `ahto write-token` first. Other clients take the same header in their own syntax
+(`Ahto-Write: <token>`).
+
+- The token is a secret for this machine, and it is in the clear in two places.
+  `claude mcp add` prints the header in full when it succeeds, and Claude Code keeps it in
+  `~/.claude.json`. Do not paste the output or that file anywhere. The token guards only the
+  loopback gateway against web pages.
+- To get a new token, remove the file `write-token` beside the lake (by default
+  `~/.local/share/ahto/write-token`), restart `ahto serve`, then register each client
+  again with the new `ahto write-token`: `claude mcp remove --scope local ahto`, then the
+  `add` above. `ahto setup` leaves an existing `ahto` entry as it is, so remove it there
+  first. A token set by `protocol.write_token` or `AHTO_WRITE_TOKEN` is changed where it is
+  set instead. A first `ahto serve` that mints the token also prints it in an info line on
+  its log (stderr); `ahto write-token` mints it without logging it.
+- Claude Code uses the most specific entry named `ahto`: local scope, then project, then
+  user. A project `.mcp.json` entry without the header, like the one in this repository when
+  `AHTO_WRITE_TOKEN` is not exported, is overridden by a local-scope add. In this
+  repository either export `AHTO_WRITE_TOKEN="$(ahto write-token)"` before starting Claude
+  Code, or add the server at local scope as above.
+- `claude mcp remove --scope local ahto` answering `No MCP server named ahto in local
+  scope` means there was nothing to remove.
+- After adding, run `/mcp` in the session to reconnect. A server that was down when the
+  session started shows as failed until it is reconnected, so start `ahto serve` first.
 
 The skill also travels over MCP. The gateway serves the extension
 `io.modelcontextprotocol/skills` (SEP-2640): `skills/list` names each skill and its files,
@@ -399,8 +452,8 @@ repository has one held `git cat-file` process, so its blobs are read one at a t
 `FindFiles` gives the first `limit` files and `total`, the count of every match.
 `GetActivity` counts, per bucket of author time in UTC (`hour`, `day`, `week` from
 Monday, `month` or `year`), the first-parent commits from `commit` that change `path` and
-their distinct author emails, as `git log --first-parent --no-renames -- <path>` lists
-them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
+their distinct authors (people the `.mailmap` joins count once), as
+`git log --first-parent --no-renames -- <path>` lists them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
 take an optional window of author time, `since` and `until` (RFC 3339 timestamps,
 half-open: `since` counts, `until` does not), so a zoomed chart asks only for what it shows:
 
@@ -432,9 +485,15 @@ The developer workbench boards of the web app read five more rpcs:
   size, lines, language, and the first-parent commits that change it (`commits`, distinct
   `authors`, `last_commit` and `last_time`), the first `limit` of them and `total`. It is
   the data of the code city.
-- `ListAuthors` lists the authors of the first-parent commits from `commit` that change
-  `path`, by email: name, email, commits, and the author time of their first and last
-  change, the most commits first.
+- `ListAuthors` lists the authors of the commits in the full history reachable from
+  `commit` (not only the first-parent chain, merges left out) that change `path`, by
+  email: name, email, commits, and the author time of their first and last change, the
+  most commits first. `name_source` says where the name came from: `COMMIT` (as
+  committed), `MAILMAP`, `SIGNED_OFF_BY`, `EMAIL`, `COMMITTER` or `UNKNOWN`.
+  MCP answers leave out `COMMIT` to stay small; an absent `name_source` there means
+  `COMMIT`.
+  `authors` in `ListFileStats` and `GetTree` counts a person once when the repository's
+  `.mailmap` joins several emails.
 - `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
   change, the whole calendar months since then (`months_idle`), the authors whose last
   change is in the twelve months before `as_of`, and how many authors changed it in all.
@@ -477,7 +536,7 @@ tree: projects at the root, epics under them, and tasks to any depth. The design
 The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
 data folder). `ahto serve` opens it and holds it while it runs. In the gateway of any other
 command, or when another process holds the file, every task rpc answers `UNAVAILABLE` and says
-why. [`ahto task`](commands.md#query) opens the file itself while no process holds it, and
+why. [`ahto task`](commands.md#agents-and-peers) opens the file itself while no process holds it, and
 calls this gateway's gRPC when `ahto serve` does. In public mode every task rpc
 answers `PERMISSION_DENIED`: the tree is the owner's own.
 
@@ -494,7 +553,7 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
 | `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
-| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank |
+| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank; with none ready but tasks in backlog it answers a `hint` saying how many, since `PlanTasks` counts backlog tasks as open |
 | `PlanTasks` | `GET /v1/tasks/plan` | the open tasks under a root fitted into days, and what does not fit, paged by day |
 | `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
 | `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
@@ -510,7 +569,10 @@ naming the guard: `dependencies_done` (doing while a dependency is open), `open_
 `reason` (dropped, or leaving done, without one). These four are skipped by a
 `force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
 `dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
-a refusal is HTTP 400.
+a refusal is HTTP 400, and its `details` name their fields in snake_case (`task_ids`) like the body
+of every answer. Until 2026-12-02 the REST details used camelCase (`taskIds`); a client that read those keys must read
+the snake_case ones. This holds for the `Conflict` detail too: its `current` task has `due_on`,
+`created_at` and the other fields in snake_case (they were `dueOn`, `createdAt`).
 
 **Versions.** Every task has a `version`. Pass it as `expected_version` on a write: when the
 task changed since, the write answers `ABORTED` with a `Conflict` detail that holds the task
@@ -525,9 +587,15 @@ urgent as the task. A task's hours may split across days; a task without hours t
 and a parent without hours of its own takes no day and ends with its last child. Every day is a
 working day. What does not fit is a `Miss` with a reason: `overdue` (due before the plan
 starts), `after_due` (the plan ends it after its due day), `dependency_cycle` or
-`beyond_horizon` (it would end more than 3,660 days out). The misses come on the first page.
+`beyond_horizon` (it would end more than 3,660 days out). The misses come on the first page. A miss names its task by `id` and `title` only, with its `due_on` beside it; `GetTask` reads the rest.
+`ahto task plan` prints a miss as one row with `-` for its hours, since a miss carries no hours.
 `GetChain` answers the chain with the most hours (fewer tasks between equals) and the ids of any
 dependency loop; `ListLate` answers the `overdue` and `after_due` misses.
+
+**In the UI.** The tasks page (`#/tasks/<id>`) has a Board and a Plan switch. Plan shows the days
+and the misses from `PlanTasks`, reading every page. On the board a card moves among its
+siblings by a drop on another card or by Alt+Up and Alt+Down; each calls `MoveTask` with
+`before_id` or `after_id`, and the order stays after a reload.
 
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
@@ -621,15 +689,28 @@ A write sent over REST, JSON-RPC, GraphQL, gRPC or MCP with an `Idempotency-Key`
 curl 127.0.0.1:8080/v1/tasks -H 'Idempotency-Key: 7f6c2e' -d '{"title":"Ship it"}'
 ```
 
+On WebSocket the key is the `idempotency_key` field of the call frame, and on MQTT it is the
+`Idempotency-Key` user property of the request (MQTT 5 only, as MQTT 3 has no user
+properties; the name is matched without case). Each call of a connection has its own key;
+a key in the upgrade request names none, and a key with a binary `format` is refused
+(`invalid_argument`). Both use the same store, key rules, limits and
+expiry as the header. The store is shared by HTTP, WebSocket and MQTT: the same client and
+person with an identical method and body replay the same answer on any surface.
+
+```json
+{"type":"call","id":"1","rpc":"task.AddTask","idempotency_key":"7f6c2e","body":{"title":"Ship it"}}
+```
+
 - The same key and the same request again within `ttl` return the first answer. Over REST and gRPC the answer carries `Idempotency-Replayed: true`.
 - The same key with another request answers 400.
 - The same key while the first call still runs answers 409 (`aborted`). Retry it later.
 - A call that fails keeps nothing, so a retry runs it again.
 - A key belongs to the client and the signed-in person that sent it, so two clients never share one.
 - A key covers one call. A JSON-RPC batch makes several, so the second call under the key is refused.
+- A bad key in a WebSocket or MQTT call is refused with `invalid_argument`. A WebSocket call that names a binary `format` takes no key.
+- The kept answer is the same body. A WebSocket or MQTT answer has no replay marker.
 
-Reads, streams, WebSocket and MQTT calls ignore the key. A read changes nothing, and a
-socket carries many calls under one header. The answers kept use at most `max_bytes`. An
+Reads and streams ignore the key. A read changes nothing. The answers kept use at most `max_bytes`. An
 answer larger than a sixteenth of it is not kept, and the oldest go first.
 
 ## Extend the gateway from Go

@@ -39,7 +39,7 @@ tests, a mutation table, and a benchmark against the git command it replaces.
 
 1. **G19 for a symbol, D9, and the speed floor** (this record's first build, below).
 2. **G19 for a path:** `explain_path`, the same sections for a file.
-3. **G21 and G22:** `changes_since` takes a commit or tag; the history section carries the body.
+3. **G21 and G22 (done 2026-12-03):** `changes_since` takes a commit or tag; the history section carries the body.
 4. **G20:** `relevant_tests` names packages and tests, and `ahto check --affected` runs them.
 5. **G23:** a caller reads its own runs; admins still read everyone's.
 6. **G24:** a run declares its edit paths, and a patch outside them is refused.
@@ -159,6 +159,108 @@ Each change was broken on purpose and a test caught it:
 `src/source/source_test.go`), the same way `ahto crawl` builds one, so the symbol tools
 have real definitions to answer.
 
+## Chunk 2 and the tool side of chunk 4: what was built
+
+### Asked (owner, 2026-12-02)
+
+Four answers an agent should get in one call instead of a chain of git commands: why code
+is as it is (`explain_change`), what a change reaches and which tests prove it (`impact`
+plus `relevant_tests`), who works across several repositories (`shared_authors`), and who
+alone owns a file. The `ahto-mcp` skill and the `AGENTS.md` summary say to use these
+before `git log`, `git blame`, `grep -r` or `find`.
+
+### Found
+
+- `impact` took only a diff or `paths` from a commit. An agent that has a symbol's name
+  or a folder had to make a diff first.
+- Ownership by file already exists: `lone_maintainer` takes `path`. Nothing new was
+  needed there; the skill now points at it.
+- No built-in looked across repositories. `repo_commits` maps each listed repository to
+  its commits and `commits` holds the authors once for the whole lake, so one query
+  answers it.
+- `runBuiltin` and the new cross-repository query both admit a query, open an engine and
+  hold it until the reader is released. That was one function's body, so it became
+  `heldQuery` in `src/source/runs.go` and both use it.
+- `authorKey` in `src/query` (email, else name) was private; `shared_authors` needs the
+  same key, so it is exported as `query.AuthorKeySQL` instead of copied.
+
+### Decided and built
+
+- **One change builder** in `src/source/agenttools.go` turns a diff, `paths`, a `name` or
+  a `path` into the changed symbols and files. `impact`, `relevant_tests` and
+  `explain_change` all start from it. An unknown name or path answers one `not_found`
+  row, so an agent never reads an empty answer as "nothing depends on this".
+- **`relevant_tests`** gives each test file and test with its `go test` command:
+  `-run '^TestX$'` for a test function, the package alone for a test file with no single
+  test. `ahto check --affected` (running them) stays in chunk 4 on the peer's side.
+- **`explain_change`** gives a symbol's definition, and for a symbol or a path the
+  commits that changed it and its owners; for a diff, the same per touched symbol and
+  file. Emails are hidden.
+- **`shared_authors`** (`src/source/repositories.go`) counts, per author key, the listed
+  repositories and distinct commits; `repository` keeps the people who touched that one.
+  A fork shares its parent's commits, so a fork counts as a second repository; the
+  description says so.
+- The skill gains a substitution table (git command to ahto tool) and the rule that the
+  shell is for build, test, format and edits.
+
+### Proof
+
+| Mutation | Caught by |
+|---|---|
+| `shared_authors` keeps authors of one repository | `TestSharedAuthors` |
+| `shared_authors` shows a name that is an email address | `TestSharedAuthors` |
+| `shared_authors` ignores `repository` | `TestSharedAuthors` |
+| `relevant_tests` drops `-run` from the command | `TestAgentTools` |
+
+The email mutation first survived: the test's names held no address. One author's git
+name is now an address, which happens when `user.name` is unset.
+
+Speed on the generated benchmark repository (`BenchmarkAgentChange`, Apple M-series,
+2026-12-02): `explain_change` for one function takes 50 ms cold and 3 µs from the cache;
+`git log -L` plus `git blame -L` for the same answer take 43 ms. The cold call is slower
+than git by 7 ms but answers owners and history in one call with emails hidden. The
+three benchmarks now share one helper (`benchArms`) instead of three copies of the same
+arms.
+
+## Tool schemas: required, enum names, outputSchema (issue 299)
+
+### Asked (issue 299, 2026-12-02)
+
+`tools/list` lacked `required`, parameter descriptions and `outputSchema`, and the enums
+disagreed with what the server accepts.
+
+### Found
+
+Measured over all 135 catalog tools (`TestMCPToolSchemas`), before and after:
+
+| | before | after |
+|---|---|---|
+| tools with `required` | 8 | 42 |
+| full list | 160,955 B | 189,509 B |
+| brief list (default) | 58,189 B | 63,471 B |
+| tools with `outputSchema` | 0 | 26 (full list only) |
+
+- The full schema already held a description for every proto field with a comment (703
+  arguments); the brief list dropped them all.
+- Enums listed `TASK_STATE_DOING`; `enumValue` also takes `doing`, `depends_on`, singular
+  or plural, any case.
+- A tool with an outputSchema must send structuredContent, which doubles the answer. The
+  answer-size work is on another branch, so the brief list keeps text only.
+
+### Decided and built
+
+ADR 0039. REQUIRED added to the request fields of the task, function, agent, debug,
+decide and source services (generated Go and descriptor regenerated). Short enum names in
+the input schema. The brief list keeps a first sentence for required and enum arguments
+(reusing `firstSentence`, the text describe_tools returns). `transcode.OutputSchema`
+and `structuredResult` give the task and function tools their outputSchema in the full
+list. The brief list grew 5.3 KB (9 percent) and the full list 28.5 KB; the full growth is
+the schemas and the doubled enum lists.
+
+### Not done
+
+The default brief list has no outputSchema (kept on purpose, see the 2026-12-02 Built note below).
+
 ## Alternatives considered
 
 - **Give `CoChangesQuery` a form over a set of paths** (the study's first suggestion).
@@ -192,3 +294,36 @@ have real definitions to answer.
 - 2026-12-02: review held chunk 1 on runs lost during `Close`; fixed with the closed
   mode and a test. `addSymbols` folded onto `query.DeclLineSQL`. In study 0031, D9 is
   fixed by the one co-change query and G19 is partly done. Chunk split agreed: 2 and 4 with ahto, 3, 5 and 6 here.
+- 2026-12-02: chunk 2 and the tool side of chunk 4 built: `impact` by name or path,
+  `relevant_tests`, `explain_change`, `shared_authors`; the skill says ahto first.
+- 2026-12-02: issue #336 (three gaps found while using the tools on this repository),
+  fixed in one change.
+  - Per-call time. The gateway's `call` log line already carried the time as
+    `duration`, and that field is unchanged. Every run record already stored
+    `duration_ms`; the shortened MCP answer of `function_call`
+    dropped it, so it now returns `run.duration_ms` next to the run id (a run without
+    an id still returns no `run`). Arguments and headers are still never logged.
+    Test: `TestMCPRowsRun`.
+  - Code on other branches. The lake crawls only the default branch unless the
+    repository was added with `branches` or `all_branches`; `commit_oid` reads only
+    crawled refs or commits and answers `not_found` for the rest (checked live: a
+    local branch name was refused with "was not crawled"). Nothing was wrong in the
+    read, so only the wording changed: the `not_found` row of `explain_symbol` now
+    names the 12-character commit it read, says other branches were not read and
+    says how to read one (crawl it, then pass `commit_oid`). Test: `TestAgentTools`.
+    Not built: indexing local branches and worktrees by default. It would need a
+    crawl of all local refs, worktree discovery, a decision on uncommitted files
+    (they are not in the lake), a refresh when a branch moves, and a `commit_oid`
+    default that follows the checked-out ref.
+  - `impact` test list. Tests now come ordered with the ones that reach a changed
+    symbol first (detail such as "calls fit, uses Truncated" kept) and the
+    same-directory-only ones after them; `args.tests=direct` drops those. Live, on
+    `src/protocol/mcpsize.go` the 19 listed tests start with `mcprows_test.go`,
+    `mcpsize_test.go` and `protocol_test.go`; with `tests=direct` only those three
+    remain. Test: `TestAgentTools`.
+- 2026-12-02: issue 299 built: required on 42 tools, short enum names, outputSchema on 26 tools in the full list (ADR 0039).
+- 2026-12-02: issue 378 built: the source tests and the MCP benchmark build their gateway with one helper (`gatewayURL`) and open MCP sessions with one helper (`mcpSession`), and the protocol tests list tools through one helper (`listTools`, which `toolNames` uses). A new option or header now reaches every caller. No product code changed.
+- 2026-12-02: issues 299 and 377 built: every tool in the full list now has an outputSchema, built by `transcode.OutputSchema`: streaming tools give `items`, `truncated`, `reason` (what `Collected` answers), and `function_call`/`function_test` give `columns` and `rows` as MCP answers them, lists of values, where it used to describe the REST column layout. The brief default stays text only, because outputSchemas would take it from 64.7 KB to 179.6 KB and structuredContent would double each answer; the full list grew from 189.5 KB to 281 KB. `TestMCPStructuredContent` calls a unary read, a server stream and `function_call` over MCP and validates each structuredContent against its own outputSchema. Found on main: `required`, parameter descriptions and short enums were already done by issue 299 (ADR 0039).
+- 2026-12-02: issue 385 built: `src/testmcp.Session` is the one streamable-HTTP MCP client for tests; the source, protocol (`connectTo`, the rate-limit test) and function tests use it. Clients with other transports (stdio, SSE) or custom methods keep their own setup.
+- 2026-12-03: issues 387 and 388 built. 387: `?tools=schema` is the opt-in brief list with every tool's outputSchema (`briefToolOut`, one more token of `requestView`, no second tool table); its calls send structuredContent. Measured 2026-12-03 over the catalog: brief 64,739 B, brief with outputSchemas 180,437 B, full 282,038 B. The default brief stays at 64,739 B and sends each answer once; a validating client asks for `?tools=schema` or calls `describe_tools`. Chosen over a per-tool schema reference because a client validates against the schema the list gives it, and a reference it must resolve is not that. 388: the rows of `function_call`, `function_test` and `source_run_query` are lists of cells (a cell is any JSON value), `columns` are strings, and the run of the function tools is an object of `id`, `duration_ms` and `status` only (`mcpRowsSchema`). Tests: `TestMCPStructuredContent` (validates the answers of the full, schema and brief lists), `TestMCPRowsSchemaTyped`, `TestMCPToolSchemas`.
+- 2026-12-03: chunk 3 built (G21, G22). Design: `changes_since` is a pure built-in (cached per repo, commit, args and snapshot). `rev` is resolved by `Repo.At` (ref, tag, full or short id; an unknown rev names itself). The commits are the in-memory `walked` list less those reachable from `rev` (`walkedSince`), merges left out, then one SQL (`SinceQuery`) joins files and bodies for the kept ids only. `hot_files` takes the same rev as `since` (a number or RFC 3339 is still a time). Bodies come from one shared `BodySQL` (after the first line, trimmed, emails hidden, 2 KiB cap marked `…`); the explain sections cut it to 300 characters. The body is joined from `h`'s commit set, not from `x`: a first version read `x` twice and made explain_symbol cold 2.5 to 3 times slower (210 to 366 ms against 75 to 91 ms), so it was changed. Bench (Apple M4 Pro, GOMAXPROCS=1, -count 3, rev = HEAD~300): changes_since cold 39 to 51 ms, warm 14 to 20 us (3 KB, 38 allocs), git log 71 to 115 ms; explain_symbol cold 46 to 53 ms after, 75 to 91 ms before. Mutations, each caught: not-set dropped, merges kept, path filter dropped, body cap dropped, body trim dropped, email hiding dropped, limit dropped, unknown rev ignored, time read as rev, explain body dropped, symbol_history body blank, explain_change history body dropped (TestChangesSince, TestHistoryBodies). One time parser (`parseTime`) now reads `since` and `until` for both `rangeParams` and `hot_files`, where there were two. Activity, heatmap and the HTTP routes stay time-only.

@@ -58,8 +58,8 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 
 	want := []string{
 		"claude mcp get ahto",
-		"claude mcp add --scope user --transport http --header Ahto-Write: " + setupToken + " ahto http://127.0.0.1:8080/mcp",
-		"gemini mcp add --scope user --transport http --header Ahto-Write: " + setupToken + " ahto http://127.0.0.1:8080/mcp",
+		"claude mcp add --scope user --transport http ahto http://127.0.0.1:8080/mcp --header Ahto-Write: " + setupToken,
+		"gemini mcp add --scope user --transport http ahto http://127.0.0.1:8080/mcp --header Ahto-Write: " + setupToken,
 		`code --add-mcp {"headers":{"Ahto-Write":"` + setupToken + `"},"name":"ahto","type":"http","url":"http://127.0.0.1:8080/mcp"}`,
 	}
 	if strings.Join(*calls, "\n") != strings.Join(want, "\n") {
@@ -127,6 +127,10 @@ func TestSetupRegistersEachAgentAndInstallsTheSkill(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "is current"); n != 3 {
 		t.Errorf("second run found %d current skill folders, want 3:\n%s", n, out)
+	}
+	// It added no server, so it does not name its own URL: the kept servers may name another.
+	if strings.Contains(out.String(), s.url) || !strings.Contains(out.String(), "the address their ahto server names") {
+		t.Errorf("second run names a URL no agent was given:\n%s", out)
 	}
 }
 

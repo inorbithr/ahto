@@ -4,7 +4,9 @@ This page takes you from nothing to a first answer by installing ahto, crawling 
 
 ## Install
 
-One line installs the newest release; see `scripts/get.sh --help` for the options:
+One line installs the newest release on Linux and macOS (amd64 and arm64), checked against
+the release's `SHA256SUMS`, into `~/.local/bin`, without sudo. It needs `curl` and
+Git 2.42.0 or newer; see `scripts/get.sh --help` for the options:
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh
@@ -17,6 +19,10 @@ curl -fsSL https://ahto.dev/install.sh | sh
 curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
 ```
 <!-- private:end -->
+
+`ahto upgrade` later replaces the binary with the newest release. To register ahto with your
+coding agents in the same step, add `-s -- --setup` after `sh` (see
+[connect a coding agent](#connect-a-coding-agent)).
 
 To build it from source instead, use a checkout:
 
@@ -31,8 +37,9 @@ mise install    # the pinned tools, then builds ahto into ~/.local/bin (https://
 ahto doctor     # checks Git, the lake directory and DuckDB
 ```
 
-You need Git 2.42.0 or newer on your `PATH` and a C compiler: ahto uses cgo for
-DuckDB and the tree-sitter grammars. `ahto doctor` says what is missing or too old.
+Building needs [mise](https://mise.jdx.dev), Git 2.42.0 or newer on your `PATH` and a C
+compiler: ahto uses cgo for DuckDB and the tree-sitter grammars. `ahto doctor` says what is
+missing or too old.
 
 The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside, and copies
 it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` to install
@@ -99,10 +106,7 @@ mise run dev:all                  # for work on ui/app: the gateway, then the we
 the node is an authority member; see [when sign-in applies](identity.md#when-it-applies)): MCP for
 coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
 [The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
-tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs. An agent opened in this
-repository finds it already (see [Agents in this repository](gateway.md#agents-in-this-repository));
-`ahto setup` registers it with every coding agent it finds and installs its skill, with the
-[write token](gateway.md#mcp) its writes need.
+tools, see the next section.
 
 The web app (code browser, 3D city, SQL workbench, security pages and these docs) is built
 into the released binary, so `ahto serve` answers it at `http://127.0.0.1:8080`, with every
@@ -112,5 +116,20 @@ web app out. A binary built in the checkout embeds the web app when `ui/app/dist
 build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`). To work on
 the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
 stops both on Ctrl-C.
+
+## Connect a coding agent
+
+```sh
+ahto setup --dry-run    # say what it would do
+ahto setup              # register the gateway as "ahto" with every agent found, and install the skill
+```
+
+This adds `http://127.0.0.1:8080/mcp` to Claude Code, Codex, Gemini CLI, Cursor and VS Code
+with the `Ahto-Write` header (the [write token](gateway.md#mcp) that built-in functions such as
+`function_call` need) and copies the skill where each agent reads it. Start `ahto serve` before
+the agent's session, so the server is up when it connects. If `ahto setup` does not fit, [register
+by hand](gateway.md#register-by-hand); that section also says where the token is kept and how to
+replace it. An agent opened in this repository finds the server already
+(see [Agents in this repository](gateway.md#agents-in-this-repository)).
 
 A public demo with Linux, Go, Rust, PHP and Node runs at <https://demo.ahto.dev>.

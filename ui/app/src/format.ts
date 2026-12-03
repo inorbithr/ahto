@@ -124,6 +124,12 @@ export function boardKeys(combo: string): string[] {
   return [...out];
 }
 
+/** A text on one line: every run of white space one space, none at the ends. */
+export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Text that a RegExp matches as it is: every character a pattern gives a meaning to is escaped. */
+export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
 /** A text's lines; a final newline does not make an empty last line. "" is no lines. */
 export function textLines(text: string): string[] {
   if (!text) return [];

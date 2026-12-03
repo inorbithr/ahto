@@ -27,7 +27,7 @@ func MigrateCommand() *ucli.Command {
 		Name:        "migrate",
 		Usage:       "run the schema migrations of the configured databases",
 		Description: "Each adapter kind's migrations are in migrations/<kind>, embedded in the binary.",
-		Category:    "Serve",
+		Category:    "Gateway",
 		Commands: []*ucli.Command{
 			{
 				Name:      "status",

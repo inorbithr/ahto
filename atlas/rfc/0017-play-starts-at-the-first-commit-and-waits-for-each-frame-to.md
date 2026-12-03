@@ -61,5 +61,5 @@ Built as proposed, 2026-11-27. Proven in Study 0021.
 ## Status log
 
 - 2026-11-27: opened, built and accepted the same day.
-- 2026-11-27: each stop is now read from its own bucket window, so Play and bar clicks on torvalds/linux take about a second instead of reading 77,748 commits (ADR 0013, PRD 0002 chunk 74).
+- 2026-11-27: each stop is now read from its own bucket window, so Play and bar clicks on torvalds/linux take about a second instead of reading 77,748 commits (ADR 0044, PRD 0002 chunk 74).
 - 2026-11-27: a Play step takes its stop from the bucket's own commit when the gateway sends one, so it reads no history (PRD 0002 chunk 75).

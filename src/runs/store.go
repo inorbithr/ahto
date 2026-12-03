@@ -166,6 +166,7 @@ type Usage struct {
 	InputTokens, OutputTokens, CachedTokens int64
 	CostUSD                                 float64
 	Turns                                   int
+	ToolCalls, FailedToolCalls              int
 }
 
 // Event is one entry of a run's log.
@@ -221,7 +222,7 @@ type Change struct {
 
 const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
 	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq, model, input_tokens, output_tokens,
-	cached_tokens, cost_usd, turns`
+	cached_tokens, cost_usd, turns, tool_calls, failed_tool_calls`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -232,7 +233,8 @@ func scanRun(sc scanner) (Run, error) {
 	var state string
 	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
 		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq, &r.Model, &r.Usage.InputTokens,
-		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.Turns); err != nil {
+		&r.Usage.OutputTokens, &r.Usage.CachedTokens, &r.Usage.CostUSD, &r.Usage.Turns,
+		&r.Usage.ToolCalls, &r.Usage.FailedToolCalls); err != nil {
 		return Run{}, err
 	}
 	r.State = State(state)
@@ -457,8 +459,8 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 	case Finished, Failed:
 		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
 		if u := c.Usage; u != nil {
-			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, turns = ?`
-			args = append(args, u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns)
+			set += `, input_tokens = ?, output_tokens = ?, cached_tokens = ?, cost_usd = ?, turns = ?, tool_calls = ?, failed_tool_calls = ?`
+			args = append(args, u.InputTokens, u.OutputTokens, u.CachedTokens, u.CostUSD, u.Turns, u.ToolCalls, u.FailedToolCalls)
 		}
 	case Lost:
 		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))

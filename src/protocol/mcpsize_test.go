@@ -145,17 +145,24 @@ func TestSizeOptions(t *testing.T) {
 	}
 }
 
-// TestPrune leaves out fields that hold nothing or false, at any depth, and keeps list
-// places (a false among them), zeros, empty strings and the text of what stays.
+// TestPrune leaves out fields that hold nothing (null, "", [] and {}), at any depth, and
+// false and an unspecified enum in an object, and keeps list places, zeros and the text of what stays.
 func TestPrune(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
-		{`{"a":[],"b":null,"c":{},"d":0,"e":false,"f":"","g":true}`, `{"d":0,"f":"","g":true}`},
-		{`{"truncated":false}`, `{}`},
+		{`{"a":[],"b":null,"c":{},"d":0,"e":true,"f":""}`, `{"d":0,"e":true}`},
+		// A false flag and an unspecified enum are the proto default: left out of an object, kept in a list.
+		{`{"binary":false,"vendored":true,"name_source":"NAME_SOURCE_UNSPECIFIED","kind":"NAME_SOURCE_GIT","o":{"x":false}}`, `{"vendored":true,"kind":"NAME_SOURCE_GIT"}`},
+		// The name the commits carry is the default of an owner's name_source: left out too.
+		{`{"name":"Bo","name_source":"NAME_SOURCE_COMMIT","other":"NAME_SOURCE_MAILMAP"}`, `{"name":"Bo","other":"NAME_SOURCE_MAILMAP"}`},
+		{`{"flags":[false,true],"text":"NAME_SOURCE_UNSPECIFIED here","s":"UNSPECIFIED"}`, `{"flags":[false,true],"text":"NAME_SOURCE_UNSPECIFIED here","s":"UNSPECIFIED"}`},
+		// A zero is a value: a line 0, a count 0 and a size "0" stay.
+		{`{"line":0,"commits":"0","size":0,"truncated":false}`, `{"line":0,"commits":"0","size":0}`},
 		{`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""],"ints":[],"nulls":[]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]},"logs":[],"error":null}`,
 			`{"rows":{"rows":"2","columns":[{"name":"p","strings":["x",""]},{"name":"n","ints":["0","4"],"nulls":[true,false]}]}}`},
 		{`{"a":{"b":{"c":[]}},"k":1}`, `{"k":1}`},
 		{`{"list":[null,{},{"x":[]},[]]}`, `{"list":[null,{},{},[]]}`},
 		{`{"t":"a<b & \"c\"\n","n":1.50e3}`, `{"t":"a<b & \"c\"\n","n":1.50e3}`},
+		{`{"seq":0,"truncated":false,"next_start_line":0,"text":""}`, `{"seq":0,"next_start_line":0}`},
 		{`{}`, `{}`},
 		{`{"a":null}`, `{}`},
 		{`[1,{"a":[]}]`, `[1,{}]`},

@@ -56,8 +56,11 @@ func TestWriteGate(t *testing.T) {
 	// A write with no token, or the wrong token, is refused before it reaches a backend.
 	if err := invoke(g, write, &Caller{Loopback: true}); !denied(err) {
 		t.Errorf("write without the token: got %v, want PermissionDenied", err)
-	} else if !strings.Contains(status.Convert(err).Message(), "ahto write-token") {
+	} else if msg := status.Convert(err).Message(); !strings.Contains(msg, "ahto write-token") {
 		t.Errorf("the refusal does not name the fix: %v", err)
+	} else if !strings.Contains(msg, "ahto <url> --header") {
+		// --header is variadic in claude mcp add: before the name it swallows the name and URL.
+		t.Errorf("the refusal puts --header before the name and URL: %v", err)
 	}
 	if err := invoke(g, write, &Caller{Loopback: true, WriteToken: "nope"}); !denied(err) {
 		t.Errorf("write with a wrong token: got %v, want PermissionDenied", err)

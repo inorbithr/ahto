@@ -411,6 +411,26 @@ It also appears in `claude mcp add`'s arguments for the moment that command runs
 on the user's own machine, and the token only guards the loopback gateway against web pages,
 so this is the trade (b) accepted.
 
+Follow-up 2026-12-03 (issue 343): the API reference's MCP sample (`ui/app/src/openapi.ts`) was the
+registration line without the header, and its other samples had none either. The MCP sample now prints
+`claude mcp add --transport http ahto <url> --header "Ahto-Write: $AHTO_WRITE_TOKEN"`, with
+`--header` after the name and URL because it is variadic, and the sample's `curl` sends the same
+header. The REST curl, fetch, Go, JSON-RPC and GraphQL samples send it too, for every call that is not a GET
+(the OpenAPI document does not mark read-only rpcs, and a POST can be one), through one `writeHeader` source. The value is the placeholder `$AHTO_WRITE_TOKEN`, never a real token; a reader exports it
+from `ahto write-token`. Other copies were already right: `cli/setup.go`, `scripts/get.sh`,
+`docs/gateway.md` and the refusal in `src/protocol/invoke.go`. Checked on a private gateway with
+identity off: a write through the sample's registration succeeded, and the same call without the
+header was refused with `permission_denied`.
+
+The same review found that an MQTT publish ran under the gateway's own context, with no caller, so
+the write header was not checked there. MQTT calls now carry the caller of the WebSocket upgrade
+request (`visitConn` in `src/protocol/mqtt.go`), so the header is checked the same way as on REST and
+WebSocket; `allowWrite` is unchanged. `TestMQTTWriteGate` covers a write without the header, with a
+wrong one and with the right one, and a read. The WebSocket and MQTT samples for a write are now Node
+clients (`ws`, and mqtt.js with `wsOptions.headers`) that send the header, since a browser cannot set it.
+Checked live: MQTT without the header gave `permission_denied`, with it the call reached the handler,
+and a WebSocket call from Node with the header did too.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

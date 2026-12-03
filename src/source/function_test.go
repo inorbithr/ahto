@@ -492,12 +492,7 @@ func TestBuiltinArgTypes(t *testing.T) {
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	session := mcpSession(t, f.url, "", nil)
 
 	// rest and viaMCP answer the status (200, or 400 for an error) and the answer's text.
 	rest := func(args string) (int, string) {
@@ -540,12 +535,12 @@ func TestBuiltinArgTypes(t *testing.T) {
 			}
 		} else {
 			var got struct {
-				Columns []string          `json:"columns"`
-				Rows    [][]any           `json:"rows"`
-				Run     map[string]string `json:"run"`
+				Columns []string       `json:"columns"`
+				Rows    [][]any        `json:"rows"`
+				Run     map[string]any `json:"run"`
 			}
 			if code != http.StatusOK || json.Unmarshal([]byte(text), &got) != nil || len(got.Rows) != 1 ||
-				len(got.Rows[0]) != len(got.Columns) || len(got.Run) != 1 || got.Run["id"] == "" {
+				len(got.Rows[0]) != len(got.Columns) || got.Run["id"] == nil || got.Run["duration_ms"] == nil {
 				t.Errorf("%s limit 1: %d %s", name, code, text)
 			}
 		}

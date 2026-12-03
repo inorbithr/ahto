@@ -2674,6 +2674,9 @@ type ListNextResponse struct {
 	Tasks []*Task `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	// Pass it as page_token for the next page. Empty on the last page.
 	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// Set when no task is ready but open tasks are in backlog: it says how many and how
+	// to make one ready.
+	Hint          string `protobuf:"bytes,3,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2718,6 +2721,13 @@ func (x *ListNextResponse) GetTasks() []*Task {
 func (x *ListNextResponse) GetNextPageToken() string {
 	if x != nil {
 		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListNextResponse) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -3045,7 +3055,8 @@ func (x *PlanItem) GetDueOn() string {
 // Miss is a task that is late or cannot fit.
 type Miss struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The task that cannot be planned in time.
+	// The task that cannot be planned in time: only its id and title, read the rest
+	// with GetTask.
 	Task *Task `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	// overdue (its due day is before the plan starts), after_due (the plan ends it after
 	// its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
@@ -3054,7 +3065,9 @@ type Miss struct {
 	// The day the plan ends it. Empty when it is not planned.
 	EndsOn string `protobuf:"bytes,3,opt,name=ends_on,json=endsOn,proto3" json:"ends_on,omitempty"`
 	// For dependency_cycle: the tasks it waits on that cannot be ordered either.
-	TaskIds       []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
+	TaskIds []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
+	// The due day of the task. Empty when it has none.
+	DueOn         string `protobuf:"bytes,5,opt,name=due_on,json=dueOn,proto3" json:"due_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3115,6 +3128,13 @@ func (x *Miss) GetTaskIds() []string {
 		return x.TaskIds
 	}
 	return nil
+}
+
+func (x *Miss) GetDueOn() string {
+	if x != nil {
+		return x.DueOn
+	}
+	return ""
 }
 
 // GetChainRequest is the input of GetChain.
@@ -3763,7 +3783,7 @@ var File_ahto_task_v1_task_proto protoreflect.FileDescriptor
 
 const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe6\x04\n" +
+	"\x17ahto/task/v1/task.proto\x12\fahto.task.v1\x1a\x1aahto/base/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe6\x04\n" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tparent_id\x18\x02 \x01(\tR\bparentId\x12\x12\n" +
@@ -3837,9 +3857,9 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x11ListTasksResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x14\n" +
-	"\x05total\x18\x03 \x01(\x05R\x05total\" \n" +
-	"\x0eGetTaskRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x96\x02\n" +
+	"\x05total\x18\x03 \x01(\x05R\x05total\"%\n" +
+	"\x0eGetTaskRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"\x96\x02\n" +
 	"\x0fGetTaskResponse\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12&\n" +
 	"\x04path\x18\x02 \x03(\v2\x12.ahto.task.v1.TaskR\x04path\x12\x1a\n" +
@@ -3847,9 +3867,9 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\ropen_children\x18\x04 \x01(\x05R\fopenChildren\x12,\n" +
 	"\x06rollup\x18\x05 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\x12(\n" +
 	"\x05links\x18\x06 \x03(\v2\x12.ahto.task.v1.LinkR\x05links\x12\x1a\n" +
-	"\bcomments\x18\a \x01(\x05R\bcomments\"\x9b\x01\n" +
-	"\x0eGetTreeRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\bcomments\x18\a \x01(\x05R\bcomments\"\xa0\x01\n" +
+	"\x0eGetTreeRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12'\n" +
 	"\x0finclude_deleted\x18\x03 \x01(\bR\x0eincludeDeleted\x12\x1b\n" +
 	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -3862,10 +3882,10 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\bTreeNode\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12,\n" +
-	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\x8f\x03\n" +
+	"\x06rollup\x18\x03 \x01(\v2\x14.ahto.task.v1.RollupR\x06rollup\"\x94\x03\n" +
 	"\x0eAddTaskRequest\x12\x1b\n" +
-	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x14\n" +
-	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\tparent_id\x18\x01 \x01(\tR\bparentId\x12\x19\n" +
+	"\x05title\x18\x02 \x01(\tB\x03\xe0A\x02R\x05title\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\tR\x04body\x12)\n" +
 	"\x05state\x18\x04 \x01(\x0e2\x13.ahto.task.v1.StateR\x05state\x12\x12\n" +
 	"\x04size\x18\x05 \x01(\tR\x04size\x12\x14\n" +
@@ -3882,51 +3902,51 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\tbefore_id\x18\r \x01(\tR\bbeforeId\x12\x19\n" +
 	"\bafter_id\x18\x0e \x01(\tR\aafterId\"9\n" +
 	"\x0fAddTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xb3\x01\n" +
-	"\x11UpdateTaskRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12&\n" +
-	"\x04task\x18\x03 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12;\n" +
-	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xc2\x01\n" +
+	"\x11UpdateTaskRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12+\n" +
+	"\x04task\x18\x03 \x01(\v2\x12.ahto.task.v1.TaskB\x03\xe0A\x02R\x04task\x12@\n" +
+	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskB\x03\xe0A\x02R\n" +
 	"updateMask\"<\n" +
 	"\x12UpdateTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xa1\x01\n" +
-	"\x0fMoveTaskRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xa6\x01\n" +
+	"\x0fMoveTaskRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12\x1b\n" +
 	"\tparent_id\x18\x03 \x01(\tR\bparentId\x12\x1b\n" +
 	"\tbefore_id\x18\x04 \x01(\tR\bbeforeId\x12\x19\n" +
 	"\bafter_id\x18\x05 \x01(\tR\aafterId\":\n" +
 	"\x10MoveTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xde\x01\n" +
-	"\x0fSetStateRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12)\n" +
-	"\x05state\x18\x03 \x01(\x0e2\x13.ahto.task.v1.StateR\x05state\x12\x16\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"\xe8\x01\n" +
+	"\x0fSetStateRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
+	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12.\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x13.ahto.task.v1.StateB\x03\xe0A\x02R\x05state\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1a\n" +
 	"\bevidence\x18\x05 \x03(\tR\bevidence\x12\x0e\n" +
 	"\x02pr\x18\x06 \x01(\tR\x02pr\x12!\n" +
 	"\fforce_reason\x18\a \x01(\tR\vforceReason\":\n" +
 	"\x10SetStateResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"j\n" +
-	"\x0eAddLinkRequest\x12\x17\n" +
-	"\afrom_id\x18\x01 \x01(\tR\x06fromId\x12\x13\n" +
-	"\x05to_id\x18\x02 \x01(\tR\x04toId\x12*\n" +
-	"\x04kind\x18\x03 \x01(\x0e2\x16.ahto.task.v1.LinkKindR\x04kind\"9\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\"y\n" +
+	"\x0eAddLinkRequest\x12\x1c\n" +
+	"\afrom_id\x18\x01 \x01(\tB\x03\xe0A\x02R\x06fromId\x12\x18\n" +
+	"\x05to_id\x18\x02 \x01(\tB\x03\xe0A\x02R\x04toId\x12/\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x16.ahto.task.v1.LinkKindB\x03\xe0A\x02R\x04kind\"9\n" +
 	"\x0fAddLinkResponse\x12&\n" +
-	"\x04link\x18\x01 \x01(\v2\x12.ahto.task.v1.LinkR\x04link\"m\n" +
-	"\x11RemoveLinkRequest\x12\x17\n" +
-	"\afrom_id\x18\x01 \x01(\tR\x06fromId\x12\x13\n" +
-	"\x05to_id\x18\x02 \x01(\tR\x04toId\x12*\n" +
-	"\x04kind\x18\x03 \x01(\x0e2\x16.ahto.task.v1.LinkKindR\x04kind\"\x14\n" +
-	"\x12RemoveLinkResponse\"@\n" +
-	"\x11AddCommentRequest\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"6\n" +
+	"\x04link\x18\x01 \x01(\v2\x12.ahto.task.v1.LinkR\x04link\"|\n" +
+	"\x11RemoveLinkRequest\x12\x1c\n" +
+	"\afrom_id\x18\x01 \x01(\tB\x03\xe0A\x02R\x06fromId\x12\x18\n" +
+	"\x05to_id\x18\x02 \x01(\tB\x03\xe0A\x02R\x04toId\x12/\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x16.ahto.task.v1.LinkKindB\x03\xe0A\x02R\x04kind\"\x14\n" +
+	"\x12RemoveLinkResponse\"J\n" +
+	"\x11AddCommentRequest\x12\x1c\n" +
+	"\atask_id\x18\x01 \x01(\tB\x03\xe0A\x02R\x06taskId\x12\x17\n" +
+	"\x04text\x18\x02 \x01(\tB\x03\xe0A\x02R\x04text\"6\n" +
 	"\x12AddCommentResponse\x12 \n" +
-	"\x02op\x18\x01 \x01(\v2\x10.ahto.task.v1.OpR\x02op\"f\n" +
-	"\x11RemoveTaskRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
+	"\x02op\x18\x01 \x01(\v2\x10.ahto.task.v1.OpR\x02op\"k\n" +
+	"\x11RemoveTaskRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12)\n" +
 	"\x10expected_version\x18\x02 \x01(\tR\x0fexpectedVersion\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\".\n" +
 	"\x12RemoveTaskResponse\x12\x18\n" +
@@ -3948,10 +3968,11 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\rrepository_id\x18\x04 \x01(\tR\frepositoryId\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\"d\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\"x\n" +
 	"\x10ListNextResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa6\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x12\n" +
+	"\x04hint\x18\x03 \x01(\tR\x04hint\"\xa6\x01\n" +
 	"\x10PlanTasksRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
 	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
@@ -3975,12 +3996,13 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
 	"\x05hours\x18\x03 \x01(\x01R\x05hours\x12\x12\n" +
 	"\x04ends\x18\x04 \x01(\bR\x04ends\x12\x15\n" +
-	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"z\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"\x91\x01\n" +
 	"\x04Miss\x12&\n" +
 	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
 	"\aends_on\x18\x03 \x01(\tR\x06endsOn\x12\x19\n" +
-	"\btask_ids\x18\x04 \x03(\tR\ataskIds\"f\n" +
+	"\btask_ids\x18\x04 \x03(\tR\ataskIds\x12\x15\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"f\n" +
 	"\x0fGetChainRequest\x12\x17\n" +
 	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -4015,9 +4037,9 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12;\n" +
 	"\vexported_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"exportedAt\x12\"\n" +
-	"\x03ops\x18\x04 \x03(\v2\x10.ahto.task.v1.OpR\x03ops\"A\n" +
-	"\rImportRequest\x120\n" +
-	"\x06export\x18\x01 \x01(\v2\x18.ahto.task.v1.TaskExportR\x06export\"V\n" +
+	"\x03ops\x18\x04 \x03(\v2\x10.ahto.task.v1.OpR\x03ops\"F\n" +
+	"\rImportRequest\x125\n" +
+	"\x06export\x18\x01 \x01(\v2\x18.ahto.task.v1.TaskExportB\x03\xe0A\x02R\x06export\"V\n" +
 	"\x0eImportResponse\x12\x14\n" +
 	"\x05added\x18\x01 \x01(\x05R\x05added\x12\x18\n" +
 	"\askipped\x18\x02 \x01(\x05R\askipped\x12\x14\n" +

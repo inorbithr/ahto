@@ -26,6 +26,7 @@ import (
 	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/function/guest"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/testmcp"
 )
 
 // bigValues are the values of the uint64 test built-in: 2^63, 2^64-1, 2^53, 2^53+1 and a
@@ -167,18 +168,13 @@ func TestUint64Surfaces(t *testing.T) {
 	check("gRPC", b)
 
 	// MCP: the rows as source_run_query answers them.
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: "http://" + addr + "/mcp", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = session.Close() }()
+	session := testmcp.Session(t, "http://"+addr+"/mcp", nil)
 	tool, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "function_call", Arguments: map[string]any{"name": "bigs"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := tool.Content[0].(*mcp.TextContent).Text
-	want := `"rows":[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[null]]`
+	want := `"rows":[["9223372036854775808"],["18446744073709551615"],[9007199254740992],["9007199254740993"],[]]`
 	if tool.IsError || !strings.Contains(text, want) {
 		t.Errorf("MCP: %s\nwant %s", text, want)
 	}

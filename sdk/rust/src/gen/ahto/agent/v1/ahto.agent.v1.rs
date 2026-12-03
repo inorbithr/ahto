@@ -352,6 +352,12 @@ pub struct Run {
     /// How many rounds the agent took.
     #[prost(int32, tag="21")]
     pub turns: i32,
+    /// How many tool calls the agent made, and how many of them failed. Counted from the
+    /// run's tool_call and tool_result events; set when the run ends.
+    #[prost(int32, tag="22")]
+    pub tool_calls: i32,
+    #[prost(int32, tag="23")]
+    pub failed_tool_calls: i32,
 }
 /// RunEvent is one entry of a run's log.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -397,6 +403,11 @@ pub struct ListRunsRequest {
     /// The next_page_token of the previous page. Empty for the first page.
     #[prost(string, tag="4")]
     pub page_token: ::prost::alloc::string::String,
+    /// Only the runs this peer holds or held: a dispatch peer's name from
+    /// agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
+    /// Empty for all.
+    #[prost(string, tag="5")]
+    pub peer: ::prost::alloc::string::String,
 }
 /// ListRunsResponse is the output of ListRuns.
 #[derive(Clone, PartialEq, ::prost::Message)]

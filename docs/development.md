@@ -10,13 +10,17 @@ mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs
 mise run proto          # regenerate sdk/go/ from proto/
-mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs the Buf Schema Registry)
+mise run proto:sdk      # regenerate sdk/python, sdk/rust and sdk/ts (needs network access to buf.build)
 mise run bench          # benchmarks with allocation counts
 mise run bench:agent    # the agent built-ins against git: cold, cached and git (RFC 0042)
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
 mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
+
+A test that needs a certificate uses `src/internal/testcert` (a CA, a leaf it signs, PEM files in a
+directory) and does not build its own with `x509.CreateCertificate`.
+`testCA` names a certificate authority only; the mesh CA key and log helper in `src/p2p` is `testMeshCA` (issue #381, 2026-12-02), so a search for `testCA` finds certificates only.
 
 The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
 build needs a C compiler. A target that is not this machine needs a C cross-compiler in
@@ -26,14 +30,13 @@ library only and builds without cgo.
 
 ## Install from a release
 
-`scripts/get.sh` installs a release for this user: it picks the binary for this machine,
-checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
-`ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`: it registers the gateway
-with Claude Code, Codex, Gemini CLI, Cursor and VS Code, with the `Ahto-Write` header, and
-installs the skill, as `mise run mcp:add` does; the token is never printed. `--claude` does
-the same for Claude Code only. `--dry-run` says every step and changes nothing. On a terminal it
-draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour
-off); piped into a log it writes the same steps as plain lines.
+`scripts/get.sh` is what `curl ... | sh` runs ([getting started](getting-started.md#install)):
+it picks the binary for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin`
+without sudo, then runs `ahto version` and `ahto doctor`. `--setup` then runs `ahto setup`
+([set up coding agents](gateway.md#set-up-coding-agents)); `--claude` does the same for Claude
+Code only. `--dry-run` says every step and changes nothing. On a terminal it draws a progress
+bar for the download and colours its steps (`NO_COLOR=1` turns colour off); piped into a log it
+writes the same steps as plain lines.
 
 ```sh
 sh scripts/get.sh --dry-run --setup      # see what it would do
@@ -121,7 +124,7 @@ change here shows up there.
 | `src/workspace/`, `src/runs/` | Building blocks for agents (patch workspace, run table), with no command or API yet |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
-| `src/internal/` | Small shared helpers (`digest`, `lru`) |
+| `src/internal/` | Small shared helpers (`digest`, `lru`); `testcert` makes throwaway CAs and leaf certificates and is for tests only |
 | `sdk/go/` | Generated Go code and the embedded descriptor set |
 | `sdk/python/`, `sdk/rust/`, `sdk/ts/` | Generated Python, Rust and TypeScript SDKs |
 | `proto/` | Proto sources and buf configuration |

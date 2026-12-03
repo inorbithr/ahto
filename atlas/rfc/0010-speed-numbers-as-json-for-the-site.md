@@ -72,6 +72,13 @@ The values above are an example of the shape, not measurements.
   question: `owners_12m` (who changed one file in the last year), `co_change` (files changed
   with it), `hot_spots` (most changed files), `dir_reviewers` (Reviewed-by lines under one
   folder) and `security_fixes` (commits that name a CVE).
+- Added 2026-12-02 for the tool calls an agent makes (study 0031, "G26 follow-up: source_search"):
+  `get_file_cold` (the first `source_get_file` of a fresh gateway, one run), `get_file_warm`,
+  `get_file_past_end` (a `start_line` past the end, the refusal; it has `http_status`, 400),
+  `search_symbol`, `search_phrase` and `search_author` (`source_search`, every kind, 3 hits of each).
+  `rows` is the lines returned or the hits found; `git` is `git show` for the two reads and `null`
+  for the refusal and the searches. The query texts are never in the document: the commands
+  say `<symbol>`, `<phrase>` and `<author>`.
 - A new field may be added in v1; a removed or renamed one is `ahto.speed/v2`.
 
 ## Decided
@@ -208,10 +215,66 @@ Tested on 2026-12-01:
 
 `speed-publish.sh` now accepts `machine.kind` `linux`; run it there with `KIND=linux`.
 
+## Built (2026-12-02)
+
+- `scripts/speed.sh` starts a gateway of its own on a free loopback port (`serve --no-ui`), times
+  the REST routes behind `source_get_file` and `source_search` with a fresh `curl` per run (the
+  same `measure` and `row` helpers; client start-up counted), and stops it. The rows are in the
+  contract above. No schema field was needed beyond `http_status` on `get_file_past_end`.
+- `ROWS=tools` runs only these rows and leaves the others null: a quick check on an existing
+  lake, not a document for `speed-publish.sh` (which refuses a null row).
+- `SEARCH_SYMBOL`, `SEARCH_PHRASE` and `SEARCH_AUTHOR` choose the queries (the author defaults to
+  the lake's most frequent author's name, never printed).
+- Checked: `shellcheck -S warning` and `bash -n` clean; a real `ROWS=tools` run on a 69,000-commit
+  golang/go lake; no `@`, address or path in the output. No test covers `speed.sh`'s output.
+
+## Found (2026-12-02): the live Mac file was a week old
+
+- What the site showed: the Mac half of every speed table on ahto.dev came from the
+  2026-11-25 run, 9 rows, built from commit `7622239-dirty`. The server half was the
+  2026-12-01 run with 15 rows.
+- What existed: a full Mac run made on 2026-12-01 at 14:49 UTC, 15 rows, 5 runs per row,
+  commit `v0.1.3-130-g342f6f2`, on golang/go at 68,999 commits. It passed the
+  `speed-publish.sh` validator. It had been copied into local site checkouts but never to
+  the server's `speed/mac.json`.
+- Why: nothing on the Mac publishes. The launchd job `dev.ahto.speed` is written
+  (`scripts/speed-mac-install.sh`) but has never been loaded; see "Not built yet". Every
+  Mac file on the server so far was copied by hand.
+- Why nobody saw it: the heading shows one "Measured" date, the newer of the two files. A
+  fresh server file hid a stale Mac file.
+- Fixed by hand on 2026-12-02: the 2026-12-01 Mac file was published through the normal
+  `path.tmp` then `mv` step. Checked live: the front page shows the Mac first crawl at
+  2 min 54 s, a second crawl at 301 ms, and authors across two repositories at 112 ms
+  against 484 ms for git. `/tour/` shows both machines for that row.
+- A later partial run (`ROWS=tools`, 2026-12-02) was not published: it fills only the new
+  rows and leaves the others null, so the validator rejects it, as designed.
+
+## Found (2026-12-03): the first scheduled Mac run died in its load wait
+
+- What the site showed on 2026-12-03 at 07:35 UTC: the server half measured 2026-12-03, the
+  Mac half still 2026-12-01. `/speed/*.json` answers 404 on ahto.dev, as the site's Caddy
+  matcher intends; the page reads the files on the server, not over HTTP.
+- What happened: the launchd job `dev.ahto.speed` is now loaded. Its first run, at 03:00
+  local time with `MAXLOAD=4` and `WAIT=150`, found the load above 4 and waited. After about
+  an hour the job's log has one line, `Terminated: 15 sleep 60`, and launchd records
+  `last exit code = 143`. No file was written, so the Mac file stayed at 2026-12-01.
+- Why: a SIGTERM reached only the `sleep 60` child of the wait loop. Under `set -e` the
+  failed `sleep` ends the whole script with 143, though the deadline was 90 minutes away.
+  Where the signal came from is not known.
+- Reproduced: run the script with `MAXLOAD=0 WAIT=1` and kill its `sleep` child. Before the
+  fix it exits 143 at once with the same log line. After it, the loop checks the load and the
+  deadline again, then skips with exit 0 at the deadline ("load … is above 0; skipped, the
+  last file stays").
+- Fixed: `sleep 60 || true`. A signal to the script itself, as launchd sends when it stops
+  the job, still ends it.
+
 ## Not built yet
 
-- The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
-  `scripts/speed-mac-install.sh user@host`.
+- The Mac launchd job is loaded (first run 2026-12-03, see "Found (2026-12-03)"). It skips a
+  night when the 1-minute load stays above `MAXLOAD` (default 4) for its 150-minute wait; a
+  Mac that runs agents at night sits above 4 most of the time, so it may need a higher value.
+- The site shows one "Measured" date for both machines. It should show each machine's
+  date, or mark a file older than a few days, so a stale file is visible.
 - The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
   live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
   public-safe, so this is a tidiness gap, not a leak.

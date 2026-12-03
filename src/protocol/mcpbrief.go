@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -21,29 +23,51 @@ func briefTool(full *mcp.Tool) *mcp.Tool {
 	t.Description = firstSentence(full.Description)
 	in, _ := full.InputSchema.(map[string]any)
 	props, _ := in["properties"].(map[string]any)
+	req, _ := in["required"].([]any)
 	brief := make(map[string]any, len(props))
 	for name, p := range props {
 		if name == ArgMaxBytes || name == ArgSkip {
 			continue
 		}
 		s, _ := p.(map[string]any)
+		bp := map[string]any{} // a Value or Struct: any JSON
 		if typ, ok := s["type"]; ok {
-			brief[name] = map[string]any{"type": typ}
-		} else {
-			brief[name] = map[string]any{} // a Value or Struct: any JSON
+			bp["type"] = typ
 		}
+		// A required argument and an enum keep the first sentence of the full schema's
+		// description, and an enum its names, so a model need not call describe_tools to
+		// know what to send (issue 299). The other arguments stay type-only.
+		_, isEnum := s["enum"]
+		if d, _ := s["description"].(string); d != "" && (isEnum || slices.Contains(req, any(name))) {
+			bp["description"] = firstSentence(d)
+		}
+		if names, _ := s["enum"].([]any); isEnum {
+			bp["enum"] = shortNames(names)
+		}
+		brief[name] = bp
 	}
 	schema := map[string]any{"type": "object", "properties": brief}
 	if r, ok := in["required"]; ok {
 		schema["required"] = r
 	}
 	t.InputSchema = schema
+	t.OutputSchema = nil // the brief answer is text only (see call)
 	if t.Annotations != nil {
 		a := *t.Annotations
 		a.Title = ""
 		t.Annotations = &a
 	}
 	return &t
+}
+
+// briefToolOut is briefTool with the outputSchema of full, for the brief list of
+// ?tools=schema (issue 387). The default brief list lists none: the schemas take it from
+// 64.7 KB to 179.6 KB, and with one, every answer is also sent as structuredContent. A client
+// that validates structuredContent asks for it; describe_tools gives any tool's schema.
+func briefToolOut(full *mcp.Tool) *mcp.Tool {
+	t := briefTool(full)
+	t.OutputSchema = full.OutputSchema
+	return t
 }
 
 func describeTool() *mcp.Tool {
@@ -94,4 +118,19 @@ func (g *Gateway) describe(_ context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 		return toolError(err), nil
 	}
 	return toolResult(raw), nil
+}
+
+// shortNames keeps the lower-case names of an enum's list, which transcode.Schema writes
+// after the full names, and all of them when none is lower-case.
+func shortNames(names []any) []any {
+	var short []any
+	for _, n := range names {
+		if s, _ := n.(string); s != "" && s == strings.ToLower(s) {
+			short = append(short, n)
+		}
+	}
+	if len(short) == 0 {
+		return names
+	}
+	return short
 }

@@ -2,12 +2,18 @@ package p2p
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/sdk/go"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
@@ -22,9 +28,177 @@ const Name = "p2p"
 type Server struct {
 	p2pv1.UnimplementedP2PServiceServer
 
+	// WatchEvery is how often WatchPeers compares; DefaultWatchEvery when zero.
+	WatchEvery time.Duration
+
 	nodes  []*Node
 	shares *Shares
+	ops    Ops
 }
+
+// Ops is what CreateNetwork, CreateInvite, JoinNetwork, AdmitMember, PublishLog and FinishJoin do. The command line owns the code (the CA key,
+// the saved settings file), so the gateway is given it here, and the command and the
+// service run the same functions. Unset, each answers UNIMPLEMENTED.
+type Ops struct {
+	Create func(context.Context, *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error)
+	Invite func(context.Context, *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error)
+	Join   func(context.Context, *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error)
+	// Admit, Publish and Finish finish a join: the admin admits the joiner (and seals the
+	// pre-shared key to it) and publishes the log; the joiner opens the grant.
+	Admit   func(context.Context, *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error)
+	Publish func(context.Context, *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error)
+	Finish  func(context.Context, *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error)
+}
+
+// codedError is an error from an Op that names its gRPC code.
+type codedError struct {
+	code codes.Code
+	err  error
+}
+
+func (e *codedError) Error() string { return e.err.Error() }
+func (e *codedError) Unwrap() error { return e.err }
+
+// Coded tags an Op's error with the gRPC code the service answers with. An error with no
+// tag is a request that does not hold (INVALID_ARGUMENT).
+func Coded(code codes.Code, err error) error { return &codedError{code, err} }
+
+// opError is the gRPC status of an Op's error: its tag, else INVALID_ARGUMENT.
+func opError(err error) error {
+	var c *codedError
+	if errors.As(err, &c) {
+		return status.Error(c.code, err.Error())
+	}
+	return status.Error(codes.InvalidArgument, err.Error())
+}
+
+// WithOps sets the invite and join functions and returns the server.
+func (s *Server) WithOps(o Ops) *Server { s.ops = o; return s }
+
+// CreateNetwork makes a Personal network on this node.
+func (s *Server) CreateNetwork(ctx context.Context, req *p2pv1.CreateNetworkRequest) (*p2pv1.CreateNetworkResponse, error) {
+	if s.ops.Create == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot make networks")
+	}
+	if req.GetNetwork() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	res, err := s.ops.Create(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return res, nil
+}
+
+// CreateInvite makes an invite for a network. Its answer is never logged here.
+func (s *Server) CreateInvite(ctx context.Context, req *p2pv1.CreateInviteRequest) (*p2pv1.CreateInviteResponse, error) {
+	if s.ops.Invite == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot make invites")
+	}
+	if req.GetNetwork() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	if req.GetTtlSeconds() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "ttl_seconds must not be negative")
+	}
+	res, err := s.ops.Invite(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return res, nil
+}
+
+// JoinNetwork joins a network from an invite. Its request is never logged here.
+func (s *Server) JoinNetwork(ctx context.Context, req *p2pv1.JoinNetworkRequest) (*p2pv1.JoinNetworkResponse, error) {
+	if s.ops.Join == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot join networks")
+	}
+	if req.GetInvite() == "" || req.GetFingerprint() == "" {
+		return nil, status.Error(codes.InvalidArgument, "invite and fingerprint are required")
+	}
+	res, err := s.ops.Join(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return res, nil
+}
+
+// AdmitMember admits a peer into a network's log and, for a psk network, seals the key to
+// it. Its request and answer are never logged here.
+func (s *Server) AdmitMember(ctx context.Context, req *p2pv1.AdmitMemberRequest) (*p2pv1.AdmitMemberResponse, error) {
+	if s.ops.Admit == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot admit members")
+	}
+	if req.GetNetwork() == "" || req.GetPeerId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network and peer_id are required")
+	}
+	if req.GetGrantTtlSeconds() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "grant_ttl_seconds must not be negative")
+	}
+	res, err := s.ops.Admit(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	// The running node takes the new entry in at once, as it does on SIGHUP.
+	if nd, err := s.node(req.GetNetwork()); err == nil {
+		if _, err := nd.ReloadLog(); err != nil {
+			return nil, status.Errorf(codes.Internal, "admitted, but the node could not read its log: %v", err)
+		}
+	}
+	return res, nil
+}
+
+// PublishLog hands the membership log to the bootstrap peers, or to the targets given.
+func (s *Server) PublishLog(ctx context.Context, req *p2pv1.PublishLogRequest) (*p2pv1.PublishLogResponse, error) {
+	if s.ops.Publish == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot publish a log")
+	}
+	if req.GetNetwork() == "" {
+		return nil, status.Error(codes.InvalidArgument, "network is required")
+	}
+	// Without a target the running node's connected peers are the targets (the CLI has no
+	// running node and falls back to the bootstrap peers).
+	if len(req.GetTo()) == 0 {
+		if nd, err := s.node(req.GetNetwork()); err == nil {
+			req = &p2pv1.PublishLogRequest{Network: req.GetNetwork(), To: peerTargets(nd)}
+		}
+	}
+	res, err := s.ops.Publish(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return res, nil
+}
+
+// peerTargets is the multiaddrs, each ending in /p2p/<peer id>, of the peers nd is connected to
+// and knows an address of.
+func peerTargets(nd *Node) []string {
+	var out []string
+	for _, p := range nd.Peers() {
+		if len(p.Addrs) > 0 {
+			out = append(out, p.Addrs[0].String()+"/p2p/"+p.ID.String())
+		}
+	}
+	return out
+}
+
+// FinishJoin opens the grant an admin made for this node. Its request is never logged here.
+func (s *Server) FinishJoin(ctx context.Context, req *p2pv1.FinishJoinRequest) (*p2pv1.FinishJoinResponse, error) {
+	if s.ops.Finish == nil {
+		return nil, status.Error(codes.Unimplemented, "this gateway cannot finish a join")
+	}
+	if strings.TrimSpace(req.GetGrant()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "grant is required")
+	}
+	res, err := s.ops.Finish(ctx, req)
+	if err != nil {
+		return nil, opError(err)
+	}
+	return res, nil
+}
+
+// DefaultWatchEvery is how often WatchPeers looks for a change.
+const DefaultWatchEvery = time.Second
 
 // NewServer returns the service over nodes, in config order, and shares. With no nodes
 // (p2p off) it lists no networks and finds none.
@@ -117,6 +291,11 @@ func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2p
 	if err != nil {
 		return nil, err
 	}
+	return &p2pv1.ListPeersResponse{Peers: peerList(nd)}, nil
+}
+
+// peerList is the peers nd is connected to, as the service reports them.
+func peerList(nd *Node) []*p2pv1.Peer {
 	peers := nd.Peers()
 	out := make([]*p2pv1.Peer, len(peers))
 	for i, p := range peers {
@@ -128,7 +307,119 @@ func (s *Server) ListPeers(_ context.Context, req *p2pv1.ListPeersRequest) (*p2p
 			LatencyMs: uint32(p.Latency.Milliseconds()), //nolint:gosec // a round trip fits
 		}
 	}
-	return &p2pv1.ListPeersResponse{Peers: out}, nil
+	return out
+}
+
+// WatchPeers sends the connected peers of one network, then the whole list again each time
+// a peer joins or leaves or one changes its name, addresses or direction. It compares once
+// a second and ends when the caller goes away.
+func (s *Server) WatchPeers(req *p2pv1.WatchPeersRequest, stream grpc.ServerStreamingServer[p2pv1.WatchPeersResponse]) error {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return err
+	}
+	ctx := stream.Context()
+	every := s.WatchEvery
+	if every <= 0 {
+		every = DefaultWatchEvery
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	var last *p2pv1.WatchPeersResponse
+	for {
+		msg := &p2pv1.WatchPeersResponse{Peers: peerList(nd)}
+		if last == nil || !samePeers(last, msg) {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+			last = msg
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+// samePeers reports whether a and b list the same peers, leaving latency out: it moves on
+// every measurement and would send a message every tick.
+func samePeers(a, b *p2pv1.WatchPeersResponse) bool {
+	return slices.EqualFunc(a.GetPeers(), b.GetPeers(), func(x, y *p2pv1.Peer) bool {
+		x, y = proto.Clone(x).(*p2pv1.Peer), proto.Clone(y).(*p2pv1.Peer)
+		x.LatencyMs, y.LatencyMs = 0, 0
+		return proto.Equal(x, y)
+	})
+}
+
+// ListMembers lists every member the network's log names, connected or not. A network
+// that does not admit by log has none.
+func (s *Server) ListMembers(_ context.Context, req *p2pv1.ListMembersRequest) (*p2pv1.ListMembersResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	out := []*p2pv1.Member{}
+	if l := nd.Log(); l != nil {
+		up := map[string]bool{}
+		for _, p := range nd.Peers() {
+			up[p.ID.String()] = true
+		}
+		now := time.Now()
+		for _, m := range l.Members() {
+			pm := &p2pv1.Member{
+				PeerId: m.ID.String(), Name: m.Name, Roles: m.Roles,
+				Revoked: m.Revoked, Live: m.Live(now), Connected: up[m.ID.String()],
+			}
+			if !m.Expires.IsZero() {
+				pm.Expires = timestamppb.New(m.Expires)
+			}
+			out = append(out, pm)
+		}
+	}
+	return &p2pv1.ListMembersResponse{Members: out}, nil
+}
+
+// GetMemberAt is what the membership log held about one peer at a past time.
+func (s *Server) GetMemberAt(_ context.Context, req *p2pv1.GetMemberAtRequest) (*p2pv1.GetMemberAtResponse, error) {
+	nd, err := s.node(req.GetNetwork())
+	if err != nil {
+		return nil, err
+	}
+	id, err := peer.Decode(req.GetPeerId())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "peer_id: %v", err)
+	}
+	if req.GetAt() == nil {
+		return nil, status.Error(codes.InvalidArgument, "at is required")
+	}
+	at := req.GetAt().AsTime()
+	if v2 := nd.LogV2(); v2 != nil {
+		past := v2.SnapshotAt(at)
+		live, named := past.AdmitsAt(id, at)
+		res := &p2pv1.GetMemberAtResponse{Found: named, Live: live, Revoked: named && !live}
+		if g, ok := past.Lookup(id); ok {
+			if g.Person != string(id) { // a workload's person is its own peer id, raw bytes
+				res.Name = g.Person
+			}
+			if g.Expires != 0 {
+				res.Expires = timestamppb.New(time.Unix(g.Expires, 0))
+			}
+		}
+		return res, nil
+	}
+	if nd.Log() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the network has no membership log")
+	}
+	m, ok := nd.Log().MemberAt(id, at)
+	if !ok {
+		return &p2pv1.GetMemberAtResponse{}, nil
+	}
+	res := &p2pv1.GetMemberAtResponse{Found: true, Live: m.Live(at), Revoked: m.Revoked, Name: m.Name, Roles: m.Roles}
+	if !m.Expires.IsZero() {
+		res.Expires = timestamppb.New(m.Expires)
+	}
+	return res, nil
 }
 
 // node is the node of network id: INVALID_ARGUMENT for an empty id, NOT_FOUND for one this

@@ -30,7 +30,7 @@ func FilesCommand() *ucli.Command {
 		Name:        "files",
 		Usage:       "list the files at a ref or an object id",
 		Description: "With neither, the files at the default branch.",
-		Category:    "Query",
+		Category:    "Ask the lake",
 		ArgsUsage:   "[path-prefix]",
 		Flags: []ucli.Flag{repoFlag(), &ucli.StringFlag{
 			Name: "at", Usage: "HEAD, a ref of the last snapshot (main, refs/tags/v1) or a commit, tag or tree id; default HEAD, the remote's default branch, or the one crawled tip when that branch was not crawled",
@@ -47,7 +47,7 @@ func HistoryCommand() *ucli.Command {
 		Name:        "history",
 		Usage:       "list the commits that change a path",
 		Description: "The first-parent commits of the default branch, or of --at.",
-		Category:    "Query",
+		Category:    "Ask the lake",
 		ArgsUsage:   "<path>",
 		Flags: []ucli.Flag{repoFlag(), &ucli.StringFlag{
 			Name: "at", Usage: "HEAD, a ref of the last snapshot or a commit or tag id to walk from; default as for files",

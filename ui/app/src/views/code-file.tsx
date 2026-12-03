@@ -20,7 +20,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type R
 import { ApiError, RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
 import { useAllowed, useNotifications } from "../notifications.tsx";
-import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, RECORD_LIMITS, type Probe, type ProbeKind } from "../debug.ts";
+import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_CAPTURE, PROBE_LIMITS, PROBE_SECRETS, probeProblem, probeSiteLines, RECORD_LIMITS, siteProblem, type Probe, type ProbeKind } from "../debug.ts";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -43,7 +43,7 @@ import {
   type GetFileResponse,
 } from "../source.ts";
 import { langTone, languageOf, outlineOf } from "../workbench-data.ts";
-import { linesText, useSourceLoad } from "./code.tsx";
+import { linesText, useRepos, useSourceLoad } from "./code.tsx";
 import { RightPanel, Sec } from "./workbench.tsx";
 import { bandOf, rowRuns, WINDOW, Windows, windowOf, windowsIn } from "../file-windows.ts";
 
@@ -126,6 +126,10 @@ const opened = new Map<string, string[]>();
 /** Whether Blame and Heat are on: they stay on from file to file for this tab's life. */
 const helpers = { blame: false, heat: false };
 export type Helpers = typeof helpers;
+/** Turns Blame on for the next file opened, as the Debugger's Blame button does before it opens the file. */
+export const blameOn = () => {
+  helpers.blame = true;
+};
 
 export const BTN =
   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] whitespace-nowrap transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent [&>svg]:size-3.5";
@@ -151,6 +155,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
   const info = useNotifications().gateway.data?.info;
   const probes = !vs && !!info && !debugOff(info) && languageOf(path, d?.file.entry?.language) === "go" && (d?.text != null || !!d?.windowed);
   const [probing, setProbing] = useState(false);
+  const pb = useProbeBuild(repo, path, probes);
   const line = probes && !(md && rendered) ? (lines?.from ?? 0) : 0;
   // The line toolbar's Add probe: the line becomes the address's, then the form opens on it.
   const probeAt = (n: number) => {
@@ -171,11 +176,11 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
           flip={() => setRendered((r) => !r)}
           on={on}
           toggle={toggle}
-          probe={probes ? { line, open: probing && line > 0, flip: () => setProbing((x) => !x) } : null}
+          probe={probes ? { line, open: probing && line > 0, flip: () => setProbing((x) => !x), problem: siteProblem(pb.sites, line) } : null}
         />
       </Tabs>
       <Meta repo={repo} at={at} path={path} d={d} />
-      {probing && line > 0 && d ? <ProbeForm repo={repo} commit={d.commit} path={path} line={line} close={() => setProbing(false)} /> : null}
+      {probing && line > 0 && d ? <ProbeForm repo={repo} commit={d.commit} path={path} line={line} pb={pb} close={() => setProbing(false)} /> : null}
       <div className="bg-background relative min-h-0 flex-1 overflow-auto" aria-busy={load.loading}>
         {load.error ? (
           <ReadFailed title="Could not read this file" error={load.error} retry={load.reload} className="m-4" />
@@ -184,7 +189,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
         ) : s ? (
           <DiffView key={`${s.base}\u0000${s.head}`} repo={repo} at={at} path={path} vs={vs!} s={s} lines={lines} busy={load.loading} />
         ) : d ? (
-          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} on={on} probe={probes ? probeAt : undefined} />
+          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} on={on} probe={probes ? probeAt : undefined} sites={probes ? pb.sites : undefined} />
         ) : null}
       </div>
     </div>
@@ -265,7 +270,7 @@ function Controls(p: {
   on: Helpers;
   toggle: (k: keyof Helpers) => void;
   /** Add probe, on a Go file when the Debugger is on: the selected line (0 for none) and the form's state. */
-  probe: { line: number; open: boolean; flip: () => void } | null;
+  probe: { line: number; open: boolean; flip: () => void; problem: string } | null;
 }) {
   const { repo, at, path, d } = p;
   const h = useLoad(
@@ -331,9 +336,9 @@ function Controls(p: {
         <button
           type="button"
           className={cn(BTN, "aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:border-foreground/25")}
-          disabled={!p.probe.line}
+          disabled={!p.probe.line || !!p.probe.problem}
           aria-pressed={p.probe.open}
-          title={p.probe.line ? `Capture line ${p.probe.line} in a running build, once a person approves it` : "Press a line number first"}
+          title={p.probe.problem || (p.probe.line ? `Capture line ${p.probe.line} in a running build, once a person approves it` : "Press a line number first")}
           onClick={p.probe.flip}
         >
           <Crosshair />
@@ -350,26 +355,46 @@ function Controls(p: {
 }
 
 /**
+ * The running builds of this repository, the one picked, and the lines of this file that build can probe
+ * (GetProbeSites). `sites` is undefined until read, null when any line may be probed (the build sent no site
+ * table, or the read failed: `siteError`), else the lines with a site. Read only on a Go file with the Debugger on.
+ */
+function useProbeBuild(repo: string, path: string, on: boolean) {
+  const t = useLoad((s) => (on ? listTargets(s) : Promise.resolve(null)), `debug:targets:${on}`);
+  // A build names its repository by the lake's id; the code address names it by name.
+  const repos = useRepos();
+  const id = repos.data?.find((r) => r.name === repo)?.id ?? repo;
+  const builds = useMemo(() => (t.data ? buildsOf(t.data.targets).filter((b) => b.build.repository === id) : []), [t.data, id]);
+  const [pick, setPick] = useState("");
+  const keyOf = (b: (typeof builds)[number]) => `${b.service}\u0000${b.build.version}`;
+  const row = builds.find((b) => keyOf(b) === pick) ?? builds[0];
+  const at = row ? `${keyOf(row)}\u0000${path}` : "";
+  const r = useLoad(
+    (s) => (row ? probeSiteLines({ service: row.service, version: row.build.version }, path, s).then((lines) => ({ at, lines })) : Promise.resolve(null)),
+    `debug:sites\u0000${at}`,
+  );
+  const mine = r.data?.at === at ? r.data : null;
+  const sites = mine ? mine.lines : r.error && !r.loading ? null : undefined;
+  return { t, builds, row, keyOf, setPick, sites, siteError: !mine && !!r.error && !r.loading };
+}
+
+/**
  * Ask for a probe on one line, as the Debugger canvas's Probe inspector: what it does (a snapshot or a
  * logpoint), where (the line and a running build of this repository), what a hit keeps, which names are
  * masked, and when it ends. Every limit shown is the gateway's or the Go SDK's (test/debug.test.ts reads
  * both). Nothing runs until a person approves it on the Debugger's Probes tab. In the inspector at xl;
  * above the file below it.
  */
-function ProbeForm({ repo, commit, path, line, close }: { repo: string; commit: string; path: string; line: number; close: () => void }) {
+function ProbeForm({ repo, commit, path, line, pb, close }: { repo: string; commit: string; path: string; line: number; pb: ReturnType<typeof useProbeBuild>; close: () => void }) {
   const wide = useMedia(WIDE);
-  const t = useLoad((s) => listTargets(s), "debug:targets");
-  const builds = useMemo(() => (t.data ? buildsOf(t.data.targets).filter((b) => b.build.repository === repo) : []), [t.data, repo]);
-  const [pick, setPick] = useState("");
+  const { t, builds, row, keyOf, setPick } = pb;
   const [kind, setKind] = useState<ProbeKind>("snapshot");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [made, setMade] = useState<Probe | null>(null);
-  const keyOf = (b: (typeof builds)[number]) => `${b.service}\u0000${b.build.version}`;
-  const row = builds.find((b) => keyOf(b) === pick) ?? builds[0];
   const ask = { service: row?.service ?? "", version: row?.build.version ?? "", file: path, line, kind, ...(kind === "logpoint" ? { message } : {}) };
-  const problem = probeProblem(ask);
+  const problem = siteProblem(pb.sites, line) || probeProblem(ask);
   const send = () => {
     if (problem || busy) return;
     setBusy(true);
@@ -520,6 +545,7 @@ function ProbeForm({ repo, commit, path, line, close }: { repo: string; commit: 
               {busy ? "Sending…" : "Ask for approval"}
             </button>
           </div>
+          {pb.siteError ? <p className="text-muted-foreground text-right text-[12px]">The build's probe sites could not be read, so any line is asked for.</p> : null}
           {problem && problem !== "Pick a line." ? <p className="text-muted-foreground text-right text-[12px]">{problem}</p> : null}
           <p className="text-muted-foreground text-[12px]">
             Nothing runs until a person approves it in the browser. Asking, approving and removing are journaled. The service
@@ -593,7 +619,7 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
 }
 
 /** Why there is no text to draw, or the text: rendered Markdown, or the lines. */
-function Body(p: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean; on: Helpers; probe?: (line: number) => void }) {
+function Body(p: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean; on: Helpers; probe?: (line: number) => void; sites?: Set<number> | null }) {
   const { repo, at, path, d, lines, rendered, on } = p;
   const e = d.file.entry;
   if (e?.kind === "gitlink") return <Note>A submodule at commit {e.oid}. Its files are not in this repository.</Note>;
@@ -635,6 +661,7 @@ function Body(p: { repo: string; at: string; path: string; d: Loaded; lines?: Li
         lines={lines}
         on={on}
         probe={p.probe}
+        sites={p.sites}
       />
     </>
   );
@@ -673,6 +700,8 @@ function Code(p: {
   lines?: Lines;
   on: Helpers;
   probe?: (line: number) => void;
+  /** The lines with a probe site in the running build; null or undefined when any line may be probed. */
+  sites?: Set<number> | null;
 }) {
   const { repo, at, path, text, lines, on } = p;
   // A name in the code opens its card on hover (or a click), from explain_symbol. It reads the whole text, so a
@@ -722,7 +751,7 @@ function Code(p: {
   const box = useRef<HTMLDivElement>(null);
   const pre = useRef<HTMLPreElement>(null);
   // Select lines and a toolbar under them offers their blame, why, history, callers and a pinned link.
-  const sb = useSelectionBar({ repo, at, commit: p.commit, path, blob: p.blob, lines, box, probe: p.probe });
+  const sb = useSelectionBar({ repo, at, commit: p.commit, path, blob: p.blob, lines, box, probe: p.probe, probeProblem: (n) => siteProblem(p.sites, n) });
   // The rows drawn of a long file: the screen's and BAND more each side, moved by the scroll.
   const flat = total <= FLAT;
   const [band, setBand] = useState(() => bandOf(lines?.from ?? 1, (lines?.from ?? 1) + 60, Infinity));
@@ -782,13 +811,15 @@ function Code(p: {
     const s = windowOf(n);
     const line = chunk(s)?.[n - s];
     const long = !!ws?.long(n);
+    const site = !!p.sites?.has(n);
     return (
-      <div key={n} data-line={n} id={`L${n}`} className={cn("flex", sel ? "bg-accent" : "bg-background")}>
+      <div key={n} data-line={n} data-probeable={site ? "" : undefined} id={`L${n}`} className={cn("flex", sel ? "bg-accent" : "bg-background")}>
         {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
         <a
           href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
           onClick={pick(n)}
           aria-label={`Line ${n}`}
+          title={site ? "The running build can probe this line" : undefined}
           className={cn(
             "sticky shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground",
             gutter ? "" : "left-0",
@@ -797,6 +828,7 @@ function Code(p: {
           style={{ minWidth: `calc(${width} + 2rem)`, left: gutter ? BLAME_W : undefined }}
         >
           {on.heat && bl ? <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: heatTone(bl.heat) }} /> : null}
+          {site ? <span aria-hidden className="bg-primary absolute top-1/2 right-1.5 size-1 -translate-y-1/2 rounded-full" /> : null}
           {n}
         </a>
         {long ? (

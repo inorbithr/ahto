@@ -137,12 +137,15 @@ func benchRepo(b testing.TB) string {
 }
 
 // benchServer crawls and parses w into a lake and answers the source server and its one
-// repository's id.
-func benchServer(b testing.TB, w string) (*Server, string) {
+// repository's id. set changes the settings first.
+func benchServer(b testing.TB, w string, set ...func(*lake.Settings)) (*Server, string) {
 	b.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(b.TempDir(), "lake")
+	for _, f := range set {
+		f(&s)
+	}
 	crawlParsed(b, s, w)
 	srv, err := New(s, "bench", zerolog.Nop())
 	if err != nil {
@@ -223,42 +226,54 @@ func benchGit(b *testing.B, w string, args ...string) int {
 	return len(out)
 }
 
-// BenchmarkAgentExplain is explain_symbol on the target against git doing the same:
-// the function's history (log -L), its references (grep -w), the files changed in the
-// commits that changed it (show --name-only) and the CVEs among them (log --grep).
-func BenchmarkAgentExplain(b *testing.B) {
-	w := benchRepo(b)
+// benchArms runs the built-in name three ways: "ahto" calls it straight (no cache),
+// "warm" calls it through the function server's cache, and "git" runs git doing the
+// same work. The straight call must answer at least minRows rows.
+func benchArms(b *testing.B, name string, args map[string]string, minRows int64, git func(b *testing.B, w string)) {
+	benchArmsAt(b, benchRepo(b), name, args, minRows, git)
+}
+
+// benchArmsAt is benchArms on the generated repository w.
+func benchArmsAt(b *testing.B, w, name string, args map[string]string, minRows int64, git func(b *testing.B, w string)) {
 	srv, repo := benchServer(b, w)
 	bs := srv.Builtins()
 	b.Run("ahto", func(b *testing.B) {
-		// A not_found answer is one row; a found symbol has at least its definition,
-		// callers and history.
-		if n := benchBuiltin(b, bs, repo, "explain_symbol", map[string]string{"name": benchTarget}); n < 3 {
-			b.Fatalf("explain_symbol answered %d rows; the target was not found", n)
+		// A not_found answer is one row, so minRows above 1 proves the target was found.
+		if n := benchBuiltin(b, bs, repo, name, args); n < minRows {
+			b.Fatalf("%s answered %d rows, want at least %d", name, n, minRows)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			benchBuiltin(b, bs, repo, "explain_symbol", map[string]string{"name": benchTarget})
+			benchBuiltin(b, bs, repo, name, args)
 		}
 	})
 	b.Run("warm", func(b *testing.B) {
 		fns := benchFunctions(b, srv)
-		if _, err := fns.Call(b.Context(), &functionv1.CallRequest{Name: "explain_symbol", Repository: repo, Args: map[string]string{"name": benchTarget}}); err != nil {
+		if _, err := fns.Call(b.Context(), &functionv1.CallRequest{Name: name, Repository: repo, Args: args}); err != nil {
 			b.Fatal(err)
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			benchCall(b, fns, repo, "explain_symbol", map[string]string{"name": benchTarget})
+			benchCall(b, fns, repo, name, args)
 		}
 	})
 	b.Run("git", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			oids := strings.Fields(gittest.Git(b, w, "log", "--no-merges", "-s", "--format=%H", "-L", ":"+benchTarget+":"+benchTargetPath))
-			benchGit(b, w, "grep", "-n", "-w", benchTarget)
-			benchGit(b, w, append([]string{"show", "--name-only", "--format=%H"}, oids...)...)
-			benchGit(b, w, append([]string{"log", "--no-walk", "--format=%H %s", "--grep=CVE-", "--grep=GHSA-"}, oids...)...)
+			git(b, w)
 		}
+	})
+}
+
+// BenchmarkAgentExplain is explain_symbol on the target against git doing the same:
+// the function's history (log -L), its references (grep -w), the files changed in the
+// commits that changed it (show --name-only) and the CVEs among them (log --grep).
+func BenchmarkAgentExplain(b *testing.B) {
+	benchArms(b, "explain_symbol", map[string]string{"name": benchTarget}, 3, func(b *testing.B, w string) {
+		oids := strings.Fields(gittest.Git(b, w, "log", "--no-merges", "-s", "--format=%H", "-L", ":"+benchTarget+":"+benchTargetPath))
+		benchGit(b, w, "grep", "-n", "-w", benchTarget)
+		benchGit(b, w, append([]string{"show", "--name-only", "--format=%H"}, oids...)...)
+		benchGit(b, w, append([]string{"log", "--no-walk", "--format=%H %s", "--grep=CVE-", "--grep=GHSA-"}, oids...)...)
 	})
 }
 
@@ -266,33 +281,28 @@ func BenchmarkAgentExplain(b *testing.B) {
 // the file's functions (one grep for all of them) and the files changed in the commits
 // that changed it (log --name-only).
 func BenchmarkAgentImpact(b *testing.B) {
+	benchArms(b, "impact", map[string]string{"paths": benchTargetPath}, 1, func(b *testing.B, w string) {
+		benchGit(b, w, append([]string{"grep", "-n", "-w"}, benchFileFuncs...)...)
+		benchGit(b, w, "log", "--no-merges", "--full-diff", "--name-only", "--format=%H", "--", benchTargetPath)
+	})
+}
+
+// BenchmarkAgentChange is explain_change on the target against git: the commits that
+// changed the function with their subjects and authors (log -L) and who wrote its
+// lines now (blame -L).
+func BenchmarkAgentChange(b *testing.B) {
+	benchArms(b, "explain_change", map[string]string{"name": benchTarget}, 2, func(b *testing.B, w string) {
+		benchGit(b, w, "log", "--no-merges", "-s", "--format=%H %an %at %s", "-L", ":"+benchTarget+":"+benchTargetPath)
+		benchGit(b, w, "blame", "--porcelain", "-L", ":"+benchTarget, benchTargetPath)
+	})
+}
+
+// BenchmarkAgentSince is changes_since from the commit 300 before HEAD against git: the
+// commits since it with author, time, subject and body, and the files each changed.
+func BenchmarkAgentSince(b *testing.B) {
 	w := benchRepo(b)
-	srv, repo := benchServer(b, w)
-	bs := srv.Builtins()
-	b.Run("ahto", func(b *testing.B) {
-		if n := benchBuiltin(b, bs, repo, "impact", map[string]string{"paths": benchTargetPath}); n == 0 {
-			b.Fatal("impact answered no rows")
-		}
-		b.ReportAllocs()
-		for b.Loop() {
-			benchBuiltin(b, bs, repo, "impact", map[string]string{"paths": benchTargetPath})
-		}
-	})
-	b.Run("warm", func(b *testing.B) {
-		fns := benchFunctions(b, srv)
-		if _, err := fns.Call(b.Context(), &functionv1.CallRequest{Name: "impact", Repository: repo, Args: map[string]string{"paths": benchTargetPath}}); err != nil {
-			b.Fatal(err)
-		}
-		b.ReportAllocs()
-		for b.Loop() {
-			benchCall(b, fns, repo, "impact", map[string]string{"paths": benchTargetPath})
-		}
-	})
-	b.Run("git", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			benchGit(b, w, append([]string{"grep", "-n", "-w"}, benchFileFuncs...)...)
-			benchGit(b, w, "log", "--no-merges", "--full-diff", "--name-only", "--format=%H", "--", benchTargetPath)
-		}
+	rev := gittest.Git(b, w, "rev-parse", "HEAD~300")
+	benchArmsAt(b, w, "changes_since", map[string]string{"rev": rev, "limit": "1000"}, 100, func(b *testing.B, w string) {
+		benchGit(b, w, "log", "--no-merges", "--name-only", "--format=%H%x00%an%x00%at%x00%B", rev+"..HEAD")
 	})
 }

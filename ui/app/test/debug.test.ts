@@ -9,6 +9,9 @@ import { formatCode, parseCode } from "../src/code-route.ts";
 import {
   agentFailure,
   agentSessionAt,
+  answerSummary,
+  argsLine,
+  hideLocal,
   indentJSON,
   maskedCount,
   attrOf,
@@ -26,6 +29,7 @@ import {
   groupMatches,
   int,
   outOfRange,
+  panicNote,
   placeText,
   attrRows,
   queryOf,
@@ -63,6 +67,9 @@ import {
   runStateText,
   runSteps,
   runUsage,
+  runPeers,
+  runQuery,
+  toolsText,
   usdText,
   seqGaps,
   parseWatches,
@@ -81,12 +88,23 @@ import {
   type LogRecord,
   RECORD_LIMITS,
   frameOf,
+  hitFrames,
+  hitGoroutine,
+  placeValues,
+  labelName,
+  funcParams,
+  funcStart,
   probeKind,
   recordStep,
   recordings,
   stepBefore,
   stepMoves,
   varChanges,
+  runChanges,
+  runTitle,
+  toolTally,
+  RUN_TITLE,
+  keepsNoText,
 } from "../src/debug.ts";
 
 // Probes (chunk 3): who asked, the state a person reads, the time left, list order, captured values and what
@@ -420,6 +438,16 @@ test("the index and length an out-of-range panic names", () => {
   assert.equal(outOfRange("runtime error: invalid memory address or nil pointer dereference"), null);
 });
 
+test("panicNote: the panic's first line without Go's lead-ins, cut short", () => {
+  assert.equal(panicNote("runtime error: index out of range [3] with length 3"), "index out of range [3] with length 3");
+  assert.equal(panicNote("panic: runtime error: invalid memory address or nil pointer dereference [recovered]\n\tpanic: again"), "invalid memory address or nil pointer dereference");
+  assert.equal(panicNote("\n  order 42 has no items\ngoroutine 1 [running]:"), "order 42 has no items");
+  assert.equal(panicNote(""), "");
+  const long = panicNote("x".repeat(300), 20);
+  assert.equal(long.length, 20);
+  assert.ok(long.endsWith("…"));
+});
+
 test("filtering goroutine groups", () => {
   const g: GoroutineGroup = {
     state: "chan receive",
@@ -591,6 +619,22 @@ test("run states read as words with a tone, and an unknown one is kept", () => {
   assert.equal(runOpen(run("finished")), false);
 });
 
+test("a run's tool calls: counted beside turns, the failed ones named, none when not reported", () => {
+  assert.equal(toolsText(runUsage(run("finished"))), null);
+  assert.equal(toolsText(runUsage(run("finished", { turns: 3 }))), null);
+  assert.deepEqual(toolsText(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 0 }))), { text: "12", failed: "" });
+  assert.deepEqual(toolsText(runUsage(run("failed", { tool_calls: 5, failed_tool_calls: 2 }))), { text: "5", failed: "2 failed" });
+  assert.deepEqual(runUsage(run("finished", { turns: 3, tool_calls: 12, failed_tool_calls: 1 }))?.failed, 1);
+});
+
+test("the Runs tab's peer filter: peers from the list plus the one picked, and peer= in the read", () => {
+  assert.deepEqual(runPeers([{ peer: "b" }, { peer: "" }, { peer: "a" }, { peer: "b" }]), ["a", "b"]);
+  assert.deepEqual(runPeers([{ peer: "a" }], "gone"), ["a", "gone"]);
+  assert.equal(runQuery({ peer: "box-1" }), "?peer=box-1");
+  assert.equal(runQuery({ agent: "claude", peer: "box 1", states: ["running"], page_size: 50 }), "?agent=claude&peer=box+1&states=running&page_size=50");
+  assert.equal(runQuery({ peer: "" }), "");
+});
+
 test("an exit as a person reads it: none yet, none at all, good and bad", () => {
   assert.deepEqual(exitText(run("running")), ["", "Not ended yet."]);
   assert.equal(exitText(run("lost"))[0], "—");
@@ -604,7 +648,7 @@ test("an exit as a person reads it: none yet, none at all, good and bad", () => 
 test("a run's usage: int64 counts as strings, none when nothing was reported, cost under a cent kept", () => {
   assert.equal(runUsage(run("finished")), null);
   assert.equal(runUsage(run("finished", { input_tokens: "0", output_tokens: "0", cached_tokens: "0", cost_usd: 0, turns: 0 })), null);
-  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1 });
+  assert.deepEqual(runUsage(run("finished", { input_tokens: "1234", output_tokens: "56", cached_tokens: "1000", cost_usd: 0, turns: 1 })), { input: 1234, output: 56, cached: 1000, cost: 0, turns: 1, tools: 0, failed: 0 });
   assert.equal(runUsage(run("finished", { cost_usd: 0.0123 }))?.cost, 0.0123);
   assert.equal(usdText(1.5), "$1.50");
   assert.equal(usdText(0.0042), "$0.0042");
@@ -728,8 +772,8 @@ test("attrRows drops the build machine's folders and keeps routes and plain valu
   assert.deepEqual(rows[2], ["url.path", "/v1/source/file"]);
   assert.deepEqual(rows[3], ["http.route", "/home/{user}/files"]);
   assert.deepEqual(rows[4], ["db.statement", "select 1 / 2"]);
-  assert.equal(rows[5][1], "built in …/proj/a/b.go");
-  assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "…/dev/p/main.go"]]);
+  assert.equal(rows[5][1], "built in ~/proj/a/b.go");
+  assert.deepEqual(attrRows([{ key: "code.filepath", value: "/Users/x/dev/p/main.go" }], null), [["code.filepath", "~/dev/p/main.go"]]);
   for (const v of [rows[0][1], rows[1][1], rows[5][1]]) assert.doesNotMatch(v, /\/home\/|\/Users\/|\/root\//);
 });
 
@@ -936,6 +980,276 @@ test("recordings group the steps, newest first, each step once, with the callers
   assert.deepEqual(frameOf("pkg.(*T).Run file.go:3"), { fn: "pkg.(*T).Run", place: "file.go:3" });
 });
 
+test("a snapshot hit names its callers and its goroutine; bad or missing ones read as none", () => {
+  const log = (attrs: [string, string][]) => ({ attributes: attrs.map(([key, value]) => ({ key, value })) });
+  const hit = log([["ahto.probe.frames", JSON.stringify(["main.price cart.go:43", "main.checkout cart.go:28"])], ["ahto.probe.goroutine", "18"]]);
+  assert.deepEqual(hitFrames(hit), [
+    { fn: "main.price", place: "cart.go:43" },
+    { fn: "main.checkout", place: "cart.go:28" },
+  ]);
+  assert.equal(hitGoroutine(hit), 18);
+  assert.deepEqual(hitFrames(log([["ahto.probe.frames", "[1, \"main.f f.go:1\"]"]])), [{ fn: "main.f", place: "f.go:1" }]);
+  assert.deepEqual(hitFrames(log([["ahto.probe.frames", "nope"]])), []);
+  assert.deepEqual(hitFrames(log([])), []);
+  assert.equal(hitGoroutine(log([])), 0);
+  assert.equal(hitGoroutine(log([["ahto.probe.goroutine", "-3"]])), 0);
+});
+
+/** Where placeValues puts each value: its name and the line it sits on. */
+const placedAt = (lines: string[], hit: number, vars: [string, string][], first = 1) =>
+  Object.fromEntries([...placeValues(lines, first, hit, vars)].flatMap(([n, kv]) => kv.map(([k]) => [k, n])));
+
+test("a hit's values sit on the line that last set them in its function, or on the hit line", () => {
+  // cart.go of the scratch shop service, lines 24 to 52.
+  const lines = [
+    "func checkout(ctx context.Context, c Customer, items []Item) int {",
+    "\there().Hit(ctx, probe.Int(\"items\", len(items)), probe.Any(\"customer\", c))",
+    "\tsum := 0",
+    "\tfor i, it := range items {",
+    "\t\tcents := price(ctx, it)",
+    "\t\tsum += cents",
+    "\t\there().Hit(ctx, probe.Int(\"i\", i), probe.Int(\"sum\", sum))",
+    "\t}",
+    "\ttotal := sum + tax(ctx, sum)",
+    "\there().Hit(ctx, probe.Int(\"sum\", sum), probe.Int(\"total\", total))",
+    "\treturn total",
+    "}",
+    "",
+    "// price is the item's line total, 10% off from three of a kind.",
+    "func price(ctx context.Context, it Item) int {",
+    "\tcents := it.Qty * it.Cents",
+    "\there().Hit(ctx, probe.String(\"sku\", it.SKU), probe.Int(\"qty\", it.Qty), probe.Int(\"cents\", cents))",
+    "\tif it.Qty >= 3 {",
+    "\t\tcents = cents * 9 / 10 // 10% off",
+    "\t\there().Hit(ctx, probe.String(\"sku\", it.SKU), probe.Int(\"cents\", cents))",
+    "\t}",
+    "\treturn cents",
+    "}",
+    "",
+    "// tax is 25% of the sum.",
+    "func tax(ctx context.Context, sum int) int {",
+    "\tt := sum * 25 / 100",
+    "\there().Hit(ctx, probe.Int(\"sum\", sum), probe.Int(\"tax\", t))",
+    "\treturn t",
+    "}",
+  ];
+  // cents was last set on 42; sku is a field, never assigned, so it stays on the hit line.
+  assert.deepEqual(placedAt(lines, 43, [["sku", "\"A-1\""], ["cents", "3240"]], 24), { sku: 43, cents: 42 });
+  // The loop sets i; += sets sum. The search does not go above the function's own line.
+  assert.deepEqual(placedAt(lines, 30, [["i", "2"], ["sum", "7400"]], 24), { i: 27, sum: 29 });
+  // A parameter sits on the func line. The label tax is t in the call, and t is set on 50.
+  assert.deepEqual(placedAt(lines, 51, [["sum", "9000"], ["tax", "2250"]], 24), { sum: 49, tax: 50 });
+  // Values of the same line keep their order.
+  assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(39), [["cents", "3600"]]);
+  assert.deepEqual(placeValues(lines, 24, 40, [["qty", "3"], ["cents", "3600"]]).get(40), [["qty", "3"]]);
+});
+
+test("a value never sits on a line that cannot have set it", () => {
+  // In a loop, a line below the hit sets sum on the pass before: the value stays on the hit line.
+  const loop = ["func f(xs []int) int {", "\tsum := 0", "\tfor _, x := range xs {", '\t\there().Hit(ctx, probe.Int("sum", sum))', "\t\tsum += x", "\t}", "\treturn sum", "}"];
+  assert.deepEqual(placedAt(loop, 4, [["sum", "7400"], ["x", "3"]]), { sum: 4, x: 3 });
+  // A `:=` in a block that closed before the hit makes another variable: it is passed over.
+  const shadow = ["func f() int {", "\ttotal := 1", "\tif ok {", "\t\ttotal := 5", "\t\t_ = total", "\t}", '\there().Hit(ctx, probe.Int("total", total))', "}"];
+  assert.deepEqual(placedAt(shadow, 7, [["total", "1"]]), { total: 2 });
+  // A function literal is the function: the search does not go into the declaration before it.
+  const lit = [
+    "func other() {",
+    "\terr := run()",
+    "\t_ = err",
+    "}",
+    "",
+    "var handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {",
+    '\there().Hit(r.Context(), probe.Any("err", err), probe.Any("r", r))',
+    "})",
+  ];
+  assert.deepEqual(placedAt(lit, 7, [["err", "nil"], ["r", "req"]]), { err: 7, r: 6 });
+  // A package named in a parameter's type is not a parameter.
+  assert.deepEqual(placedAt(["func f(t time.Time) {", '\there().Hit(ctx, probe.Any("time", x), probe.Any("t", t))', "}"], 2, [["time", "x"], ["t", "now"]]), { time: 2, t: 1 });
+  // A `}` at column 0 ends the search; a brace in a string does not.
+  const two = ["}", "", "\tx := 1", '\ts := "}{"', '\there().Hit(ctx, probe.Int("x", x))'];
+  assert.deepEqual(funcStart(two, 1, 5), { line: 2, isFunc: false, sig: "" });
+  assert.deepEqual(placedAt(two, 5, [["x", "1"]]), { x: 3 });
+});
+
+test("a value stays on the hit line when the line that last set it may not have run", () => {
+  // A plain `=` in a block that closed before the hit may have run: the hit line, not the `:=`.
+  const wrap = ["func f() error {", "\terr := a()", "\tif err != nil {", '\t\terr = fmt.Errorf("a: %w", err)', "\t}", '\there().Hit(ctx, probe.Any("err", err))', "\treturn err", "}"];
+  assert.deepEqual(placedAt(wrap, 6, [["err", "a: no"]]), { err: 6 });
+  // `++` in a loop that ended before the hit.
+  const count = ["func f(xs []int) int {", "\tcount := 0", "\tfor range xs {", "\t\tcount++", "\t}", '\there().Hit(ctx, probe.Int("count", count))', "\treturn count", "}"];
+  assert.deepEqual(placedAt(count, 6, [["count", "3"]]), { count: 6 });
+  // `++`, `<<=` and `&^=` straight after the declaration set the name: the value sits on them.
+  const ops = ["func f() {", "\tn := 1", "\tn++", "\tx := 1", "\tx <<= 2", "\tm := 7", "\tm &^= 2", "\tk := 9", "\tk--", '\there().Hit(ctx, probe.Int("n", n), probe.Int("x", x), probe.Int("m", m), probe.Int("k", k))', "}"];
+  assert.deepEqual(placedAt(ops, 10, [["n", "2"], ["x", "4"], ["m", "5"], ["k", "8"]]), { n: 3, x: 5, m: 7, k: 9 });
+  // Another case of the switch that holds the hit did not run before it: a `=` there leaves the value on the hit
+  // line, on its own line or after the label; a `:=` there is another variable and is passed over.
+  const sw = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1:", "\t\tn = 5", "\tcase 2:", '\t\there().Hit(ctx, probe.Int("n", n))', "\t}", "}"];
+  assert.deepEqual(placedAt(sw, 7, [["n", "0"]]), { n: 7 });
+  const one = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1: n = 5", "\tcase 2:", '\t\there().Hit(ctx, probe.Int("n", n))', "\t}", "}"];
+  assert.deepEqual(placedAt(one, 6, [["n", "0"]]), { n: 6 });
+  const fresh = ["func f(k int) {", "\tn := 0", "\tswitch k {", "\tcase 1:", "\t\tn := 5", "\t\t_ = n", "\tdefault:", "\t\tif k > 2 {", '\t\t\there().Hit(ctx, probe.Int("n", n))', "\t\t}", "\t}", "}"];
+  assert.deepEqual(placedAt(fresh, 9, [["n", "0"]]), { n: 2 });
+  // A type switch and a select: the hit's own case line runs, the ones above it did not.
+  const ts = ["func f(x any) {", "\tn := 0", "\tswitch v := x.(type) {", "\tcase int:", "\t\tn = v", "\tcase string:", '\t\there().Hit(ctx, probe.Int("n", n), probe.Any("v", v))', "\t}", "}"];
+  assert.deepEqual(placedAt(ts, 7, [["n", "0"], ["v", "\"a\""]]), { n: 7, v: 3 });
+  const sel = ["func f(a, b chan int) {", "\tselect {", "\tcase v := <-a:", "\t\t_ = v", "\tcase v := <-b:", '\t\there().Hit(ctx, probe.Int("v", v))', "\t}", "}"];
+  assert.deepEqual(placedAt(sel, 6, [["v", "2"]]), { v: 5 });
+});
+
+test("a value is looked for under the name its probe call gives the label", () => {
+  assert.equal(labelName('\there().Hit(ctx, probe.Int("sum", total))', "sum"), "total");
+  assert.equal(labelName('\there().Hit(ctx, probe.Str("id", req.ID), probe.Int("n", n))', "id"), "req.ID");
+  assert.equal(labelName('\there().Hit(ctx, probe.Int("size", len(xs)))', "size"), "");
+  assert.equal(labelName('\there().Hit(ctx, probe.Int("k", f(a, b)), probe.Int("m", m))', "k"), "");
+  assert.equal(labelName("\there().Hit(ctx,", "sum"), "sum");
+  // Another variable is named like the label: the value goes beside `total`, not beside `sum`.
+  const sum = ["func f(xs []int) int {", "\tsum := len(xs)", "\ttotal := 0", "\ttotal += 3", '\there().Hit(ctx, probe.Int("sum", total), probe.Int("size", len(xs)))', "\treturn sum + total", "}"];
+  assert.deepEqual(placedAt(sum, 5, [["sum", "3"], ["size", "2"]]), { sum: 4, size: 5 });
+  // A call over two lines: the label is taken for the name.
+  const two = ["func f() {", "\tn := 2", "\there().Hit(ctx,", '\t\tprobe.Int("n", n))', "}"];
+  assert.deepEqual(placedAt(two, 3, [["n", "2"]]), { n: 2 });
+});
+
+test("funcStart finds a function's body, not a func type in the code before it", () => {
+  // A receiver and a signature that runs over two lines keep their parameters.
+  const pay = ["func (s *S) Pay(ctx context.Context,", "\treq *Req) error {", '\there().Hit(ctx, probe.Any("req", req), probe.Any("s", s))', "\treturn nil", "}"];
+  assert.deepEqual(funcStart(pay, 1, 3), { line: 1, isFunc: true, sig: "func (s *S) Pay(ctx context.Context, \treq *Req) error {" });
+  assert.deepEqual(funcParams(funcStart(pay, 1, 3).sig), ["s", "ctx", "req"]);
+  // A `for` over a slice of funcs is not a function.
+  const run = ["func run(a, b func() error) error {", "\tfor _, g := range []func() error{a, b} {", '\t\there().Hit(ctx, probe.Any("g", g))', "\t}", "\treturn nil", "}"];
+  assert.equal(funcStart(run, 1, 3).line, 1);
+  assert.deepEqual(funcParams(funcStart(run, 1, 3).sig), ["a", "b"]);
+  assert.deepEqual(funcParams("for _, g := range []func() error{a, b} {"), []);
+  assert.deepEqual(placedAt(run, 3, [["g", "f"], ["a", "f1"]]), { g: 2, a: 1 });
+});
+
+test("a function literal that closed above the hit is not the hit's function", () => {
+  const handler = [
+    "func h(w http.ResponseWriter, r *http.Request) {",
+    '\tid := r.URL.Query().Get("id")',
+    '\tmux.HandleFunc("/x", func(w http.ResponseWriter, r *http.Request) { _ = r })',
+    '\there().Hit(r.Context(), probe.Any("id", id), probe.Any("r", r))',
+    "}",
+  ];
+  assert.equal(funcStart(handler, 1, 4).line, 1);
+  assert.deepEqual(placedAt(handler, 4, [["id", "7"], ["r", "req"]]), { id: 2, r: 1 });
+  // A loop's `i` is set by the loop, not by the closure's parameter of the same name.
+  const sorted = [
+    "func f(xs []int) {",
+    "\tfor i := 0; i < len(xs); i++ {",
+    "\t\tsort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })",
+    '\t\there().Hit(ctx, probe.Int("i", i))',
+    "\t}",
+    "}",
+  ];
+  assert.equal(funcStart(sorted, 1, 4).line, 1);
+  assert.deepEqual(placedAt(sorted, 4, [["i", "2"]]), { i: 2 });
+  // A line that sets a name and closes its own literal still sets it.
+  const set = ["func f() {", "\tn := count(func() { _ = 1 })", '\there().Hit(ctx, probe.Int("n", n))', "}"];
+  assert.deepEqual(placedAt(set, 3, [["n", "4"]]), { n: 2 });
+});
+
+test("a hit line that opens a block is still in the loop that holds it", () => {
+  const loop = ["func f(xs []int) int {", "\ttotal := 0", "\tfor _, x := range xs {", "\t\tif x > 10 {", "\t\t\tx = 10", "\t\t}", "\t\ttotal += x", "\t}", "\treturn total", "}"];
+  assert.deepEqual(placedAt(loop, 4, [["total", "42"]]), { total: 4 });
+  // `} else {` closes the block above it: what that block set is out of reach, the loop still holds the hit.
+  const branch = ["func f(xs []int) int {", "\tn := 0", "\tfor _, x := range xs {", "\t\tif x > 0 {", "\t\t\tn := 1", "\t\t\t_ = n", "\t\t} else {", "\t\t\tx = -x", "\t\t}", "\t\tn += x", "\t}", "\treturn n", "}"];
+  assert.deepEqual(placedAt(branch, 7, [["n", "3"]]), { n: 7 });
+  const after = ["func f(xs []int) int {", "\tn := 0", "\tfor _, x := range xs {", "\t\tif x > 0 {", "\t\t\tn := 1", "\t\t\t_ = n", "\t\t} else {", "\t\t\tx = -x", "\t\t}", "\t}", "\treturn n", "}"];
+  assert.deepEqual(placedAt(after, 7, [["n", "3"]]), { n: 2 });
+});
+
+test("the parameters of a signature over several lines sit on its func line", () => {
+  const sig = ["func Pay(", "\tctx context.Context,", "\treq *Req,", ") error {", '\there().Hit(ctx, probe.Any("ctx", ctx), probe.Any("req", req))', "\treturn nil", "}"];
+  assert.equal(funcStart(sig, 1, 5).line, 1);
+  assert.equal(funcStart(sig, 1, 5).isFunc, true);
+  assert.deepEqual(funcParams(funcStart(sig, 1, 5).sig), ["ctx", "req"]);
+  const where = placedAt(sig, 5, [["ctx", "c"], ["req", "r"]]);
+  assert.deepEqual(where, { ctx: 1, req: 1 });
+});
+
+test("funcParams names the receiver, the parameters and named results, not their types", () => {
+  assert.deepEqual(funcParams("func (s *Shop) Pay(ctx context.Context, a, b int, f func(int) error) (n int, err error) {"), ["s", "ctx", "a", "b", "f", "n", "err"]);
+  assert.deepEqual(funcParams("func f(int, string) error {"), []);
+  assert.deepEqual(funcParams("var h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {"), ["w", "r"]);
+  assert.deepEqual(funcParams("x := 1"), []);
+});
+
+test("a result type with braces or a func type does not hide the function's parameters", () => {
+  const load = ["func load(path string) map[string]interface{} {", '\there().Hit(ctx, probe.Str("path", path))', "\treturn nil", "}"];
+  assert.equal(funcStart(load, 1, 2).isFunc, true);
+  assert.deepEqual(funcParams(funcStart(load, 1, 2).sig), ["path"]);
+  assert.deepEqual(placedAt(load, 2, [["path", "/tmp"]]), { path: 1 });
+  assert.deepEqual(funcParams("func pair(a int) struct{ x, y int } {"), ["a"]);
+  assert.deepEqual(funcParams("func mk(n int) func() int {"), ["n"]);
+  assert.deepEqual(funcParams("func mk(n int) func(a int) int {"), ["n"]);
+  assert.deepEqual(funcParams("return func(w http.ResponseWriter, r *http.Request) {"), ["w", "r"]);
+});
+
+test("an else-if line that opens the hit's block ran, and a one-line closure may not have", () => {
+  const elseIf = ["func f(a bool) {", "\ty := 1", "\tif a {", "\t\treturn", "\t} else if y := g(); y > 0 {", '\t\there().Hit(ctx, probe.Int("y", y))', "\t}", "}"];
+  assert.deepEqual(placedAt(elseIf, 6, [["y", "5"]]), { y: 5 });
+  const closure = ["func f() {", "\tx := 0", "\tdefer func() { x = 2 }()", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(closure, 4, [["x", "0"]]), { x: 4 });
+  const oneLineIf = ["func f(ok bool) {", "\tx := 0", "\tif ok { x = 2 }", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(oneLineIf, 4, [["x", "2"]]), { x: 4 });
+  // A new variable inside a one-line closure is passed over; a literal on the setting line still counts.
+  const inner = ["func f() {", "\tx := T{a: 1}", "\tgo func() { x := 2; _ = x }()", '\there().Hit(ctx, probe.Any("x", x))', "}"];
+  assert.deepEqual(placedAt(inner, 4, [["x", "{1}"]]), { x: 2 });
+});
+
+test("a block that opened and closed above the hit at its level ran up to its first brace", () => {
+  // The literal's braces close on line 6; the call on line 4 ran and set err.
+  const lit = ["func f(u string) error {", "\tresp, err := http.Get(u)", "\t_ = resp", "\tbody, err := json.Marshal(Req{", "\t\tURL: u,", "\t})", "\t_ = body", '\there().Hit(ctx, probe.Err("err", err))', "}"];
+  assert.deepEqual(placedAt(lit, 8, [["err", "nil"], ["body", "[]"]]), { err: 4, body: 4 });
+  const cfg = ["func f() {", "\tcfg := Config{", "\t\tN: 1,", "\t}", '\there().Hit(ctx, probe.Any("cfg", cfg))', "}"];
+  assert.deepEqual(placedAt(cfg, 5, [["cfg", "{1}"]]), { cfg: 2 });
+  // What an if header declares lives only in its blocks: err here is the one from line 2.
+  const header = ["func f() {", "\terr := a()", "\tif err := b(); err != nil {", "\t\treturn", "\t}", '\there().Hit(ctx, probe.Err("err", err))', "}"];
+  assert.deepEqual(placedAt(header, 6, [["err", "nil"]]), { err: 2 });
+});
+
+test("a case that opens its own block is the hit's case; the cases above it did not run", () => {
+  const sw = ["func f(n int) {", "\tx := 0", "\tswitch n {", "\tcase 1:", "\t\tx = 1", "\tcase 2: {", '\t\there().Hit(ctx, probe.Int("x", x))', "\t}", "\t}", "}"];
+  assert.deepEqual(placedAt(sw, 7, [["x", "0"]]), { x: 7 });
+});
+
+test("a hit in an else block sees what the if headers of its chain declared", () => {
+  const chain = ["func f() {", "\terr := a()", "\tif err := b(); err != nil {", "\t\treturn", "\t} else {", '\t\there().Hit(ctx, probe.Err("err", err))', "\t}", "}"];
+  assert.deepEqual(placedAt(chain, 6, [["err", "nil"]]), { err: 3 });
+  const long = ["func f() {", "\tif x := a(); x > 0 {", "\t\tfor {", "\t\t\tbreak", "\t\t}", "\t} else if y := b(); y > 0 {", "\t\treturn", "\t} else {", '\t\there().Hit(ctx, probe.Int("x", x), probe.Int("y", y))', "\t}", "}"];
+  assert.deepEqual(placedAt(long, 9, [["x", "0"], ["y", "0"]]), { x: 2, y: 6 });
+});
+
+test("a signature over several lines with a func-typed result is the function, not a literal", () => {
+  const mw = ["func New(", "\tlog *Logger,", ") func(http.Handler) http.Handler {", "\tn := 0", '\there().Hit(ctx, probe.Int("n", n))', "}"];
+  const start = funcStart(mw, 1, 5);
+  assert.equal(start.line, 1);
+  assert.equal(start.isFunc, true);
+  assert.deepEqual(funcParams(start.sig), ["log"]);
+  assert.deepEqual(placedAt(mw, 5, [["log", "{}"], ["n", "0"]]), { log: 1, n: 4 });
+});
+
+test("a block comment is not code, on one line or over several", () => {
+  const one = ["func f() {", "\tx := 1", "\t/* x = 9 */", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(one, 4, [["x", "1"]]), { x: 2 });
+  const many = ["func f() {", "\tx := 1", "\t/*", "\tx = 9", "\t}", "\t*/", '\there().Hit(ctx, probe.Int("x", x))', "}"];
+  assert.deepEqual(placedAt(many, 7, [["x", "1"]]), { x: 2 });
+  assert.deepEqual(funcParams("func f(a int /* , b int */) {"), ["a"]);
+});
+
+test("funcParams passes over unnamed results with a chan or func type, and type parameters", () => {
+  assert.deepEqual(funcParams("func f(n int) (chan int, error) {"), ["n"]);
+  assert.deepEqual(funcParams("func f(n int) (func() int, error) {"), ["n"]);
+  assert.deepEqual(funcParams("func f[F func(a int) int](n int) {"), ["n"]);
+  assert.deepEqual(funcParams("func Map[K comparable, V any](m map[K]V) []K {"), ["m"]);
+  // Type arguments and an interface's methods hold no parameters of the function.
+  assert.deepEqual(funcParams("func f(x Pair[int, string], n int) {"), ["x", "n"]);
+  assert.deepEqual(funcParams("func f(x int) (Pair[a, b c], error) {"), ["x"]);
+  assert.deepEqual(funcParams("func f(a int) interface{ M(z int) } {"), ["a"]);
+  assert.deepEqual(funcParams("func f(n []int, s struct{ a, b int }) {"), ["n", "s"]);
+});
+
 test("the stepping controls move over, into and out of calls in a recording", () => {
   // 0 total:17 (d0) → 1 price:9 (d1) → 2 tax:4 (d2) → 3 price:11 (d1) → 4 total:18 (d0) → 5 price:9 (d1)
   const steps = [
@@ -982,4 +1296,132 @@ test("the record limits the UI shows are the gateway's and the Go SDK's", () => 
   const sdk = read("sdk/go/probe/record.go");
   assert.equal(num(sdk, "RecordSteps"), String(RECORD_LIMITS.steps));
   assert.equal(num(sdk, "RecordFor"), `${RECORD_LIMITS.seconds} * time.Second`);
+});
+
+test("hideLocal keeps no folder, file: URL or address of this machine, and JSON stays JSON", () => {
+  assert.equal(hideLocal("/Users/x/work/app"), "~/work/app");
+  assert.equal(hideLocal("open file:///Users/x/work/app now"), "open ~/work/app now");
+  assert.equal(hideLocal("at /home/dev/a/b/c/d.go:12"), "at …/b/c/d.go:12");
+  assert.equal(hideLocal("/root/x"), "~/x");
+  assert.equal(hideLocal("mail dev@example.com"), "mail (email hidden)");
+  assert.equal(hideLocal("GET /v1/debug/agent/sessions"), "GET /v1/debug/agent/sessions");
+  const json = '{"path":"/Users/x/work/app/main.go","text":"dev@example.com file:///Users/x/work/app","win":"C:\\\\Users\\\\x\\\\p"}';
+  const out = hideLocal(json);
+  assert.deepEqual(JSON.parse(out), { path: "~/work/app/main.go", text: "(email hidden) ~/work/app", win: "~/p" });
+  assert.doesNotMatch(out, /Users|\bx\b|@|file:/);
+  // A cut text whose last path stops at the person's name.
+  assert.equal(hideLocal('{"p":"/Users/sam'), '{"p":"~');
+  // A Windows drive written with forward slashes is a path too.
+  assert.equal(hideLocal("at C:/Users/x/app/main.go:3"), "at ~/app/main.go:3");
+  assert.equal(hideLocal("D:/src/a/b/c/d.go"), "…/b/c/d.go");
+});
+
+test("hideLocal keeps JSON valid and hides the name in every home-folder form", () => {
+  // A quoted path inside a JSON string, and a text with an escaped newline or tab.
+  for (const v of [
+    { content: 'const p = "/Users/sam/x"\n' },
+    { msg: 'file "/home/sam/a/b/c/d" missing' },
+    { a: "line\nsam@example.com", b: "a\tsam@example.com" },
+  ]) {
+    const out = hideLocal(JSON.stringify(v));
+    assert.doesNotThrow(() => JSON.parse(out), out);
+    assert.doesNotMatch(out, /sam/, out);
+  }
+  for (const p of [
+    "C:\\Users\\Jane Doe\\x",
+    "/Users/Jane Doe/x",
+    "/mnt/c/Users/sam/x",
+    "/usr/home/sam/x",
+    "/var/home/sam/x",
+    "cd ~sam/work",
+    "-I/Users/sam/inc",
+  ]) assert.doesNotMatch(hideLocal(p), /sam|Doe/, p);
+  // An address cut at the end of a kept text.
+  assert.equal(hideLocal("from name.surname@exa"), "from (email hidden)");
+});
+
+test("attrRows writes a short path under a home as ~", () => {
+  assert.deepEqual(attrRows([{ key: "note", value: "in /Users/x/dev/p" }], null), [["note", "in ~/dev/p"]]);
+  const [[, file]] = attrRows([{ key: "code.filepath", value: "C:/Users/sam/p/main.go" }], null);
+  assert.doesNotMatch(file, /sam/);
+});
+
+test("argsLine puts a call's arguments on one line as key=value, masked", () => {
+  assert.equal(argsLine("{}"), "");
+  assert.equal(argsLine('{"repo":"01a2","path":"main.go","content":true,"limit":3}'), "repo=01a2 path=main.go content=true limit=3");
+  assert.equal(argsLine('{"name":"hot_files","args":{"limit":3}}'), 'name=hot_files args={"limit":3}');
+  assert.equal(argsLine('{"sql":"select count(*) as n from commits","x":""}'), 'sql="select count(*) as n from commits" x=""');
+  assert.equal(argsLine('{"path":"/Users/x/work/app/main.go","text":"dev@example.com file:///Users/x/work/app"}'), 'path=~/work/app/main.go text="(email hidden) ~/work/app"');
+  // Cut arguments are not one JSON value: kept on one line as they were, masked.
+  assert.equal(argsLine('{"text":"a\n  b /Users/x/q'), '{"text":"a b ~/q');
+  // A key or a string that is not one bare word is quoted, so the line reads back.
+  assert.equal(argsLine('{"a b":1}'), '"a b"=1');
+  assert.equal(argsLine('{"s":"say\\"hi\\""}'), 's="say\\"hi\\""');
+});
+
+test("answerSummary says what a call answered in a few words", () => {
+  const ok = (result: string, result_cut = false) => answerSummary({ error: "", result, result_cut });
+  assert.equal(answerSummary({ error: "Users is not in the tree of /Users/x/a", result: "", result_cut: false }), "Users is not in the tree of ~/a");
+  assert.equal(ok('{"columns":["n"],"rows":[[77]],"truncated":false}'), "1 row");
+  assert.equal(ok('{"columns":["n"],"rows":[[1],[2]],"truncated":true}'), "2 rows, cut");
+  assert.equal(ok('{"groups":[{"kind":"A","total":"3"},{"kind":"B","total":"0"},{"kind":"C"}]}'), "3 hits");
+  assert.equal(ok('{"commit":"6afb","entry":{"path":"main.go","lines":"54"},"content":"x"}'), "main.go, 54 lines");
+  assert.equal(ok('{"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
+  assert.equal(ok('{"repositories":[{"id":"1"}]}'), "repositories: 1");
+  // An empty list first, a total sent as text: the list with items, counted.
+  assert.equal(ok('{"warnings":[],"files":[{"path":"a.go"},{"path":"b.go"}],"total":"2"}'), "files: 2");
+  assert.equal(ok('{"files":[{"path":"a.go"}],"total":null}'), "files: 1");
+  assert.equal(ok('{"ok":true}'), '{"ok":true}');
+  assert.equal(ok('{"functions":[{"name":"a"', true), '{"functions":[{"name":"a"');
+  assert.equal(ok("", true), "too big to keep");
+  assert.equal(ok(""), "");
+});
+
+test("runTitle reads the first line of the prompt, masked and cut", () => {
+  assert.equal(runTitle([]), "");
+  assert.equal(runTitle([{ kind: "state", text: "x" }]), "");
+  assert.equal(runTitle([{ kind: "prompt", text: "\n  Fix   the build in /Users/someone/src/app\nthen test" }]), "Fix the build in ~/src/app");
+  const t = runTitle([{ kind: "prompt", text: "a".repeat(200) }]);
+  assert.equal(t.length, RUN_TITLE);
+  assert.ok(t.endsWith("…"));
+});
+
+test("runChanges reads the last patch event and never its hash", () => {
+  assert.equal(runChanges([{ kind: "answer", text: "ok" }]), null);
+  const c = runChanges([
+    { kind: "patch", text: "files: old.go\ncommands: none\nhosts: none\nbase: abc\ndiff sha256: 00" },
+    {
+      kind: "patch",
+      text: "files: a.go, b/c.ts\ncommands: go test ./...; git diff\nhosts: proxy.golang.org\nrefused hosts: evil.example\nbase: 1234\ndiff sha256: ff (too large to send)\nsome lists are cut at their cap",
+    },
+  ]);
+  assert.deepEqual(c, {
+    files: ["a.go", "b/c.ts"],
+    commands: ["go test ./...", "git diff"],
+    hosts: ["proxy.golang.org"],
+    refused: ["evil.example"],
+    tooLarge: true,
+    cut: true,
+  });
+  const none = runChanges([{ kind: "patch", text: "files: none\ncommands: none\nhosts: none\nbase: x\ndiff sha256: 00" }]);
+  assert.deepEqual(none, { files: [], commands: [], hosts: [], refused: [], tooLarge: false, cut: false });
+  assert.ok(!JSON.stringify(none).includes("sha256"));
+});
+
+test("toolTally counts calls and failures and names the last failure", () => {
+  assert.deepEqual(toolTally([]), { calls: 0, failed: 0, lastFailed: "" });
+  const t = toolTally([
+    { kind: "tool_call", text: "read_file {}", seq: "2" },
+    { kind: "tool_result", text: "read_file failed: no such file", seq: "3" },
+    { kind: "tool_call", text: "run {}", seq: "4" },
+    { kind: "tool_result", text: "run: ok", seq: "5" },
+    { kind: "tool_call", text: "run {}", seq: "6" },
+    { kind: "tool_result", text: "run failed: exit 1", seq: "7" },
+  ]);
+  assert.deepEqual(t, { calls: 3, failed: 2, lastFailed: "7" });
+});
+
+test("keepsNoText follows the proto secret hint, p2p invites and sign-ins included", () => {
+  for (const t of ["p2p_create_invite", "p2p_join_network", "identity_create_sign_in_challenge"]) assert.equal(keepsNoText(t), true, t);
+  for (const t of ["p2p_list_networks", "source_run_query", ""]) assert.equal(keepsNoText(t), false, t);
 });

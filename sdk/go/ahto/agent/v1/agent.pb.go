@@ -1242,9 +1242,13 @@ type Run struct {
 	// What the CLI says the run cost, in US dollars, when it says; 0 otherwise.
 	CostUsd float64 `protobuf:"fixed64,20,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
 	// How many rounds the agent took.
-	Turns         int32 `protobuf:"varint,21,opt,name=turns,proto3" json:"turns,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Turns int32 `protobuf:"varint,21,opt,name=turns,proto3" json:"turns,omitempty"`
+	// How many tool calls the agent made, and how many of them failed. Counted from the
+	// run's tool_call and tool_result events; set when the run ends.
+	ToolCalls       int32 `protobuf:"varint,22,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
+	FailedToolCalls int32 `protobuf:"varint,23,opt,name=failed_tool_calls,json=failedToolCalls,proto3" json:"failed_tool_calls,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
@@ -1424,6 +1428,20 @@ func (x *Run) GetTurns() int32 {
 	return 0
 }
 
+func (x *Run) GetToolCalls() int32 {
+	if x != nil {
+		return x.ToolCalls
+	}
+	return 0
+}
+
+func (x *Run) GetFailedToolCalls() int32 {
+	if x != nil {
+		return x.FailedToolCalls
+	}
+	return 0
+}
+
 // RunEvent is one entry of a run's log.
 type RunEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1544,7 +1562,11 @@ type ListRunsRequest struct {
 	// At most this many runs; 0 means 50, and more than 200 means 200.
 	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
-	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageToken string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Only the runs this peer holds or held: a dispatch peer's name from
+	// agents.dispatch.peers (the runs a sandbox VM there ran), or this server's peer id.
+	// Empty for all.
+	Peer          string `protobuf:"bytes,5,opt,name=peer,proto3" json:"peer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1603,6 +1625,13 @@ func (x *ListRunsRequest) GetPageSize() int32 {
 func (x *ListRunsRequest) GetPageToken() string {
 	if x != nil {
 		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListRunsRequest) GetPeer() string {
+	if x != nil {
+		return x.Peer
 	}
 	return ""
 }
@@ -1868,7 +1897,7 @@ var File_ahto_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x19ahto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n" +
+	"\x19ahto/agent/v1/agent.proto\x12\rahto.agent.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd5\x01\n" +
 	"\x05Agent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
@@ -1882,11 +1911,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x11ListAgentsRequest\"g\n" +
 	"\x12ListAgentsResponse\x12,\n" +
 	"\x06agents\x18\x01 \x03(\v2\x14.ahto.agent.v1.AgentR\x06agents\x12#\n" +
-	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\x97\x02\n" +
+	"\rdefault_agent\x18\x02 \x01(\tR\fdefaultAgent\"\x9c\x02\n" +
 	"\n" +
 	"RunRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x14\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\x06prompt\x18\x02 \x01(\tB\x03\xe0A\x02R\x06prompt\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n" +
 	"\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n" +
 	"\x03dir\x18\x05 \x01(\tR\x03dir\x12\x1b\n" +
@@ -1899,11 +1928,11 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\fegress_hosts\x18\v \x03(\tR\vegressHosts\"P\n" +
 	"\vRunResponse\x12*\n" +
 	"\x05event\x18\x01 \x01(\v2\x14.ahto.agent.v1.EventR\x05event\x12\x15\n" +
-	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\x97\x02\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\"\x9c\x02\n" +
 	"\n" +
 	"AskRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12\x14\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\x06prompt\x18\x02 \x01(\tB\x03\xe0A\x02R\x06prompt\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12\x16\n" +
 	"\x06system\x18\x04 \x01(\tR\x06system\x12\x10\n" +
 	"\x03dir\x18\x05 \x01(\tR\x03dir\x12\x1b\n" +
@@ -1965,7 +1994,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x03 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x04 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xfb\x05\n" +
+	"\x05turns\x18\x05 \x01(\x05R\x05turns\"\xc6\x06\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x12\n" +
@@ -1993,7 +2022,10 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\routput_tokens\x18\x12 \x01(\x03R\foutputTokens\x12#\n" +
 	"\rcached_tokens\x18\x13 \x01(\x03R\fcachedTokens\x12\x19\n" +
 	"\bcost_usd\x18\x14 \x01(\x01R\acostUsd\x12\x14\n" +
-	"\x05turns\x18\x15 \x01(\x05R\x05turnsB\f\n" +
+	"\x05turns\x18\x15 \x01(\x05R\x05turns\x12\x1d\n" +
+	"\n" +
+	"tool_calls\x18\x16 \x01(\x05R\ttoolCalls\x12*\n" +
+	"\x11failed_tool_calls\x18\x17 \x01(\x05R\x0ffailedToolCallsB\f\n" +
 	"\n" +
 	"_exit_code\"\xc3\x01\n" +
 	"\bRunEvent\x12\x15\n" +
@@ -2004,22 +2036,23 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x12\n" +
 	"\x04peer\x18\a \x01(\tR\x04peer\x12\x12\n" +
-	"\x04text\x18\b \x01(\tR\x04text\"{\n" +
+	"\x04text\x18\b \x01(\tR\x04text\"\x8f\x01\n" +
 	"\x0fListRunsRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x16\n" +
 	"\x06states\x18\x02 \x03(\tR\x06states\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x04 \x01(\tR\tpageToken\"b\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x12\n" +
+	"\x04peer\x18\x05 \x01(\tR\x04peer\"b\n" +
 	"\x10ListRunsResponse\x12&\n" +
 	"\x04runs\x18\x01 \x03(\v2\x12.ahto.agent.v1.RunR\x04runs\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x1f\n" +
-	"\rGetRunRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"6\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"$\n" +
+	"\rGetRunRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"6\n" +
 	"\x0eGetRunResponse\x12$\n" +
-	"\x03run\x18\x01 \x01(\v2\x12.ahto.agent.v1.RunR\x03run\"Y\n" +
-	"\x14ListRunEventsRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\x03run\x18\x01 \x01(\v2\x12.ahto.agent.v1.RunR\x03run\"^\n" +
+	"\x14ListRunEventsRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\x12\x1b\n" +
 	"\tafter_seq\x18\x02 \x01(\x03R\bafterSeq\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"H\n" +
 	"\x15ListRunEventsResponse\x12/\n" +

@@ -13,7 +13,7 @@ func TestMemberViewBothLogs(t *testing.T) {
 	live, expired, revoked, unknown := randomID(t), randomID(t), randomID(t), randomID(t)
 	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 
-	key, _, v1 := testCA(t)
+	key, _, v1 := testMeshCA(t)
 	for _, a := range []struct {
 		id  peer.ID
 		exp time.Time

@@ -65,6 +65,10 @@ type Server struct {
 
 	blobs blobs
 
+	// columnDocs gives the column descriptions of the functions that write tables, by
+	// table then column (SetColumnDocs); nil before the function service is wired.
+	columnDocs func() map[string]map[string]string
+
 	// sync runs the add, sync and remove jobs and the sync schedule (src/syncer).
 	sync *syncer.Syncer
 	// hookSecret is lake.webhook's secret; nil leaves the webhook route out (hook.go).
@@ -75,6 +79,8 @@ type Server struct {
 	public atomic.Bool
 	// queries holds one token for each client SQL query running in public mode.
 	queries chan struct{}
+	// workers holds one token for each query worker running, in every mode (isolate.go).
+	workers chan struct{}
 	// runs is the agent run table a network admin's SQL and the run built-ins read
 	// (SetRuns, runs.go); nil on a gateway that keeps none.
 	runs atomic.Pointer[runTable]
@@ -85,9 +91,17 @@ type Server struct {
 
 	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
 	// that depend on a commit or a snapshot only (code scans, security analyses,
-	// repository stats) across manifests, since neither ever changes.
+	// repository stats) across manifests, since neither ever changes; and the answers of
+	// GetFile, by the snapshot and the logins files they were read from (Server.file).
 	flights flights
 	kept    *lru
+	// codeIndexes are the code indexes of Search (codeindex.go), by repository and commit,
+	// bounded by lake.limits.search_memory; nil when that is 0. codeIndexLimit is the
+	// most text one index takes.
+	codeIndexes    *lru
+	slotMu         sync.Mutex
+	slots          map[string]string // the key each slot of codeIndexes holds (index)
+	codeIndexLimit int64
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -114,6 +128,12 @@ type state struct {
 	// feeds names the advisory, KEV and EPSS files of the manifest (feedsOf): a security
 	// analysis depends on them and on the commit only.
 	feeds string
+	// logins names the author_logins files of the manifest (loginsOf): a file answer kept
+	// across manifests (Server.file) is read again when they change.
+	logins string
+	// stamps are the search index stamps counted in this state (searchStamp).
+	stampMu sync.Mutex
+	stamps  map[string]string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -125,6 +145,10 @@ type state struct {
 	// arrows keeps the Arrow IPC bytes of the named routes of the Arrow surface (arrow.go).
 	arrows *lru
 }
+
+// SetColumnDocs lets GetSchema describe the columns of the fn_ tables from the loaded
+// functions' manifests (function.Server.ColumnDocs). Call it before serving.
+func (s *Server) SetColumnDocs(f func() map[string]map[string]string) { s.columnDocs = f }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
 // call; version goes into the ETags of the REST answers.
@@ -142,9 +166,14 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries),
-		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}, nil
+	srv := &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries, s.Limits.Answers().Kept),
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning)),
+		workers: make(chan struct{}, workerSlots(s.Limits))}
+	if n := s.Limits.SearchBytes(); n > 0 {
+		srv.codeIndexes, srv.codeIndexLimit = newWholeLRU(codeIndexEntries, n), n-n/4 // room for the paths and filters
+	}
+	return srv, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
@@ -267,7 +296,8 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		closeLakes()
 		return nil, nil
 	}
-	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(ms...)}
+	ans := s.settings.Limits.Answers()
+	st := &state{seq: seq, lakeID: strings.Join(ids, "+"), at: strings.Join(at, " "), lakes: ls, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries, ans.State), lapses: newLRU(lapseEntries, ans.Lapses), arrows: newLRU(arrowEntries, ans.Arrows), feeds: feedsOf(ms...), logins: loginsOf(ms...)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

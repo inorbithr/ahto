@@ -169,7 +169,7 @@ surface can be reached around it:
 - `callerOf` reads the header into `Caller.WriteToken`; the gateway never forwards it to a
   backend. `Settings.WriteToken` carries it; the CLI mints one for a loopback gateway without
   identity (config, else `$AHTO_WRITE_TOKEN`, else persisted `0600` under the data dir) and
-  logs it once.
+  says once that it made one (never the value; see the 2026-12-02 section).
 - Clients send it: `.mcp.json` sets the header from `$AHTO_WRITE_TOKEN`, `scripts/dev-all.sh`
   pins and exports one for the dev session. The UI's own `api.ts` header wiring is handed to
   the UI session (it owns `ui/app`).
@@ -382,3 +382,56 @@ path). The gateway's untrusted-input surfaces are, on this evidence, well-harden
 already threat-modeled by their authors. No further golden fix is warranted from this review;
 a later pass could examine idempotency/replay of writes and the identity/p2p multi-party
 admission path, which this review did not reach.
+
+## Follow-up (2026-12-02): the write token was logged, and the registration hint failed
+
+Found:
+
+- The first mint of the write token logged its value at info level to stderr
+  (`AHTO_WRITE_TOKEN=<token>`, cli/settings.go). It fired on `ahto serve` and on any command
+  that builds a gateway. With no data dir a fresh token was minted and logged on every run.
+- The refusal text for a write without the token (src/protocol/invoke.go) and the argv that
+  `ahto setup` runs for Claude Code and Gemini CLI put `--header` before the server name.
+  `--header` takes several values, so it swallowed the name and URL and the command failed.
+
+Why it matters: the token is the write gate (ADR 0027, RFC 0035) and MCP headers are secrets
+(ADR 0022). Anyone who could read the logs, such as a terminal, journald or a log file, could
+write to the gateway.
+
+Changed:
+
+- The log line now says a write token was created, where it is kept (the file beside the
+  lake, or that it lasts this run when there is no data dir) and that `ahto write-token`
+  prints it. The value is never logged. `ahto write-token` still prints it on stdout, on
+  purpose. A test mints a token with the logger writing to a buffer and asserts the value is
+  absent and the message present.
+- `--header` now goes last in the refusal text and in the `claude` and `gemini` argv, with
+  tests for both.
+- Left for the follow-up below: `scripts/dev-all.sh` still printed the per-session dev token
+  (issue 342).
+
+A token that was already logged should be replaced: delete the `write-token` file beside the
+lake, restart `ahto serve`, then register clients again (`ahto setup`, or the `claude mcp add`
+line in the refusal text) so they carry the new token. A token set through `$AHTO_WRITE_TOKEN`
+or the config is replaced there instead.
+
+## Follow-up (2026-12-02): `scripts/dev-all.sh` printed the dev token (issue 342)
+
+Asked: generate and export the dev token without printing it, as the gateway's first mint
+already does.
+
+Found: the script echoed `export AHTO_WRITE_TOKEN=<value>` on every start, so the value
+reached scrollback and any captured output, the same exposure the gateway log line had. The
+earlier note above called that a developer's own terminal, which is not safe once output is
+piped to a file or a CI log. No other file under `scripts/` and no `mise.toml` task prints a
+token (`webhook-forward.sh` prints the path of its secret file, never the value).
+
+Decided: the script prints that a token was created, that it is exported as
+`AHTO_WRITE_TOKEN` to the gateway and the UI dev server, and that it is not shown. A token
+already set in `$AHTO_WRITE_TOKEN` is used as it is and nothing is printed. A script cannot
+export into the shell that started it, so a client in another shell gets the same value by
+exporting its own token before running the script; the message says so.
+
+Built: the echo is replaced by that message, inside the branch that generates the token.
+Checked by running the token block with the variable unset: the 64 character value was not
+in the output (`bash -n` and shellcheck clean).

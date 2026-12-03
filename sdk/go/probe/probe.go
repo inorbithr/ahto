@@ -147,6 +147,12 @@ func Start(ctx context.Context, cfg Config) (*Agent, error) {
 		resource: &resourcepb.Resource{Attributes: attrs},
 		q:        make(chan *logspb.LogRecord, queueSize), flushc: make(chan flushReq), stop: stop, done: make(chan struct{}),
 	}
+	regMu.Lock()
+	current = a
+	for _, s := range registry {
+		a.adopt(s)
+	}
+	regMu.Unlock()
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); a.poll(ctx) }()
@@ -162,12 +168,43 @@ func (a *Agent) Site(file string, line int) *Site {
 	if a == nil {
 		return nil
 	}
-	s := &Site{a: a, file: file, line: int32(line)} //nolint:gosec // a line number fits
+	s := &Site{file: file, line: int32(line)} //nolint:gosec // a line number fits
+	s.a.Store(a)
 	a.mu.Lock()
 	a.sites = append(a.sites, s)
 	s.arm(a.live)
 	a.mu.Unlock()
 	return s
+}
+
+var (
+	regMu    sync.Mutex
+	registry []*Site // sites made with SiteAt, which the next Start adopts
+	current  *Agent  // the agent Start made last and Close has not stopped
+)
+
+// SiteAt is Site on the agent Start made last, for code the build rewriter placed sites
+// in (src/debug/rewrite): it runs at package start up, before the service starts its
+// agent. The site is off until an agent starts, and then follows it; a second Start
+// takes the sites over.
+func SiteAt(file string, line int) *Site {
+	s := &Site{file: file, line: int32(line)} //nolint:gosec // a line number fits
+	regMu.Lock()
+	defer regMu.Unlock()
+	registry = append(registry, s)
+	if current != nil {
+		current.adopt(s)
+	}
+	return s
+}
+
+// adopt makes s one of a's sites.
+func (a *Agent) adopt(s *Site) {
+	s.a.Store(a)
+	a.mu.Lock()
+	a.sites = append(a.sites, s)
+	s.arm(a.live)
+	a.mu.Unlock()
 }
 
 // Refresh asks the gateway for the build's probes now and arms the sites they name. On an
@@ -215,6 +252,11 @@ func (a *Agent) Close(ctx context.Context) error {
 		a.stop()
 		<-a.done
 		a.apply(nil)
+		regMu.Lock()
+		if current == a {
+			current = nil
+		}
+		regMu.Unlock()
 	})
 	return err
 }
@@ -363,7 +405,7 @@ func (a *Agent) post(ctx context.Context, recs []*logspb.LogRecord) error {
 
 // Site is one line of the service where a probe may be set. A nil *Site is always off.
 type Site struct {
-	a     *Agent
+	a     atomic.Pointer[Agent] // nil until an agent starts, for a site made with SiteAt
 	file  string
 	line  int32
 	armed atomic.Pointer[armed]
@@ -376,24 +418,41 @@ type armed struct {
 	left              atomic.Int32
 }
 
+// hot counts the sites that have a probe set, over all agents. Zero means no site is
+// on and no recording runs: a recording begins at a site with a probe, so it needs one
+// of them to be set. It is the one load On makes when nothing is armed (issue 435). It
+// may count a site whose hits are used up until the next poll disarms it, never the
+// other way round.
+var hot atomic.Int64
+
 // On says whether a probe is set here, or a recording is running and this site may be
-// one of its steps. With neither it is two atomic loads: put the Hit call, and the work of
-// making its values, behind it.
+// one of its steps. With no probe set on any site it is one atomic load of a counter all
+// sites share, small enough for the compiler to inline: put the Hit call, and the work
+// of making its values, behind it.
 func (s *Site) On() bool {
+	if hot.Load() == 0 {
+		return false
+	}
+	return s.on()
+}
+
+// on is On with a probe set somewhere.
+func (s *Site) on() bool {
 	if s == nil {
 		return false
 	}
 	if p := s.armed.Load(); p != nil && p.left.Load() > 0 {
 		return true
 	}
-	if s.a == nil {
+	a := s.a.Load()
+	if a == nil {
 		return false
 	}
-	if r := s.a.rec.Load(); r != nil {
+	if r := a.rec.Load(); r != nil {
 		if time.Now().Before(r.until) {
 			return true
 		}
-		s.a.rec.CompareAndSwap(r, nil)
+		a.rec.CompareAndSwap(r, nil)
 	}
 	return false
 }
@@ -406,7 +465,11 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 		return
 	}
 	defer func() { _ = recover() }()
-	if r := s.a.rec.Load(); r != nil && s.a.follow(ctx, s, r, vars) {
+	a := s.a.Load()
+	if a == nil {
+		return
+	}
+	if r := a.rec.Load(); r != nil && a.follow(ctx, s, r, vars) {
 		return
 	}
 	p := s.armed.Load()
@@ -415,17 +478,21 @@ func (s *Site) Hit(ctx context.Context, vars ...Var) {
 	}
 	now := time.Now()
 	if !p.expires.IsZero() && now.After(p.expires) {
-		s.armed.CompareAndSwap(p, nil)
+		if s.armed.CompareAndSwap(p, nil) {
+			hot.Add(-1)
+		}
 		return
 	}
 	if p.kind == "record" {
-		s.a.begin(ctx, s, p, now, vars)
+		a.begin(ctx, s, p, now, vars)
 		return
 	}
 	if p.left.Add(-1) < 0 {
 		return
 	}
-	s.a.send(s.a.record(ctx, s, p, now, vars))
+	rec := a.record(ctx, s, p, now, vars)
+	rec.Attributes = append(rec.Attributes, at(userStack(), goid(), true)...)
+	a.send(rec)
 }
 
 // send queues a record without blocking; with the queue full it is dropped.
@@ -449,10 +516,15 @@ func (s *Site) arm(live []Probe) {
 		}
 		ar := &armed{id: p.ID, kind: p.Kind, message: p.Message, expires: p.ExpireTime}
 		ar.left.Store(max(p.MaxHits-p.Hits, 0))
-		s.armed.Store(ar)
+		hot.Add(1) // before the store, so a site that is on is always counted
+		if s.armed.Swap(ar) != nil {
+			hot.Add(-1)
+		}
 		return
 	}
-	s.armed.Store(nil)
+	if s.armed.Swap(nil) != nil {
+		hot.Add(-1)
+	}
 }
 
 // matches says whether the runtime path file is the repository path rel: equal, or ending

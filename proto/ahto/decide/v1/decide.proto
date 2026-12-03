@@ -20,6 +20,7 @@ syntax = "proto3";
 package ahto.decide.v1;
 
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 
 option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/decide/v1;decidev1";
 
@@ -76,8 +77,10 @@ message DecideRequest {
   string state = 1;
   // The questions, by name (letters, digits, - and _, up to 64). The answers come back
   // under the same names. At most 32.
-  map<string, Question> questions = 2;
-  // The provider for this call: local, jev or agent. Empty uses decide.provider.
+  map<string, Question> questions = 2 [(google.api.field_behavior) = REQUIRED];
+  // The provider for this call: local, jev, agent or human, or an order such as agent,human.
+  // The first answers every question; each later one gets only what the one before abstained
+  // on, so a person is asked only what the agent could not decide. Empty uses decide.provider.
   string provider = 3;
   // Abstain below this confidence, 0 to 1. Unset uses decide.threshold, for every provider;
   // 0 never abstains.
@@ -101,8 +104,8 @@ message Question {
 message DecideResponse {
   // One answer per question, by the question's name.
   map<string, Answer> answers = 1;
-  // The provider that answered: local, jev or agent. After a fallback, the one that
-  // answered.
+  // The provider that answered: local, jev, agent or human. After a fallback, the one that
+  // answered. For an order it is the whole order, such as agent,human.
   string provider = 2;
   // The model that answered, as the provider names it.
   string model = 3;
@@ -112,18 +115,18 @@ message DecideResponse {
   // open.
   string decision_id = 5;
   // Whether the probabilities and the confidence are calibrated: true for a decision model
-  // (local, jev), false for the agent provider, whose numbers are what a language model
-  // says about itself. Treat an uncalibrated confidence as a rough ordering, not a chance.
+  // (local, jev), false for the agent and human providers (a language model's own numbers,
+  // or a person's certainty). Treat an uncalibrated confidence as a rough ordering, not a chance.
   bool calibrated = 6;
 }
 
 // RecordOutcomeRequest is the input of RecordOutcome.
 message RecordOutcomeRequest {
   // The decision, as DecideResponse.decision_id gave it.
-  string decision_id = 1;
+  string decision_id = 1 [(google.api.field_behavior) = REQUIRED];
   // What really happened, by question name: a choice's option, a score's position counted
   // from 0, or true or false for a bool. Replaces any outcome recorded before.
-  map<string, string> outcomes = 2;
+  map<string, string> outcomes = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 // RecordOutcomeResponse is the output of RecordOutcome.

@@ -111,6 +111,10 @@ func TestSetGuardiansRefused(t *testing.T) {
 		"k at half":       {Guardians: keys[:4], Threshold: 2},
 		"k past n":        {Guardians: keys[:3], Threshold: 4},
 		"k negative":      {Guardians: keys[:3], Threshold: -1},
+		"1 of 1":          {Guardians: keys[:1], Threshold: 1},
+		"2 of 3":          {Guardians: keys[:3], Threshold: 2},
+		"3 of 3":          {Guardians: keys[:3], Threshold: 3},
+		"3 of 5":          {Guardians: keys[:5], Threshold: 3},
 		"33 guardians":    {Guardians: keys, Threshold: 17},
 		"duplicate key":   {Guardians: with(keys[0], keys[0], keys[1]), Threshold: 2},
 		"P-256 key":       {Guardians: with(&identityv1.Guardian{KeyType: identityv1.KeyType_KEY_TYPE_P256, PublicKey: make([]byte, 65)}), Threshold: 1},
@@ -161,13 +165,13 @@ func TestGuardianQuorum(t *testing.T) {
 	var next []*identityv1.Guardian
 	var nextKeys []byte
 	var nextPriv []ed25519.PrivateKey
-	for _, label := range []string{"Ana", "Ivo", ""} {
+	for _, label := range []string{"Ana", "Ivo", "", "Eli"} {
 		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 		nextPriv = append(nextPriv, priv)
 		next = append(next, &identityv1.Guardian{Label: label, KeyType: identityv1.KeyType_KEY_TYPE_ED25519, PublicKey: pub})
 		nextKeys = append(nextKeys, pub...)
 	}
-	set, err := f.client.SetGuardians(as, &identityv1.SetGuardiansRequest{Guardians: next, Threshold: 2})
+	set, err := f.client.SetGuardians(as, &identityv1.SetGuardiansRequest{Guardians: next, Threshold: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +179,7 @@ func TestGuardianQuorum(t *testing.T) {
 	q, network, err := p2p.ParseQuorum(change.GetPayload())
 	exp := f.clock.Add(p2p.MaxQuorumAge)
 	if err != nil || network != "acme" || q.Kind != p2p.KindGuardians || hex.EncodeToString(q.ID[:]) != change.GetId() ||
-		!bytes.Equal(q.Keys, nextKeys) || q.K != 2 || !slices.Equal(q.Labels, []string{"Ana", "Ivo", ""}) || q.Expires != exp.Unix() {
+		!bytes.Equal(q.Keys, nextKeys) || q.K != 3 || !slices.Equal(q.Labels, []string{"Ana", "Ivo", "", "Eli"}) || q.Expires != exp.Unix() {
 		t.Fatalf("payload %+v of %q: %v", q, network, err)
 	}
 	if change.GetKind() != identityv1.QuorumRequest_KIND_GUARDIAN_CHANGE || change.GetState() != identityv1.QuorumRequest_STATE_OPEN ||
@@ -246,7 +250,12 @@ func TestGuardianQuorum(t *testing.T) {
 	}
 
 	// A second change is opened; the first reaches k and voids it.
-	other, err := f.client.SetGuardians(as, &identityv1.SetGuardiansRequest{Guardians: next[:1], Threshold: 1})
+	var otherSet []*identityv1.Guardian
+	for i := 4; i < 8; i++ {
+		_, pub := guardian(i)
+		otherSet = append(otherSet, &identityv1.Guardian{KeyType: identityv1.KeyType_KEY_TYPE_ED25519, PublicKey: pub})
+	}
+	other, err := f.client.SetGuardians(as, &identityv1.SetGuardiansRequest{Guardians: otherSet, Threshold: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +278,7 @@ func TestGuardianQuorum(t *testing.T) {
 		}
 	}
 	l = list()
-	if len(l.GetGuardians()) != 3 || l.GetThreshold() != 2 || len(l.GetOpenRequests()) != 0 {
+	if len(l.GetGuardians()) != 4 || l.GetThreshold() != 3 || len(l.GetOpenRequests()) != 0 {
 		t.Fatalf("after the change: %v", l)
 	}
 	for i, g := range l.GetGuardians() {
@@ -310,7 +319,7 @@ func TestGuardianQuorum(t *testing.T) {
 			t.Fatalf("signature handed in by %q", ev.GetActorPersonId())
 		}
 	}
-	if seen["guardians.propose"] != 2 || seen["rehearsal.start"] != 2 || seen["quorum.sign"] != 9 || seen["unknown"] != 0 {
+	if seen["guardians.propose"] != 2 || seen["rehearsal.start"] != 2 || seen["quorum.sign"] != 10 || seen["unknown"] != 0 {
 		t.Fatalf("audit actions %v", seen)
 	}
 }

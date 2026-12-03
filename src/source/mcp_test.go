@@ -104,12 +104,7 @@ func TestMCPLinePages(t *testing.T) {
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, false)
 	f := serveSettings(t, w, s)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+	session := mcpSession(t, f.url, "", nil)
 
 	const maxBytes = 4096
 	call := func(tool string, args map[string]any) []byte {
@@ -175,11 +170,7 @@ func TestMCPLinePages(t *testing.T) {
 
 	// Both tools take no skip: it is not in their full schema (the brief list, the default,
 	// leaves max_bytes and skip out of every tool), and a call with it is refused.
-	full, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp?tools=full", DisableStandaloneSSE: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = full.Close() })
+	full := mcpSession(t, f.url, "?tools=full", nil)
 	tools, err := full.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)

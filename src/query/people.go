@@ -10,8 +10,10 @@ import (
 )
 
 // Where an Owner's name came from when it is not the name the commits carry
-// (Owner.NameFrom). Empty is the committed name.
+// (Owner.NameFrom). Empty is the committed name, which NameCommitted names.
 const (
+	// NameCommitted is the name the commits carry, as committed.
+	NameCommitted = ""
 	// NameMailmap is the proper name the repository's .mailmap gives the commit's name or
 	// email.
 	NameMailmap = "mailmap"
@@ -145,13 +147,93 @@ func (o *Owner) add(b Owner) {
 	}
 }
 
-// authorKey is the SQL that tells one author from another in a row of commits or
+// AuthorKeySQL is the SQL that tells one author from another in a row of commits or
 // path_changes aliased alias, as the counts of authors do: the email, or the name when the
-// email is NULL.
-func authorKey(alias string) string {
+// email is NULL or empty. It does not apply the .mailmap; Repo.authorKey builds on it.
+func AuthorKeySQL(alias string) string {
 	p := ""
 	if alias != "" {
 		p = alias + "."
 	}
-	return "coalesce(" + p + "author_email, " + p + "author_name)"
+	return "coalesce(nullif(" + p + "author_email, ''), " + p + "author_name)"
+}
+
+// authorKey is AuthorKeySQL after the repository's .mailmap has mapped the commit's name
+// and email, so two addresses the map joins count as one person (as Authors counts them).
+// The map is a VALUES relation the key looks up in a scalar subquery, which DuckDB plans as
+// one hash join however many entries the map has.
+func (r *Repo) authorKey(ctx context.Context, alias string) (string, error) {
+	raw := AuthorKeySQL(alias)
+	m, err := r.mappedKeys(ctx)
+	if err != nil || m == "" {
+		return raw, err
+	}
+	p := ""
+	if alias != "" {
+		p = alias + "."
+	}
+	return "coalesce((SELECT m.k FROM " + m + " WHERE m.n = coalesce(" + p + "author_name, '') AND m.e = coalesce(" +
+		p + "author_email, '')), " + raw + ")", nil
+}
+
+// mappedKeys is a SQL relation "(VALUES (name, email, key), ...) m(n, e, k)" with a row for
+// each distinct author (a NULL email is the empty one) the .mailmap changes, k being the key
+// of the mapped person (the mapped email, else the mapped name). It is empty when the map
+// changes no author. It is read once per Repo, and only for the commits of this repository.
+func (r *Repo) mappedKeys(ctx context.Context) (string, error) {
+	mm, err := r.mailmap(ctx)
+	if err != nil || mm.Len() == 0 {
+		return "", err
+	}
+	r.mmMu.Lock()
+	defer r.mmMu.Unlock()
+	if r.akRead {
+		return r.ak, nil
+	}
+	res, err := r.e.SQL(ctx, `SELECT DISTINCT author_name, author_email FROM commits
+WHERE commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?)`, r.Row.RepoID)
+	if err != nil {
+		return "", err
+	}
+	r.ak = mappedValues(mm, res.Rows)
+	r.akRead = true
+	return r.ak, nil
+}
+
+// mappedValues is the relation mappedKeys describes, for the rows (author_name,
+// author_email) of the repository's commits; empty when the map changes none of them.
+func mappedValues(mm *git.Mailmap, authors [][]any) string {
+	lit := func(s string) string {
+		return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), "'", "''") + "'"
+	}
+	var rows []string
+	seen := map[[2]string]bool{}
+	for _, row := range authors {
+		name, _ := row[0].(string)
+		email, _ := row[1].(string)
+		if seen[[2]string{name, email}] {
+			continue // NULL and empty are one row: a second would double the join
+		}
+		seen[[2]string{name, email}] = true
+		n, e, ok := mm.Map(name, email)
+		if !ok {
+			continue
+		}
+		key := n
+		if strings.TrimSpace(e) != "" {
+			key = e
+		}
+		own := name
+		if email != "" {
+			own = email
+		}
+		if key == "" || key == own {
+			continue // the same key as the commit's own
+		}
+		rows = append(rows, "("+lit(name)+", "+lit(email)+", "+lit(key)+")")
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return "(VALUES " + strings.Join(rows, ", ") + ") m(n, e, k)"
 }

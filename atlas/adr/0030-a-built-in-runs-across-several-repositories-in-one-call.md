@@ -37,4 +37,5 @@ repository a call, so a comparison cost one tool call per repository.
 
 ## Status log
 
+- 2026-12-02: a built-in that reads every repository unless one is named (`repo_summary`, `shared_authors`) is flagged `OptionalRepository`, not `NoRepository`, so `repositories` runs it per repository; see RFC 0009, correction of that date.
 - 2026-12-01: written and accepted with the PR that builds it.

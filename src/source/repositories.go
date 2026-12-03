@@ -206,6 +206,10 @@ type statsEntry struct {
 	stats *repoStats
 }
 
+// cacheSize is the size of a statsEntry in the kept cache. It is added empty and filled
+// once, so the weight is the size of a filled one: about a kilobyte, with a month each.
+func (*statsEntry) cacheSize() int64 { return 2048 }
+
 // repoStats is the stats of a repository in st for the current month, read once per
 // snapshot and month and kept across manifests (Server.kept); nil when the repository has
 // no snapshot or its stats cannot be read. A failed read is dropped, so the next call
@@ -387,18 +391,15 @@ var repoSummarySchema = arrow.NewSchema([]arrow.Field{
 // built-ins are when it is removed or has no snapshot.
 func (s *Server) repoSummary() function.Builtin {
 	return function.Builtin{
-		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, NoRepository: true,
+		Name: "repo_summary", Title: "Repositories at a glance", Category: function.CategoryHistory, OptionalRepository: true,
 		Description: "One row per repository the gateway lists, or the one named: commits and authors along the head's first-parent history, " +
 			"the first and last author time (unix seconds) and the head commit with its subject. A repository without a snapshot has empty counts.",
 		Tags:   []string{"repositories", "commits", "authors", "overview"},
 		Params: []function.Param{limitParam(100)},
-		Columns: []function.Col{{Name: "repo", Type: function.Text}, {Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
-			{Name: "first_time", Type: function.Int}, {Name: "last_time", Type: function.Int},
-			{Name: "last_commit", Type: function.Text}, {Name: "last_subject", Type: function.Text}},
+		Columns: []function.Col{{Name: "repo", Type: function.Text, Description: "the repository's name"}, {Name: "commits", Type: function.Int, Description: "commits along the head's first-parent history"}, {Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
+			{Name: "first_time", Type: function.Int, Description: "author time of the first commit, Unix seconds"}, {Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"},
+			{Name: "last_commit", Type: function.Text, Description: "the head commit's id"}, {Name: "last_subject", Type: function.Text, Description: "the head commit's subject line"}},
 		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
-			if call.Commit != "" {
-				return nil, status.Error(codes.InvalidArgument, "repo_summary reads each repository's head and takes no commit")
-			}
 			st, release, err := s.acquire(ctx)
 			if err != nil {
 				return nil, err
@@ -445,6 +446,61 @@ func (s *Server) repoSummary() function.Builtin {
 			rec := b.NewRecordBatch()
 			defer rec.Release()
 			return array.NewRecordReader(repoSummarySchema, []arrow.RecordBatch{rec})
+		},
+	}
+}
+
+// sharedAuthors is the shared_authors built-in: the people who committed to two or more
+// of the repositories ListRepositories lists, one row each, told apart as the author
+// counts are (query.AuthorKeySQL). A call that names a repository keeps the people of that
+// one only.
+func (s *Server) sharedAuthors() function.Builtin {
+	return function.Builtin{
+		Name: "shared_authors", Title: "Authors across repositories", Category: function.CategoryHistory, OptionalRepository: true,
+		Description: "The people who committed to two or more of the listed repositories, most repositories first: the repositories, " +
+			"their commits there and the author time (unix seconds) of the last one. With a repository, only the people who also committed to it. " +
+			"A fork shares its parent's commits, so the parent's authors show in both.",
+		Tags:   []string{"authors", "people", "repositories", "ownership", "multi-repo"},
+		Params: []function.Param{limitParam(100)},
+		Columns: []function.Col{{Name: "author", Type: function.Text, Description: "the person, named as author counts name them"},
+			{Name: "repo_count", Type: function.Int, Description: "how many of the listed repositories they committed to"},
+			{Name: "repos", Type: function.Text, Description: "the repositories, comma separated"},
+			{Name: "commits", Type: function.Int, Description: "distinct commits across them"},
+			{Name: "last_time", Type: function.Int, Description: "author time of the last commit, Unix seconds"}},
+		Run: func(ctx context.Context, call function.BuiltinCall) (array.RecordReader, error) {
+			return s.heldQuery(ctx, func(ctx context.Context) (*query.Engine, func(), string, []any, error) {
+				st, release, err := s.acquire(ctx)
+				if err != nil {
+					return nil, nil, "", nil, err
+				}
+				var focus any
+				if call.Repository != "" {
+					r, err := st.repo(call.Repository)
+					if err != nil {
+						release()
+						return nil, nil, "", nil, err
+					}
+					focus = r.Row.RepoID
+				}
+				values := make([]string, 0, len(st.live))
+				var args []any
+				for _, row := range st.live {
+					values = append(values, "(?::VARCHAR, ?::VARCHAR)")
+					args = append(args, row.RepoID, row.DisplayName)
+				}
+				if len(values) == 0 {
+					values = append(values, "(NULL::VARCHAR, NULL::VARCHAR)")
+				}
+				args = append(args, focus, focus)
+				return st.engine, release, `WITH live(repo_id, repo) AS (VALUES ` + strings.Join(values, ", ") + `),
+a AS (SELECT ` + query.AuthorKeySQL("c") + ` AS k, c.author_name, c.author_ts, c.commit_oid, l.repo, l.repo_id
+  FROM ` + lake.TableRepoCommits + ` rc JOIN live l ON l.repo_id = rc.repo_id JOIN commits c ON c.commit_oid = rc.commit_oid)
+SELECT ` + query.HideEmailsSQL("arg_max(author_name, author_ts)") + ` AS author, count(DISTINCT repo) AS repo_count,
+  string_agg(DISTINCT repo, ', ' ORDER BY repo) AS repos, count(DISTINCT commit_oid) AS commits, max(author_ts) AS last_time
+FROM a WHERE k IS NOT NULL GROUP BY k
+HAVING count(DISTINCT repo) >= 2 AND (?::VARCHAR IS NULL OR bool_or(repo_id = ?))
+ORDER BY repo_count DESC, commits DESC, author LIMIT ` + limit(call), args, nil
+			})
 		},
 	}
 }

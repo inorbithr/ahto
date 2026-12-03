@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -16,8 +17,10 @@ import (
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
+	"google.golang.org/protobuf/proto"
 
 	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/nodestats"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/perf"
@@ -28,7 +31,7 @@ import (
 func NodeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:     "node",
-		Category: "Serve",
+		Category: "Gateway",
 		Usage:    "what this node reports about itself",
 		Commands: []*ucli.Command{nodeStatsCommand()},
 	}
@@ -81,11 +84,15 @@ func nodeStatsVerifyCommand() *ucli.Command {
 		Description: "Checks the schema, the domain and the signature over the body, and prints the " +
 			"network's fingerprint and the peer ID of the key that signed. A signature proves the body " +
 			"is unchanged since that key signed it, not whose key it is or that the figures are honest: " +
-			"--fingerprint also refuses a document from another network.",
+			"--fingerprint also refuses a document from another network. When the gateway on this machine " +
+			"(--listen) runs that network, it also asks the membership log whether the key was a live " +
+			"member at measured_at, and refuses a key that was not. With no gateway reachable it prints " +
+			"that membership was not checked.",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "fingerprint", Usage: "refuse the document unless it names this network's fingerprint"},
+			listenFlag,
 		},
-		Action: func(_ context.Context, cmd *ucli.Command) error {
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if cmd.Args().Len() != 1 {
 				return errors.New("node stats verify: give one file, or - for standard input")
 			}
@@ -101,8 +108,13 @@ func nodeStatsVerifyCommand() *ucli.Command {
 				return fmt.Errorf("node stats verify: the document names network %s, not %s", orNone(d.Fingerprint), want)
 			}
 			key, _ := hex.DecodeString(d.Key) // Verify decoded it already
-			_, err = fmt.Fprintf(cmd.Writer, "signature:   ok\nfingerprint: %s\npeer:        %s\nmeasured_at: %s\n",
-				orNone(d.Fingerprint), keyPeer(key), body.MeasuredAt)
+			peerID := keyPeer(key)
+			member, err := checkMembership(ctx, cmd, d, key, body.MeasuredAt)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.Writer, "signature:   ok\nfingerprint: %s\npeer:        %s\nmeasured_at: %s\nmembership:  %s\n",
+				orNone(d.Fingerprint), peerID, body.MeasuredAt, member)
 			return err
 		},
 	}
@@ -115,21 +127,79 @@ func fetchNodeStats(ctx context.Context, cmd *ucli.Command, window int) (*nodest
 	if err != nil {
 		return nil, err
 	}
-	url := base + "/v1/debug/node/stats?window_seconds=" + strconv.Itoa(window)
 	var res debugv1.GetNodeStatsResponse
-	_, err = callProto(ctx, http.MethodGet, url, "", nil, &res)
-	if ge := (*gatewayError)(nil); errors.As(err, &ge) && ge.status == http.StatusUnauthorized {
-		session, serr := ownerSession(ctx, base)
-		if serr != nil {
-			return nil, serr
-		}
-		_, err = callProto(ctx, http.MethodGet, url, session, nil, &res)
-	}
-	if err != nil {
+	if err := getAsOwner(ctx, base, "/v1/debug/node/stats?window_seconds="+strconv.Itoa(window), &res); err != nil {
 		return nil, err
 	}
 	return &nodestats.Document{Schema: res.GetSchema(), Body: res.GetBody(), Fingerprint: res.GetFingerprint(),
 		Key: res.GetKey(), Signature: res.GetSignature()}, nil
+}
+
+// getAsOwner GETs path from the gateway at base into out: over loopback with no session,
+// which a gateway without sign-in answers, then as the owner if it asks for one.
+func getAsOwner(ctx context.Context, base, path string, out proto.Message) error {
+	_, err := callProto(ctx, http.MethodGet, base+path, "", nil, out)
+	if ge := (*gatewayError)(nil); errors.As(err, &ge) && ge.status == http.StatusUnauthorized {
+		session, serr := ownerSession(ctx, base)
+		if serr != nil {
+			return serr
+		}
+		_, err = callProto(ctx, http.MethodGet, base+path, session, nil, out)
+	}
+	return err
+}
+
+// checkMembership asks the running gateway's membership log whether the key that signed d
+// was a live member of d's network at measuredAt (RFC 0037). It returns the line to print.
+// It refuses only on an answer from the log: a key it never named, or one revoked or
+// expired by then. A gateway that is not reachable, does not run the network, or cannot
+// answer leaves the key unchecked, and the line says so.
+func checkMembership(ctx context.Context, cmd *ucli.Command, d *nodestats.Document, key []byte, measuredAt string) (string, error) {
+	notChecked := func(why string) (string, error) { return "not checked (" + why + ")", nil }
+	if d.Fingerprint == "" || len(key) != 33 || key[0] != p2p.KeyEd25519 {
+		return notChecked("the document names no network, or its key is not an ed25519 key")
+	}
+	at, err := time.Parse(time.RFC3339, measuredAt)
+	if err != nil {
+		return notChecked("measured_at is not a time")
+	}
+	base, err := gatewayBase(ctx, cmd)
+	if err != nil {
+		return notChecked(err.Error())
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var nets p2pv1.ListNetworksResponse
+	if err := getAsOwner(ctx, base, "/v1/p2p/networks", &nets); err != nil {
+		if ge := (*gatewayError)(nil); errors.As(err, &ge) {
+			return notChecked("the node answered: " + ge.msg)
+		}
+		return notChecked("no node reachable at " + strings.TrimPrefix(base, "http://"))
+	}
+	var network string
+	for _, n := range nets.GetNetworks() {
+		if n.GetFingerprint() == d.Fingerprint {
+			network = n.GetId()
+		}
+	}
+	if network == "" {
+		return notChecked("the node at " + strings.TrimPrefix(base, "http://") + " is not in this network")
+	}
+	id := keyPeer(key)
+	var res p2pv1.GetMemberAtResponse
+	path := "/v1/p2p/networks/" + url.PathEscape(network) + "/members/" + url.PathEscape(id) + "/at?at=" + url.QueryEscape(at.UTC().Format(time.RFC3339))
+	if err := getAsOwner(ctx, base, path, &res); err != nil {
+		return notChecked("the node could not say: " + err.Error())
+	}
+	switch {
+	case !res.GetFound():
+		return "", fmt.Errorf("node stats verify: peer %s was not a member of network %s at %s", id, network, measuredAt)
+	case res.GetRevoked():
+		return "", fmt.Errorf("node stats verify: peer %s was revoked from network %s by %s", id, network, measuredAt)
+	case !res.GetLive():
+		return "", fmt.Errorf("node stats verify: peer %s was not a live member of network %s at %s (its admission had expired)", id, network, measuredAt)
+	}
+	return "live member of " + network + " at measured_at", nil
 }
 
 // readNodeStats reads a document from a file, or from r for "-".

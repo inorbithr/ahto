@@ -32,6 +32,7 @@ import {
   listLogs,
   listTargets,
   outOfRange,
+  panicNote,
   placeText,
   attrRows,
   RANGES,
@@ -50,6 +51,11 @@ import {
   lastGoodBuild,
   ranClean,
   approveProbe,
+  createProbe,
+  hitFrames,
+  hitGoroutine,
+  placeValues,
+  funcStart,
   listProbes,
   minutesLeft,
   personText,
@@ -81,6 +87,8 @@ import {
   listRunEvents,
   listRuns,
   RUN_AGENTS,
+  runPeers,
+  toolsText,
   RUN_EVENTS_MAX,
   runFailure,
   runMs,
@@ -122,13 +130,21 @@ import {
   agentFailure,
   agentSessionAt,
   AGENT_LIMITS,
+  answerSummary,
+  argsLine,
   getAgentSession,
+  hideLocal,
   indentJSON,
+  runChanges,
+  runTitle,
+  toolTally,
+  type RunChanges,
   listAgentSessions,
   maskedCount,
   MASKED,
   type AgentCall,
   type AgentSession,
+  keepsNoText,
 } from "../debug.ts";
 import { localStore, writeSafe } from "../local.ts";
 import { hunkNear, type Row } from "../diff.ts";
@@ -136,10 +152,11 @@ import { bytesText, num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { getFileLines, listHistory, type CommitSummary } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery } from "../parts.tsx";
-import { MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
-import { BTN, BTN_PRI, CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
+import { getFileLines, listHistory, sharedRead, type CommitSummary } from "../source.ts";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, type Tone, useDebounced, useHashQuery, useKeepInView } from "../parts.tsx";
+import { blameOn, MARK, readSides, tint, TONE, useLineDiff, type Sides } from "./code-file.tsx";
+import { BTN, BTN_PRI, CARD, FIELD_LG, plural } from "./lake.tsx";
+import { useRepos } from "./code.tsx";
 import { LineCallers, Why } from "./selection-bar.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -411,7 +428,7 @@ function Lists() {
     );
   const service = params.get("service") ?? "";
   // A list's own address, with the service (or agent) swapped: the side panel's links keep every other filter.
-  const swap = (k: "service" | "agent") => (v: string) => {
+  const swap = (k: "service" | "agent" | "peer") => (v: string) => {
     const q = new URLSearchParams(params);
     q.delete("tab");
     q.delete("probe");
@@ -438,19 +455,7 @@ function Lists() {
         </>
       ) : tab === "runs" ? (
         // Runs come from the run table, not the debug store: they show even when the store does not answer.
-        <>
-          <LeftPanel>
-            <SideList
-              title="Agents"
-              aside="agent"
-              all="Every agent"
-              current={RUN_AGENTS.includes(params.get("agent") as (typeof RUN_AGENTS)[number]) ? (params.get("agent") as string) : ""}
-              href={swap("agent")}
-              rows={RUN_AGENTS.map((a) => ({ key: a, text: a }))}
-            />
-          </LeftPanel>
-          <Runs params={params} set={set} />
-        </>
+        <RunsTab params={params} set={set} swap={swap} />
       ) : (
         <>
           <DebugSide d={t.data} current={service} href={swap("service")} rows={targetRows(ts, Date.now())} all />
@@ -468,6 +473,30 @@ function Lists() {
         </>
       )}
     </Workspace>
+  );
+}
+
+/** The Runs tab: the Agent and Peer side lists, then the runs. The peers come from an unfiltered read of the
+ *  newest runs, so the list stays whole while one peer is picked. */
+function RunsTab({ params, set, swap }: Pick<ListProps, "params" | "set"> & { swap: (k: "agent" | "peer") => (v: string) => string }) {
+  const rawPeer = params.get("peer") ?? "";
+  const all = useLoad((s) => listRuns({ page_size: PAGE }, s), "debug:runs:peers", EVERY);
+  const peers = runPeers(all.data?.runs ?? [], rawPeer);
+  return (
+    <>
+      <LeftPanel>
+        <SideList
+          title="Agents"
+          aside="agent"
+          all="Every agent"
+          current={RUN_AGENTS.includes(params.get("agent") as (typeof RUN_AGENTS)[number]) ? (params.get("agent") as string) : ""}
+          href={swap("agent")}
+          rows={RUN_AGENTS.map((a) => ({ key: a, text: a }))}
+        />
+        <SideList title="Peers" aside="peer" all="Every peer" current={rawPeer} href={swap("peer")} rows={peers.map((p) => ({ key: p, text: shortPeer(p), title: p }))} />
+      </LeftPanel>
+      <Runs params={params} set={set} peers={peers} />
+    </>
   );
 }
 
@@ -1397,6 +1426,48 @@ function ProbeActions({ probe, done }: { probe: Probe; done: () => void }) {
   );
 }
 
+/** The file in the newest commit of the repository's default branch, named when the lake knows it. */
+function OpenAtTip({ code }: { code: CodeRef }) {
+  const repos = useRepos();
+  const branch = repos.data?.find((r) => r.id === code.repository)?.defaultBranch;
+  const ref = branch ? shortRef(branch) : "HEAD";
+  return (
+    <a href={codeHref({ ...code, commit: ref }) ?? undefined} className={TOOL} title="The newest commit of the default branch: the line may have moved since the build that ran">
+      Open at {ref}
+    </a>
+  );
+}
+
+/** Asks for a record probe on this probe's line and opens it. It waits for a person to approve it, as every probe does. */
+function RecordButton({ p }: { p: Probe }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ask = () => {
+    setBusy(true);
+    setError("");
+    createProbe({ service: p.service, version: p.version, file: p.file, line: p.line, kind: "record" })
+      .then(
+        (made) => {
+          location.hash = probePageAt(made.id);
+        },
+        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <button type="button" className={TOOL} disabled={busy} onClick={ask} title="Follow the function this line is in, step by step, the next time it runs">
+        {busy ? "Asking…" : "Record this function"}
+      </button>
+      {error ? (
+        <span role="alert" className="text-destructive text-[12px]">
+          {error}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** What a probe recorded: one block per hit, with its time, its log line (a logpoint), its trace and its values. */
 function ProbeHits({ probe }: { probe: Probe }) {
   const now = useNow();
@@ -1513,11 +1584,14 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
   const name = p.file.split("/").pop() || p.file;
   const code = p.code?.repository ? p.code : null;
   const browse = code ? codeHref(code) : "";
-  const after = !hit ? null : snapshot ? (
-    vars.length ? <OnLine vars={vars} /> : null
-  ) : (
-    <span className="text-warning ml-6 font-sans text-[11.5px]">→ {hit.body}</span>
-  );
+  const after = hit && !snapshot ? <span className="text-warning ml-6 font-sans text-[11.5px]">→ {hit.body}</span> : null;
+  // How many hits kept the same values as this one: a line that always sees the same values says so at once.
+  const same = useMemo(() => {
+    if (!snapshot || !hit || hits.length < 2) return 0;
+    const key = (l: LogRecord) => JSON.stringify(probeVars(l));
+    const k = key(hit);
+    return hits.filter((l) => key(l) === k).length;
+  }, [hits, hit, snapshot]);
   return (
     <>
       <LeftPanel>
@@ -1525,7 +1599,7 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
       </LeftPanel>
       <header className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">
+          <h1 className="text-[15px] font-semibold tracking-[-0.01em]">
             {snapshot ? "Snapshot" : "Logpoint"} at {name}:{p.line}
           </h1>
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
@@ -1547,19 +1621,31 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
           <ProbeActions probe={p} done={reload} />
         </div>
       </header>
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" disabled={n <= 1} onClick={() => go(n - 1)} className={TOOL}>
-          ← Earlier hit
-        </button>
-        <button type="button" disabled={!hits.length || n >= hits.length} onClick={() => go(n + 1)} className={TOOL}>
-          Later hit →
-        </button>
+      <div role="toolbar" aria-label="This probe" className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex">
+          <button type="button" disabled={n <= 1} onClick={() => go(n - 1)} className={cn(TOOL, "rounded-r-none px-2")} aria-label="Earlier hit" title="Earlier hit">
+            ‹
+          </button>
+          <button
+            type="button"
+            disabled={!hits.length || n >= hits.length}
+            onClick={() => go(n + 1)}
+            className={cn(TOOL, "-ml-px rounded-l-none px-2")}
+            aria-label="Later hit"
+            title="Later hit"
+          >
+            ›
+          </button>
+        </span>
+        <RecordButton p={p} />
+        {code ? <OpenAtTip code={code} /> : null}
         {browse ? (
-          <a href={browse} className={TOOL}>
-            Open {name} in the code browser
+          <a href={browse} onClick={blameOn} className={TOOL} title="Who last changed each line, at the build that ran">
+            Blame
           </a>
         ) : null}
         <CopyButton text={typeof location === "undefined" ? "" : location.href} label="Copy link" className={COPY_SMALL} />
+        {snapshot && vars.length ? <span className="text-muted-foreground ml-auto text-[11.5px]">values as they were at the hit</span> : null}
       </div>
       <div className="lg:hidden">
         <section className={CARD}>
@@ -1567,7 +1653,7 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
         </section>
       </div>
       {code ? (
-        <Excerpt code={code} probe after={after} />
+        <Excerpt code={code} probe full after={after} vars={snapshot ? vars : undefined} />
       ) : (
         <section className={cn(CARD, "px-4 py-3.5 text-[13px] leading-[1.55]")}>
           <h2 className="font-semibold">The code for this build is not in the lake</h2>
@@ -1581,6 +1667,7 @@ function ProbeBody({ p, now, reload }: { p: Probe; now: number; reload: () => vo
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Hits</h2>
           <span className="text-muted-foreground font-mono text-[11px]">
+            {same ? `same values in ${same} of ${hits.length} hits · ` : ""}
             {p.hits} of {p.max_hits || PROBE_LIMITS.hits} kept{probeOpen(p) ? " · reading every 5 s" : ""}
           </span>
         </div>
@@ -1643,18 +1730,19 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
   const controls: [string, number | null, string][] = [
     ["Restart", moves.restart, "Back to step 1, where the call started"],
     ["← Back", moves.back, "The step before this one"],
-    ["Step into", moves.into, "The next step, inside a call this step makes when it makes one"],
     ["Step over", moves.over, "The next step in this function or a caller: the calls this step makes are run through"],
+    ["Step into", moves.into, "The next step, inside a call this step makes when it makes one"],
     ["Step out", moves.out, "The next step after this function returns, in the function that called it"],
-    ["Run to line", moves.again, "The next step on this same line"],
   ];
-  const side = rec && cur ? <RecordSide p={p} rec={rec} cur={cur} i={i} vars={vars} now={now} /> : <ProbeSide p={p} hit={undefined} n={0} of={0} vars={[]} now={now} />;
+  const pick = (id: string) => set({ rec: id, step: null });
+  const side =
+    rec && cur ? <RecordSide p={p} recs={recs} rec={rec} pick={pick} now={now} /> : <ProbeSide p={p} hit={undefined} n={0} of={0} vars={[]} now={now} />;
   return (
     <>
       <LeftPanel>{side}</LeftPanel>
       <header className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">
+          <h1 className="text-[15px] font-semibold tracking-[-0.01em]">
             Recording at {name}:{p.line}
           </h1>
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
@@ -1663,8 +1751,7 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
             <span>build {shortRef(p.version)}</span>
             <span>·</span>
             <span>
-              {cur ? `step ${cur.step} of ${last}` : h.data ? "no recordings yet" : "reading the recordings…"}
-              {recs.length > 1 ? ` · ${plural(recs.length, "recording")}` : ""}
+              {rec ? `call ${recs.length - recs.indexOf(rec)} of ${recs.length}` : h.data ? "no recordings yet" : "reading the recordings…"}
             </span>
             {cur ? (
               <>
@@ -1681,25 +1768,52 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
       </header>
       {cur ? (
         <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Step through the recording">
-          {controls.map(([text, j, title]) => (
-            <button key={text} type="button" disabled={j === null} onClick={() => go(j)} title={title} className={TOOL}>
-              {text}
-            </button>
-          ))}
+          <span className="inline-flex">
+            {controls.map(([text, j, title], k) => (
+              <button
+                key={text}
+                type="button"
+                disabled={j === null}
+                onClick={() => go(j)}
+                title={title}
+                className={cn(
+                  TOOL,
+                  k > 0 && "-ml-px",
+                  k > 0 && "rounded-l-none",
+                  k < controls.length - 1 && "rounded-r-none",
+                  "whitespace-nowrap",
+                  text === "Step over" && "bg-foreground text-background border-foreground hover:bg-foreground/90 relative font-medium",
+                )}
+              >
+                {text.startsWith("Step ") ? (
+                  <span>
+                    <span className="max-sm:hidden">Step </span>
+                    {text.slice(5)}
+                  </span>
+                ) : (
+                  text
+                )}
+              </button>
+            ))}
+          </span>
+          <button type="button" disabled={moves.again === null} onClick={() => go(moves.again)} title="The next step on this same line" className={TOOL}>
+            Run to line {cur.line}
+          </button>
+          {code ? <OpenAtTip code={code} /> : null}
           {browse ? (
-            <a href={browse} className={TOOL}>
-              Open in the code browser
+            <a href={browse} onClick={blameOn} className={TOOL} title="Who last changed each line, at the build that ran">
+              Blame
             </a>
           ) : null}
           <CopyButton text={typeof location === "undefined" ? "" : location.href} label="Copy link" className={COPY_SMALL} />
+          <span className="text-muted-foreground ml-auto font-mono text-[11.5px] tabular-nums">
+            step {cur.step} of {last}
+          </span>
         </div>
       ) : null}
-      <div className="lg:hidden">
-        <section className={CARD}>{side}</section>
-      </div>
       {cur ? (
         code ? (
-          <Excerpt code={code} probe after={vars.length ? <OnLine vars={vars} /> : null} />
+          <Excerpt code={code} probe full vars={vars} focus={`${rec.id}:${cur.step}`} />
         ) : (
           <section className={cn(CARD, "px-4 py-3.5 text-[13px] leading-[1.55]")}>
             <h2 className="font-semibold">The code for this build is not in the lake</h2>
@@ -1710,11 +1824,12 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
           </section>
         )
       ) : null}
-      <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+      <section className={cn(CARD, "min-w-0 overflow-hidden", rec && "lg:sticky lg:bottom-2 lg:z-10 lg:shadow-lg")}>
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold">Steps</h2>
+          <h2 className="text-[13px] font-semibold">{rec ? `Steps in call ${recs.length - recs.indexOf(rec)}` : "Steps"}</h2>
           <span className="text-muted-foreground font-mono text-[11px]">
-            {p.hits} of {p.max_hits || RECORD_LIMITS.hits} kept over all recordings · at most {RECORD_LIMITS.steps} a recording
+            {rec ? `${plural(steps.length, "step")} · ` : ""}
+            {p.hits} of {p.max_hits || RECORD_LIMITS.hits} kept over all calls · at most {RECORD_LIMITS.steps} a call
             {probeOpen(p) ? " · reading every 5 s" : ""}
           </span>
         </div>
@@ -1731,19 +1846,29 @@ function RecordBody({ p, now, reload }: { p: Probe; now: number; reload: () => v
                 : "The line did not run while the probe was on."}
           </Note>
         ) : (
-          <StepTable rec={rec} i={i} watches={watches} go={go} />
+          <StepStrip rec={rec} i={i} go={go} />
         )}
       </section>
-      {recs.length > 1 && rec ? <RecordingList recs={recs} open={rec.id} now={now} pick={(id) => set({ rec: id, step: null })} /> : null}
-      {cur ? (
+      {rec ? (
+        <details className={cn(CARD, "min-w-0 overflow-hidden")}>
+          <summary className="text-muted-foreground hover:text-foreground cursor-pointer px-4 py-2.5 text-[12.5px]">All steps as a table, with the watches</summary>
+          <div className="border-t">
+            <StepTable rec={rec} i={i} watches={watches} go={go} />
+          </div>
+        </details>
+      ) : null}
+      {cur && rec ? (
         <section className={cn(CARD, "overflow-hidden xl:hidden")}>
-          <StepDetail p={p} cur={cur} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
+          <StepDetail p={p} rec={rec} cur={cur} i={i} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
         </section>
       ) : null}
-      {cur ? (
+      <div className="lg:hidden">
+        <section className={CARD}>{side}</section>
+      </div>
+      {cur && rec ? (
         <RightPanel>
           <InspectorHead sentence title={`Step ${cur.step} · values`} />
-          <StepDetail p={p} cur={cur} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
+          <StepDetail p={p} rec={rec} cur={cur} i={i} before={before} vars={vars} changed={changed} watches={watches} saveWatches={saveWatches} now={now} />
         </RightPanel>
       ) : null}
     </>
@@ -1805,89 +1930,97 @@ function StepTable({ rec, i, watches, go }: { rec: Recording; i: number; watches
   );
 }
 
-/** Every recording the probe kept, newest first; a row opens it. */
-function RecordingList({ recs, open, now, pick }: { recs: Recording[]; open: string; now: number; pick: (id: string) => void }) {
+/** A recording's steps as a strip, in order: each shows its line, a dot that is filled when a value changed since the
+ *  step before in the same function, and the first such value. A click opens the step. */
+function StepStrip({ rec, i, go }: { rec: Recording; i: number; go: (j: number) => void }) {
+  const marks = useMemo(
+    () =>
+      rec.steps.map((s, j) => {
+        const b = stepBefore(rec.steps, j);
+        if (b === null) return null;
+        const vars = probeVars(s.log);
+        const ch = varChanges({ fn: rec.steps[b].fn, vars: probeVars(rec.steps[b].log) }, { fn: s.fn, vars });
+        return vars.find(([k]) => ch.has(k)) ?? null;
+      }),
+    [rec],
+  );
+  const box = useKeepInView('[aria-current="step"]', "x", `${rec.id}:${i}`);
   return (
-    <section className={cn(CARD, "min-w-0 overflow-hidden")}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
-        <h2 className="text-[13px] font-semibold">Recordings</h2>
-        <span className="text-muted-foreground font-mono text-[11px]">newest first</span>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-[12.5px]">
-          <thead>
-            <tr className={HEAD}>
-              <th>Started</th>
-              <th>Steps</th>
-              <th>Function</th>
-              <th>Trace</th>
-            </tr>
-          </thead>
-          <tbody>
-            {recs.map((r) => {
-              const first = r.steps[0];
-              return (
-                <tr key={r.id} className={ROW} aria-selected={r.id === open} onClick={() => pick(r.id)}>
-                  <td className="font-mono whitespace-nowrap">
-                    <When ts={first.log.time} now={now} clock />
-                  </td>
-                  <td className="font-mono tabular-nums">{r.steps.length}</td>
-                  <td className="max-w-[320px] truncate font-mono" title={first.fn}>
-                    {funcText(first.fn) || "—"}
-                  </td>
-                  <td onClick={(e) => e.stopPropagation()}>
-                    {first.log.trace_id ? (
-                      <a href={traceAt(first.log.trace_id, first.log.span_id || undefined)} className={cn(LINK, "font-mono")}>
-                        {first.log.trace_id.slice(0, 8)}
-                      </a>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div ref={box} className="relative overflow-x-auto px-2 py-2">
+      <ol className="flex min-w-max gap-0.5" aria-label="Steps">
+        {rec.steps.map((s, j) => {
+          const m = marks[j];
+          const here = j === i;
+          return (
+            <li key={s.step}>
+              <button
+                type="button"
+                onClick={() => go(j)}
+                aria-current={here ? "step" : undefined}
+                title={`Step ${s.step}: ${funcText(s.fn) || "—"} at ${placeText(s.path, s.line)}${s.depth ? `, ${s.depth} below the recorded call` : ""}${m ? `; ${m[0]} changed` : ""}`}
+                className={cn(
+                  "flex w-[68px] flex-col items-center gap-1 rounded-md px-1 py-1.5 font-mono text-[11px]",
+                  here ? "bg-warning/10 shadow-[inset_0_0_0_1px_var(--color-warning)]" : "hover:bg-accent/60",
+                )}
+              >
+                <span className={cn("tabular-nums", here ? "font-semibold" : "text-muted-foreground")}>{s.line}</span>
+                <span aria-hidden className={cn("size-2.5 rounded-full border-2", m ? "bg-warning border-warning" : "border-muted-foreground/70")} />
+                <span className="text-muted-foreground max-w-full truncate">{m ? m[0] : s.depth ? `↳ ${s.depth}` : "\u00a0"}</span>
+                <span className="max-w-full truncate">{m ? valueShort(m[1], 10) : "\u00a0"}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
-/** The left panel of a recording: this step's facts, the callers when the recording started, then the probe's. */
-function RecordSide({ p, rec, cur, i, vars, now }: { p: Probe; rec: Recording; cur: RecordStep; i: number; vars: [string, string][]; now: number }) {
-  const m = hitMarks(vars);
-  const after = stepAfter(rec, cur);
-  const rows: [string, ReactNode][] = [
-    ["Recording", rec.id],
-    ["Step", `${cur.step} of ${rec.steps[rec.steps.length - 1].step}`],
-    ["Function", funcText(cur.fn) || "—"],
-    ["Depth", cur.depth ? `${cur.depth} below the recorded call` : "the recorded call"],
-    ["Time", <When key="t" ts={cur.log.time} now={now} clock />],
-    ...(i > 0 && after ? ([["After step 1", after]] as [string, ReactNode][]) : []),
-    ["Values", vars.length ? plural(vars.length, "value") : "none"],
-    ...(m.masked ? ([["Masked", `${plural(m.masked, "value")} kept back as secret`]] as [string, ReactNode][]) : []),
-    ...(m.cut ? ([["Cut", `${plural(m.cut, "value")} past the 16 KB budget`]] as [string, ReactNode][]) : []),
-  ];
+/** The left panel of a recording: the calls the probe recorded (oldest is call 1), the callers when the open one
+ *  started, then the probe's facts. */
+function RecordSide({ p, recs, rec, pick, now }: { p: Probe; recs: Recording[]; rec: Recording; pick: (id: string) => void; now: number }) {
+  const first = rec.steps[0];
+  const g = first.step === 1 ? hitGoroutine(first.log) : 0;
   return (
     <>
-      <Sec title="This step">
-        <Facts rows={rows} wrap />
-      </Sec>
-      <Sec title="Call stack at step 1">
-        {rec.frames.length ? (
-          <ol className="font-mono text-[12px] leading-[1.6]">
-            {rec.frames.map((f, k) => (
-              <li key={k} className="flex min-w-0 items-baseline justify-between gap-2">
-                <span className={cn("min-w-0 truncate", k === 0 ? "font-semibold" : "")} title={f.fn}>
-                  {funcText(f.fn)}
-                </span>
-                <span className="text-muted-foreground shrink-0">{f.place}</span>
+      <Sec title="Calls" aside={<span className="tabular-nums">{recs.length}</span>}>
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-1">
+          {recs.map((r, k) => {
+            const s0 = r.steps[0];
+            const full = r.steps.length >= RECORD_LIMITS.steps;
+            return (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  onClick={() => pick(r.id)}
+                  aria-current={r.id === rec.id ? "true" : undefined}
+                  title={`Recording ${r.id}`}
+                  className={cn(
+                    SIDE_ROW,
+                    "w-full flex-col items-stretch gap-0.5 border text-left",
+                    r.id === rec.id ? "border-warning bg-warning/10 aria-[current=true]:bg-warning/10" : "border-border",
+                  )}
+                >
+                  <span className="text-[12.5px] font-medium">Call {recs.length - k}</span>
+                  <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+                    <When ts={s0.log.time} now={now} clock />
+                    <span>·</span>
+                    <span className="shrink-0">{plural(r.steps.length, "step")}</span>
+                    {full ? <span className="shrink-0">(the most kept)</span> : null}
+                  </span>
+                </button>
               </li>
-            ))}
-          </ol>
+            );
+          })}
+        </ul>
+      </Sec>
+      <Sec title="Frames at step 1" aside={g ? `goroutine ${g}` : null}>
+        {first.step !== 1 ? (
+          <p className="text-muted-foreground text-[12.5px]">The first step of this call was not kept, so its callers are not known.</p>
+        ) : rec.frames.length ? (
+          <CallStack frames={rec.frames} code={p.code} />
         ) : (
-          <p className="text-muted-foreground text-[12.5px]">The first step of this recording was not kept, so its callers are not known.</p>
+          <p className="text-muted-foreground text-[12.5px]">The agent sent no callers for this call.</p>
         )}
       </Sec>
       <ProbeSide p={p} hit={undefined} n={0} of={0} vars={[]} now={now} />
@@ -1899,7 +2032,9 @@ function RecordSide({ p, rec, cur, i, vars, now }: { p: Probe; rec: Recording; c
  *  watches, then the request it ran in. */
 function StepDetail({
   p,
+  rec,
   cur,
+  i,
   before,
   vars,
   changed,
@@ -1908,7 +2043,9 @@ function StepDetail({
   now,
 }: {
   p: Probe;
+  rec: Recording;
   cur: RecordStep;
+  i: number;
   before: RecordStep | null;
   vars: [string, string][];
   changed: Set<string>;
@@ -1918,6 +2055,17 @@ function StepDetail({
 }) {
   const all = JSON.stringify(Object.fromEntries(vars.map(([k, v]) => [k, valueTree(v)])), null, 2);
   const mark = <span className="text-warning shrink-0 font-sans text-[10.5px] font-medium tracking-[0.02em] uppercase">changed</span>;
+  const m = hitMarks(vars);
+  const after = stepAfter(rec, cur);
+  const rows: [string, ReactNode][] = [
+    ["Function", funcText(cur.fn) || "—"],
+    ["Line", placeText(cur.path, cur.line)],
+    ["Depth", cur.depth ? `${cur.depth} below the recorded call` : "the recorded call"],
+    ["Time", <When key="t" ts={cur.log.time} now={now} clock />],
+    ...(i > 0 && after ? ([["After step 1", after]] as [string, ReactNode][]) : []),
+    ...(m.masked ? ([["Masked", `${plural(m.masked, "value")} kept back as secret`]] as [string, ReactNode][]) : []),
+    ...(m.cut ? ([["Cut", `${plural(m.cut, "value")} past the 16 KB budget`]] as [string, ReactNode][]) : []),
+  ];
   return (
     <>
       <Sec title="Variables" aside={vars.length ? <CopyButton text={all} label="Copy as JSON" className={COPY_SMALL} /> : null}>
@@ -1943,6 +2091,9 @@ function StepDetail({
         )}
       </Sec>
       <Watches vars={vars} watches={watches} save={saveWatches} />
+      <Sec title="This step">
+        <Facts rows={rows} wrap />
+      </Sec>
       <RequestSec hit={cur.log} what="step" />
       <ChangedSince service={p.service} version={p.version} code={p.code} now={now} />
     </>
@@ -1952,25 +2103,55 @@ function StepDetail({
 const TOOL =
   "border-input bg-background hover:bg-accent inline-flex h-7 items-center rounded-md border px-2.5 text-[12px] disabled:pointer-events-none disabled:opacity-50";
 
-/** A hit's values on the probe's line, as the canvas writes them after the code: the first few, short. */
-function OnLine({ vars }: { vars: [string, string][] }) {
-  const shown = vars.slice(0, 4);
+/** Values beside a line of code, as the canvas writes them after it: the first few, short. */
+function OnLine({ vars, max = 4, width = 32 }: { vars: [string, string][]; max?: number; width?: number }) {
+  const shown = vars.slice(0, max);
   return (
-    <span className="text-warning ml-6 font-sans text-[11.5px]">
-      {shown.map(([k, v]) => `${k} = ${valueShort(v, 32)}`).join("   ")}
+    <span className="text-warning ml-6 font-sans text-[11.5px] italic">
+      {shown.map(([k, v]) => `${k} = ${valueShort(v, width)}`).join("   ")}
       {vars.length > shown.length ? `   +${vars.length - shown.length} more` : ""}
     </span>
   );
 }
 
-/** The left panel: this hit's facts, then the probe's. */
+/** A hit's callers as the agent named them, innermost first: the function, then its file and line. A frame in the
+ *  probe's own file links to that line at the build that ran; the agent sends base names only, so the others
+ *  can't be placed in the lake. */
+function CallStack({ frames, code }: { frames: { fn: string; place: string }[]; code: CodeRef | null | undefined }) {
+  const base = code?.repository ? code.path.split("/").pop() : "";
+  return (
+    <ol className="font-mono text-[12px] leading-[1.6]">
+      {frames.map((f, k) => {
+        const m = /^(.+):(\d+)$/.exec(f.place);
+        const href = code && base && m && m[1] === base ? codeHref({ ...code, line: Number(m[2]) }) : null;
+        return (
+          <li key={k} className="flex min-w-0 items-baseline justify-between gap-2">
+            <span className={cn("min-w-0 truncate", k === 0 && "font-semibold")} title={f.fn}>
+              {funcText(f.fn)}
+            </span>
+            {href ? (
+              <a href={href} className={cn(LINK, "shrink-0")}>
+                {f.place}
+              </a>
+            ) : (
+              <span className="text-muted-foreground shrink-0">{f.place}</span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** The left panel: the open hit (its goroutine, build and values), the callers it ran under, then the probe. */
 function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | undefined; n: number; of: number; vars: [string, string][]; now: number }) {
   const m = hitMarks(vars);
   const left = minutesLeft(p, now);
+  const g = hit ? hitGoroutine(hit) : 0;
+  const frames = hit ? hitFrames(hit) : [];
   const rows: [string, ReactNode][] = hit
     ? [
-        ["Hit", `${n} of ${of}`],
-        ["Time", <When key="t" ts={hit.time} now={now} clock />],
+        ["Goroutine", g ? String(g) : "not sent"],
         ["Build", shortRef(p.version)],
         ...(p.kind === "logpoint" ? [] : ([["Values", vars.length ? plural(vars.length, "value") : "none"]] as [string, ReactNode][])),
         ...(m.masked ? ([["Masked", `${plural(m.masked, "value")} kept back as secret`]] as [string, ReactNode][]) : []),
@@ -1980,9 +2161,18 @@ function ProbeSide({ p, hit, n, of, vars, now }: { p: Probe; hit: LogRecord | un
   return (
     <>
       {hit ? (
-        <Sec title="This hit">
-          <Facts rows={rows} wrap />
-        </Sec>
+        <>
+          <Sec title={`Hit ${n} of ${of}`} aside={<When ts={hit.time} now={now} clock />}>
+            <Facts rows={rows} wrap />
+          </Sec>
+          <Sec title="Frames" aside={frames.length ? <span className="tabular-nums">{frames.length}</span> : null}>
+            {frames.length ? (
+              <CallStack frames={frames} code={p.code} />
+            ) : (
+              <p className="text-muted-foreground text-[12.5px]">The agent sent no callers for this hit.</p>
+            )}
+          </Sec>
+        </>
       ) : null}
       <Sec title="Probe">
         <Facts
@@ -2409,13 +2599,14 @@ const taskAt = (id: string) => `#/tasks/${encodeURIComponent(id)}`;
 const tookText = (ms: number | null) => (ms === null ? "—" : usText(ms * 1000));
 
 /** Agent runs: every run `ahto serve` started, newest first, read again every few seconds while one is open. */
-function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
+function Runs({ params, set, peers }: Pick<ListProps, "params" | "set"> & { peers: string[] }) {
   const now = useNow();
   const rawAgent = params.get("agent") ?? "";
   const agent = (RUN_AGENTS as readonly string[]).includes(rawAgent) ? rawAgent : "";
   const rawView = params.get("state") ?? "";
   const view = RUN_VIEWS.some(([v]) => v === rawView) ? rawView : "";
-  const f = { agent, states: runStates(view), page_size: PAGE };
+  const peer = params.get("peer") ?? "";
+  const f = { agent, peer, states: runStates(view), page_size: PAGE };
   const key = JSON.stringify(f);
   const [live, setLive] = useState(false);
   const r = useLoad((s) => listRuns(f, s), `debug:runs:${key}`, live ? LIVE_EVERY : EVERY);
@@ -2441,6 +2632,16 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
             ))}
           </select>
         </span>
+        <span className="w-52 max-w-full flex-none lg:hidden">
+          <select aria-label="Peer" value={peer} onChange={(e) => set({ peer: e.target.value || null })} className={FIELD_LG}>
+            <option value="">Every peer</option>
+            {peers.map((p) => (
+              <option key={p} value={p} title={p}>
+                {shortPeer(p)}
+              </option>
+            ))}
+          </select>
+        </span>
         <Seg label="Which runs" value={view} options={RUN_VIEWS} onChange={(v) => set({ state: v || null })} />
       </div>
       <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
@@ -2456,7 +2657,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
           <Note>
-            {agent || view ? (
+            {agent || peer || view ? (
               "No run matches."
             ) : (
               <>
@@ -2476,6 +2677,8 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                 <th className="text-right">Exit</th>
                 <th>Model</th>
                 <th className="text-right">Tokens</th>
+                <th className="text-right">Turns</th>
+                <th className="text-right">Tools</th>
                 <th>Peer</th>
                 <th>Task</th>
               </tr>
@@ -2485,6 +2688,7 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                 const [label, tone] = runStateText(x.state);
                 const [exit, exitLong] = exitText(x);
                 const use = runUsage(x);
+                const tools = toolsText(use);
                 return (
                   <tr key={x.id} className={ROW} onClick={() => (location.hash = runPageAt(x.id))}>
                     <td className="max-w-[380px]">
@@ -2518,6 +2722,17 @@ function Runs({ params, set }: Pick<ListProps, "params" | "set">) {
                       title={use ? `${num(use.input)} in, ${num(use.output)} out${use.cached ? `, ${num(use.cached)} from cache` : ""}` : runOpen(x) ? "Set when the run ends" : "Not reported"}
                     >
                       {use && (use.input || use.output) ? num(use.input + use.output) : <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td className="text-right whitespace-nowrap tabular-nums">{use?.turns ? use.turns : <span className="text-muted-foreground">—</span>}</td>
+                    <td className="text-right whitespace-nowrap tabular-nums" title={tools ? `${tools.text} tool calls${tools.failed ? `, ${tools.failed}` : ""}` : runOpen(x) ? "Set when the run ends" : "Not reported"}>
+                      {tools ? (
+                        <>
+                          {tools.text}
+                          {tools.failed ? <span className="text-destructive ml-1.5 text-[12px]">{tools.failed}</span> : null}
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                     <td className="text-muted-foreground font-mono text-[12px] whitespace-nowrap" title={x.peer || "No peer has taken it yet"}>
                       {x.peer ? shortPeer(x.peer) : "—"}
@@ -2582,13 +2797,20 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
   const close = () => set({ event: "none" });
   const t0 = runStart(x, events);
   const ran = runMs(x, now);
+  const title = runTitle(events);
   return (
     <>
       <RunSide x={x} now={now} open={open} />
       <header className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[18px] font-semibold tracking-[-0.01em]">{x.agent || "Agent"} run</h1>
+          <h1 className="text-[18px] font-semibold tracking-[-0.01em] break-words">{title || `${x.agent || "Agent"} run`}</h1>
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-mono text-[11.5px]">
+            {title ? (
+              <>
+                <span className="font-sans">{x.agent || "Agent"} run</span>
+                <span>·</span>
+              </>
+            ) : null}
             <span className="break-all">{x.id}</span>
             <CopyButton text={x.id} label="Copy id" className={COPY_SMALL} />
             {x.peer ? (
@@ -2612,7 +2834,7 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
               </>
             ) : null}
           </p>
-          {x.error ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{x.error}</p> : null}
+          {x.error ? <p className="text-destructive mt-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{hideLocal(x.error)}</p> : null}
         </div>
         <Pill tone={tone}>{label}</Pill>
       </header>
@@ -2625,6 +2847,7 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
         </section>
         <RunTime x={x} now={now} card />
       </div>
+      {ev.events ? <RunResult events={events} open={open} pick={pick} choose={choose} /> : null}
       <section className={cn(CARD, "min-w-0 overflow-hidden")}>
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Events</h2>
@@ -2683,6 +2906,82 @@ function RunBody({ x, now, open }: { x: AgentRun; now: number; open: boolean }) 
         </RightPanel>
       ) : null}
     </>
+  );
+}
+
+/** How many changed files the Result card names before it says "and N more". */
+const RESULT_FILES = 8;
+
+/** What the run came to, read from its events: the agent's answer, what it changed and its tool calls. */
+function RunResult({ events, open, pick, choose }: { events: RunEvent[]; open: boolean; pick: string; choose: (seq: string) => void }) {
+  const answer = [...events].reverse().find((e) => e.kind === "answer");
+  const changes = runChanges(events);
+  const tools = toolTally(events);
+  return (
+    <section className={cn(CARD, "min-w-0 overflow-hidden")}>
+      <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">Result</h2>
+      <Sec sentence title="Answer">
+        {answer?.text ? (
+          <Folded text={answer.text} mono={false} bad={false} />
+        ) : (
+          <p className="text-muted-foreground text-[12.5px]">{open ? "The answer shows here when the run ends." : "The agent wrote no answer."}</p>
+        )}
+      </Sec>
+      <Sec sentence title="Changes">
+        {changes ? <ChangesList c={changes} /> : <p className="text-muted-foreground text-[12.5px]">{open ? "Changes show here when the run ends." : "No changes were recorded."}</p>}
+      </Sec>
+      <Sec sentence title="Tool calls">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+          <span>{tools.calls ? plural(tools.calls, "call") : "No tool calls"}</span>
+          {tools.failed ? (
+            <>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-destructive">{num(tools.failed)} failed</span>
+              {tools.lastFailed !== pick ? (
+                <button type="button" className="text-[12px] text-[var(--tone-blue)] hover:underline" onClick={() => choose(tools.lastFailed)}>
+                  Show the last failure
+                </button>
+              ) : null}
+            </>
+          ) : null}
+        </p>
+      </Sec>
+    </section>
+  );
+}
+
+/** A patch event's lists: the files changed, the commands run and the hosts reached or refused. */
+function ChangesList({ c }: { c: RunChanges }) {
+  const more = c.files.length - RESULT_FILES;
+  return (
+    <div className="flex flex-col gap-2 text-[12.5px]">
+      {c.files.length ? (
+        <ul className="flex flex-col gap-0.5 font-mono text-[12px]">
+          {c.files.slice(0, RESULT_FILES).map((f) => (
+            <li key={f} className="break-all">
+              {f}
+            </li>
+          ))}
+          {more > 0 ? <li className="text-muted-foreground font-sans text-[12px]">and {plural(more, "more file")}</li> : null}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground">No files changed.</p>
+      )}
+      <Kv
+        rows={[
+          ["Commands", c.commands.length ? plural(c.commands.length, "command") : "none"],
+          ["Hosts", c.hosts.length ? <span key="h" className="font-mono break-all">{c.hosts.join(", ")}</span> : "none"],
+          ...(c.refused.length
+            ? ([["Refused", <span key="r" className="text-warning font-mono break-all">{c.refused.join(", ")}</span>]] as [string, ReactNode][])
+            : []),
+        ]}
+      />
+      {c.tooLarge || c.cut ? (
+        <p className="text-muted-foreground text-[12px]">
+          {[c.tooLarge ? "The diff was too large to send." : "", c.cut ? "Some lists are cut at their cap." : ""].filter(Boolean).join(" ")}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -2818,6 +3117,8 @@ function runUseRows(x: AgentRun, open: boolean): [string, ReactNode][] {
     ),
   ]);
   if (u?.turns) rows.push(["Turns", <span key="n" className="tabular-nums">{num(u.turns)}</span>]);
+  const tools = toolsText(u);
+  if (tools) rows.push(["Tool calls", <span key="tc" className="tabular-nums">{tools.text}{tools.failed ? <span className="text-destructive"> · {tools.failed}</span> : null}</span>]);
   if (u?.cost) rows.push(["Cost", <span key="u" className="tabular-nums" title={`${u.cost} US dollars, as the agent reported it`}>{usdText(u.cost)}</span>]);
   return rows;
 }
@@ -2870,7 +3171,8 @@ function useRunEvents(id: string, open: boolean) {
         for (;;) {
           const page = await listRunEvents(id, last, ctl.signal);
           if (page.length) {
-            all = [...all, ...page];
+            // Event text can carry this machine's paths and emails (a started state names its dir): mask them once, here.
+            all = [...all, ...page.map((e) => ({ ...e, text: hideLocal(e.text) }))];
             last = int(page[page.length - 1].seq);
           }
           if (page.length < RUN_EVENTS_MAX) break;
@@ -2971,7 +3273,7 @@ function EventDetail({ e, t0 }: { e: RunEvent; t0: number }) {
         />
       </Sec>
       <Sec sentence title="Row" aside={<CopyButton text={row} className={COPY_SMALL} />}>
-        <pre className="bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all">{row}</pre>
+        <pre className={PRE}>{row}</pre>
       </Sec>
     </>
   );
@@ -3014,8 +3316,6 @@ function Back({ href, text }: { href: string; text: string }) {
 
 /** How a person names an MCP transport the call log records (src/protocol/calllog.go). */
 const transportText = (t: string) => (t === "http" ? "Streamable HTTP" : t === "sse" ? "SSE" : t === "stdio" ? "stdio" : t || "—");
-/** Sign-in tools keep no argument or answer text in the log. */
-const keepsNoText = (tool: string) => tool.startsWith("identity_");
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 const SIDE_SESSIONS = 8;
 
@@ -3149,6 +3449,7 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
   const close = () => set({ call: "none" });
   const t0 = msOf(s.start_time);
   const dropped = s.calls - calls.length;
+  const returned = calls.reduce((sum, c) => sum + (Number(c.result_bytes) || 0), 0);
   return (
     <>
       <AgentSide s={s} now={now} />
@@ -3182,8 +3483,8 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Calls</h2>
           <span className="text-muted-foreground font-mono text-[11px]">
-            {dropped > 0 ? `${num(calls.length)} of ${plural(s.calls, "call")} kept` : plural(calls.length, "call")} · reading every 5 s · times from the
-            first call
+            {dropped > 0 ? `${num(calls.length)} of ${plural(s.calls, "call")} kept` : plural(calls.length, "call")} · {bytesText(returned)} returned
+            {dropped > 0 ? " by the kept calls" : ""} · reading every 5 s · times from the first call
           </span>
         </div>
         {!calls.length ? (
@@ -3206,7 +3507,8 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
               <span role="columnheader" className="max-md:hidden">
                 Answer
               </span>
-              <span role="columnheader" className="text-right">
+              <span role="columnheader">Result</span>
+              <span role="columnheader" className="text-right max-md:hidden">
                 Size
               </span>
             </div>
@@ -3241,18 +3543,16 @@ function AgentBody({ s, calls, now }: { s: AgentSession; calls: AgentCall[]; now
   );
 }
 
-/** The calls table's columns: number, time since the first call, tool, arguments and answer (from md), size. */
+/** The calls table's columns: number, time since the first call, tool, arguments and answer (from md),
+ *  result, size (from md). */
 const CALL_GRID =
-  "grid grid-cols-[32px_60px_minmax(0,1fr)_64px] items-baseline gap-x-3 px-4 md:grid-cols-[32px_64px_minmax(0,160px)_minmax(0,1fr)_minmax(0,1fr)_64px]";
-
-/** A kept text on one line, for a table cell. */
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+  "grid grid-cols-[28px_56px_minmax(0,1fr)_48px] items-baseline gap-x-3 px-4 md:grid-cols-[32px_64px_minmax(0,160px)_minmax(0,1fr)_minmax(0,1fr)_48px_64px]";
 
 function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: boolean; onPick: (seq: number) => void }) {
   const bad = !!c.error;
   const quiet = keepsNoText(c.tool);
-  const args = oneLine(c.arguments);
-  const answer = bad ? oneLine(c.error) : oneLine(c.result);
+  const args = argsLine(c.arguments);
+  const answer = answerSummary(c);
   return (
     <li role="row" aria-selected={picked}>
       <button
@@ -3275,21 +3575,24 @@ function CallRow({ c, t0, picked, onPick }: { c: AgentCall; t0: number; picked: 
           {quiet ? "not kept" : args || "—"}
         </span>
         <span className={cn("min-w-0 truncate font-mono text-[11.5px] max-md:hidden", bad ? "text-destructive" : "text-muted-foreground")} title={answer || undefined}>
-          {quiet && !bad ? "not kept" : answer || (c.result_cut ? "too big to keep" : "—")}
+          {quiet && !bad ? "not kept" : answer || "—"}
         </span>
-        <span className="text-muted-foreground text-right font-mono text-[11.5px] tabular-nums">{bytesText(Number(c.result_bytes) || 0)}</span>
+        <span className={cn("font-mono text-[11.5px]", bad ? "text-destructive font-medium" : "text-muted-foreground")}>{bad ? "failed" : "ok"}</span>
+        <span className="text-muted-foreground text-right font-mono text-[11.5px] tabular-nums max-md:hidden">{bytesText(Number(c.result_bytes) || 0)}</span>
       </button>
     </li>
   );
 }
 
-const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-all";
+/** A JSON or text block in an inspector: it wraps at spaces, and breaks a word only when the word is longer
+ *  than a line. */
+const PRE = "bg-muted/40 max-h-[360px] overflow-auto rounded-md border p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 /** The inspector for one call: what the agent asked, what the gateway answered, when, and what the log left out. */
 function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
   const quiet = keepsNoText(c.tool);
-  const args = indentJSON(c.arguments, c.arguments_cut);
-  const result = indentJSON(c.result, c.result_cut);
+  const args = indentJSON(hideLocal(c.arguments), c.arguments_cut);
+  const result = indentJSON(hideLocal(c.result), c.result_cut);
   const size = Number(c.result_bytes) || 0;
   const kept = utf8Bytes(c.result);
   const masked = maskedCount(c.arguments) + maskedCount(c.result);
@@ -3324,7 +3627,7 @@ function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
           ) : undefined
         }
       >
-        {c.error ? <p className="text-destructive mb-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{c.error}</p> : null}
+        {c.error ? <p className="text-destructive mb-2 font-mono text-[12.5px] break-words whitespace-pre-wrap">{hideLocal(c.error)}</p> : null}
         {quiet ? (
           <p className="text-muted-foreground text-[12px]">Not kept: sign-in tools keep no text.</p>
         ) : c.result ? (
@@ -3336,7 +3639,7 @@ function CallDetail({ c, t0 }: { c: AgentCall; t0: number }) {
         ) : null}
         {c.result_cut && c.result ? (
           <div className="mt-1.5">
-            <CopyButton text={c.result} label="Copy kept part" className={COPY_SMALL} />
+            <CopyButton text={result} label="Copy kept part" className={COPY_SMALL} />
           </div>
         ) : null}
       </Sec>
@@ -3798,6 +4101,7 @@ function CrashView({ id }: { id: string }) {
   const c = r.data;
   const s = c?.summary ?? null;
   const total = c ? c.groups.reduce((n, g) => n + g.count, 0) : 0;
+  const since = useSince(s?.service ?? "", s?.version ?? "", crashTop(c)?.code);
   return (
     <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-4">
       <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
@@ -3824,10 +4128,10 @@ function CrashView({ id }: { id: string }) {
               {s?.last_seen ? ` · ${clockText(s.last_seen).slice(0, 8)}` : ""}
             </span>
           </div>
-          {tab === "panic" ? <PanicTab c={c} now={now} /> : <GoroutinesTab c={c} params={params} set={set} />}
+          {tab === "panic" ? <PanicTab c={c} now={now} since={since} /> : <GoroutinesTab c={c} params={params} set={set} />}
           <RightPanel>
             <InspectorHead sentence />
-            <WhereItBroke c={c} now={now} />
+            <WhereItBroke c={c} now={now} since={since} />
           </RightPanel>
         </>
       )}
@@ -3877,12 +4181,16 @@ function CrashList({ service, current, now }: { service: string; current: CrashS
   );
 }
 
-function PanicTab({ c, now }: { c: Crash; now: number }) {
+/** The frame that broke: the summary's, else the crashing goroutine's first. */
+const crashTop = (c: Crash | null | undefined) => c?.summary?.top ?? c?.crashing?.frames[0] ?? null;
+
+function PanicTab({ c, now, since }: { c: Crash; now: number; since: SinceState }) {
   const s = c.summary;
-  const top = s?.top ?? c.crashing?.frames[0] ?? null;
+  const top = crashTop(c);
   const g = c.crashing;
   const firstSeen = clockText(s?.first_seen).slice(0, 8);
   const seen = !s ? "" : s.count > 1 ? `first seen ${firstSeen}, ${num(s.count)} times since` : `seen once, at ${firstSeen}`;
+  const fresh = useNewLines(since, top?.code);
   return (
     <>
       <header className="border-destructive/25 bg-destructive/[0.06] rounded-lg border px-4 py-3">
@@ -3916,9 +4224,17 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
           <BrokeFacts c={c} now={now} />
         </div>
       </section>
-      {top?.code && codeHref(top.code) ? <Excerpt code={top.code} /> : <NotInLake version={s?.version ?? ""} />}
+      {top?.code && codeHref(top.code) ? (
+        <Excerpt
+          code={top.code}
+          notes={fresh}
+          after={s?.panic ? <span className="text-destructive/80 ml-6 font-sans text-[11.5px] italic">{panicNote(s.panic)}</span> : undefined}
+        />
+      ) : (
+        <NotInLake version={s?.version ?? ""} />
+      )}
       <section className={cn(CARD, "overflow-hidden empty:hidden xl:hidden")}>
-        <ChangedSince service={s?.service ?? ""} version={s?.version ?? ""} code={s?.top?.code} now={now} />
+        <ChangedSinceCard since={since} service={s?.service ?? ""} version={s?.version ?? ""} now={now} />
       </section>
       <StackAndRaw c={c} />
     </>
@@ -3926,15 +4242,43 @@ function PanicTab({ c, now }: { c: Crash; now: number }) {
 }
 
 /** The lines around the one that broke (or that a probe watched), read from the lake at the build's commit and
- *  highlighted. `probe` marks the line in the warning colour, says "the build that ran" and puts `after` on it. */
-function Excerpt({ code, probe, after }: { code: CodeRef; probe?: boolean; after?: ReactNode }) {
+ *  highlighted. `probe` marks the line in the warning colour and says "the build that ran"; `after` is written
+ *  beside the line. `full` shows the whole file (up to 1,000 lines either side), scrolled to the line, with a dot
+ *  beside the first line of the function it is in. `vars` are a hit's values, written beside the lines that set
+ *  them (placeValues); `notes` are words for other lines, such as "new in <commit>". `focus` names what the line
+ *  stands for (a recording's step): when it changes the line comes back into view even if the line is the same. */
+function Excerpt({
+  code,
+  probe,
+  after,
+  full,
+  vars,
+  notes,
+  focus = "",
+}: {
+  code: CodeRef;
+  probe?: boolean;
+  after?: ReactNode;
+  full?: boolean;
+  vars?: [string, string][];
+  notes?: Map<number, string>;
+  focus?: string;
+}) {
   const repoName = useRepoName();
-  const { start, end } = excerptOf(code.line);
+  const { start, end } = excerptOf(code.line, full ? 1000 : 10);
   const r = useLoad(() => getFileLines(code.repository, code.commit, code.path, start, end), `debug:excerpt:${code.repository}:${code.commit}:${code.path}:${start}`);
   const lang = codeLang(code.path);
   const ready = useLanguage(lang);
   const text = r.data?.text ?? "";
   const lines = useMemo(() => (text ? codeLines(text.replace(/\n$/, ""), lang) : []), [text, lang, ready]);
+  const raw = useMemo(() => (text ? text.replace(/\n$/, "").split("\n") : []), [text]);
+  const placed = useMemo(() => (vars?.length ? placeValues(raw, start, code.line, vars) : null), [raw, start, code.line, vars]);
+  const fn = useMemo(() => {
+    if (!full || !raw.length) return 0;
+    const f = funcStart(raw, start, code.line);
+    return f.isFunc ? f.line : 0;
+  }, [full, raw, start, code.line]);
+  const box = useKeepInView("[data-hit]", "y", full ? `${code.path}:${code.line}:${focus}` : "");
   const parts = code.path.split("/");
   const href = codeHref(code);
   return (
@@ -3963,16 +4307,33 @@ function Excerpt({ code, probe, after }: { code: CodeRef; probe?: boolean; after
       ) : r.data.binary ? (
         <p className="text-muted-foreground px-4 py-3 text-[12.5px]">This file is binary.</p>
       ) : (
-        <div className="overflow-x-auto py-2">
+        <div ref={box} className={cn("overflow-x-auto py-2", full && "relative max-h-[60vh] overflow-y-auto")}>
           <pre className="min-w-max font-mono text-[12.5px] leading-[1.6]">
             {lines.map((line, i) => {
               const n = start + i;
               const hit = n === code.line;
+              const here = placed?.get(n);
+              const note = notes?.get(n);
               return (
-                <div key={n} className={cn("grid grid-cols-[56px_1fr] pr-4", hit && (probe ? "bg-warning/10 shadow-[inset_3px_0_0_var(--color-warning)]" : "bg-destructive/10 shadow-[inset_3px_0_0_var(--destructive)]"))}>
+                <div
+                  key={n}
+                  data-hit={hit ? "" : undefined}
+                  className={cn(
+                    "grid pr-4",
+                    full ? "grid-cols-[16px_48px_1fr]" : "grid-cols-[56px_1fr]",
+                    hit && (probe ? "bg-warning/10 shadow-[inset_3px_0_0_var(--color-warning)]" : "bg-destructive/10 shadow-[inset_3px_0_0_var(--destructive)]"),
+                  )}
+                >
+                  {full ? (
+                    <span className="flex items-center justify-center select-none">
+                      {n === fn ? <span className="bg-warning size-1.5 rounded-full" title="The function the line is in" /> : null}
+                    </span>
+                  ) : null}
                   <span className={cn("pr-4 text-right tabular-nums select-none", hit ? (probe ? "text-warning" : "text-destructive") + " font-semibold" : "text-muted-foreground")}>{n}</span>
                   <code>
                     {line.length ? <Pieces line={line} /> : " "}
+                    {here?.length ? <OnLine vars={here} max={3} width={24} /> : null}
+                    {note && !(hit && after) ? <span className="text-muted-foreground ml-6 font-sans text-[11.5px] italic">{note}</span> : null}
                     {hit && after ? after : null}
                   </code>
                 </div>
@@ -4171,12 +4532,25 @@ type Since = {
   file: CommitSummary[] | null;
   sides: Sides | null;
   sidesError: boolean;
+  fileError: boolean;
 };
 
-async function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
+/** One read per (repository, builds, file), shared by every card that asks: the page shows "Changed since" twice
+ *  (inspector and narrow layout) and marks the same lines in the code. The builds are commits, so a result never
+ *  goes stale. A read that failed, in whole or in part (the file's history or its two sides), is dropped once it
+ *  settles, so the next ask reads again (sharedRead). */
+const sinceRead = new Map<string, Promise<Since>>();
+function loadSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
+  return sharedRead(sinceRead, sinceKey(repo, bad, good, path), () => readSince(repo, bad, good, path), {
+    keep: (r) => !r.sidesError && !r.fileError,
+    max: 32,
+  });
+}
+
+async function readSince(repo: string, bad: string, good: string, path: string): Promise<Since> {
   const [all, touched, sides] = await Promise.all([
     listHistory(repo, bad, ".", "", SINCE_MAX),
-    path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => null) : null,
+    path ? listHistory(repo, bad, path, "", SINCE_MAX).catch(() => "failed" as const) : null,
     path ? readSides(repo, bad, good, path).catch(() => "failed" as const) : null,
   ]);
   const { commits, found } = commitsSince(all.commits, good);
@@ -4186,9 +4560,10 @@ async function loadSince(repo: string, bad: string, good: string, path: string):
     found,
     read: all.commits.length,
     goodId: found ? (all.commits[commits.length]?.commit ?? good) : good,
-    file: touched && found ? touched.commits.filter((c) => ids.has(c.commit)) : null,
+    file: touched && touched !== "failed" && found ? touched.commits.filter((c) => ids.has(c.commit)) : null,
     sides: sides === "failed" ? null : sides,
     sidesError: sides === "failed",
+    fileError: touched === "failed",
   };
 }
 
@@ -4201,7 +4576,8 @@ const sinceCount = (s: Since) => (s.found ? plural(s.commits.length, "commit") :
 /** The canvas's "Changed since the last good build" on a crash or a probe hit: the build of the same service
  *  and repository that last ran clean, the commits between it and this build, and the change to the file
  *  that broke nearest the line, with the commit, why it was made, and the callers and tests of those lines. */
-function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
+/** The last good build of a service before `version`, what changed since in `code`'s file, and that file's diff. */
+function useSince(service: string, version: string, code: CodeRef | null | undefined) {
   const t = useLoad((s) => listTargets(s), "debug:targets", EVERY);
   const target = t.data?.targets.find((x) => x.service === service);
   const range = target ? lastGoodBuild(target, version) : null;
@@ -4212,6 +4588,32 @@ function ChangedSince({ service, version, code, now }: { service: string; versio
   const line = path ? code?.line || 0 : 0;
   const s = useLoad(() => (range ? loadSince(repo, bad, good, path) : Promise.resolve(null)), sinceKey(repo, bad, good, path));
   const d = useLineDiff(s.data?.sides ?? NO_SIDES);
+  return { t, target, range, repo, bad, good, path, line, s, d, code };
+}
+type SinceState = ReturnType<typeof useSince>;
+
+/** The lines of `code`'s file that are new since the last good build, each with what to write beside it:
+ *  "new in <commit>" when one commit made them, else "new since <build>". Empty until the diff is read, and when
+ *  the code is not the build that the service sent. */
+function useNewLines(since: SinceState, code: CodeRef | null | undefined): Map<number, string> {
+  const { range, bad, path, s, d } = since;
+  return useMemo(() => {
+    const out = new Map<number, string>();
+    if (!range || !path || !d.diff || code?.commit !== bad) return out;
+    const one = s.data?.file?.length === 1 ? s.data.file[0] : null;
+    const label = one ? `new in ${shortRef(one.commit)}` : `new since ${buildName(range.good.build)}`;
+    for (const r of d.diff.rows) if (r.kind === "add" && r.b != null) out.set(r.b, label);
+    return out;
+  }, [range, path, d.diff, code?.commit, bad, s.data]);
+}
+
+function ChangedSince({ service, version, code, now }: { service: string; version: string; code: CodeRef | null | undefined; now: number }) {
+  return <ChangedSinceCard since={useSince(service, version, code)} service={service} version={version} now={now} />;
+}
+
+/** ChangedSince for a page that already read `since` (the Crash page reads it once for both cards and the code). */
+function ChangedSinceCard({ since, service, version, now }: { since: SinceState; service: string; version: string; now: number }) {
+  const { t, target, range, repo, bad, good, path, line, s, d, code } = since;
   const [open, setOpen] = useState<"why" | "callers" | null>(null);
   const title = "Changed since the last good build";
   const note = (text: ReactNode) => (
@@ -4347,14 +4749,14 @@ function ChangedSince({ service, version, code, now }: { service: string; versio
   );
 }
 
-function WhereItBroke({ c, now }: { c: Crash; now: number }) {
+function WhereItBroke({ c, now, since }: { c: Crash; now: number; since: SinceState }) {
   const href = codeHref(c.summary?.top?.code);
   return (
     <>
       <Sec sentence title="Where it broke">
         <BrokeFacts c={c} now={now} />
       </Sec>
-      <ChangedSince service={c.summary?.service ?? ""} version={c.summary?.version ?? ""} code={c.summary?.top?.code} now={now} />
+      <ChangedSinceCard since={since} service={c.summary?.service ?? ""} version={c.summary?.version ?? ""} now={now} />
       <Sec sentence title="Next">
         <ul className="grid gap-1.5 text-[12.5px]">
           {href ? (

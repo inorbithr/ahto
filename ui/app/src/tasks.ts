@@ -1,6 +1,6 @@
 // The task tree's client for the Tasks page: the REST calls of ahto.task.v1 (proto/ahto/task/v1), the live
 // watch, and the pure helpers the board draws with (columns, rollups, the guards a move meets, history lines).
-// JSON is the gateway's protobuf JSON: snake case in bodies, camel case inside a google.rpc.Status `details`.
+// JSON is the gateway's protobuf JSON: snake case in bodies and in a google.rpc.Status `details`.
 
 import { ApiError, call, stream } from "./api.ts";
 import type { Connect } from "./watch.ts";
@@ -78,6 +78,81 @@ export const setState = (id: string, m: Move) =>
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...m, state: stateEnum(m.state) }),
+  });
+
+export type PlanItem = { task_id: string; title: string; hours: number; ends: boolean; due_on: string };
+export type PlanDay = { day: string; hours: number; items: PlanItem[] };
+export type Miss = { task: Pick<Task, "id" | "title">; reason: string; ends_on: string; task_ids: string[]; due_on: string };
+export type Plan = { days: PlanDay[]; misses: Miss[]; planned: number; unestimated: number; ends_on: string; truncated?: boolean };
+
+/** The plan of the open tasks under `root` (every open task when empty), every page of days (PlanTasks, GET /v1/tasks/plan). */
+export async function planTasks(root: string, pages = 10): Promise<Plan> {
+  const out: Plan = { days: [], misses: [], planned: 0, unestimated: 0, ends_on: "" };
+  let token = "";
+  for (let i = 0; i < pages; i++) {
+    const r = await call<Partial<Plan> & { next_page_token?: string }>(`/v1/tasks/plan?${q({ root_id: root, page_size: 1000, page_token: token })}`);
+    out.days.push(...(r.days ?? []));
+    out.misses.push(...(r.misses ?? [])); // the misses come on the first page only
+    out.planned = r.planned ?? 0;
+    out.unestimated = r.unestimated ?? 0;
+    out.ends_on = r.ends_on ?? "";
+    token = r.next_page_token ?? "";
+    if (!token || !(r.days ?? []).length) {
+      token = ""; // the end, or a page with no days, which would never end
+      break;
+    }
+  }
+  if (token) out.truncated = true; // the page cap was reached with more to read
+  return out;
+}
+
+const MISS_WORDS: Record<string, string> = {
+  overdue: "Already overdue",
+  after_due: "Ends after its due day",
+  dependency_cycle: "Waits in a loop of dependencies",
+  beyond_horizon: "Would end more than 3660 days out",
+};
+export const missText = (m: Pick<Miss, "reason" | "ends_on">) => {
+  const w = MISS_WORDS[m.reason] ?? m.reason;
+  return m.ends_on ? `${w}, planned to end ${m.ends_on}` : w;
+};
+
+/** Where a card goes when it is dropped on, or nudged past, a sibling in its column: the MoveTask fields, or null
+ *  when the two are not siblings (a rank orders only the children of one parent) or nothing changes. */
+export function reorderArgs(cards: Pick<Task, "id" | "parent_id">[], id: string, overId: string) {
+  const from = cards.findIndex((c) => c.id === id);
+  const to = cards.findIndex((c) => c.id === overId);
+  if (from < 0 || to < 0 || from === to || cards[from].parent_id !== cards[to].parent_id) return null;
+  return { parent_id: cards[from].parent_id, ...(from < to ? { after_id: overId } : { before_id: overId }) };
+}
+
+/** The nearest card above (-1) or below (1) `id` in the column that has the same parent, or "". */
+export function siblingBeside(cards: Pick<Task, "id" | "parent_id">[], id: string, dir: -1 | 1): string {
+  const i = cards.findIndex((c) => c.id === id);
+  if (i < 0) return "";
+  for (let j = i + dir; j >= 0 && j < cards.length; j += dir) if (cards[j].parent_id === cards[i].parent_id) return cards[j].id;
+  return "";
+}
+
+/** `cards` with `id` put where `args` say, as the server will order them. */
+export function reordered<T extends Pick<Task, "id">>(cards: T[], id: string, args: { before_id?: string; after_id?: string }): T[] {
+  const t = cards.find((c) => c.id === id);
+  const at = args.before_id ?? args.after_id;
+  if (!t || !at) return cards;
+  const rest = cards.filter((c) => c.id !== id);
+  const i = rest.findIndex((c) => c.id === at);
+  if (i < 0) return cards;
+  rest.splice(args.before_id ? i : i + 1, 0, t);
+  return rest;
+}
+
+export type Place = { expected_version: string; parent_id: string; before_id?: string; after_id?: string };
+/** MoveTask: place a task among its siblings (the rank is the server's). */
+export const moveTask = (id: string, p: Place) =>
+  call<{ task: Task }>(`/v1/tasks/${encodeURIComponent(id)}/move`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(p),
   });
 
 /** The task log as it is written, one op per message (WatchTasks); the stream ends only on a failure. */
@@ -232,3 +307,25 @@ export function opLine(op: Pick<Op, "kind" | "body">, title: (id: string) => str
   return op.kind;
 }
 const linkWord = (k: string) => (/relates/i.test(k) ? "Relates to" : /duplicates/i.test(k) ? "Duplicates" : "Needs");
+
+/** What the plan view shows in place of a plan: the load error or the wait. Empty when there is a plan. */
+export const planNote = (plan: Plan | null, err: string) => (plan ? "" : err ? `The plan did not load: ${err}` : "Planning the open tasks…");
+
+/** Move a task next to a sibling. A lost race is retried once at the version the server names. Resolves to "" when
+ *  moved, else the notice for the page (the caller puts the old order back). */
+export async function moveSettled(t: Pick<Task, "id" | "title" | "version">, args: Omit<Place, "expected_version">): Promise<string> {
+  let version = t.version;
+  for (let i = 0; ; i++) {
+    try {
+      await moveTask(t.id, { expected_version: version, ...args });
+      return "";
+    } catch (e) {
+      const v = conflictOf(e);
+      if (v && i === 0) {
+        version = v;
+        continue;
+      }
+      return `${t.title} was not moved: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+}

@@ -34,7 +34,9 @@ session while this session builds the backend.
   and cosign. Lake files, snapshot announcements and forwarded rpcs are RFC 0008 chunk 5,
   not built. The `rpcs.allow` list in RFC 0008's example config is not in the code.
 - **No P2PService.** RFC 0008 planned `GetSelf`, `ListPeers`, `WatchPeers`, `ListMembers`
-  and `GetNetwork`; none is in `proto/`.
+  and `GetNetwork`; none was in `proto/` when this was written. Since then `GetSelf`,
+  `ListNetworks`, `ListPeers`, `WatchPeers` and `ListMembers` are built; `GetNetwork` is
+  folded into `ListNetworks`.
 - **Invites join a person, not a node.** `IdentityService.CreateInvite` and `AcceptInvite`
   add a person with a role to the identity log. They carry no CA, bootstrap or network id,
   and there is no `ahto p2p join`. The node invite below is a separate thing: it adds a
@@ -155,11 +157,14 @@ Access, as built:
 | `ListNetworks` | `GET /v1/p2p/networks` | per network, in config order: id, admission, CA, fingerprint, this node's peer ID, mode, reachability, live members (admitted, not revoked, not expired), connected peers, and this node's shares |
 | `GetSelf(network)` | `GET /v1/p2p/networks/{network}/self` | peer ID, mode, listen addresses, the addresses given to others (announced, observed, relayed), AutoNAT reachability, routing table size, bootstrap peers and whether each is connected, log entries |
 | `ListPeers(network)` | `GET /v1/p2p/networks/{network}/peers` | connected peers with name, addresses, direction and latency |
+| `WatchPeers(network)` | `GET /v1/p2p/networks/{network}/peers/watch` | server stream: the connected peers, then the whole list again on each change (built 2026-12-02) |
+| `ListMembers(network)` | `GET /v1/p2p/networks/{network}/members` | every member the log names, offline, revoked and expired too, with `live` and `connected` (built 2026-12-02) |
 
 `GetSelf` and `ListPeers` answer INVALID_ARGUMENT for an empty network and NOT_FOUND for one
 this node does not run. With p2p off, `ListNetworks` is empty.
 
-`WatchPeers` and `ListMembers` from RFC 0008 come later. Members' repositories appear in a
+`WatchPeers` and `ListMembers` were built on 2026-12-02 (RFC 0008, "Built: WatchPeers and
+ListMembers"). Members' repositories appear in a
 network view only once chunk 5 serves them; until then the view shows members and this node's
 own shares, and says that members' repositories are not available yet.
 
@@ -313,3 +318,95 @@ accepted (the run got an id on the peer; it then failed at the git fetch, becaus
 placeholder, which is after the gate). Limits of the run: both gateways on one host, so no
 network between hosts; the accepting node is its own one-node authority group, not a Raft voter
 of the sender's group; the model key was a placeholder and the run never reached the model.
+
+## Update 2026-12-03: network screens, invite and join in the UI (issue 281)
+
+Found 2026-12-03 (main at the branch point): the UI had no page for networks. The P2PService
+was read only (list, self, peers, watch, members), so a screen could show a network but not
+mint an invite or join one; both lived in the CLI (`cli/p2p_invite.go`). There were no other
+copies of the invite or join logic to fold: the CLI was the only one.
+
+Decided:
+- One implementation. `p2pInvite` and `p2pJoin` now call `createInvite` and `joinNetwork`
+  in `cli/p2p_invite.go`, and the gateway's `Ops` hooks (`src/p2p/service.go`, set in
+  `cli/settings.go` by `p2pOps`) call the same two functions. REST, gRPC and MCP get
+  `CreateInvite` (`POST /v1/p2p/networks/{network}/invites`) and `JoinNetwork`
+  (`POST /v1/p2p/networks:join`), so an agent has what the UI has. `p2p` is admin only.
+- Secrets. The invite and the grant key are never logged: the `secret` tool hint
+  (`Secret` in `src/protocol/mcp.go`) makes the call log keep neither arguments nor result for these tools. The UI
+  keeps them in one card's state, shows them once with a copy button, and never writes them to
+  the address or localStorage. The CA key is not a REST argument: the service reads the node's
+  own key file.
+- A join through a running gateway cannot start the network: a gateway holds only the networks
+  it started with. So `JoinNetwork` writes the saved settings and answers
+  `restart_required`, and `saveNetwork` refuses a network id already in the saved settings
+  (this also guards the CLI).
+- Screens. `#/networks` lists Personal (admission `list` or open) and Organization
+  (admission `members`) networks, and the Join card; `#/networks/<id>` shows self, shares,
+  the peers (polled every five seconds, as the list is small), the members, and the Invite
+  card. The network is in the address, per the Design above.
+
+Built: the backend above with `TestP2PServiceInviteAndJoin` and `TestCallLogKeepsNoInvite`;
+`ui/app/src/networks.ts` (typed REST and pure helpers), `views/networks.tsx`, the page in
+`app.tsx`, and `test/networks.test.ts`.
+
+Not built, from the issue: live peer updates over the WatchPeers stream (the page polls),
+editing shares, and revoking members. Admitting, publishing and finishing a join are built (see
+"A UI-only join" below).
+
+### Review round 2026-12-03: create from the UI, secret RPCs, one key path
+
+Found: no command added a network to the saved settings (`p2p init` only made the key), so
+"create a Personal network" had nothing to reuse. Decided: `ahto p2p init --save` (with
+`--p2p-listen`) adds the network through `createNetwork`, which `saveNetwork` and the new
+`CreateNetwork` RPC (`POST /v1/p2p/networks`, MCP tool `p2p_create_network`) share, so the CLI,
+REST and the Networks page's Create card are one path. It refuses an empty or taken id and
+answers `restart_required`. A Personal network has `admission: list` and no CA.
+
+The secret RPCs are one list now. `ToolHints` has a `secret` flag (`proto/ahto/base/v1/options.proto`),
+set on `CreateInvite` and `JoinNetwork` in `p2p.proto`. `Secret(rpc)` in `src/protocol/mcp.go`, next
+to `ReadOnly`, reads it, and the `identity_` prefix rule lives in that one function. `keyed()` in
+`limit.go` (no Idempotency-Key replay store, which would keep the invite as its answer) and the call
+log's `keepsNothing` (tool name mapped to its rpc through the catalog) both call it. Before, `secretRPCs`
+(by method) and `keepsNothing` (by tool name) were two lists of the same RPCs. `TestKeyedSkipsSecretRPCs`
+ranges over the catalog. `createInvite` reads the CA key path through the one `caKeyOr` helper that
+`caKeyPath` also uses.
+
+Round 2 also fixed: settings I/O failures reach the caller as FAILED_PRECONDITION, ALREADY_EXISTS or
+INTERNAL (`p2p.Coded`), not INVALID_ARGUMENT; `editNetworks` holds a process lock so parallel creates
+do not lose one; `createNetwork` makes the key before it saves the settings, so a key failure leaves no
+network naming a missing key; the Created card hides the empty-list banner while it is open.
+
+A UI-only join (2026-12-03). The one-time code is gone: the psk grant (issue 374) replaced it
+and its code was removed. `CreateInvite` returns `needs_psk` (field 6) for a psk network;
+`JoinNetwork` returns `grant_key` (field 7), the joiner's x25519 public key. The old code
+fields stay reserved in the proto. Three more RPCs let a person with only the UI finish the
+join, each the same function the CLI calls (`p2pOps` in `cli/p2p_invite.go`, `signEntry` and
+`publishLog` in `cli/p2p_members.go`, `finishJoin` in `cli/p2p_grant.go`):
+
+- `AdmitMember` (`POST /v1/p2p/networks/{network}/members`, admin, secret): signs the peer into
+  the log; with a grant key it also returns the psk sealed to that node and bound to the admit
+  entry. Needs the CA key on this node.
+- `PublishLog` (`POST /v1/p2p/networks/{network}/log:publish`, admin): sends the log to the
+  given peers; with none it uses the peers this node is connected to now (the CLI uses the
+  bootstrap list). Reports ok or error per target.
+- `FinishJoin` (`POST /v1/p2p/networks:finish-join`, secret): the joiner opens the grant and
+  writes the psk file.
+
+`AdmitMember` and `FinishJoin` carry grants, so the call log keeps neither arguments nor
+results. The UI shows a grant once, with a copy button. A psk works over TCP only.
+
+Proven live on 2026-12-03 with two isolated gateways on loopback: the joiner joined by REST,
+the admin admitted it with the grant key, published the log, the joiner finished with the
+grant and connected. UI: the Admit card on the network page, the Finish card on the list page.
+
+Browser click-through (2026-12-03, 390x844 viewport, light and dark): invite, join, admit, publish,
+finish, restart, connected, all through the UI. Finding: publishing right after an admit finds no
+peer, because a psk joiner has no node until it finishes and restarts. The error now says so
+("no peer to send the log to ... publish again once a member is connected"); pressing Publish
+again in the same card after the joiner connected reported the joiner as received, and both
+nodes then showed the same log length.
+
+UI tests: `ui/app/test/networks-screens.test.ts` renders each screen (list, detail, create, invite,
+join) through Vite's SSR loader and `react-dom/server`, so the page's own components are tested,
+and checks each form's request through a fake fetch.

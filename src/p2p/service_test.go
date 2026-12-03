@@ -1,8 +1,11 @@
 package p2p
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -29,5 +32,144 @@ func TestServerWithoutNetworks(t *testing.T) {
 		if status.Code(err) != c.want {
 			t.Errorf("ListPeers(%q): %v, want %s", c.network, err, c.want)
 		}
+	}
+}
+
+// watchStream is a server stream that hands each message to a channel.
+type watchStream struct {
+	grpc.ServerStream
+	ctx context.Context
+	out chan *p2pv1.WatchPeersResponse
+}
+
+func (w *watchStream) Context() context.Context { return w.ctx }
+func (w *watchStream) Send(m *p2pv1.WatchPeersResponse) error {
+	w.out <- m
+	return nil
+}
+
+// A member that joins appears in the WatchPeers stream, and one that leaves is gone from
+// it; the stream ends when the caller goes away. A network it does not run is NOT_FOUND.
+func TestServerWatchPeers(t *testing.T) {
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	b := keyFor(t, sb)
+	keyFor(t, sa)
+	a := start(t, sa, Network{ID: "acme", Peers: []Peer{{ID: b.String(), Name: "laptop-1"}}})
+	srv := NewServer([]*Node{a}, nil)
+	srv.WatchEvery = 20 * time.Millisecond
+
+	if err := srv.WatchPeers(&p2pv1.WatchPeersRequest{Network: "nope"}, &watchStream{ctx: t.Context()}); status.Code(err) != codes.NotFound {
+		t.Fatalf("an unknown network: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st := &watchStream{ctx: ctx, out: make(chan *p2pv1.WatchPeersResponse, 16)}
+	done := make(chan error, 1)
+	go func() { done <- srv.WatchPeers(&p2pv1.WatchPeersRequest{Network: "acme"}, st) }()
+	next := func(what string, ok func(*p2pv1.WatchPeersResponse) bool) {
+		t.Helper()
+		for {
+			select {
+			case m := <-st.out:
+				if ok(m) {
+					return
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("no message: %s", what)
+			}
+		}
+	}
+	next("the first, empty list", func(m *p2pv1.WatchPeersResponse) bool { return len(m.GetPeers()) == 0 })
+
+	nb := start(t, sb, Network{ID: "acme", Bootstrap: []string{addr(t, a, "tcp")}})
+	if err := nb.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next("b joins", func(m *p2pv1.WatchPeersResponse) bool {
+		p := m.GetPeers()
+		return len(p) == 1 && p[0].GetPeerId() == b.String() && p[0].GetName() == "laptop-1"
+	})
+	_ = nb.Close()
+	next("b leaves", func(m *p2pv1.WatchPeersResponse) bool { return len(m.GetPeers()) == 0 })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the stream ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end when the caller went away")
+	}
+}
+
+// ListMembers lists a member that is offline, a revoked one and an expired one, and marks
+// the one that is connected; an open network has none.
+func TestServerListMembers(t *testing.T) {
+	key, ca, l := testMeshCA(t)
+	sa, sb := testSettings(t, ModeServer), testSettings(t, ModeClient)
+	a, b, off1, gone, expired := keyFor(t, sa), keyFor(t, sb), randomID(t), randomID(t), randomID(t)
+	admit(t, l, key, a, "bootstrap-1")
+	admit(t, l, key, b, "laptop-b")
+	admit(t, l, key, off1, "offline-1")
+	admit(t, l, key, gone, "gone")
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: gone.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Add(key, Entry{Action: ActAdmit, Peer: expired.String(), Name: "old", Expires: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	net := Network{ID: "acme", CA: ca}
+	if err := l.Save(sa.LogPath(net)); err != nil {
+		t.Fatal(err)
+	}
+	na := start(t, sa, net)
+	srv := NewServer([]*Node{na}, nil)
+	list := func() map[string]*p2pv1.Member {
+		t.Helper()
+		res, err := srv.ListMembers(t.Context(), &p2pv1.ListMembersRequest{Network: "acme"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*p2pv1.Member{}
+		for _, m := range res.GetMembers() {
+			out[m.GetName()] = m
+		}
+		return out
+	}
+	ms := list()
+	if len(ms) != 5 {
+		t.Fatalf("members: %v", ms)
+	}
+	if m := ms["offline-1"]; m == nil || m.GetPeerId() != off1.String() || !m.GetLive() || m.GetConnected() || m.GetExpires() != nil {
+		t.Errorf("an offline member: %v", m)
+	}
+	if m := ms["gone"]; !m.GetRevoked() || m.GetLive() {
+		t.Errorf("a revoked member: %v", m)
+	}
+	if m := ms["old"]; m.GetLive() || m.GetExpires() == nil {
+		t.Errorf("an expired member: %v", m)
+	}
+	if ms["laptop-b"].GetConnected() {
+		t.Error("laptop-b is not connected yet")
+	}
+
+	nb := start(t, sb, Network{ID: "acme", CA: ca, Bootstrap: []string{addr(t, na, "tcp")}})
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !list()["laptop-b"].GetConnected() {
+		t.Error("laptop-b is connected and not marked")
+	}
+
+	so := testSettings(t, ModeClient)
+	keyFor(t, so)
+	open := NewServer([]*Node{start(t, so, Network{ID: "acme", KeyFile: "acme.key"})}, nil)
+	res, err := open.ListMembers(t.Context(), &p2pv1.ListMembersRequest{Network: "acme"})
+	if err != nil || len(res.GetMembers()) != 0 {
+		t.Errorf("an open network: %v %v", res, err)
+	}
+	if _, err := srv.ListMembers(t.Context(), &p2pv1.ListMembersRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("an empty network: %v", err)
 	}
 }

@@ -93,6 +93,11 @@ type Network struct {
 	// CA is the organization's CA public key, "ed25519:<base64>". Empty for a network
 	// that admits from the peer list only.
 	CA string `yaml:"ca"`
+	// Fingerprint is the hash of the network's genesis entry, as the admin sent it apart
+	// from the invite. `ahto p2p join` saves it; when set, every load of the membership
+	// log refuses a genesis that does not hash to it, even one the CA signed. Optional:
+	// a network joined or written by hand before it existed has none.
+	Fingerprint string `yaml:"fingerprint"`
 	// Admission is list or members. Default list when CA is empty, members otherwise.
 	Admission string `yaml:"admission"`
 	// KeyFile is this node's key for the network, in Dir unless absolute. Default
@@ -147,6 +152,11 @@ type Authority struct {
 	// Dir holds the group's Raft log, stable store and snapshots, and the node's
 	// sessions, in p2p.dir unless absolute. Default <id>.authority.
 	Dir string `yaml:"dir"`
+	// CheckpointEvery runs this node as the CA holder: it loads the network's CA key (the file
+	// `ahto p2p ca init` made, in p2p.dir) and, while it leads the group, appends a CA-signed
+	// checkpoint entry once every this many entries since the last. Zero, the default, never does; the CA key then
+	// stays offline. `ahto p2p ca checkpoint` appends one on demand on such a node.
+	CheckpointEvery uint64 `yaml:"checkpoint_every"`
 }
 
 // Peer is one entry of a node's peer list.
@@ -416,13 +426,12 @@ func (s Settings) Validate() error {
 			}
 		}
 		for j, b := range n.Bootstrap {
-			ai, err := peer.AddrInfoFromString(b)
-			if err != nil {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%q needs a /p2p/<peer id> part: %v", b, err)
-				continue
+			check := func(string) error { _, err := peer.AddrInfoFromString(b); return err }
+			if n.PSKFile != "" {
+				check = CheckTCPBootstrap
 			}
-			if n.PSKFile != "" && slices.ContainsFunc(ai.Addrs, isQUIC) {
-				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "psk_file works over TCP only; give a tcp address")
+			if err := check(b); err != nil {
+				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%v", err)
 			}
 		}
 		if n.PSKFile != "" && nquic {
@@ -450,6 +459,21 @@ func (s Settings) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+var errPSKQUIC = errors.New("psk_file works over TCP only; give a tcp address")
+
+// CheckTCPBootstrap says whether b, a bootstrap multiaddr ending in /p2p/<id>, can serve a
+// network with a psk: it is refused when it reads wrong or has a quic address.
+func CheckTCPBootstrap(b string) error {
+	ai, err := peer.AddrInfoFromString(b)
+	if err != nil {
+		return fmt.Errorf("%q needs a /p2p/<peer id> part: %w", b, err)
+	}
+	if slices.ContainsFunc(ai.Addrs, isQUIC) {
+		return fmt.Errorf("%q: %w", b, errPSKQUIC)
+	}
+	return nil
 }
 
 func isQUIC(m ma.Multiaddr) bool {

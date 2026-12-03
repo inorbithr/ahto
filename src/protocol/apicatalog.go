@@ -18,6 +18,8 @@ type CatalogOp struct {
 	// Description is the rpc's comment in the proto file.
 	Description string `json:"description,omitempty"`
 	Stream      bool   `json:"stream,omitempty"`
+	// Secret is Secret(rpc): the call log keeps no text of it (the Debugger reads this, not a list of its own).
+	Secret bool `json:"secret,omitempty"`
 }
 
 // Catalog lists every REST route of ahto's own protos, the same methods OpenAPI documents, in the
@@ -28,7 +30,7 @@ func Catalog() []CatalogOp {
 		for _, b := range rpc.Bindings {
 			out = append(out, CatalogOp{
 				Tag: rpc.Backend, Name: string(rpc.Method.Name()), Method: strings.ToUpper(b.Verb),
-				Path: restPath("", b), Description: rpc.Comment, Stream: rpc.Streaming(),
+				Path: restPath("", b), Description: rpc.Comment, Stream: rpc.Streaming(), Secret: Secret(rpc),
 			})
 		}
 	}

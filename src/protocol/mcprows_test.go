@@ -62,24 +62,24 @@ func TestMCPRowsNulls(t *testing.T) {
 		}},
 		Logs: []string{"one line"},
 	})
-	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>",null,null]],"logs":["one line"]}`
+	want := `{"columns":["path","ok","data"],"rows":[["a.go",true,"AQI="],[null,false,""],["<b>"]],"logs":["one line"]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
-// On MCP the run keeps its id, and its status only when it failed; REST keeps the whole
+// On MCP the run keeps its id and duration_ms, and its status only when it failed; REST keeps the whole
 // run, as do function_get_run and function_list_runs on MCP.
 func TestMCPRowsRun(t *testing.T) {
 	run := &functionv1.FunctionRun{Id: "7", Function: "hot_files", Version: "builtin", Status: "ok", RowsIn: 0, RowsOut: 3, DurationMs: 12}
 	ok := &functionv1.CallResponse{Rows: &functionv1.Batch{}, Run: run}
-	if got := mcpAnswer(t, ok); got != `{"run":{"id":"7"}}` {
+	if got := mcpAnswer(t, ok); got != `{"run":{"id":"7","duration_ms":12}}` {
 		t.Errorf("ok: %s", got)
 	}
 	failed := proto.Clone(ok).(*functionv1.CallResponse)
 	failed.Run.Status, failed.Run.Error = "failed", &functionv1.Error{Message: "boom"}
 	failed.Error = &functionv1.Error{Message: "boom"}
-	if got := mcpAnswer(t, failed); got != `{"error":{"code":"","message":"boom","input_id":""},"run":{"id":"7","status":"failed"}}` {
+	if got := mcpAnswer(t, failed); got != `{"error":{"message":"boom"},"run":{"id":"7","duration_ms":12,"status":"failed"}}` {
 		t.Errorf("failed: %s", got)
 	}
 	// A test run has no id: an ok one leaves the run out.
@@ -147,5 +147,25 @@ func TestMCPRowsFit(t *testing.T) {
 	}
 	if seen != n {
 		t.Errorf("read %d rows of %d", seen, n)
+	}
+}
+
+// A column that is null in every row is not listed, and a row ends after its last value
+// that is not null; a zero is a value, so a line 0 and a count 0 stay.
+func TestMCPRowsLeaveOutNulls(t *testing.T) {
+	got := mcpAnswer(t, &functionv1.CallResponse{Rows: &functionv1.Batch{Rows: 3, Columns: []*functionv1.Column{
+		{Name: "section", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"a", "b", "c"}},
+		{Name: "path", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"x.go", "", "y.go"}, Nulls: []bool{false, true, false}},
+		{Name: "line", Type: functionv1.ColumnType_COLUMN_TYPE_INT64, Ints: []int64{0, 0, 7}, Nulls: []bool{false, true, false}},
+		{Name: "matched", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"", "", ""}, Nulls: []bool{true, true, true}},
+	}}})
+	want := `{"columns":["section","path","line"],"rows":[["a","x.go",0],["b"],["c","y.go",7]]}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// With no rows every column is listed: nothing says it is null.
+	got = mcpAnswer(t, &functionv1.CallResponse{Rows: &functionv1.Batch{Columns: []*functionv1.Column{{Name: "p", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR}}}})
+	if got != `{"columns":["p"]}` {
+		t.Errorf("no rows: %s", got)
 	}
 }

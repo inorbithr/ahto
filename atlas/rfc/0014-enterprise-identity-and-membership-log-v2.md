@@ -169,7 +169,7 @@ u8    key_type    1 ed25519, 2 P-256
     migration certificate.
   - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
   - `guardians`: a new guardian set, signed by the current quorum.
-  - `rekey`: a new CA key, signed by the guardian quorum.
+  - `rekey`: a new CA key, signed by the guardian quorum (designed, not built: see "A guardian-quorum CA rekey" below).
   - `person`: a person ID, optional name hash, the invite it came from.
   - `credential`: person, kind, key type, public key, transport role (device keys only),
     AAGUID (passkeys).
@@ -2800,7 +2800,7 @@ Decided and built:
   snapshot the signed entries are read from, which the log keeps to serve them, and about
   23 MiB is the state: principals and bindings, the snapshot layer's maps (about 6 MB,
   copies of the credential and peer maps) and the entry headers. The target needs both the
-  state checkpoint (step 2), where a node keeps the derived state and reads old entries from
+  state checkpoint (step 2, built 2026-12-02 in "A state checkpoint", which does not shrink the heap), where a node keeps the derived state and reads old entries from
   disk when asked, and a smaller state, starting with the layer's copies.
 
 ## Addendum 2026-12-01: v1 stays, the gater reads both through one view
@@ -2813,3 +2813,863 @@ not read-only history and is not retired here. Decided: the gater asks one small
 names as before. Liveness rules are left apart: v1 compares times (`Member.Live`), v2
 compares whole seconds and also honours a blocked snapshot, so a v1 expiry inside a second
 differs; one helper would change one of them. Test: `TestMemberViewBothLogs`.
+
+## A state checkpoint (2026-12-02, issue 274)
+
+**The problem.** A restart that has the verified marker still applies every entry: it
+decodes each one, runs its rule and builds the state. Measured now (M4 Pro, benchtime 3x,
+100,000 entries, `BenchmarkRestoreV2_100k`):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| full check (`trust=full`) | 555 ms | 44.1 MB | 245,751 |
+| marker (`trust=marked`) | 51 ms | 44.1 MB | 245,746 |
+
+The kept heap is about 44 MB: half is the entries' raw bytes (20 MB of file plus 2.4 MB of
+slice headers), half is the derived state.
+
+**Options.**
+1. *Signed checkpoint entry.* The group signs a `KindCheckpoint` entry whose hash commits
+   to the canonical state. Any node can trust it without having verified the prefix, even
+   after an install from the leader. It changes the protocol and the entry kinds, so it is
+   its own chunk (follow-up).
+2. *Local checkpoint bound to the marker.* A canonical encoding of the state, written
+   beside the marker at each snapshot, used only for the prefix this node already verified.
+   No protocol change.
+3. *Put it inside the snapshot file.* One file, but the Raft snapshot is also what the
+   leader sends. A follower would take a state from the network with no entry check.
+   Refused.
+
+**Choice: option 2.** It fits the trust model that exists. The marker already says "this
+node verified N entries with head H". The checkpoint is the state after those entries and
+is never trusted on its own:
+- Format: `ahCP`, version, N, head, SHA-256 of the body, body. The body is the state with
+  maps in key order and principals numbered by first use, so equal states give equal
+  bytes. Derivable data (back references, dirty marks, the snapshot layers) is left out.
+- Stored: file `checkpoint` in the group dir, under a MAC with the same secret, verifier
+  version, network and node id as the marker. A copied or relabelled file fails the MAC.
+- Written: with the marker, after the snapshot is stored (`fileForm.Persist`), from the
+  same lock as the snapshot bytes (`LogV2.EncodeAll`), so N and head match the entries.
+  A failed write costs only the next start's apply.
+- Used: only in a start that has a marker. `Restore` checks, in order: the trust covers
+  N, entry N-1 hashes to the checkpoint head, the body sum matches and every field decodes
+  (counts are bounded by the bytes left, an unknown or trailing byte refuses). Then the
+  first N entries are only framed and hashed, not applied, and the entries after N are
+  verified and applied as before. Any failure is logged and the whole log is applied, so a
+  checkpoint can change the time of a start and never its answer.
+- A snapshot installed later from the leader takes neither trust nor checkpoint.
+
+**Built.** `src/p2p/checkpoint.go` (encode, decode, seal, parse), `LogV2.EncodeAll`,
+`CheckpointNext`, `Started`, the restore path in `snapshot.go`, and the file, MAC and
+logging in `authority/marker.go`, `fsm.go`, `group.go`.
+
+**Results** (same run as the table):
+
+| | time | kept heap | allocs |
+|---|---|---|---|
+| marker | 51 ms | 44.1 MB | 245,746 |
+| marker and checkpoint | 34 ms | 45.0 MB | 342,366 |
+
+A restart on the checkpoint is 1.5x faster than on the marker alone and applies none of
+the 100,000 entries. The checkpoint is 5.8 MB; encoding it at each snapshot costs 29 ms
+and 64 MB of transient allocation. The kept heap does not fall, it grows 0.9 MB: the
+entries' raw bytes are still held in memory.
+
+**Tests.** `TestCheckpointSkipsApplying` (count of entries applied after a restart, and
+equal state and answers to a full replay, including later entries), `TestCheckpointFallsBack`
+(a changed, cut, wrongly numbered, wrong-head or wrong-trust checkpoint, and a body with a
+fixed-up sum and a changed field, each falls back to a full replay with the same result),
+`TestCheckpointRestart` (the file, its MAC, version and node binding, and the log line).
+
+**Not met.** The 10 MB heap target. The raws are half the heap and need to live on disk,
+read when a peer asks for an entry: that is the next chunk. A signed `KindCheckpoint`
+(option 1) is the second follow-up, for nodes with no marker.
+
+## Raw entries on disk (2026-12-03, issue 404)
+
+**Asked.** Keep the log's raw entries out of the heap. They were half of the 44 MB kept
+heap at 100,000 entries (20 MB of bytes, 2.4 MB of slice headers).
+
+**Found.** Every reader of the raws goes through a few methods: `Since`, `HeadAt`,
+`SnapshotAt`, `Encode`, `append` (duplicate check) and `take`. So the store can change
+behind them. A Raft snapshot file cannot be the store: Raft keeps only the newest
+snapshot and prunes the rest, so an offset into it can go stale.
+
+**Decided.** The log owns a small spill file, `entries`, in the group dir.
+- One type, `entries` (`logv2_store.go`), with two modes: memory (as before, and for a
+  log that was never spilled) and file (framed entries as in the snapshot, plus an
+  in-memory list of frame offsets, about 8 bytes per entry).
+- The file is a cache, not a record. `Restore` rewrites it, and Raft replay refills it
+  at start. It carries no trust: entries read back are the ones this node already held.
+- `Group.Open` spills, `Group.Close` brings the entries back into memory (`LogV2.Close`),
+  so a log reused after a close still works.
+- A read error is never a short log: `EncodeAll` returns it, so `Persist` cannot write a
+  snapshot with entries missing. Plain readers (`Since`, `Encode`) answer empty and log.
+- `take` adds the entry, applies it, and pops it again if the apply fails.
+- `Encode`, `EncodeTrust` and `Save` are now one `encode`.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, `BenchmarkRestoreV2_100k`, new
+`store=mem|file` dimension):
+
+| mode | store | time | kept heap |
+|---|---|---|---|
+| marker | mem | 39 ms | 44.1 MB |
+| marker | file | 46 ms | 42.5 MB |
+| checkpoint | mem | 26 ms | 45.0 MB |
+| checkpoint | file | 40 ms | 23.4 MB |
+
+With a checkpoint the kept heap falls by 21.6 MB, about half. A restart is 14 ms slower,
+the cost of writing the file. With a marker only, the heap barely falls: the applied
+state keeps slices into the entry bytes, so the snapshot stays alive. That is the
+"smaller state" follow-up, and also what keeps the 10 MB target out of reach: the
+state is the other half.
+
+**Tests.** `TestSpillMatchesMemory` (every reader, duplicate, fork, refused entry,
+restore, checkpoint restore, close, against a memory log), `TestSpillUnreadable` (a cut
+file is an error, not a short log).
+
+## A smaller derived state (2026-12-03, issue 423)
+
+**Asked.** The other half of the heap: with entries on disk (issue 404) the derived state
+is what is left of the 10 MB target of issue 274 at 100,000 entries.
+
+**Found** (`BenchmarkRestoreV2_100k`, store=file, `retained-B`, 2026-12-03):
+
+- The state kept subslices (`e.F[...]`) of the restored snapshot bytes: the genesis CA
+  and guardians, and the epoch cert's network, keys and body. One small slice kept the
+  whole snapshot alive, which is why a marker restore kept 42.5 MB.
+- The snapshot copied a 72 B `Grant` per binding (peers and credentials), each with its
+  own roles and scopes.
+- The `binding.who` string was a second copy of the person id.
+
+**Decided and built.**
+
+- Those slices are cloned (`bytes.Clone`) where the state takes them, so the snapshot
+  bytes are freed after restore. The wire format is unchanged.
+- A binding holds a 24 B `held` (expiry, transport roles, live flag, and a pointer to a
+  per-person `view` of person, roles and scopes). All of a person's bindings share one
+  `view`; `held.grant()` rebuilds the `Grant` for a reader.
+- The principal carries its own `id`; `binding.who` is gone.
+- The two walkers of the log in `identity` (`Service.find` and `netIndex.read`) are one
+  `walkLog` that yields the raw bytes, hash and parse. The walk in
+  `p2p/authority/group.go` reads a different thing (a group's own entries) and stays.
+
+**Second pass (2026-12-03, issue 439).** The same benchmark, same machine, again:
+
+- `binding` fields are ordered to remove padding (80 B to 72 B objects, which fell in a
+  smaller size class).
+- A principal holds its first peer and first credential inline (`peer0`, `cred0`) and the
+  rest, and its scoped roles, in an optional `extra`. The generic `backrefs` slab is gone.
+  The common person has one peer and one credential, so no map or slice is allocated.
+- `view.scoped` is a pointer to a slice, so a person with no scopes pays 8 B, not 24 B.
+- The strings the maps are keyed by (person ids, peer ids, credential keys) are packed in
+  64 KB chunks (`keys` in `src/p2p/keys.go`). A 38 B id used to take a 48 B size class.
+  No second interning helper existed in `src/p2p`, so this is the only one.
+- Wire and disk formats are unchanged; behaviour is unchanged.
+
+**Results** (M4 Pro, benchtime 3x, 100,000 entries, store=file, 2026-12-03):
+
+| mode | before issue 423 | after 423 (PR 440) | after 439 |
+|---|---|---|---|
+| marker | 42.5 MB | 20.05 MB | 17.00 MB |
+| checkpoint | 23.4 MB | 20.24 MB | 17.00 MB |
+
+**Not met.** The target is 10 MB; the gap is about 7 MB. What is left is about 650 B per
+person (25,000 persons in 100,000 entries): Go map slots and swiss-table control bytes for
+the four maps (who, peers, creds, and their `layered` tops), one `binding` and one
+`principal` object per row, the `held` layers (3 to 4 MB) and the entries offset index
+(0.77 MB). A fixed-size-key slab for the bindings alone would save about 3 MB, because the
+maps still need a key. Reaching 10 MB needs a persistent state (the snapshot shares the
+state's maps instead of layering copies of them) with person-indexed views, which touches
+consensus code and `snapshot.go` construction. Decided: ship the measured gain and open
+that as its own follow-up.
+
+**Third pass (2026-12-03, issue 458).** Asked: reach 10 MB with a persistent state.
+
+Found (heap profile of the restored log, `store=file`, 100,000 entries, 24,000 persons):
+
+- Per person the state holds about 500 B at the floor: its `who`, `peers` and `creds` map
+  slots (about 40 B each), one `principal` (128 B), two `binding` (64 B each), the packed
+  key strings (about 70 B) and the entries offset index. That is about 12 MB with no
+  snapshot copy at all.
+- The snapshot copy (`layered` bases of `held`, plus one `view` per person) is 3.5 to
+  4.5 MB of the 17 MB. A persistent state that shares the maps removes it, and no more.
+- The rest cannot go without changing a format. `binding.adm` and `principal.adm` are the
+  32 B hash of the admitting entry, and a revoke names it; `roleGrant.h` is the same for a
+  grant. The checkpoint stores them in full, so a shorter in-memory form cannot write the
+  checkpoint back. `principal` is 128 B, one size class above 112 only if three more fields
+  move out, and `binding` is 64 B with a 32 B hash in it.
+- So sharing maps alone reaches about 12.5 MB; 10 MB also needs a slab of fixed-size person
+  and binding records (no per-row object, one key table), which is a new state, not a cut.
+
+Decided and built (safe cut only): the entry-file offsets are 4 bytes an entry, not 8
+(`offsets` in `src/p2p/logv2_store.go`: one int64 per 1024 frames and a uint32 distance
+from it; a block is at most 1024 x (4 + maxEntry), far under 4 GiB). Nothing else was
+changed; wire and disk formats are unchanged.
+
+Results (`BenchmarkRestoreV2_100k`, store=file, `-count=5`, 2026-12-03): 17.00 MB to
+16.60 MB in every mode. ns/op is unchanged within noise (full 375 to 435 ms before, 337 to
+399 ms after; marked 36 to 42 ms before, 34 to 51 ms after).
+
+Not met: 10 MB. The remaining 6.6 MB is the follow-up issue (a slab state with shared maps).
+
+**Fourth pass (2026-12-03, issue 485).** Asked: the slab state, from 16.6 MB toward 10 MB.
+
+Found (code read, benchmark, 2026-12-03):
+
+- A snapshot cannot share the state's maps today. The state writes its `binding` and
+  `principal` objects in place, and every binding reaches its person through a `*principal`.
+  A snapshot that shares them must read a frozen version, so three things change together:
+  a binding names its person by key (not by pointer), `who` becomes a `layered` map too, and
+  a record is copied to the top before it is first written after a snapshot (an epoch mark).
+  That is the whole slab state; it also moves `checkpoint.go` (it walks the maps and the
+  pointers) and `lastAdmin`. Done alone it saves the 3.6 MB snapshot copy, so about 12.9 MB;
+  the person and binding records in slabs with one key table are what take it from there to
+  10 MB. It is too large and too risky to land as one cut beside other work in
+  `snapshot.go`, so it stays open as the follow-up.
+- Safe first step found on the way: the base of a `layered` map is never written after it is
+  made, so it does not need to be a hash map. For the nodes and credentials it is now a
+  sorted slice of key and `held` (40 B a binding, binary search), where a Go map slot costs
+  about twice that after the control bytes and the spare slots. `layered.base` is a small
+  `store` interface with a map and a sorted-slice implementation; the fold of the sorted one
+  is a merge. `layered`, `layer`, `getString` stay the one mechanism (no second map type).
+
+Results (`BenchmarkRestoreV2_100k`, store=file, `-count=3`, 2026-12-03): 16.60 MB to 15.42 MB
+in every mode. ns/op in the full mode is unchanged within noise (423 to 429 ms before, 423 to
+461 ms after); the marked mode rebuilds the first snapshot with a sort and is a few ms slower.
+Wire and disk formats and every consensus result are unchanged (`TestSnapshotIncremental`
+checks the incremental snapshot against a full rebuild after every entry).
+
+Not met: 10 MB. Still open as the slab-state issue, with the plan above.
+
+**Fourth pass, steps 1 and 2 (2026-12-03, issues 488 and 485).** Asked: the plan above, in
+three steps. (1) A binding names its person by key and generation, not by pointer. (2) `who`,
+`peers` and `creds` become `layered` maps the snapshot shares, copy on write. (3) Fixed-size
+slab records with one key table. Keep the wire and disk formats, the 32 B hashes, and the
+checkpoint bytes. Issue 485 asks for under 12 MB at 100,000 entries.
+
+Decided: steps 1 and 2 land together, because neither works alone (a shared map of
+pointers still sees the state's writes). Step 3 is its own follow-up issue.
+
+Built (`src/p2p/layered.go`, `snapshot.go`, `checkpoint.go`):
+
+- `layered` gets writers: `set` copies `top` first when the last snapshot holds it
+  (`shared`), and `share` hands the snapshot the same `top` and base, folding `top` into a
+  new base once it outgrows `max(64, √base)`. The old `next`, `layer` and `layerSorted`
+  builders and the `dirty` set are gone: one path builds every snapshot.
+- The state's maps hold values, not pointers: `who` is `layered[string, principal]`, `peers`
+  and `creds` are `layered[..., binding]`, all on sorted-slice bases. A `binding` holds the
+  person's key (the same interned string) and its `gen`. A principal replaced under its key
+  (a re-admit) moves to `old`, by `gen`, where only its old bindings still find it.
+- `held`, `view`, `peer0`, `cred0` and `extra` are gone. A `Grant` is built when it is read
+  (`Snapshot.grant`), from the binding and its principal, and allocates nothing.
+- `Authorize` and `AuthorizeCredential` do not build a `Grant`: `allows` reads the roles,
+  the live flags and the expiry straight off the two records, cheap checks first.
+- The checkpoint encoder walks the same maps in the same order (`inOrder`) and numbers the
+  principals by first sight, so its bytes are unchanged. The decoder builds the sorted bases
+  directly (keys must arrive in order, or it refuses), reads keys without a second copy
+  (`raw`), and shares one interned string between a person and the bindings that name it.
+
+Results (`BenchmarkRestoreV2_100k`, M4 Pro, `-count=3`, same machine before and after,
+2026-12-03):
+
+| mode | before | after |
+|---|---|---|
+| retained, store=file, full and marked | 15.42 MB | 11.42 MB |
+| retained, store=file, checkpoint | 15.41 MB | 11.03 MB |
+| retained, store=mem | 37.40 MB | 33.41 MB |
+| restore checkpoint, store=file | 32 to 36 ms, 293k allocs | 14 to 16 ms, 24k allocs |
+| restore full, store=file | 381 to 444 ms, 172k allocs | 351 to 416 ms, 53k allocs |
+| encode-state | 28 to 32 ms, 73k allocs | 23 to 24 ms, 261 allocs |
+| checkpoint size | 5,804,390 B | 5,804,390 B, same bytes |
+
+Costs: `Authorize` at 100,000 entries is two binary searches (the binding, then its person)
+where it was one: 82 ns before, 106 to 129 ns after, still 0 allocs. An append after a
+snapshot copies the small `top` (12.4 KB to 34.6 KB an append). A full replay allocates
+more in passing (25.3 MB to 44.6 MB), from the folds; none of it is retained.
+
+Proof: the state encoding and every `Lookup` and `Credential` of four random 2,500-entry logs
+hash the same on main and on this branch. `TestCheckpointBytesPinned` (new) keeps that
+in the suite: it pins the SHA-256 of the checkpoint of a fixed log
+(`src/p2p/testdata/checkpoint-pinned.v2`, every kind that changes the state), and the
+same test passes on main's code unchanged. `TestSnapshotIncremental` keeps every snapshot
+and checks at the end that none changed after later writes. `FuzzDecodeState` (new) checks
+that a decoded checkpoint encodes back to the same bytes.
+
+Met: issue 485 (under 12 MB). Not met: 10 MB. The last 1 to 1.4 MB is step 3, the
+slab records with one key table, open as its own issue.
+
+## Signed checkpoint entry (2026-12-03, issue 405)
+
+Asked: a node with no marker of its own (a new member, a wiped disk) still replays and
+verifies the whole log. Let the log carry a signed commitment to the state, so such a node
+can start from the state and verify only the tail.
+
+Found: the checkpoint file (issue 274) is bound by a node-local MAC, so it helps only the
+node that wrote it. A log entry is signed and chained, so every node can check it. A
+delegated admin's rights depend on state, so only the CA key can be proven without state.
+
+Decided:
+- New entry kind `KindCheckpoint` (11). F0 is the SHA-256 of the checkpoint body. Its prev
+  is the head of the N entries before it, so N is the entry's own index.
+- It is trusted only when `l.ca` signed it. A delegate's checkpoint is applied as a plain
+  entry and never used to start.
+- The entries before it must form a hash chain (each Prev equals the hash of the one
+  before). The signature then covers the whole prefix by hash.
+- The node keeps the signed body in `signed-checkpoint`, with no MAC: the entry signature
+  binds it. A missing, cut, changed or mismatched file means a full apply.
+- One type: the same `Checkpoint` and `decodeState` as issue 274. `SignedNext`, `OnSigned`
+  and `CheckpointDraft` are the only new surface.
+
+Built: `startSigned` in `src/p2p/snapshot.go`, `signedFile` read and write in
+`src/p2p/authority/marker.go`, wired in `group.go`. Tests: `TestSignedCheckpoint*` and
+`TestOnSigned` in `src/p2p`, `TestSignedCheckpointRestart` in `authority` (restart with no
+marker starts from N; a changed or cut file falls back to a full apply).
+
+Not covered (issue 274 stays open for it): who issues the CA-signed checkpoint on a
+schedule (the CA key is usually offline; the node's write key is a delegate), and carrying
+the signed body inside a leader-installed snapshot.
+
+## Signed checkpoint: schedule and snapshot carry (2026-12-03, issues 425 and 426)
+
+Asked: (425) nothing issued the CA-signed `KindCheckpoint` entry; (426) a node that gets its
+log from a leader-installed snapshot did not receive the signed body, so it replayed in full.
+
+Found: the group's leader loop (`Group.run`, a `tick.Until` every heartbeat) already issues
+the certificate renewal with a held key, so the schedule belongs there, not in a new
+scheduler. The CA key is usually offline and a node's write key is a delegate, so only a
+process that holds the CA key can issue one. The snapshot is the log's framed entries and
+nothing else; the signed body lived only in the `signed-checkpoint` file of the node that
+appended the entry.
+
+Decided and built:
+- `LogV2.CheckpointAge` is the entries taken since the last CA-signed checkpoint entry (all of
+  them when none is known: a log started from a marker or a state checkpoint knows no earlier
+  one, so its leader issues one extra checkpoint after such a start).
+- `Group.Checkpoints(caKey, every)` makes the leader append one when the age reaches `every`;
+  `Group.Checkpoint(caKey, timeout)` is the one-shot an admin command holding the CA key
+  calls. Both are `CheckpointDraft` plus `Group.Add`. A fork is retried on the next tick.
+- The snapshot keeps its entries as they were and carries the signed body after them: body,
+  its length as a u32, the tag `ahSignedCP1`. A snapshot without the tag reads as before.
+  `FSM.Snapshot` reads the body from the signed file; `FSM.Restore` strips it, hands it to
+  `SignedNext`, and keeps the file only when the log did start from it. The trailer holds no
+  trust: the CA's entry and the hash chain bind the body, as for the file.
+- No `ahto` command calls `Checkpoint` yet; that wiring is a follow-up.
+
+Tests: `TestCheckpointSchedule` (no checkpoint before the interval, one at it, none again
+with no entries, none with the schedule off), `TestSnapshotCarriesSignedCheckpoint` (a
+follower installs the snapshot, starts from the state, keeps the file; a plain snapshot still
+splits as before). `TestSignedCheckpointRestart` now takes its snapshot with no signed file,
+since a carried body would otherwise hide the file fallback it tests.
+
+## Signed checkpoint: the admin command (2026-12-03, issue 443)
+
+Asked: wire `Group.Checkpoint` to a CA-key admin command, `ahto p2p ca checkpoint`, and a
+CA-holder run mode that sets the schedule (issue 274 follow-up).
+
+Found: the CA key is on the admin machine, and the signature must be made where the key is.
+The CLI already reaches the running gateway over loopback as the owner (`openGateway`,
+`ownerSession`, `callProto`), and `p2p.LoadKey` with `CAKeyPath` already loads the key. The
+group already has the one-shot and the schedule (`Group.Checkpoint`, `Group.Checkpoints`).
+
+Decided and built:
+- Setting `authority.checkpoint_every` runs the node as the CA holder. `authorityMember`
+  loads the CA key (`caHolder` in `cli/identity.go`), checks it against the config's `ca`,
+  and calls `Group.Checkpoints`. If the config names no `ca`, the log learns it from the key,
+  so it counts the checkpoints it signs.
+- New admin RPC `CheckpointLog` (`POST /v1/identity/checkpoint`). The service holds a
+  `Checkpointer` and the CA signer; a node without them answers FailedPrecondition. It retries
+  a fork or gap three times, then answers Unavailable. Admin only, as every write.
+- `ahto p2p ca checkpoint` posts to it and prints the log length.
+- The API catalog grows by one (139).
+
+Tests: `TestCheckpointLog` (`src/identity`), `TestP2PCACheckpoint` (`cli`: refused without the
+key; with it, the log grows by one and its checkpoint age is zero).
+
+Not covered: a flow where the CA key stays on a machine apart from every gateway (sign a
+draft offline, submit it); the python, rust and ts SDKs, which need the BSR to regenerate.
+
+## A guardian-quorum CA rekey (2026-12-03, issue 441)
+
+Status: design only. No Go code changes with this section.
+
+### Asked
+
+The log sets the network CA in the genesis entry only (`src/p2p/snapshot.go:733`,
+`src/p2p/members.go:429` for v1). No later kind replaces it. The kinds list above names a
+`rekey` kind and "Recovery" says compromise recovery re-signs what the old key made, but no
+such kind exists. If the CA key is lost or leaked, the network has no way forward.
+Decide between (A) a quorum entry that installs a new CA and (B) "recovery means a new
+network", and write the chosen design.
+
+### Found (read 2026-12-03, origin/main ae1d136d)
+
+- No CA replacement code exists. `KindGenesis` is the only kind that writes `state.ca`
+  (`snapshot.go:733`). The kind table stops at `KindAttestation` = 24 (`logv2.go:64`).
+  `atlas/specs/LogV2.carekey.cfg` already records the gap as the property
+  `CompromisedCAReplaced`, expected violated (`LogV2.tla`, last property).
+- The quorum machinery to extend is built. `KindGuardians` and `KindRehearsal` open a request
+  (`quorum.go:265`), `KindQuorumSign` carries one guardian signature (`quorum.go:329`), and
+  `complete` decides when k signed (`quorum.go:385`). The log checks every rule at apply, so
+  a replay decides alike. The admin RPCs (`SetGuardians`, `SignQuorumRequest`,
+  `identity/guardians.go:59`, `:171`) and `ahto p2p guardian sign` already move a request
+  from open to applied. Rehearsal and `RecoveryReady` (`quorum.go:175`) already prove the
+  guardians can sign.
+- The CA is used as a fixed pin in four places that a rekey must change:
+  the delegate check (`snapshot.go:763`), the checkpoint signer test
+  (`snapshot.go:1320`, `:1350`, `:1575`, all `bytes.Equal(e.Signer, l.ca)`),
+  `decodeState` (`checkpoint.go:316`, a state whose CA differs from the pin is dropped),
+  and the invite and join path, which pins the genesis CA and the genesis hash
+  (`cli/p2p_invite.go:133`, `:313`).
+- An unknown critical kind is refused by apply (`snapshot.go:711`, `errCritical`), and
+  `take` removes the entry (`snapshot.go:1337`). The Raft FSM returns that error and
+  moves on (`authority/fsm.go:25`). The refusal is only for that entry: the node keeps its
+  head and keeps appending. A node does not stop on it. A log whose `KindMinReader` is above
+  `ReaderVersion` sets `blocked` (`snapshot.go:633`), and `blocked` only makes the node
+  authorize nothing (`snapshot.go:289`, `:295`, `:306`). It does not stop appends: `apply`
+  never reads it (`snapshot.go:701` is the only reader gate in `apply`, and it covers wide
+  entries). Nothing exchanges reader versions between nodes: `KindMinReader` (`snapshot.go:869`)
+  is the only place the minimum reader is recorded, in the log itself. Wide keys already use
+  this gate (`snapshot.go:701`, `mldsaReader`, `logv2.go:95`).
+- The hole this leaves: a node below the minimum reader refuses the rekey entry and stays at
+  the entry before it. With a leaked old CA key, an attacker can hand that node a different
+  entry at the same index, signed by the old CA. `append` takes it (`snapshot.go:1280`
+  through `take`, `:1337`), because the node still sees the old CA as admin. That node
+  forks. The design below closes it with a fence.
+- v1 to v2 migration needs the old CA to sign a certificate (RFC 0014, "v1 to v2"). Option B
+  cannot carry people over with a lost or leaked CA key, because that key is what signs the
+  successor.
+
+### Recommendation: option A
+
+Rotate the CA by guardian quorum. Reasons:
+
+1. The guardian set exists to authorize exactly this event; the code to open, sign, expire
+   and complete a quorum request is built and tested (`quorum.go:265` to `:382`). A rekey is a
+   third quorum kind, not a new protocol.
+2. Option B throws away every person, credential, grant, workload and the fingerprint every
+   joined node pinned (`cli/p2p_invite.go:243`), and cannot use the v1 to v2 certificate
+   without the old key. For a lost key that is a re-enrolment of the whole network.
+3. The window in `LogV2.carekey.cfg` is a known, modelled gap, and the RFC already promises
+   the entry. Documenting B would reverse the RFC instead of finishing it.
+4. B stays available as the last resort when the guardians are lost too (a new genesis, as
+   `ahto p2p ca init` does today). This design adds no tooling for it beyond what exists.
+
+### Entry format
+
+New kinds, both critical and both gated by reader version 4:
+
+- `KindRekey` = 25 opens the request. F0 = the new CA key in the tagged form `KeyV2` writes
+  (`fieldCount` 1, plus the optional actor and note). The entry expires: `Expires` is after
+  `Time` and at most `MaxQuorumAge` (7 days) after it, as for the other quorum kinds. It
+  changes no state by itself. One `Quorum` type serves it, with `Kind = KindRekey` and `Keys`
+  holding the one tagged key (`K` is unused), so there is one struct and one expiry rule for
+  all three kinds. `Quorum` also gets one field for the proof below.
+- `KindRekeyProof` = 26 carries the proof of possession: F0 = the request id, F1 = the new
+  key's signature. A signature of ML-DSA-65 is 3309 bytes, so the entry is a wide entry and
+  the existing wide path (`e.wide`, `snapshot.go:701`) applies to it.
+
+Neither kind may carry `FlagNonCritical`: `apply` refuses both when the flag is set (see
+the fence, rule 3 below), so an old reader cannot skip one and keep appending while a new
+node applies it.
+
+The signed payload gets a third tag, `ahto-rkc`, with the layout of `Payload`
+(`quorum.go:186`): tag, version, request id (the hash of the opening entry), expiry, network
+length and name, then a u16 key length and the new key. The key length is u16, not u8: an
+ML-DSA-65 key with its tag is 1953 bytes. The tag differs from every other tag, so a
+signature of one request counts for no other.
+
+Two kinds of signature, over the same payload:
+
+- k guardians of the set in force sign it, as `KindQuorumSign` carries today (Ed25519, a 32
+  byte key). `signQuorum` (`quorum.go:329`) takes only that key and is not changed for this.
+  `KindQuorumSign` on a rekey request is the guardians' path and nothing else.
+- The new CA key signs the payload in a `KindRekeyProof` entry. This is the proof of
+  possession. It is not squeezed into `signQuorum`, whose guardian key is 32 bytes. The log
+  verifies it with `VerifyKey` (`logv2.go:365`) over the SHA-256 of the payload, the same
+  verifier that checks entry signatures (`logv2.go:356`) and device-key sign-in, so P-256 and
+  ML-DSA-65 work and there is no second verifier. The payload binds the network, the request
+  id and the expiry, so the proof cannot be replayed on another network, request or time.
+  One proof per request, and none after the request expires.
+
+The new key must differ from the CA in force and from every earlier CA. The state keeps the
+list of CAs it has had (`s.cas`, genesis first) and `apply` refuses a `KindRekey` whose key
+is in it, so a rotation cannot return to a key that leaked.
+
+One open rekey at most, in its own slot outside `maxOpen` (`quorum.go:295`, `:56`):
+
+- A leaked CA can open requests, and `maxOpen` = 8 requests for 7 days could crowd out the
+  guardians. A rekey does not count against `maxOpen`, and there is only one slot for it.
+- A `KindRekey` opened while one is open and unexpired is refused, unless a guardian of the
+  set in force authored it and the open one was opened by an admin. Then it replaces the open
+  one at once, with its signatures and proof dropped. So the CA can hold the slot for no
+  longer than it takes a guardian to write one entry, and it cannot take the slot back.
+- A guardian-opened rekey cannot be cancelled by an admin. `KindQuorumCancel` (kind 22, an
+  admin entry, `quorum.go:315`) names a request by id; `apply` refuses it when the request
+  is a rekey that a guardian opened. A leaked CA could otherwise cancel the guardians'
+  request every time they open one. Only the guardian set ends it: it completes, it expires
+  (7 days), or a guardian-authored rekey replaces it under the next rule. An admin may still
+  cancel a rekey an admin opened. `CancelQuorumRequest` (`identity/guardians.go:222`) and
+  `ahto p2p guardian cancel` return the apply error for a guardian-opened rekey.
+- One guardian cannot keep replacing another's rekey. A guardian-opened rekey is replaced by
+  another guardian-authored one, but each guardian key may open at most one rekey in the
+  period between two completed rotations. The state keeps the set of guardian keys that have
+  opened one (cleared when a rekey completes, carried in the checkpoint). With n guardians
+  and threshold k, a set that can recover has at least k honest guardians, and k is more
+  than n/2, so the dishonest ones spend their one open each and the honest ones hold the last
+  open. The
+  total number of replacements is bounded by n, so the guardians cannot be kept from a
+  completed request by replacement alone.
+  This bound costs liveness only. A guardian whose own request expires after 7 days cannot
+  open another until a rotation completes. Starvation is not possible: guardian sets need
+  n/2 < k (`src/p2p/quorum.go:104`), so dishonest opens number at most n-k, fewer than the
+  honest k. An entry that would be a second open by the same
+  guardian is refused, and a rekey opened by an admin does not use this set.
+
+### Who signs the entries
+
+The apply check at `snapshot.go:704` lets the CA or a delegate author entries, plus the
+genesis and the epoch kind. If the CA is lost, delegates may remain; if it is leaked, an
+attacker may hold it. Neither case must decide the outcome, so the quorum decides. The
+exceptions to that line, for a rekey request only:
+
+- A `KindRekey` entry is authored by an admin or by a guardian of the set in force.
+- A `KindQuorumSign` entry on a rekey request is authored by an admin or by the guardian
+  whose key it carries.
+- A `KindRekeyProof` entry is authored by an admin, by a guardian, or by the new CA key.
+
+All checks read state (`s.guardians`, the open request), so a replay decides alike. This
+lets a network recover when the CA and every delegate are gone and only the guardians act.
+A leaked CA key can still open a request, but it cannot complete one: completion needs k
+guardian signatures, which the leaked key cannot make, a guardian replaces its request, and
+the CA can neither cancel nor replace a guardian's.
+The existing per-epoch guardian lock and rule that a guardian rebuilds the digest itself
+(RFC 0014, "Recovery") apply unchanged.
+
+`ahto p2p ca rekey` reuses the guardian flow and its code. It opens the request through the
+same `propose` path the guardian change uses (`identity/guardians.go:246`). Each guardian then
+runs `ahto p2p guardian sign` (`cli/p2p_guardian.go:275`), which reads the request's payload,
+checks it names that request (`:339` to `:344`) and signs it (`:366`), and the same RPC
+`SignQuorumRequest` (`identity/guardians.go:171`) submits it. `ca rekey --prove KEYFILE`
+signs the payload with the new key and submits the proof. No second sign command is added.
+
+### How apply decides, so a mixed-version group cannot fork
+
+Rule: the entry kind is gated by reader version, as the wide keys are, and a node that cannot
+read the log stops appending.
+
+1. `ReaderVersion` becomes 4 and `rekeyReader = 4` joins `mldsaReader` (`logv2.go:85`,
+   `:95`). `apply` refuses `KindRekey` and `KindRekeyProof` unless `s.minReader >=
+   rekeyReader`, with the same error shape as `snapshot.go:701`. `VerifyVersion` goes from 1
+   to 2 (`logv2.go:92`), so a verified marker from before is ignored once.
+2. The rekey can only open after a `KindMinReader` entry raising the minimum reader to 4 is
+   in the log (`snapshot.go:869`: `s.minReader = max(s.minReader, e.Arg)`). Nodes do not
+   exchange reader versions, so the tool cannot ask peers; the log is the only record, and
+   `apply` is the only guard. `ahto p2p ca rekey` reads the snapshot's `minReader` and says
+   "write KindMinReader 4 first" when it is below 4, which saves a refused entry. Writing it
+   is admin-only, so it is done at upgrade time, not at the incident: with no admin left it
+   cannot be written, and then only a new network (option B) remains.
+3. The fence, and why there is no `halted` flag. A node below the minimum reader refuses
+   every further append and serves no authority until it is upgraded:
+   - In `state.apply` (`snapshot.go:701` region, before the signer check at `:704`), refuse
+     with a new `errStale` when `s.minReader > readerVersion`. This covers append, replay and
+     a checkpoint load alike, and is durable, because `minReader` is in the state the
+     checkpoint carries. The `KindMinReader` entry itself still applies, since the test reads
+     the state before it.
+   - `apply` refuses a `KindMinReader` whose argument is above `maxReader`, the newest
+     version the code names (4 in this change). Without that, a leaked CA could write
+     `KindMinReader` 99 and fence every node, guardians included. `maxReader` rises only in
+     the release that reads the new version, and rule 6 applies to that release too.
+     A release that raises `maxReader` must follow rule 6: every node runs the new reader
+     before the higher `KindMinReader` is written, or nodes still on the older `maxReader`
+     refuse the entry and fork.
+   - `Snapshot.blocked` (`snapshot.go:633`) is set by the same test, so the node authorizes
+     nothing.
+   - `readerVersion` is a field of the log that defaults to `ReaderVersion`, so a test can
+     build a node that reads as version 3 (test 5).
+   - Decided: no in-memory `halted` flag. A `halted` flag was considered, set when `take`
+     (`snapshot.go:1337`) met an unknown critical kind. It lets a leaked CA stop every node:
+     an admin-signed entry of kind 99 passes the signer check at `:704`, reaches
+     `errCritical` (`:711`), and the Raft FSM re-applies it on restart
+     (`authority/fsm.go:25`), so the halt would be permanent and would block the guardians'
+     recovery rekey. The durable `minReader` gate does the same job without that lever:
+     only a version the code names can set it, an unknown kind sets nothing, and a node on
+     the new code knows kinds 25 and 26. The alternative, halting only for kinds a known
+     newer reader defines (gated by `KindMinReader`), would add a second table to keep in
+     step with the gate for no gain. An unknown critical kind stays what it is today: that
+     one entry is refused, the node keeps its head and keeps appending.
+   - `apply` refuses `KindRekey` and `KindRekeyProof` when `FlagNonCritical` is set. The
+     unknown-kind path (`snapshot.go:708`, the `FlagNonCritical` branch that returns nil
+     before the `errCritical` return at `:711`) lets a reader that does not know a kind skip
+     an entry that carries the flag, and keep appending. A new node would apply the same entry
+     as a rekey, so the two would hold different states at the same index: a fork. The flag
+     is never legal on these two kinds.
+4. What protects whom, said plainly. For an old node, safety rests on `errCritical` (it
+   refuses the rekey entry and never applies a different CA) plus this fence (it appends
+   nothing after that, so an old-CA entry at the open-rekey index is refused, not taken). The
+   reader gate in rule 1 protects new nodes: it makes a rekey impossible before `minReader`
+   is 4, so no new node applies a rekey that an old node would read differently. Neither half
+   alone is enough: without the fence a leaked old CA forks an old node; without the gate a
+   rekey could land while old nodes still authorize.
+5. A node on the new code decides every rekey from log content alone: the entry's time, the
+   request, the signers and `minReader`. No wall clock, no config, no peer state enters
+   apply, so every new voter reaches the same state at the same index.
+6. Rollout. Shipped reader-3 nodes have no fence and no `halted` flag. Their code only sets
+   `blocked` (`snapshot.go:633`) when `KindMinReader` is above 3. So every node must run the
+   code that has the fence (the release with `ReaderVersion` 4) before `KindMinReader` 4 is
+   written. The order is: upgrade every voter and node, write `KindMinReader` 4, then rekey
+   when needed. Writing `KindMinReader` 4 is the explicit moment old nodes stop. A node left
+   on reader 3 after that is blocked, so it authorizes nothing, and it refuses the rekey entry
+   with `errCritical`. It still appends: a shipped binary cannot be given the fence. A leaked
+   old CA can therefore hand it a different entry at the rekey index and fork it. That node
+   serves no one, but it must be upgraded or removed before it is trusted again.
+
+### What a completed rekey does
+
+The k-th guardian signature, once the new key has signed too, applies it at the index `r` of
+that `KindQuorumSign` entry:
+
+- `s.ca` becomes the new key, and the old one stays in `s.cas`. The state also keeps the
+  genesis CA as `s.genesisCA`, because the pin a node was configured with is the genesis key
+  (`checkpoint.go:316`, `cli/p2p_invite.go:312`) and the fingerprint is the genesis hash, so
+  neither changes and no joined node is re-pinned. `decodeState` compares the pin to
+  `genesisCA`, and the checkpoint signer tests (`snapshot.go:1320`, `:1350`, `:1575`) compare
+  with `s.ca`, not `l.ca`. `LogV2.ca` stays the pin from config.
+- The checkpoint encoding (`checkpoint.go:146` writes `s.ca`) carries these new fields: the
+  genesis CA, the list of earlier CAs, the rekey index `r` and the current CA, and the open
+  rekey with its proof flag. Without them `decodeState` (`checkpoint.go:311`) could not tell
+  a rotated state from a pin mismatch, and the session check could not read `r`. A checkpoint
+  format version goes with it, so an old reader drops it, as the wide-key reader gate does.
+- The old CA stops being an admin from entry `r + 1` on: `s.admins[oldCA].set(r, false)`. The
+  new CA becomes an admin the same way (`snapshot.go:734`, `:769`).
+- Every delegation ends at `r`. A leaked CA may have delegated keys the network does not
+  know about, so none is trusted. The new CA re-delegates the honest ones
+  (`ahto p2p ca rekey --redelegate` lists the keys that were admins and writes the delegate
+  entries once the new CA key is in hand).
+- Every open quorum request is voided, as a guardian change does (`quorum.go:374`), and the
+  last rehearsal is kept (the guardians did not change).
+- Every session made before `r` is ended, as "Recovery" says compromise recovery must. The
+  snapshot carries the rekey index and a session older than it fails the session check.
+- `s.certStale` is not set: the guardians, and so the epoch certificate, are unchanged.
+
+### Entries signed by the old CA after the rotation index
+
+Refused. `s.admins[oldCA].at(i)` is false for every `i > r` (`members.go:391`; `set` at `members.go:403`), so `apply`
+fails at `snapshot.go:704` with "the signer is not the CA or a key it delegated". This
+holds on a live append and on a replay alike, so a node that was offline during the rekey
+gets the same answer. The fork classification already reads each branch's own admin timeline
+(`append`, `snapshot.go:1280`, and #453), so an old-CA entry competing for an index
+after `r` is `ErrBadEntry`, not `ErrFork`: its signer was not an admin at that index. An old
+branch that kept the old CA before `r` is still a fork at those indices, as today.
+
+Entries the old CA signed at or before `r` stay valid. The log cannot tell which of them a
+leaked key made. The guardians can name the start of the compromise in the note of the
+rekey request (free text, 200 bytes, `MaxNote`), and `ahto p2p ca rekey` prints every entry
+after the note's time that the old CA or a delegate signed, so the new CA revokes or
+accepts each by hand. Automatic retroactive removal is not part of this design: it would
+let a replay change the meaning of entries already applied.
+
+### TLA+ property in LogV2.tla
+
+`LogV2.tla` (RFC 0036, "the v2 log") needs these changes:
+
+- An entry kind `rekey` in `Entries`, with the new key as `subj`.
+- A variable `ca[n]` per node, the CA in force (start `CA`).
+- A boolean `quorum`, set by an action that stands for the completed request (k guardian
+  signatures and the new key's proof). `GuardianQuorum.tla` stays the model of the quorum
+  protocol itself. `Rekey(n, newCA)` fires only when `quorum` is set and `newCA` is not in
+  the nodes' history of CAs.
+- In `Rekey`, a `SetAdmin` loop: it flips the old CA's admin flag at the entry index, flips
+  the new CA on, and loops over every delegate key to flip each off (`fl` per delegate),
+  which is "ends every delegation". The existing `SetAdmin` action flips one key, so the
+  loop is the new part.
+- `Compromise` sets a flag `leaked` on the key in force.
+- `OldCAFenced`: for every node and every index `i` after a rekey at index `r`, no entry in
+  the log is signed by a key that was the CA before `r` (and is not the CA now), and no entry
+  is signed by a delegate delegated before `r`.
+- `RekeyNeedsQuorum`: a rekey entry in a log implies the quorum flag was set before it.
+- `RekeyConverges`, a two-node property: for every pair of nodes `m` and `n` whose logs have
+  a common prefix of length `p` that includes a rekey entry, if both then hold the same next
+  entries (the same sequence from index `p` on), then `ca[m] = ca[n]` and `fl[m] = fl[n]`
+  for every key. It is the determinism the mixed-version rule relies on.
+- `CompromisedCAReplaced` changes meaning and moves to a passing config. In
+  `LogV2.carekey.cfg`: a leaked CA with a guardian quorum is replaced, and the property
+  `leaked => ca # CA \/ no quorum yet`. Keep a second cfg, `LogV2.rekeyearly.cfg`, with the
+  fence removed (apply does not clear the old CA's admin flips), expecting `OldCAFenced`
+  violated, so the property is shown to bite.
+- `Cancel(q)` in `GuardianQuorum.tla` (the model of `cancelQuorum`) gets a guard: it does not
+  apply to a rekey a guardian opened. The spec does not model a rekey request yet, so the
+  build step must first add one before this guard can apply. The properties that follow stay as they are.
+- `ClassifiedByIndex` and `ForkAlwaysIncident` stay as they are; the rekey adds no new
+  classification, only a new flip.
+
+### Tests that must fail before the fix
+
+All in `src/p2p` unless named. Each runs against the unchanged code and fails, because the
+kind does not exist (an unknown critical kind) or the CA stays fixed.
+
+1. `TestRekeyQuorum`: open a rekey, k guardians sign and the new key signs; the snapshot's
+   CA is the new key. Before: the open entry is `errCritical`.
+2. `TestRekeyNeedsAll`: k minus one guardian signatures, or no proof from the new key, or a
+   non-guardian signer: refused, state unchanged.
+3. `TestRekeyFencesOldCA`: an entry signed by the old CA at index `r + 1`, and one signed by
+   a prior delegate, are refused on append and on a full replay with the same error, and the
+   same log loaded from a signed checkpoint gives the same state.
+4. `TestRekeyGuardianAuthored`: with no admin key left, a guardian can open and sign a
+   rekey; a stranger cannot.
+5. `TestRekeyReaderGate`: apply refuses `KindRekey` while `minReader` is below 4; after
+   `KindMinReader` 4 it is accepted. The old reader is a second `LogV2` built with
+   `readerVersion` set to 3 and a kind table without kinds 25 and 26 (the two test hooks of
+   the fence). It applies `KindMinReader` 4, so `blocked` is true. It then refuses the
+   rekey entry with `errCritical` and keeps its head. The test then hands it an entry at that
+   same index, signed by the old CA, validly: it must be refused with `errStale`, and the head
+   and state must not change. Before the fence that entry is appended. A restart of the old
+   reader from a checkpoint after `KindMinReader` 4 refuses it the same way. This models a
+   node of the new code that reads as version 3. It does not model a shipped reader-3 binary:
+   that binary has no fence and still appends, as rule 6 says.
+6. `TestRekeyCheckpointAndPin`: a state checkpoint and a signed checkpoint taken after a
+   rekey restore on a node whose config pins the genesis CA; the CA-signed checkpoint is
+   signed by the new key and the old key's is not trusted (`decodeState`,
+   `startSigned`, `snapshot.go:1575`).
+7. `TestRekeyForkClass`: an old-CA entry at an index after `r` is `ErrBadEntry`, at an index
+   before it `ErrFork`.
+8. `TestRekeyVoidsSessions` in `src/identity`: a session made before `r` fails after it. It
+   reads `r` from the snapshot, which `decodeState` restores from the checkpoint (see "What a
+   completed rekey does"), and the test also loads the state from a checkpoint.
+9. `TestRekeyCLI` in `cli`: `ahto p2p ca rekey` opens the request, `guardian sign` signs it,
+   `ca rekey --prove` submits the proof, `ca checkpoint` then works with the new key.
+10. `TestRekeyProof`: a proof by another key, over another network, another request id or an
+    expired request is refused. P-256 and ML-DSA-65 new keys both verify, through
+    `VerifyKey`. A new key equal to the CA in force or to an earlier CA is refused.
+11. `TestRekeyOneOpen`: a CA-opened rekey holds the slot; a second CA-opened one is refused; a
+    guardian-opened one replaces it and drops its signatures; the CA cannot replace the
+    guardian's. An admin `KindQuorumCancel` naming a guardian-opened rekey is refused, and
+    the request is still open; the same cancel naming an admin-opened rekey applies. A second
+    guardian-opened rekey from the same guardian in one period is refused, and a rekey from a
+    different guardian replaces it. With `maxOpen` guardian-change requests open, a guardian
+    can still open a rekey. Before: the eighth request refuses it.
+12. `TestRekeyNonCritical`: `KindRekey` and `KindRekeyProof` with `FlagNonCritical` set are
+    refused by `apply`, on append and on replay. Before: an old reader's unknown-kind path
+    skips the entry while a node that knows the kind applies it, and the two diverge.
+13. `TestRekeyUnknownCriticalNoHalt`: with a leaked CA, an entry of unknown critical kind 99
+    signed by the CA is refused with `errCritical`, the node keeps appending, and the
+    guardians still open, sign and complete a rekey (also after a restart that replays the
+    entry). `KindMinReader` 99 signed by the CA is refused. Against the unchanged
+    code it fails because kinds 25 and 26 do not exist; it also guards against a `halted`
+    flag, which kind 99 would set for good.
+14. TLA+: `LogV2.carekey.cfg` passes with the new action; `LogV2.rekeyearly.cfg` fails with
+    `OldCAFenced` violated.
+
+Also verified, read 2026-12-03 on origin/main ae1d136d: #456 (`CheckNewGuardians`) has
+merged, and `openQuorum` already uses it. #453 (fork classification by admin timeline in
+`snapshot.go` and `members.go`) has merged (a214c1f3), and the cites above are read after
+it. The build starts from that state. `VerifyVersion` is 1 on main, so this change takes it
+to 2.
+
+### Not covered
+
+- Guardian set compromise at the same time as the CA: that is a guardian change
+  (`KindGuardians`), which needs k honest guardians. With fewer, the path is a new network
+  (option B), as today.
+- Retroactive removal of entries the leaked key made before the rekey (see above).
+- A `--from` index that would start distrust earlier than `r`.
+
+## Signed checkpoint: sign a draft offline (2026-12-03, issue 449)
+
+Asked: keep the CA key off every gateway. The gateway prints a checkpoint draft, the CA
+holder signs it on an offline machine, the gateway takes the signed entry.
+
+Found: `LogV2.CheckpointDraft` already made the draft and `Group.Add` sealed and committed it
+in one step with a key in the process. The signature covers the entry's bytes under the
+network's domain prefix, and those bytes name the CA as signer, the index and the previous
+hash. So the offline step needs only the unsigned bytes, the network id and the key file
+(`p2p.LoadKey`, `CAKeyPath`). `domainV2.seal` already built those bytes; the admit and
+invite flows sign in one place and have no draft step, so there was no pattern to reuse. The
+`CheckpointLog` RPC, `openGateway` and `callProto` already carry the call.
+
+Decided and built:
+- One RPC, no new path: `CheckpointLogRequest` gains `draft` and `signed`, the response gains
+  `draft`. Neither set is the old behavior (the node signs with the key it holds). `draft`
+  and `signed` need no CA key, only a member of the authority group (`svc.Checkpoints` is now
+  set on every member; `svc.CA` stays CA-holder only). Both set is InvalidArgument.
+- `domainV2.seal` split into `body` (what is signed) and the signing. `LogV2.CheckpointUnsigned`
+  returns the body for the log's own state, with the CA from the genesis as signer.
+  `p2p.SignCheckpoint(network, key, body)` signs it, and refuses any body that is not a
+  checkpoint made for that key, so the offline tool signs nothing else.
+- `Group.CommitCheckpoint` commits a signed entry through the group and refuses any other
+  kind. A fork or gap (another entry took the index) is FailedPrecondition: take a new draft.
+  A bad entry is InvalidArgument. The same entry again is harmless.
+- CLI, base64 text so it moves by file or pipe: `ahto p2p ca checkpoint --draft` (gateway),
+  `--sign FILE` (offline, no gateway, reads the config and the key file), `--submit FILE`
+  (gateway). One of the three at a time.
+- No new RPC, so the API catalog count is unchanged.
+
+Tests: `TestOfflineCheckpoint` (`src/p2p`: signed from bytes, appended, stale draft is a
+fork, wrong key and wrong kind refused), `TestOfflineCheckpointCommit` (`authority`),
+`TestCheckpointLogOffline` (`src/identity`: codes), `TestP2PCACheckpoint` (`cli`: draft, sign,
+submit end to end on a node with no CA key).
+
+Not covered: the python, rust and ts SDKs (BSR regeneration); a draft is stale after any
+entry, so a busy network may need a retry; the draft is not checked by the CA machine
+beyond kind and key, since it cannot see the log (it signs what the gateway shows).
+
+## Non-voters hold no lease (issue 495, 2026-12-03)
+
+Asked: a node in the authority log but not in `authority.voters` answered remote calls with
+"the network authority is not reachable; remote calls wait for its lease". The authority was
+reachable. Seen on 2026-12-03 when a second host was admitted as a member of a network
+founded with one voter.
+
+Found: `lease.go` `renew` asks only a leader that is a voter, `handle` resets any stream from a
+non-voter, and `leaseHolds` needs the node itself named in the certificate (or boot voters). So
+a non-voter never leases, by design; only the error text was wrong.
+
+Decided: non-voters stay lease-less (a lease is the voters' signed answer; widening it would
+change the revocation bounds above). Their remote calls get their own error,
+FailedPrecondition, naming `authority.voters`. A voter without a lease keeps the Unavailable
+text. Loopback is unchanged.
+
+Built: `Lease.Voter()` (the same `Layer.voter` check the lease protocol uses), added to
+`identity.Lease`; `Authorize` returns `errNotVoter` before `errLease`. Test:
+`TestAuthorizeNonVoter` (failed before). `docs/identity.md` states the rule.
+Not done: letting a non-voter member hold a read lease; no demand yet.
+
+Issue #499 (2026-12-03): the status path still said `RECONNECTING` for a node outside
+`authority.voters`, which sends a person to the network when the fix is a config line.
+Decided: a new enum value `LEASE_STATE_NOT_VOTER = 5`, not a new field. Adding a value to a
+proto3 enum is wire compatible (an old client reads an unknown number), and the state is one
+fact about the lease, so it belongs in `lease_state`, where the UI and `WatchStatus` already
+look. Built: `Service.AuthorityStatus` returns `NOT_VOTER` from `Lease.Voter()`; `ahto p2p
+status` prints a line naming `authority.voters` for that state. Tests:
+`TestAuthorityStatus` (non-voter case), `TestP2PStatusNotVoter`. `mise run proto` and `mise run proto:sdk` regenerated
+`sdk/go`, the descriptor and the python, rust and ts SDKs. The UI has no label for the value yet.
+
+**Fourth pass, step 3 (2026-12-03, issue 505).** Asked: slab records with one key table, so
+the 100,000-entry state retains 10 MB or less with `store=file`, and `Authorize` is back to
+one search (82 ns, 0 allocs). Keep the wire and disk formats, the 32 B hashes and the
+checkpoint bytes.
+
+Built (`src/p2p/layered.go`, `snapshot.go`, `checkpoint.go`):
+
+- `strStore`: the sorted base of `who`, `peers`, `creds` and `pass` is one key arena, one
+  `uint32` offset per key and a parallel value slice, found by binary search. It replaces the
+  slice of `{string, value}` records (16 B of string header per key).
+- `slab`: the principals sit in a dense slab of 256-record chunks, indexed by gen. A
+  principal now holds its key (`who`), so `who` maps a key to a gen only and a binding no
+  longer carries the key.
+- A binding holds its person's gen, so `Authorize` reads the person straight from the slab
+  (`people.peek`, a pointer, no copy of the record) after the one search for the binding.
+- `binding.transport` is a byte (the roles are four bits; the log already refuses more).
+- The decoder hands the grant lists out of shared blocks (`grantArena`), exact size each.
+- The checkpoint encoder numbers principals by first use as before; the decoder refuses a
+  principal under two keys or a binding that names another key than its principal.
+
+Results (`go test -tags=duckdb_arrow -run xxx -bench 'RestoreV2_100k/trust=checkpoint/store=file|AuthorizeV2_100k' -benchmem -count=5 ./p2p`, M4 Pro, 2026-12-03):
+
+| measure | before | after |
+|---|---|---|
+| retained, store=file, checkpoint | 11,027,392 B | 9.51 MB (9,507,376 to 9,507,664 B) |
+| Authorize at 100k | about 105 ns, 0 allocs | 57 to 63 ns, 0 allocs |
+| checkpoint bytes | pinned | same (`TestCheckpointBytesPinned`) |
+
+Both targets are met. `go test -race ./src/p2p/...` passes.

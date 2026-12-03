@@ -5,6 +5,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
@@ -27,9 +28,19 @@ const (
 	eps = 1e-9
 )
 
+// closed are the states of a task with no work left in it, as a SQL list. Every
+// reader of the open tasks (plans, chains, the next list, the rules) uses it.
+var closed = "('" + strings.Join(closedStates, "', '") + "')"
+
+// closedStates are the states of a task with no work left in it; closed and isClosed derive from them.
+var closedStates = []string{"done", "dropped"}
+
+// isClosed is whether a state has no work left in it.
+func isClosed(state string) bool { return slices.Contains(closedStates, state) }
+
 // open is whether a task still has work in it.
 func (r *row) open() bool {
-	return !r.Deleted && r.State != "done" && r.State != "dropped"
+	return !r.Deleted && !isClosed(r.State)
 }
 
 // job is an open task in a plan.
@@ -362,7 +373,8 @@ func (p *plan) miss(j *job, reason string) *taskv1.Miss {
 	if reason == "" {
 		return nil
 	}
-	m := &taskv1.Miss{Task: j.r.proto(), Reason: reason}
+	// A miss names its task; the plan already holds the rest.
+	m := &taskv1.Miss{Task: &taskv1.Task{Id: j.r.ID, Title: j.r.Title}, DueOn: j.r.DueOn, Reason: reason}
 	if j.end >= 0 {
 		m.EndsOn = p.day(j.end)
 	}

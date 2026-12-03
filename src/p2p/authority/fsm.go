@@ -2,6 +2,8 @@ package authority
 
 import (
 	"io"
+	"log/slog"
+	"os"
 
 	"github.com/hashicorp/raft"
 
@@ -15,6 +17,7 @@ import (
 type FSM struct {
 	Log  *p2p.LogV2
 	mark *marker
+	root *os.Root // the group's dir, where the signed checkpoint is kept; nil keeps none
 }
 
 // Apply appends the entry and answers the error of Append, nil for one already held. The
@@ -28,8 +31,15 @@ func (f FSM) Apply(l *raft.Log) any {
 
 // Snapshot captures the log.
 func (f FSM) Snapshot() (raft.FSMSnapshot, error) {
-	b, t := f.Log.EncodeTrust()
-	return fileForm{b, t, f.mark}, nil
+	b, t, cp, err := f.Log.EncodeAll()
+	if err != nil {
+		return nil, err
+	}
+	var sc *p2p.Checkpoint
+	if f.root != nil {
+		sc = readSigned(f.root, slog.Default())
+	}
+	return fileForm{b, t, cp, f.mark, sc}, nil
 }
 
 // Restore replaces the log with a snapshot, checked as a log file is checked on load.
@@ -39,24 +49,39 @@ func (f FSM) Restore(rc io.ReadCloser) error {
 	if err != nil {
 		return err
 	}
-	return f.Log.Restore(b)
+	// A snapshot from the leader carries the signed checkpoint the leader holds, so this node
+	// starts from its state instead of replaying every entry, and keeps it for its restarts.
+	b, sc := splitSigned(b)
+	if sc != nil {
+		f.Log.SignedNext(sc)
+	}
+	if err := f.Log.Restore(b); err != nil {
+		return err
+	}
+	if sc != nil && f.root != nil && f.Log.Started() == int(sc.N) { //nolint:gosec // an entry count
+		writeSigned(f.root, *sc)
+	}
+	return nil
 }
 
 type fileForm struct {
 	b    []byte
 	t    p2p.Trust
+	cp   p2p.Checkpoint
 	mark *marker
+	sc   *p2p.Checkpoint // the signed checkpoint carried after the entries, nil for none
 }
 
-// Persist writes the snapshot and, once it is stored, the marker.
+// Persist writes the snapshot and, once it is stored, the state checkpoint and the marker.
 func (f fileForm) Persist(sink raft.SnapshotSink) error {
-	if _, err := sink.Write(f.b); err != nil {
+	if _, err := sink.Write(withSigned(f.b, f.sc)); err != nil {
 		_ = sink.Cancel()
 		return err
 	}
 	if err := sink.Close(); err != nil {
 		return err
 	}
+	f.mark.writeCheckpoint(f.cp)
 	f.mark.write(f.t)
 	return nil
 }

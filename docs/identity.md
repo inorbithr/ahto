@@ -38,8 +38,44 @@ p2p:
 ```
 
 `voters` is read once, when the group starts in an empty folder. If it is left out, the group is
-this node alone. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
+this node alone. Only a voter holds a lease. A member that is in the log but not in `voters` signs and answers no
+lease renewals, so it never serves a remote call, however well it reaches the authority. Its
+remote calls answer "this node is not an authority voter" and name `authority.voters`; list its
+peer ID there when the network is founded, or call a voter. A voter that cannot reach the
+authority answers "the network authority is not reachable" instead. The authority status says
+the same: `lease_state` is `NOT_VOTER` on a node outside `authority.voters` (not `RECONNECTING`,
+because it never holds a lease and will not reconnect), and `ahto p2p status` prints a line
+that names `authority.voters`. `NOT_VOTER` is a new value of the `LeaseState` enum; clients
+that predate it read it as an unknown number, which proto3 enums allow. A network at log version 1 (the `p2p admit` log in [networking](networking.md))
 keeps working as it is; v2 is what `authority.member` turns on.
+
+### Checkpoints
+
+A new member can start from a CA-signed checkpoint entry instead of replaying the whole log.
+Only a process that holds the CA key can sign one, so the key stays off the other members.
+Run the node that has the key (the file `p2p ca init` made, in `p2p.dir`) with
+`authority.checkpoint_every: 1000`. While it leads the group it appends a checkpoint once
+every 1000 entries since the last. Zero, the default, never does.
+
+```sh
+ahto p2p ca checkpoint    # sign one now, on a node run this way
+```
+
+The command asks the running gateway, as the owner or an admin. A node without the CA key
+refuses it.
+
+To keep the CA key off every gateway, sign offline. The key file stays on one machine that
+runs no gateway:
+
+```sh
+ahto p2p ca checkpoint --draft > draft          # on any gateway: an unsigned checkpoint
+ahto p2p ca checkpoint --sign draft > signed    # on the CA machine, from the key file
+ahto p2p ca checkpoint --submit signed          # on the gateway: it commits the entry
+```
+
+`--sign` needs the config and the CA key file, not a gateway. It signs only a checkpoint
+draft made for that key. A draft goes stale when another entry lands first; the gateway then
+answers that it must be taken again.
 
 ## Sign in
 
@@ -114,6 +150,15 @@ ahto p2p guardian cancel <request id>        # cancel an open request
 A key is 64 hex digits of an Ed25519 key or a peer ID. A request stays open for 7 days. A
 guardian who cannot reach a gateway can give `sign --payload <hex> --print` and send the
 signature on.
+
+A new set must be one recovery can use: with n keys and k signers, k is below n and 2k - n is
+above 1, so 3 of 4 is the smallest set. `guardian set` refuses a weaker one, and a guardian's
+`guardian sign` refuses to sign it, so a weak change cannot complete while the guardians
+agree. The log itself still takes any set with k above half of n, so every version replays
+the same entries and a log written before the rule loads as before. When a node loads or
+applies a log whose guardian set cannot recover, it warns in its log with k of n and says to
+rotate the set with `ahto p2p guardian set`. The first set (set when the network is made) is
+not held to the rule.
 
 Rehearse the recovery once after you set the guardians, and again when they change.
 

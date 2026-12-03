@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +141,17 @@ func TestRecordFollowsTheCall(t *testing.T) {
 	if attr(recs[1], "ahto.probe.frames") != "" {
 		t.Error("a later step names the frames again")
 	}
+	// Every step names its goroutine, not only the first (record.go step calls at with the
+	// recording's goroutine); the UI's step strip reads it from any step.
+	g := attr(recs[0], "ahto.probe.goroutine")
+	if g == "" {
+		t.Error("step 1 names no goroutine")
+	}
+	for i, r := range recs {
+		if got := attr(r, "ahto.probe.goroutine"); got != g {
+			t.Errorf("step %d goroutine %q, want %q", i+1, got, g)
+		}
+	}
 
 	// The next call starts a new recording with its own id.
 	s.checkout(ctx, 1)
@@ -239,6 +251,51 @@ func TestRecordStepRedacts(t *testing.T) {
 	for _, r := range recs {
 		if s := r.String(); strings.Contains(s, "tok-secret") || strings.Contains(s, "pay-secret") {
 			t.Errorf("step %s holds a secret: %s", attr(r, "ahto.record.step"), s)
+		}
+	}
+}
+
+func TestSnapshotNamesWhereItRan(t *testing.T) {
+	a, s := newSites(t, 64)
+	a.apply([]Probe{
+		{ID: "s1", File: "shop/price.go", Line: 20, Kind: "snapshot", MaxHits: 1, ExpireTime: time.Now().Add(time.Minute)},
+		{ID: "l1", File: "shop/cart.go", Line: 16, Kind: "logpoint", Message: "sum {sum}", MaxHits: 1, ExpireTime: time.Now().Add(time.Minute)},
+	})
+	s.checkout(context.Background(), 1)
+	recs := drain(a)
+	if len(recs) != 2 {
+		t.Fatalf("%d hits, want 2", len(recs))
+	}
+	me := strconv.FormatInt(goid(), 10)
+	for _, c := range []struct{ fn, first, second string }{
+		{"price", ".price record_test.go:", ".checkout record_test.go:"},
+		{"checkout", ".checkout record_test.go:", "TestSnapshotNamesWhereItRan record_test.go:"},
+	} {
+		var r *logspb.LogRecord
+		for _, x := range recs {
+			if strings.HasSuffix(attr(x, "code.function.name"), "."+c.fn) {
+				r = x
+			}
+		}
+		if r == nil {
+			t.Fatalf("no hit in %s: %v", c.fn, recs)
+		}
+		if g := attr(r, "ahto.probe.goroutine"); g != me {
+			t.Errorf("%s: goroutine %q, want %s", c.fn, g, me)
+		}
+		frames := attr(r, "ahto.probe.frames")
+		i, j := strings.Index(frames, c.first), strings.Index(frames, c.second)
+		if i < 0 || j < i {
+			t.Errorf("%s: frames %q, want %q before %q", c.fn, frames, c.first, c.second)
+		}
+		if strings.Contains(frames, "/b/shop/") || strings.Contains(frames, "/Users/") || attr(r, "ahto.record.id") != "" {
+			t.Errorf("%s: frames hold a path or the hit is a step: %q", c.fn, frames)
+		}
+		// Each frame is "function file:line": the place after the last space is a base name.
+		for _, f := range strings.Split(frames, "|") {
+			if place := f[strings.LastIndex(f, " ")+1:]; strings.ContainsAny(place, `/\`) {
+				t.Errorf("%s: frame %q names a directory", c.fn, f)
+			}
 		}
 	}
 }

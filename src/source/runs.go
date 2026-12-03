@@ -107,25 +107,35 @@ func (s *Server) runBuiltin(b function.Builtin, q runQuery) function.Builtin {
 		if err != nil {
 			return nil, err
 		}
-		ctx, done, err := s.admitQuery(ctx, 0)
-		if err != nil {
-			return nil, err
-		}
-		engine, release, err := s.queryEngine(ctx)
-		if err != nil {
-			done()
-			return nil, err
-		}
 		ctx = query.WithRuns(ctx, func(context.Context) (query.RunSource, error) { return src, nil })
-		rr, err := engine.QueryArrow(ctx, sql, args...)
-		if err != nil {
-			release()
-			done()
-			return nil, s.queryError(ctx, err)
-		}
-		return &heldReader{RecordReader: rr, done: func() { release(); done() }}, nil
+		return s.heldQuery(ctx, func(ctx context.Context) (*query.Engine, func(), string, []any, error) {
+			engine, release, err := s.queryEngine(ctx)
+			return engine, release, sql, args, err
+		})
 	}
 	return b
+}
+
+// heldQuery runs the SQL that open gives on the engine it gives, bounded like a workbench
+// query (admitQuery), and answers the rows as Arrow. Releasing the reader frees the query
+// and what open holds.
+func (s *Server) heldQuery(ctx context.Context, open func(context.Context) (*query.Engine, func(), string, []any, error)) (array.RecordReader, error) {
+	ctx, done, err := s.admitQuery(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	engine, release, sql, args, err := open(ctx)
+	if err != nil {
+		done()
+		return nil, err
+	}
+	rr, err := engine.QueryArrow(ctx, sql, args...)
+	if err != nil {
+		release()
+		done()
+		return nil, s.queryError(ctx, err)
+	}
+	return &heldReader{RecordReader: rr, done: func() { release(); done() }}, nil
 }
 
 // runStates are the states a run_summary call may ask for (src/runs/state.go).
@@ -156,16 +166,17 @@ func (s *Server) runTools() []function.Builtin {
 				{Name: "state", Type: function.ParamChoice, Default: "any", Choices: runStates, Description: "only the runs in this state"},
 				{Name: "since", Type: function.ParamString, Description: "only the runs created since: a duration back from now (24h) or a time (RFC 3339); empty is every run"},
 				limitParam(50)},
-			Columns: []function.Col{{Name: "run_id", Type: function.Text}, {Name: "state", Type: function.Text}, {Name: "peer", Type: function.Text},
-				{Name: "provider", Type: function.Text}, {Name: "agent", Type: function.Text}, {Name: "repo", Type: function.Text},
-				{Name: "base_commit", Type: function.Text}, {Name: "diff_sha256", Type: function.Text},
+			Columns: []function.Col{{Name: "run_id", Type: function.Text, Description: "the run's id"}, {Name: "state", Type: function.Text, Description: "the run's state"}, {Name: "peer", Type: function.Text, Description: "the peer that started the run"},
+				{Name: "provider", Type: function.Text, Description: "the agent's provider"}, {Name: "agent", Type: function.Text, Description: "the agent's name"}, {Name: "repo", Type: function.Text, Description: "the repository the run worked in"},
+				{Name: "base_commit", Type: function.Text, Description: "the commit the run started from"}, {Name: "diff_sha256", Type: function.Text, Description: "the hash of the diff the run produced"},
 				{Name: "created_at", Type: function.Int, Description: "Unix seconds"}, {Name: "started_at", Type: function.Int, Description: "Unix seconds"},
-				{Name: "ended_at", Type: function.Int, Description: "Unix seconds"}, {Name: "error", Type: function.Text},
+				{Name: "ended_at", Type: function.Int, Description: "Unix seconds"}, {Name: "error", Type: function.Text, Description: "why a failed run failed; empty otherwise"},
 				{Name: "files", Type: function.Int, Description: "files changed"}, {Name: "commands", Type: function.Int, Description: "commands run"},
 				{Name: "hosts", Type: function.Int, Description: "hosts reached"},
-				{Name: "model", Type: function.Text}, {Name: "input_tokens", Type: function.Int}, {Name: "output_tokens", Type: function.Int},
-				{Name: "cached_tokens", Type: function.Int}, {Name: "cost_usd", Type: function.Float, Description: "US dollars, 0 when the agent reported none"},
-				{Name: "turns", Type: function.Int}},
+				{Name: "model", Type: function.Text, Description: "the model the agent used"}, {Name: "input_tokens", Type: function.Int, Description: "input tokens the agent used"}, {Name: "output_tokens", Type: function.Int, Description: "output tokens the agent used"},
+				{Name: "cached_tokens", Type: function.Int, Description: "input tokens served from cache"}, {Name: "cost_usd", Type: function.Float, Description: "US dollars, 0 when the agent reported none"},
+				{Name: "turns", Type: function.Int, Description: "turns the agent took"},
+				{Name: "tool_calls", Type: function.Int, Description: "tool calls the agent made"}, {Name: "failed_tool_calls", Type: function.Int, Description: "tool calls that failed"}},
 		}, runSummary),
 	}
 }
@@ -241,7 +252,7 @@ func runSummary(call function.BuiltinCall) (string, []any, error) {
 	return `SELECT c.run_id, c.state, ` + query.HideEmailsSQL("c.peer") + ` AS peer, c.provider, c.agent, ` + query.HideEmailsSQL("c.repo") + ` AS repo, c.base_commit, c.diff_sha256,
   ` + epochSQL("c.created_at") + ` AS created_at, ` + epochSQL("c.started_at") + ` AS started_at, ` + epochSQL("c.ended_at") + ` AS ended_at,
   ` + query.HideEmailsSQL("r.error") + ` AS error, len(c.files)::BIGINT AS files, len(c.commands)::BIGINT AS commands, len(c.hosts)::BIGINT AS hosts,
-  c.model, c.input_tokens, c.output_tokens, c.cached_tokens, c.cost_usd, c.turns::BIGINT AS turns
+  c.model, c.input_tokens, c.output_tokens, c.cached_tokens, c.cost_usd, c.turns::BIGINT AS turns, c.tool_calls::BIGINT AS tool_calls, c.failed_tool_calls::BIGINT AS failed_tool_calls
 FROM run_changes c JOIN runs r ON r.id = c.run_id ` + cond + `
 ORDER BY c.created_at DESC, c.run_id LIMIT ` + limit(call), args, nil
 }
