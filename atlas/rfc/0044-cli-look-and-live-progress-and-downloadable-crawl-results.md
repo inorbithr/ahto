@@ -425,23 +425,103 @@ promised in the docs.
 - Packaging (Homebrew, APT, winget). That stays with the release-packaging plan.
 - Replacing the logger. The logger shares the `Mode` rule and keeps its own format.
 
+## Owner's read and the publisher design (2026-12-03)
+
+The owner read this RFC on 2026-12-03 and approved the direction. The bucket, the domain,
+the tokens and the publisher key are the owner's to create; this repository holds none of
+them. The public base URL is **`lake.ahto.dev`**: `https://lake.ahto.dev/<key>` for every key
+in this document. Two more asks came with the approval: look at how the other InOrbit
+projects push to R2 and do it better if we can, and keep the theme work small.
+
+### How the InOrbit side pushes to R2 (finding, 2026-12-03)
+
+- The company infrastructure repository keeps Terraform state in an R2 bucket in the EU
+  jurisdiction, through the S3 backend. Credentials are an access key id and a secret in the
+  environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), kept in a cluster Secret and
+  never on disk or on a command line. The endpoint is the account's `r2.cloudflarestorage.com`
+  S3 URL (the EU jurisdiction has its own `eu.` form of it).
+- The packages host is already on R2 (RFC 0021 there). The websites are not: they go to
+  Cloudflare Workers static assets with `wrangler deploy`, not into a bucket.
+- A search of the build server found nothing that pushes to R2 from a system path.
+- So the existing practice is: the S3 API, one scoped key pair, credentials from the
+  environment, never in a flag. There is no content-addressed uploader, no skip of objects
+  already present, and no signed manifest anywhere. Those three are what ahto adds.
+
+### What ahto does better, and the publisher that follows
+
+| Existing practice | Publisher in chunk 6 | Why |
+| --- | --- | --- |
+| Overwrite by path | Objects named by content: `objects/<sha[:2]>/<sha256>` | An object never changes, so it is cached for a year, and two bundles that share a file share the object. |
+| Upload everything | HEAD first, skip an object that is there at the same size; PUT with `If-None-Match: *` for the rest | A re-run, or a resumed one, sends only what is missing. |
+| Trust the transfer | The sha256 of each body is signed into the request (`x-amz-content-sha256`) and R2 refuses a body that differs | A file that changes while uploading is never stored. |
+| State changes in place | Objects first, then `manifest.json` and `manifest.sig`, then `latest.json` last | `latest.json` is the only thing that moves. A failed run leaves unreferenced objects and no broken bundle. |
+| Tooling per case (Terraform, wrangler) | One small S3 V4 client in the standard library, tested against the AWS published vector | No cloud SDK added to a binary that has none. |
+
+This **replaces the `files/<lake-relative path>` layout** of "What is published" above. Files
+are stored once under `objects/`, and each bundle's manifest maps lake-relative paths to
+object hashes. Dedupe across versions and across languages is then free, and the "skip"
+check needs only a key and a size. The bundle layout becomes:
+
+```
+objects/<sha[:2]>/<sha256>                    (shared by every bundle; immutable)
+<prefix>/<id>/manifest.json                   (path -> sha256 and bytes; signed)
+<prefix>/<id>/manifest.sig
+<prefix>/latest.json                          (signed pointer; the only mutable key)
+```
+
+Signing keeps the key format ahto already has: the publisher key is a libp2p ed25519 key
+file (`p2p.LoadKey`), and signatures are over a domain prefix then the document
+(`ahto/crawl-bundle/v1`, `ahto/crawl-latest/v1`), so a manifest signature never verifies as
+a pointer. `latest.json` carries its signature inside the same object, so a reader cannot
+pair a new pointer with an old signature. Credentials come only from `AHTO_PUBLISH_S3_*`
+environment variables, never from flags, and no output or error prints them.
+
+Known limits, recorded rather than hidden: one PUT holds at most 5 GiB (multipart upload is a
+follow-up; the kernel's biggest lake file is the case to check); R2 temporary scoped
+credentials would be better than a long-lived key pair and are a follow-up; the publisher
+has not been run against the live bucket.
+
+### Theme scope (owner: "careful with introducing it")
+
+From the iohr CLI look, ahto takes only:
+
+- the colours (the `inorbit` theme's palette, as plain ANSI-256 or truecolor values);
+- the ok, warn and fail marks;
+- one spinner and one bar;
+- the plain fallback for a non-TTY output, `NO_COLOR` and `TERM=dumb`;
+- the JSON progress events.
+
+Nothing else comes across: no layout engine, no pane or table system, no theme file format,
+no animation set. If a piece is not in that list it is not in chunk 1.
+
 ## Open questions for the owner
 
-1. **Bucket and credentials.** Create the R2 bucket, the public domain, a write token for the
-   release job and one for the demo server, and the publisher ed25519 key (who holds it,
-   where the offline copy lives). I will not create or hold any of them.
-2. **Publisher key and RFC 0014.** A plain compiled-in key, or a member of a guardian-quorum
-   network so a rekey has a defined path?
-3. **Incremental after a download.** Option 1, 2 or 3 above? Do you want the mirror shipped for
-   `ahto/` (small), and is a snapshot-only bundle acceptable for the big ones?
-4. **Which languages first, and how many versions kept.** go, rust and kernel from the demo
-   server; the rest later. How many commits per language stay in the bucket?
-5. **How often languages republish.** Weekly by default in this RFC; the kernel monthly?
-6. **Setup default.** Yes for ahto's own crawl, as asked. Should it be skipped when the user
-   already has `ahto` in their lake?
-7. **Library.** Accept the hand-rolled renderer on `x/term`, pending the size measurement in
-   chunk 0?
-8. **Brand.** Confirm the iohr `inorbit` theme colours are the ones to use for the CLI.
+Answered on 2026-12-03 are marked **answered**. The rest stay open and block only the chunk
+named.
+
+1. **Bucket and credentials.** **Answered:** the owner creates the bucket, the domain
+   (`lake.ahto.dev`), the tokens and the publisher key. Still to settle with them: the
+   bucket's jurisdiction (EU, as the company state bucket, or default), one write token for
+   the release job and one for the demo server, and where the offline copy of the key lives.
+   I will not create or hold any of them.
+2. **Publisher key and RFC 0014.** Open. A plain compiled-in key, or a member of a
+   guardian-quorum network so a rekey has a defined path? The publisher reads a key file, so
+   either works; the reader side (chunk 5) is what needs the answer.
+3. **Incremental after a download.** Open. Option 1, 2 or 3 above? Do you want the mirror
+   shipped for `ahto/` (small), and is a snapshot-only bundle acceptable for the big ones?
+4. **Which languages first, and how many versions kept.** Open. go, rust and kernel from the
+   demo server; the rest later. How many commits per language stay in the bucket?
+5. **How often languages republish.** Open. Weekly by default in this RFC; the kernel monthly?
+6. **Setup default.** Open. Yes for ahto's own crawl, as asked. Should it be skipped when the
+   user already has `ahto` in their lake?
+7. **Library.** Open. Accept the hand-rolled renderer on `x/term`, pending the size
+   measurement in chunk 0? The theme scope above is the limit on what it draws.
+8. **Brand.** **Answered in part:** the owner wants only colours, marks, one spinner and one
+   bar, the plain fallback and JSON events from the iohr look. Confirm that the `inorbit`
+   theme colours are the ones to use.
+9. **Public base URL.** **Answered:** `lake.ahto.dev`.
+10. **Direction.** **Answered:** approved on 2026-12-03, with the shared `objects/` layout
+    above in place of `files/<path>`.
 
 ## Chunk plan
 
@@ -477,4 +557,10 @@ Each chunk is its own PR with a few grouped tests, in this order (each one ships
 
 ## What was built
 
-Nothing. This RFC is docs only.
+2026-12-03, this RFC: the owner's read, the R2 finding, the publisher design and the theme
+scope (section above). Docs only.
+
+The publisher (chunk 4's signing and chunk 6's upload half) is in the pull request that
+refs issue 527: `ahto bundle publish` and `ahto bundle key`, `src/bundle` (manifest, signing,
+publish) and `src/objstore` (the S3 V4 client). Its log is in that change and is copied here
+when it merges.
