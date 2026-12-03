@@ -730,3 +730,22 @@ the scope above: no truecolor detection, no UTF-8 fallback. Proven with `src/ui`
 2026-12-03, flaky `TestFailedObjectPublishesNoManifest` (#573): cause was in the test's fake bucket, not the publisher. When fail-fast cancels the other uploads, the client closes a request mid-body. the bucket fake's `ServeHTTP` ignored the `io.ReadAll` error, took the torn body, and `verify` reported "body does not match its signed sha256" with `t.Errorf`. Evidence: `go test -tags=duckdb_arrow -race -count=200 -run TestFailedObjectPublishesNoManifest ./src/bundle/` failed 5 of 200 runs before, 0 of 400 after. The publisher is not at fault: a torn request never reaches `objects`, so no partial object is stored or trusted, and the manifest is still withheld. Fix: on a body read error the fake drops the request, as a real bucket does, and still checks the hash of every complete body. One fake, no second one added. After #553 moved the fake into `src/objstore/objstoretest`, main already carried this same fix there (the read-error return), so this PR keeps only this record.
 
 2026-12-03, bench prompt (#537, on PR #530's branch): `cli/bench.go` `confirmRun` and `stdinTerminal` are gone; `ui.Confirm` (`src/ui/confirm.go`) asks `Run? [y/N]` and takes the terminal check from `ui.Terminal`, the same stat rule the renderer uses, so there is no second isatty helper. Non-terminal stdin returns `ui.ErrNoTerminal` (bench still says pass `--yes`). Decided: the prompt does not apply `Colors` (NO_COLOR, TERM=dumb), because those say how to paint, not whether a person can answer; the prompt is plain text. No other stdin y/N prompt exists in `cli/` or `src/` (`cli/setup.go` is not on this branch, #526). Proven with `src/ui` unit tests (y, yes, n, empty, EOF; a pipe is refused without output) and the bench CLI test; not run on a real pty. `ui.Terminal` now asks `term.IsTerminal` instead of only the character-device bit: /dev/null is a character device and was taken for a terminal (found by the bench test, whose stdin is /dev/null).
+
+2026-12-03, setup offer (closes #557, stacked on PR #549): `ahto setup` now ends with an offer
+to download the crawl bundle. The manifest read is split out of `Fetch` (`resolve`) and
+exposed as `Fetcher.Preview`, which takes no lock, writes nothing and requests only
+`latest.json`, `manifest.json` and `manifest.sig`, so the size shown (name, files, bytes) is
+the signed manifest's and the install is the same verified, atomic `Fetch`. Behaviour: with
+no terminal and no `--bundle`, nothing is read or downloaded and one line says how to fetch;
+on a terminal it shows the size and asks `[y/N]` (`ui.Ask`, default no; it warns when the lake
+directory exists); `--bundle` skips the question; `--dry-run` only says what it would do; no
+trusted key skips the offer and names `--bundle-key` and `AHTO_BUNDLE_TRUSTED_KEYS` (an
+explicit `--bundle` with no key is an error). A refused or failed download leaves no lake,
+is reported, and is joined into setup's error after the agent setup has run. Flags
+`--bundle`, `--bundle-url`, `--bundle-key`. Proven with the objstore fake served over an HTTP
+test server (`src/bundle/bundletest`): the unattended run makes no request; an interactive
+no makes only the three manifest requests and installs nothing; yes installs; the size matches
+the manifest; a wrong key leaves no lake and the rest of setup still happens; dry run changes
+nothing. Each of those tests was checked to fail with the matching behaviour broken. Not
+built: the free-disk check (#558). Duplicate left: `bundletest` and the internal `lakeRig`
+publish the same fixture (an internal test cannot import `bundletest` without a cycle).

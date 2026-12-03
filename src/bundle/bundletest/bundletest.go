@@ -86,7 +86,7 @@ func Publish(t *testing.T, prefix string) *Bundle {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write(body)
+		_, _ = w.Write(body) //nolint:gosec // test fixture serving stored bytes verbatim
 	}))
 	t.Cleanup(public.Close)
 	return &Bundle{URL: public.URL, Prefix: prefix, Public: pub, Other: other, Manifest: m, Gets: func() int { return int(gets.Load()) }}
