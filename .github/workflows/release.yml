@@ -234,6 +234,9 @@ jobs:
       contents: read
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ahto-*
@@ -265,7 +268,11 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
+          . scripts/assets.txt
+          scripts/verify-sums.sh dist "$RUNNER_TEMP/release/SHA256SUMS" " $asset_prefix-linux-amd64"
           chmod +x dist/ahto-linux-amd64
           export XDG_DATA_HOME="$RUNNER_TEMP/ahto-data" XDG_CONFIG_HOME="$RUNNER_TEMP/ahto-config"
           dist/ahto-linux-amd64 crawl --tag "$TAG" --baseline "refs/tags/$TAG" "https://github.com/$REPO"
@@ -386,13 +393,15 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP/release"
-          grep ' ahto-linux-' "$RUNNER_TEMP/release/SHA256SUMS" | (cd dist && sha256sum -c -)
+          . scripts/assets.txt
+          scripts/verify-sums.sh dist "$RUNNER_TEMP/release/SHA256SUMS" " $asset_prefix-linux-"
       - if: steps.gate.outputs.run == 'true'
         env:
           TAG: ${{ github.ref_name }}
         run: |
           command -v apt-ftparchive >/dev/null || { echo "apt-ftparchive is missing on this runner" >&2; exit 1; }
-          for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/ahto-linux-$a.tar.gz" dist; done
+          . scripts/assets.txt
+          for a in amd64 arm64; do scripts/deb.sh "$TAG" "dist/$asset_prefix-linux-$a$archive_ext" dist; done
       - if: steps.gate.outputs.run == 'true'
         env:
           AHTO_APT_KEY: ${{ secrets.AHTO_APT_KEY }}

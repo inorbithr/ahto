@@ -314,10 +314,11 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
      limited to 1 GB with a soft 100 GB per month, and each release would have to commit or
      rebuild the whole pool. A separate `packages.ahto.dev` domain stays possible later because
      the apt line is the only place the host appears.
-  4. **No second set of names.** The release assets are named once, by `scripts/build.sh`
-     (`ahto-<os>-<arch>.tar.gz`); the formula template, `deb.sh` and the workflow take the
-     archive from there. #583 is moving the list into one shared file; `formula.sh` and `deb.sh`
-     should read it when it lands (follow-up).
+  4. **No second set of names.** The release assets are named once, in `scripts/assets.txt`
+     (`asset_prefix`, `archive_ext`, `archive_entry`; #583). `formula.sh` (and so the formula
+     template, through `@PREFIX@`, `@EXT@` and `@ENTRY@`), `deb.sh` and the apt job's checksum
+     and build steps read that file (#595); none spells `ahto-<os>-<arch>.tar.gz` any more. A
+     rendered formula is byte-identical to the one rendered before the change.
   5. **git is a dependency.** `crawl` runs git, so the formula has `depends_on "git"` and the
      `.deb` has `Recommends: git` (not `Depends`, so a machine that only queries a lake it
      already has still installs it; apt installs recommends by default).
@@ -382,6 +383,27 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   so `-run Upgrade` covers it.
 - **Not proven.** A real brew or apt install.
 
+## Follow-up: #595 merged onto main after #594 landed (2026-12-03)
+
+- **Asked.** #609 was stacked on #594. #594 squash-merged to main as bb91cd76, so #609 now
+  targets main and conflicted in the eight files both touched.
+- **Found.** The only change #609 owns is five files: `release.yml` (apt job checksum and
+  build steps), `deb.sh`, `formula.sh`, `ahto.rb.in` and this ADR. The other conflicts were
+  squash artefacts: main already carries the same #594 content.
+- **Decided.** Merge main in (no rebase, no force-push); take main's version of the eight
+  conflicted files and re-apply #609's own five-file patch on top, so the scripts #594 put on
+  main read `scripts/assets.txt` and there is still one asset list. `apt-probe.sh`,
+  `apt-probe-test.sh`, `demo-server.sh`, `tap.sh`, `apt.sh` and `checktag.sh` spell no archive
+  name, so they needed nothing.
+- **Built.** The merge commit. `shellcheck -x -P SCRIPTDIR` is clean on the release scripts;
+  `formula.sh` renders all four targets from a fake SHA256SUMS; Go tests for `src/upgrade`,
+  `src/bundle`, `src/objstore` and `cli` pass.
+- **Not proven.** `deb.sh` was proven in `debian:bookworm-slim` with a stub binary in the
+  archive (builds, `dpkg -i`, runs, `dpkg -r`), not with a real arm64 archive; it uses GNU
+  `touch`, so it does not run on a Mac. Neither is the workflow itself proven. `.github/workflows/release.yml` still has the legacy raw
+  `ahto-linux-amd64` binary name in the publish and apt-upload steps (the transition names,
+  ADR 0018).
+
 ## Note 2026-12-03: self-repository syntax for the Windows reusable workflow
 
 `release.yml` calls `windows.yml` with `uses: $/.github/workflows/windows.yml` instead of
@@ -390,3 +412,24 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
 "Reference same-repository actions with self-repository syntax"; runner 2.336.0 or newer; works
 for reusable workflow calls). zizmor docs read 2026-12-03. Known gap: actionlint 1.7.12 (latest,
 2026-03-30) rejects `$/` in `jobs.<id>.uses`; CI does not run actionlint, so nothing fails.
+
+## Follow-up: #609 merged with main after #591 landed (2026-12-03)
+
+- **Found.** #591 (1aed5711) put Windows on main and added a self-repository note to this ADR.
+  Only this ADR conflicted; both notes are kept. `release.yml`, `scripts/assets.txt` and
+  `assets_test.go` merged cleanly, so there is still one asset list.
+
+## Follow-up: release.yml verifies sums in one script (2026-12-03)
+
+- **Found.** The apt job's checksum step piped a `grep` into `sha256sum -c` without pipefail,
+  so an empty match could pass with nothing checked, and the bundle job ran
+  `dist/ahto-linux-amd64` with no check at all (issue #642 item 1). The `$/` form of the
+  windows.yml call stays as on main (see the self-repository note above); actionlint's complaint
+  about it is known and tracked in #641.
+- **Decided.** One script, `scripts/verify-sums.sh
+  <dir> <SHA256SUMS> <pattern>`, takes the matching lines, fails when there are none, then runs
+  `sha256sum -c` in the directory. The apt and bundle jobs call it with the prefix from
+  `scripts/assets.txt`. The bundle job now checks out the repo and downloads SHA256SUMS.
+- **Not shared.** `formula.sh` keeps its awk lookup: it reads one exact name and returns the
+  sum to paste into a formula, it checks no file on disk.
+- **Built.** `scripts/verify-sums-test.sh` proves good passes, empty match fails, bad sum fails.
