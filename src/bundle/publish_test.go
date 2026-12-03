@@ -7,99 +7,24 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/inorbithr/ahto/src/objstore"
+	"github.com/inorbithr/ahto/src/objstore/objstoretest"
 )
 
 const (
-	testAccess = "AKIATESTACCESS"
-	testSecret = "s3cr3t-do-not-print-0123456789"
+	testAccess = objstoretest.Access
+	testSecret = objstoretest.Secret
 )
 
-// fakeS3 is a bucket that checks every request: the SigV4 signature, and that the body is
-// the sha256 the request signed. It records the order of the writes.
-type fakeS3 struct {
-	t       *testing.T
-	mu      sync.Mutex
-	objects map[string][]byte
-	puts    []string
-	failKey func(key string) bool
-}
-
-func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	key := strings.TrimPrefix(r.URL.Path, "/bkt/")
-	body, _ := io.ReadAll(r.Body)
-	if !f.verify(r, body) {
-		http.Error(w, "SignatureDoesNotMatch", http.StatusForbidden)
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	switch r.Method {
-	case http.MethodHead:
-		b, ok := f.objects[key]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Length", itoa(len(b)))
-	case http.MethodDelete:
-		delete(f.objects, key)
-		w.WriteHeader(http.StatusNoContent)
-	case http.MethodPut:
-		if f.failKey != nil && f.failKey(key) {
-			http.Error(w, "boom", http.StatusForbidden)
-			return
-		}
-		if _, ok := f.objects[key]; ok && r.Header.Get("If-None-Match") == "*" {
-			w.WriteHeader(http.StatusPreconditionFailed)
-			return
-		}
-		f.objects[key] = body
-		f.puts = append(f.puts, key)
-	}
-}
-
-func itoa(n int) string { return strconv.Itoa(n) }
-
-func (f *fakeS3) verify(r *http.Request, body []byte) bool {
-	sum := sha256.Sum256(body)
-	hash := r.Header.Get("X-Amz-Content-Sha256")
-	if hash != hex.EncodeToString(sum[:]) {
-		f.t.Errorf("body of %s does not match its signed sha256", r.URL.Path)
-		return false
-	}
-	auth := r.Header.Get("Authorization")
-	_, rest, _ := strings.Cut(auth, "SignedHeaders=")
-	signed, _, _ := strings.Cut(rest, ",")
-	h := http.Header{}
-	for _, n := range strings.Split(signed, ";") {
-		if n != "host" {
-			h[http.CanonicalHeaderKey(n)] = r.Header.Values(n)
-		}
-	}
-	ts, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
-	if err != nil {
-		return false
-	}
-	u := &url.URL{Host: r.Host, Path: r.URL.Path}
-	want := objstore.Authorization(objstore.Credentials{AccessKeyID: testAccess, SecretAccessKey: testSecret}, "auto", "s3", r.Method, u, h, hash, ts)
-	return auth == want
-}
-
 type rig struct {
-	fs  *fakeS3
+	fs  *objstoretest.Fake
 	srv *httptest.Server
 	dir string
 	m   Manifest
@@ -110,7 +35,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{fs: &fakeS3{t: t, objects: map[string][]byte{}}, dir: t.TempDir()}
+	r := &rig{fs: objstoretest.New(t), dir: t.TempDir()}
 	r.srv = httptest.NewServer(r.fs)
 	t.Cleanup(r.srv.Close)
 	r.pub, r.pk, _ = ed25519.GenerateKey(rand.Reader)
@@ -126,27 +51,11 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
-func (r *rig) setFail(fn func(string) bool) {
-	r.fs.mu.Lock()
-	r.fs.failKey = fn
-	r.fs.mu.Unlock()
-}
+func (r *rig) setFail(fn func(string) bool) { r.fs.SetFail(fn) }
 
-func (r *rig) obj(k string) ([]byte, bool) {
-	r.fs.mu.Lock()
-	defer r.fs.mu.Unlock()
-	b, ok := r.fs.objects[k]
-	return b, ok
-}
+func (r *rig) obj(k string) ([]byte, bool) { return r.fs.Obj(k) }
 
-func (r *rig) keys() (all, puts []string) {
-	r.fs.mu.Lock()
-	defer r.fs.mu.Unlock()
-	for k := range r.fs.objects {
-		all = append(all, k)
-	}
-	return all, append([]string(nil), r.fs.puts...)
-}
+func (r *rig) keys() (all, puts []string) { return r.fs.Keys() }
 
 func (r *rig) publisher() *Publisher {
 	return &Publisher{
@@ -184,9 +93,7 @@ func TestPublishOrderAndRerun(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Run again: every object is skipped, only the documents are written.
-	r.fs.mu.Lock()
-	r.fs.puts = nil
-	r.fs.mu.Unlock()
+	r.fs.ResetPuts()
 	res, err := r.publisher().Publish(context.Background(), r.m)
 	if err != nil {
 		t.Fatal(err)
@@ -286,3 +193,33 @@ func TestSignVerify(t *testing.T) {
 }
 
 func latestBytes(r *rig) []byte { b, _ := r.obj("crawls/latest.json"); return b }
+
+// A file above the part threshold goes up in parts and is skipped on a re-run.
+func TestPublishLargeObjectInParts(t *testing.T) {
+	r := newRig(t)
+	big := make([]byte, 11<<20)
+	_, _ = rand.Read(big)
+	if err := os.WriteFile(filepath.Join(r.dir, "data/big.parquet"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(big)
+	f := File{Path: "data/big.parquet", Bytes: int64(len(big)), SHA256: hex.EncodeToString(sum[:])}
+	r.m.Files = append(r.m.Files, f)
+	r.m.BytesTotal += f.Bytes
+	p := r.publisher()
+	p.Client.PartSize = 5 << 20
+	if _, err := p.Publish(context.Background(), r.m); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := r.obj(ObjectKey(f.SHA256))
+	if !ok || !bytes.Equal(got, big) {
+		t.Fatal("the large object is missing or differs")
+	}
+	if sz := r.fs.PartSizes(ObjectKey(f.SHA256)); len(sz) != 3 {
+		t.Fatalf("part sizes = %v", sz)
+	}
+	res, err := p.Publish(context.Background(), r.m)
+	if err != nil || res.Uploaded != 0 || res.Skipped != 4 {
+		t.Fatalf("rerun = %+v %v", res, err)
+	}
+}
