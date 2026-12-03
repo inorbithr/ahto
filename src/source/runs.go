@@ -17,17 +17,23 @@ import (
 )
 
 // runTable is the agent run table a network admin may read with SQL and the run
-// built-ins (RFC 0033), and the check that says who is one.
+// built-ins (RFC 0033), and the check that says who the caller is.
 type runTable struct {
 	src   query.RunSource
-	admit func(context.Context) error
+	admit RunAdmit
 }
 
+// RunAdmit says who the caller of ctx is for the run table: its person ("" with identity
+// off), whether it is a network admin, or why it may read nothing. A member that is not
+// an admin passes with admin false.
+type RunAdmit func(ctx context.Context) (person string, admin bool, err error)
+
 // SetRuns lets a network admin read src, the run table of `ahto serve`, through RunQuery,
-// StreamQuery and the run built-ins. admit says whether the caller of ctx is one: the same
-// check as the agent service's. Without it (nil src), or with a nil admit, every read of
-// the run table is refused.
-func (s *Server) SetRuns(src query.RunSource, admit func(context.Context) error) {
+// StreamQuery and the run built-ins, and a member the runs it started through the run
+// built-ins only (RFC 0042, G23). admit says who the caller of ctx is: the same check as
+// the agent service's. Without it (nil src), or with a nil admit, every read of the run
+// table is refused.
+func (s *Server) SetRuns(src query.RunSource, admit RunAdmit) {
 	if src == nil {
 		s.runs.Store(nil)
 		return
@@ -35,22 +41,34 @@ func (s *Server) SetRuns(src query.RunSource, admit func(context.Context) error)
 	s.runs.Store(&runTable{src: src, admit: admit})
 }
 
-// admitRuns is the run table for the caller of ctx, or why it may not read it. A public
-// gateway lets no one.
+// admitRuns is the run table for the caller of ctx if it is a network admin, or why it
+// may not read it. A public gateway lets no one. SQL and a worker's run views are an
+// admin's only; the run built-ins use admitRunsAs.
 func (s *Server) admitRuns(ctx context.Context) (query.RunSource, error) {
+	src, _, admin, err := s.admitRunsAs(ctx)
+	if err == nil && !admin {
+		return nil, status.Error(codes.PermissionDenied, "not a network admin")
+	}
+	return src, err
+}
+
+// admitRunsAs is the run table with who the caller of ctx is: its person and whether it
+// is a network admin. A member that is not one gets the table too; the caller narrows
+// what it reads to the runs the person started.
+func (s *Server) admitRunsAs(ctx context.Context) (src query.RunSource, person string, admin bool, err error) {
 	t := s.runs.Load()
 	switch {
 	case s.public.Load():
-		return nil, errors.New("this gateway is public")
+		return nil, "", false, errors.New("this gateway is public")
 	case t == nil:
-		return nil, errors.New("this gateway keeps no run table (ahto serve does)")
+		return nil, "", false, errors.New("this gateway keeps no run table (ahto serve does)")
 	case t.admit == nil:
-		return nil, errors.New("no check of the caller is set")
+		return nil, "", false, errors.New("no check of the caller is set")
 	}
-	if err := t.admit(ctx); err != nil {
-		return nil, err
+	if person, admin, err = t.admit(ctx); err != nil {
+		return nil, "", false, err
 	}
-	return t.src, nil
+	return t.src, person, admin, nil
 }
 
 // queryEngine is the engine for one workbench query or run built-in, and its release.
@@ -90,20 +108,30 @@ func (s *Server) withRuns(ctx context.Context) context.Context {
 	return query.WithRuns(ctx, s.admitRuns)
 }
 
-// runQuery is the SQL of a run built-in and its args.
-type runQuery func(call function.BuiltinCall) (string, []any, error)
+// runQuery is the SQL of a run built-in and its args. owner is the person whose runs it
+// may read: "" for every run (a network admin), else only the runs that person started,
+// as a bound parameter.
+type runQuery func(call function.BuiltinCall, owner string) (string, []any, error)
 
 // runBuiltin makes b run q over the run views: it is bounded like a workbench query
-// (admitQuery), admits the caller first (admitRuns), and answers the rows as Arrow.
-// Releasing the reader frees the query.
+// (admitQuery), admits the caller first (admitRunsAs: an admin reads every run, a member
+// the runs it started, RFC 0042 G23), and answers the rows as Arrow. Releasing the reader
+// frees the query.
 func (s *Server) runBuiltin(b function.Builtin, q runQuery) function.Builtin {
 	b.NoRepository = true
 	b.Run = func(ctx context.Context, call function.BuiltinCall) (_ array.RecordReader, err error) {
-		src, err := s.admitRuns(ctx)
+		src, person, admin, err := s.admitRunsAs(ctx)
+		if err == nil && !admin && person == "" {
+			err = status.Error(codes.PermissionDenied, "not a network admin")
+		}
 		if err != nil {
 			return nil, grpcError(query.Refusal(err))
 		}
-		sql, args, err := q(call)
+		owner := person
+		if admin {
+			owner = ""
+		}
+		sql, args, err := q(call, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +170,7 @@ func (s *Server) heldQuery(ctx context.Context, open func(context.Context) (*que
 var runStates = []string{"any", "queued", "assigned", "running", "finished", "failed", "lost"}
 
 // runTools are the built-ins over the agent run table, for agentTools: what a run changed,
-// and one line per run. They read no repository and are admin only.
+// and one line per run. They read no repository; an admin reads every run, a member the runs it started.
 func (s *Server) runTools() []function.Builtin {
 	return []function.Builtin{
 		s.runBuiltin(function.Builtin{
@@ -151,7 +179,8 @@ func (s *Server) runTools() []function.Builtin {
 				"diff hash and times, name the field and detail its value), the files it changed (files, path), the commands it ran (commands, detail) and the hosts " +
 				"its sandbox reached or was refused (hosts, name the host and detail reached or refused). Without run_id it answers the latest run. " +
 				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out. " +
-				"A run_id the table does not have answers one not_found row. For a network admin of ahto serve only; it reads no repository.",
+				"A run_id the table does not have, or one another person started, answers one not_found row. A network admin of ahto serve reads every run; any other caller " +
+				"reads only the runs it started; it reads no repository.",
 			Tags:    []string{"agent", "run", "patch", "diff", "files", "commands", "hosts"},
 			Params:  []function.Param{{Name: "run_id", Type: function.ParamString, Description: "the run's id, as ahto agent run prints it; empty is the latest run"}, sectionLimit(50)},
 			Columns: sectionCols,
@@ -160,7 +189,7 @@ func (s *Server) runTools() []function.Builtin {
 			Name: "run_summary", Title: "Agent runs", Category: function.CategoryObservability,
 			Description: "One row per agent run, newest first: its state, peer, provider, agent, repository, base commit, diff hash, times (Unix seconds), " +
 				"the error of a run that failed, the model it used with its tokens, cost in US dollars and turns, and how many files it changed, commands it ran and hosts it reached. Call run_changes with a run_id for the lists. " +
-				"For a network admin of ahto serve only; it reads no repository.",
+				"A network admin of ahto serve reads every run; any other caller reads only the runs it started; it reads no repository.",
 			Tags: []string{"agent", "run", "status", "history"},
 			Params: []function.Param{
 				{Name: "state", Type: function.ParamChoice, Default: "any", Choices: runStates, Description: "only the runs in this state"},
@@ -186,11 +215,22 @@ func epochSQL(col string) string { return `epoch(` + col + `)::BIGINT` }
 
 // runChanges is run_changes: the sections of one run of the run_changes view, as cut
 // reads them. Every text is masked; the store cleaned it already.
-func runChanges(call function.BuiltinCall) (string, []any, error) {
+func runChanges(call function.BuiltinCall, owner string) (string, []any, error) {
 	id := strings.TrimSpace(call.Args["run_id"])
-	pick, args := `ORDER BY created_at DESC LIMIT 1`, []any{}
+	var where []string
+	var args []any
 	if id != "" {
-		pick, args = `WHERE run_id = ?`, []any{id}
+		where, args = append(where, `run_id = ?`), append(args, id)
+	}
+	if owner != "" { // a member's: another person's run is a run the table does not have
+		where, args = append(where, `started_by = ?`), append(args, owner)
+	}
+	pick := ``
+	if len(where) > 0 {
+		pick = `WHERE ` + strings.Join(where, ` AND `) + ` `
+	}
+	if id == "" {
+		pick += `ORDER BY created_at DESC LIMIT 1`
 	}
 	// The fields of the run are never cut: their rn is 0 or less (cut).
 	field := func(i int, name, val string) string {
@@ -232,9 +272,12 @@ u AS (SELECT o, section, ` + query.HideEmailsSQL("path") + ` AS path, line, ` + 
 }
 
 // runSummary is run_summary: one row per run of the run_changes view, with its error.
-func runSummary(call function.BuiltinCall) (string, []any, error) {
+func runSummary(call function.BuiltinCall, owner string) (string, []any, error) {
 	var where []string
 	var args []any
+	if owner != "" {
+		where, args = append(where, `c.started_by = ?`), append(args, owner)
+	}
 	if st := call.Args["state"]; st != "" && st != "any" {
 		where, args = append(where, `c.state = ?`), append(args, st)
 	}

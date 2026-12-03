@@ -109,7 +109,7 @@ func (s *Server) begin(ctx context.Context, n runs.New, peer, model string) (*re
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	n.Model = model
+	n.Model, n.StartedBy = model, protocol.FromGateway(ctx, protocol.MDPerson)
 	r, err := st.Create(ctx, n)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "run table: %v", err)

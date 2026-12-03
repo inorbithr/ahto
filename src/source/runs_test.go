@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,6 +44,7 @@ type runFixture struct {
 	failed   string
 	deny     atomic.Bool
 	admitted atomic.Int64
+	member   atomic.Pointer[string] // when set, the caller is this member person, not an admin
 }
 
 func newRunFixture(t *testing.T) *runFixture {
@@ -107,12 +109,15 @@ func runFixtureOn(t *testing.T, fs *fixtureServer) *runFixture {
 	must(st.Start(ctx, r.ID, "linux-2", time.Hour))
 	must(st.Fail(ctx, r.ID, "linux-2", 2, "the agent exited 2; mail ops@example.com"))
 
-	f.srv.SetRuns(st, func(context.Context) error {
+	f.srv.SetRuns(st, func(context.Context) (string, bool, error) {
 		f.admitted.Add(1)
 		if f.deny.Load() {
-			return status.Error(codes.PermissionDenied, "not a network admin")
+			return "", false, status.Error(codes.PermissionDenied, "not a network admin")
 		}
-		return nil
+		if p := f.member.Load(); p != nil {
+			return *p, false, nil
+		}
+		return "", true, nil
 	})
 	return f
 }
@@ -170,7 +175,7 @@ func TestRunTablePermissions(t *testing.T) {
 	refused("keeps no run table")
 	f.srv.SetRuns(f.st, nil)
 	refused("no check of the caller")
-	f.srv.SetRuns(f.st, func(context.Context) error { return nil })
+	f.srv.SetRuns(f.st, func(context.Context) (string, bool, error) { return "", true, nil })
 
 	// The Arrow query route and a function's SQL carry no gate, even for an admin.
 	ans, body := f.get(t, "/arrow/v1/"+repo+"/query?"+url.Values{"sql": {"SELECT * FROM runs"}}.Encode())
@@ -397,5 +402,93 @@ func TestRunModelCost(t *testing.T) {
 	rows, err := f.call(t, "run_summary", nil)
 	if err != nil || !has(rows, map[string]string{"run_id": f.done, "model": "claude-sonnet-5-5", "input_tokens": "1200", "turns": "4"}) {
 		t.Errorf("run_summary: %v %v", rows, err)
+	}
+}
+
+// A member that is not a network admin reads only the runs it started, through run_summary
+// and run_changes (RFC 0042, G23): started_by is a bound parameter of the SQL. Another
+// person's run id answers exactly as an id the table does not have, a member with no runs
+// gets an empty answer, a run with no started_by (made with identity off, or before the
+// column) is an admin's only, and SQL over the run views stays an admin's.
+func TestRunBuiltinsOfAMember(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
+	}
+	f := newRunFixture(t)
+	ctx := t.Context()
+	start := func(by string) string {
+		t.Helper()
+		r, err := f.st.Create(ctx, runs.New{Agent: "claude", StartedBy: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	a1, a2, b1 := start("alice"), start("alice"), start("bob")
+	ids := func(rows []map[string]string) []string {
+		var out []string
+		for _, r := range rows {
+			out = append(out, r["run_id"])
+		}
+		return out
+	}
+	as := func(person string) { f.member.Store(&person) }
+
+	// An admin reads every run, the two with no started_by included.
+	rows, err := f.call(t, "run_summary", nil)
+	if err != nil || len(rows) != 5 {
+		t.Fatalf("an admin's run_summary: %v %v; want 5 runs", ids(rows), err)
+	}
+
+	as("alice")
+	rows, err = f.call(t, "run_summary", nil)
+	if want := []string{a2, a1}; err != nil || !slices.Equal(ids(rows), want) {
+		t.Fatalf("alice's run_summary: %v %v; want %v (hers, newest first)", ids(rows), err, want)
+	}
+	runOf := func(rows []map[string]string) string {
+		for _, r := range rows {
+			if r["section"] == "commit" && r["name"] == "run" {
+				return r["detail"]
+			}
+		}
+		return ""
+	}
+	if rows, err = f.call(t, "run_changes", nil); err != nil || runOf(rows) != a2 {
+		t.Fatalf("alice's run_changes with no run_id: %v %v; want her latest run %s", rows, err, a2)
+	}
+	if rows, err = f.call(t, "run_changes", map[string]string{"run_id": a1}); err != nil || runOf(rows) != a1 {
+		t.Fatalf("alice's run_changes of her run: %v %v", rows, err)
+	}
+
+	// Another person's run, an old run with no started_by and an unknown id are one answer:
+	// the not_found row, which echoes only the id the caller asked with.
+	for name, id := range map[string]string{"an unknown id": "01NOSUCHRUN", "bob's run": b1, "a run with no started_by": f.done} {
+		want := []map[string]string{{"section": "not_found", "name": id, "detail": "no run has this id"}}
+		got, err := f.call(t, "run_changes", map[string]string{"run_id": id})
+		if err != nil || !slices.EqualFunc(got, want, maps.Equal[map[string]string]) {
+			t.Fatalf("alice's run_changes of %s: %v %v; want %v", name, got, err, want)
+		}
+	}
+
+	// A member with no runs: an empty summary, not an error; no run_changes answer is not_found.
+	as("carol")
+	if rows, err = f.call(t, "run_summary", nil); err != nil || len(rows) != 0 {
+		t.Fatalf("carol's run_summary: %v %v; want none and no error", ids(rows), err)
+	}
+	if rows, err = f.call(t, "run_changes", nil); err != nil || len(rows) != 1 || rows[0]["section"] != "not_found" {
+		t.Fatalf("carol's run_changes: %v %v; want one not_found row", rows, err)
+	}
+
+	// SQL over the run views is an admin's: a member is refused.
+	as("alice")
+	ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT id FROM runs", Limit: 10})
+	if ans.StatusCode != http.StatusForbidden || strings.Contains(string(body), a1) {
+		t.Fatalf("a member's RunQuery: %d %s; want 403", ans.StatusCode, body)
+	}
+
+	// Identity off (no person, admin) is what it was: every run.
+	f.member.Store(nil)
+	if rows, err = f.call(t, "run_summary", nil); err != nil || len(rows) != 5 {
+		t.Fatalf("run_summary with identity off: %v %v; want 5 runs", ids(rows), err)
 	}
 }
