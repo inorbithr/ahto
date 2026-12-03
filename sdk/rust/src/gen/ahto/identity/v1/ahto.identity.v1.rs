@@ -1100,16 +1100,29 @@ pub struct StartRecoveryRehearsalResponse {
     #[prost(message, optional, tag="1")]
     pub request: ::core::option::Option<QuorumRequest>,
 }
-/// CheckpointLogRequest is the input of CheckpointLog. It takes no fields.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+/// CheckpointLogRequest is the input of CheckpointLog. With neither field set, the node signs
+/// the checkpoint with the CA key it holds. The two fields are the offline flow, which needs
+/// no CA key on the node: draft, sign elsewhere, submit.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CheckpointLogRequest {
+    /// Return an unsigned checkpoint draft in the answer instead of appending one.
+    #[prost(bool, tag="1")]
+    pub draft: bool,
+    /// A checkpoint entry the CA signed offline from a draft; the node commits it. Set at
+    /// most one of draft and signed.
+    #[prost(bytes="vec", tag="2")]
+    pub signed: ::prost::alloc::vec::Vec<u8>,
 }
 /// CheckpointLogResponse is the output of CheckpointLog.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CheckpointLogResponse {
     /// How many entries the log holds after the checkpoint, the checkpoint included.
     #[prost(uint64, tag="1")]
     pub entries: u64,
+    /// The unsigned checkpoint draft, when the request asked for one: the bytes the CA key
+    /// signs (`ahto p2p ca checkpoint --sign`). Stale once another entry is appended.
+    #[prost(bytes="vec", tag="2")]
+    pub draft: ::prost::alloc::vec::Vec<u8>,
 }
 /// SignQuorumRequestRequest is the input of SignQuorumRequest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

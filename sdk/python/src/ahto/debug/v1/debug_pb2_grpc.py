@@ -71,6 +71,11 @@ class DebugServiceStub:
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.SerializeToString,
                 response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.FromString,
                 _registered_method=True)
+        self.GetProbeSites = channel.unary_unary(
+                '/ahto.debug.v1.DebugService/GetProbeSites',
+                request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesRequest.SerializeToString,
+                response_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesResponse.FromString,
+                _registered_method=True)
         self.RemoveProbe = channel.unary_unary(
                 '/ahto.debug.v1.DebugService/RemoveProbe',
                 request_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.RemoveProbeRequest.SerializeToString,
@@ -179,8 +184,9 @@ class DebugServiceServicer:
         as a step (attributes ahto.record.id, ahto.record.step, ahto.record.depth). Pass
         service, version, file (as the build reports code.file.path), line and kind.
         INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message or
-        a snapshot or record with one; RESOURCE_EXHAUSTED when the build already has 2 probes
-        pending or live.
+        a snapshot or record with one, or a line the build has no probe site on (when the
+        build sent a site table; see GetProbeSites); RESOURCE_EXHAUSTED when the build
+        already has 2 probes pending or live.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -202,6 +208,18 @@ class DebugServiceServicer:
         still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
         next_page_token reads on. A probe's hits are the log records ListLogs returns for
         its probe_id.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetProbeSites(self, request, context):
+        """Says which lines of a file the build can probe: the probe sites its build put in the
+        file (`probebuild`, atlas/prd/0005), each with the variables a site captures. known is
+        false when the build sent no site table (an older build, or one made without the
+        wrapper); then CreateProbe does not check lines and sites is empty. file matches by
+        path suffix, like a probe's file. NOT_FOUND when the build has a table and no file
+        of it matches.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -293,6 +311,11 @@ def add_DebugServiceServicer_to_server(servicer, server):
                     servicer.ListProbes,
                     request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.FromString,
                     response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.SerializeToString,
+            ),
+            'GetProbeSites': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetProbeSites,
+                    request_deserializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesRequest.FromString,
+                    response_serializer=ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesResponse.SerializeToString,
             ),
             'RemoveProbe': grpc.unary_unary_rpc_method_handler(
                     servicer.RemoveProbe,
@@ -609,6 +632,33 @@ class DebugService:
             '/ahto.debug.v1.DebugService/ListProbes',
             ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesRequest.SerializeToString,
             ahto_dot_debug_dot_v1_dot_debug__pb2.ListProbesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetProbeSites(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.debug.v1.DebugService/GetProbeSites',
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesRequest.SerializeToString,
+            ahto_dot_debug_dot_v1_dot_debug__pb2.GetProbeSitesResponse.FromString,
             options,
             channel_credentials,
             insecure,
