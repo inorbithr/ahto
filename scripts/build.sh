@@ -2,8 +2,10 @@
 # Builds ahto into dist/.
 #
 #   scripts/build.sh                          dist/ahto for this machine
-#   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, and
-#                                             dist/SHA256SUMS
+#   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, packed as
+#                                             dist/ahto-<os>-<arch>.tar.gz (one file,
+#                                             ahto-<os>-<arch>/ahto), and dist/SHA256SUMS
+#                                             over the archives: the release assets
 #
 # ahto is one binary (atlas/adr/0008). `mise install` runs this script after the tools.
 #
@@ -14,6 +16,10 @@
 # for example CC="zig cc -target x86_64-linux-gnu" for linux/amd64. It is built with
 # -tags duckdb_arrow, so `ahto serve` answers /arrow/v1/ and `query export --format arrow`
 # works; a plain `go build` leaves it out (atlas/rfc/0005).
+#
+# AHTO_STATIC=1 links the binary statically (for Linux, in an Alpine container: musl), so
+# one file runs on any Linux, old glibc and musl alike. DuckDB's prebuilt libraries call four
+# glibc-only functions; scripts/musl-shim.c supplies them (atlas/adr/0008).
 #
 # When ui/app/dist holds a built web app (`mise run ui:build`), it is copied into
 # src/webui/dist and so built into the binary: `ahto serve` then answers it at / with the
@@ -30,7 +36,15 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 	# go build prints nothing until it is done, and a build with an empty cache compiles the
 	# C of DuckDB's driver and the tree-sitter grammars: say so, or it looks stuck.
 	echo "building $1 (${version}); with an empty Go build cache this takes a minute or more"
-	CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+	if [ "${AHTO_STATIC:-}" = 1 ]; then
+		shim="$(mktemp -d)/musl-shim.o"
+		${CC:-cc} -c -O2 -o "$shim" scripts/musl-shim.c
+		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false \
+			-ldflags "$ldflags -linkmode external -extldflags \"-static -Wl,--gc-sections $shim\"" -o "$1" ./entrypoint
+		rm -rf "$(dirname "$shim")"
+	else
+		CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+	fi
 	echo "built $1 (${version})"
 }
 
@@ -58,7 +72,15 @@ for target in "$@"; do
 		exit 1
 	fi
 	GOOS="$os" GOARCH="$arch" build "dist/${name}"
-	names="${names} ${name}"
+	# The release asset is an archive holding one file, <name>/ahto (scripts/get.sh and
+	# `ahto upgrade` read it); the raw binary stays in dist/ for smoke tests.
+	stage="$(mktemp -d)"
+	mkdir "${stage}/${name}"
+	cp "dist/${name}" "${stage}/${name}/ahto"
+	tar -C "$stage" -czf "dist/${name}.tar.gz" "$name"
+	rm -rf "$stage"
+	echo "packed dist/${name}.tar.gz"
+	names="${names} ${name}.tar.gz"
 done
 
 cd dist

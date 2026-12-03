@@ -1,13 +1,15 @@
 // Package upgrade finds ahto's newest release and puts it in place of a binary, the same
-// steps scripts/get.sh takes: one binary per target named ahto-<os>-<arch>, checked
-// against the release's SHA256SUMS before it is used, and moved over the old file so an
-// ahto that is running keeps its file. `ahto upgrade` and the base service's CheckUpdate
+// steps scripts/get.sh takes: one archive per target named ahto-<os>-<arch>.tar.gz, checked
+// against the release's SHA256SUMS before it is opened, and its binary moved over the old
+// file so an ahto that is running keeps its file. `ahto upgrade` and the base service's CheckUpdate
 // use it.
 package upgrade
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -54,8 +56,9 @@ func Newer(current, latest string) bool {
 	return IsRelease(current) && IsRelease(latest) && semver.Compare(latest, current) > 0
 }
 
-// Asset is the release file for a target, in Go's names: ahto-darwin-arm64.
-func Asset(goos, goarch string) string { return "ahto-" + goos + "-" + goarch }
+// Asset is the release archive for a target, in Go's names: ahto-darwin-arm64.tar.gz. It
+// holds one file, ahto-darwin-arm64/ahto (scripts/build.sh writes it, scripts/get.sh reads it).
+func Asset(goos, goarch string) string { return "ahto-" + goos + "-" + goarch + ".tar.gz" }
 
 // Release is one published release.
 type Release struct {
@@ -116,13 +119,14 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 	return r, nil
 }
 
-// Install puts the file name from `from` (a release URL or a directory, as get.sh --from)
-// in place of target:
+// Install puts the binary of the archive name from `from` (a release URL or a directory, as
+// get.sh --from) in place of target:
 //  1. read the release's SHA256SUMS; a release without a sum for name is refused
 //  2. download name into a new file beside target, hashing it on the way
 //  3. refuse it when the sum differs
-//  4. run it with --version; when want is set, it must say ahto version <want>
-//  5. move it over target
+//  4. unpack its ahto into a new file beside target
+//  5. run it with --version; when want is set, it must say ahto version <want>
+//  6. move it over target
 //
 // Nothing replaces target until all of that passed. It returns the version the new binary
 // reports.
@@ -136,20 +140,14 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 		return "", err
 	}
 	dir := filepath.Dir(target)
-	f, err := os.CreateTemp(dir, ".ahto-upgrade-*")
+	arc, err := os.CreateTemp(dir, ".ahto-upgrade-*")
 	if err != nil {
 		return "", fmt.Errorf("cannot write in %s (%w); ahto upgrade never uses sudo: install into a directory you own with scripts/get.sh --bin-dir", dir, err)
 	}
-	tmp := f.Name()
-	done := false
-	defer func() {
-		if !done {
-			_ = os.Remove(tmp)
-		}
-	}()
+	defer func() { _ = os.Remove(arc.Name()) }()
 	h := sha256.New()
-	err = c.copy(ctx, from, name, io.MultiWriter(f, h))
-	if cerr := f.Close(); err == nil {
+	err = c.copy(ctx, from, name, io.MultiWriter(arc, h))
+	if cerr := arc.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
@@ -158,6 +156,16 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return "", fmt.Errorf("%s does not match SHA256SUMS (got %s, want %s); nothing was replaced", name, got, sum)
 	}
+	tmp, err := unpack(arc.Name(), dir)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w; nothing was replaced", name, err)
+	}
+	done := false
+	defer func() {
+		if !done {
+			_ = os.Remove(tmp)
+		}
+	}()
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the new ahto must be executable, as get.sh installs it
 		return "", err
 	}
@@ -173,6 +181,48 @@ func (c Client) Install(ctx context.Context, from, name, target, want string) (s
 	}
 	done = true
 	return got, nil
+}
+
+// unpack writes the file named ahto of the .tar.gz at archive to a new file in dir and
+// returns its path. Only the entry's base name is looked at, so a crafted path in the
+// archive cannot write anywhere else.
+func unpack(archive, dir string) (string, error) {
+	in, err := os.Open(archive)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = in.Close() }()
+	zr, err := gzip.NewReader(in)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = zr.Close() }()
+	tr := tar.NewReader(zr)
+	for {
+		hd, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("the archive has no ahto file")
+		}
+		if err != nil {
+			return "", err
+		}
+		if hd.Typeflag != tar.TypeReg || filepath.Base(hd.Name) != "ahto" {
+			continue
+		}
+		f, err := os.CreateTemp(dir, ".ahto-upgrade-*")
+		if err != nil {
+			return "", err
+		}
+		err = limited(f, tr, maxBinary, hd.Name)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(f.Name())
+			return "", err
+		}
+		return f.Name(), nil
+	}
 }
 
 // version runs bin --version and returns the version it prints ("ahto version v0.1.2").

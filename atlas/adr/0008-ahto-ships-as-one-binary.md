@@ -100,3 +100,69 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
 - **Decided.** `scripts/build.sh` prints a "building" line before `go build`, and the line
   says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
   build cache already makes a second `mise install` quick.
+
+## Follow-up: smaller release downloads and a Linux binary that runs anywhere (2026-12-03, issue #578)
+
+- **Asked.** Smaller release binaries, and an install on Linux and macOS that needs no Go or
+  anything else. Part of #578; Homebrew, Windows and APT are later chunks.
+- **Measured.**
+  - v0.1.5 release assets, all raw binaries, in bytes: darwin-amd64 166,108,840, darwin-arm64
+    158,499,874, linux-amd64 184,821,264, linux-arm64 173,787,576.
+  - A local darwin/arm64 build at main 5f5c41c4, 2026-12-03: 160,088,674 bytes.
+  - Composition of that Mach-O binary: `__TEXT` 135.8 MB (`__text` 72.7 MB, `__gopclntab` 29.0 MB,
+    `__const` 17.9 MB, `__rodata` 12.2 MB), `__DATA_CONST` 14.3 MB, `__DATA` 37 MB. By symbol
+    (an unstripped scratch build, rough): DuckDB's C++ about 45 MB, the Go runtime 12.6 MB,
+    go-enry 6.8 MB, ahto's own packages 5.4 MB; every other Go package is 2 MB or less.
+  - DuckDB dominates because its prebuilt static libraries are linked whole:
+    `libduckdb_static.a` is 81 MB on darwin-arm64 and 127 MB on Linux, plus parquet, json, icu,
+    tpch, tpcds and core_functions. They cannot be cut without a custom DuckDB build.
+  - The release path already strips (`-s -w -trimpath`, `scripts/build.sh`). The embedded web
+    app is 4.6 MB in 179 files with no source maps, so there is nothing to cut there.
+  - Compression of the darwin/arm64 binary: gzip -9 50.5 MB, xz -9e 33.4 MB, xz -6 34.1 MB,
+    zstd -19 38.6 MB. Of the static Linux/amd64 binary: gzip -9 56.8 MB, xz -6 39.8 MB.
+- **Decided.**
+  1. **A release asset is a `.tar.gz` archive** per target, `ahto-<os>-<arch>.tar.gz`, holding
+     one file, `ahto-<os>-<arch>/ahto`, and `SHA256SUMS` covers the archives. Gzip over xz or
+     zstd because xz is about 34% smaller but neither Alpine's busybox, `debian:bookworm-slim`
+     nor Ubuntu 22.04 ships `xz`, while their `tar` reads gzip. The installer then needs only
+     `sh`, `curl` or `wget`, `tar`, and `sha256sum` or `shasum`. The cost is about 17 MB more
+     per download than xz would be; a later chunk (Homebrew) can offer xz where the tool exists.
+  2. **`scripts/get.sh` and `ahto upgrade` read the archive.** `upgrade.Asset` names it and
+     `Install` checks the archive's sum, then unpacks the `ahto` entry by its base name into a
+     file beside the target. Old clients (v0.1.5 and earlier) look for the raw file and fail
+     against an archive-only release; they update once with the new `get.sh`.
+  3. **The Linux binary is static, built on musl.** `AHTO_STATIC=1 scripts/build.sh` links
+     with `-linkmode external -extldflags "-static -Wl,--gc-sections <shim>"`. DuckDB's prebuilt
+     libraries call four glibc-only functions, `malloc_trim`, `backtrace`, `backtrace_symbols`
+     and `__res_init`, which the first static link reported as undefined; `scripts/musl-shim.c`
+     defines them (the first three do nothing, the last calls musl's `res_init`). The release
+     builds in `golang:1.27.4-alpine`, pinned by digest, as the SDK does for iohr (SDK ADR
+     0010). `--gc-sections` took 4.3 MB (about 2.5%) off the raw binary.
+  4. **No UPX.** Compression of the binary on disk would cost startup time on every run and
+     breaks macOS signing; the archive already carries the saving.
+- **musl result.** Linux/amd64, built on a x86_64 server on 2026-12-03: a static ELF, 171,437,544
+  bytes raw, 55,898,135 bytes as an archive (v0.1.5: 184,821,264). `--version` ran on
+  `alpine:3.22`, `debian:bookworm-slim` and `ubuntu:18.04`, so there is no minimum glibc.
+  On Alpine a real crawl of a small local repository parsed 74 files and `ahto query sql`
+  answered. Not proven: linux/arm64 (the release run builds it), DuckDB under heavy load on
+  musl's small default thread stacks and its allocator, and what the stubbed `malloc_trim`
+  and `backtrace` cost (memory held after a big query, and no native stack in a crash).
+- **macOS.** A `curl` download of the v0.1.5 darwin-arm64 asset carries no
+  `com.apple.quarantine` attribute (checked with `xattr -l`); a browser download does. Both
+  that binary and a local build are ad hoc, linker-signed (`codesign -dv`: Signature=adhoc,
+  flags 0x20002), which is what Apple silicon needs to run it. They are not notarized, so a
+  browser download needs `xattr -d com.apple.quarantine`. `--version` took 1.35 s on the first
+  cold run of the v0.1.5 binary and 1.8 s for a fresh local build, then about 40 ms.
+- **Proof.** `scripts/get.sh --from dist` on the local darwin/arm64 archive installed it and
+  `--version` ran; a changed sum stopped the install with "does not match SHA256SUMS". The
+  same flow ran for linux/amd64 on the server: build in the pinned Alpine image, then
+  `get.sh` and `ahto doctor` in clean Alpine and Debian 12. `go test -tags=duckdb_arrow
+  ./src/upgrade ./cli` covers the archive install. The release workflow has the Linux smoke
+  (Alpine and Debian) and a macOS smoke (get.sh, `codesign --verify`, doctor) for each target.
+- **Not proven.** A real tag release run; the workflow runs only on a tag.
+- **Duplicates.** `scripts/get.sh` and `src/upgrade` still each implement the download, the sum
+  check and the asset naming (see ADR 0018). A change to the layout needs both; folding them
+  means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
+  done here.
+- **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
+

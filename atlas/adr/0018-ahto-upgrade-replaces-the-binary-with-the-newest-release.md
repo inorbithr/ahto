@@ -14,7 +14,7 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
   update or just one to keep it simple".
 - What already existed, read on 2026-11-30 at main 38c88d9:
   - `scripts/get.sh` installs the newest release. It finds the tag, downloads
-    `ahto-<os>-<arch>` and `SHA256SUMS`, checks the sum, installs into `~/.local/bin`
+    the `ahto-<os>-<arch>.tar.gz` archive and `SHA256SUMS`, checks the sum, installs into `~/.local/bin`
     without sudo, and runs `ahto doctor`.
   - `.github/workflows/release.yml` publishes, for each tag `v*`, binaries for linux and
     darwin on amd64 and arm64, `SHA256SUMS`, `get.sh` and build attestations. Each binary
@@ -64,8 +64,9 @@ summary: "One command, `ahto upgrade` (alias `ahto update`), replaces the runnin
   check where a binary came from. Verifying them inside the binary would need Sigstore
   libraries and is not done.
 - `get.sh` and `src/upgrade` take the same steps in two languages. They are kept together
-  by the release layout (`ahto-<os>-<arch>`, `SHA256SUMS`), which both read; a change to
-  that layout changes both.
+  by the release layout (`ahto-<os>-<arch>.tar.gz` archives with one file inside,
+  `SHA256SUMS`; raw `ahto-<os>-<arch>` files before 2026-12-03, ADR 0008), which both read;
+  a change to that layout changes both.
 - No Windows build is published, so the command has nothing to install there yet; its
   tests skip on Windows.
 

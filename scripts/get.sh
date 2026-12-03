@@ -8,9 +8,11 @@
 #   sh scripts/get.sh --from dist                  the release `mise run release` wrote to dist/
 #   sh scripts/get.sh --binary dist/ahto           install a binary you built (scripts/install.sh)
 #
-# A release is one binary per target named ahto-<os>-<arch> with SHA256SUMS beside them: on
-# GitHub (.github/workflows/release.yml), or in dist/ from `mise run release`. The binary is
-# checked against SHA256SUMS before it is installed; a release without the sum is refused.
+# A release is one archive per target named ahto-<os>-<arch>.tar.gz, holding one file
+# (ahto-<os>-<arch>/ahto), with SHA256SUMS beside them: on GitHub (.github/workflows/release.yml),
+# or in dist/ from `mise run release`. The archive is checked against SHA256SUMS before it is
+# opened; a release without the sum is refused. This script needs only sh, curl or wget, tar,
+# and sha256sum or shasum.
 #
 # Options (each also has an environment variable):
 #   --version <v>      a release, such as v0.1.0; default the newest (AHTO_VERSION)
@@ -69,6 +71,7 @@ main() {
 
 	target="$(detect_target)"
 	name="ahto-$(echo "$target" | tr / -)"
+	archive="${name}.tar.gz"
 
 	tmp=""
 	if [ -z "$binary" ]; then
@@ -84,21 +87,24 @@ main() {
 			release="${version:-the newest release}"
 		fi
 		from="${from%/}"
-		header "$release" "${from}/${name}"
+		header "$release" "${from}/${archive}"
 		if [ "$dry" = 1 ]; then
-			step "would download ${name} and SHA256SUMS"
-			step "would check ${name} against SHA256SUMS"
+			step "would download ${archive} and SHA256SUMS"
+			step "would check ${archive} against SHA256SUMS"
+			step "would unpack ${name}/ahto from it"
 			binary="(downloaded ${name})"
 		else
 			tmp="$(mktemp -d "${TMPDIR:-/tmp}/ahto-get.XXXXXX")"
 			trap 'rm -rf "$tmp"' EXIT INT TERM
-			step "downloading ${name}"
+			step "downloading ${archive}"
 			started="$(date +%s)"
-			fetch "${from}/${name}" "$tmp/$name" progress
-			ok "downloaded ${name}, $(size_of "$tmp/$name") in $(($(date +%s) - started)) s"
+			fetch "${from}/${archive}" "$tmp/$archive" progress
+			ok "downloaded ${archive}, $(size_of "$tmp/$archive") in $(($(date +%s) - started)) s"
 			fetch "${from}/SHA256SUMS" "$tmp/SHA256SUMS"
-			verify "$tmp" "$name"
-			binary="$tmp/$name"
+			verify "$tmp" "$archive"
+			command -v tar >/dev/null 2>&1 || fail "needs tar to unpack ${archive}"
+			tar -xzf "$tmp/$archive" -C "$tmp" "${name}/ahto" || fail "${archive} does not hold ${name}/ahto; nothing was installed"
+			binary="$tmp/${name}/ahto"
 		fi
 	elif [ "$dry" != 1 ] && [ ! -f "$binary" ]; then
 		fail "no such file: $binary"

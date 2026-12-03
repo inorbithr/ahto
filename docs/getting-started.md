@@ -5,8 +5,11 @@ This page takes you from nothing to a first answer by installing ahto, crawling 
 ## Install
 
 One line installs the newest release on Linux and macOS (amd64 and arm64), checked against
-the release's `SHA256SUMS`, into `~/.local/bin`, without sudo. It needs `curl` and
-Git 2.42.0 or newer; see `scripts/get.sh --help` for the options:
+the release's `SHA256SUMS`, into `~/.local/bin`, without sudo. The installer needs only `sh`,
+`curl` or `wget`, `tar`, and `sha256sum` or `shasum`; crawling needs Git 2.42.0 or newer. The Linux
+binary is static, so it runs on Alpine and on old glibc too. On macOS it is signed ad hoc, and a
+`curl` download carries no quarantine flag; a download in a browser does (clear it with
+`xattr -d com.apple.quarantine ahto`). See `scripts/get.sh --help` for the options:
 
 ```sh
 curl -fsSL https://ahto.dev/install.sh | sh
