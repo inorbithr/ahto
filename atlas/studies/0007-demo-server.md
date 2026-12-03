@@ -1239,6 +1239,25 @@ ready pull request, then deploy.
 - **Public safety.** The scan of both sites (35 files on the demo, 71 on ahto.dev) found no
   secret, token, home path, private marker, unmasked email or IPv4 address.
 
+## UI at 1274f1b: search memory sizing, probe captures and identity fixes (2026-12-03)
+
+- **1274f1b, deployed at 07:38:56 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit, not the shared checkout. The served version
+  reports `v0.1.4-144-g1274f1b2`, and the live entry script (`index-BAz1iAMG.js`) is the
+  one this build made.
+- **What it covers since f7fa413.** 21 merges. For the UI: the Ahto-Write header in every
+  API reference write sample (#474). For the engine: `search_memory` sized for the code and
+  search indexes together, with a log line when they do not fit (#492), `changes_since`
+  with a commit or tag (#490, RFC 0042 chunk 3), probe captures of pointers, interfaces, funcs
+  and struct fields that hold them (#480, #496), checks started with an allow-listed
+  environment (#477), the authority status saying NOT_VOTER for a node outside
+  `authority.voters` (#498, #500), the P2P psk wrapped to the joiner's node key (#483), and
+  the identity state shared copy on write in slabs (#485, #506, #509).
+- **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
+  answered 200.
+- **Public safety.** The scan of both sites (35 files on the demo, 46 on ahto.dev) found no
+  secret, token, home path, private marker, unmasked email or IPv4 address.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
