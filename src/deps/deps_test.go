@@ -7,13 +7,17 @@ import (
 	"testing"
 )
 
-// got renders dependencies as "name@version" with a "*" for direct ones, sorted.
+// got renders dependencies as "name@version" with a "*" for direct ones and a "~" for
+// ones replaced by a local folder, sorted.
 func got(ds []Dependency) string {
 	var out []string
 	for _, d := range ds {
 		s := d.Name + "@" + d.Version
 		if d.Direct {
 			s += "*"
+		}
+		if d.Local {
+			s += "~"
 		}
 		out = append(out, s)
 	}
@@ -46,11 +50,13 @@ require (
 	github.com/a/b v1.0.0 // indirect
 	example.com/local v1.0.0
 	example.com/old v1.0.0
+	example.com/exact v1.0.0 // indirect
 )
 
 replace example.com/local => ../local
 replace example.com/old v1.0.0 => example.com/new v1.2.0
-`, "example.com/new@1.2.0* github.com/a/b@1.0.0 golang.org/x/net@0.20.0*"},
+replace example.com/exact v1.0.0 => ./exact
+`, "example.com/exact@1.0.0~ example.com/local@1.0.0*~ example.com/new@1.2.0* github.com/a/b@1.0.0 golang.org/x/net@0.20.0*"},
 		{"web/package-lock.json", `{"lockfileVersion":3,"packages":{
 "":{"dependencies":{"lodash":"^4"}},
 "node_modules/lodash":{"version":"4.17.20"},

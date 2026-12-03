@@ -30,6 +30,10 @@ type Dependency struct {
 	// Direct is true when the project names the package itself, not only through
 	// another package. A lockfile with no project file beside it says false.
 	Direct bool `json:"direct"`
+	// Local is true when the manifest replaces the package with a folder of the project
+	// (a go.mod replace to a path). It is listed and counted, but never matched against
+	// advisories or watched for updates: the version it names is not the code that builds.
+	Local bool `json:"local,omitempty"`
 	// Path is the manifest the dependency was read from.
 	Path string `json:"path"`
 }
@@ -147,6 +151,7 @@ func Parse(p string, data []byte, sib Sibling) ([]Dependency, error) {
 			key := [2]string{d.Name, d.Version}
 			if i, ok := seen[key]; ok {
 				out[i].Direct = out[i].Direct || d.Direct
+				out[i].Local = out[i].Local && d.Local
 				continue
 			}
 			seen[key] = len(out)

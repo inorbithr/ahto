@@ -142,8 +142,9 @@ func TestDepsRoutes(t *testing.T) {
 }
 
 // TestGetFileManifestCounts reads manifests with content and checks the package counts
-// GetFile attaches: a go.mod's every require line, direct and indirect, one a replace points
-// at a local folder too; a package-lock's direct packages from its package.json; none on other files.
+// GetFile attaches: a go.mod's requires, direct and indirect, a replace to a local folder
+// included (the project still requires it); a package-lock's direct packages from its
+// package.json; none on other files.
 func TestGetFileManifestCounts(t *testing.T) {
 	w := fixture(t)
 	gittest.Commit(t, w, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.1.0\n"+
