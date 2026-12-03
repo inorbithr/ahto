@@ -8,6 +8,18 @@ import (
 	"time"
 )
 
+// Sleep waits d, or returns ctx's error as soon as ctx is done. It is the one ctx-aware sleep.
+func Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // Every calls fn every interval until ctx ends. The calls run one at a time on the
 // caller's goroutine: a call that outlasts the interval delays the next one, never
 // overlaps it. No call starts once ctx has ended.

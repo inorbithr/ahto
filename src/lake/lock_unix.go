@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/inorbithr/ahto/src/internal/tick"
 	"os"
 	"strconv"
 	"syscall"
@@ -53,10 +54,8 @@ func lock(ctx context.Context, f *os.File, wait time.Duration) error {
 			}
 			note = time.Now()
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(min(lockPoll, time.Until(deadline))):
+		if err := tick.Sleep(ctx, min(lockPoll, time.Until(deadline))); err != nil {
+			return err
 		}
 	}
 }

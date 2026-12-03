@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // MaxPut is the largest object one PUT may carry (S3 and R2 allow 5 GiB per request). Larger
@@ -143,18 +145,6 @@ func snippet(r io.Reader) string {
 // body included, so a stalled connection cannot hang a publish; 5 GiB at 1 MiB/s fits.
 var defaultHTTP = &http.Client{Timeout: 2 * time.Hour}
 
-// wait sleeps d, or returns ctx's error as soon as ctx is done.
-func wait(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
 // do sends one signed request, trying again on a transport error, 5xx or 429.
 func (c *Client) do(ctx context.Context, method, key string, h http.Header, payloadHash string, open func() (io.ReadCloser, error), size ...int64) (*http.Response, error) {
 	attempts, sleep, hc := c.Attempts, c.Sleep, c.HTTP
@@ -173,7 +163,7 @@ func (c *Client) do(ctx context.Context, method, key string, h http.Header, payl
 			d := time.Duration(try-1) * 250 * time.Millisecond
 			if sleep != nil {
 				sleep(d)
-			} else if err := wait(ctx, d); err != nil {
+			} else if err := tick.Sleep(ctx, d); err != nil {
 				return nil, err
 			}
 		}

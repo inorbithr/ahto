@@ -19,6 +19,7 @@ import (
 	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/loopback"
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // Limits of Watch.
@@ -139,10 +140,8 @@ func (s *Service) Watch(req *basev1.WatchRequest, stream grpc.ServerStreamingSer
 	ctx := stream.Context()
 	for i := 1; i <= count; i++ {
 		if i > 1 {
-			select {
-			case <-ctx.Done():
-				return status.FromContextError(ctx.Err()).Err()
-			case <-time.After(interval):
+			if err := tick.Sleep(ctx, interval); err != nil {
+				return status.FromContextError(err).Err()
 			}
 		}
 		if err := stream.Send(&basev1.WatchResponse{Sequence: int32(i), Time: s.now()}); err != nil { //nolint:gosec // i is at most MaxWatchCount
