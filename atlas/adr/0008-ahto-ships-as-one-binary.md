@@ -101,7 +101,6 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
   build cache already makes a second `mise install` quick.
 
-<<<<<<< HEAD
 ## Follow-up: probe of the published APT repository (#602, 2026-12-03)
 
 Asked: a skipped or failed apt job leaves the release run green (found in the review of
@@ -153,11 +152,10 @@ Where the test runs (review finding, 2026-12-03): it was in no gate. It is now t
 `python3`, so `ci/Dockerfile` installs `gnupg`, `gpgv` and `python3` (a one-line package change
 beats a CI-only code path), and the test now fails, not skips, when `CI` is set and gpg is
 missing. The image is rebuilt on a push to main that touches `ci/Dockerfile`, so the entry
-passes in CI only once that image exists.
+passes in CI only once that image exists (PR #626 added the packages).
 
 Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the server.
-||||||| d88f942
-=======
+
 ## Follow-up: smaller release downloads and a Linux binary that runs anywhere (2026-12-03, issue #578)
 
 - **Asked.** Smaller release binaries, and an install on Linux and macOS that needs no Go or
@@ -265,7 +263,6 @@ Not proven: a fetch from the real `lake.ahto.dev`, and the timer firing on the s
   means `get.sh` running `ahto upgrade --from`, which needs an ahto to start from, so it is not
   done here.
 - **Follow-ups.** Homebrew tap, Windows (zip and MSI), APT.
->>>>>>> origin/main
 
 ## Follow-up: `ahto upgrade` and package managers (2026-12-03, issue #596)
 
