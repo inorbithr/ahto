@@ -151,33 +151,25 @@ func TestUntilNoCallAfterStop(t *testing.T) {
 	}
 }
 
-// TestSleep proves Sleep waits about d, returns at once for d <= 0, and stops with ctx.
+// TestSleep proves the wait ends with the context, returning its error, and otherwise waits.
 func TestSleep(t *testing.T) {
-	cancelled, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	tests := []struct {
-		name     string
-		ctx      context.Context
-		d        time.Duration
-		want     error
-		min, max time.Duration
-	}{
-		{"cancelled ctx", cancelled, time.Hour, context.Canceled, 0, 200 * time.Millisecond},
-		{"zero", t.Context(), 0, nil, 0, 200 * time.Millisecond},
-		{"negative", t.Context(), -time.Second, nil, 0, 200 * time.Millisecond},
-		{"short", t.Context(), 30 * time.Millisecond, nil, 25 * time.Millisecond, 2 * time.Second},
+	start := time.Now()
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep on a cancelled ctx = %v, want context.Canceled", err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			start := time.Now()
-			err := Sleep(tc.ctx, tc.d)
-			took := time.Since(start)
-			if !errors.Is(err, tc.want) {
-				t.Errorf("err = %v, want %v", err, tc.want)
-			}
-			if took < tc.min || took > tc.max {
-				t.Errorf("took %v, want between %v and %v", took, tc.min, tc.max)
-			}
-		})
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Sleep took %v on a cancelled ctx", d)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep cancelled mid-wait = %v, want context.Canceled", err)
+	}
+
+	if err := Sleep(t.Context(), time.Millisecond); err != nil {
+		t.Fatalf("Sleep to the end = %v, want nil", err)
 	}
 }

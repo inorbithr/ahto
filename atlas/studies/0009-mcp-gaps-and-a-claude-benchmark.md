@@ -613,7 +613,59 @@ Test `TestRustCallersThroughPathsReExportsAndMacros` fails on the old code (6 mi
 callers) and passes now; a look-alike `sync::consume_budget` is not listed. The Rust parser
 sample and its golden gained a `cfg_rt!` and a `tokio::join!` case.
 
+### Two cold answers on golang/go (2026-12-03)
+
+### Asked
+
+Make the first call of two answers faster on golang/go (head c58fec1c): `source_get_blame`
+of src/net/http/server.go with authors_only (1738 ms cold, 1-2 ms repeated) and
+`function_call explain_symbol http.Server.Shutdown` (1427 ms cold, about 440 ms with
+section=definition; repeats cached, ADR 0052).
+
+### Found
+
+Blame: `git blame --porcelain` is the whole time. No copy or move detection is on, and
+`--incremental` is no faster (3.0 s against 3.2 s, same file, same mirror). The mirror has
+no commit-graph. Writing one with `--changed-paths` takes 3.7 s once and cuts the same blame
+from 1.43 s to 0.42 s (git 2.56, 201 packs, 5 MB graph).
+
+explain_symbol: one SQL with every section as a CTE. By section, on the CLI (process start
+and lake open included, about 800 ms): definition 834 ms, caller+test 1073, callee+reference
+909, owner 1033, co_change 1187, security 1237, history 1513, all 1905. The history sections
+cost most: `h` (`Repo.ChangesQuery`) is the whole first-parent change set joined to
+`symbols`, and `co_change` reads it again. The machine was shared and the numbers move by
+several hundred ms between runs.
+
+### Decided and built
+
+ADR 0054: the crawl writes the commit-graph (`Runner.WriteCommitGraph`) and the first blame
+of a mirror without one writes it (`Runner.EnsureCommitGraph`). No change to explain_symbol.
+
+### Proof
+
+Gateway of this branch against the gateway of main, same golang/go lake, first call after a
+start (ms):
+
+| call | before | after |
+|---|---|---|
+| source_get_blame server.go, cold | 1813 | 530 |
+| source_get_blame transport.go, cold | 1260 | 615 |
+| either, repeated | 2 | 1 |
+| first blame of a legacy mirror (writes the graph once) | 1813 | 5406 |
+
+`go test ./src/git/... ./src/crawl/...` passes (`TestEnsureCommitGraph` is new).
+
 ### Not done
+
+explain_symbol is unchanged. I tried to cut `h` to the paths of the definition before the
+join (a filter on top of the `DISTINCT ON`): the filter is not pushed down and history got
+slower, so it was dropped. Running the history sections as a second query beside the rest
+would save at most the smaller part (about 25 %, the non-history sections take about 250 ms
+over the definition against about 700 for history) and needs not_found, matched and the
+per-section limit merged in Go. That is a larger change than one PR of this size; the
+better one is a path-keyed `changes` read that does not scan the whole chain.
+
+## Not done
 
 `self::` and `super::` call paths, relative 2018 `use` in call resolution, a crate whose
 folder is not named like it, a crate without `src/`. The crawl times are from different

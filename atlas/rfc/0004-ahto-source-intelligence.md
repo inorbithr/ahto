@@ -4419,3 +4419,8 @@ parser scans it for the same call and `use` shapes it reads in code, so `tokio::
 `select! { ... }` and `cfg_rt! { pub use a::f; }` give calls and imports. A call at item
 level inside a macro has no enclosing function.
 
+## A commit-graph for blame (2026-12-03, ADR 0054)
+
+The crawl writes the mirror's commit-graph with changed-path filters, and the first
+`source_get_blame` of a mirror that has none writes it (seconds on a large history, once).
+Answers do not change; a cold blame of a 4500-line file on golang/go takes 0.5 s, not 1.8 s.

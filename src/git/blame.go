@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // BlameCommit is a commit `git blame --porcelain` names, with its author and summary.
@@ -51,6 +54,10 @@ func (r *Runner) Blame(ctx context.Context, gitDir string, commit OID, path stri
 	if _, _, err := ParseOID(string(commit)); err != nil {
 		return Blame{}, err
 	}
+	// Blame walks the history of the file; the commit-graph with changed-path filters lets
+	// it skip the commits that did not touch it (3 to 4 times faster on a large history).
+	// A failure to write it only leaves blame at its old speed.
+	_ = r.EnsureCommitGraph(ctx, gitDir)
 	p := &blameParser{index: map[OID]int{}}
 	err := r.lines(ctx, gitDir, nil, p.feed, "-c", "core.quotePath=false", "blame", "--porcelain",
 		string(commit), "--", path)
@@ -178,4 +185,39 @@ func unquotePath(s string) string {
 		}
 	}
 	return s
+}
+
+// WriteCommitGraph writes the mirror's commit-graph of every reachable commit with the
+// changed-path Bloom filters, which git blame and git log -- path read to skip the commits
+// that did not change the path. --split adds only the new commits to an existing graph.
+func (r *Runner) WriteCommitGraph(ctx context.Context, gitDir string) error {
+	_, err := r.Run(ctx, gitDir, nil, "commit-graph", "write", "--reachable", "--changed-paths", "--split")
+	return err
+}
+
+// EnsureCommitGraph writes the commit-graph when the mirror has none: a mirror crawled
+// before the crawl wrote it. It costs seconds on a history of 70000 commits, once.
+func (r *Runner) EnsureCommitGraph(ctx context.Context, gitDir string) error {
+	m, _ := r.graphs.LoadOrStore(gitDir, &graphTry{})
+	g := m.(*graphTry)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.tried {
+		return nil
+	}
+	g.tried = true // a mirror that cannot be written is not tried on every blame
+	info := filepath.Join(gitDir, "objects", "info")
+	if _, err := os.Stat(filepath.Join(info, "commit-graph")); err == nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(info, "commit-graphs")); err == nil {
+		return nil
+	}
+	return r.WriteCommitGraph(ctx, gitDir)
+}
+
+// graphTry is EnsureCommitGraph's state of one mirror.
+type graphTry struct {
+	mu    sync.Mutex
+	tried bool
 }

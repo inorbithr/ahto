@@ -8,23 +8,28 @@ import (
 	"time"
 )
 
-// Sleep waits d, or returns ctx's error as soon as ctx is done. It is the one ctx-aware sleep.
-func Sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
 // Every calls fn every interval until ctx ends. The calls run one at a time on the
 // caller's goroutine: a call that outlasts the interval delays the next one, never
 // overlaps it. No call starts once ctx has ended.
 func Every(ctx context.Context, every time.Duration, fn func(context.Context)) {
 	Until(ctx, every, nil, func(ctx context.Context) bool { fn(ctx); return true })
+}
+
+// Sleep waits d, or until ctx ends, whichever comes first. It returns nil after the full wait
+// and ctx.Err() when ctx ended first, so a cancelled caller never sits out the wait. A ctx
+// already ended returns its error at once.
+func Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Until is Every that also ends when stop is closed (a nil stop never ends it) or when fn
