@@ -63,7 +63,10 @@ type Engine struct {
 	// on first use; headFilled holds the repositories it has rows for.
 	headMu     sync.Mutex
 	headFilled map[string]bool
-	argFilled  map[string]bool // the names repo_arg has been asked for
+	headKept   map[string]headKept // by repository id: what was filled, from which snapshot
+	headPrev   map[string]headKept // the rows the previous lake state's engine filled
+	headWalks  int                 // repositories whose graph was walked, not reused
+	argFilled  map[string]bool     // the names repo_arg has been asked for
 
 	// l is the lake, for the bare mirrors find.go lists old trees from. With several lakes
 	// (OpenLakes) it is the first, and others are the rest, in the order they were given.
