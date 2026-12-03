@@ -25,8 +25,11 @@ const (
 	// checkpointFile holds the state checkpoint of the same snapshot: a MAC, then the
 	// checkpoint (RFC 0014, "A state checkpoint"). It is used only with a marker that covers it.
 	checkpointFile = "checkpoint"
-	markerSize     = 4 + 8 + 32 + sha256.Size
-	secretSize     = 32
+	// signedFile holds the state a CA-signed KindCheckpoint entry committed to, as it
+	// is. It needs no MAC: the entry's signature, not this node, is what binds it to the log.
+	signedFile = "signed-checkpoint"
+	markerSize = 4 + 8 + 32 + sha256.Size
+	secretSize = 32
 )
 
 // marker reads and writes a group's verified marker. A nil marker reads nothing and writes
@@ -182,4 +185,27 @@ func (m *marker) checkpoint(t *p2p.Trust) *p2p.Checkpoint {
 		return nil
 	}
 	return &c
+}
+
+// writeSigned stores c, the state a CA-signed checkpoint entry committed to. A failed write
+// keeps the old file or none, which costs only applying the entries on the next start.
+func writeSigned(root *os.Root, c p2p.Checkpoint) {
+	_ = atomicfile.WriteIn(root, signedFile, c.Raw)
+}
+
+// readSigned is the stored signed checkpoint, or nil. The log decides, by the entry that
+// signed it, whether it fits (LogV2.SignedNext).
+func readSigned(root *os.Root, log *slog.Logger) *p2p.Checkpoint {
+	b, err := root.ReadFile(signedFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		var c p2p.Checkpoint
+		if c, _, err = p2p.ParseCheckpoint(b); err == nil {
+			return &c
+		}
+	}
+	log.Info("authority: signed checkpoint ignored, applying every entry", "error", err)
+	return nil
 }

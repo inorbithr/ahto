@@ -14,10 +14,11 @@ import (
 // Over every tool of the catalog (issue 299): a field marked REQUIRED in the .proto file
 // is in "required" of the full and the brief tool, a required or enum argument has a
 // description in the brief tool, an enum lists the short names the server takes, and the
-// task and function tools have an outputSchema in the full list and none in the brief one.
+// tool has an outputSchema in the full list (an object, with no "required") and none in the
+// brief one (issue 377: it would send every answer twice, see the size logged below).
 func TestMCPToolSchemas(t *testing.T) {
 	g, url := serve(t, Settings{})
-	var fullBytes, briefBytes, withRequired, withOutput int
+	var fullBytes, briefBytes, briefWithOutput, withRequired, withOutput int
 	for _, rpc := range catalogRpcs() {
 		full := g.tool(rpc)
 		brief := briefTool(full)
@@ -52,18 +53,26 @@ func TestMCPToolSchemas(t *testing.T) {
 				}
 			}
 		}
-		if hasOutputSchema(rpc) != (full.OutputSchema != nil) || brief.OutputSchema != nil {
+		if full.OutputSchema == nil || brief.OutputSchema != nil {
 			t.Errorf("%s: outputSchema full %v, brief %v", full.Name, full.OutputSchema != nil, brief.OutputSchema != nil)
 		}
 		if full.OutputSchema != nil {
 			withOutput++
+			bo := *brief
+			bo.OutputSchema = full.OutputSchema
+			bob, _ := json.Marshal(&bo)
+			briefWithOutput += len(bob)
+			if o, _ := full.OutputSchema.(map[string]any); o["type"] != "object" {
+				t.Errorf("%s: outputSchema type %v, MCP wants an object", full.Name, o["type"])
+			}
 			if _, ok := full.OutputSchema.(map[string]any)["required"]; ok {
 				t.Errorf("%s: an outputSchema must not require what MCP answers prune", full.Name)
 			}
 		}
 	}
-	t.Logf("tools/list over the catalog: full %d B, brief %d B; %d tools with required, %d with an outputSchema", fullBytes, briefBytes, withRequired, withOutput)
-	if withRequired < 40 || withOutput < 20 {
+	t.Logf("tools/list over the catalog: full %d B, brief %d B (%d B with outputSchemas); %d tools with required, %d with an outputSchema",
+		fullBytes, briefBytes, briefWithOutput, withRequired, withOutput)
+	if withRequired < 40 || withOutput != len(catalogRpcs()) {
 		t.Errorf("%d tools with required, %d with an outputSchema", withRequired, withOutput)
 	}
 

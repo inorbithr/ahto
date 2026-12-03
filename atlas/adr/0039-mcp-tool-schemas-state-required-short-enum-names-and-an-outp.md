@@ -36,3 +36,5 @@ twice.
 Validating clients get what they need from the full list. The brief default keeps its
 answer size, so the perf work on answer content is not undone, but a client on the brief
 list gets no outputSchema; that is a follow-up. The full list grows (numbers in RFC 0042).
+
+Built 2026-12-02 (issue 377): the outputSchema now covers every tool in the full list, streaming ones included, and the function row shape matches the MCP answer. The brief default still sends none.
