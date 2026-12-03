@@ -318,6 +318,11 @@ const (
 	GetAuthorityStatusResponse_LEASE_STATE_SERVING_LAST_VERIFIED GetAuthorityStatusResponse_LeaseState = 3
 	// The network has no v2 log: identity is off and the gateway works as before.
 	GetAuthorityStatusResponse_LEASE_STATE_OFF GetAuthorityStatusResponse_LeaseState = 4
+	// This node is not in authority.voters, so it never holds a lease and will not
+	// reconnect. Add its peer ID to authority.voters when the network is founded, or call a
+	// voter. Added after v1 shipped: a client that does not know the value reads it as
+	// an unknown enum number, as proto3 enums allow.
+	GetAuthorityStatusResponse_LEASE_STATE_NOT_VOTER GetAuthorityStatusResponse_LeaseState = 5
 )
 
 // Enum value maps for GetAuthorityStatusResponse_LeaseState.
@@ -328,6 +333,7 @@ var (
 		2: "LEASE_STATE_RECONNECTING",
 		3: "LEASE_STATE_SERVING_LAST_VERIFIED",
 		4: "LEASE_STATE_OFF",
+		5: "LEASE_STATE_NOT_VOTER",
 	}
 	GetAuthorityStatusResponse_LeaseState_value = map[string]int32{
 		"LEASE_STATE_UNSPECIFIED":           0,
@@ -335,6 +341,7 @@ var (
 		"LEASE_STATE_RECONNECTING":          2,
 		"LEASE_STATE_SERVING_LAST_VERIFIED": 3,
 		"LEASE_STATE_OFF":                   4,
+		"LEASE_STATE_NOT_VOTER":             5,
 	}
 )
 
@@ -5792,7 +5799,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x15RevokeSessionResponse\"\x10\n" +
 	"\x0eSignOutRequest\"\x11\n" +
 	"\x0fSignOutResponse\"\x1b\n" +
-	"\x19GetAuthorityStatusRequest\"\xb7\x06\n" +
+	"\x19GetAuthorityStatusRequest\"\xd2\x06\n" +
 	"\x1aGetAuthorityStatusResponse\x12X\n" +
 	"\vlease_state\x18\x01 \x01(\x0e27.ahto.identity.v1.GetAuthorityStatusResponse.LeaseStateR\n" +
 	"leaseState\x12D\n" +
@@ -5806,14 +5813,15 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x05nodes\x18\t \x03(\v2\x1f.ahto.identity.v1.AuthorityNodeR\x05nodes\x126\n" +
 	"\x06outage\x18\n" +
 	" \x01(\x0e2\x1e.ahto.identity.v1.OutagePolicyR\x06outage\x125\n" +
-	"\x16certificate_superseded\x18\v \x01(\bR\x15certificateSuperseded\"\x97\x01\n" +
+	"\x16certificate_superseded\x18\v \x01(\bR\x15certificateSuperseded\"\xb2\x01\n" +
 	"\n" +
 	"LeaseState\x12\x1b\n" +
 	"\x17LEASE_STATE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eLEASE_STATE_OK\x10\x01\x12\x1c\n" +
 	"\x18LEASE_STATE_RECONNECTING\x10\x02\x12%\n" +
 	"!LEASE_STATE_SERVING_LAST_VERIFIED\x10\x03\x12\x13\n" +
-	"\x0fLEASE_STATE_OFF\x10\x04\"^\n" +
+	"\x0fLEASE_STATE_OFF\x10\x04\x12\x19\n" +
+	"\x15LEASE_STATE_NOT_VOTER\x10\x05\"^\n" +
 	"\rAuthorityNode\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x16\n" +
 	"\x06leader\x18\x02 \x01(\bR\x06leader\x12\x1c\n" +

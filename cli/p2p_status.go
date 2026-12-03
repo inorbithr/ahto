@@ -13,6 +13,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	p2pv1 "github.com/inorbithr/ahto/sdk/go/ahto/p2p/v1"
 	"github.com/inorbithr/ahto/src/records"
 )
@@ -112,6 +113,9 @@ func p2pStatus(ctx context.Context, cmd *ucli.Command) error {
 		}
 		nt, pt := p2pStatusTables(all)
 		err = printP2PStatus(cmd, w, all, nt, pt)
+		if err == nil && textOutput(cmd) && cmd.String("output") != "csv" {
+			err = printAuthorityLine(ctx, cmd, w)
+		}
 		if err == nil && len(failed) > 0 {
 			err = fmt.Errorf("p2p: no status for network %s", strings.Join(failed, ", "))
 		}
@@ -169,4 +173,22 @@ func p2pStatusTables(all []p2pNetworkStatus) (nets, peers table) {
 		}
 	}
 	return nets, peers
+}
+
+// printAuthorityLine says what a node outside authority.voters would otherwise leave
+// unsaid: that it holds no lease and never will. The state comes from IdentityService; a
+// gateway that does not answer it, or one with identity off, prints nothing.
+func printAuthorityLine(ctx context.Context, cmd *ucli.Command, w io.Writer) error {
+	notVoter := false
+	// An error here (identity off, an older gateway) only means there is nothing to add.
+	_ = withGateway(ctx, cmd, identityv1.NewIdentityServiceClient, func(ctx context.Context, c identityv1.IdentityServiceClient) error {
+		st, err := c.GetAuthorityStatus(ctx, &identityv1.GetAuthorityStatusRequest{})
+		notVoter = st.GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_NOT_VOTER
+		return err
+	})
+	if !notVoter {
+		return nil
+	}
+	_, err := fmt.Fprintln(w, "\nauthority: NOT_VOTER. This node is not in authority.voters, so it holds no lease and serves no remote calls; add its peer ID to authority.voters when the network is founded, or call a voter.")
+	return err
 }
