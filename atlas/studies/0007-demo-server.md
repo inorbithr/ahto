@@ -1310,7 +1310,7 @@ ready pull request, then deploy.
 
 ## Demo at 16aac069: source_get_file by path alone, and the UI (2026-12-03)
 
-- **Shipped.** main 16aac069 (served version `v0.1.5-73-g16aac069`), after main CI passed on
+- **Shipped.** main 16aac069 (served version `v0.1.5-73-g16aac069`, per the deploy run's output), after main CI passed on
   that commit. It includes #643 (`source_get_file` with a path and no repo reads the
   repository that holds it), #609, #640 and #635 (the upgrade deletes the `ahto.exe.old`
   left by a Windows upgrade on the next start).
@@ -1318,7 +1318,7 @@ ready pull request, then deploy.
   17:51:37 UTC and the deploy finished at 17:52:12 UTC. Per the deploy run's own output, the
   live UI entry is this build's.
 - **Checks.** `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/`
-  answered 200. The served version matches 16aac069.
+  answered 200. Per the deploy run's own output, the served version matches 16aac069; not re-checked.
 - **Public safety.** "All checks ok" is from the deploy run's own output. It was not re-run
   when this section was written.
 - **MCP tools.** A bare MCP `tools/list` at `https://demo.ahto.dev/api/mcp` is about 6 KB.
